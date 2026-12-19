@@ -167,6 +167,37 @@ void main() {
       expect(notifyCount, 1);
     });
 
+    test('applyUserMessageAccepted reports whether a loaded section holds the session', () {
+      final s1 = makeSession(id: 's1', lastMessageAt: DateTime.utc(2026, 1, 1));
+      sectionCache.applySessionCreated('dev-1', s1);
+      draftCache.setSessionDraft(
+        'dev-1',
+        's-absent',
+        ConversationDraft.empty().copyWith(text: 'text', pendingRequestId: 'req-abs'),
+      );
+      sectionCache.recordSessionViewportAnchor('dev-1', 's-absent', 'evt-abs');
+
+      expect(
+        sectionCache.applyUserMessageAccepted(
+          'dev-1',
+          's-absent',
+          timestamp: DateTime.utc(2026, 2, 1),
+          requestId: 'req-abs',
+        ),
+        isFalse,
+      );
+      expect(draftCache.sessionDraft('dev-1', 's-absent'), isNull);
+      expect(sectionCache.sessionViewportAnchor('dev-1', 's-absent'), isNull);
+
+      final bumpedAt = DateTime.utc(2026, 2, 2);
+      expect(
+        sectionCache.applyUserMessageAccepted('dev-1', 's1', timestamp: bumpedAt),
+        isTrue,
+      );
+      final session = sectionCache.contextFor('dev-1').unscopedConversations.sessions.single;
+      expect(session.lastMessageAt, bumpedAt);
+    });
+
     test('sidebarSnapshotFor builds workspace and unscoped groups', () {
       final ctx = sectionCache.contextFor('dev-1');
       sectionCache.updateContext(

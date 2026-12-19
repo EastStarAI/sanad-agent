@@ -25,7 +25,6 @@ import '../plugins/plugin_manager.dart';
 import '../core/models/tool_call.dart';
 import '../core/utils/scrubber.dart';
 import '../core/utils/turn_stage_trace.dart';
-import '../core/provider_runtime/runtime_recovery_exception.dart';
 import '../core/provider_thinking/thinking_route_preference.dart';
 import '../core/provider_thinking/thinking_route_preference_store.dart';
 import '../core/provider_thinking/thinking_selection_resolver.dart';
@@ -82,7 +81,7 @@ class PendingSteerDeliveryCommit {
   });
 }
 
-class AgentRunner
+class AgentRunner with ModelStepImagePreparationHost
     implements
         RunnerRecoveryHost,
         RunnerCompactionHost,
@@ -223,17 +222,6 @@ class AgentRunner
   /// True between turn admission and the end of that turn's entry point.
   /// Only an admitted turn may move [_turnCapabilityProfile] to a new route.
   bool _turnCapabilityProfileAdmitted = false;
-
-  static bool _profileMatchesRoute(
-    RouteCapabilityProfile? profile,
-    String? providerInstanceId,
-    String? modelId,
-  ) =>
-      profile != null &&
-      providerInstanceId != null &&
-      modelId != null &&
-      profile.providerInstanceId.trim() == providerInstanceId.trim() &&
-      profile.modelId.trim() == modelId.trim();
 
   /// Completes once the most recently cancelled turn stream has unwound.
   @visibleForTesting
@@ -733,6 +721,7 @@ class AgentRunner
 
   void _beginModelStep() {
     currentModelStepId = 'model_step_${const Uuid().v4()}';
+    beginModelStepImagePreparation(attachmentStore, cancellationScope);
     _metricsTracker?.beginInvocation();
     _contextUsageSnapshotFuture = null;
     _compactionOrchestrator.confirmedWireProof = null;
@@ -810,6 +799,7 @@ class AgentRunner
 
       return response;
     } finally {
+      disposeModelStepImagePreparation();
       _turnRoute.setTurnRequestId(null);
       _turnCapabilityProfileAdmitted = false;
     }
@@ -890,7 +880,7 @@ class AgentRunner
     final mId = routing.model ?? _turnRoute.effectiveModel;
 
     final existingProfile = _turnCapabilityProfile;
-    final matchesRoute = _profileMatchesRoute(existingProfile, pId, mId);
+    final matchesRoute = existingProfile?.matchesRoute(pId, mId) ?? false;
 
     final profile = matchesRoute
         ? existingProfile
@@ -933,11 +923,8 @@ class AgentRunner
       cancellationScope: cancellationScope,
       routeCapabilitySnapshot: profile?.rawOverride,
       routeCapabilityProfile: profile,
-      attachmentStore:
-          _attachmentStore ??
-          (getIt.isRegistered<AttachmentStore>()
-              ? getIt<AttachmentStore>()
-              : null),
+      attachmentStore: attachmentStore,
+      imagePreparationContext: stepImagePreparationContext,
     );
   }
 
@@ -1056,8 +1043,10 @@ class AgentRunner
 
     _steerCoordinator.drainPreApiSteer(RunnerSteerCallbacks(this));
 
-    var effectiveHistory = await _prepareProviderHistory(
-      runtimeSystemPrompt: runtimeSystemPrompt,
+    final applyLeakInstruction = continuation.takeLeakInstruction();
+    var effectiveHistory = await continuation.withLeakInstructionFrom(
+      () => _prepareProviderHistory(runtimeSystemPrompt: runtimeSystemPrompt),
+      applyLeakInstruction,
     );
 
     final routing = _turnRoute.resolveTurnRouting();
@@ -1239,8 +1228,9 @@ class AgentRunner
           finalizeMissing('route_failover');
         }
         try {
-          effectiveHistory = await _prepareProviderHistory(
-            runtimeSystemPrompt: runtimeSystemPrompt,
+          effectiveHistory = await continuation.withLeakInstructionFrom(
+            () => _prepareProviderHistory(runtimeSystemPrompt: runtimeSystemPrompt),
+            applyLeakInstruction,
           );
         } catch (prepError) {
           finalizeMissing('no_provider_usage');
@@ -1299,7 +1289,13 @@ class AgentRunner
         if (currentModelStepId != null) 'model_step_id': currentModelStepId,
       },
     );
-
+    if (continuation.claimLeakRetryFor(responseMessage)) {
+      _settleProviderRequest();
+      return await _getNextResponse(
+        runtimeSystemPrompt: runtimeSystemPrompt,
+        continuation: continuation,
+      );
+    }
     if (RunnerStreamCoordinator.hasPersistableAssistantState(responseMessage)) {
       history.add(responseMessage);
       await pluginManager.notifyMessage(responseMessage);
@@ -1574,22 +1570,15 @@ class AgentRunner
     int attempt = 0,
     List<Message>? failedProviderProjection,
     List<ToolSchema>? failedProviderTools,
-  }) async {
-    try {
-      return await _handleRuntimeFailure(
-        error,
-        providerInstanceId: providerInstanceId,
-        modelId: modelId,
-        attempt: attempt,
-        streamStarted: streamStarted,
-        failedProviderInstanceIds: {},
-        failedProviderProjection: failedProviderProjection,
-        failedProviderTools: failedProviderTools,
-      );
-    } on RuntimeRecoveryRequired {
-      return false;
-    }
-  }
+  }) => _recoveryCoordinator.debugTryOverflowCompactionRecovery(
+    error: error,
+    providerInstanceId: providerInstanceId,
+    modelId: modelId,
+    streamStarted: streamStarted,
+    attempt: attempt,
+    failedProviderProjection: failedProviderProjection,
+    failedProviderTools: failedProviderTools,
+  );
 
   // --- RunnerRecoveryHost, RunnerCompactionHost, RunnerResumeHost ---
 
@@ -1661,7 +1650,7 @@ class AgentRunner
     String? providerInstanceId,
     String? modelId,
   ) =>
-      _profileMatchesRoute(_turnCapabilityProfile, providerInstanceId, modelId);
+      _turnCapabilityProfile?.matchesRoute(providerInstanceId, modelId) ?? false;
 
   @override
   void resolveTurnCapabilityProfile({
@@ -1733,6 +1722,7 @@ class AgentRunner
 
   @override
   void endTurnCapabilityAdmission() {
+    disposeModelStepImagePreparation();
     _turnCapabilityProfileAdmitted = false;
   }
 

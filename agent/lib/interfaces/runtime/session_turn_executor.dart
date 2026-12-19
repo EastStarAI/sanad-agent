@@ -27,6 +27,7 @@ import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/engine/runtime/steer_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/session_turn_steer_delivery.dart';
+import 'package:sanad_agent/interfaces/runtime/failed_turn_pending_close_coordinator.dart';
 
 class ActiveRun {
   final String sessionId;
@@ -144,6 +145,20 @@ class SessionTurnExecutor {
   final void Function(GatewayResponse) emitResponse;
   final PersistedRuntimeStateRepository? Function() getPersistedState;
 
+  late final FailedTurnPendingCloseCoordinator _pendingCloseCoordinator =
+      FailedTurnPendingCloseCoordinator(
+        getPersistedState: getPersistedState,
+        getRecovery: () => getIt.isRegistered<RuntimeRecoveryService>()
+            ? getIt<RuntimeRecoveryService>()
+            : null,
+        emitResponse: emitResponse,
+      );
+
+  /// Retries any rolled-back failed-turn close against its durable owner before
+  /// admission decides to run or queue the next inbound event.
+  Future<bool> retryPendingFailedTurnCloseBeforeAdmission(GatewayEvent event) =>
+      _pendingCloseCoordinator.retryBeforeAdmission(event);
+
   /// Publishes this turn's live events — tool lifecycle, thought and reasoning
   /// deltas, the in-flight snapshot, and the completed pre-steer segment —
   /// behind this executor's own run-ownership check, so admission stays here.
@@ -248,6 +263,7 @@ class SessionTurnExecutor {
     )
     onRecoveryRequired,
     required FutureOr<void> Function() onTurnComplete,
+    FutureOr<void> Function()? onTurnClosed,
   }) async {
     final runtimeOrchestrator = getIt<LocalRuntimeOrchestrator>();
     final sessionManager = getIt<SessionManager>();
@@ -658,6 +674,36 @@ class SessionTurnExecutor {
           sessionManager.clearInFlightSnapshot(event.sessionId);
         }
       }
+    } on RuntimeTurnFailed catch (failure) {
+      if (activeRun == null || activeRun.stopRequested || !ownsRun(activeRun)) {
+        return;
+      }
+      final target = activeRun;
+      await _pendingCloseCoordinator.closeTurn(
+        sessionId: event.sessionId,
+        platformId: event.platformId,
+        runId: target.runId,
+        generation: target.generation,
+        workItemId: target.workItemId,
+        turnId: target.turnId,
+        record: failure.record,
+        history: agentRunner.history,
+        requestId: turnRequest.requestId,
+        model: agentRunner.activeModel,
+        modelDisplay: agentRunner.activeModelDisplay,
+        provider: agentRunner.activeProvider,
+        modelStepId: agentRunner.currentModelStepId,
+        usage: agentRunner.lastUsage,
+        runtimeMs: agentRunner.runtimeMs,
+        invalidateRun: () {
+          target.invalidated = true;
+          final snapshotRunId = sessionManager.inFlightRunId(event.sessionId);
+          if (snapshotRunId == null || snapshotRunId == target.runId) {
+            sessionManager.clearInFlightSnapshot(event.sessionId);
+          }
+        },
+        onTurnClosed: onTurnClosed,
+      );
     } on ThinkingSelectionException catch (e) {
       if (activeRun == null || !ownsRun(activeRun)) {
         return;
@@ -888,14 +934,8 @@ class SessionTurnExecutor {
     );
   }
 
-  String? _findLatestDurableTurnId(String sessionId) {
-    final messages = getIt<SessionManager>().getMessages(sessionId);
-    for (final message in messages.reversed) {
-      final turnId = MessageHistoryIdentity.read(message).turnId;
-      if (turnId.isNotEmpty) return turnId;
-    }
-    return null;
-  }
+  String? _findLatestDurableTurnId(String sessionId) =>
+      getIt<SessionManager>().latestActiveTurnId(sessionId);
 
   Message? _findDurableMessage({
     required String sessionId,
@@ -906,25 +946,17 @@ class SessionTurnExecutor {
   }) {
     final trace = TurnStageTrace.current;
     final watch = trace?.begin();
-    final messages = getIt<SessionManager>().getMessages(sessionId);
-    Message? found;
-    for (final message in messages.reversed) {
-      if (message.role != role) continue;
-      final metadata = message.metadata;
-      if (requestId != null && metadata?['request_id'] == requestId) {
-        found = message;
-        break;
-      }
-      if (runId != null && metadata?['run_id'] == runId) {
-        found = message;
-        break;
-      }
-    }
+    final found = getIt<SessionManager>().latestActiveDurableMessage(
+      sessionId: sessionId,
+      role: role,
+      requestId: requestId,
+      runId: runId,
+    );
     recordDurableMessageLookupTrace(
       trace,
       watch,
       stage,
-      messages,
+      found == null ? 0 : 1,
       found != null,
     );
     return found;

@@ -197,6 +197,7 @@ Normal reads use `history_status = 'active'` ordered by `id`. Audit or recovery 
 - Separate steered and send-now promoted rows are ordinary root-user rows (`input_kind: root_turn`): each owns its own `message_id`, carries a raw `request_id`, and is replay-eligible. Legacy embedded steer rows retain `input_kind: steer` and stay read-only and non-replayable; schema initialization never rewrites them.
 - Session-record reads return route, workspace, title, lineage, ordering, and revision columns without querying or decoding `messages`. Full hydration is explicit and may reuse a bounded in-memory history only while its stored revision equals `sessions.history_revision`.
 - The terminal commit is the only writer of `metadata.terminal_work_item_id` and `metadata.terminal_generation`. Stamping an existing row in place bumps `sessions.history_revision` in the same transaction, so a revision-keyed history cache cannot serve the unstamped copy. `SessionMessageRepository` history rewrites carry the stored stamp forward to any replacement with the same `message_id` that lacks one (Task 111).
+- Terminal provider or deterministic local failures persist one display-only assistant row in `messages` with no schema DDL: `metadata.display_kind = failed_turn` and the descriptor/root identity fields live in message metadata. The same atomic transaction transitions the owned work item to `cancelled`, deletes the session recovery-notice row, and recomputes the execution snapshot. Descriptor `actions` always include `retry` for every failure class, while `change_provider` keeps each class's existing `uiActions` behavior and order; the row is excluded from provider history, compaction, terminal classification, fork terminality, search, and replay-root selection, and a soft rewind supersedes it with the replaced tail.
 - A top-level `metadata`-only patch updates the existing row in place because compaction summaries and semantic anchors exclude that envelope. Role, content, tool, reasoning, and provider-state changes still rewrite the changed suffix so an unsafe summary cannot remain active.
 
 ### 3.2.1. `session_compaction_operations` Table (Plan 53b — implemented Gate B1)
@@ -459,7 +460,7 @@ history; the progressive backfill fills them after the database is serving.
 
 ## 4. Provider Tables in `state.db` (Plan 29)
 
-Three tables created inside `state.db` (no separate database file) by `AgentStateDatabase`. They store the **Template/Instance** model that separates static provider templates (`ProviderProfile` in `ProviderRegistry`) from user-created connections (`ProviderInstance`). The schema is owned by the single `AgentStateDatabase` connection and accessed via `ProviderInstanceRepository` (`sanad-agent/agent/lib/core/provider_runtime/provider_instance_repository.dart`), which shares that connection with `SessionDB`. Secrets never live here — they are stored only in the `SecretStore` (the Agent vault `providers:` namespace), keyed by instance UUID.
+Four tables created inside `state.db` (no separate database file) by `AgentStateDatabase`. They store the **Template/Instance** model that separates static provider templates (`ProviderProfile` in `ProviderRegistry`) from user-created connections (`ProviderInstance`), plus the durable provider dispatch hold. The schema is owned by the single `AgentStateDatabase` connection and accessed via `ProviderInstanceRepository` (`sanad-agent/agent/lib/core/provider_runtime/provider_instance_repository.dart`), which shares that connection with `SessionDB`. Secrets never live here — they are stored only in the `SecretStore` (the Agent vault `providers:` namespace), keyed by instance UUID.
 
 ### 4.1. Entity-Relationship
 
@@ -467,6 +468,7 @@ Three tables created inside `state.db` (no separate database file) by `AgentStat
 erDiagram
     provider_instances ||--o{ provider_model_cache : "caches models"
     provider_instances ||--o{ recent_model_selections : "records picks"
+    provider_instances ||--o{ provider_dispatch_holds : "holds usage window"
 
     provider_instances {
         text id PK "UUID"
@@ -554,6 +556,17 @@ Last 5 model picks across the runtime (Plan 29 §10.4). Joined with `provider_in
 
 ---
 
+### 4.5. `provider_dispatch_holds`
+
+Durable provider-instance hold for a validated usage-window reset (Issue 442). The closed account window belongs to the provider instance, not to a session notice: the row survives a Stop, a route change and a daemon restart, is applied before admission even when the instance's local RPM limit is disabled, and is never shortened by a shorter later hint. It holds no secrets and is not foreign-keyed, so a hold row cannot outlive its meaning through a cascade while the instance is temporarily absent.
+
+| Column | Type | Constraints | Description |
+|---|---|---|---|
+| `provider_instance_id` | `TEXT` | Primary Key | Provider instance the hold applies to |
+| `hold_until` | `TEXT` | Not-null | Canonical UTC ISO8601 instant until which dispatch is held |
+
+`ProviderDispatchHoldRepository` (`agent/lib/core/provider_runtime/provider_dispatch_hold_repository.dart`) owns reads and writes; `ProviderRateLimiter` restores it before admission and `RuntimeRecoveryService` publishes a later effective instant to matching live waiting notices immediately when another session extends it.
+
 ## 5. Persisted Runtime State Tables (post-Plan 30)
 
 `session_runtime_notices` remains the durable source for active recovery banners. `session_suspended_runs` and `session_pending_runs` are legacy compatibility tables from the early Plan 30 draft; the durable work-state source of truth is now `session_work_items`. They remain documented here only because existing databases may still contain them during migration work.
@@ -619,6 +632,7 @@ Every non-`cleared` row is projected into a session-history query, so the durabl
 | `limit_rpm` | `INTEGER` | | Rate-limit value (requests/min) |
 | `retry_attempt` | `INTEGER` | | 1-based automatic-retry attempt the notice describes. Null for a row written before the counter existed, which reads as "unknown budget" |
 | `retry_budget` | `INTEGER` | | Automatic-retry budget for the notice's reason. With `retry_attempt` it keeps `retrying (n/N)` and the blocked-vs-retrying decision intact across a daemon restart |
+| `wait_kind` | `TEXT` | | How the deadline reads (Issue 442). Nullable; `usage_reset` marks a validated provider usage-window reset; null is an ordinary wait, and a row written before the column existed keeps that meaning |
 | `actions` | `TEXT` | Not-null, default `'[]'` | JSON array of UI action names |
 | `created_at` | `TEXT` | Not-null | ISO8601 |
 | `updated_at` | `TEXT` | Not-null | ISO8601 |
@@ -1050,8 +1064,8 @@ After readiness:
 | `attachments_schema.dart` | `user_attachments`, the v2 rebuild, and the message-ownership trigger |
 | `scheduling_schema.dart` | `scheduled_tasks`, its additive Task 112 and Task 139 migrations, and `scheduled_task_runs` with its `(schedule_id, run_at DESC)` index |
 | `workspaces_schema.dart` | `workspaces`, plus the additively created `workspace_security_policies` table |
-| `runtime_work_schema.dart` | `suspended_checkpoints`, persisted runtime state, work items, pending steers and send-now receipts, stop-recovery outcomes, execution snapshots, route transitions |
-| `provider_schema.dart` | `provider_instances`, `provider_model_cache`, `recent_model_selections` |
+| `runtime_work_schema.dart` | `suspended_checkpoints`, persisted runtime state, work items, pending steers and send-now receipts, stop-recovery outcomes, execution snapshots, route transitions, and the additive notice columns (`session_runtime_notices.wait_kind`) |
+| `provider_schema.dart` | `provider_instances`, `provider_model_cache`, `recent_model_selections`, and the additive `provider_dispatch_holds` table |
 | `compaction_schema.dart` | session projection revisions and `session_compaction_operations` |
 | `maintenance_schema.dart` | `agent_maintenance_state` |
 | `user_secrets_schema.dart` | `user_secret_metadata`: the non-secret metadata of a stored user secret (Task 140), appended last |
@@ -1079,6 +1093,8 @@ Task 153 extends all four snapshots by the same two nullable columns: `session_r
 Plan 566 extends all four snapshots additively in `runtime_work_schema.dart`: the two nullable `session_pending_steers` columns `delivery_mode` and `send_now_request_id` (appended after `history_revision`), the `idx_session_pending_steers_message (session_id, message_id)` index, and the `session_pending_steer_send_now_receipts` table with its primary-key autoindex and session foreign key. No existing column, index, trigger, or row is rewritten; legacy pending rows keep both new columns null (and any null `message_id` is not backfilled), remain readable, and are promoted as siblings with a fresh UUID when another target promotes; direct send-now targeting of a null-id row returns `not_found` without mutation.
 
 Plan 622 extends all four snapshots by one additive nullable column in `runtime_work_schema.dart`: `session_pending_steers.attachment_ids` appended after `send_now_request_id`. No existing object, row, or snapshot field otherwise moves; text-only and legacy rows keep it null.
+
+Issue 442 extends all four snapshots by one additive object and one additive nullable column: `provider_dispatch_holds` (`provider_instance_id TEXT PRIMARY KEY`, `hold_until TEXT NOT NULL`) with its primary-key autoindex, created in `provider_schema.dart`, and `session_runtime_notices.wait_kind` (`TEXT`, nullable) appended after `retry_budget` through `safeAddColumn` in `runtime_work_schema.dart`. No existing object, column order, index, trigger, row, or foreign key otherwise moves; `sqlite_master` object count moves from 54 to 55 in every snapshot.
 
 Committed snapshots live in `agent/test/evolution/fixtures/agent_state/*.schema.txt`; the legacy inputs are the sibling `*.sql.txt` files and contain synthetic placeholders only — no user data or secrets. The legacy payloads carry a trailing `.txt` so no final path component ends in `.sql`: the private Production deploy archives this repository and its host-side artifact check rejects archive members ending in `pem`, `key`, `p12`, `pfx`, `dump`, or `sql`. `agent/test/guards/deploy_artifact_suffix_guard_test.dart` enforces that naming rule over every tracked file, with only `client/release/shared/dsa_pub.pem` allowlisted because both clients embed it.
 

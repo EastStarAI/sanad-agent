@@ -15,6 +15,16 @@ class RuntimeNotice extends Equatable {
   final List<String> actions;
   final int? executionRevision;
 
+  /// How the deadline is meant to be read. `usage_reset` is a validated
+  /// provider usage-window reset: the card shows the absolute reset time
+  /// instead of a seconds countdown.
+  final String? waitKind;
+
+  /// Whether this notice describes a closed provider usage window.
+  bool get isUsageWindowReset => waitKind == usageResetWaitKind;
+
+  static const String usageResetWaitKind = 'usage_reset';
+
   const RuntimeNotice({
     required this.sessionId,
     this.requestId,
@@ -29,6 +39,7 @@ class RuntimeNotice extends Equatable {
     this.requestsPerMinuteLimit,
     this.actions = const <String>[],
     this.executionRevision,
+    this.waitKind,
   });
 
   bool get isWaiting => status == 'waiting';
@@ -53,6 +64,7 @@ class RuntimeNotice extends Equatable {
       requestsPerMinuteLimit: (limitMap['requests_per_minute'] as num?)?.toInt(),
       actions: (json['actions'] as List?)?.map((value) => value.toString()).toList() ?? const <String>[],
       executionRevision: (json['execution_revision'] as num?)?.toInt(),
+      waitKind: json['wait_kind']?.toString(),
     );
   }
 
@@ -79,5 +91,6 @@ class RuntimeNotice extends Equatable {
     requestsPerMinuteLimit,
     actions,
     executionRevision,
+    waitKind,
   ];
 }

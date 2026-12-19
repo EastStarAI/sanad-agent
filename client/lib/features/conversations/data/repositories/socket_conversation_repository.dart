@@ -28,6 +28,7 @@ class SocketConversationRepository
     implements
         ConversationRepository,
         ConversationResynchronizationSource,
+        ConversationDeviceReadinessSource,
         ConversationOpenHistoryRefreshSource,
         AttachmentSendRepository,
         AttachmentReplayRepository {
@@ -42,6 +43,15 @@ class SocketConversationRepository
       return (registry as ConversationResynchronizationSource).resynchronizations;
     }
     return const Stream<DeviceConfig>.empty();
+  }
+
+  @override
+  bool isDeviceReadyForRefresh(DeviceConfig agent) {
+    final registry = _clientRegistry;
+    final client = registry is ConversationClientLookupSource
+        ? (registry as ConversationClientLookupSource).existingConversationClientForAgentId(agent.id)
+        : _clientFor(agent);
+    return client != null && client.config.isOnline && client.isConnected;
   }
 
   @override
@@ -219,6 +229,7 @@ class SocketConversationRepository
     required List<Map<String, dynamic>> attachments,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
     SendLatencyStamp? sendStamp,
+    void Function(int fileIndex, double progress)? onAttachmentUploadProgress,
   }) {
     final client = _clientFor(agent);
     if (client is! AttachmentSendClient) {
@@ -235,6 +246,7 @@ class SocketConversationRepository
       attachments: attachments,
       intent: intent,
       sendStamp: sendStamp,
+      onAttachmentUploadProgress: onAttachmentUploadProgress,
     );
   }
 
@@ -336,6 +348,7 @@ class SocketConversationRepository
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) => _clientFor(agent).replayTurn(
     sessionId: sessionId,
     targetRequestId: targetRequestId,
@@ -349,6 +362,7 @@ class SocketConversationRepository
     thinkingMode: thinkingMode,
     confirmedReplayUnsafe: confirmedReplayUnsafe,
     confirmedDropSteers: confirmedDropSteers,
+    requireLatestRoot: requireLatestRoot,
   );
 
   @override
@@ -367,6 +381,7 @@ class SocketConversationRepository
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) {
     final client = _clientFor(agent);
     if (client is! AttachmentReplayClient) {
@@ -392,6 +407,7 @@ class SocketConversationRepository
       thinkingMode: thinkingMode,
       confirmedReplayUnsafe: confirmedReplayUnsafe,
       confirmedDropSteers: confirmedDropSteers,
+      requireLatestRoot: requireLatestRoot,
     );
   }
 

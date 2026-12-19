@@ -75,6 +75,28 @@ input uses the database append operation and updates the runner-owned list with
 the returned canonical message rather than reloading and comparing the full
 prefix before the first provider request.
 
+Turn admission never reads full history for identity checks.
+`SessionTurnExecutor._findDurableMessage` and `_findLatestDurableTurnId` resolve
+through bounded single-row lookups owned by `SessionMessageRepository`
+(`latestActiveDurableMessage` for a matching active turn by `requestId` or
+`runId`, `latestActiveTurnId` for the newest active turn id) delegated through
+`SessionDB` and `SessionManager`, instead of decoding the session's active
+message list. `latestActiveTurnId` lets SQL pick the newest qualifying row but
+decodes the identity through `MessageHistoryIdentity.fromRow`, because
+`json_extract` maps JSON booleans to `1`/`0` while the legacy reader used Dart
+string form (`true`/`false`). `LIMIT 1` bounds returned rows and Dart decoding,
+not SQLite scan work: a fresh request id miss can still scan the session's
+active rows and parse their JSON to filter role and identity. The trace
+`find_durable_message` and `post_commit_lookup` markers report the bounded
+result row count (0 or 1).
+
+The `session_history` envelope derives session/fork identity, title, metadata,
+and cursor/revision propagation from the metadata-only session record
+(`getSessionRecord`) plus the bounded history page read; the envelope path never
+hydrates full session history through `getSession`. History snapshot reuse and
+revision validation for turn execution are unchanged and remain owned by
+`SessionManager`.
+
 ---
 
 ## 2. Environment Adaptability (`EnvironmentHints`)
@@ -284,6 +306,13 @@ Consequently a late retry, failure, or notice from A cannot replace B's recovery
 state, and B cannot erase the stopped reason that A needs to exit its own retry
 loop. `AgentRunner` receives the orchestrator-owned run id once and preserves it
 across provider retries, tool continuations, and recursive model calls.
+`RecoveryResumeScheduler` owns when a waiting turn may be woken: the cancelable
+retry wait (exact UTC deadline, no jitter on a validated provider reset, UTC
+recheck and later-hold recheck on fire) and the restored auto-resume timers
+(bound to the scheduled run, request and deadline, claiming an overdue wait
+once through the durable work-ownership check). `RecoveryNoticeCopy` owns the
+default notice title, message and action policy derived from the failure
+reason.
 
 To achieve runtime hardening and durable state, the local agent daemon uses SQLite as a first-class state machine:
 
@@ -709,7 +738,7 @@ Handlers receive `orchestrator`, `runtimeRecovery`, `config`, `agentRuntime`, `p
 
 Wire-name translation is its own owner. `protocol/canonical_command_translator.dart` holds the accepted command set and the canonical event each accepted command produces — the payload-only, session-scoped, and device-directed tables plus the envelope merge of `device_id` / `request_id` — and `SanadProtocolBridge.handleCommand` only dispatches the event it returns (`null` means no owner handles the command). An accepted command's canonical type is its own wire name, so adding a command touches exactly one translator table or branch instead of the bridge.
 
-Session history is projected in two owners behind the handler. `handlers/session_history/session_history_projector.dart` turns durable page rows into canonical history rows — row shapes, stable event ids, terminal-classification input, and the latest context-usage projection — from explicit inputs (page rows, following message, base time, session metadata, active continuation). `handlers/session_history/history_row_placement.dart` decides where the compaction-lifecycle, fork-marker, and automatic-failover rows sit on a page and builds those synthetic rows; `SessionQueryHandler` only resolves the page and runtime state and assembles the envelope. `handlers/support/session_runtime_projection.dart` shares the pending-request, execution-snapshot, runtime-notice, and session-payload lookups between history and `SessionStatusHandler`, while `SessionMessageRepository`/`SessionManager` own whole-session projected counts and latest-compaction selection (`evolution/compaction/compaction_history_anchor.dart` is shared with history placement).
+Session history is projected in two owners behind the handler. `handlers/session_history/session_history_projector.dart` turns durable page rows into canonical history rows — row shapes, stable event ids, terminal-classification input, and the latest context-usage projection — from explicit inputs (page rows, following message, base time, session metadata, active continuation). `handlers/session_history/history_row_placement.dart` decides where the compaction-lifecycle, fork-marker, and automatic-failover rows sit on a page and builds those synthetic rows; `SessionQueryHandler` only resolves the page and runtime state and assembles the envelope from the metadata-only session record (`getSessionRecord`) without full-history hydration. `handlers/support/session_runtime_projection.dart` shares the pending-request, execution-snapshot, runtime-notice, and session-payload lookups between history and `SessionStatusHandler`, while `SessionMessageRepository`/`SessionManager` own whole-session projected counts and latest-compaction selection (`evolution/compaction/compaction_history_anchor.dart` is shared with history placement).
 
 #### AgentRunner (`agent/lib/engine/`)
 
@@ -733,7 +762,7 @@ Collaborators read live state through `CheckpointContext` and mutate history via
 
 #### SessionRunOrchestrator (`agent/lib/interfaces/runtime/`)
 
-`session_run_orchestrator.dart` (~1.45k lines) is the lifecycle coordinator and the sole admission and active-run authority. Specialized lifecycle steps are in dedicated coordinators:
+`session_run_orchestrator.dart` (~1.32k lines) is the lifecycle coordinator and the sole admission and active-run authority. Specialized lifecycle steps are in dedicated coordinators:
 
 | Coordinator | Owns | Lines |
 |---|---|---|
@@ -742,6 +771,7 @@ Collaborators read live state through `CheckpointContext` and mutate history via
 | `SessionCompactAdmission` | manual `/compact` admission ordering and typed outcome, with the busy/compaction projections and the compaction-owner barrier injected as typed callbacks | ~185 |
 | `SessionQueueCoordinator` | in-memory `_pendingEvents`, SQLite queue persistence + route overrides on queued/non-terminal work | ~163 |
 | `SessionRecoveryRestorer` | daemon startup recovery, crash classification (re-queue vs block by `tool_replay_safety`), timer/notice rehydration, queue-only bootstrap | ~371 |
+| `SessionStartupRecoveryCoordinator` | startup orchestration around persisted-state restoration: pending stop-draft reconciliation, restorer construction, `decision_ready` reclaim scheduling, and the restore-failure fallback | ~165 |
 | `SessionTurnExecutor` | single turn execution, listener subscriptions via `ActiveRun`, exception routing, durable pending-steer delivery commit, pre-committed root echo suppression, and starting the concurrent title on the first stream signal | 894 |
 | `PrecommittedRootDispatch` | dispatch-time partition of not-yet-dispatched pre-committed promoted roots behind already-dispatched history, clearing of the current root marker before provider context construction, and defense-in-depth reconciliation of orphaned flagged roots on later turn commits | 99 |
 | `TurnEventPublisher` | live tool lifecycle, thought and reasoning deltas, in-flight snapshot projection, completed pre-steer segment — always behind the executor's run-ownership check | 254 |

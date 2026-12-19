@@ -71,7 +71,12 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
 
   bool get _hasCountdown => _remaining != null;
 
+  /// A closed provider usage window names its reset as an absolute local
+  /// time, never as a ticking seconds countdown.
+  bool get _isUsageWindowReset => widget.notice.isUsageWindowReset;
+
   Duration? get _remaining {
+    if (_isUsageWindowReset) return null;
     final resumeAt = widget.notice.resumeAt;
     if (resumeAt != null) {
       final delta = resumeAt.difference(_now);
@@ -85,6 +90,35 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
       return delta.isNegative ? null : delta;
     }
     return null;
+  }
+
+  /// The localized absolute reset time for a closed provider window.
+  String? _usageWindowResetTime(BuildContext context) {
+    if (!_isUsageWindowReset) return null;
+    final resumeAt = widget.notice.resumeAt;
+    if (resumeAt == null) return null;
+    final l10n = AppLocalizations.of(context)!;
+    final time = _formatAbsoluteTime(context, resumeAt.toLocal(), _now);
+    return widget.notice.status == 'blocked'
+        ? l10n.runtimeLimitResetsAt(time)
+        : l10n.runtimeRetryScheduledAt(time);
+  }
+
+  /// Locale time on the same local day, locale medium date and time otherwise.
+  static String _formatAbsoluteTime(
+    BuildContext context,
+    DateTime at,
+    DateTime now,
+  ) {
+    final material = MaterialLocalizations.of(context);
+    final time = material.formatTimeOfDay(
+      TimeOfDay.fromDateTime(at),
+      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
+    final sameDay =
+        at.year == now.year && at.month == now.month && at.day == now.day;
+    if (sameDay) return time;
+    return '${material.formatMediumDate(at)} $time';
   }
 
   DateTime? _deriveRetryDeadline() {
@@ -164,6 +198,13 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
           AppLocalizations.of(
             context,
           )!.runtimeContinuingIn(_formatDuration(_remaining!)),
+              style: bodyStyle,
+            ),
+          ],
+          if (_usageWindowResetTime(context) != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              _usageWindowResetTime(context)!,
               style: bodyStyle,
             ),
           ],

@@ -256,7 +256,8 @@ class ConversationCacheStore {
 
   /// Apply a canonical user-message acceptance: bump the session's
   /// `lastMessageAt`/`updatedAt` and re-sort its section so it moves to the top.
-  void applyUserMessageAccepted(
+  /// Returns whether a loaded section already holds the session.
+  bool applyUserMessageAccepted(
     String deviceId,
     String sessionId, {
     DateTime? timestamp,

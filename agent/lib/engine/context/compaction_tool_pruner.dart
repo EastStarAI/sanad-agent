@@ -201,14 +201,66 @@ class CompactionToolPruner {
     if (mediaBytes is int && mediaBytes > 0) {
       return '[media omitted for compaction summary: $mediaBytes bytes]';
     }
-    final dataUri = RegExp(
-      r'^data:([^;]+);base64,',
-      caseSensitive: false,
-    ).firstMatch(content.trim());
-    if (dataUri != null) {
-      return '[media omitted for compaction summary: ${dataUri.group(1)} data-uri]';
+    final mime = _dataUriMime(content);
+    if (mime != null) {
+      return '[media omitted for compaction summary: $mime data-uri]';
     }
     return null;
+  }
+
+  /// Bounded legacy MIME-prefix parse; never scans the payload body.
+  static String? _dataUriMime(String content) {
+    var start = 0;
+    var end = content.length;
+    while (start < end && content.codeUnitAt(start) <= 0x20) {
+      start++;
+    }
+    while (end > start && content.codeUnitAt(end - 1) <= 0x20) {
+      end--;
+    }
+    if (end - start < 13) return null;
+    const scheme = 'data:';
+    for (var i = 0; i < scheme.length; i++) {
+      final unit = content.codeUnitAt(start + i);
+      final lower = (unit >= 0x41 && unit <= 0x5a) ? unit + 0x20 : unit;
+      if (lower != scheme.codeUnitAt(i)) return null;
+    }
+    final headerStart = start + 5;
+    final limit = end < start + 512 ? end : start + 512;
+    final separator = _indexOfCaseInsensitive(
+      content,
+      ';base64,',
+      headerStart,
+      limit,
+    );
+    if (separator <= headerStart) return null;
+    final mime = content.substring(headerStart, separator);
+    if (mime.isEmpty || mime.contains(';')) return null;
+    return mime;
+  }
+
+  static int _indexOfCaseInsensitive(
+    String value,
+    String needle,
+    int start,
+    int limit,
+  ) {
+    final lastStart = limit - needle.length;
+    for (var i = start; i <= lastStart; i++) {
+      var matched = true;
+      for (var j = 0; j < needle.length; j++) {
+        final a = value.codeUnitAt(i + j);
+        final b = needle.codeUnitAt(j);
+        final lowerA = (a >= 0x41 && a <= 0x5a) ? a + 0x20 : a;
+        final lowerB = (b >= 0x41 && b <= 0x5a) ? b + 0x20 : b;
+        if (lowerA != lowerB) {
+          matched = false;
+          break;
+        }
+      }
+      if (matched) return i;
+    }
+    return -1;
   }
 
   String _toolStatusHint(String content, {bool isError = false}) {

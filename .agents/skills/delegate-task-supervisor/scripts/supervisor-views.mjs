@@ -46,6 +46,7 @@ import {
   queuedStallThreshold,
   queueStallVerdict,
 } from './supervisor-stalls.mjs';
+import { clockNowMs } from './supervisor-test-clock.mjs';
 
 // Queue ages and stall thresholds are often sub-second during a live
 // investigation; printing `0s` for a configured 600ms limit hides the setting.
@@ -61,7 +62,7 @@ export function formatShortDuration(ms) {
  * a silent turn), and the same rule drives the worker's stall notices, so the
  * journal and the read-only surface cannot disagree.
  */
-function describeProgress(manifest, task, now = Date.now()) {
+function describeProgress(manifest, task, now = clockNowMs()) {
   return {
     ...evaluateProgress({ state: task, manifest, now }),
     noticed: task.progressStall ?? null,
@@ -94,7 +95,7 @@ export function queueSnapshot(manifest) {
 // that are already gone — is a real defect worth waking a coordinator for. The
 // verdict itself is `queueStallVerdict`, so the worker journals exactly what a
 // `status` read recomputes.
-export function describeQueuedTask(manifest, id, now = Date.now()) {
+export function describeQueuedTask(manifest, id, now = clockNowMs()) {
   const snapshot = queueSnapshot(manifest);
   const entry = snapshot.queued.find((item) => item.id === id);
   if (!entry) return null;
@@ -105,6 +106,7 @@ export function describeQueuedTask(manifest, id, now = Date.now()) {
     active: snapshot.active,
     maxConcurrency: snapshot.maxConcurrency,
     queuedAt: entry.state.queuedAt ?? null,
+    launchRetryAt: verdict.launchRetryAt,
     queuedForMs: verdict.queuedForMs,
     stallThresholdMs: verdict.thresholdMs,
     stalled: entry.state.queueStall != null || verdict.stalled,
@@ -253,6 +255,9 @@ function resolveSessionDetails(task, manifest) {
     // The daemon session every attempt of this task resumes, when its arguments
     // pin one. A task with no pin starts a fresh session on each attempt.
     pinnedSessionId: task.pinnedSessionId ?? null,
+    // Which route flags the last accepted continue sent, or the explicit
+    // "session route kept" verdict when a pinned continuation resent none.
+    route: formatRouteLine(task),
     cause: cause || '-',
     stateSince: formatIso(stateSince, '[unknown time]'),
     lastProgressAt: formatIso(lastProgressAt, '-'),
@@ -281,12 +286,23 @@ function resolveSessionDetails(task, manifest) {
   };
 }
 
+function formatRouteLine(task) {
+  const flags = task.routeFlags;
+  const parts = [];
+  if (flags?.provider) parts.push(`--provider ${flags.provider}`);
+  if (flags?.model) parts.push(`--model ${flags.model}`);
+  if (flags?.thinkingMode) parts.push(`--thinking-mode ${flags.thinkingMode}`);
+  if (parts.length) return parts.join(' ');
+  return task.routeKept === true ? 'none — session route kept' : '-';
+}
+
 function formatSessionFooter(details) {
   return [
     '--- Session Observability ---',
     `Task ID:            ${details.taskId}`,
     `Session State:      ${details.sessionState}`,
     `Pinned Session:     ${details.pinnedSessionId ?? '-'}`,
+    `Route:              ${details.route}`,
     `Cause:              ${details.cause}`,
     `State Since:        ${details.stateSince}`,
     `Last Progress:      ${details.lastProgressAt}`,

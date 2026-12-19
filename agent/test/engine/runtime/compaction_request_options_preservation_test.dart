@@ -301,7 +301,7 @@ void main() {
         );
 
         expect(loaded, contains(userAttachment.id));
-        expect(loaded[userAttachment.id], base64Encode(validPngBytes));
+        expect(loaded[userAttachment.id]!.base64, base64Encode(validPngBytes));
       },
     );
 

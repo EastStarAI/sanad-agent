@@ -205,15 +205,28 @@ void main() {
     );
   });
 
-  test('generated product bundle contains exactly the selected skills', () {
+  test('generated product bundle contains the selected skills', () {
     expect(
       bundledSkills.map((skill) => skill.id),
-      containsAllInOrder(['skill-creator', 'find-skills', 'agent-browser']),
+      containsAllInOrder([
+        'skill-creator',
+        'find-skills',
+        'agent-browser',
+        'sanad-orchestrator',
+        'sanad-delegate',
+        'delegate-task-supervisor',
+        'sanad-setup',
+      ]),
     );
-    expect(bundledSkills, hasLength(3));
+    expect(bundledSkills, hasLength(7));
     for (final skill in bundledSkills) {
       expect(skill.files.any((file) => file.path == 'SKILL.md'), isTrue);
-      expect(skill.files.any((file) => file.path == 'LICENSE.txt'), isTrue);
+      expect(
+        skill.files.any(
+          (file) => file.path == 'LICENSE.txt' || file.path == 'LICENSE',
+        ),
+        isTrue,
+      );
       for (final file in skill.files) {
         expect(sha256.convert(file.decode()).toString(), file.sha256);
       }

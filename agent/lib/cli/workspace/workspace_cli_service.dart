@@ -8,6 +8,7 @@ import 'package:sanad_agent/capabilities/permissions/workspace_policy_store.dart
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
 
 import '../client/local_gateway_cli_client.dart';
+import '../client/local_gateway_client_connector.dart';
 import '../discovery/local_gateway_discovery.dart';
 import '../fallback/standalone_fallback_strategy.dart';
 import 'cli_workspace_state.dart';
@@ -115,7 +116,7 @@ class WorkspaceCliService {
       );
 
       if (mode == CliRuntimeMode.gateway) {
-        final client = await LocalGatewayCliClient.discoverAndConnect(
+        final client = await LocalGatewayClientConnector.discoverAndConnect(
           urlOverride: gatewayUrl,
           sanadHomeOverride: effectiveHome,
         );

@@ -86,6 +86,17 @@ class ProviderSchema {
       'ALTER TABLE provider_model_cache ADD COLUMN last_error_detail TEXT',
     );
 
+    // ── Issue 442: durable provider dispatch holds ────────────────────────
+    // A closed usage window belongs to the account behind an instance, so the
+    // hold is provider state rather than a session notice and survives a stop,
+    // a route change and a daemon restart.
+    db.execute('''
+      CREATE TABLE IF NOT EXISTS provider_dispatch_holds (
+        provider_instance_id TEXT PRIMARY KEY,
+        hold_until TEXT NOT NULL
+      );
+    ''');
+
     // ── Plan 29: recent_model_selections ──────────────────────────────────
     db.execute('''
       CREATE TABLE IF NOT EXISTS recent_model_selections (

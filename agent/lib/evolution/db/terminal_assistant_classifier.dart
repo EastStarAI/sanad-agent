@@ -17,6 +17,7 @@ class TerminalAssistantClassifier {
 
   static bool isCandidate(Message message) =>
       message.role == MessageRole.assistant &&
+      !MessageHistoryIdentity.isDisplayOnlyFailedTurn(message) &&
       message.metadata?['superseded_by_steer'] != true &&
       (message.toolCalls == null || message.toolCalls!.isEmpty);
 
@@ -63,6 +64,7 @@ class TerminalAssistantClassifier {
 (json_extract($alias.data, '\$.role') = 'assistant'
  AND COALESCE(json_array_length(json_extract($alias.data, '\$.toolCalls')), 0) = 0
  AND COALESCE(json_extract($alias.data, '\$.metadata.superseded_by_steer'), 0) != 1
+ AND COALESCE(json_extract($alias.data, '\$.metadata.display_kind'), '') != '${MessageHistoryIdentity.failedTurnDisplayKind}'
  AND (
    json_extract($alias.data, '\$.metadata.$workItemIdKey') IS NOT NULL
    OR COALESCE((

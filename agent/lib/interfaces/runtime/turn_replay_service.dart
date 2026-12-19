@@ -13,6 +13,7 @@ enum TurnReplayInspectionFailure {
   targetNotReplayableInput,
   identityIncomplete,
   historyRevisionMismatch,
+  notLatestRoot,
 }
 
 class TurnReplayAdmission {
@@ -79,6 +80,7 @@ class TurnReplayService {
     String? targetMessageId,
     String? targetTurnId,
     int? expectedHistoryRevision,
+    bool requireLatestRoot = false,
   }) {
     final session = _sessionManager.getSession(sessionId);
     if (session == null) {
@@ -178,6 +180,15 @@ class TurnReplayService {
         historyRevision: session.historyRevision,
       );
     }
+    if (requireLatestRoot &&
+        _hasNewerReplayRoot(messages, targetIndex)) {
+      return _failure(
+        sessionId,
+        targetRequestId,
+        TurnReplayInspectionFailure.notLatestRoot,
+        historyRevision: session.historyRevision,
+      );
+    }
 
     final tail = messages.skip(targetIndex + 1);
     final containsSteers = tail.any(MessageHistoryIdentity.containsTurnSteers);
@@ -260,6 +271,15 @@ class TurnReplayService {
       replacementTurnId: commit.replacementTurnId,
       replacementMessageId: commit.replacementMessageId,
     );
+  }
+
+  static bool _hasNewerReplayRoot(List<Message> messages, int targetIndex) {
+    for (var index = messages.length - 1; index > targetIndex; index--) {
+      final message = messages[index];
+      if (!MessageHistoryIdentity.isRootUser(message)) continue;
+      if (MessageHistoryIdentity.read(message).replayEligible) return true;
+    }
+    return false;
   }
 
   static bool _matchesEmbeddedSteer(

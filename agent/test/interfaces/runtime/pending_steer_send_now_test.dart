@@ -1910,10 +1910,9 @@ model_capabilities:
     'queued file promoted through text-only Steer action serializes once on the provider wire',
     () async {
       final outgoingRequests = <Map<String, dynamic>>[];
-      const queuedBytes = <int>[
-        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
-        0x71, 0x75, 0x65, 0x75, 0x65, 0x64,
-      ];
+      final queuedBytes = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
+      );
       installRealWireAdapter(
         outgoingRequests,
         finalAnswer: 'Queued file answered',
@@ -2056,14 +2055,12 @@ model_capabilities:
     'send-now two-root file batch serializes file parts once each in one provider wire request',
     () async {
       final outgoingRequests = <Map<String, dynamic>>[];
-      const firstBytes = <int>[
-        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
-        0x01, 0x02, 0x03, 0x04,
-      ];
-      const secondBytes = <int>[
-        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
-        0x05, 0x06, 0x07, 0x08,
-      ];
+      final firstBytes = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNg+M8AAAICAQB7CYF4AAAAAElFTkSuQmCC',
+      );
+      final secondBytes = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGNgYPgPAAEDAQAIicLsAAAAAElFTkSuQmCC',
+      );
       installRealWireAdapter(
         outgoingRequests,
         finalAnswer: 'File batch answered',

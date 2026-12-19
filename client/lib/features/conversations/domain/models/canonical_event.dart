@@ -92,8 +92,39 @@ class CanonicalEvent {
   /// A steer whose cancellation is still awaited: the published turn still
   /// reports a pending steer and no cancel outcome has settled yet.
   bool get awaitsSteerCancellation {
-    return metadata?['pending_steer_state']?.toString() == 'pending' &&
-        metadata?['pending_cancel_outcome'] == null;
+    return metadata?['pending_steer_state']?.toString() == 'pending' && metadata?['pending_cancel_outcome'] == null;
+  }
+
+  /// Whether this is a durable display-only failed-turn card.
+  bool get isFailedTurn => kind == EventKind.error && metadata?['display_kind']?.toString().trim() == 'failed_turn';
+
+  String get failedTurnTitle => _metadataText('title') ?? '';
+
+  String get failedTurnMessage => _metadataText('message') ?? '';
+
+  String? get failedTurnProviderMessage => _metadataText('provider_message');
+
+  String? get failedTurnProviderInstanceId => _metadataText('provider_instance_id');
+
+  String? get failedTurnProviderDisplayName => _metadataText('provider_display_name');
+
+  String? get failedTurnModel => _metadataText('model') ?? _metadataText('model_id');
+
+  String? get failedTurnReason => _metadataText('reason');
+
+  String? get repliesToMessageId => _metadataText('replies_to_message_id');
+
+  bool get failedTurnRetryable => metadata?['retryable'] == true;
+
+  List<String> get failedTurnActions {
+    final raw = metadata?['actions'];
+    if (raw is! List) return const [];
+    return raw.map((value) => value.toString().trim()).where((value) => value.isNotEmpty).toList(growable: false);
+  }
+
+  String? _metadataText(String key) {
+    final value = metadata?[key]?.toString().trim();
+    return value == null || value.isEmpty ? null : value;
   }
 
   bool get isReplayableRootTurn {
@@ -307,11 +338,10 @@ class CanonicalEvent {
 
   /// Merges another event into this one (e.g. tool_result into tool_use)
   CanonicalEvent merge(CanonicalEvent other) {
-    final derivedRuntimeMs = other.runtimeMs ??
+    final derivedRuntimeMs =
+        other.runtimeMs ??
         runtimeMs ??
-        (other.timestamp.isAfter(timestamp)
-            ? other.timestamp.difference(timestamp).inMilliseconds
-            : null);
+        (other.timestamp.isAfter(timestamp) ? other.timestamp.difference(timestamp).inMilliseconds : null);
     final otherText = other.text;
     return copyWith(
       text: otherText.isNotEmpty ? otherText : null,
@@ -419,8 +449,7 @@ bool canEnrichToolTerminal(
       existing.revision == null &&
       incoming.revision == null &&
       incoming.status != EventStatus.running &&
-      terminalStatusRank(incoming.status) ==
-          terminalStatusRank(existing.status) &&
+      terminalStatusRank(incoming.status) == terminalStatusRank(existing.status) &&
       incoming.tool?.containsKey('isError') == true &&
       existing.tool?.containsKey('isError') != true;
 }
@@ -493,8 +522,7 @@ dynamic unwrapStopClassResultOutput(dynamic raw) {
     if (!trimmed.startsWith('{')) return raw;
     // Cheap substring precheck keeps ordinary JSON tool outputs (which can be
     // large) from being fully decoded on every tile build.
-    if (!trimmed.contains('"terminal_reason"') ||
-        !trimmed.contains('"duration_ms"')) {
+    if (!trimmed.contains('"terminal_reason"') || !trimmed.contains('"duration_ms"')) {
       return raw;
     }
     try {

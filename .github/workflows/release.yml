@@ -526,6 +526,7 @@ jobs:
           mkdir -p ../dist
           ${{ env.DART }} compile exe \
             -DSANAD_AGENT_VERSION=${{ needs.validate.outputs.version }} \
+            -DSANAD_AGENT_COMMIT=${{ github.sha }} \
             bin/sanad_agent.dart \
             -o "../dist/sanad-agent-${{ needs.validate.outputs.artifact_version }}-${{ matrix.platform }}-${{ matrix.architecture }}${{ matrix.extension }}"
       - name: Validate Windows release surface
@@ -553,7 +554,7 @@ jobs:
           New-Item -ItemType Directory -Path ../dist -Force | Out-Null
           cmake -S windows/launcher -B build/windows-launcher -A x64
           cmake --build build/windows-launcher --config Release
-          fvm dart compile exe "-DSANAD_AGENT_VERSION=${{ needs.validate.outputs.version }}" bin/sanad_agent.dart -o "../dist/sanad-agent-${{ needs.validate.outputs.artifact_version }}-windows-x64.exe"
+          fvm dart compile exe "-DSANAD_AGENT_VERSION=${{ needs.validate.outputs.version }}" "-DSANAD_AGENT_COMMIT=${{ github.sha }}" bin/sanad_agent.dart -o "../dist/sanad-agent-${{ needs.validate.outputs.artifact_version }}-windows-x64.exe"
           fvm dart run tool/package_windows_launcher.dart --agent "../dist/sanad-agent-${{ needs.validate.outputs.artifact_version }}-windows-x64.exe" --launcher "build/windows-launcher/out/sanad-launcher.exe"
       # `--verify` disassembles the staged libraries and fails on any
       # instruction above the declared baseline. Installing the disassembler
@@ -629,7 +630,16 @@ jobs:
             "skills/skill-creator/SKILL.md",
             "skills/skill-creator/references/schemas.md",
             "skills/find-skills/LICENSE.txt",
-            "skills/agent-browser/LICENSE.txt"
+            "skills/agent-browser/LICENSE.txt",
+            "skills/sanad-orchestrator/SKILL.md",
+            "skills/sanad-orchestrator/LICENSE",
+            "skills/sanad-delegate/SKILL.md",
+            "skills/sanad-delegate/LICENSE",
+            "skills/delegate-task-supervisor/SKILL.md",
+            "skills/delegate-task-supervisor/LICENSE",
+            "skills/sanad-setup/SKILL.md",
+            "skills/sanad-setup/references/playbooks/firecrawl.md",
+            "skills/sanad-setup/LICENSE.txt"
           ) | ForEach-Object {
             if (-not (Test-Path (Join-Path $sanadHome $_) -PathType Leaf)) {
               throw "Missing extracted bundled skill file: $_"
@@ -888,6 +898,15 @@ jobs:
           test -f "$home/skills/skill-creator/references/schemas.md"
           test -f "$home/skills/find-skills/LICENSE.txt"
           test -f "$home/skills/agent-browser/LICENSE.txt"
+          test -f "$home/skills/sanad-orchestrator/SKILL.md"
+          test -f "$home/skills/sanad-orchestrator/LICENSE"
+          test -f "$home/skills/sanad-delegate/SKILL.md"
+          test -f "$home/skills/sanad-delegate/LICENSE"
+          test -f "$home/skills/delegate-task-supervisor/SKILL.md"
+          test -f "$home/skills/delegate-task-supervisor/LICENSE"
+          test -f "$home/skills/sanad-setup/SKILL.md"
+          test -f "$home/skills/sanad-setup/references/playbooks/firecrawl.md"
+          test -f "$home/skills/sanad-setup/LICENSE.txt"
           # A gateway command must reach the gateway without opening the Agent
           # vault: opening the OS credential vault can make the shipped binary
           # wait in an authorization dialog nobody answers, with no output and
@@ -1444,12 +1463,13 @@ jobs:
   # processing alone is bounded at 30 minutes, and this workflow's completion is
   # what the Discord announcement and the Production surface verifier wait for, so
   # the store work runs in its own workflow that can neither delay this run nor fail
-  # it. The dispatch shares the Production Web deploy's exact gate, so both start at
-  # the same instant: the stores never wait for the Web deploy and the Web deploy
-  # never waits for them.
+  # it. The dispatch shares the publication prerequisites and parallel start with
+  # the Production Web deploy and adds the already-resolved `candidate` job so it
+  # can name the run that holds the store binaries; the stores never wait for the
+  # Web deploy and the Web deploy never waits for them.
   store-publication-dispatch:
     name: Dispatch Stable store publication
-    needs: [validate, publish, client-download-aliases]
+    needs: [validate, publish, client-download-aliases, candidate]
     if: >-
       ${{ always() && !cancelled() && needs.client-download-aliases.result == 'success'
       && needs.validate.outputs.channel == 'stable'
@@ -1471,14 +1491,32 @@ jobs:
           RELEASE_TAG: ${{ needs.validate.outputs.tag }}
           PLAY_SWITCH: ${{ vars.RELEASE_PLAY_PUBLICATION }}
           APPSTORE_SWITCH: ${{ vars.RELEASE_APPSTORE_PUBLICATION }}
+          CANDIDATE_MODE: ${{ needs.candidate.outputs.mode }}
+          CANDIDATE_RUN_ID: ${{ needs.candidate.outputs.candidate_run_id }}
+          TAG_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
           # The tag is the ref, so every workflow this one calls runs the released
           # contract, store copy, and signing scripts rather than `main`.
+          # Under promotion this tag run skips the Client build lanes and only
+          # re-uploads the aggregate candidate artifact, so the store workflow must
+          # read `client-android` and `client-ios-private` from the verified
+          # candidate run. Every other path, including a skipped candidate job,
+          # names this release workflow run.
           status=dispatched
-          if ! gh workflow run release-stores.yml \
+          artifact_run_id="$TAG_RUN_ID"
+          if [[ "$CANDIDATE_MODE" == promote ]]; then
+            if [[ "$CANDIDATE_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+              artifact_run_id="$CANDIDATE_RUN_ID"
+            else
+              status=failed
+              artifact_run_id=""
+              echo "::error::Promotion reported no valid candidate run id; refusing to dispatch store publication."
+            fi
+          fi
+          if [[ "$status" == dispatched ]] && ! gh workflow run release-stores.yml \
             --ref "$RELEASE_TAG" \
-            -f release_run_id="${{ github.run_id }}"; then
+            -f release_run_id="$artifact_run_id"; then
             status=failed
           fi
           {
@@ -1486,6 +1524,11 @@ jobs:
             printf -- '- Release: %s\n' "$RELEASE_TAG"
             printf -- '- Play switch: %s\n' "${PLAY_SWITCH:-unset}"
             printf -- '- App Store switch: %s\n' "${APPSTORE_SWITCH:-unset}"
+            if [[ -n "$artifact_run_id" ]]; then
+              printf -- '- Artifact run: %s\n' "$artifact_run_id"
+            else
+              printf -- '- Artifact run: none (promotion reported no valid candidate run id)\n'
+            fi
             printf -- '- Run: %s/%s/actions/workflows/release-stores.yml\n' \
               "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY"
             printf '  (runs at the %s ref, in parallel with this run)\n' "$RELEASE_TAG"
@@ -1497,5 +1540,9 @@ jobs:
           # is allowed to fail silently: every step that can degrade the release
           # fails it, and this one cannot degrade the release itself.
           if [[ "$status" != dispatched ]]; then
-            echo "::error::Could not dispatch release-stores.yml at $RELEASE_TAG. Run it by hand: gh workflow run release-stores.yml --ref $RELEASE_TAG"
+            if [[ -n "$artifact_run_id" ]]; then
+              echo "::error::Could not dispatch release-stores.yml at $RELEASE_TAG. Run it by hand: gh workflow run release-stores.yml --repo $GITHUB_REPOSITORY --ref $RELEASE_TAG -f release_run_id=$artifact_run_id"
+            else
+              echo "::error::Could not dispatch release-stores.yml at $RELEASE_TAG because promotion reported no valid candidate run id. Read the verified candidate run id from this run's candidate job summary and follow the recovery procedure in docs/operations/release_and_signing.md."
+            fi
           fi

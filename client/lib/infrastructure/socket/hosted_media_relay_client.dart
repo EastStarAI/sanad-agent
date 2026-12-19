@@ -66,6 +66,7 @@ class HostedMediaRelayClient {
     required String sessionId,
     required String requestId,
     required List<Map<String, dynamic>> attachments,
+    void Function(int fileIndex, double progress)? onProgress,
   }) async {
     if (!_connection.isConnected || _connection.isLocalTransport) {
       throw StateError('Hosted attachment relay is unavailable.');
@@ -101,6 +102,7 @@ class HostedMediaRelayClient {
             fileIndex: fileIndex,
             turnFileCount: attachments.length,
             turnTotalBytes: turnTotalBytes,
+            onProgress: onProgress,
           ),
       ], eagerError: true);
       return List.unmodifiable(results);
@@ -124,6 +126,7 @@ class HostedMediaRelayClient {
     required int fileIndex,
     required int turnFileCount,
     required int turnTotalBytes,
+    void Function(int fileIndex, double progress)? onProgress,
   }) async {
     final uploadId = '${requestId}_$fileIndex';
     try {
@@ -132,6 +135,7 @@ class HostedMediaRelayClient {
         (event) => event['state'] == 'started',
       );
       final chunkCount = (bytes.length + 256 * 1024 - 1) ~/ (256 * 1024);
+      final effectiveChunkCount = chunkCount == 0 ? 1 : chunkCount;
       _connection.socket!.emit('attachment_upload_start', {
         'version': 'v1',
         'upload_id': uploadId,
@@ -143,12 +147,13 @@ class HostedMediaRelayClient {
         'mime_type': source['mime_type'] ?? 'application/octet-stream',
         'size_bytes': bytes.length,
         'sha256': sha256.convert(bytes).toString(),
-        'chunk_count': chunkCount == 0 ? 1 : chunkCount,
+        'chunk_count': effectiveChunkCount,
         'file_index': fileIndex,
         'turn_file_count': turnFileCount,
         'turn_total_bytes': turnTotalBytes,
       });
       await started;
+      onProgress?.call(fileIndex, 0);
       if (bytes.isEmpty) {
         await _emitHostedChunk(uploadId, 0, Uint8List(0));
       } else {
@@ -159,6 +164,9 @@ class HostedMediaRelayClient {
             index,
             Uint8List.sublistView(bytes, offset, end),
           );
+          // Chunk-ack progress stays strictly below 1 until the terminal
+          // accepted ack proves admission finished.
+          onProgress?.call(fileIndex, (index + 1) / (effectiveChunkCount + 1));
         }
       }
       final terminalResult = _waitForUpload(
@@ -174,6 +182,7 @@ class HostedMediaRelayClient {
       if (terminal['outcome'] != 'accepted' || attachmentId is! String) {
         throw StateError('Attachment admission failed.');
       }
+      onProgress?.call(fileIndex, 1);
       return attachmentId;
     } on Object {
       _connection.socket?.emit('attachment_upload_cancel', {

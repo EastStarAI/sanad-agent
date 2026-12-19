@@ -1159,6 +1159,7 @@ jobs:
           scripts/release/test_deploy_production_asset.sh
           scripts/release/test_verify_metadata_release_diff.sh
           scripts/release/test_promote_release_candidate.sh
+          scripts/release/test_store_dispatch_step.sh
           grep -F -- '--draft' .github/workflows/release.yml
           grep -F 'release-manifest-rc.json' release/release-contract.json
           grep -F 'appcast-rc.xml' release/release-contract.json
@@ -1188,12 +1189,57 @@ jobs:
           fi
           # Store publication is dispatched, never run inside the release workflow,
           # because the release workflow's completion is what the announcement and
-          # the surface verifier wait for. The dispatch shares the Production Web
-          # deploy's gate, so both start at the same instant.
+          # the surface verifier wait for. The dispatch shares the publication
+          # prerequisites and parallel start with the Production Web deploy; it
+          # adds the already-resolved `candidate` job so it can name the run that
+          # holds the store binaries.
           grep -F 'name: Dispatch Stable store publication' .github/workflows/release.yml
           grep -F 'gh workflow run release-stores.yml' .github/workflows/release.yml
           grep -F -- "--ref \"\$RELEASE_TAG\"" .github/workflows/release.yml
-          test "$(grep -Fc 'needs: [validate, publish, client-download-aliases]' .github/workflows/release.yml)" -ge 2
+          ruby -ryaml - <<'RUBY'
+            release = YAML.load_file(".github/workflows/release.yml")
+            jobs = release.fetch("jobs")
+            shared = %w[validate publish client-download-aliases]
+            abort("production-assets dependencies drifted") unless Array(jobs.dig("production-assets", "needs")) == shared
+            store = jobs.fetch("store-publication-dispatch")
+            unless Array(store["needs"]) == shared + ["candidate"]
+              abort("missing candidate dependency for store-publication-dispatch")
+            end
+            opener = 36.chr + 123.chr * 2
+            closer = 125.chr * 2
+            expected_gate = opener + " always() && !cancelled() && needs.client-download-aliases.result == 'success' && needs.validate.outputs.channel == 'stable' && (vars.RELEASE_PLAY_PUBLICATION == 'enabled' || vars.RELEASE_APPSTORE_PUBLICATION == 'enabled') " + closer
+            gate = store["if"].to_s.gsub(/\s+/, " ").strip
+            abort("store-publication-dispatch gate drifted") unless gate == expected_gate
+            step = Array(store["steps"]).find { |s| s["name"] == "Dispatch the store workflow at the released tag" }
+            abort("store dispatch step missing") unless step
+            env = step.fetch("env")
+            {
+              "CANDIDATE_MODE" => "needs.candidate.outputs.mode",
+              "CANDIDATE_RUN_ID" => "needs.candidate.outputs.candidate_run_id",
+              "TAG_RUN_ID" => "github.run_id"
+            }.each do |key, context|
+              expected = opener + " " + context + " " + closer
+              abort("#{key} env drifted") unless env[key] == expected
+            end
+            run = step["run"].to_s
+            abort("store dispatch must pass the released tag ref") unless run.include?('--ref "$RELEASE_TAG"')
+            abort("store dispatch must pass the selected run id") unless run.include?('-f release_run_id="$artifact_run_id"')
+            abort("store dispatch must gate on promote mode") unless run.include?('if [[ "$CANDIDATE_MODE" == promote ]]; then')
+            abort("store dispatch must require a positive-integer candidate run id") unless run.include?('[[ "$CANDIDATE_RUN_ID" =~ ^[1-9][0-9]*$ ]]')
+            identity = Array(YAML.load_file(".github/workflows/release-stores.yml").dig("jobs", "resolve", "steps")).find { |s| s["id"] == "identity" }
+            abort("release-stores.yml resolve identity step missing") unless identity
+            resolve = identity["run"].to_s.lines.map(&:strip).join("\n")
+            expected_resolve = [
+              %q{run_sha="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RELEASE_RUN_ID" --jq '.head_sha')"},
+              %q{tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq '.sha')"},
+              %q{if [[ "$run_sha" != "$tag_sha" ]]; then},
+              %q{echo "::error::Release run $RELEASE_RUN_ID built $run_sha, not $tag ($tag_sha)."},
+              %q{exit 1},
+              %q{fi}
+            ].join("\n")
+            abort("release-stores.yml missing SHA binding guard") unless resolve.include?(expected_resolve)
+            puts "Store dispatch and release-store run binding checks passed."
+          RUBY
           grep -F 'vars.RELEASE_PLAY_PUBLICATION' .github/workflows/release-stores.yml
           grep -F 'vars.RELEASE_APPSTORE_PUBLICATION' .github/workflows/release-stores.yml
           grep -F 'uses: ./.github/workflows/play-upload.yml' .github/workflows/release-stores.yml

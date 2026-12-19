@@ -90,6 +90,12 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
           row['previous_provider_display_name'] ?? metadata['previous_provider_display_name'],
       'provider_display_name': row['provider_display_name'] ?? metadata['provider_display_name'],
       'attachments': row['attachments'] ?? metadata['attachments'],
+      'replies_to_message_id': row['replies_to_message_id'] ?? metadata['replies_to_message_id'],
+      'title': row['title'] ?? metadata['title'],
+      'message': row['message'] ?? metadata['message'],
+      'provider_message': row['provider_message'] ?? metadata['provider_message'],
+      'retryable': row['retryable'] ?? metadata['retryable'],
+      'actions': row['actions'] ?? metadata['actions'],
     };
     final historyStructuredFields = switch (type) {
       'tool_use' => <String, dynamic>{
@@ -101,8 +107,7 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
         'tool': row['tool'] ?? _historyToolName(metadata['tool']) ?? toolMetadata,
         'input': row['input'] ?? metadata['input'] ?? toolMetadata?['input'],
         'output': row['output'] ?? metadata['output'] ?? toolMetadata?['output'] ?? row['content'],
-        if (row['isError'] != null || metadata['isError'] != null)
-          'isError': row['isError'] ?? metadata['isError'],
+        if (row['isError'] != null || metadata['isError'] != null) 'isError': row['isError'] ?? metadata['isError'],
         'status': row['status'] ?? metadata['status'],
         'provider_instance_id': row['provider_instance_id'] ?? metadata['provider_instance_id'],
         'model_id': row['model_id'] ?? metadata['model_id'],
@@ -129,18 +134,12 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
         'status': row['status'] ?? metadata['status'],
         'started_at': row['started_at'] ?? metadata['started_at'],
         'completed_at': row['completed_at'] ?? metadata['completed_at'],
-        'failure_reason': row['failure_reason'] ??
-            row['failureReason'] ??
-            metadata['failure_reason'] ??
-            metadata['failureReason'],
-        'failure_stage': row['failure_stage'] ??
-            row['failureStage'] ??
-            metadata['failure_stage'] ??
-            metadata['failureStage'],
-        'failure_cause': row['failure_cause'] ??
-            row['failureCause'] ??
-            metadata['failure_cause'] ??
-            metadata['failureCause'],
+        'failure_reason':
+            row['failure_reason'] ?? row['failureReason'] ?? metadata['failure_reason'] ?? metadata['failureReason'],
+        'failure_stage':
+            row['failure_stage'] ?? row['failureStage'] ?? metadata['failure_stage'] ?? metadata['failureStage'],
+        'failure_cause':
+            row['failure_cause'] ?? row['failureCause'] ?? metadata['failure_cause'] ?? metadata['failureCause'],
         'context_window_tokens': row['context_window_tokens'] ?? metadata['context_window_tokens'],
         'auto_threshold_tokens': row['auto_threshold_tokens'] ?? metadata['auto_threshold_tokens'],
         'estimated_request_tokens_before':
@@ -169,7 +168,9 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
 
   CanonicalEvent? _toCanonical(Map<String, dynamic> event) {
     final type = event['type'] as String?;
-    final timestamp = _extractTimestamp(event['timestamp']) ?? DateTime.now();
+    final timestamp = _extractTimestamp(event['timestamp']) ??
+        _extractTimestamp(event['created_at']) ??
+        DateTime.now();
     final runId = event['run_id'] as String?;
     final modelStepId = _stringId(event['model_step_id']);
     final toolCallId = _stringId(event['tool_call_id']);
@@ -412,8 +413,8 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
         final resolvedOutput = (rawOutput != null && rawOutput is String && rawOutput.isNotEmpty)
             ? rawOutput
             : (typedResultText != null && typedResultText.isNotEmpty
-                ? typedResultText
-                : (text.isNotEmpty ? text : rawOutput));
+                  ? typedResultText
+                  : (text.isNotEmpty ? text : rawOutput));
         final resolvedText = (typedResultText != null && typedResultText.isNotEmpty)
             ? typedResultText
             : (isError ? text : '');
@@ -524,6 +525,33 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
           thinkingMode: thinkingMode,
           reasoningLevel: reasoningLevel,
           metadata: metadata,
+        );
+
+      case 'failed_turn':
+        final failedMetadata = _failedTurnMetadata(event, metadata);
+        final failedMessageId = _stringId(
+          event['message_id'] ?? failedMetadata['message_id'],
+        );
+        final failedMessage = failedMetadata['message']?.toString().trim() ?? '';
+        return CanonicalEvent(
+          id: failedMessageId ?? eventId ?? 'failed_turn_${timestamp.millisecondsSinceEpoch}',
+          kind: EventKind.error,
+          status: EventStatus.error,
+          text: failedMessage.isNotEmpty ? failedMessage : text,
+          timestamp: timestamp,
+          sessionId: sessionId,
+          runId: runId,
+          eventId: eventId,
+          model: model,
+          modelDisplay: modelDisplay,
+          provider: provider,
+          usage: usage,
+          contextUsage: contextUsage,
+          runtimeMs: runtimeMs,
+          contextTokens: contextTokens,
+          thinkingMode: thinkingMode,
+          reasoningLevel: reasoningLevel,
+          metadata: failedMetadata,
         );
 
       case 'error':
@@ -686,7 +714,11 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
     final value = event['content'] ?? event['text'] ?? event['message'];
     if (value != null && value is String && value.isNotEmpty) return value;
     final rawToolResult =
-        event['toolResult'] ?? event['tool_result'] ?? (event['metadata'] is Map ? (event['metadata'] as Map)['toolResult'] ?? (event['metadata'] as Map)['tool_result'] : null);
+        event['toolResult'] ??
+        event['tool_result'] ??
+        (event['metadata'] is Map
+            ? (event['metadata'] as Map)['toolResult'] ?? (event['metadata'] as Map)['tool_result']
+            : null);
     if (rawToolResult is Map) {
       if (rawToolResult['blocks'] is List) {
         final blocks = rawToolResult['blocks'] as List;
@@ -724,6 +756,49 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
       default:
         return null;
     }
+  }
+
+  Map<String, dynamic> _failedTurnMetadata(
+    Map<String, dynamic> event,
+    Map<String, dynamic>? metadata,
+  ) {
+    final failed = <String, dynamic>{
+      ...?metadata,
+      'display_kind': 'failed_turn',
+    };
+    for (final key in const [
+      'request_id',
+      'message_id',
+      'turn_id',
+      'replies_to_message_id',
+      'provider_instance_id',
+      'provider_display_name',
+      'model',
+      'reason',
+      'title',
+      'message',
+      'provider_message',
+    ]) {
+      final value = event[key];
+      if (value != null && value.toString().trim().isNotEmpty) {
+        failed[key] = value;
+      }
+    }
+    final retryable = event['retryable'];
+    if (retryable is bool) failed['retryable'] = retryable;
+    final actionsRaw = event['actions'];
+    if (actionsRaw is List) {
+      failed['actions'] = actionsRaw
+          .map((value) => value.toString().trim())
+          .where((value) => value.isNotEmpty)
+          .toList(growable: false);
+    } else if (failed['actions'] is List) {
+      failed['actions'] = (failed['actions'] as List)
+          .map((value) => value.toString().trim())
+          .where((value) => value.isNotEmpty)
+          .toList(growable: false);
+    }
+    return failed;
   }
 
   Map<String, dynamic>? _extractMetadata(Map<String, dynamic> event) {

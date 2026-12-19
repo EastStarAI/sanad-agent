@@ -66,6 +66,57 @@ result. The repair is persisted as `initial_model_request` with an audit marker.
 Every other missing or unknown checkpoint remains ambiguous and controllably
 blocked. A failed resume publishes no `final_answer`.
 
+Before rebuilding suspended runs, startup reconciles the narrow legacy upgrade
+trap where an old-schema `blocked` work item persists behind a positively
+identified terminal provider notice: status `blocked` or `fatal`, matching root
+request id, owner run id/generation and provider instance, a known non-`unknown`
+reason, a settled checkpoint (not `model_request_in_flight`), and no
+unresolved/unpaired tool calls. It commits the display-only `failed_turn` row
+anchored to the existing root through `FailedTurnCommitRepository`'s explicit
+legacy path, cancels that owner, deletes the notice, publishes the idle snapshot,
+and lets restored FIFO queued messages drain. Ambiguous checkpoints and
+interactive waits remain untouched.
+
+A terminal provider failure or deterministic local runner failure
+(`RuntimeTurnFailed`) is never an ambiguous checkpoint and never parks a
+blocked notice. `FailedTurnCloser` validates the exact work/run ownership,
+closes interrupted or unrecorded tools with neutral unknown-outcome terminal
+results through the shared `InterruptedToolResolver`, and commits through
+`FailedTurnCommitRepository` in one SQLite transaction: transition the work
+item to `cancelled`, delete that session's recovery-notice row, persist one
+display-only assistant `failed_turn` row
+(`metadata.display_kind = failed_turn`), and recompute the execution snapshot.
+Publication order is notice cleared, authoritative idle execution snapshot,
+canonical `failed_turn`, then FIFO drain. The closed turn registers no
+suspended run and emits no `final_answer`. A new message is admitted
+immediately before and after daemon restart; manual Retry is always present on
+the `failed_turn` row for every failure class and is a new turn through
+latest-root `session.turn_replay` with the `require_latest_root` precondition;
+the daemon revalidates latest-root on initial, post-idle, and revision-retry
+admission and rejects a stale card as `not_latest_turn` without Stop or
+mutation, leaving ordinary earlier-message replay unchanged. Classification changes only the primary
+action and whether automatic retries run, never Retry visibility, and Change
+provider keeps each class's existing `uiActions` behavior and order. The
+display-only row is stripped from
+provider history, compaction, terminal classification, fork terminality,
+search, and replay-root selection, and soft rewind supersedes it with the
+replaced tail.
+
+If the failed-turn closure transaction itself fails, SQLite rolls back every
+row (tool terminals, notice deletion, history row, work state, snapshot). The
+runtime never pretends the `failed_turn` marker committed: it emits a complete
+assistant error response with metadata `error_code = failed_turn_pending_close`,
+`pending_close = true`, and `storage_full = true` when the SQLite/OS failure is
+a full disk, while retaining the consumed failure and exact owner in memory.
+Before admitting or queuing any later send, the orchestrator retries the
+owner-checked close against the still-intact durable owner. If storage is still
+unavailable it rejects the new send with the same typed error and queues
+nothing; once storage recovers the close commits (published in the normal
+notice-cleared, snapshot, `failed_turn`, FIFO order), and the new send proceeds.
+Because rollback leaves the durable owner and settled checkpoint untouched, a
+daemon restart recovers that intact owner through normal startup recovery
+instead of inventing a committed failure row.
+
 ## Controlled Daemon Restart
 
 Controlled restart establishes a global drain across every active session.

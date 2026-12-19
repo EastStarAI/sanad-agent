@@ -79,7 +79,12 @@ staging tree declared by its per-target descriptors; hidden entries, missing
 entries, symlinks, special files, and any extra file or directory are refused.
 It then re-uploads the verified bytes into the tag run under the same
 artifact name, so the Draft, the Client-alias job and the Production deployment
-read one artifact from `github.run_id` exactly as before.
+read one artifact from `github.run_id` exactly as before. Store publication is
+the exception that names the artifact-producing run: under promotion the tag run
+skipped the Client build lanes and has no `client-android` or
+`client-ios-private` artifact, so `store-publication-dispatch` passes the
+verified candidate run id as `release_run_id`; on the rebuild path it passes the
+current release run id.
 
 The rollout switch is the repository variable `RELEASE_CANDIDATE_PROMOTION`:
 `enabled` promotes, `shadow` runs every check and reports `would-promote` in the
@@ -564,10 +569,12 @@ this lane publishes without a further approval step, and it reuses the
 TestFlight lane already owns, so it adds no credential.
 
 For a published Stable release, `.github/workflows/release-stores.yml` reuses the
-release's own IPA: it downloads the `client-ios-private` artifact from the release
-run, uploads it through `client/release/ios/upload_ipa.sh` — the same script
-`Internal TestFlight` uses — and then calls this workflow. The lane still never
-builds, signs, or uploads a binary.
+release's own IPA: it downloads the `client-ios-private` artifact from the
+workflow run named by the store dispatch — the promoted candidate run when the
+tag run promoted its candidate, otherwise the current release run — uploads it
+through `client/release/ios/upload_ipa.sh` — the same script `Internal TestFlight`
+uses — and then calls this workflow. The lane still never builds, signs, or
+uploads a binary.
 
 Each App Store Connect behaviour the previous bespoke submission client
 hand-rolled belongs to fastlane instead:
@@ -744,12 +751,19 @@ dispatch. It is still one deliberate step with one owner approval: nothing reach
 a store before the `release-publication` Environment has made the Draft public.
 
 `.github/workflows/release.yml` ends with a short `store-publication-dispatch` job
-that shares the Production Web deploy's exact gate — the same
-`needs: [validate, publish, client-download-aliases]` and the same
-`channel == 'stable'` condition, so it becomes runnable at the same instant the
-Web deploy starts. It only dispatches
+that shares the Production Web deploy's publication prerequisites — a successful
+`publish` and `client-download-aliases` on the Stable channel — and starts in
+parallel with it. It also depends on the already-resolved `candidate` job on a tag
+run so it can name the run that holds the store binaries: when the candidate job
+reports `mode=promote`, its verified candidate run id is passed as
+`release_run_id`; on every other path, including a skipped `candidate` job and a
+non-tag publication dispatch, the current release run id (`github.run_id`) is
+passed regardless of any selected candidate run id. It only dispatches
 `.github/workflows/release-stores.yml` at the released tag
-(`gh workflow run … --ref "$RELEASE_TAG"`) and finishes in seconds.
+(`gh workflow run … --ref "$RELEASE_TAG" -f release_run_id=…`) and finishes in
+seconds. The one extra dependency is already resolved, so the stores still start
+at the same instant as the Web deploy: the stores never wait for the Web deploy
+and the Web deploy never waits for them.
 
 That indirection is the design, not an accident. App Store Connect build
 processing alone is bounded at 30 minutes, and `release.yml`'s completion is what
@@ -785,18 +799,38 @@ own; it can only move an already published release into the stores.
 | Google Play | the release's own `client-android` artifact | `client-android` builds both the bundle and the universal APK with the restored upload keystore, and a release build refuses to start without it (`android/app/build.gradle` throws for every release task), so the lane downloads that artifact and proves it with the shared `verify_android_release.sh` instead of building the same release a second time |
 | App Store | the release's own `client-ios-private` artifact | `client-ios` already runs the single-owner `build_signed_ipa.sh` with the same Apple Distribution identity and the reviewed App Store profile, and `ExportOptions.plist` exports `method = app-store-connect` with `manageAppVersionAndBuildNumber = false`, so the IPA is the store binary with the contracted build number |
 
-The App Store upload downloads that artifact from the release workflow run named by
-the dispatch (`actions/download-artifact` with `run-id`), refuses a run whose
-`head_sha` is not the tag's commit, and passes it to
+Both store jobs read their artifacts from the workflow run named by the dispatch's
+`release_run_id` (`actions/download-artifact` with `run-id`): the promoted
+candidate run when the release was promoted, otherwise the producing release run.
+`release-stores.yml` refuses a named run whose `head_sha` is not the tag's commit,
+and the App Store upload passes the downloaded IPA to
 `client/release/ios/upload_ipa.sh`. That script is the single owner of the upload
 for both `Internal TestFlight` and this lane: it proves the IPA's bundle
 identifier, marketing version, build number, signing team, and absence of
 `get-task-allow` before it writes the App Store Connect key or calls `altool`.
 Private release artifacts are retained for 14 days
-(`RELEASE_ARTIFACT_RETENTION_DAYS`), so both halves of a store re-run are only
-possible while the release's `client-android` and `client-ios-private` artifacts
-exist. After that, a Play re-run builds the bundle again, and the App Store half
-needs a direct `appstore-submit.yml` dispatch.
+(`RELEASE_ARTIFACT_RETENTION_DAYS`) on the artifact-producing run, not for a new
+window starting at promotion. When that run's artifacts expire, a stale
+`release_run_id` does not trigger a Play rebuild; omit the input so the Play lane
+rebuilds the bundle itself. The input is optional: an empty value rebuilds the
+Play bundle and skips the App Store upload. A direct `appstore-submit.yml`
+dispatch can only submit a build already uploaded and processed in App Store
+Connect; it cannot recreate or upload the IPA.
+
+### Store publication recovery
+
+The tag run's `candidate` job summary names the verified candidate run
+(`candidate_run_id`) when the release was promoted. Repeat a failed or missed
+store dispatch for the same tag with the verified candidate run id under
+promotion or the current release workflow run id under rebuild or non-tag
+publication:
+
+```bash
+gh workflow run release-stores.yml \
+  --repo EastStarAI/sanad-agent \
+  --ref "$RELEASE_TAG" \
+  -f release_run_id="$ARTIFACT_RUN_ID"
+```
 
 ### Re-running one store for the same tag
 

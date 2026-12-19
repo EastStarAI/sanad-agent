@@ -18,7 +18,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/complet
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_group_tile.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/turn_replay_confirmation_dialog.dart';
+import 'package:sanad_client/features/conversations/presentation/controllers/turn_replay_actions.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
@@ -40,7 +40,6 @@ import 'package:sanad_client/features/conversations/presentation/utils/timeline_
 import 'package:sanad_client/features/conversations/presentation/utils/timeline_visible_anchor.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/stream_reveal_timeline_controller.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_geometry.dart';
-import 'package:sanad_client/features/conversations/presentation/utils/turn_replay_error_message.dart';
 
 /// Displays the live conversation timeline as a stream of `CanonicalEvent`s
 /// sourced from the active conversation repository.
@@ -969,83 +968,59 @@ class _BrainActivityViewState extends State<BrainActivityView>
     });
   }
 
+  void _setReplayPending(CanonicalEvent event, bool pending) {
+    if (!mounted) return;
+    setState(() => _replayPendingEventId = pending ? event.id : null);
+  }
+
+  void _reportReplayError(String error) {
+    BrainActivityView.debugOnReplayError?.call(error);
+    if (mounted) ToastUtils.showError(context, error);
+  }
+
   Future<void> _replayTurn(
     CanonicalEvent event, {
     required TurnReplayAction action,
     String? message,
   }) async {
-    final requestId = event.requestId;
-    if (requestId == null || requestId.isEmpty || !event.isReplayableRootTurn || _replayPendingEventId != null) {
+    if (event.requestId == null || !event.isReplayableRootTurn || _replayPendingEventId != null) {
       return;
     }
-    setState(() => _replayPendingEventId = event.id);
     final messagesCubit = context.read<SessionMessagesCubit>();
-    final attachmentEdits = action == TurnReplayAction.edit ? _inlineEditor.serializeAttachments() : null;
-    var confirmedUnsafe = false;
-    var confirmedDropSteers = false;
-    var retriedAfterRevisionMismatch = false;
-    late TurnReplayResult result;
-    try {
-      while (true) {
-        result = await messagesCubit.replayTurn(
-          targetRequestId: requestId,
-          targetMessageId: event.messageId,
-          targetTurnId: event.turnId,
-          action: action,
-          message: message,
-          attachmentEdits: attachmentEdits,
-          confirmedReplayUnsafe: confirmedUnsafe,
-          confirmedDropSteers: confirmedDropSteers,
-        );
-        if (!mounted) return;
-        if (result.outcome == 'history_revision_mismatch' &&
-            !retriedAfterRevisionMismatch &&
-            result.historyRevision != null) {
-          retriedAfterRevisionMismatch = true;
-          continue;
-        }
-        final needsUnsafeConfirmation = result.requiresConfirmation && !confirmedUnsafe;
-        final needsSteerDropConfirmation =
-            (result.requiresSteerDropConfirmation || result.containsSteers) && !confirmedDropSteers;
-        if (needsUnsafeConfirmation || needsSteerDropConfirmation) {
-          final confirmed = await showTurnReplayConfirmation(
-            context: context,
-            action: action,
-            safety: result.safety,
-            confirmsUnsafe: needsUnsafeConfirmation,
-            confirmsSteerDrop: needsSteerDropConfirmation,
-          );
-          if (!mounted) return;
-          if (!confirmed) {
-            return;
-          }
-          confirmedUnsafe = confirmedUnsafe || needsUnsafeConfirmation;
-          confirmedDropSteers = confirmedDropSteers || needsSteerDropConfirmation;
-          continue;
-        }
-        break;
-      }
-      if (result.isAccepted) {
-        _inlineEditor.cancel(notify: false);
-      } else {
-        final error = turnReplayErrorMessage(result.outcome);
-        BrainActivityView.debugOnReplayError?.call(error);
-        ToastUtils.showError(context, error);
-      }
-    } catch (_) {
-      if (mounted) {
-        const error = 'Replay outcome could not be confirmed. Check conversation history before retrying.';
-        BrainActivityView.debugOnReplayError?.call(error);
-        ToastUtils.showError(
-          context,
-          error,
-        );
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _replayPendingEventId = null);
-      }
-    }
+    await TurnReplayActions.run(
+      context: context,
+      messagesCubit: messagesCubit,
+      event: event,
+      request: TurnReplayRequest.forRootEvent(
+        event,
+        action: action,
+        message: message,
+        attachmentEdits: action == TurnReplayAction.edit ? _inlineEditor.serializeAttachments() : null,
+      ),
+      onPendingChanged: (pending) => _setReplayPending(event, pending),
+      isMounted: () => mounted,
+      onAccepted: () => _inlineEditor.cancel(notify: false),
+      onError: _reportReplayError,
+    );
+  }
+
+  Future<void> _handleFailedTurnAction(
+    CanonicalEvent event, {
+    required bool changeRoute,
+  }) async {
+    if (_replayPendingEventId != null || event.requestId == null) return;
+    if (!changeRoute && event.repliesToMessageId == null) return;
+    final messagesCubit = context.read<SessionMessagesCubit>();
+    await TurnReplayActions.runFailedTurnAction(
+      context: context,
+      messagesCubit: messagesCubit,
+      event: event,
+      expectedHistoryRevision: messagesCubit.sessionCubit.state.selectedSession?.historyRevision,
+      changeRoute: changeRoute,
+      onPendingChanged: (pending) => _setReplayPending(event, pending),
+      isMounted: () => mounted,
+      onError: _reportReplayError,
+    );
   }
 
   Future<void> _forkSession(CanonicalEvent event) async {
@@ -1073,8 +1048,11 @@ class _BrainActivityViewState extends State<BrainActivityView>
     }
   }
 
-  void _handleSendMessage(String message,
-      {MessageDeliveryIntent intent = MessageDeliveryIntent.auto, SendLatencyStamp? sendStamp}) {
+  void _handleSendMessage(
+    String message, {
+    MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    SendLatencyStamp? sendStamp,
+  }) {
     _awaitingLocalUserMessage = true;
     widget.onSendMessage(message, intent: intent, sendStamp: sendStamp);
   }
@@ -1335,6 +1313,13 @@ class _BrainActivityViewState extends State<BrainActivityView>
   String _toolGroupExpansionId(ConversationTimelineItem item) => 'tool-group:${item.id}';
 
   Widget _buildEventTile(CanonicalEvent event) {
+    final failedLatestRoot =
+        event.isFailedTurn &&
+        failedTurnRootIsLatest(
+          _messages,
+          event,
+          hasNewerHistory: widget.hasNewerHistory,
+        );
     final canReplay = !widget.hasNewerHistory && event.isReplayableRootTurn;
     final canFork = event.isForkableFinalAnswer;
     return BlocSelector<ConversationInputCubit, ConversationInputState, String?>(
@@ -1366,8 +1351,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
         onSendPendingSteerNow: (messageId) =>
             context.read<ConversationInputCubit>().sendPendingSteerNow(messageId: messageId),
         isSendNowInFlight:
-            event.messageId != null &&
-            widget.pendingSteerSendNowInFlightMessageIds.contains(event.messageId),
+            event.messageId != null && widget.pendingSteerSendNowInFlightMessageIds.contains(event.messageId),
         supportsPendingSteerSendNow: widget.supportsPendingSteerSendNow,
         canReplay: canReplay,
         isEditing: _inlineEditor.isEditing(event.id),
@@ -1380,8 +1364,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
             : null,
         onRemoveEditAttachment: _inlineEditor.isEditing(event.id) ? _inlineEditor.removeAttachment : null,
         onRetryEditAttachment: _inlineEditor.isEditing(event.id) ? _inlineEditor.retryAttachment : null,
-        onDismissEditAttachmentError:
-            _inlineEditor.isEditing(event.id) ? _inlineEditor.dismissAttachmentError : null,
+        onDismissEditAttachmentError: _inlineEditor.isEditing(event.id) ? _inlineEditor.dismissAttachmentError : null,
         onBeginEdit: canReplay ? () => _inlineEditor.begin(event) : null,
         onCancelEdit: _inlineEditor.cancel,
         onSubmitEdit: canReplay
@@ -1394,7 +1377,15 @@ class _BrainActivityViewState extends State<BrainActivityView>
                 ),
               )
             : null,
-        onRetry: canReplay ? () => _replayTurn(event, action: TurnReplayAction.retry) : null,
+        onRetry: event.isFailedTurn
+            ? (failedLatestRoot
+                  ? () => _handleFailedTurnAction(event, changeRoute: false)
+                  : null)
+            : (canReplay ? () => _replayTurn(event, action: TurnReplayAction.retry) : null),
+        isLatestActiveRoot: failedLatestRoot,
+        onChangeModelProvider: failedLatestRoot && event.failedTurnActions.contains('change_provider')
+            ? () => _handleFailedTurnAction(event, changeRoute: true)
+            : null,
         canFork: canFork,
         isForkPending: _forkPendingEventId == event.id,
         onFork: canFork ? () => _forkSession(event) : null,

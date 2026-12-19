@@ -236,6 +236,7 @@ class SocketConversationClient
     required List<Map<String, dynamic>> attachments,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
     SendLatencyStamp? sendStamp,
+    void Function(int fileIndex, double progress)? onAttachmentUploadProgress,
   }) => _commands!.sendMessageWithAttachments(
     message,
     sessionId: sessionId,
@@ -247,6 +248,7 @@ class SocketConversationClient
     attachments: attachments,
     intent: intent,
     sendStamp: sendStamp,
+    onAttachmentUploadProgress: onAttachmentUploadProgress,
   );
 
   @override
@@ -333,6 +335,7 @@ class SocketConversationClient
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) => _commands!.replayTurn(
     sessionId: sessionId,
     targetRequestId: targetRequestId,
@@ -346,6 +349,7 @@ class SocketConversationClient
     thinkingMode: thinkingMode,
     confirmedReplayUnsafe: confirmedReplayUnsafe,
     confirmedDropSteers: confirmedDropSteers,
+    requireLatestRoot: requireLatestRoot,
   );
 
   @override
@@ -363,6 +367,7 @@ class SocketConversationClient
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) => _commands!.replayTurn(
     sessionId: sessionId,
     targetRequestId: targetRequestId,
@@ -377,6 +382,7 @@ class SocketConversationClient
     thinkingMode: thinkingMode,
     confirmedReplayUnsafe: confirmedReplayUnsafe,
     confirmedDropSteers: confirmedDropSteers,
+    requireLatestRoot: requireLatestRoot,
   );
 
   @override

@@ -89,10 +89,15 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   final List<Map<String, String?>> sentMessageRequests = [];
   final List<List<Map<String, dynamic>>> sentAttachmentRequests = [];
   bool failAttachmentAdmission = false;
+  void Function(int fileIndex, double progress)? lastAttachmentUploadProgress;
 
   /// Awaited before attachment admission resolves, to order it against other
   /// client work in tests.
   Future<void> Function()? beforeAttachmentAdmission;
+
+  /// Awaited before a created session is returned, so tests can interleave a
+  /// user session switch while New-conversation creation is still pending.
+  Future<void> Function()? beforeCreateSession;
   final List<Map<String, String?>> steerMessageRequests = [];
   final List<Map<String, String?>> cancelPendingSteerRequests = [];
   bool cancelPendingSteerDisconnected = false;
@@ -302,6 +307,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     String? model,
     String? thinkingMode,
   }) async {
+    await beforeCreateSession?.call();
     createdSessionRequests.add({
       'device_id': agent.id,
       'title': title,
@@ -371,8 +377,10 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     required List<Map<String, dynamic>> attachments,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
     SendLatencyStamp? sendStamp,
+    void Function(int fileIndex, double progress)? onAttachmentUploadProgress,
   }) async {
     sentAttachmentRequests.add(attachments);
+    lastAttachmentUploadProgress = onAttachmentUploadProgress;
     await beforeAttachmentAdmission?.call();
     if (failAttachmentAdmission) {
       throw StateError('Attachment admission failed.');
@@ -515,6 +523,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) async {
     replayRequests.add({
       'session_id': sessionId,
@@ -529,6 +538,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
       'thinking_mode': thinkingMode,
       'confirmed_replay_unsafe': confirmedReplayUnsafe,
       'confirmed_drop_steers': confirmedDropSteers,
+      'require_latest_root': requireLatestRoot,
     });
     return replayResults.isEmpty ? replayResult : replayResults.removeAt(0);
   }
@@ -551,6 +561,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) async {
     replayWithAttachmentRequests.add({
       'session_id': sessionId,
@@ -566,6 +577,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
       'thinking_mode': thinkingMode,
       'confirmed_replay_unsafe': confirmedReplayUnsafe,
       'confirmed_drop_steers': confirmedDropSteers,
+      'require_latest_root': requireLatestRoot,
     });
     if (replayWithAttachmentsException != null) {
       final error = replayWithAttachmentsException!;

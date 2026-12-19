@@ -159,11 +159,19 @@ Future<int> _runTargeted(SanadCommandRunner runner, List<String> arguments) {
 /// slower than the legacy 300 ms discovery deadline and completes one `think`
 /// turn over WebSocket.
 class DelayedHealthyGateway {
-  DelayedHealthyGateway._(this.server, this.healthDelay, this.finalAnswer);
+  DelayedHealthyGateway._(
+    this.server,
+    this.healthDelay,
+    this.holdFirstHealthReplyUntilRetry,
+    this.finalAnswer,
+  );
 
   final HttpServer server;
   final Duration healthDelay;
+  final bool holdFirstHealthReplyUntilRetry;
   final String finalAnswer;
+  final Completer<void> _retryHealthArrived = Completer<void>();
+  final Completer<void> _firstHealthReplyAttempted = Completer<void>();
 
   int healthRequests = 0;
   int socketConnections = 0;
@@ -175,22 +183,53 @@ class DelayedHealthyGateway {
   static Future<DelayedHealthyGateway> start({
     required String homeId,
     Duration healthDelay = const Duration(milliseconds: 450),
+    bool holdFirstHealthReplyUntilRetry = false,
     String finalAnswer = 'attached gateway answer',
   }) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-    final gateway = DelayedHealthyGateway._(server, healthDelay, finalAnswer);
+    final gateway = DelayedHealthyGateway._(
+      server,
+      healthDelay,
+      holdFirstHealthReplyUntilRetry,
+      finalAnswer,
+    );
 
     server.listen((request) async {
       if (request.uri.path == '/health') {
-        gateway.healthRequests++;
-        await Future<void>.delayed(gateway.healthDelay);
-        request.response
-          ..statusCode = HttpStatus.ok
-          ..headers.contentType = ContentType.json
-          // A real daemon reports the Home identity it serves; discovery now
-          // refuses a healthy answer that belongs to another Home.
-          ..write(jsonEncode({'status': 'ok', 'home_id': homeId}));
-        await request.response.close();
+        final index = gateway.healthRequests++;
+        if (index > 0 && gateway.holdFirstHealthReplyUntilRetry) {
+          // The retry's arrival releases the first handler's late reply; the
+          // real 2 s client timeout is what produced this retry.
+          if (!gateway._retryHealthArrived.isCompleted) {
+            gateway._retryHealthArrived.complete();
+          }
+        }
+        if (index == 0 && gateway.holdFirstHealthReplyUntilRetry) {
+          await gateway._retryHealthArrived.future;
+        } else {
+          await Future<void>.delayed(gateway.healthDelay);
+        }
+        if (index > 0 && gateway.holdFirstHealthReplyUntilRetry) {
+          // Hold the retry's answer until the timed-out first handler has
+          // attempted its late reply, so the test observes one ordered race.
+          await gateway._firstHealthReplyAttempted.future;
+        }
+        try {
+          request.response
+            ..statusCode = HttpStatus.ok
+            ..headers.contentType = ContentType.json
+            // A real daemon reports the Home identity it serves; discovery now
+            // refuses a healthy answer that belongs to another Home.
+            ..write(jsonEncode({'status': 'ok', 'home_id': homeId}));
+          await request.response.close();
+        } catch (_) {
+          // A probe that timed out cancels its request; the late answer is
+          // irrelevant because that attempt already failed.
+        } finally {
+          if (index == 0 && !gateway._firstHealthReplyAttempted.isCompleted) {
+            gateway._firstHealthReplyAttempted.complete();
+          }
+        }
         return;
       }
 
@@ -1369,6 +1408,83 @@ void main() {
       },
     );
 
+    test(
+      'exits 1 at once on a failed_turn with one bounded provider-primary '
+      'reason line',
+      () async {
+        final runner = SanadCommandRunner(
+          stdoutSink: stdoutBuffer,
+          stderrSink: stderrBuffer,
+          client: client,
+          stdinReader: () async => null,
+        );
+
+        final runFuture = _runTargeted(runner, [
+          'run',
+          '--timeout',
+          '300',
+          'Fail the provider turn',
+        ]);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        final sentEnvelope =
+            jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
+        final sessionId = sentEnvelope['payload']['session_id'] as String;
+        const providerMessage =
+            'Invalid request: the request envelope was rejected.\n\n'
+            'Provider details unavailable.';
+
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
+            'session_id': sessionId,
+            'event': {
+              'type': 'failed_turn',
+              'session_id': sessionId,
+              'payload': {
+                'id': 'failed-1',
+                'title': 'Provider request failed',
+                'message': 'Provider request failed.',
+                'provider_message': providerMessage,
+                'reason': 'invalid_request',
+                'retryable': true,
+                'actions': ['retry', 'change_provider'],
+                'request_id': 'req-1',
+                'replies_to_message_id': 'root-1',
+                'provider_instance_id': 'inst-1',
+                'provider_display_name': 'Provider One',
+                'model': 'model-1',
+                'message_id': 'failed-1',
+                'turn_id': 'turn-1',
+                'history_status': 'active',
+                'replay_eligible': false,
+                'created_at': '2026-12-17T10:00:00.000Z',
+              },
+            },
+          }),
+        );
+
+        // The closed turn is terminal now: never wait for the 300 s timeout.
+        final exitCode = await runFuture.timeout(const Duration(seconds: 5));
+        expect(exitCode, 1);
+        final errorLines = const LineSplitter()
+            .convert(stderrBuffer.toString())
+            .where((line) => line.startsWith('Error:'))
+            .toList();
+        expect(errorLines, hasLength(1));
+        expect(
+          errorLines.single,
+          'Error: Invalid request: the request envelope was rejected. '
+          'Provider details unavailable.',
+        );
+        expect(stderrBuffer.toString(), isNot(contains('blocked')));
+        expect(
+          mockSocket.sentMessages.where((m) => m.contains('"stop"')),
+          isEmpty,
+          reason: 'a closed failed turn already owns no active work',
+        );
+      },
+    );
+
     test('returns exit code 1 for a terminal fatal runtime notice', () async {
       final runner = SanadCommandRunner(
         stdoutSink: stdoutBuffer,
@@ -1665,11 +1781,78 @@ void main() {
           expect(exitCode, 0);
           expect(err.toString(), isNot(contains('cannot use this Sanad Home')));
           expect(out.toString(), contains('attached gateway answer'));
-          // Mode resolution probes the targeted endpoint once; the transport
-          // then re-validates the same endpoint while attaching.
+          // Mode resolution verifies the endpoint once; the transport reuses
+          // that verified result instead of probing the daemon a second time.
+          expect(gateway.healthRequests, 1);
+          expect(gateway.socketConnections, 1);
+          expect(gateway.socketToken, 'home-token');
+          expect(gateway.receivedEnvelopes.single['command'], 'think');
+        } finally {
+          await gateway.close();
+          await home.delete(recursive: true);
+        }
+      },
+    );
+
+    test(
+      'attaches after retrying a targeted health probe that timed out once',
+      () async {
+        final home = await Directory.systemTemp.createTemp(
+          'sanad-cli-busy-gateway-',
+        );
+        final gateway = await DelayedHealthyGateway.start(
+          homeId: sanadHomeIdentity(home.path),
+          healthDelay: Duration.zero,
+          holdFirstHealthReplyUntilRetry: true,
+        );
+        var standaloneFactoryCalled = false;
+        final out = StringBuffer();
+        final err = StringBuffer();
+
+        try {
+          _writeOwnerOnly(
+            '${home.path}/${LocalGatewayCredentials.relativePath}',
+            'home-token',
+          );
+
+          final runner = OneshotRunner(
+            stdinReader: () async => null,
+            standaloneClientFactory: ({sanadHomeOverride}) async {
+              standaloneFactoryCalled = true;
+              throw const SanadRuntimeOwnershipConflict();
+            },
+          );
+
+          final exitCode = await runner.run(
+            prompt: 'attach to the busy daemon',
+            sanadHome: home.path,
+            gatewayUrl: gateway.gatewayUrl,
+            stdoutSink: out,
+            stderrSink: err,
+            timeout: const Duration(seconds: 15),
+          );
+
+          expect(standaloneFactoryCalled, isFalse);
+          expect(exitCode, 0);
+          expect(err.toString(), isNot(contains('cannot use this Sanad Home')));
+          final retryLines = err
+              .toString()
+              .split(RegExp(r'\r?\n'))
+              .where((line) => line.contains('daemon busy; retrying'))
+              .toList();
+          expect(retryLines, hasLength(1));
+          expect(
+            retryLines.single,
+            contains('daemon busy; retrying health probe (attempt 2).'),
+          );
+          expect(out.toString(), contains('attached gateway answer'));
+          // One bounded attempt timed out, one retry verified the daemon after
+          // the late reply attempt, and the verified result carried into attach
+          // without another probe.
           expect(gateway.healthRequests, 2);
           expect(gateway.socketConnections, 1);
           expect(gateway.socketToken, 'home-token');
+          expect(gateway.receivedEnvelopes, hasLength(1));
           expect(gateway.receivedEnvelopes.single['command'], 'think');
         } finally {
           await gateway.close();

@@ -259,6 +259,7 @@ void main() {
     expect(payload['thinking_mode'], 'deep');
     expect(payload['confirmed_replay_unsafe'], isTrue);
     expect(payload['confirmed_drop_steers'], isFalse);
+    expect(payload.containsKey('require_latest_root'), isFalse);
 
     socket.eventRouter.routeEvent({
       'device_id': 'agent-1',
@@ -274,6 +275,37 @@ void main() {
     final result = await future;
     expect(result.isAccepted, isTrue);
     expect(result.safety, TurnReplaySafety.unsafe);
+  });
+
+  test('replayTurn sends latest-root precondition when requested', () async {
+    final future = commands.replayTurn(
+      sessionId: 'session-1',
+      targetRequestId: 'target-1',
+      targetMessageId: 'message-1',
+      targetTurnId: 'turn-1',
+      expectedHistoryRevision: 4,
+      action: TurnReplayAction.retry,
+      requireLatestRoot: true,
+    );
+
+    final command = socket.capturedCommands.single;
+    final payload = command['payload'] as Map<String, dynamic>;
+    expect(command['command'], 'session.turn_replay');
+    expect(payload['require_latest_root'], isTrue);
+
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'session.turn_replay_result',
+      'payload': {
+        'request_id': payload['request_id'],
+        'outcome': 'not_latest_turn',
+        'replay_safety': 'safe',
+        'requires_confirmation': false,
+      },
+    });
+
+    final result = await future;
+    expect(result.outcome, 'not_latest_turn');
   });
 
   test('forkSession sends target identity only and returns the child', () async {

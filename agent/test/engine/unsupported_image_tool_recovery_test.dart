@@ -5,6 +5,7 @@ import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:sanad_agent/capabilities/models/tool_schema.dart';
+import 'package:sanad_agent/core/agent_runtime_service.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/capabilities/runtime/workspace_path_resolver.dart';
 import 'package:sanad_agent/capabilities/runtime/workspace_tools/view_image_handler.dart';
@@ -20,9 +21,9 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
+import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/core/provider_runtime/route_capability_resolver.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_failure_reason.dart';
-import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_exception.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_wire_vocabulary.dart';
@@ -79,6 +80,23 @@ final class _TestViewImageTool extends BaseTool {
   );
 }
 
+class _LocalAttachmentRuntimeService extends AgentRuntimeService {
+  _LocalAttachmentRuntimeService(super.config, super.repo);
+
+  @override
+  RouteSignature resolveSignature({String? providerId, String? modelId}) {
+    return RouteSignature(
+      providerInstanceId: providerId ?? 'custom-text-provider-uuid',
+      templateId: kCustomProviderTemplateId,
+      protocol: 'openai_compatible',
+      normalizedBaseUrl: 'http://127.0.0.1:8088/v1',
+      modelId: modelId ?? 'vision-model',
+      configRevision: 1,
+      credentialRevision: 1,
+    );
+  }
+}
+
 void main() {
   late Directory scratch;
   late AgentStateDatabase db;
@@ -127,6 +145,8 @@ void main() {
 model_capabilities:
   "text-only-model":
     supports_image_input: false
+  "vision-model":
+    supports_image_input: true
 ''');
     config = Config(environment: const {});
     resolver = RouteCapabilityResolver(
@@ -369,7 +389,7 @@ model_capabilities:
   );
 
   test(
-    'guard: legacy pixel-bearing history triggers preflight LocalImageCapabilityException and fails closed with clean local notice',
+    'guard: legacy pixel-bearing history triggers preflight LocalImageCapabilityException and closes with clean local failed turn',
     () async {
       final session = sessionManager.createSession(
         'text-only-model',
@@ -434,40 +454,39 @@ model_capabilities:
         attachmentStore: store,
       );
 
-      // Running the turn should throw RuntimeRecoveryRequired
-      await expectLater(
-        runner.streamMessage(
-          'Next question',
-          requestId: 'req-legacy-pixel-turn',
-          providerId: 'custom-text-provider-uuid',
-          model: 'text-only-model',
-        ).toList(),
-        throwsA(
-          isA<RuntimeRecoveryRequired>().having(
-            (e) => e.reason,
-            'reason',
-            RuntimeFailureReason.invalidRequest,
-          ),
-        ),
-      );
+      // Running the turn should throw RuntimeTurnFailed
+      late final RuntimeTurnFailed failure;
+      try {
+        await runner
+            .streamMessage(
+              'Next question',
+              requestId: 'req-legacy-pixel-turn',
+              providerId: 'custom-text-provider-uuid',
+              model: 'text-only-model',
+            )
+            .toList();
+        fail('expected RuntimeTurnFailed');
+      } on RuntimeTurnFailed catch (error) {
+        failure = error;
+      }
 
       // Zero HTTP requests made to provider
       expect(httpCalls, 0);
 
-      // Recovery notice is active and truthfully describes the capability error
-      final notice = recovery.activeNotice(session.sessionId);
-      expect(notice, isNotNull);
-      expect(notice!.status, RuntimeNoticeStatus.blocked);
-      expect(notice.reason, RuntimeFailureReason.invalidRequest);
-      expect(notice.title, 'Image input not supported');
+      // Failed-turn record truthfully describes the capability error
+      final record = failure.record;
+      expect(record.reason, RuntimeFailureReason.invalidRequest);
+      expect(record.title, 'Image input not supported');
       expect(
-        notice.message,
+        record.message,
         'The selected model "text-only-model" does not support image input.',
       );
       // Must NOT contain provider UUID, "Provider response", or contact-failure wording
-      expect(notice.message, isNot(contains('custom-text-provider-uuid')));
-      expect(notice.message, isNot(contains('Provider response')));
-      expect(notice.message, isNot(contains('contact')));
+      expect(record.message, isNot(contains('custom-text-provider-uuid')));
+      expect(record.message, isNot(contains('Provider response')));
+      expect(record.message, isNot(contains('contact')));
+      expect(record.providerMessage, isNull);
+      expect(recovery.activeNotice(session.sessionId), isNull);
 
       // Session history is preserved and not rewritten/stripped
       final savedHistory = sessionManager.getSession(session.sessionId)!.messages;
@@ -530,7 +549,7 @@ model_capabilities:
   );
 
   test(
-    'guard: unrelated HTTP error still produces standard notice and preserves error classification',
+    'guard: unrelated HTTP error still closes with the standard failed-turn record and preserves error classification',
     () async {
       final session = sessionManager.createSession(
         'text-only-model',
@@ -557,20 +576,27 @@ model_capabilities:
         attachmentStore: store,
       );
 
-      await expectLater(
-        runner.streamMessage(
-          'Hello',
-          requestId: 'req-unrelated-error',
-          providerId: 'custom-text-provider-uuid',
-          model: 'text-only-model',
-        ).toList(),
-        throwsA(isA<RuntimeRecoveryRequired>()),
-      );
+      late final RuntimeTurnFailed failure;
+      try {
+        await runner
+            .streamMessage(
+              'Hello',
+              requestId: 'req-unrelated-error',
+              providerId: 'custom-text-provider-uuid',
+              model: 'text-only-model',
+            )
+            .toList();
+        fail('expected RuntimeTurnFailed');
+      } on RuntimeTurnFailed catch (error) {
+        failure = error;
+      }
 
-      final notice = recovery.activeNotice(session.sessionId);
-      expect(notice, isNotNull);
-      // Standard notice should have provider response text appended
-      expect(notice!.message, contains('Provider response:'));
+      final record = failure.record;
+      expect(record.reason, RuntimeFailureReason.unknown);
+      // Standard record should have provider response text appended
+      expect(record.message, contains('Provider response:'));
+      expect(record.providerMessage, 'Internal Server Error Occurred');
+      expect(recovery.activeNotice(session.sessionId), isNull);
     },
   );
 
@@ -589,13 +615,83 @@ model_capabilities:
         existingSessionId: session.sessionId,
       );
 
-      await expectLater(
-        runner
+      late final RuntimeTurnFailed failure;
+      try {
+        await runner
             .streamMessage(
               'Hello',
               requestId: 'req-thinking-wire',
               providerId: 'custom-text-provider-uuid',
               model: 'text-only-model',
+            )
+            .toList();
+        fail('expected RuntimeTurnFailed');
+      } on RuntimeTurnFailed catch (error) {
+        failure = error;
+      }
+
+      final record = failure.record;
+      expect(record.reason, RuntimeFailureReason.invalidRequest);
+      expect(record.title, 'Thinking option not supported');
+      expect(record.message, contains('exceeds this request'));
+      // A rejection decided locally must not be framed as a provider response
+      // or a contact failure.
+      expect(record.message, isNot(contains('Provider response')));
+      expect(record.message, isNot(contains('contact')));
+      expect(record.message, isNot(contains('custom-text-provider-uuid')));
+      expect(record.providerMessage, isNull);
+      expect(recovery.activeNotice(session.sessionId), isNull);
+    },
+  );
+  test(
+    'guard: typed local attachment failure during measurement reports terminal invalid-request notice with zero transport',
+    () async {
+      final session = sessionManager.createSession(
+        'vision-model',
+        providerId: 'custom-text-provider-uuid',
+      );
+      final upload = await store.create(
+        fileName: 'corrupt-measure.png',
+        declaredMime: 'image/png',
+      );
+      await store.write(upload, const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02]);
+      final attachment = await store.commit(
+        upload,
+        sessionId: session.sessionId,
+        admissionId: 'req-local-measurement',
+      );
+      int httpCalls = 0;
+      final adapter = BaseOpenAIAdapter(
+        config,
+        ProviderRegistry.findByNameOrAlias(kCustomProviderTemplateId)!,
+        providerInstanceId: 'custom-text-provider-uuid',
+        defaultModelOverride: 'vision-model',
+        apiKeyOverride: 'test-key',
+        baseUrlOverride: 'http://127.0.0.1:8088/v1',
+        client: MockClient((request) async {
+          httpCalls++;
+          return http.Response('{"choices":[]}', 200);
+        }),
+      );
+      getIt.registerSingleton<AgentRuntimeService>(
+        _LocalAttachmentRuntimeService(config, repo),
+      );
+      final runner = AgentRunner(
+        adapter,
+        ToolsRegistry(),
+        sessionManager,
+        existingSessionId: session.sessionId,
+        attachmentStore: store,
+      );
+      runner.configureUserAttachments([attachment]);
+
+      await expectLater(
+        runner
+            .streamMessage(
+              'Inspect this image',
+              requestId: 'req-local-measurement',
+              providerId: 'custom-text-provider-uuid',
+              model: 'vision-model',
             )
             .toList(),
         throwsA(
@@ -607,19 +703,85 @@ model_capabilities:
         ),
       );
 
+      expect(httpCalls, 0);
       final notice = recovery.activeNotice(session.sessionId);
       expect(notice, isNotNull);
       expect(notice!.status, RuntimeNoticeStatus.blocked);
       expect(notice.reason, RuntimeFailureReason.invalidRequest);
-      expect(notice.title, 'Thinking option not supported');
-      expect(notice.message, contains('exceeds this request'));
-      // A rejection decided locally must not be framed as a provider response
-      // or a contact failure.
+      expect(notice.title, 'Image attachment could not be prepared');
+      expect(notice.message, 'Image processing failed.');
       expect(notice.message, isNot(contains('Provider response')));
-      expect(notice.message, isNot(contains('contact')));
-      expect(notice.message, isNot(contains('custom-text-provider-uuid')));
     },
   );
+
+  test(
+    'guard: typed local attachment failure during dispatch reports terminal invalid-request notice with zero transport',
+    () async {
+      final session = sessionManager.createSession(
+        'vision-model',
+        providerId: 'custom-text-provider-uuid',
+      );
+      final upload = await store.create(
+        fileName: 'corrupt-dispatch.png',
+        declaredMime: 'image/png',
+      );
+      await store.write(upload, const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x03, 0x04]);
+      final attachment = await store.commit(
+        upload,
+        sessionId: session.sessionId,
+        admissionId: 'req-local-dispatch',
+      );
+      int httpCalls = 0;
+      final adapter = BaseOpenAIAdapter(
+        config,
+        ProviderRegistry.findByNameOrAlias(kCustomProviderTemplateId)!,
+        providerInstanceId: 'custom-text-provider-uuid',
+        defaultModelOverride: 'vision-model',
+        apiKeyOverride: 'test-key',
+        baseUrlOverride: 'http://127.0.0.1:8088/v1',
+        client: MockClient((request) async {
+          httpCalls++;
+          return http.Response('{"choices":[]}', 200);
+        }),
+      );
+      final runner = AgentRunner(
+        adapter,
+        ToolsRegistry(),
+        sessionManager,
+        existingSessionId: session.sessionId,
+        attachmentStore: store,
+      );
+      runner.configureUserAttachments([attachment]);
+
+      await expectLater(
+        runner
+            .streamMessage(
+              'Inspect this image',
+              requestId: 'req-local-dispatch',
+              providerId: 'custom-text-provider-uuid',
+              model: 'vision-model',
+            )
+            .toList(),
+        throwsA(
+          isA<RuntimeRecoveryRequired>().having(
+            (e) => e.reason,
+            'reason',
+            RuntimeFailureReason.invalidRequest,
+          ),
+        ),
+      );
+
+      expect(httpCalls, 0);
+      final notice = recovery.activeNotice(session.sessionId);
+      expect(notice, isNotNull);
+      expect(notice!.status, RuntimeNoticeStatus.blocked);
+      expect(notice.reason, RuntimeFailureReason.invalidRequest);
+      expect(notice.title, 'Image attachment could not be prepared');
+      expect(notice.message, 'Image processing failed.');
+      expect(notice.message, isNot(contains('Provider response')));
+    },
+  );
+
 }
 
 /// Adapter that fails at the local wire boundary, as a thinking-wire rejection
@@ -658,4 +820,5 @@ final class _ThrowingThinkingWireAdapter implements LLMAdapter {
 
   @override
   Future<List<ModelOption>> getAvailableModels() async => const [];
+
 }

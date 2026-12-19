@@ -62,26 +62,11 @@ const _adaptiveModel = 'compaction-adaptive-fixture';
 const _wireProviderId = 'wire-openai-provider';
 const _anthropicProviderId = 'wire-anthropic-provider';
 
-// A minimal but real PNG header fixture (magic + IHDR) used to exercise the
-// verified attachment reader without shipping binary test assets.
-const _validPngBytes = [
-  0x89,
-  0x50,
-  0x4E,
-  0x47,
-  0x0D,
-  0x0A,
-  0x1A,
-  0x0A,
-  0x00,
-  0x00,
-  0x00,
-  0x0D,
-  0x49,
-  0x48,
-  0x44,
-  0x52,
-];
+// Real 1x1 PNG fixture used to exercise verified attachment preparation
+// without shipping binary test assets.
+final _validPngBytes = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+);
 
 const _customAnthropicProfile = ProviderProfile(
   name: 'custom',
