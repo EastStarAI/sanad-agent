@@ -346,3 +346,107 @@ production test hook. Evidence:
   loopback I/O and the production `Stopwatch` timeline (an incompatible rewrite
   or a new production test hook, both forbidden by the gate). The file was left
   unchanged.
+
+### G1 — R1 three empty Client stubs removed
+
+Deleted `client/test/unit/services/device_command_handler_test.dart`,
+`client/test/unit/services/local_tool_runtime_service_test.dart`, and
+`client/test/unit/services/local_tool_runtime_service_web_fetch_test.dart`.
+Each file contained only `() {}` at line 4, with no behavior or assertion to
+keep; `fvm flutter analyze` in `client/` was clean after `fvm flutter gen-l10n`.
+No live reference remains (only historical plan references under
+`docs/plans/done/`).
+
+### G2 — R2 duplicate Ollama resolver tests removed
+
+Deleted two duplicate cases from
+`agent/test/engine/adapters/ollama_reviewer_boundary_test.dart:16,34`; keeper
+`agent/test/engine/adapters/ollama_image_adapter_test.dart:906,923` carries the
+same malformed-capability inputs (`[42]`, `[null]`, `['vision', 42]`, `[' ']`)
+and assertions (`isNull`, and `isTrue` for `capabilities: ['tools']` with
+`input_modalities: ['text','image']`). The edited file keeps its two sync/stream
+cases (2 passed), the keeper passed 20 cases, and `fvm dart analyze` in
+`agent/` was clean.
+
+### G3 — D2 legacy runtime-state duplicate removed after break proof
+
+Baseline both files green: `agent/test/evolution/runtime_state_repositories_test.dart`
+(+22) and keeper `agent/test/evolution/persisted_runtime_state_repository_test.dart`
+(+28). Temporary, uncommitted defect in the shared
+`agent/lib/evolution/db/runtime/legacy_runtime_state_migrator.dart:218-230`
+(binding `providerInstanceId` instead of `modelId`) made both files fail on the
+same assertion: legacy `:467:7` and keeper `:120:7`
+(`rewritePendingRoute updates all entries`). The defect was restored green and
+the duplicate case at legacy `:447` was deleted; the file now runs 21 cases and
+the keeper remains +28.
+
+### G8/D1 — Move-only tiny Client test packs (P1–P9)
+
+Each pack merges its source files into one executable test without changing
+test names, assertions, groups, skips, tags, platforms, timeout budgets,
+setup/teardown, or fixture behavior. All nine packs: before discovery was
+captured per source file and after discovery from the pack, with names/counts
+equal; the pack also passed with `--test-randomize-ordering-seed 12345`, and
+`fvm flutter analyze` in `client/` was clean after each move. Original file
+paths referenced by contracts/QA docs were updated in the same change.
+
+| Pack | Destination | Files before → after | Cases before → after | Runner load ms before → after | Runner body ms before → after |
+| --- | --- | --- | --- | --- | --- |
+| P1 | `client/test/tool/tool_contract_pack_test.dart` | 5 → 1 | 6 → 6 | 8,565 → 1,533 | 93 → 27 |
+| P2 | `client/test/release/release_contract_pack_test.dart` | 2 → 1 | 4 → 4 | 6,619 → 1,752 | 51 → 25 |
+| P3 | `client/test/core/core_shared_pack_test.dart` | 7 → 1 | 19 → 19 | 13,156 → 3,184 | 624 → 361 |
+| P4 | `client/test/unit/auth/auth_pack_test.dart` | 2 → 1 | 3 → 3 | 4,304 → 1,740 | 304 → 170 |
+| P5 | `client/test/widget/home_platform_pack_test.dart` | 6 → 1 | 11 → 11 | 17,665 → 4,098 | 873 → 449 |
+| P6 | `client/test/unit/dictation/dictation_pack_test.dart` | 2 → 1 | 6 → 6 | 5,738 → 3,235 | 64 → 48 |
+| P7 | `client/test/unit/client_cli/client_cli_pack_test.dart` | 2 → 1 | 5 → 5 | 4,261 → 4,691 | 66 → 44 |
+| P8 | `client/test/widget/settings/settings_pack_test.dart` | 3 → 1 | 5 → 5 | 15,422 → 4,060 | 2,751 → 803 |
+| P9 | `client/test/unit/models/models_pack_test.dart` | 2 → 1 | 4 → 4 | 7,626 → 1,914 | 36 → 164 |
+
+Totals: 31 → 9 files, 63 → 63 cases, zero skips on both sides. Sequential
+focused runner sums were 83,356 → 26,207 ms load and 4,862 → 2,091 ms body
+(88,218 → 28,298 ms total). These are sums of separate focused invocations,
+not shard wall time: the load reduction largely reflects collapsing 31 compile
+loads into 9 and the per-pack variance above (for example P7 cold load, P9
+warm body) shows load noise, so this table is discovery/move evidence, not a
+timing gate.
+
+Deferred D1b (conversation-owned, 11 files, not moved in this branch):
+`client/test/unit/utils/skill_composer_runtime_command_test.dart`,
+`client/test/widget/turn_replay_confirmation_dialog_test.dart`,
+`client/test/unit/bloc/conversation_bloc_imports_test.dart`,
+`client/test/widget/session_route_event_tile_test.dart`,
+`client/test/unit/presentation/file_reference_link_test.dart`,
+`client/test/widget/sidebar_relative_time_test.dart`,
+`client/test/widget/stop_tool_result_envelope_test.dart`,
+`client/test/widget/context_usage_indicator_test.dart`,
+`client/test/unit/conversations/mobile_attachment_picker_test.dart`,
+`client/test/unit/mappers/refusal_event_mapping_test.dart`,
+`client/test/unit/utils/provider_route_label_test.dart`.
+
+### G18 — C2 `--no-pub` follow-up after 660c — NOT EXECUTED
+
+`scripts/sanad_dev` and the Client test commands in this branch are untouched,
+and no CI workflow was changed. C2 (`--no-pub` on Client test commands only,
+after 660c lands) remains an explicit follow-up gate.
+
+### G19 — Final verification and remaining causes
+
+- Final analyzers: `fvm dart analyze` in `agent/` — No issues found;
+  `fvm flutter analyze` in `client/` — No issues found.
+- Graph update: `graphify-out/` is absent in this worktree, so no graph update
+  was run.
+- Final full-suite diagnostic job: **NOT RUN — pending coordinator**. This
+  writer operates in LOCAL MODE and cannot enqueue a queue job; no full suite or
+  lane was run. Consequently no package-level saved load/body seconds are
+  claimed from 660c's queue artifact, and the G0 baseline (jobs 4 and 7) remains
+  the last full-suite reference. The focused gate measurements above (C3a–C3c
+  and the D1 cohort) are the only claimed savings.
+- Remaining top cause against the G0 baseline: Client compile/load dominates
+  the lane (job 4: 1,501.8 s load, 88.0 % load share, median 3.18 s/file;
+  D1 removed 22 files, but load share remains dominated by per-test-process
+  compile cost, which full `--no-pub` / compile caching work such as C2
+  targets). Largest remaining focusable bodies after these gates:
+  Client `test/unit/scripts/flutter_driver_cli_test.dart` (~30.4 s, C3d blocked
+  at its loopback/Stopwatch boundary) and Agent real-subprocess files
+  `test/cli/standalone_cli_process_test.dart` (~28.5 s) and
+  `test/cli/cli_home_selection_isolation_test.dart` (~25.0 s).

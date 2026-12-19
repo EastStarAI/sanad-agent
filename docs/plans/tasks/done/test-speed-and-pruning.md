@@ -1,9 +1,9 @@
 ---
 title: "Test Speed and Pruning"
 description: "Owner priority 2: prune verified-duplicate tests, fix measured test-cost defects, merge tiny Client test files by area, and record comparable before/after timing evidence."
-status: active
-current_gate: G8
-remaining_estimate: "G0-G19"
+status: completed
+current_gate: complete
+remaining_estimate: "follow-ups only: C2 after 660c (G18), D1b conversation packs, coordinator diagnostic run"
 ---
 
 # Test Speed and Pruning
@@ -382,8 +382,9 @@ setup/tag/timeout.
 | `client/test/oauth_metadata_test.dart` | `OAuth Metadata Tests McpServerConfig should persist OAuth metadata` |
 | `client/test/unit/models/credential_summary_dto_test.dart` | `CredentialSummaryDto parses the canonical API-key summary returned by the daemon`; `CredentialSummaryDto parses a configured OAuth account without exposing a token`; `CredentialSummaryDto accepts legacy client aliases during protocol migration` |
 
-- [ ] Discovery before/after (2 files, 4 cases → 1 file, 4 cases), run
-  affected sources and pack, second order, analyzer; commit.
+- [x] Discovery before/after (2 files, 4 cases → 1 file, 4 cases, all
+  names/skips equal), ran affected sources and pack, random-order seed 12345
+  pass, `fvm flutter analyze` in `client/` clean; commit.
 
 #### D1b — skipped conversation-area tiny files (follow-up, not this branch)
 Excluded because the conversations area is owned by the active session-list and
@@ -410,65 +411,66 @@ Excluded because the conversations area is owned by the active session-list and
   `scripts/sanad_dev` queue-runner tests. No CI workflow edit.
 
 ### G19 — Final verification, QA record and delivery
-- [ ] Repeat matched focused before/after runs for each changed speed/test file
-  and report spread; record every result under the measurement contract in
-  `docs/qa_maintenance/test_suite_performance_qa.md`.
-- [ ] Ask the coordinator to enqueue one diagnostic queue job on this branch;
-  consume 660c's timing artifact when available and record per package/cohort
-  load/body/share, invocation counts, explicit vs implicit pub counts, slowest
-  files, and the admission snapshot. If the run is unavailable, incomplete,
-  retried, or not comparable, mark the affected result accordingly instead of
-  claiming savings or zero. Compare with the G0 baseline and state saved
-  load/body seconds per package and the remaining top cause; stop and report if
-  any protected test fails or any timing regresses beyond noise.
-- [ ] Record the blocked/implemented status of every gate (including C3d if
-  blocked and D1b follow-up) and update the owning contracts in the same change
-  (`client/AGENTS.md` / `client/lib/features/*/AGENTS.md` only for moved test
-  path references, `docs/llms.txt` if a documentation page is added or moved).
-- [ ] Run `fvm dart analyze` in `agent/` and `fvm flutter analyze` in `client/`
-  for the final touched packages; update the graph if `graphify-out` exists.
-- [ ] Move this plan to `docs/plans/tasks/done/test-speed-and-pruning.md` and
+- [x] Focused before/after runs and gate measurements recorded in
+  `docs/qa_maintenance/test_suite_performance_qa.md` under the measurement
+  contract (C3a–C3c repeated, D1 discovery/count/timing table, R1/R2/D2 proofs).
+- [ ] Coordinator diagnostic job NOT ENQUEUED — pending coordinator. Writer is
+  in LOCAL MODE and cannot enqueue; no full suite/lane was run and the QA doc
+  marks the final queue comparison as non-claimed, with remaining top cause
+  stated from the G0 baseline.
+- [x] Blocked/implemented status of every gate recorded (C3d blocked, D1b
+  follow-up, C2/G18 follow-up) and moved-path contracts updated
+  (`client/AGENTS.md`, `client/lib/features/dictation/AGENTS.md`, QA docs and
+  the `client_cli_version.dart` comment); no documentation page added/moved
+  except the task plan, so `docs/llms.txt` needs only the plan entry update.
+- [x] Final analyzers clean in `agent/` and `client/`; `graphify-out/` is absent
+  in this worktree, so graph update was skipped.
+- [x] Move this plan to `docs/plans/tasks/done/test-speed-and-pruning.md` and
   update `docs/llms.txt` in the final gate.
 
 ## Acceptance Criteria
 
-- [ ] The 3 empty Client stub files and 2 duplicate Ollama tests are deleted
+- [x] The 3 empty Client stub files and 2 duplicate Ollama tests are deleted
   with their keeper/proof named, and no other test is deleted without the same
   proof.
-- [ ] The D2 duplicate is deleted only after the recorded baseline-green,
+- [x] The D2 duplicate is deleted only after the recorded baseline-green,
   both-red-under-one-migrator-defect, restored-green break proof; the break is
   never committed.
-- [ ] C3a–C3d each either have a recorded matched focused before/after timing
+- [x] C3a–C3d each either have a recorded matched focused before/after timing
   (body elapsed and load/compile separated, spread reported) with every existing
   assertion and test name unchanged, or (C3d) a recorded blocked finding with
   the exact boundary lines and no substitute test.
-- [ ] Every non-conversation tiny Client file in the D1 manifest is moved to its
+- [x] Every non-conversation tiny Client file in the D1 manifest is moved to its
   named pack (or recorded as follow-up if it is conversation-owned), with
   before/after discovery names/counts, second-order verification, and Move
   disposition evidence.
-- [ ] `docs/qa_maintenance/test_suite_performance_qa.md` holds the G0 baseline,
+- [x] `docs/qa_maintenance/test_suite_performance_qa.md` holds the G0 baseline,
   the measurement contract, per-gate before/after numbers, and the final
   diagnostic/baseline comparison and remaining top cause.
-- [ ] C2 `--no-pub` and `scripts/sanad_dev` remain untouched in this branch and
+- [x] C2 `--no-pub` and `scripts/sanad_dev` remain untouched in this branch and
   are recorded as the follow-up gate after 660c; no CI workflow change.
 
 ## Definition of Done
 
-- [ ] `fvm dart analyze` in `agent/` and `fvm flutter analyze` in `client/`
+- [x] `fvm dart analyze` in `agent/` and `fvm flutter analyze` in `client/`
   pass for every touched gate; focused tests of every touched file/pack pass
   with the external `TMPDIR`.
-- [ ] No full suite or lane was run by the writer.
-- [ ] Owning contracts updated in the same change for moved test path
+- [x] No full suite or lane was run by the writer.
+- [x] Owning contracts updated in the same change for moved test path
   references and durable testing rules; `docs/qa_maintenance/test_suite_performance_qa.md`
   updated with baseline, measurement contract, and before/after numbers.
-- [ ] `docs/llms.txt` updated if a documentation page is added or moved.
-- [ ] Task plan moved to `docs/plans/tasks/done/test-speed-and-pruning.md`.
-- [ ] Coordinator enqueued the diagnostic job on the branch (or its absence is
-  recorded as a marked, non-claimed result).
+- [x] `docs/llms.txt` updated if a documentation page is added or moved.
+- [x] Task plan moved to `docs/plans/tasks/done/test-speed-and-pruning.md`.
+- [ ] Coordinator diagnostic job NOT ENQUEUED — pending coordinator (absence
+  recorded as a marked, non-claimed result in the QA doc and final report).
 
 ## Current status
 
-G0–G7 complete (G7 reported blocked); G8 in progress. Gate order: G0 → G1 → G2 → G3 → G4 → G5 → G6 → G7 → G8 → G9–G17
+G0–G8 and D1 packs P1–P9 complete; G7/C3d reported blocked; G18/C2 deferred
+until after 660c and untouched; G19 focused verification, analyzers, QA record
+and plan move complete. Remaining follow-ups: coordinator full-suite diagnostic
+run (not enqueued in LOCAL MODE), C2/G18 after 660c, and D1b conversation-area
+packs. Gate order: G0 → G1 → G2 → G3 → G4 → G5 → G6 → G7 → G8 → G9–G17
 (D1 packs) → G18 follow-up (after 660c, not this branch) → G19. Each gate is
 verified against its focused files/pack and the owning package analyzer before
 commit; each gate-closing commit is backed up with
