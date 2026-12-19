@@ -2,7 +2,7 @@
 title: "Test Speed and Pruning"
 description: "Owner priority 2: prune verified-duplicate tests, fix measured test-cost defects, merge tiny Client test files by area, and record comparable before/after timing evidence."
 status: active
-current_gate: G0
+current_gate: G2
 remaining_estimate: "G0-G19"
 ---
 
@@ -95,9 +95,9 @@ overlap and inflate under host load. Every recorded measurement in
 ## Gates
 
 ### G0 — Plan and baseline QA record
-- [ ] Commit this task plan with D1–D3 locked and every accepted critique change
+- [x] Commit this task plan with D1–D3 locked and every accepted critique change
   applied (first commit on the branch).
-- [ ] Record the baseline from the existing queue jobs 4 and 7 JSON streams in
+- [x] Record the baseline from the existing queue jobs 4 and 7 JSON streams in
   `docs/qa_maintenance/test_suite_performance_qa.md` under the measurement
   contract: per package file count, load sum, visible-case body sum, load share,
   load median/p90/max, and the 10 slowest files per package with their cause
@@ -106,17 +106,18 @@ overlap and inflate under host load. Every recorded measurement in
   diagnostic artifact later rather than building a second parser here.
 
 ### G1 — R1 remove the three empty Client stub files
-- [ ] Delete `client/test/unit/services/device_command_handler_test.dart`,
+- [x] Delete `client/test/unit/services/device_command_handler_test.dart`,
   `client/test/unit/services/local_tool_runtime_service_test.dart`, and
   `client/test/unit/services/local_tool_runtime_service_web_fetch_test.dart`.
-- [ ] Proof record: each file contains only `() {}` at its line 4; keeper
-  **N/A — no behavior/assertion exists to keep**; no live import, test
-  registry, or analyzer reference remains (only the historical
+- [x] Proof record: each file contains only `() {}` at its line 4
+  (`:4`); keeper **N/A — no behavior/assertion exists to keep**; no live
+  import, test registry, or analyzer reference remains (only the historical
   `docs/plans/done/13-device-protocol-contract-cleanup.md:158,162` references
   remain and are not edited).
-- [ ] Run `fvm flutter analyze` in `client/`; verify removal of the three
-  declarations and no remaining references.
-- [ ] Commit only the three deletions plus the proof record.
+- [x] Run `fvm flutter analyze` in `client/` (after `fvm flutter gen-l10n` in
+  the fresh worktree); verify removal of the three declarations and no
+  remaining references.
+- [x] Commit only the three deletions plus the proof record.
 
 ### G2 — R2 remove the two duplicate Ollama resolver tests
 - [ ] Delete the two cases at
@@ -455,7 +456,7 @@ Excluded because the conversations area is owned by the active session-list and
 
 ## Current status
 
-G0 in progress. Gate order: G0 → G1 → G2 → G3 → G4 → G5 → G6 → G7 → G8 → G9–G17
+G0 complete; G1 complete; G2 in progress. Gate order: G0 → G1 → G2 → G3 → G4 → G5 → G6 → G7 → G8 → G9–G17
 (D1 packs) → G18 follow-up (after 660c, not this branch) → G19. Each gate is
 verified against its focused files/pack and the owning package analyzer before
 commit; each gate-closing commit is backed up with
