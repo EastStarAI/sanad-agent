@@ -292,29 +292,29 @@ branch); no setup/tag/timeout.
   random-order seed 12345 pass, `fvm flutter analyze` in `client/` clean; commit.
 
 #### Pack P5 — home/platform pack (G13)
-Destination `client/test/widget/home_platform_pack_test.dart`; metadata:
-`sidebar_preferences` and `device_preferences_repository_impl` have per-file
-`setUp` (`SharedPreferences.setMockInitialValues`); `secure_sanad_home_writer`
-has per-file `setUp`/`tearDown` temp directories and
-`TestWidgetsFlutterBinding.ensureInitialized()`; `tray_manager_backend` has a
-platform resolver test; `workspace_shortcut_handler` and
-`worktree_runtime_badge` are widget tests. Isolate each source's original
-setup/teardown and mutable temp state without changing test names (do not
-hoist fixtures into `setUpAll`).
+Destination `client/test/widget/home_platform_pack_test.dart`; after G20 review,
+only hook-free sources are packed: `workspace_shortcut_handler` and
+`worktree_runtime_badge` are widget tests and `tray_manager_backend` has the
+tray backend group/platform resolver test. The three fixture-hook sources
+(`sidebar_preferences` and `device_preferences_repository_impl` per-file
+SharedPreferences `setUp`; `secure_sanad_home_writer` per-file
+`setUp`/`tearDown` temp directories and binding initialization) were restored
+at their original paths because group-scoped hooks cannot preserve exact full
+test names in a combined file; original hook scopes are preserved exactly.
 
-| Source (Move to P5) | Original full test names |
+| Source (P5 disposition) | Original full test names |
 | --- | --- |
-| `client/test/unit/features/home/sidebar_preferences_test.dart` | `stores and restores the sidebar width`; `ignores unrelated preference keys` |
-| `client/test/widget/workspace_shortcut_handler_test.dart` | `handles mouse back and forward hardware buttons` |
-| `client/test/widget/worktree_runtime_badge_test.dart` | `shows a readable worktree label and full branch tooltip`; `keeps long worktree names within the available width` |
-| `client/test/unit/repositories/device_preferences_repository_impl_test.dart` | `provider route uses stable device-scoped keys`; `unrelated preference keys are ignored` |
-| `client/test/unit/infrastructure/platform/tray_manager_backend_test.dart` | `tray manager backend boundary unsupported adapter accepts initialize/menu/destroy without any effect`; `... unsupported adapter satisfies the injectable tray adapter contract`; `... native targets resolve the native backend, not the unsupported no-op` |
-| `client/test/unit/infrastructure/local_tools/secure_sanad_home_writer_test.dart` | `writeText overwrites existing content and leaves no backup or temp files` |
+| `client/test/unit/features/home/sidebar_preferences_test.dart` | `stores and restores the sidebar width`; `ignores unrelated preference keys` (restored original path) |
+| `client/test/widget/workspace_shortcut_handler_test.dart` | `handles mouse back and forward hardware buttons` (moved to P5) |
+| `client/test/widget/worktree_runtime_badge_test.dart` | `shows a readable worktree label and full branch tooltip`; `keeps long worktree names within the available width` (moved to P5) |
+| `client/test/unit/repositories/device_preferences_repository_impl_test.dart` | `provider route uses stable device-scoped keys`; `unrelated preference keys are ignored` (restored original path) |
+| `client/test/unit/infrastructure/platform/tray_manager_backend_test.dart` | `tray manager backend boundary unsupported adapter accepts initialize/menu/destroy without any effect`; `... unsupported adapter satisfies the injectable tray adapter contract`; `... native targets resolve the native backend, not the unsupported no-op` (moved to P5) |
+| `client/test/unit/infrastructure/local_tools/secure_sanad_home_writer_test.dart` | `writeText overwrites existing content and leaves no backup or temp files` (restored original path) |
 
-- [x] Discovery before/after (6 files, 11 cases → 1 file, 11 cases, all
-  names/skips equal; original per-source setUp reset inline and temp-dir
-  teardown via `addTearDown`), ran affected sources and pack, random-order seed
-  12345 pass, `fvm flutter analyze` in `client/` clean; commit.
+- [x] Discovery before/after (6 files, 11 cases → pack 1 file, 6 cases + 3
+  restored original-path files, 5 cases = 4 files, 11 cases; all names/skips
+  equal), ran restored sources and pack in normal order plus shuffle seeds
+  12345 and 9821, `fvm flutter analyze` in `client/` clean; commit.
 
 #### Pack P6 — dictation pack (G14)
 Destination `client/test/unit/dictation/dictation_pack_test.dart`; metadata:
@@ -454,13 +454,19 @@ findings (`/Users/ahmedattia/.sanad-delegate/runs/live-tooling/batch-20261215-p1
   `fvm dart analyze` in `agent/` clean; recorded result in QA doc/plan. (Done:
   compile moved inside the 2-minute-timeout case with `addTearDown` cleanup;
   1 case passed twice, timeout unchanged, analyzer clean; QA G5 updated.)
-- [ ] 4. P5: preserve each source file's fixture boundaries in
+- [x] 4. P5: preserve each source file's fixture boundaries in
   `client/test/widget/home_platform_pack_test.dart` (per-group setUp/tearDown
   that clear preferences and uninstall mocked singletons exactly as the
   originals did). Acceptance proof: each source's hook scope is restored as a
   group-scoped `setUp`/`tearDown` (or source left separate if incompatible);
   pack passes normal order plus two shuffle seeds, names/counts unchanged, and
-  `fvm flutter analyze` in `client/` clean.
+  `fvm flutter analyze` in `client/` clean. (Done: group-scoped hooks cannot
+  preserve exact full names without renaming cases, so the three fixture-hook
+  sources — sidebar_preferences, device_preferences_repository_impl,
+  secure_sanad_home_writer — were restored at original paths with exact original
+  setUp/tearDown scopes; pack now holds only hook-free workspace/badge/tray
+  sources, 6 cases; pack + restored sources pass normal order and seeds 12345
+  and 9821; 11 cases equal; analyzer clean.)
 - [ ] 5. Timing record: record actual provenance or explicitly mark unmeasured
   items as not claimed; correct the methodology wording for Flutter packs.
   Acceptance proof: QA doc marks baseline SHA/SDK/cache, shard overlap,
