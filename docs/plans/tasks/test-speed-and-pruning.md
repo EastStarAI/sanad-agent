@@ -2,7 +2,7 @@
 title: "Test Speed and Pruning"
 description: "Owner priority 2: prune verified-duplicate tests, fix measured test-cost defects, merge tiny Client test files by area, and record comparable before/after timing evidence."
 status: active
-current_gate: G3
+current_gate: G4
 remaining_estimate: "G0-G19"
 ---
 
@@ -136,23 +136,21 @@ overlap and inflate under host load. Every recorded measurement in
 - [x] Commit.
 
 ### G3 — D2 delete the legacy duplicate after the recorded break proof
-- [ ] Baseline: run `agent/test/evolution/runtime_state_repositories_test.dart`
-  and `agent/test/evolution/persisted_runtime_state_repository_test.dart` and
-  record both green.
-- [ ] Manual break proof (never committed): apply one temporary defect in the
-  shared update at
-  `agent/lib/evolution/db/runtime/legacy_runtime_state_migrator.dart:218-230`
-  (for example, omit the `model_id` update), run both files and record both
-  cases failing at their rewrite assertions; restore the line (or
-  `git checkout`) and record both green again. Do not break only the delegation
-  at `agent/lib/evolution/db/persisted_runtime_state_repository.dart:232`:
-  the legacy test bypasses it.
-- [ ] Delete only the duplicate case at
+- [x] Baseline: `runtime_state_repositories_test.dart` green (+22) and
+  `persisted_runtime_state_repository_test.dart` green (+28).
+- [x] Manual break proof (never committed): changed the shared `modelId` update
+  at `agent/lib/evolution/db/runtime/legacy_runtime_state_migrator.dart:230` to
+  bind `providerInstanceId` instead of `modelId`; both files failed on the same
+  assertion — legacy `runtime_state_repositories_test.dart:467:7` (Expected:
+  true Actual: <false>) and keeper `persisted_runtime_state_repository_test.dart:120:7`
+  (`rewritePendingRoute updates all entries`); restored the file and both went
+  green again (+22 / +28). The break is not committed.
+- [x] Deleted only the duplicate case at
   `agent/test/evolution/runtime_state_repositories_test.dart:447` (keeper
-  `agent/test/evolution/persisted_runtime_state_repository_test.dart:98`); keep
-  the rest of the file.
-- [ ] Run the edited file and keeper file (one process each) and
-  `fvm dart analyze` in `agent/`; commit only the duplicate removal.
+  `agent/test/evolution/persisted_runtime_state_repository_test.dart:98`); the
+  rest of the file is kept (+21 after deletion).
+- [x] Ran the edited file and keeper file (one process each), `fvm dart analyze`
+  in `agent/` (No issues found!); committed only the duplicate removal.
 
 ### G4 — C3a `session_db_workspace_test.dart` bulk seed transaction
 - [ ] In `agent/test/evolution/session_db_workspace_test.dart:613-661`, transact
@@ -458,7 +456,7 @@ Excluded because the conversations area is owned by the active session-list and
 
 ## Current status
 
-G0–G2 complete; G3 in progress. Gate order: G0 → G1 → G2 → G3 → G4 → G5 → G6 → G7 → G8 → G9–G17
+G0–G3 complete; G4 in progress. Gate order: G0 → G1 → G2 → G3 → G4 → G5 → G6 → G7 → G8 → G9–G17
 (D1 packs) → G18 follow-up (after 660c, not this branch) → G19. Each gate is
 verified against its focused files/pack and the owning package analyzer before
 commit; each gate-closing commit is backed up with
