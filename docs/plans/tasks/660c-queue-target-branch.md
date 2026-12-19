@@ -137,7 +137,7 @@ its faster multi-invocation split.
   `scripts/sanad_dev/test/developer/sanad_dev_test_queue_usability_test.dart`,
   `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart`,
   `scripts/sanad_dev/test/developer/sanad_dev_test_queue_cli_backup_test.dart`.
-- [ ] **Warning 2 — Agent split invocation coverage.** Invocation-boundary
+- [x] **Warning 2 — Agent split invocation coverage.** Invocation-boundary
   coverage exercises the agent lane split, asserting per-shard argv, isolated
   coverage, and selective retry. Acceptance:
   `scripts/sanad_dev/test/developer/sanad_dev_test_queue_performance_test.dart`.
