@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:ui' show PointerDeviceKind;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -82,6 +84,60 @@ void main() {
     await conversationRepository.dispose();
     socket.dispose();
   });
+
+  Future<({
+    StreamTextAccumulator accumulator,
+    List<CanonicalEvent> Function() streamed,
+    ScrollController controller,
+    Offset edgePoint,
+  })> prepareStreamingReturn(WidgetTester tester, String id) async {
+    final accumulator = StreamTextAccumulator()..append('streamed seed line with enough words\n');
+    final busy = _event(
+      'streaming-$id',
+      EventKind.thinking, '',
+      status: EventStatus.running,
+      runId: 'run-$id',
+      modelStepId: 'step-$id',
+    ).copyWith(textView: accumulator.view);
+    final history = [
+      _event('user-1', EventKind.userMessage, 'current prompt'),
+      for (var i = 0; i < 12; i += 1)
+        _event(
+          'answer-$i',
+          EventKind.finalAnswer,
+          List.generate(12, (line) => 'answer $i line $line').join('  \n'),
+        ),
+      busy,
+    ];
+    List<CanonicalEvent> streamed() => [
+      ...history.sublist(0, history.length - 1),
+      busy.copyWith(textView: accumulator.view),
+    ];
+    await _pumpBrainActivityView(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      probe: probe,
+      initialMessages: history,
+      activityEligible: true,
+      followLatestOnOpen: true,
+    );
+    for (var frame = 0; frame < 120; frame += 1) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    final controller = _timelineController(tester);
+    expect(controller.offset, greaterThan(0), reason: 'history opens at the active tail');
+    final listRect = tester.getRect(find.byKey(const Key('chat_messages_list')));
+    return (
+      accumulator: accumulator,
+      streamed: streamed,
+      controller: controller,
+      edgePoint: Offset(listRect.right - 2, listRect.center.dy),
+    );
+  }
 
   testWidgets('bounded step and boundary activation use revealed geometry', (tester) async {
     final controller = ScrollController();
@@ -562,6 +618,154 @@ void main() {
       controller.offset,
       greaterThan(rearmedOffset),
       reason: 'follow must re-arm after a manual return during streaming',
+    );
+    expect(
+      controller.offset,
+      moreOrLessEquals(controller.position.maxScrollExtent, epsilon: 1),
+    );
+  });
+
+  testWidgets('desktop mouse wheel releases upward and re-arms on return while streaming', (tester) async {
+    final fixture = await prepareStreamingReturn(tester, 'wheel-return');
+    final accumulator = fixture.accumulator;
+    final streamed = fixture.streamed;
+    final controller = fixture.controller;
+    final edgePoint = fixture.edgePoint;
+    final beforeUp = controller.offset;
+    final mouse = TestPointer(1, PointerDeviceKind.mouse);
+    await tester.sendEventToBinding(mouse.hover(edgePoint));
+
+    Future<void> wheel(double deltaY) async {
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          position: edgePoint,
+          scrollDelta: Offset(0, deltaY),
+          kind: PointerDeviceKind.mouse,
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+
+    await wheel(-120);
+    for (var frame = 0; frame < 40; frame += 1) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    final releasedOffset = controller.offset;
+    expect(releasedOffset, lessThan(beforeUp - 1), reason: 'upward wheel scrolls away');
+    accumulator.append(' more content while released\n');
+    messagesController.add(streamed());
+    for (var frame = 0; frame < 20; frame += 1) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(controller.offset, lessThanOrEqualTo(releasedOffset + 1));
+    for (var frame = 0; frame < 300; frame += 1) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+
+    var guard = 0;
+    while (controller.position.maxScrollExtent - controller.offset > 1 && guard < 40) {
+      guard += 1;
+      await wheel(90);
+      if (guard == 2 || guard == 5) messagesController.add(streamed());
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    for (var frame = 0; frame < 20; frame += 1) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    final rearmedOffset = controller.offset;
+    expect(
+      controller.position.maxScrollExtent - rearmedOffset,
+      lessThanOrEqualTo(ConversationTailFollow.manualReturnTolerancePx + 1),
+      reason: 'wheel return reaches the tail',
+    );
+
+    final tailBefore = controller.position.maxScrollExtent;
+    for (var cycle = 0; cycle < 20; cycle += 1) {
+      accumulator.append('\nwheel continued line $cycle with enough words to grow the tail');
+      messagesController.add(streamed());
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    for (var frame = 0; frame < 120; frame += 1) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(controller.position.maxScrollExtent, greaterThan(tailBefore));
+    expect(
+      controller.offset,
+      greaterThan(rearmedOffset),
+      reason: 'follow must re-arm after wheel return during streaming',
+    );
+    expect(
+      controller.offset,
+      moreOrLessEquals(controller.position.maxScrollExtent, epsilon: 1),
+    );
+  });
+
+  testWidgets('desktop trackpad pan-zoom releases upward and re-arms on return while streaming', (tester) async {
+    final fixture = await prepareStreamingReturn(tester, 'trackpad-return');
+    final accumulator = fixture.accumulator;
+    final streamed = fixture.streamed;
+    final controller = fixture.controller;
+    final edgePoint = fixture.edgePoint;
+    final beforeUp = controller.offset;
+    final trackpad = TestPointer(2, PointerDeviceKind.trackpad);
+    await tester.sendEventToBinding(trackpad.panZoomStart(edgePoint));
+    await tester.sendEventToBinding(trackpad.panZoomUpdate(edgePoint, pan: const Offset(0, 160)));
+    await tester.pump(const Duration(milliseconds: 16));
+    messagesController.add(streamed());
+    await tester.pump(const Duration(milliseconds: 16));
+    await tester.sendEventToBinding(trackpad.panZoomEnd());
+    for (var frame = 0; frame < 80; frame += 1) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    final releasedOffset = controller.offset;
+    expect(releasedOffset, lessThan(beforeUp - 1), reason: 'upward trackpad scrolls away');
+    accumulator.append(' more content while released\n');
+    messagesController.add(streamed());
+    for (var frame = 0; frame < 20; frame += 1) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(controller.offset, lessThanOrEqualTo(releasedOffset + 1));
+    for (var frame = 0; frame < 300; frame += 1) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+
+    final returnPad = TestPointer(3, PointerDeviceKind.trackpad);
+    await tester.sendEventToBinding(returnPad.panZoomStart(edgePoint));
+    var pan = 0.0;
+    var guard = 0;
+    while (controller.position.maxScrollExtent - controller.offset > 1 && guard < 40) {
+      guard += 1;
+      pan -= 90;
+      await tester.sendEventToBinding(returnPad.panZoomUpdate(edgePoint, pan: Offset(0, pan)));
+      await tester.pump(const Duration(milliseconds: 16));
+      if (guard == 2 || guard == 5) messagesController.add(streamed());
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await tester.sendEventToBinding(returnPad.panZoomEnd());
+    for (var frame = 0; frame < 20; frame += 1) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    final rearmedOffset = controller.offset;
+    expect(
+      controller.position.maxScrollExtent - rearmedOffset,
+      lessThanOrEqualTo(ConversationTailFollow.manualReturnTolerancePx + 1),
+      reason: 'trackpad return reaches the tail',
+    );
+
+    final tailBefore = controller.position.maxScrollExtent;
+    for (var cycle = 0; cycle < 20; cycle += 1) {
+      accumulator.append('\ntrackpad continued line $cycle with enough words to grow the tail');
+      messagesController.add(streamed());
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    for (var frame = 0; frame < 120; frame += 1) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(controller.position.maxScrollExtent, greaterThan(tailBefore));
+    expect(
+      controller.offset,
+      greaterThan(rearmedOffset),
+      reason: 'follow must re-arm after trackpad return during streaming',
     );
     expect(
       controller.offset,
