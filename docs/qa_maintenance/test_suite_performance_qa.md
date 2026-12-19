@@ -227,3 +227,28 @@ LOC is 0.01. Job 7's worst loader is `brain_activity_view_scroll_test.dart` at
 72.2 s load alone. The one final diagnostic run after the gates is compared
 against this baseline under the measurement contract above; per-gate matched
 focused before/after runs are recorded there as well.
+
+## Gate Measurements (task test-speed-and-pruning)
+
+All focused runs below are one file per process on macOS arm64 with
+`TMPDIR=/Volumes/Storage/development/.tmp-tests`, warm `dart pub` cache, parsed
+from the `dart test --reporter json` stream. Reporter load and body are elapsed
+intervals, not CPU; compile/setup remains in `load_ms` and is reported
+separately from visible-case `body_ms`. Spread is shown as the two run values.
+
+### G4 — C3a `session_db_workspace_test.dart` seed transaction
+
+Only the fixture inserts at `:636` were wrapped in `BEGIN`/`COMMIT` (commit
+before `SessionDB` reopens the file); all 1,200 sessions and 1,200 messages and
+the tail-row assertions are unchanged; 13 cases both sides.
+
+| Run | Load ms | Body ms | Max case ms | Cases |
+| --- | --- | --- | --- | --- |
+| Before 1 | 1,400 | 2,820 | 1,696 | 13 |
+| Before 2 | 760 | 2,529 | 1,715 | 13 |
+| After 1 | 1,475 | 1,143 | 295 | 13 |
+| After 2 | 810 | 922 | 150 | 13 |
+
+Body elapsed fell from 2.53–2.82 s to 0.92–1.14 s; the largest case fell from
+1.70–1.72 s to 0.15–0.30 s. The transaction is the savings; compile/load is
+unchanged within noise.

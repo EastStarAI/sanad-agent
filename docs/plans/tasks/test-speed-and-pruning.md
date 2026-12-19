@@ -2,7 +2,7 @@
 title: "Test Speed and Pruning"
 description: "Owner priority 2: prune verified-duplicate tests, fix measured test-cost defects, merge tiny Client test files by area, and record comparable before/after timing evidence."
 status: active
-current_gate: G4
+current_gate: G5
 remaining_estimate: "G0-G19"
 ---
 
@@ -153,16 +153,16 @@ overlap and inflate under host load. Every recorded measurement in
   in `agent/` (No issues found!); committed only the duplicate removal.
 
 ### G4 — C3a `session_db_workspace_test.dart` bulk seed transaction
-- [ ] In `agent/test/evolution/session_db_workspace_test.dart:613-661`, transact
-  only the fixture inserts (wrap the 1200-row insert loop in one transaction,
-  commit before reopening with `SessionDB`), keeping all 1,200 sessions and
-  1,200 messages, the same case name, timeout budget, and tail-row assertions.
-- [ ] Record matched focused before/after runs (repeated runs with spread) of
-  the file, reporting load and visible-case body elapsed separately; note the
-  compile/setup separately. Keep the body-time claim to reporter elapsed, not
-  CPU.
-- [ ] Run the touched file (one process, external `TMPDIR`) and
-  `fvm dart analyze` in `agent/`; commit.
+- [x] In `agent/test/evolution/session_db_workspace_test.dart:613-661`, wrapped
+  only the fixture inserts in `BEGIN`/`COMMIT` and committed before reopening
+  with `SessionDB`; all 1,200 sessions and 1,200 messages, the same case name,
+  timeout budget, and tail-row assertions are unchanged (13 cases before and
+  after).
+- [x] Recorded matched focused before/after runs in
+  `docs/qa_maintenance/test_suite_performance_qa.md` (body 2.53–2.82 s →
+  0.92–1.14 s; max case 1.70–1.72 s → 0.15–0.30 s; load unchanged within noise).
+- [x] Ran the touched file (one process, external `TMPDIR`) twice each side and
+  `fvm dart analyze` in `agent/` (No issues found!); committed.
 
 ### G5 — C3b `mcp_stdio_environment_test.dart` kernel once
 - [ ] Compile `agent/test/fixtures/env_probe/mcp_stdio_env_probe.dart` to a
@@ -456,7 +456,7 @@ Excluded because the conversations area is owned by the active session-list and
 
 ## Current status
 
-G0–G3 complete; G4 in progress. Gate order: G0 → G1 → G2 → G3 → G4 → G5 → G6 → G7 → G8 → G9–G17
+G0–G4 complete; G5 in progress. Gate order: G0 → G1 → G2 → G3 → G4 → G5 → G6 → G7 → G8 → G9–G17
 (D1 packs) → G18 follow-up (after 660c, not this branch) → G19. Each gate is
 verified against its focused files/pack and the owning package analyzer before
 commit; each gate-closing commit is backed up with
