@@ -4,22 +4,47 @@ const testQueueDefaultTargetBranch = 'main';
 const testQueueJobSchemaVersion = 2;
 const testQueueAdvanceModes = ['advance', 'no-advance'];
 
-/// Rejects a job record whose schema or advance mode this worker does not
-/// understand, so a no-advance or future-mode record can never be promoted.
+/// Rejects a job record whose protocol markers are missing, inconsistent, or
+/// newer than this worker understands, so an incomplete or no-advance record
+/// can never be promoted.
 String? testQueueUnsupportedJobReason(Map<String, dynamic> json) {
   final version = json['job_version'];
-  if (version is num && version > testQueueJobSchemaVersion) {
-    return 'unsupported-job: schema $version';
+  if (version != null) {
+    if (version is! num || version != version.toInt()) {
+      return 'unsupported-job: job_version $version';
+    }
+    if (version > testQueueJobSchemaVersion) {
+      return 'unsupported-job: schema $version';
+    }
   }
-  final mode = json['advance_mode']?.toString();
+  final rawMode = json['advance_mode'];
+  final mode = rawMode?.toString();
   if (mode != null && mode.isNotEmpty && !testQueueAdvanceModes.contains(mode)) {
     return 'unsupported-job: advance_mode $mode';
   }
-  if (mode != null && json['no_advance'] is bool) {
-    final expected = (json['no_advance'] as bool) ? 'no-advance' : 'advance';
-    if (mode.isNotEmpty && mode != expected) {
-      return 'unsupported-job: inconsistent advance_mode $mode';
-    }
+  if (mode == null || mode.isEmpty) {
+    return 'unsupported-job: advance_mode missing';
+  }
+  if (version == null) {
+    return 'unsupported-job: job_version missing';
+  }
+  if (version < testQueueJobSchemaVersion) {
+    return 'unsupported-job: schema $version';
+  }
+  final rawNoAdvance = json['no_advance'];
+  if (rawNoAdvance == null) {
+    return 'unsupported-job: no_advance missing';
+  }
+  if (rawNoAdvance is! bool) {
+    return 'unsupported-job: no_advance invalid';
+  }
+  final expected = rawNoAdvance ? 'no-advance' : 'advance';
+  if (mode != expected) {
+    return 'unsupported-job: inconsistent advance_mode $mode';
+  }
+  final target = json['target_branch'];
+  if (target is! String || target.trim().isEmpty) {
+    return 'unsupported-job: target_branch missing';
   }
   return null;
 }
@@ -54,6 +79,7 @@ class TestQueueJob {
     this.targetFastForwarded,
     this.laneDurationsMs = const {},
     this.unsupportedReason,
+    this.rawRecord,
   });
 
   final int id;
@@ -111,42 +137,57 @@ class TestQueueJob {
   /// Non-null when a record read from disk is not understood by this worker.
   final String? unsupportedReason;
 
+  /// Original decoded JSON for an unsupported record so rejecting it updates
+  /// only result fields and preserves its protocol markers.
+  final Map<String, dynamic>? rawRecord;
+
   String get advanceMode => noAdvance ? 'no-advance' : 'advance';
 
   String get requestedLanesText =>
       requestedLanes == null ? 'auto' : requestedLanes!.join(',');
 
-  Map<String, dynamic> toJson() => {
-    'id': id,
-    'branch': branch,
-    'job_version': testQueueJobSchemaVersion,
-    'advance_mode': advanceMode,
-    'target_branch': targetBranch,
-    'no_advance': noAdvance,
-    'requested_lanes': requestedLanes,
-    'status': status,
-    'verdict': verdict,
-    'reason': reason,
-    'lanes': lanes,
-    'affected_lanes': affectedLanes,
-    'enqueued_at': enqueuedAt,
-    'started_at': startedAt,
-    'finished_at': finishedAt,
-    'duration_ms': durationMs,
-    'base': base,
-    'candidate': candidate,
-    'active_pgid': activePgid,
-    'flakes': flakes.map((flake) => flake.toJson()).toList(),
-    'failing_files': failingFiles,
-    'unverified': unverified,
-    'advanced': advanced,
-    'requeued_id': requeuedId,
-    'backup_remote': backupRemote,
-    'backup_warning': backupWarning,
-    'target_fast_forward_worktree': targetFastForwardWorktree,
-    'target_fast_forwarded': targetFastForwarded,
-    'lane_durations_ms': laneDurationsMs,
-  };
+  Map<String, dynamic> toJson() {
+    final protocol = unsupportedReason == null
+        ? <String, dynamic>{
+            'id': id,
+            'branch': branch,
+            'job_version': testQueueJobSchemaVersion,
+            'advance_mode': advanceMode,
+            'target_branch': targetBranch,
+            'no_advance': noAdvance,
+            'requested_lanes': requestedLanes,
+            'enqueued_at': enqueuedAt,
+          }
+        : <String, dynamic>{
+            // A rejected record keeps its original protocol markers; only
+            // result fields are added so nothing is retargeted or upgraded.
+            ...?rawRecord,
+          };
+    return {
+      ...protocol,
+      'status': status,
+      'verdict': verdict,
+      'reason': reason,
+      'lanes': lanes,
+      'affected_lanes': affectedLanes,
+      'started_at': startedAt,
+      'finished_at': finishedAt,
+      'duration_ms': durationMs,
+      'base': base,
+      'candidate': candidate,
+      'active_pgid': activePgid,
+      'flakes': flakes.map((flake) => flake.toJson()).toList(),
+      'failing_files': failingFiles,
+      'unverified': unverified,
+      'advanced': advanced,
+      'requeued_id': requeuedId,
+      'backup_remote': backupRemote,
+      'backup_warning': backupWarning,
+      'target_fast_forward_worktree': targetFastForwardWorktree,
+      'target_fast_forwarded': targetFastForwarded,
+      'lane_durations_ms': laneDurationsMs,
+    };
+  }
 
   static TestQueueJob fromJson(Map<String, dynamic> json) {
     final rawRequested = json['requested_lanes'];
@@ -173,6 +214,7 @@ class TestQueueJob {
           .map((lane) => lane.toString())
           .toList(),
       enqueuedAt: json['enqueued_at']?.toString() ?? '',
+      rawRecord: Map<String, dynamic>.from(json),
       startedAt: json['started_at']?.toString(),
       finishedAt: json['finished_at']?.toString(),
       durationMs: (json['duration_ms'] as num?)?.toInt(),

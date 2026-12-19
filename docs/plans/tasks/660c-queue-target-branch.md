@@ -120,7 +120,7 @@ its faster multi-invocation split.
   `ignored collision preserves ignored file and does not promote`,
   `non-colliding untracked file survives clean checked-out promotion`,
   `index lock failure records update-error without advancing primary main`).
-- [ ] **Blocker 3 — Cross-version fail-closed queue protocol.** New jobs live
+- [x] **Blocker 3 — Cross-version fail-closed queue protocol.** New jobs live
   in a protocol namespace legacy workers cannot claim; pending legacy records
   are blocked without retargeting; incomplete/inconsistent current records are
   rejected before candidate work; rejected records preserve protocol markers.

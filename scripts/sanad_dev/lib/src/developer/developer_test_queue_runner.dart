@@ -260,6 +260,7 @@ Future<TestQueueJob?> claimNextQueuedTestQueueJob(
 }) async {
   final clock = now ?? DateTime.now;
   return withTestQueueQueueLock(context, () async {
+    await rejectLegacyPendingTestQueueJobs(context);
     final jobs = await readTestQueueJobs(context);
     TestQueueJob? next;
     for (final job in jobs) {
