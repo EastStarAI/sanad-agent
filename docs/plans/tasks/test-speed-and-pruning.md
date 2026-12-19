@@ -315,10 +315,10 @@ hoist fixtures into `setUpAll`).
 | `client/test/unit/infrastructure/platform/tray_manager_backend_test.dart` | `tray manager backend boundary unsupported adapter accepts initialize/menu/destroy without any effect`; `... unsupported adapter satisfies the injectable tray adapter contract`; `... native targets resolve the native backend, not the unsupported no-op` |
 | `client/test/unit/infrastructure/local_tools/secure_sanad_home_writer_test.dart` | `writeText overwrites existing content and leaves no backup or temp files` |
 
-- [ ] Discovery before/after (6 files, 11 cases → 1 file, 11 cases, all
+- [x] Discovery before/after (6 files, 11 cases → 1 file, 11 cases, all
   names/skips equal; original per-source setUp reset inline and temp-dir
-  teardown via `addTearDown`), run affected sources and pack, second order,
-  analyzer; commit.
+  teardown via `addTearDown`), ran affected sources and pack, random-order seed
+  12345 pass, `fvm flutter analyze` in `client/` clean; commit.
 
 #### Pack P6 — dictation pack (G14)
 Destination `client/test/unit/dictation/dictation_pack_test.dart`; metadata:
@@ -332,8 +332,9 @@ timeout.
 | `client/test/unit/dictation/dictation_audio_fixtures_test.dart` | `en_streaming_quick_brown_fox.pcm is a bounded 16 kHz mono PCM16LE clip`; `ar_batch_dictation_check.pcm is a bounded 16 kHz mono PCM16LE clip` |
 | `client/test/unit/dictation/dictation_channel_reason_test.dart` | `every channel refusal owns a sentence in en`; `a non-channel code never borrows the channel reason` (× en/ar) |
 
-- [ ] Discovery before/after (2 files, 6 cases → 1 file, 6 cases), run
-  affected sources and pack, second order, analyzer; commit.
+- [x] Discovery before/after (2 files, 6 cases → 1 file, 6 cases, all
+  names/skips equal), ran affected sources and pack, random-order seed 12345
+  pass, `fvm flutter analyze` in `client/` clean; commit.
 
 #### Pack P7 — client_cli pack (G15)
 Destination `client/test/unit/client_cli/client_cli_pack_test.dart`; metadata:
