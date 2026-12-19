@@ -287,14 +287,14 @@ void main() {
     expect(_visibleText(tester), contains('more'));
   });
 
-  testWidgets('long completed prefix and streamed code tail avoid per-frame prefix flattening', (
+  testWidgets('long completed prefix and large tail reveal progressively without per-frame prefix flattening', (
     tester,
   ) async {
     final prefixLines = List.generate(
       140,
       (index) => 'prefix line $index ${'p' * 50}',
     ).join('\n');
-    final prefix = '$prefixLines\n\n';
+    final prefix = '$prefixLines\n';
     final fixture = _RevealFixture(prefix, scopeKey: 'long-prefix');
     await tester.pumpWidget(
       _host(fixture: fixture, bypassed: true, containsRtl: false, scrollable: true),
@@ -302,8 +302,9 @@ void main() {
     await tester.pump();
     final prefixReadsBefore = fixture.probe.prefixMaterializationReads;
 
-    final fence = '```dart\nfinal value = 1;\nfinal other = 2;\n```\n';
-    final tail = 'tail ${List.generate(8, (index) => 'word$index').join(' ')}\n';
+    final fence =
+        '```dart\n${List.generate(320, (index) => 'final value$index = $index;').join('\n')}\n```\n';
+    final tail = 'tail ${List.generate(80, (index) => 'word$index').join(' ')}\n';
     fixture.append('$fence$tail');
     await tester.pumpWidget(
       _host(fixture: fixture, bypassed: false, containsRtl: false, scrollable: true),
@@ -335,11 +336,25 @@ void main() {
       previousBuiltUnits = builtUnits;
     }
 
-    expect(_visibleText(tester), contains('word7'));
+    final partialVisible = _visibleText(tester);
+    expect(partialVisible, contains('final value10 = 10;'));
+    expect(partialVisible.length, greaterThan(prefix.length + 1000));
+    expect(partialVisible, isNot(contains('final value319 = 319;')));
+    expect(partialVisible, isNot(contains('word79')));
     expect(productiveFrames, greaterThan(0));
     expect(fixture.probe.prefixMaterializationReads, prefixReadsBefore);
     expect(fixture.accumulator.materializationCount, materializationsBeforeFrames);
     expect(maxProductiveTailBuildUnits, lessThan(prefix.length ~/ 2));
+
+    // Terminal bypass resolves the remaining backlog to full canonical parity.
+    await tester.pumpWidget(
+      _host(fixture: fixture, bypassed: true, containsRtl: false, scrollable: true),
+    );
+    await tester.pump();
+    final terminalVisible = _visibleText(tester);
+    expect(terminalVisible, contains('final value319 = 319;'));
+    expect(terminalVisible, contains(tail.trim()));
+    expect(terminalVisible, contains('word79'));
   });
 
   testWidgets('fenced code blocks and pipe tables reveal progressively line by line', (
