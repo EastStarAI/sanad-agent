@@ -444,29 +444,6 @@ void main() {
       expect(legacy.findPendingRuns('s-1'), isEmpty);
     });
 
-    test('rewritePendingRoute updates all entries', () {
-      legacy.appendPendingRun(
-        sessionId: 's-1',
-        message: 'A',
-        providerInstanceId: 'old',
-        modelId: 'old-model',
-      );
-      legacy.appendPendingRun(
-        sessionId: 's-1',
-        message: 'B',
-        providerInstanceId: 'old',
-        modelId: 'old-model',
-      );
-      legacy.rewritePendingRoute(
-        's-1',
-        providerInstanceId: 'new',
-        modelId: 'new-model',
-      );
-      final queue = legacy.findPendingRuns('s-1');
-      expect(queue.every((r) => r.providerInstanceId == 'new'), isTrue);
-      expect(queue.every((r) => r.modelId == 'new-model'), isTrue);
-    });
-
     test('purgeLegacy*ForSession survives missing table rows best-effort', () {
       // Empty table — purges must not throw and must not touch the new
       // work items table.

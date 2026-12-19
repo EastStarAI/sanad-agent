@@ -633,6 +633,7 @@ void main() {
         );
       ''');
 
+      rawDb.execute('BEGIN');
       for (var i = 0; i < 1200; i++) {
         rawDb.execute(
           '''
@@ -647,6 +648,7 @@ void main() {
           '{"role":"user","content":"hello","timestamp":"2026-01-01T00:00:00Z"}',
         ]);
       }
+      rawDb.execute('COMMIT');
       rawDb.dispose();
 
       final db = SessionDB();
