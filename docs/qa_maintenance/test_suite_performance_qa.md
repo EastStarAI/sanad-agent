@@ -252,3 +252,22 @@ the tail-row assertions are unchanged; 13 cases both sides.
 Body elapsed fell from 2.53–2.82 s to 0.92–1.14 s; the largest case fell from
 1.70–1.72 s to 0.15–0.30 s. The transaction is the savings; compile/load is
 unchanged within noise.
+
+### G5 — C3b `mcp_stdio_environment_test.dart` kernel once
+
+The probe is compiled once in `setUpAll` (hidden `(setUpAll)` timing) and the
+kernel is run in the single case; the compile is counted in total cost, not
+hidden out of the measurement. One case both sides, same assertions, Windows
+skip, and two-minute timeout; failed-setup cleanup is registered via
+`tearDownAll` plus the setup catch.
+
+| Run | Process wall ms | Load ms | Case body ms | setUpAll compile ms | Cases |
+| --- | --- | --- | --- | --- | --- |
+| Before 1 | 6,581 | 764 | 5,130 | 0 (inside case) | 1 |
+| Before 2 | 5,969 | 246 | 5,091 | 0 (inside case) | 1 |
+| After 1 | 4,581 | 338 | 307 | 3,274 | 1 |
+| After 2 | 3,717 | 244 | 309 | 2,597 | 1 |
+
+Total cost (case body + compile) fell from 5.09–5.13 s to 2.90–3.58 s and
+process wall fell from 5.97–6.58 s to 3.72–4.58 s; the visible case body is
+0.31 s. `dart run` inside the case paid a fresh compile every run.

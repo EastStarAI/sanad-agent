@@ -2,7 +2,7 @@
 title: "Test Speed and Pruning"
 description: "Owner priority 2: prune verified-duplicate tests, fix measured test-cost defects, merge tiny Client test files by area, and record comparable before/after timing evidence."
 status: active
-current_gate: G5
+current_gate: G6
 remaining_estimate: "G0-G19"
 ---
 
@@ -165,17 +165,18 @@ overlap and inflate under host load. Every recorded measurement in
   `fvm dart analyze` in `agent/` (No issues found!); committed.
 
 ### G5 — C3b `mcp_stdio_environment_test.dart` kernel once
-- [ ] Compile `agent/test/fixtures/env_probe/mcp_stdio_env_probe.dart` to a
-  kernel once per suite using the same pattern/comment as
-  `agent/test/support/compiled_agent_cli.dart`, and run the kernel artifact.
-  Keep the real process boundary, same parent environment, output and exit
-  checks, Windows skip, and two-minute test budget; register kernel cleanup even
-  when setup fails.
-- [ ] Count the compile in total cost (do not claim a saving merely because the
-  compile moved out of the case); record matched focused before/after runs with
-  spread, separating load, compile, and case body elapsed.
-- [ ] Run the touched file (one process, external `TMPDIR`) and
-  `fvm dart analyze` in `agent/`; commit.
+- [x] Compiled `agent/test/fixtures/env_probe/mcp_stdio_env_probe.dart` to a
+  kernel once in `setUpAll` (same pattern/comment as
+  `test/support/compiled_agent_cli.dart`) and ran the kernel artifact; kept the
+  real process boundary, same parent environment, output/exit checks, Windows
+  skip, and two-minute budget; `tearDownAll` plus the setup catch registers
+  cleanup even on failed setup.
+- [x] Counted the compile in total cost and recorded matched focused
+  before/after runs in `docs/qa_maintenance/test_suite_performance_qa.md`
+  (wall 5.97–6.58 s → 3.72–4.58 s; body+compile 5.09–5.13 s → 2.90–3.58 s;
+  visible case body 0.31 s).
+- [x] Ran the touched file (one process, external `TMPDIR`) twice each side and
+  `fvm dart analyze` in `agent/` (No issues found!); committed.
 
 ### G6 — C3c `interfaces_test.dart` event-predicate waits
 - [ ] Replace the fixed 100 ms `Future.delayed` waits in
@@ -456,7 +457,7 @@ Excluded because the conversations area is owned by the active session-list and
 
 ## Current status
 
-G0–G4 complete; G5 in progress. Gate order: G0 → G1 → G2 → G3 → G4 → G5 → G6 → G7 → G8 → G9–G17
+G0–G5 complete; G6 in progress. Gate order: G0 → G1 → G2 → G3 → G4 → G5 → G6 → G7 → G8 → G9–G17
 (D1 packs) → G18 follow-up (after 660c, not this branch) → G19. Each gate is
 verified against its focused files/pack and the owning package analyzer before
 commit; each gate-closing commit is backed up with
