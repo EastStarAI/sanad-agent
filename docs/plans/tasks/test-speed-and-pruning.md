@@ -2,7 +2,7 @@
 title: "Test Speed and Pruning"
 description: "Owner priority 2: prune verified-duplicate tests, fix measured test-cost defects, merge tiny Client test files by area, and record comparable before/after timing evidence."
 status: active
-current_gate: G2
+current_gate: G3
 remaining_estimate: "G0-G19"
 ---
 
@@ -120,18 +120,20 @@ overlap and inflate under host load. Every recorded measurement in
 - [x] Commit only the three deletions plus the proof record.
 
 ### G2 — R2 remove the two duplicate Ollama resolver tests
-- [ ] Delete the two cases at
+- [x] Delete the two cases at
   `agent/test/engine/adapters/ollama_reviewer_boundary_test.dart:16` and `:34`;
   keeper `agent/test/engine/adapters/ollama_image_adapter_test.dart:906` and
   `:923`.
-- [ ] Proof record: `:16` → keeper `:906` has the same four malformed
-  `ollama_capabilities` inputs and the same `isNull` assertion; `:34` → keeper
-  `:923` has the same `capabilities: ['tools']` + `input_modalities:
-  ['text','image']` input and the same `isTrue` assertion. Preserve the
-  reviewer-boundary sync/stream cases at `:46-48` onward.
-- [ ] Run the keeper file and the edited file (one process each, external
-  `TMPDIR`) and `fvm dart analyze` in `agent/`.
-- [ ] Commit.
+- [x] Proof record: `:16` → keeper `:906` has the same four malformed
+  `ollama_capabilities` inputs (`[42]`, `[null]`, `['vision', 42]`, `[' ']`) and
+  the same `isNull` assertion; `:34` → keeper `:923` has the same
+  `capabilities: ['tools']` + `input_modalities: ['text','image']` input and
+  the same `isTrue` assertion. Reviewer-boundary sync/stream cases at `:46-48`
+  onward are preserved (edited file now has 2 cases).
+- [x] Ran the keeper file (20 passed) and the edited file (2 passed), one
+  process each with external `TMPDIR`, plus `fvm dart analyze` on the edited
+  file (no issues).
+- [x] Commit.
 
 ### G3 — D2 delete the legacy duplicate after the recorded break proof
 - [ ] Baseline: run `agent/test/evolution/runtime_state_repositories_test.dart`
@@ -456,7 +458,7 @@ Excluded because the conversations area is owned by the active session-list and
 
 ## Current status
 
-G0 complete; G1 complete; G2 in progress. Gate order: G0 → G1 → G2 → G3 → G4 → G5 → G6 → G7 → G8 → G9–G17
+G0–G2 complete; G3 in progress. Gate order: G0 → G1 → G2 → G3 → G4 → G5 → G6 → G7 → G8 → G9–G17
 (D1 packs) → G18 follow-up (after 660c, not this branch) → G19. Each gate is
 verified against its focused files/pack and the owning package analyzer before
 commit; each gate-closing commit is backed up with
