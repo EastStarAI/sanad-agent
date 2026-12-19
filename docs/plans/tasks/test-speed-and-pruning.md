@@ -437,13 +437,16 @@ findings (`/Users/ahmedattia/.sanad-delegate/runs/live-tooling/batch-20261215-p1
   workflow or CI file. (Done: original path restored via `git checkout`, 2
   cases pass; pack runs 2 Android cases; manifest/counts updated; plan total
   now 10 executable files / 63 cases; analyzer clean.)
-- [ ] 2. C3c: wait for delivery to drain before count/absence/order assertions
+- [x] 2. C3c: wait for delivery to drain before count/absence/order assertions
   in `agent/test/interfaces/interfaces_test.dart` (or revert C3c to the original
   waits) — same protection as before. Acceptance proof: the two cited sites
   await actual producer/delivery completion (no new production hook); focused
   `interfaces_test.dart` run passes all 83 cases and `fvm dart analyze` in
   `agent/` is clean; if boundary cannot preserve coverage, revert to original
-  waits and record it.
+  waits and record it. (Done: no test-visible drain boundary exists at the two
+  cited sites, so both were restored to their original 100 ms waits and the
+  mirror capture stub restored to the original; the other 19 event-predicate
+  sites remain; 83 cases pass and analyzer clean.)
 - [ ] 3. C3b: keep the one-time compile under the original two-minute budget
   (no raised timeouts) — or revert C3b. Acceptance proof: compile runs inside
   the two-minute-timeout case (or original waits restored); focused

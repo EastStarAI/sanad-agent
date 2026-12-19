@@ -292,7 +292,12 @@ Body elapsed fell from 5.62–5.90 s to 3.42–3.64 s with load within noise. Th
 max case remains ~310 ms because non-100 ms waits (150–300 ms) remain out of
 this gate's scope.
 
-Awaited boundaries per changed site (original anchors):
+Review fix (G20 finding 2): the late-steer terminal check and the
+platform-family mirror count/absence check had no test-visible delivery-drain
+boundary (`GatewayManager` starts handler futures unawaited and clears delivery
+tails without awaiting them), so those two sites were restored to their
+original 100 ms waits while the other 19 sites keep event predicates. Same
+coverage as before; 83 cases pass.
 
 | Site | Awaited boundary |
 | --- | --- |
