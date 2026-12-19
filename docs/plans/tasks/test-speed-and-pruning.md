@@ -1,9 +1,9 @@
 ---
 title: "Test Speed and Pruning"
 description: "Owner priority 2: prune verified-duplicate tests, fix measured test-cost defects, merge tiny Client test files by area, and record comparable before/after timing evidence."
-status: completed
-current_gate: complete
-remaining_estimate: "follow-ups only: C2 after 660c (G18), D1b conversation packs, coordinator diagnostic run"
+status: active
+current_gate: G20
+remaining_estimate: "G20 review fixes (5 findings); follow-ups: C2 after 660c, D1b, coordinator diagnostic run"
 ---
 
 # Test Speed and Pruning
@@ -428,6 +428,45 @@ Excluded because the conversations area is owned by the active session-list and
 - [x] Move this plan to `docs/plans/tasks/done/test-speed-and-pruning.md` and
   update `docs/llms.txt` in the final gate.
 
+### G20 — Review fixes (review-tests REQUEST-CHANGES)
+Independent review of `dcddf078` returned REQUEST-CHANGES with five binding
+findings (`/Users/ahmedattia/.sanad-delegate/runs/live-tooling/batch-20261215-p1/review-tests/REVIEW.md`).
+
+- [ ] 1. P2: restore `client/test/tool/linux_release_compatibility_contract_test.dart`
+  at its original path (release.yml invokes it by path); adjust pack
+  manifest/counts; no CI edits. Acceptance proof: restored file present and
+  its 2 cases pass at the original path; `.github/workflows/release.yml`
+  contains the exact path and that file exists; pack runs its 2 Android cases;
+  discovery total remains 63 cases across 10 files; `git diff` touches no
+  workflow or CI file.
+- [ ] 2. C3c: wait for delivery to drain before count/absence/order assertions
+  in `agent/test/interfaces/interfaces_test.dart` (or revert C3c to the original
+  waits) — same protection as before. Acceptance proof: the two cited sites
+  await actual producer/delivery completion (no new production hook); focused
+  `interfaces_test.dart` run passes all 83 cases and `fvm dart analyze` in
+  `agent/` is clean; if boundary cannot preserve coverage, revert to original
+  waits and record it.
+- [ ] 3. C3b: keep the one-time compile under the original two-minute budget
+  (no raised timeouts) — or revert C3b. Acceptance proof: compile runs inside
+  the two-minute-timeout case (or original waits restored); focused
+  `mcp_stdio_environment_test.dart` passes 1 case with no timeout increase;
+  `fvm dart analyze` in `agent/` clean; recorded result in QA doc/plan.
+- [ ] 4. P5: preserve each source file's fixture boundaries in
+  `client/test/widget/home_platform_pack_test.dart` (per-group setUp/tearDown
+  that clear preferences and uninstall mocked singletons exactly as the
+  originals did). Acceptance proof: each source's hook scope is restored as a
+  group-scoped `setUp`/`tearDown` (or source left separate if incompatible);
+  pack passes normal order plus two shuffle seeds, names/counts unchanged, and
+  `fvm flutter analyze` in `client/` clean.
+- [ ] 5. Timing record: record actual provenance or explicitly mark unmeasured
+  items as not claimed; correct the methodology wording for Flutter packs.
+  Acceptance proof: QA doc marks baseline SHA/SDK/cache, shard overlap,
+  explicit/implicit pub counts, and bootstrap/pub/l10n/Chrome unavailable fields
+  as not claimed where unmeasured; methodology names the actual reporter per
+  package; D1 single-run sums/spread marked supportive/non-claimed; `load share
+  remains` and historical slow-file values labeled historical; final-comparison
+  acceptance stays unchecked until coordinator diagnostic run is recorded.
+
 ## Acceptance Criteria
 
 - [x] The 3 empty Client stub files and 2 duplicate Ollama tests are deleted
@@ -444,9 +483,10 @@ Excluded because the conversations area is owned by the active session-list and
   named pack (or recorded as follow-up if it is conversation-owned), with
   before/after discovery names/counts, second-order verification, and Move
   disposition evidence.
-- [x] `docs/qa_maintenance/test_suite_performance_qa.md` holds the G0 baseline,
+- [ ] `docs/qa_maintenance/test_suite_performance_qa.md` holds the G0 baseline,
   the measurement contract, per-gate before/after numbers, and the final
-  diagnostic/baseline comparison and remaining top cause.
+  diagnostic/baseline comparison and remaining top cause (final diagnostic
+  comparison stays pending coordinator; unmeasured fields marked not claimed).
 - [x] C2 `--no-pub` and `scripts/sanad_dev` remain untouched in this branch and
   are recorded as the follow-up gate after 660c; no CI workflow change.
 
@@ -466,12 +506,12 @@ Excluded because the conversations area is owned by the active session-list and
 
 ## Current status
 
-G0–G8 and D1 packs P1–P9 complete; G7/C3d reported blocked; G18/C2 deferred
-until after 660c and untouched; G19 focused verification, analyzers, QA record
-and plan move complete. Remaining follow-ups: coordinator full-suite diagnostic
-run (not enqueued in LOCAL MODE), C2/G18 after 660c, and D1b conversation-area
-packs. Gate order: G0 → G1 → G2 → G3 → G4 → G5 → G6 → G7 → G8 → G9–G17
-(D1 packs) → G18 follow-up (after 660c, not this branch) → G19. Each gate is
+G0–G19 complete; G20 review fixes in progress (five REQUEST-CHANGES findings
+from independent review-tests). C2/G18 deferred until after 660c; C3d blocked;
+remaining follow-ups: coordinator full-suite diagnostic run (not enqueued in
+LOCAL MODE), C2/G18 after 660c, and D1b conversation-area packs. Gate order:
+G0 → G1 → G2 → G3 → G4 → G5 → G6 → G7 → G8 → G9–G17 (D1 packs) → G18
+follow-up (after 660c, not this branch) → G19 → G20 review fixes. Each gate is
 verified against its focused files/pack and the owning package analyzer before
 commit; each gate-closing commit is backed up with
 `git push gitlab chore/test-speed-pruning` (warning on failure, not a stop).
