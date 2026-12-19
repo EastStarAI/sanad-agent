@@ -350,8 +350,9 @@ move); no tags/timeouts.
 | `client/test/unit/client_cli/client_cli_inventory_contract_test.dart` | `device inventory DI contract IDeviceRepository is one shared, lazily initialized inventory owner`; `device inventory DI contract ClientCliHost reads the shared device repository` |
 | `client/test/unit/client_cli/client_cli_version_test.dart` | `snadClientCliVersion matches the client release version declared in pubspec.yaml`; `snadClientCliVersion is a plain semantic version usable for major-version comparison`; `snadClientCliVersion --version reports the shared constant` |
 
-- [ ] Discovery before/after (2 files, 5 cases → 1 file, 5 cases), run
-  affected sources and pack, second order, analyzer; commit.
+- [x] Discovery before/after (2 files, 5 cases → 1 file, 5 cases, all
+  names/skips equal), ran affected sources and pack, random-order seed 12345
+  pass, `fvm flutter analyze` in `client/` clean; commit.
 
 #### Pack P8 — settings pack (G16)
 Destination `client/test/widget/settings/settings_pack_test.dart`; metadata:
