@@ -467,7 +467,7 @@ findings (`/Users/ahmedattia/.sanad-delegate/runs/live-tooling/batch-20261215-p1
   setUp/tearDown scopes; pack now holds only hook-free workspace/badge/tray
   sources, 6 cases; pack + restored sources pass normal order and seeds 12345
   and 9821; 11 cases equal; analyzer clean.)
-- [ ] 5. Timing record: record actual provenance or explicitly mark unmeasured
+- [x] 5. Timing record: record actual provenance or explicitly mark unmeasured
   items as not claimed; correct the methodology wording for Flutter packs.
   Acceptance proof: QA doc marks baseline SHA/SDK/cache, shard overlap,
   explicit/implicit pub counts, and bootstrap/pub/l10n/Chrome unavailable fields
@@ -475,6 +475,13 @@ findings (`/Users/ahmedattia/.sanad-delegate/runs/live-tooling/batch-20261215-p1
   package; D1 single-run sums/spread marked supportive/non-claimed; `load share
   remains` and historical slow-file values labeled historical; final-comparison
   acceptance stays unchecked until coordinator diagnostic run is recorded.
+  (Done: methodology now names `fvm dart test` for Agent and `fvm flutter test`
+  for Client packs; provenance limits explicitly not claimed; D1 table reflects
+  post-review 31→13 files / 63 cases with single-run sums marked supportive and
+  non-claimed; C3b/C3c post-review measurements updated with spread; G19 final
+  cause paragraph uses historical baseline labels only and states final load
+  share is unmeasured/not claimed; QA final-comparison acceptance remains
+  unchecked.)
 
 ## Acceptance Criteria
 

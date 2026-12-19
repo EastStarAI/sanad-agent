@@ -173,6 +173,18 @@ overhead are recorded separately from case work. Baseline and final job/SHA,
 SDK/cache state, shard/lane concurrency, and admission/load conditions are
 recorded with each result.
 
+Provenance limits (explicitly not claimed): the historical baseline jobs 4 and
+7 have no recorded commit SHA, SDK/cache state, shard/lane overlap or
+concurrency, admission/load snapshot, or explicit-vs-implicit pub counts in the
+available queue JSON artifacts; those fields are not claimed. Focused runs
+recorded host OS (macOS arm64), external `TMPDIR`, and one-file-per-process
+invocation, but not SDK/cache version, pub/bootstrap/`gen-l10n`/Chrome phase
+breakdown, or process-tree CPU; those are not claimed here. D1 pack rows are
+single-run sums (no repeated spread) and are move/discovery evidence only, not
+claimed speed savings. Focused Agent gates used `fvm dart test --reporter json`;
+focused Client packs used `fvm flutter test --reporter json`; baseline jobs used
+the queue runner's JSON reporter streams.
+
 Historical reference jobs 4 and 7 are **not interchangeable controls**: job 7
 ran under host contention (load average ~6 on 10 cores) and its load sums are
 about five times job 4's while body sums stay flat; agent file counts also
@@ -231,10 +243,15 @@ focused before/after runs are recorded there as well.
 ## Gate Measurements (task test-speed-and-pruning)
 
 All focused runs below are one file per process on macOS arm64 with
-`TMPDIR=/Volumes/Storage/development/.tmp-tests`, warm `dart pub` cache, parsed
-from the `dart test --reporter json` stream. Reporter load and body are elapsed
-intervals, not CPU; compile/setup remains in `load_ms` and is reported
-separately from visible-case `body_ms`. Spread is shown as the two run values.
+`TMPDIR=/Volumes/Storage/development/.tmp-tests`. Agent speed gates and Agent
+reruns used `fvm dart test --reporter json`; Client packs and restored Client
+sources used `fvm flutter test --reporter json` (both reporters emit Mocha JSON
+`testStart`/`testDone`/`done`). Reporter load and body are elapsed intervals,
+not CPU; compile/setup remains in `load_ms` and is reported separately from
+visible-case `body_ms`. Spread is shown where two runs were recorded; single
+runs or unmeasured fields are labeled as such and not claimed. SDK/cache
+version, pub/bootstrap/`gen-l10n`/Chrome phase timings, and process-tree CPU
+were not recorded for these focused runs and are not claimed.
 
 ### G4 — C3a `session_db_workspace_test.dart` seed transaction
 
@@ -275,23 +292,27 @@ intervals, spread reported; one file per process).
 
 ### G6 — C3c `interfaces_test.dart` event-predicate waits
 
-All 21 fixed 100 ms `Future.delayed` waits in
-`agent/test/interfaces/interfaces_test.dart` were replaced with the file's
-`_awaitUntil` event-predicate helper (bounded 200 × 1 ms). No test name,
-assertion, timeout budget, or ordering/payload check changed; 83 cases both
-sides. A local `_captureResponses` helper records the emitted
-`GatewayResponse`s where the test previously asserted mock call counts.
+The C3c implementation replaced fixed 100 ms `Future.delayed` waits in
+`agent/test/interfaces/interfaces_test.dart` with the file's `_awaitUntil`
+event-predicate helper (bounded 200 × 1 ms); after review fix G20-2, 19 sites
+keep event predicates and 2 boundary-less delivery/count sites use their
+original 100 ms waits. No test name, assertion, timeout budget, or
+ordering/payload check changed; 83 cases both sides. A local
+`_captureResponses` helper records the emitted `GatewayResponse`s where tests
+assert call counts at predicate sites.
 
-| Run | Load ms | Body ms | Max case ms | Cases |
-| --- | --- | --- | --- | --- |
-| Before 1 | 3,012 | 5,901 | 324 | 83 |
-| Before 2 | 810 | 5,621 | 313 | 83 |
-| After 1 | 2,023 | 3,417 | 310 | 83 |
-| After 2 | 848 | 3,643 | 319 | 83 |
+| Run | Load ms | Body ms | Cases |
+| --- | --- | --- | --- |
+| Before 1 | 3,012 | 5,901 | 83 |
+| Before 2 | 810 | 5,621 | 83 |
+| After review fix 1 | 6,487 | 4,769 | 83 |
+| After review fix 2 | 1,595 | 4,979 | 83 |
 
-Body elapsed fell from 5.62–5.90 s to 3.42–3.64 s with load within noise. The
-max case remains ~310 ms because non-100 ms waits (150–300 ms) remain out of
-this gate's scope.
+Before rows are the original pre-C3c implementation; after rows are the
+post-review implementation with the two original waits restored. Max-case
+elapsed was not captured for these two runs and is not claimed. Body elapsed
+fell from 5.62–5.90 s to 4.77–4.98 s; the higher load in after run 1 is host
+compile noise, not a claimed speed change.
 
 Review fix (G20 finding 2): the late-steer terminal check and the
 platform-family mirror count/absence check had no test-visible delivery-drain
@@ -304,11 +325,11 @@ coverage as before; 83 cases pass.
 | --- | --- |
 | Restart checkpoint (`:522`) | `providerStream.hasListener && repo.findActiveWorkItem('restart-owner-session') != null` — owned work item ready with the provider request in flight |
 | Route events to AgentRunner (`:615`) | captured responses contain assistant complete `Hello world` — full turn drained before counts/absence |
-| Late steer (`:753`) | captured responses contain complete `Adjusted answer` — continuation terminal before ordering/last checks |
+| Late steer (`:753`) | original 100 ms wait restored by G20-2 (no test-visible delivery-drain boundary) |
 | Authoritative user echoes (`:867`) | captured responses contain assistant complete `Done` — turn drained before call counts |
 | Persist runtime-rich metadata (`:946`) | captured responses contain assistant complete `Hello` — turn progressed past metadata save |
 | Internet disconnection (`:1153`) | captured responses contain assistant complete error response — error terminator |
-| Platform-family routing (`:1224`) | mirror responses contain the `turn-Hi` user echo and assistant complete `Hello` — same-family turn drained before external `verifyNever` and counts |
+| Platform-family routing (`:1224`) | original 100 ms wait restored by G20-2 (no test-visible delivery-drain boundary for count/absence check) |
 | Recover after error (`:1307`) | captured responses contain assistant complete `Recovered` — second turn drained before both verifies |
 | session_created new session (`:1392`) | `session_created` response plus assistant complete `Hello` — creation and turn drained before count |
 | create_session requested title (`:1442`) | `session_created` response with the requested title — projector saves before emitting |
@@ -390,31 +411,35 @@ the keeper remains +28.
 
 Each pack merges its source files into one executable test without changing
 test names, assertions, groups, skips, tags, platforms, timeout budgets,
-setup/teardown, or fixture behavior. All nine packs: before discovery was
-captured per source file and after discovery from the pack, with names/counts
-equal; the pack also passed with `--test-randomize-ordering-seed 12345`, and
-`fvm flutter analyze` in `client/` was clean after each move. Original file
-paths referenced by contracts/QA docs were updated in the same change.
+setup/teardown, or fixture behavior. Before discovery was captured per source
+file and after discovery from the pack(s)/restored files, with names/counts
+equal; packs passed `--test-randomize-ordering-seed 12345` (P5 pack also seed
+9821), restored sources passed in their own processes, and `fvm flutter analyze`
+in `client/` was clean after each change. Original file paths referenced by
+contracts/QA docs were updated where paths moved. Post-review, P2 restored the
+Linux workflow selector file and P5 restored its three fixture-hook sources at
+original paths (`REVIEW.md` findings 1 and 4); after files/cases below reflect
+that final state.
 
-| Pack | Destination | Files before → after | Cases before → after | Runner load ms before → after | Runner body ms before → after |
+| Pack | Destination(s) | Files before → after | Cases before → after | Runner load ms before → after | Runner body ms before → after |
 | --- | --- | --- | --- | --- | --- |
 | P1 | `client/test/tool/tool_contract_pack_test.dart` | 5 → 1 | 6 → 6 | 8,565 → 1,533 | 93 → 27 |
-| P2 | `client/test/release/release_contract_pack_test.dart` | 2 → 1 | 4 → 4 | 6,619 → 1,752 | 51 → 25 |
+| P2 | `client/test/release/release_contract_pack_test.dart` + `client/test/tool/linux_release_compatibility_contract_test.dart` (restored) | 2 → 2 | 4 → 4 | 6,619 → 2,377 | 51 → 39 |
 | P3 | `client/test/core/core_shared_pack_test.dart` | 7 → 1 | 19 → 19 | 13,156 → 3,184 | 624 → 361 |
 | P4 | `client/test/unit/auth/auth_pack_test.dart` | 2 → 1 | 3 → 3 | 4,304 → 1,740 | 304 → 170 |
-| P5 | `client/test/widget/home_platform_pack_test.dart` | 6 → 1 | 11 → 11 | 17,665 → 4,098 | 873 → 449 |
+| P5 | `client/test/widget/home_platform_pack_test.dart` + restored `sidebar_preferences_test.dart`, `device_preferences_repository_impl_test.dart`, `secure_sanad_home_writer_test.dart` | 6 → 4 | 11 → 11 | 17,665 → 15,200 | 873 → 576 |
 | P6 | `client/test/unit/dictation/dictation_pack_test.dart` | 2 → 1 | 6 → 6 | 5,738 → 3,235 | 64 → 48 |
 | P7 | `client/test/unit/client_cli/client_cli_pack_test.dart` | 2 → 1 | 5 → 5 | 4,261 → 4,691 | 66 → 44 |
 | P8 | `client/test/widget/settings/settings_pack_test.dart` | 3 → 1 | 5 → 5 | 15,422 → 4,060 | 2,751 → 803 |
 | P9 | `client/test/unit/models/models_pack_test.dart` | 2 → 1 | 4 → 4 | 7,626 → 1,914 | 36 → 164 |
 
-Totals: 31 → 9 files, 63 → 63 cases, zero skips on both sides. Sequential
-focused runner sums were 83,356 → 26,207 ms load and 4,862 → 2,091 ms body
-(88,218 → 28,298 ms total). These are sums of separate focused invocations,
-not shard wall time: the load reduction largely reflects collapsing 31 compile
-loads into 9 and the per-pack variance above (for example P7 cold load, P9
-warm body) shows load noise, so this table is discovery/move evidence, not a
-timing gate.
+Totals: 31 → 13 files (9 packs + 4 restored originals), 63 → 63 cases, zero
+skips on both sides. Sequential focused runner sums were 83,356 → 37,934 ms
+load and 4,862 → 2,232 ms body (88,218 → 40,166 ms total) in single runs per
+state (no repeated spread; not claimed as a timing gate). These are sums of
+separate focused invocations, not shard wall time: the load variance above (for
+example P7 cold load, P9 warm body, C3c after review load) shows load noise,
+so this table is discovery/move evidence, not a timing claim.
 
 Deferred D1b (conversation-owned, 11 files, not moved in this branch):
 `client/test/unit/utils/skill_composer_runtime_command_test.dart`,
@@ -443,16 +468,21 @@ after 660c lands) remains an explicit follow-up gate.
   was run.
 - Final full-suite diagnostic job: **NOT RUN — pending coordinator**. This
   writer operates in LOCAL MODE and cannot enqueue a queue job; no full suite or
-  lane was run. Consequently no package-level saved load/body seconds are
-  claimed from 660c's queue artifact, and the G0 baseline (jobs 4 and 7) remains
-  the last full-suite reference. The focused gate measurements above (C3a–C3c
-  and the D1 cohort) are the only claimed savings.
-- Remaining top cause against the G0 baseline: Client compile/load dominates
-  the lane (job 4: 1,501.8 s load, 88.0 % load share, median 3.18 s/file;
-  D1 removed 22 files, but load share remains dominated by per-test-process
-  compile cost, which full `--no-pub` / compile caching work such as C2
-  targets). Largest remaining focusable bodies after these gates:
-  Client `test/unit/scripts/flutter_driver_cli_test.dart` (~30.4 s, C3d blocked
-  at its loopback/Stopwatch boundary) and Agent real-subprocess files
-  `test/cli/standalone_cli_process_test.dart` (~28.5 s) and
-  `test/cli/cli_home_selection_isolation_test.dart` (~25.0 s).
+  lane was run. Consequently no package-level saved load/body seconds, final
+  load share, or final slowest-file ranking is claimed from 660c's queue
+  artifact, and the G0 baseline (jobs 4 and 7) remains the last full-suite
+  reference. The focused gate measurements above (C3a–C3c and the D1 cohort)
+  are the only measured results; baseline SHA/SDK/cache, shard overlap,
+  explicit-vs-implicit pub counts, and separate bootstrap/pub/l10n/Chrome
+  timings were not recorded and are marked not claimed.
+- Remaining top cause against the historical G0 baseline (not a post-gate
+  measurement): the historical job 4 shows Client compile/load dominated that
+  lane (1,501.8 s load, 88.0 % load share, median 3.18 s/file). D1 removed 22
+  files from the source tree (post-review 31 → 13 executable files in the moved
+  cohort), but the post-change full-suite load share was not measured and no
+  final share is claimed. Historical job 4 values for the largest focusable
+  bodies — Client `test/unit/scripts/flutter_driver_cli_test.dart` (~30.4 s,
+  C3d blocked at its loopback/Stopwatch boundary) and Agent real-subprocess
+  files `test/cli/standalone_cli_process_test.dart` (~28.5 s) and
+  `test/cli/cli_home_selection_isolation_test.dart` (~25.0 s) — are baseline
+  references, not final measurements.
