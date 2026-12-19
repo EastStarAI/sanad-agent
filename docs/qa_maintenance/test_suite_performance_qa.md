@@ -317,3 +317,32 @@ Awaited boundaries per changed site (original anchors):
 | Crash running re-queue (`:6569`) | `work-crash-run` completed |
 | Crashed shell resume (`:6676`) | `work-crashed-shell` completed before state assertions and `verifyNever(streamMessage)` |
 | Controlled restart resume (`:6778`) | `work-controlled-restart` completed before state, verify, and `verifyNever(streamMessage)` |
+
+### G7 — C3d `flutter_driver_cli_test.dart` fake-time boundary — BLOCKED
+
+The gate is reported blocked rather than substituting the helper-only test at
+`client/test/unit/scripts/flutter_driver_cli_test.dart:2039` or adding a
+production test hook. Evidence:
+
+- The fake VM service is a real loopback HTTP/WebSocket server:
+  `_FakeDriverVm.start` binds `HttpServer.bind(InternetAddress.loopbackIPv4, 0)`
+  at `client/test/unit/scripts/flutter_driver_cli_test.dart:2748` (second fake
+  server at `:3029`) and replies through a real `Timer(Duration(milliseconds:
+  delayMs))` at `:2971`; `inspectDelayMs: 1200` drives `:2016`.
+- The CLI clock and deadlines are real monotonic `Stopwatch`s and real future
+  timeouts, not Zone timers: `waitFor` starts `Stopwatch()` at
+  `scripts/flutter_driver_cli/flutter_vm_controller.dart:1570` and reports
+  `waited_ms` from `stopwatch.elapsedMilliseconds` (`:1603`), the RPC transport
+  uses `completer.future.timeout(rpcTimeout)` (`:288`), and the batch recipe
+  wires `rpcTimeout: batchRpcTimeout(...)`
+  (`scripts/flutter_driver_cli/cli_runner.dart:830`). `fake_async` virtualizes
+  Zone timers and `clock`, not `Stopwatch` or loopback socket I/O.
+- The cases under scrutiny assert real elapsed behaviour: `waited >= 900` and
+  `waited < 5000` at `flutter_driver_cli_test.dart:2000-2001`, the outer
+  `DateTime.now()` elapsed check under 6 s in the same case, and the 1200 ms
+  inspect response that must land strictly after the 1 s batch default. Faking
+  only the server's `Timer` would make the CLI deadline and transport ordering
+  meaningless; preserving the same boundary would require replacing real
+  loopback I/O and the production `Stopwatch` timeline (an incompatible rewrite
+  or a new production test hook, both forbidden by the gate). The file was left
+  unchanged.

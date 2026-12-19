@@ -2,7 +2,7 @@
 title: "Test Speed and Pruning"
 description: "Owner priority 2: prune verified-duplicate tests, fix measured test-cost defects, merge tiny Client test files by area, and record comparable before/after timing evidence."
 status: active
-current_gate: G7
+current_gate: G8
 remaining_estimate: "G0-G19"
 ---
 
@@ -195,21 +195,21 @@ overlap and inflate under host load. Every recorded measurement in
   `agent/lib/interfaces/**` and separate notice/runtime test files), so the
   gate proceeded.
 
-### G7 — C3d `flutter_driver_cli_test.dart` fake-time boundary
-- [ ] Requirement: the fake VM service uses real loopback I/O and the CLI
-  action clock/deadlines use real `Stopwatch` and `Future.timeout`; faking its
-  `Timer` alone does not prove the CLI deadline or transport ordering. Specify
-  how I/O readiness is coordinated with virtual time and how the CLI clock and
-  timeout share that timeline, keep the `900`/`5000` ms and outer elapsed checks
-  meaningful and the `1200` ms response strictly later than the 1 s batch
-  default, and require evidence that an incorrect default or too-short
-  transport deadline still fails the original case.
-- [ ] Run the changed case(s) and the file (one process, external `TMPDIR`) plus
-  `fvm flutter analyze` in `client/`; record matched before/after body elapsed
-  with spread; commit.
-- [ ] If the same boundary cannot be preserved without a new production test
-  hook or an incompatible test rewrite, report the gate **blocked** with the
-  exact lines and do not substitute the helper-only test at `:2039`.
+### G7 — C3d `flutter_driver_cli_test.dart` fake-time boundary — BLOCKED
+- [x] Boundary investigated and reported blocked (recorded in
+  `docs/qa_maintenance/test_suite_performance_qa.md`): the fake VM service uses
+  real loopback `HttpServer.bind` (`flutter_driver_cli_test.dart:2748`, `:3029`)
+  and a real `Timer` (`:2971`), while the CLI deadline uses real `Stopwatch`
+  (`flutter_vm_controller.dart:1570`, `:1603`) and `future.timeout(rpcTimeout)`
+  (`:288`; batch wiring at `cli_runner.dart:830`). `fake_async` virtualizes
+  Zone timers, not `Stopwatch` or socket I/O, so the `900`/`5000` ms and outer
+  elapsed checks at `:2000-2001` and the 1200 ms inspect delay at `:2016`
+  cannot stay meaningful under a fake-time-only rewrite. The same boundary
+  cannot be preserved without an incompatible rewrite or a new production test
+  hook, so the file was left unchanged and the helper-only test at `:2039` was
+  not substituted.
+- [ ] Follow-up (out of this branch): decide whether a clock/transport seam is
+  worth the production-test-hook cost for the fake VM harness.
 
 ### G8 — D1 executable move-only manifest
 - [ ] Commit the manifest below (every remaining non-conversation tiny Client
@@ -460,7 +460,7 @@ Excluded because the conversations area is owned by the active session-list and
 
 ## Current status
 
-G0–G6 complete; G7 in progress. Gate order: G0 → G1 → G2 → G3 → G4 → G5 → G6 → G7 → G8 → G9–G17
+G0–G7 complete (G7 reported blocked); G8 in progress. Gate order: G0 → G1 → G2 → G3 → G4 → G5 → G6 → G7 → G8 → G9–G17
 (D1 packs) → G18 follow-up (after 660c, not this branch) → G19. Each gate is
 verified against its focused files/pack and the owning package analyzer before
 commit; each gate-closing commit is backed up with
