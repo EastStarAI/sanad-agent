@@ -463,87 +463,33 @@ Future<TestQueueJob> executeTestQueueJob(
       return await _finalizeJob(context, job, clock, log);
     }
 
-    final targetRef = 'refs/heads/${job.targetBranch}';
-    final advanceCheckouts = await testQueueTargetCheckoutPaths(
-      context,
-      job.targetBranch,
+    final advance = await advanceTestQueueTarget(
+      context: context,
+      job: job,
+      initialCheckouts: initialCheckouts,
+      baseSha: baseSha,
+      candidateSha: candidateSha,
+      clock: clock,
+      log: fileLog,
     );
-    final dirtyCheckouts = await testQueueDirtyTargetCheckoutPaths(
-      advanceCheckouts,
-    );
-    if (dirtyCheckouts.isNotEmpty) {
-      final reason = testQueueTargetDirtyFailure(dirtyCheckouts);
-      fileLog('Refusing advance: $reason');
-      return await fail('failed', reason);
-    }
-    if (!await _cleanupTestQueueCandidate(context)) {
-      fileLog('Candidate worktree cleanup failed before promotion.');
-      return await fail('failed', 'cleanup-failed');
-    }
-    // A checked-out target worktree must fast-forward its index and files,
-    // which only happens while its branch still points at the old base.
-    await fastForwardTestQueueTargetWorktrees(
-      job,
-      advanceCheckouts,
-      candidateSha,
-      fileLog,
-    );
-
-    final advance = await runTestQueueGit(context.primaryRoot, [
-      'update-ref',
-      targetRef,
-      candidateSha,
-      baseSha,
-    ]);
-    if (advance.exitCode == 0) {
+    if (advance.advanced) {
       job
         ..status = 'done'
         ..verdict = 'green'
         ..advanced = true;
-      fileLog('Advanced ${job.targetBranch} to $candidateSha.');
       await _backupTestQueueTarget(context, job, fileLog);
       return await _finalizeJob(context, job, clock, log);
     }
-    final currentResult = await runTestQueueGit(context.primaryRoot, [
-      'rev-parse',
-      '--verify',
-      '--quiet',
-      targetRef,
-    ]);
-    final current = currentResult.exitCode == 0
-        ? currentResult.stdout.toString().trim()
-        : null;
-    if (current == candidateSha) {
-      job
-        ..status = 'done'
-        ..verdict = 'green'
-        ..advanced = true;
-      fileLog('${job.targetBranch} already points at $candidateSha.');
-      await _backupTestQueueTarget(context, job, fileLog);
-      return await _finalizeJob(context, job, clock, log);
-    }
-    if (current != null && current != baseSha) {
-      fileLog(
-        '${job.targetBranch} moved before advance; re-queueing ${job.branch}.',
-      );
-      final requeued = await enqueueTestQueueJob(
-        context,
-        branch: job.branch,
-        requestedLanes: job.requestedLanes,
-        targetBranch: job.targetBranch,
-        noAdvance: job.noAdvance,
-        now: clock,
-      );
+    if (advance.requeuedId != null) {
       job
         ..status = 'done'
         ..verdict = 'requeued'
         ..reason = 'target-moved'
         ..advanced = false
-        ..requeuedId = requeued.id;
+        ..requeuedId = advance.requeuedId;
       return await _finalizeJob(context, job, clock, log);
     }
-    fileLog('Could not update ${job.targetBranch}: ${advance.stderr}');
-    return await fail('failed', 'update-error');
+    return await fail('failed', advance.failureReason ?? 'update-error');
   } finally {
     if (candidateValid) {
       final cleaned = await _cleanupTestQueueCandidate(context);

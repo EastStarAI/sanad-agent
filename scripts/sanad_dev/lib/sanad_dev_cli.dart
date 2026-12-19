@@ -52,6 +52,7 @@ part 'src/developer/developer_test_queue_lanes.dart';
 part 'src/developer/developer_test_queue_models.dart';
 part 'src/developer/developer_test_queue_native_prerequisites.dart';
 part 'src/developer/developer_test_queue_process_group.dart';
+part 'src/developer/developer_test_queue_promotion.dart';
 part 'src/developer/developer_test_queue_runner.dart';
 part 'src/developer/developer_test_queue_state.dart';
 part 'src/developer/developer_test_queue_targets.dart';
