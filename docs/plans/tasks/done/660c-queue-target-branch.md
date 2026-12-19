@@ -158,14 +158,14 @@ its faster multi-invocation split.
 ## Definition of Done
 
 - [x] Analyzer, size guard, and focused tests green with external `TMPDIR`.
-- [ ] Review fixes implemented, verified, and documented; task moved to
+- [x] Review fixes implemented, verified, and documented; task moved to
   `docs/plans/tasks/done/`.
 - [x] Branch commits backed up to `gitlab`.
 
 ## Current Status
 
-- Current gate: G6 — Review fixes (review-660c REQUEST-CHANGES)
-- Remaining: all five review fix items
+- Current gate: Complete
+- Remaining: none
 
 ## Evidence
 
@@ -174,3 +174,10 @@ its faster multi-invocation split.
 - Diagnostic job 18 was cancelled before promotion after an older 660b worker picked it up because that worker did not know `--no-advance`; the fail-closed `job_version` / `advance_mode` gate was added in `67d69298` and covered by the usability test.
 - Diagnostic job 20 (`--no-advance`, branch `chore/660c-queue-target-branch`, target `main`, worker source 67d69298) finished `green` in `450577 ms` with `advanced=false`; target `main` remained at `4a06e132` and no backup push ran. Per-lane wall times recorded in the job JSON: agent `325244 ms`, supervisor `92551 ms`, sanad-dev `29397 ms`, docs `2982 ms`.
 - Baseline comparison: job 2 total `304428 ms` (agent shard invocations ~133 s total; supervisor ~136 s), job 11 total `415387 ms` (single agent invocation 281 s; supervisor 88.7 s). The job 20 agent split restored multi-invocation behavior but measured 325 s on the external temp root at this host state; supervisor remained single-process at 92.6 s.
+
+### Review-660c fix evidence
+- Blocker 1: guarded checked-out promotion lives in `scripts/sanad_dev/lib/src/developer/developer_test_queue_promotion.dart` and is exercised by `scripts/sanad_dev/test/developer/sanad_dev_test_queue_promotion_test.dart` (checkout switch, moved ancestor, late tracked edit).
+- Blocker 2: promotion failure records `failed`/`update-error` without ref-only fallthrough; `--no-overwrite-ignore` preserves non-colliding untracked files and local tracked/untracked/ignored collisions; the index-lock case leaves primary `main` unchanged, all covered in the same promotion test.
+- Blocker 3: new jobs live under `sanad-test-queue/v2/jobs/`; pending legacy records are blocked without retargeting or marker rewrite; incomplete/unknown current records reject before candidate work and preserve protocol markers, covered by `scripts/sanad_dev/test/developer/sanad_dev_test_queue_protocol_test.dart` and job JSON round-trip tests in `scripts/sanad_dev/test/developer/sanad_dev_test_queue_usability_test.dart`.
+- Warning 1: `run --target-branch` is rejected (usability test); the non-default target runner test in `scripts/sanad_dev/test/developer/sanad_dev_test_queue_cli_backup_test.dart` checks candidate parents/message, exact advanced and pushed ref, and unchanged `main`; historical 660 literals are marked superseded.
+- Warning 2: `scripts/sanad_dev/test/developer/sanad_dev_test_queue_performance_test.dart` now runs the production agent lane through a fake `fvm` and asserts four regular shard invocations, isolated concurrency-1 coverage, and selective retry of the failed file only.

@@ -82,13 +82,7 @@ Future<String?> _testQueueOriginalHookPath(String worktree) async {
   return hook.path;
 }
 
-Future<Directory?> _installTestQueuePromotionHook({
-  required String worktree,
-  required String targetBranch,
-  required String oldSha,
-  required String newSha,
-  required String? originalHook,
-}) async {
+Future<Directory?> _installTestQueuePromotionHook() async {
   final directory = await Directory.systemTemp.createTemp(
     'sanad-queue-hook-',
   );
@@ -136,13 +130,7 @@ Future<bool> _promoteCheckedOutTarget({
   required void Function(String message) log,
 }) async {
   final originalHook = await _testQueueOriginalHookPath(worktree);
-  final hooks = await _installTestQueuePromotionHook(
-    worktree: worktree,
-    targetBranch: targetBranch,
-    oldSha: oldSha,
-    newSha: candidateSha,
-    originalHook: originalHook,
-  );
+  final hooks = await _installTestQueuePromotionHook();
   if (hooks == null) {
     log('Could not stage the guarded promotion hook.');
     return false;

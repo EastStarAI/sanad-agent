@@ -84,31 +84,3 @@ Future<bool> testQueueWorktreeRegistered({
   }
   return false;
 }
-
-Future<void> fastForwardTestQueueTargetWorktrees(
-  TestQueueJob job,
-  List<String> worktrees,
-  String candidateSha,
-  void Function(String message) log,
-) async {
-  if (worktrees.isEmpty) return;
-  job.targetFastForwardWorktree = worktrees.first;
-  var allFastForwarded = true;
-  for (final worktree in worktrees) {
-    final merged = await runTestQueueGit(worktree, [
-      'merge',
-      '--ff-only',
-      candidateSha,
-    ]);
-    if (merged.exitCode == 0) {
-      log('Fast-forwarded checked-out target worktree $worktree.');
-    } else {
-      allFastForwarded = false;
-      log(
-        'Fast-forward of checked-out target worktree $worktree failed: '
-        '${merged.stderr}',
-      );
-    }
-  }
-  job.targetFastForwarded = allFastForwarded;
-}
