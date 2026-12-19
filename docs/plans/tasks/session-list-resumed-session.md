@@ -1,8 +1,8 @@
 ---
 title: "Resumed session visibility in the open Client session list"
 status: active
-current_gate: G4
-remaining: "G4-G5 (coordinator)"
+current_gate: G5
+remaining: "G5 re-review (coordinator)"
 ---
 
 # Resumed session visibility in the open Client session list
@@ -84,6 +84,15 @@ When a session that is not in the Client's loaded sidebar page receives a new tu
 - [ ] Coordinator-owned local integration and exact-tested-head verification before closure (commit(s) backed up to GitLab only; no `gh`, no `origin` push, no PR/CI/squash route).
 - [ ] Move this plan to `docs/plans/tasks/done/` and update `docs/llms.txt`.
 
+- **G5 — Review, verification, and closure:** open coordinator review at `26d1ee74` returned REQUEST-CHANGES; see G6 below for writer remediation.
+
+### G6 — Independent review remediation (reopened gate)
+- [x] Blocker 1 — readiness check is read-only against the existing registry client and never reinstalls a stale config or changes its socket; red-first real-path regression covers Offline with the cloud socket held connected and Online drain once.
+- [x] Blocker 2 — reconnect while an unscoped Load more cursor reply is held defers its own unscoped first page and admits one trailing first page after the cursor slot releases; red-first real-path regression counts parallel and final requests without changing no-pending reconnect counts.
+- [x] Warning 3 — lifecycle tests cover clear and dispose with a held reply; an actual off-page submission coordinator send records acceptance ownership before its echo; event-trigger success with a collapsed stale page and stale workspace list issues zero indirect stale-resource fetches.
+- [x] `fvm flutter analyze` clean in `client/`; focused suites pass with `TMPDIR=/Volumes/Storage/development/.tmp-tests`, one file per process.
+- [x] Owning docs updated for read-only readiness and reconnect/Load more coordination.
+
 ## Acceptance Criteria
 
 - [ ] Given a loaded expanded workspace section whose first page does not contain session `S`, when a live `user_message` for `S` arrives, then the Client issues exactly one bounded first-page request for each eligible section and, after the authoritative reply, `S` is present at the top of its section with retained running attention.
@@ -117,4 +126,4 @@ When a session that is not in the Client's loaded sidebar page receives a new tu
 
 ## Current status
 
-Current gate: **G4** — G3 documentation and contracts closed by the writer. G0 plan, G1 red-first tests, G2 implementation, and G3 contracts/docs are committed and backed up to GitLab; G4 live acceptance and G5 review/closure remain coordinator-owned. No `lib/` file was split (largest touched file `conversation_cache_repository.dart` is 963 lines, under the 1000-line ratchet).
+Current gate: **G5 re-review** — independent review remediation (G6) completed by the writer after REQUEST-CHANGES at `26d1ee74`. Both blockers and the warning test gaps have red→green evidence, contracts/docs are updated, and all remediation commits are backed up to GitLab; G4 live acceptance and G5 re-review/closure remain coordinator-owned. No `lib/` file was split (largest touched file `conversation_cache_repository.dart` is 973 lines, under the 1000-line ratchet).

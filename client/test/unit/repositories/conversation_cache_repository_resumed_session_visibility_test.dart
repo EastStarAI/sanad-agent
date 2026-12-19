@@ -10,6 +10,8 @@ import 'package:sanad_client/features/conversations/domain/models/session_attent
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_message_submission_coordinator.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
@@ -888,5 +890,156 @@ void main() {
     expect(workspaceSectionRequests(), isEmpty);
     expect(unscopedSectionRequests(), isEmpty);
     expect(workspaceRowIds().first, 'scoped-2');
+  });
+
+  test('clearDevice retires pending intent so a held reply cannot repopulate or drain', () async {
+    await loadReadySidebar();
+    final heldRefresh = await startHeldWorkspaceRefresh();
+
+    emitUserMessage('old-1', requestId: 'req-1');
+    await pumpEventQueue();
+    expect(unscopedSectionRequests(), hasLength(1));
+    reply(unscopedSectionRequests().single, 'sessions_list', sessionsBody(ids: unscopedSessionIds));
+    await pumpEventQueue();
+    expect(workspaceSectionRequests(), hasLength(1));
+
+    repository.clearDevice(deviceId);
+    await pumpEventQueue();
+    reply(
+      heldRefresh,
+      'sessions_list',
+      sessionsBody(ids: workspaceSessions[workspaceId]!, workspaceId: workspaceId),
+    );
+    await pumpEventQueue();
+    expect(workspaceSectionRequests(), hasLength(1));
+    expect(unscopedSectionRequests(), hasLength(1));
+    expect(store.snapshot.contexts[deviceId], isNull);
+
+    emitUserMessage('old-2', requestId: 'req-2');
+    await pumpEventQueue();
+    expect(workspaceSectionRequests(), hasLength(1));
+    expect(unscopedSectionRequests(), hasLength(1));
+  });
+
+  test('dispose retires pending intent before a held reply settles', () async {
+    await loadReadySidebar();
+    final heldRefresh = await startHeldWorkspaceRefresh();
+
+    emitUserMessage('old-1', requestId: 'req-1');
+    await pumpEventQueue();
+    expect(unscopedSectionRequests(), hasLength(1));
+    reply(unscopedSectionRequests().single, 'sessions_list', sessionsBody(ids: unscopedSessionIds));
+    await pumpEventQueue();
+    expect(workspaceSectionRequests(), hasLength(1));
+
+    repository.dispose();
+    reply(
+      heldRefresh,
+      'sessions_list',
+      sessionsBody(ids: workspaceSessions[workspaceId]!, workspaceId: workspaceId),
+    );
+    await pumpEventQueue();
+    expect(workspaceSectionRequests(), hasLength(1));
+    expect(unscopedSectionRequests(), hasLength(1));
+  });
+
+  test('an actual off-page send records acceptance ownership before its echo issues no request', () async {
+    await loadReadySidebar();
+    var messagesState = const SessionMessagesState(activeSessionId: 'old-2');
+    final submission = SessionMessageSubmissionCoordinator(
+      conversationRepository: transport,
+      sessionCubit: sessionCubit,
+      getCurrentAgent: () => device,
+      getState: () => messagesState,
+      emit: (next) => messagesState = next,
+      nextMessageThinkingByAgentId: const {},
+      selectedWorkspaceForAgent: (_) => null,
+      requiresWorkspace: (_) => false,
+      effectiveProviderFor: (_, __) => null,
+      effectiveModelFor: (_, __) => null,
+      freshSessionIdsAwaitingFirstTurn: <String>{},
+    );
+
+    final sent = await submission.sendMessage('local send');
+    expect(sent, isTrue);
+    final thinkCommands = cloudSocket.capturedCommands.where((entry) => entry['command'] == 'think').toList();
+    expect(thinkCommands, hasLength(1));
+    final payload = Map<String, dynamic>.from(thinkCommands.single['payload'] as Map);
+    expect(payload['session_id'], 'old-2');
+    final requestId = payload['request_id'] as String;
+    expect(repository.sessionDraft(deviceId, 'old-2')?.pendingRequestId, requestId);
+
+    emitUserMessage('old-2', requestId: requestId);
+    await pumpEventQueue();
+    expect(repository.sessionDraft(deviceId, 'old-2'), isNull);
+    expect(workspaceSectionRequests(), isEmpty);
+    expect(unscopedSectionRequests(), isEmpty);
+    expect(messagesState.error, isNull);
+  });
+
+  test('event-triggered success does not fetch a collapsed stale page or stale workspace list', () async {
+    workspaceIds = [workspaceId, workspaceTwoId];
+    workspaceSessions[workspaceTwoId] = ['two-1'];
+    await loadReadySidebar();
+    expect(
+      store.snapshot.contexts[deviceId]!.workspaceConversationPages[workspaceTwoId]!.state,
+      ConversationResourceState.ready,
+    );
+
+    repository.setWorkspaceExpansion(deviceId, workspaceTwoId, false);
+    await pumpEventQueue();
+
+    final staleTwo = repository.refreshWorkspaceConversations(device, workspaceTwoId, force: true);
+    await pumpEventQueue();
+    final twoRequest = workspaceSectionRequests(workspaceTwoId).last;
+    reply(twoRequest, 'error', {'code': 'internal', 'message': 'two stale'});
+    await staleTwo;
+    await pumpEventQueue();
+    expect(
+      store.snapshot.contexts[deviceId]!.workspaceConversationPages[workspaceTwoId]!.state,
+      ConversationResourceState.staleError,
+    );
+
+    final workspaceRefresh = repository.refreshWorkspaces(device, force: true);
+    await pumpEventQueue();
+    final workspaceRequest = pendingCommands('list_workspaces').last;
+    reply(workspaceRequest, 'error', {'code': 'internal', 'message': 'workspaces stale'});
+    await workspaceRefresh;
+    await pumpEventQueue();
+    expect(
+      store.snapshot.contexts[deviceId]!.workspaces.state,
+      ConversationResourceState.staleError,
+    );
+
+    cloudSocket.clearCaptured();
+    await pumpEventQueue();
+
+    emitUserMessage('old-1', requestId: 'req-stale');
+    await pumpEventQueue();
+    final workspaceRequestsAfterEvent = workspaceSectionRequests();
+    expect(workspaceRequestsAfterEvent, hasLength(1));
+    expect(pendingCommands('list_workspaces'), isEmpty);
+    expect(workspaceSectionRequests(workspaceTwoId), isEmpty);
+
+    reply(
+      workspaceRequestsAfterEvent.single,
+      'sessions_list',
+      sessionsBody(ids: ['old-1', ...workspaceSessions[workspaceId]!.take(5)], workspaceId: workspaceId),
+    );
+    reply(unscopedSectionRequests().single, 'sessions_list', sessionsBody(ids: unscopedSessionIds));
+    await pumpEventQueue();
+
+    expect(workspaceRowIds().first, 'old-1');
+    expect(pendingCommands('list_workspaces'), isEmpty);
+    expect(workspaceSectionRequests(workspaceTwoId), isEmpty);
+    expect(workspaceSectionRequests(), hasLength(1));
+    expect(
+      store.snapshot.contexts[deviceId]!.workspaces.state,
+      ConversationResourceState.staleError,
+    );
+    expect(
+      store.snapshot.contexts[deviceId]!.workspaceConversationPages[workspaceTwoId]!.state,
+      ConversationResourceState.staleError,
+    );
   });
 }

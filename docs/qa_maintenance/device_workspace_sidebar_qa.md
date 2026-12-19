@@ -99,8 +99,12 @@ description: "Focused QA coverage for the Plan 32c device-scoped sidebar, includ
 6. **Expected:** No parallel requests; after the in-flight slot releases, exactly one trailing first-page request per section, and no further request. A second event after completion but inside the production 500 ms debounce window still schedules its bounded request/trailing read; there is no serial chain or polling.
 7. Repeat with an explicit Load more in flight.
 8. **Expected:** The trigger waits for that slot and then issues one trailing first-page request with no new cursor fetch.
-9. Repeat with one local send and one delete, and verify reconnect without pending work and disconnect→ready with pending work.
-10. **Expected:** Local send/delete issue zero session-list requests; reconnect without pending intent keeps existing resume counts; disconnect→ready with pending intent satisfies it once.
+9. Repeat with one local send and one delete, verify reconnect without pending work, disconnect→ready with pending work, and mark the device Offline while its cloud socket remains connected during a held section reply then Online.
+10. **Expected:** Local send/delete issue zero session-list requests; reconnect without pending intent keeps existing resume counts; disconnect→ready with pending intent satisfies it once; Offline keeps the pending intent retained without reinstalling a stale Online config and Online drains it once.
+11. While an unscoped Load more cursor reply is still held, arm an unknown-session event and trigger a proven-ready reconnect.
+12. **Expected:** The reconnect starts no parallel unscoped first page ahead of the cursor slot; after the cursor reply releases, exactly one trailing bounded first page is issued and no further request.
+13. For event-triggered success with a separately collapsed stale workspace page and a stale workspace list, inspect the result.
+14. **Expected:** The event-triggered section success issues zero requests for the collapsed stale page or stale workspace list; those stale states remain for their own recovery triggers.
 
 ### 8. Processing and pending-state indicators
 1. Put one session in processing state.
