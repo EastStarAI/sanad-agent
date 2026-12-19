@@ -276,8 +276,9 @@ restored per test; no setUp/tag/timeout.
 | `client/test/widget/file_extension_icon_test.dart` | `HEIC, HEIF, TIFF, and AVIF images use the image icon (114 minor)` |
 | `client/test/driver/frame_stats_extension_test.dart` | `summarizeFrameDurations reports frame rate from the observed window`; `summarizeFrameDurations counts frames over the budget as janky`; `summarizeFrameDurations answers zero for an empty window instead of dividing by zero` |
 
-- [ ] Discovery before/after (7 files, 19 cases → 1 file, 19 cases), run
-  affected sources and pack, second order, analyzer; commit.
+- [x] Discovery before/after (7 files, 19 cases → 1 file, 19 cases, all
+  names/skips equal), ran affected sources and pack, random-order seed 12345
+  pass, `fvm flutter analyze` in `client/` clean; commit.
 
 #### Pack P4 — auth pack (G12)
 Destination `client/test/unit/auth/auth_pack_test.dart`; metadata: `user_display_name`
