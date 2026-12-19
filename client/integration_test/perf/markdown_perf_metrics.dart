@@ -449,7 +449,6 @@ class MarkdownSmoothnessFrame {
     required this.tailResidualPx,
     required this.renderedPrefixCommits,
     required this.backlogUnits,
-    required this.structuralReleases,
     required this.terminal,
     required this.visibleTextUnits,
     required this.canonicalTextUnits,
@@ -463,7 +462,6 @@ class MarkdownSmoothnessFrame {
   final double tailResidualPx;
   final int renderedPrefixCommits;
   final int backlogUnits;
-  final int structuralReleases;
   final bool terminal;
   final int visibleTextUnits;
   final int canonicalTextUnits;
@@ -491,7 +489,6 @@ class MarkdownSmoothnessSampler {
     required double tailResidualPx,
     required int renderedPrefixCommits,
     required int backlogUnits,
-    required int structuralReleases,
     required bool terminal,
     required int visibleTextUnits,
     required int canonicalTextUnits,
@@ -503,7 +500,6 @@ class MarkdownSmoothnessSampler {
     }
     if (renderedPrefixCommits < 0 ||
         backlogUnits < 0 ||
-        structuralReleases < 0 ||
         visibleTextUnits < 0 ||
         canonicalTextUnits < 0) {
       throw ArgumentError('smoothness counters must be non-negative');
@@ -522,7 +518,6 @@ class MarkdownSmoothnessSampler {
         tailResidualPx: tailResidualPx,
         renderedPrefixCommits: renderedPrefixCommits,
         backlogUnits: backlogUnits,
-        structuralReleases: structuralReleases,
         terminal: terminal,
         visibleTextUnits: visibleTextUnits,
         canonicalTextUnits: canonicalTextUnits,
@@ -606,11 +601,6 @@ Map<String, Object> buildMarkdownSmoothnessSummary({
       .map((frame) => frame.arrivalToVisibleUs)
       .whereType<int>()
       .toList(growable: false);
-  final structuralTotal = frames.fold<int>(
-    0,
-    (sum, frame) => sum + frame.structuralReleases,
-  );
-  final structuralFrames = frames.where((frame) => frame.structuralReleases > 0).length;
   final lastStreaming = streamingFrames.isEmpty ? null : streamingFrames.last;
   final preflushFraction = lastStreaming == null || lastStreaming.canonicalTextUnits == 0
       ? 1.0
@@ -680,9 +670,12 @@ Map<String, Object> buildMarkdownSmoothnessSummary({
       'terminal_frames': terminalFrames.length,
       'flushed_units': firstTerminal?.canonicalTextUnits ?? 0,
     },
+    // Deprecated v4 compatibility placeholder: D3 whole-block release was
+    // retired, so no live structural-release telemetry is emitted.
     'structural_releases': <String, Object>{
-      'total': structuralTotal,
-      'frames': structuralFrames,
+      'deprecated': true,
+      'total': 0,
+      'frames': 0,
     },
     'follow': <String, Object>{
       'converged': isFollow ? finalResidual <= 1.0 : true,

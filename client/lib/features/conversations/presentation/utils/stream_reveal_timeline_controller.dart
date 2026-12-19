@@ -228,7 +228,8 @@ class StreamRevealTimelineController {
   }
 
   /// Animates a structurally new non-streaming agent row over the centralized
-  /// 280 ms duration (normal motion only). Reduced motion jumps directly.
+  /// distance-scaled duration (`1000` logical px/s, `120–900 ms`, normal motion
+  /// only). Reduced motion jumps directly.
   void animateToBottomForNewAgentEvent() {
     if (!_isMounted() || !_hasTimelineItems()) return;
     final generation = ++tailFollow.generation;

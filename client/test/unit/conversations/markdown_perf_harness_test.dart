@@ -518,7 +518,6 @@ void main() {
         tailResidualPx: 80,
         renderedPrefixCommits: 1,
         backlogUnits: 120,
-        structuralReleases: 0,
         terminal: false,
         visibleTextUnits: 10,
         canonicalTextUnits: 200,
@@ -531,7 +530,6 @@ void main() {
         tailResidualPx: 56,
         renderedPrefixCommits: 1,
         backlogUnits: 100,
-        structuralReleases: 0,
         terminal: false,
         visibleTextUnits: 30,
         canonicalTextUnits: 200,
@@ -544,7 +542,6 @@ void main() {
         tailResidualPx: 20,
         renderedPrefixCommits: 1,
         backlogUnits: 20,
-        structuralReleases: 1,
         terminal: false,
         visibleTextUnits: 160,
         canonicalTextUnits: 200,
@@ -557,7 +554,6 @@ void main() {
         tailResidualPx: 0,
         renderedPrefixCommits: 1,
         backlogUnits: 0,
-        structuralReleases: 0,
         terminal: true,
         visibleTextUnits: 200,
         canonicalTextUnits: 200,
@@ -566,7 +562,7 @@ void main() {
       ),
     ];
 
-    test('reports rendered commits, bounded steps, lag, structural and convergence fields', () {
+    test('reports rendered commits, bounded steps, lag and convergence fields', () {
       final summary = buildMarkdownSmoothnessSummary(
         frames: validFrames(),
         scrollMode: MarkdownPerfScrollMode.followTail,
@@ -592,8 +588,9 @@ void main() {
       expect(lag['samples'], 4);
       expect(lag['max'], 12000);
       final structural = summary['structural_releases'] as Map<String, Object>;
-      expect(structural['total'], 1);
-      expect(structural['frames'], 1);
+      expect(structural['deprecated'], isTrue);
+      expect(structural['total'], 0);
+      expect(structural['frames'], 0);
       expect(summary['preflush_revealed_fraction'], closeTo(0.8, 0.0001));
       expect(summary['first_terminal_parity'], isTrue);
       final follow = summary['follow'] as Map<String, Object>;
@@ -610,7 +607,6 @@ void main() {
             tailResidualPx: frame.tailResidualPx,
             renderedPrefixCommits: frame.renderedPrefixCommits,
             backlogUnits: frame.backlogUnits,
-            structuralReleases: frame.structuralReleases,
             terminal: frame.terminal,
             visibleTextUnits: frame.visibleTextUnits,
             canonicalTextUnits: frame.canonicalTextUnits,
@@ -628,8 +624,7 @@ void main() {
             tailResidualPx: secondPass.first.tailResidualPx,
             renderedPrefixCommits: 0,
             backlogUnits: 0,
-            structuralReleases: 0,
-            terminal: false,
+                terminal: false,
             visibleTextUnits: 0,
             canonicalTextUnits: 0,
             firstTerminalParity: false,
@@ -682,7 +677,6 @@ void main() {
             tailResidualPx: frame.tailResidualPx,
             renderedPrefixCommits: frame.terminal ? 1 : 0,
             backlogUnits: frame.backlogUnits,
-            structuralReleases: frame.structuralReleases,
             terminal: frame.terminal,
             visibleTextUnits: frame.visibleTextUnits,
             canonicalTextUnits: frame.canonicalTextUnits,
@@ -706,8 +700,7 @@ void main() {
           tailResidualPx: 20,
           renderedPrefixCommits: 2,
           backlogUnits: 10,
-          structuralReleases: 0,
-          terminal: false,
+            terminal: false,
           visibleTextUnits: 5,
           canonicalTextUnits: 100,
           firstTerminalParity: false,

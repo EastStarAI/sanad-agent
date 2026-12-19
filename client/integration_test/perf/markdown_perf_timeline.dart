@@ -162,7 +162,6 @@ class MarkdownPerfTimelineHostState extends State<MarkdownPerfTimelineHost> {
       backlogUnits: canonicalUnits > visibleUnits
           ? canonicalUnits - visibleUnits
           : 0,
-      structuralReleases: 0,
       terminal: terminalFrame,
       visibleTextUnits: visibleUnits,
       canonicalTextUnits: canonicalUnits,
@@ -179,7 +178,6 @@ class MarkdownPerfTimelineHostState extends State<MarkdownPerfTimelineHost> {
     required Duration elapsed,
     required int renderedPrefixCommits,
     required int backlogUnits,
-    required int structuralReleases,
     required bool terminal,
     required int visibleTextUnits,
     required int canonicalTextUnits,
@@ -192,7 +190,6 @@ class MarkdownPerfTimelineHostState extends State<MarkdownPerfTimelineHost> {
       tailResidualPx: tailResidualPx,
       renderedPrefixCommits: renderedPrefixCommits,
       backlogUnits: backlogUnits,
-      structuralReleases: structuralReleases,
       terminal: terminal,
       visibleTextUnits: visibleTextUnits,
       canonicalTextUnits: canonicalTextUnits,

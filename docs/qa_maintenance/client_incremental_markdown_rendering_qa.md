@@ -433,8 +433,11 @@ offset correction is attributed to the displaying frame. Reported fields:
 `discontinuities_over_24px`, `discontinuities_per_second`,
 `discontinuity_denominator_seconds`), `backlog_units`,
 `arrival_to_visible_lag_us`, `preflush_revealed_fraction`,
-`first_terminal_parity`, `terminal_flush`, `structural_releases`, and `follow`
-(`converged`, `final_residual_px`, `follow_frames`). Strict validation rejects
+`first_terminal_parity`, `terminal_flush`, and `follow`
+(`converged`, `final_residual_px`, `follow_frames`). D3 whole-block release is
+retired, so `structural_releases` is only a documented deprecated v4
+compatibility key reporting `deprecated: true`, `total: 0`, and `frames: 0`.
+Strict validation rejects
 absent samples, disabled follow in follow mode, delayed-until-settle reveal,
 missed cadence, multiple prefix commits in one frame, non-converged follow, and
 missing first-terminal parity. Static mode zeros only follow-owned metrics.
