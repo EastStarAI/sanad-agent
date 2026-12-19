@@ -30,7 +30,7 @@ Technical spec: `docs/technical/desktop_background_and_system_tray.md`
 Automated owners:
 - `client/test/tool/desktop_window_contract_test.dart`
 - `client/test/unit/infrastructure/platform/desktop_lifecycle_manager_test.dart`
-- `client/test/unit/infrastructure/platform/tray_manager_backend_test.dart`
+- `client/test/widget/home_platform_pack_test.dart` (tray manager backend boundary cases)
 - `client/linux/CMakeLists.txt` GLib compatibility shim (verified by `fvm flutter build linux --debug`)
 - Real Web compilation (verified by `fvm flutter build web --debug --target lib/driver_main.dart`)
 

@@ -315,8 +315,10 @@ hoist fixtures into `setUpAll`).
 | `client/test/unit/infrastructure/platform/tray_manager_backend_test.dart` | `tray manager backend boundary unsupported adapter accepts initialize/menu/destroy without any effect`; `... unsupported adapter satisfies the injectable tray adapter contract`; `... native targets resolve the native backend, not the unsupported no-op` |
 | `client/test/unit/infrastructure/local_tools/secure_sanad_home_writer_test.dart` | `writeText overwrites existing content and leaves no backup or temp files` |
 
-- [ ] Discovery before/after (6 files, 12 cases → 1 file, 12 cases), run
-  affected sources and pack, second order, analyzer; commit.
+- [ ] Discovery before/after (6 files, 11 cases → 1 file, 11 cases, all
+  names/skips equal; original per-source setUp reset inline and temp-dir
+  teardown via `addTearDown`), run affected sources and pack, second order,
+  analyzer; commit.
 
 #### Pack P6 — dictation pack (G14)
 Destination `client/test/unit/dictation/dictation_pack_test.dart`; metadata:
