@@ -453,9 +453,9 @@ to the v4 run summary; the BEFORE/locked arm uses the same sampler with paced
 reveal disabled. No performance values may be quoted before the matched series
 is run.
 
-D6 follow update: `ConversationTailFollow` advances with a time-based smoothed
-tail-growth velocity (250 ms time constant) plus a bounded proportional
-residual correction, capped at `12` logical px per frame, and the new-agent
+D6/G11 follow update: `ConversationTailFollow` advances with a time-based smoothed
+tail-growth velocity (1500 ms time constant) plus a bounded proportional
+residual correction (2.5/s), capped at `12` logical px per frame, and the new-agent
 follow animation scales its duration with distance (`1000` px/s, `120–900 ms`).
 In reveal mode the benchmark host drives that same bounded follower with
 residual frame scheduling instead of a direct reveal jump, and a sampler's

@@ -262,10 +262,10 @@ delta clamp), so provider chunk timing never becomes a visual line jump.
 Chunk arrivals change only the target; a frame resolves at most one committed
 display tuple (prefix length, checked `StreamTextView.prefix` view/data, and
 canonical direction/RTL) and retains the identical tuple while the cursor has
-not advanced. Fenced code blocks and pipe tables borrow the splitter's
-`MarkdownLineSafety` syntax ownership and release whole only at a proven close,
-delimiter, or block boundary; incomplete syntax flushes on terminal or bypass.
-Terminal, reduced-motion, and reset precedence always win over a staged tick.
+not advanced. Fenced code blocks and pipe tables reveal line by line uniformly
+with all other content; the earlier D3 whole-block hold/release path is removed
+(owner supersession 2026-12-19), and incomplete syntax flushes on terminal or
+bypass. Terminal, reduced-motion, and reset precedence always win over a staged tick.
 The scoped flush matrix flushes affected retained assistants on
 active→idle/end, same-ID non-running status, current-run errors, and an
 explicit UI Stop admitted before transport work awaits, bypassing pacing for
@@ -282,16 +282,19 @@ When streamed content grows while the conversation is following the bottom,
 `ConversationTailFollow` owns a bounded continuous pixel follower. Each
 rendered frame applies at most one `12` logical-px correction toward the
 post-layout tail extent, combining a time-based smoothed tail-growth velocity
-(250 ms time constant, 50 ms max frame delta) with a bounded proportional
-residual correction (8/s), with no overshoot and no restarted `animateTo`; it
+(1500 ms time constant, 50 ms max frame delta) with a bounded proportional
+residual correction (2.5/s), with no overshoot and no restarted `animateTo`; it
 keeps converging while a residual remains even after text stops. A single new
 line is therefore spread over the next-growth interval instead of being
-consumed in two frames, while large structural releases still keep a
-comfortable bounded pace. Only the manual-return check uses a `24` logical-px
-tolerance; opening, keyboard resize, explicit latest, and mobile exact-bottom
-rules are unchanged. Real upward intent releases follow immediately, a
-near-tail manual release rearms, and programmatic `jumpTo`/nested callbacks
-neither rearm nor persist an anchor. A structurally new non-pacing agent row
+consumed in two frames, while large content growth keeps a comfortable bounded
+pace. Only the manual-return check uses a `24` logical-px tolerance; opening,
+keyboard resize, explicit latest, and mobile exact-bottom rules are unchanged.
+Real upward intent releases follow immediately, a near-tail manual release
+rearms, and a manual return within that tolerance re-arms follow while
+streaming continues even when streaming growth advanced the scroll generation
+during the gesture; the persisted-anchor token still keeps its originating
+generation, and programmatic `jumpTo`/nested callbacks neither rearm nor
+persist an anchor. A structurally new non-pacing agent row
 keeps the normal-motion ease-out follow animation, with its duration scaled by
 distance (`1000` logical px/s, bounded `120–900 ms`) rather than fixed; a paced
 row takes over and invalidates pending structural animation completion so only
