@@ -158,6 +158,13 @@ Future<void> _handleTestQueueRun(
       exitStatus: 64,
     );
   }
+  if (parsed.targetBranch != null && parsed.targetBranch!.trim().isNotEmpty) {
+    throw const TestQueueException(
+      '--target-branch is only valid with enqueue; run drains persisted '
+      'per-job targets.',
+      exitStatus: 64,
+    );
+  }
   if (parsed.backupRemote != null) {
     await setTestQueueBackupRemote(context, parsed.backupRemote!);
   }

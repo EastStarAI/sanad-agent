@@ -25,22 +25,24 @@ String? testQueueUnsupportedJobReason(Map<String, dynamic> json) {
   if (mode == null || mode.isEmpty) {
     return 'unsupported-job: advance_mode missing';
   }
+  final rawNoAdvance = json['no_advance'];
+  if (rawNoAdvance != null && rawNoAdvance is! bool) {
+    return 'unsupported-job: no_advance invalid';
+  }
+  if (rawNoAdvance is bool) {
+    final expected = rawNoAdvance ? 'no-advance' : 'advance';
+    if (mode != expected) {
+      return 'unsupported-job: inconsistent advance_mode $mode';
+    }
+  }
   if (version == null) {
     return 'unsupported-job: job_version missing';
   }
   if (version < testQueueJobSchemaVersion) {
     return 'unsupported-job: schema $version';
   }
-  final rawNoAdvance = json['no_advance'];
   if (rawNoAdvance == null) {
     return 'unsupported-job: no_advance missing';
-  }
-  if (rawNoAdvance is! bool) {
-    return 'unsupported-job: no_advance invalid';
-  }
-  final expected = rawNoAdvance ? 'no-advance' : 'advance';
-  if (mode != expected) {
-    return 'unsupported-job: inconsistent advance_mode $mode';
   }
   final target = json['target_branch'];
   if (target is! String || target.trim().isEmpty) {

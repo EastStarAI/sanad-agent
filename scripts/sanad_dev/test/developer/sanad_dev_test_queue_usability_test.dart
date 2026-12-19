@@ -216,6 +216,36 @@ branch refs/heads/main
     expect(defaults.noAdvance, isFalse);
   });
 
+  test('CLI run rejects --target-branch instead of draining other targets', () async {
+    final repo = await createTestQueueRepo();
+    addTearDown(() => repo.delete(recursive: true));
+    await queueTestGit(repo.path, ['checkout', '-b', 'feat']);
+    await commitTestQueueChange(repo, 'docs/feat.md', '# feat\n', 'docs');
+    await detachTestQueueIntegration(repo);
+    final context = await resolveTestQueueContext(callerDirectory: repo.path);
+    await enqueueTestQueueJob(
+      context,
+      branch: 'feat',
+      requestedLanes: const ['docs'],
+    );
+    final cli = p.join(Directory.current.path, 'lib', 'sanad_dev_cli.dart');
+    final result = await Process.run(
+      Platform.resolvedExecutable,
+      [cli, 'test-queue', 'run', '--target-branch', 'release'],
+      workingDirectory: repo.path,
+      environment: {'SANAD_DEV_CALLER_DIR': repo.path},
+    );
+    expect(result.exitCode, 64);
+    expect(
+      result.stderr.toString(),
+      contains('--target-branch is only valid with enqueue'),
+    );
+    final jobs = await readTestQueueJobs(context);
+    expect(jobs, hasLength(1));
+    expect(jobs.single.status, 'queued');
+    expect(jobs.single.targetBranch, 'main');
+  });
+
   test('CLI enqueue warns when target is checked out and persists target', () async {
     final repo = await createTestQueueRepo();
     addTearDown(() => repo.delete(recursive: true));
@@ -267,7 +297,7 @@ branch refs/heads/main
     expect(jobs.single.status, 'queued');
   });
 
-  test('legacy job JSON defaults target to main and noAdvance false', () {
+  test('legacy job JSON without protocol markers is unsupported', () {
     final job = TestQueueJob.fromJson({
       'id': 3,
       'branch': 'feat',
@@ -277,11 +307,35 @@ branch refs/heads/main
     });
     expect(job.targetBranch, 'main');
     expect(job.noAdvance, isFalse);
-    expect(job.unsupportedReason, isNull);
-    final encoded = jsonEncode(job.toJson());
-    expect(jsonDecode(encoded)['target_branch'], 'main');
-    expect(jsonDecode(encoded)['advance_mode'], 'advance');
-    expect(jsonDecode(encoded)['job_version'], testQueueJobSchemaVersion);
+    expect(job.unsupportedReason, 'unsupported-job: advance_mode missing');
+    final encoded = jsonDecode(jsonEncode(job.toJson())) as Map;
+    expect(encoded.containsKey('target_branch'), isFalse);
+    expect(encoded.containsKey('advance_mode'), isFalse);
+    expect(encoded.containsKey('job_version'), isFalse);
+    expect(encoded['status'], 'done');
+  });
+
+  test('current job JSON writer rounds trip protocol markers', () {
+    final source = TestQueueJob(
+      id: 4,
+      branch: 'feat',
+      requestedLanes: const ['docs'],
+      status: 'queued',
+      enqueuedAt: '2026-01-01T00:00:00Z',
+      targetBranch: 'release',
+      noAdvance: true,
+    );
+    final encoded = jsonDecode(jsonEncode(source.toJson())) as Map;
+    expect(encoded['target_branch'], 'release');
+    expect(encoded['advance_mode'], 'no-advance');
+    expect(encoded['no_advance'], isTrue);
+    expect(encoded['job_version'], testQueueJobSchemaVersion);
+    final decoded = TestQueueJob.fromJson(
+      Map<String, dynamic>.from(encoded),
+    );
+    expect(decoded.unsupportedReason, isNull);
+    expect(decoded.targetBranch, 'release');
+    expect(decoded.noAdvance, isTrue);
   });
 
   test('job records advance mode and unknown records refuse to run', () async {

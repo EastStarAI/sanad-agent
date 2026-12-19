@@ -21,8 +21,9 @@ this page owns the verification evidence.
   job (id, branch, lanes, verdict, duration, flakes, log path) or a stable JSON
   document (`schema: 1`, `state_dir`, `worker_pid`, `jobs[]` including
   `log_path`).
-- `./scripts/sanad-dev test-queue run [--target-branch <name>]` drains the FIFO
-  as a worker and exits when the queue is empty.
+- `./scripts/sanad-dev test-queue run` drains the FIFO as a worker and exits
+  when the queue is empty; it drains persisted per-job targets and rejects
+  `--target-branch`.
 - `./scripts/sanad-dev test-queue log <id>` prints the job log.
 - State and logs live under `<git-common-dir>/sanad-test-queue/`, shared across
   linked worktrees and never inside `~/.sanad`.
@@ -57,9 +58,11 @@ this page owns the verification evidence.
 | Interrupted job is recovered only after the recorded worker group is terminated and proven gone; surviving or missing group record blocks worker start | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
 | Every lane step environment carries a UTF-8 locale (`LANG`/`LC_ALL` default `en_US.UTF-8`, inherited UTF-8 kept) | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
 | `test-queue enqueue`, `status`, and `log` need no prepared runtime or setup and run source-current; `test-queue run` still fails closed without a prepared runtime | `scripts/sanad_dev/test/cli/sanad_dev_queue_state_bootstrap_test.dart` |
-| Candidate merge commit subject names the branch, job, and target; a clean checked-out target worktree fast-forwards after advance, while a dirty target refuses before advancing with `update-error: target checked out with local changes in <path>` and stays untouched | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_queue_usability_test.dart` |
-| `enqueue --target-branch` persists the target per job; `enqueue --no-advance` runs the full candidate and records timings without moving the target or pushing backup | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_usability_test.dart` |
+| Candidate merge commit subject names the branch, job, and target; a guarded checked-out target promotion rejects checkout switches, moved ancestors, late edits, collisions, and locks without falling through to ref-only advance, while a dirty target refuses before advancing with `update-error: target checked out with local changes in <path>` and stays untouched | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_queue_usability_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_queue_promotion_test.dart` |
+| `enqueue --target-branch` persists the target per job and `run --target-branch` is rejected; `enqueue --no-advance` runs the full candidate and records timings without moving the target or pushing backup | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_usability_test.dart` |
 | Capacity is admitted once per job, idle independent lanes run concurrently, package shard listings run as separate invocations at admitted concurrency, supervisor runs one Node test process, and failed supervisor files retry as flakes | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_performance_test.dart` |
+| Cross-version queue protocol: new jobs live under `v2/jobs` invisible to legacy workers; pending legacy records are blocked without retargeting or marker rewrite; incomplete current records reject before candidate work while preserving protocol markers | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_protocol_test.dart` |
+| Non-default target advances and pushes only its exact ref with candidate parents, job message, and unchanged `main`; `run --target-branch` is rejected | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_cli_backup_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_queue_usability_test.dart` |
 | Job temp root is outside the repository, rejects an inside-repository `--tmp-root`, child `TMPDIR` inherits the job directory, `finally` and worker start cleanup remove it, and low disk blocks before lanes with `blocked`/`low-disk` | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_storage_test.dart` |
 
 ## Operator Expectations
@@ -107,13 +110,19 @@ this page owns the verification evidence.
   target branch is `failed`/`update-error`; only a moved ref re-queues.
 - `enqueue`, `status`, and `log` only touch queue state and run from package
   source without requiring `sanad-dev setup`; `run` still requires the prepared
-  runtime. Every job record carries `job_version` and `advance_mode`; a worker refuses a newer schema or unknown/inconsistent advance mode before candidate preparation so an older worker cannot advance a no-advance job. Candidates merge the job target branch with subject
+  runtime. New jobs live under `sanad-test-queue/v2/jobs/`, outside the legacy `jobs/` namespace, so a legacy worker scanning `jobs/` cannot claim them. Every job record carries complete protocol markers (`job_version`, `advance_mode`, `no_advance`, `target_branch`); the new worker blocks pending legacy records without retargeting or marker rewrite, and refuses incomplete, newer-schema, or unknown/inconsistent current records before candidate preparation while preserving their protocol markers on rejection. Candidates merge the job target branch with subject
   `Merge <branch> into <target> (test-queue job N)`. `--target-branch` defaults
   to `main` and is stored per job; enqueue warns when the target is checked out
   in a worktree. A clean checked-out target worktree (untracked files allowed)
-  is fast-forwarded with `git -C <worktree> merge --ff-only` after advance and
-  the result is recorded; a dirty one refuses with `update-error: target
-  checked out with local changes in <path>` without touching it. `--no-advance`
+  is advanced by one guarded promotion (`git merge --ff-only
+  --no-overwrite-ignore` under a `reference-transaction` guard) that verifies
+  the checked-out branch is still the job target at its recorded path, the
+  exact base-to-candidate ref move, and a clean index/worktree through the
+  mutation; a dirty target, checkout switch, moved ancestor, late tracked
+  edit, collision, or lock failure refuses with `failed`/`update-error` and
+  never falls through to a ref-only advance, preserving non-colliding
+  untracked files and local collisions (tracked, untracked, or ignored).
+  `--no-advance`
   runs the full candidate and records verdict/timings but never moves the
   target, fast-forwards a worktree, or pushes a backup.
 - Capacity is sampled once before the job starts. Idle admission runs

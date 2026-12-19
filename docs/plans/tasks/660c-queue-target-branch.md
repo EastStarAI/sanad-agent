@@ -130,7 +130,7 @@ its faster multi-invocation split.
   `legacy pending record is blocked without retargeting or marker rewrite`,
   `incomplete current record rejects before candidate work and preserves markers`,
   `protocol validator rejects every missing marker`).
-- [ ] **Warning 1 — `run --target-branch` and literal cleanup.** `run` drains
+- [x] **Warning 1 — `run --target-branch` and literal cleanup.** `run` drains
   persisted per-job targets and rejects `--target-branch`; non-default target
   runner coverage checks candidate parents, exact advanced/pushed ref, and
   unchanged `main`; legacy literals are marked superseded. Acceptance:

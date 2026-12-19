@@ -1,5 +1,8 @@
 # Task 660 — Local Test Queue
 
+> Superseded target-branch rule (task 660c): this historical 660 plan records the
+> original fixed integration ref only as history; the current queue targets a
+> per-job branch (default `main`), and these fixed-target literals are superseded.
 Issue to be filed when GitHub access returns.
 
 ## Goal

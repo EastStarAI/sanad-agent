@@ -258,12 +258,18 @@ branch (`main` by default).
   with reason `conflict`: merge the target branch into your branch, resolve it,
   and re-enqueue.
 - A green job advances the target branch with a compare-and-swap; when the ref
-  moved meanwhile the branch is re-queued automatically. If the target is
-  checked out in a clean worktree (untracked files allowed), the queue
-  fast-forwards that worktree with `git -C <worktree> merge --ff-only`; a dirty
-  target worktree refuses before advancing with
-  `update-error: target checked out with local changes in <path>` and is never
-  touched.
+  moved meanwhile the branch is re-queued automatically. `run` drains persisted
+  per-job targets and rejects `--target-branch`. New jobs live under
+  `sanad-test-queue/v2/jobs/` so legacy workers cannot claim them; pending
+  legacy records are blocked without retargeting, and incomplete or unknown
+  current records are rejected before candidate work while preserving protocol
+  markers. If the target is checked out in a clean worktree (untracked files
+  allowed), one guarded promotion (`git merge --ff-only
+  --no-overwrite-ignore` under a `reference-transaction` guard) verifies branch
+  identity, exact base-to-candidate movement, and a clean index/worktree
+  through the mutation; checkout switches, moved ancestors, late edits,
+  collisions, locks, and dirty targets refuse with `failed`/`update-error`
+  without touching the worktree or falling through to ref-only advance.
 - State and logs live under `<git-common-dir>/sanad-test-queue/`, shared by all
   worktrees. Do not run full component suites directly from an agent turn when
   the queue can run them.
