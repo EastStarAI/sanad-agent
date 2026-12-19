@@ -10,22 +10,24 @@ its faster multi-invocation split.
 
 ## Locked Decisions (Owner 12–19)
 
-1. **Target branch is a parameter.** `run`/`enqueue` accept
-   `--target-branch <name>`, default `main`, stored per job. Candidate is a
-   `--no-ff` merge of the target and the branch; message
-   `Merge <branch> into <target> (test-queue job N)`; CAS advance and backup
-   push use the job's target. Remove every hardcoded `local/integration` from
-   code, tests, and docs (including
+1. **Target branch is a parameter.** `enqueue` accepts `--target-branch <name>`,
+   default `main`, stored per job. Candidate is a `--no-ff` merge of the target
+   and the branch; message `Merge <branch> into <target> (test-queue job N)`;
+   CAS advance and backup push use the job's target. `run` drains persisted
+   per-job targets and rejects `--target-branch`. Remove every hardcoded
+   `local/integration` from current code, tests, and docs (including
    `.agents/skills/sanad-agentic-developer/SKILL.md`,
    `scripts/sanad_dev/AGENTS.md`,
-   `docs/qa_maintenance/local_test_queue_qa.md`, `docs/llms.txt`).
+   `docs/qa_maintenance/local_test_queue_qa.md`, `docs/llms.txt`), marking the
+   historical 660 plan literals as superseded.
 2. **Checked-out target.** If the target is checked out in a worktree and that
-   worktree is clean (no tracked changes; untracked files allowed), the advance
-   proceeds and then fast-forwards that worktree to the new commit
-   (`git -C <wt> merge --ff-only`), recording the result. If dirty, refuse
-   before advancing with
+   worktree is clean (no tracked changes; untracked files allowed), one guarded
+   promotion advances its branch, index, and files while verifying branch
+   identity, expected old object, and clean index/worktree through the
+   mutation, and fails closed otherwise. If dirty, refuse before advancing with
    `update-error: target checked out with local changes in <path>`. Never touch
-   a dirty worktree.
+   a dirty worktree, and never fall through to a ref-only advance when checkout
+   promotion fails.
 3. **Diagnostic mode.** `enqueue --no-advance` runs the full candidate and
    records the verdict and timings but never moves the target and never pushes.
 4. **Speed.** Restore at least the 660 baseline (job 2 5:04 vs job 11 6:55):
@@ -46,21 +48,22 @@ its faster multi-invocation split.
 ### G1 — Target branch parameter and hardcode removal
 - [x] `TestQueueJob` persists `target_branch` (default `main`) and
   `no_advance` (default false), with backward-compatible JSON parsing.
-- [x] CLI parses `--target-branch` on `run`/`enqueue` and `--no-advance` on
-  `enqueue`; enqueue validates target resolution and stores both per job.
+- [x] CLI parses `--target-branch` on `enqueue` and `--no-advance` on
+  `enqueue`; `run --target-branch` is rejected; enqueue validates target
+  resolution and stores both per job.
 - [x] Candidate merge uses the job's target; merge subject is
   `Merge <branch> into <target> (test-queue job N)`.
 - [x] Advance, requeue, and backup push use the job's target; failure reasons
   use target terminology instead of `integration`.
-- [x] No hardcoded `local/integration` remains in production code, tests, or
-  the listed docs/skill files.
+- [x] No hardcoded `local/integration` remains in current production code,
+  tests, or the listed docs/skill files; historical 660 plan literals are
+  marked superseded.
 
 ### G2 — Checked-out target handling
 - [x] Generic target worktree lookup parses `worktree list --porcelain` for the
   job's target branch.
-- [x] Clean checked-out target (untracked allowed) advances and fast-forwards
-  its worktree with `git -C <wt> merge --ff-only`, recording the worktree and
-  fast-forward result in the job/log.
+- [x] Clean checked-out target advances through one guarded checked-out
+  promotion, recording the worktree and result in the job/log.
 - [x] Dirty checked-out target (tracked/staged changes) refuses before
   advancing with exact reason
   `update-error: target checked out with local changes in <path>` and leaves
@@ -71,16 +74,14 @@ its faster multi-invocation split.
 - [x] `enqueue --no-advance` persists the flag and runs the complete candidate
   and lanes.
 - [x] Every job record writes `job_version` and `advance_mode` (`advance` or
-  `no-advance`) at enqueue time; a worker refuses any job record whose schema is
-  newer or whose recorded advance mode is unknown/inconsistent before candidate
-  preparation (fail closed), so an older worker can never advance a no-advance
-  job.
+  `no-advance`) at enqueue time; a worker refuses any incomplete, newer-schema,
+  or unknown/inconsistent record before candidate preparation (fail closed).
 - [x] A green no-advance job records verdict/timing with `advanced=false`, never
   moves the target ref, never fast-forwards a worktree, and never pushes the
   backup remote.
-- [x] Regression tests prove the record carries advance mode, unknown records are
-  refused, and target ref and backup remote remain unchanged for a green
-  no-advance job.
+- [x] Regression tests prove the record carries advance mode, incomplete and
+  unknown records are refused, and target ref and backup remote remain
+  unchanged for a green no-advance job.
 
 ### G4 — Agent lane speed split
 - [x] Agent lane runs its shard listings as separate invocations at admitted
@@ -100,14 +101,55 @@ its faster multi-invocation split.
 - [x] Commits backed up to `gitlab`; no processes or temporary directories left
   by this task.
 
+### G6 — Review fixes (review-660c REQUEST-CHANGES)
+- [ ] **Blocker 1 — Guarded checked-out promotion and CAS.** One guarded
+  checked-out promotion validates target branch identity, expected old object,
+  and clean index/worktree through the mutation, fails closed, and never
+  advances the wrong ref or bypasses the tested-base CAS. Acceptance:
+  `scripts/sanad_dev/test/developer/sanad_dev_test_queue_promotion_test.dart`
+  (`checkout switch during lanes never advances the switched branch or target`,
+  `moved target tip that is still an ancestor fails closed`,
+  `late tracked edit during lanes aborts promotion and is preserved`).
+- [ ] **Blocker 2 — Failed checkout update and ignored files.** Checkout
+  promotion failure never falls through to ref-only advance; `--no-overwrite-ignore`
+  or equivalent preserves non-colliding untracked files and prevents loss of
+  ignored/untracked collisions and index-lock failures with the primary
+  checkout on `main`. Acceptance:
+  `scripts/sanad_dev/test/developer/sanad_dev_test_queue_promotion_test.dart`
+  (`untracked collision fails without advancing or replacing local file`,
+  `ignored collision preserves ignored file and does not promote`,
+  `non-colliding untracked file survives clean checked-out promotion`,
+  `index lock failure records update-error without advancing primary main`).
+- [ ] **Blocker 3 — Cross-version fail-closed queue protocol.** New jobs live
+  in a protocol namespace legacy workers cannot claim; pending legacy records
+  are blocked without retargeting; incomplete/inconsistent current records are
+  rejected before candidate work; rejected records preserve protocol markers.
+  Acceptance:
+  `scripts/sanad_dev/test/developer/sanad_dev_test_queue_protocol_test.dart`
+  (`new protocol jobs are invisible to the legacy worker namespace`,
+  `legacy pending record is blocked without retargeting or marker rewrite`,
+  `incomplete current record rejects before candidate work and preserves markers`,
+  `protocol validator rejects every missing marker`).
+- [ ] **Warning 1 — `run --target-branch` and literal cleanup.** `run` drains
+  persisted per-job targets and rejects `--target-branch`; non-default target
+  runner coverage checks candidate parents, exact advanced/pushed ref, and
+  unchanged `main`; legacy literals are marked superseded. Acceptance:
+  `scripts/sanad_dev/test/developer/sanad_dev_test_queue_usability_test.dart`,
+  `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart`,
+  `scripts/sanad_dev/test/developer/sanad_dev_test_queue_cli_backup_test.dart`.
+- [ ] **Warning 2 — Agent split invocation coverage.** Invocation-boundary
+  coverage exercises the agent lane split, asserting per-shard argv, isolated
+  coverage, and selective retry. Acceptance:
+  `scripts/sanad_dev/test/developer/sanad_dev_test_queue_performance_test.dart`.
+
 ## Acceptance Criteria
 
 - [x] Enqueuing without `--target-branch` targets `main`; enqueuing with
   `--target-branch <name>` targets that branch for merge, advance, requeue, and
   backup push.
-- [x] A clean primary worktree checked out on the target is fast-forwarded to
-  the candidate after advance; a dirty target worktree refuses with the exact
-  reason and remains untouched.
+- [x] A clean primary worktree checked out on the target is advanced through
+  the guarded promotion to the candidate; a dirty target worktree refuses with
+  the exact reason and remains untouched.
 - [x] A green `--no-advance` job records timings and verdict but does not move
   the target or push backup.
 - [x] The single diagnostic job measures restored agent-lane speed against job
@@ -116,14 +158,14 @@ its faster multi-invocation split.
 ## Definition of Done
 
 - [x] Analyzer, size guard, and focused tests green with external `TMPDIR`.
-- [x] Documentation updated and task moved to `docs/plans/tasks/done/`.
+- [ ] Review fixes implemented, verified, and documented; task moved to
+  `docs/plans/tasks/done/`.
 - [x] Branch commits backed up to `gitlab`.
 
 ## Current Status
 
-- Current gate: Complete
-- Remaining: none
-
+- Current gate: G6 — Review fixes (review-660c REQUEST-CHANGES)
+- Remaining: all five review fix items
 
 ## Evidence
 
