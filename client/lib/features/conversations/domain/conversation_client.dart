@@ -247,6 +247,19 @@ abstract interface class ConversationOpenHistoryRefreshClient {
   Future<void> retryOpenConversationHistoryRefresh(String sessionId);
 }
 
+/// Optional read-only capability exposed by a registry to inspect an existing
+/// managed conversation client without creating one or mutating its config or
+/// socket.
+abstract interface class ConversationClientLookupSource {
+  ConversationClient? existingConversationClientForAgentId(String agentId);
+}
+
+/// Optional capability exposed by a repository that can prove a device is
+/// ready to answer a scoped section refresh right now.
+abstract interface class ConversationDeviceReadinessSource {
+  bool isDeviceReadyForRefresh(DeviceConfig agent);
+}
+
 /// Optional capability exposed by a repository that forwards the open
 /// conversation's resume refresh to the matching device client.
 abstract interface class ConversationOpenHistoryRefreshSource {

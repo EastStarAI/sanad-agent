@@ -345,6 +345,21 @@ void main() {
       expect(store.sessionDraft('device-1', 's-1'), isNull);
     });
 
+    test('user_message_accepted reports found and absent sessions through the store', () {
+      final gen = store.advanceGeneration('device-1', null);
+      store.applySectionRefreshed(
+        'device-1',
+        null,
+        [makeSession(id: 's-present')],
+        nextCursor: null,
+        hasMore: false,
+        generation: gen,
+      );
+
+      expect(store.applyUserMessageAccepted('device-1', 's-absent'), isFalse);
+      expect(store.applyUserMessageAccepted('device-1', 's-present'), isTrue);
+    });
+
     test('user_message_accepted bumps timestamp and moves session to top', () {
       final older = makeSession(
         id: 's-old',

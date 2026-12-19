@@ -201,6 +201,7 @@ class SessionCubit extends Cubit<SessionState> {
           sessionId,
           timestamp: _eventTimestamp(payload) ?? _eventTimestamp(event),
           requestId: payload['request_id']?.toString(),
+          liveUserMessage: eventName == 'user_message',
         );
       }
     } else if (eventName == 'final_answer' || eventName == 'session.runtime_notice') {
