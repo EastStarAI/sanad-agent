@@ -212,7 +212,7 @@ overlap and inflate under host load. Every recorded measurement in
   worth the production-test-hook cost for the fake VM harness.
 
 ### G8 — D1 executable move-only manifest
-- [ ] Commit the manifest below (every remaining non-conversation tiny Client
+- [x] Commit the manifest below (every remaining non-conversation tiny Client
   file, its original full test name(s), destination pack, and file-level
   metadata/fixture dependency; each recorded as **Move** per
   `test-pruning.md:9-18`). Skipped conversation-area files are listed as
@@ -239,10 +239,11 @@ Destination `client/test/tool/tool_contract_pack_test.dart`; metadata: all plain
 | `client/test/tool/settings_navigation_contract_test.dart` | `wide and compact settings expose a stable back control key`; `the conversation header exposes a stable navigation-menu key` |
 | `client/test/tool/mobile_auth_browser_surface_contract_test.dart` | `Portal authorization opens only the external system browser` |
 
-- [ ] Moves + update `client/lib/features/settings/AGENTS.md:83` and
+- [x] Moves + update `client/lib/features/settings/AGENTS.md:83` and
   `client/lib/features/auth/AGENTS.md:18` path references.
-- [ ] Discovery before/after (5 files, 6 cases → 1 file, 6 cases), run affected
-  sources and pack, second order, `fvm flutter analyze` in `client/`; commit.
+- [x] Discovery before/after (5 files, 6 cases → 1 file, 6 cases, all names/skips
+  equal), ran affected sources and pack, random-order seed 12345 pass,
+  `fvm flutter analyze` in `client/` clean; commit.
 
 #### Pack P2 — release contract pack (G10)
 Destination `client/test/release/release_contract_pack_test.dart`; metadata:
