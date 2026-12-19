@@ -1290,6 +1290,138 @@ void main() {
         },
       );
 
+      test(
+        'forwards explicit enrichment flags on status and history requests',
+        () async {
+          final client = createClient();
+          await client.connect();
+
+          final statusFuture = client.getSessionStatus(
+            sessionId: 'sess-enriched',
+            includeUsage: true,
+            includePersistedContext: true,
+          );
+          await settle();
+          final statusRequest = sentCommands().single;
+          expect(statusRequest['command'], 'get_session_status');
+          final statusPayload = statusRequest['payload'] as Map<String, dynamic>;
+          expect(statusPayload['session_id'], 'sess-enriched');
+          expect(statusPayload['include_usage'], isTrue);
+          expect(statusPayload['include_persisted_context'], isTrue);
+          mockSocket.emitFromServer(
+            jsonEncode({
+              'type': 'device_event',
+              'request_id': statusRequest['request_id'],
+              'payload': {
+                'session_id': 'sess-enriched',
+                'title': 'Enriched',
+                'created_at': '2026-09-22T00:00:00.000Z',
+              },
+            }),
+          );
+          await statusFuture;
+
+          final historyFuture = client.getSessionHistory(
+            sessionId: 'sess-enriched',
+            includeUsage: true,
+            includePersistedContext: true,
+          );
+          await settle();
+          final historyRequest = sentCommands().last;
+          expect(historyRequest['command'], 'get_session_history');
+          final historyPayload =
+              historyRequest['payload'] as Map<String, dynamic>;
+          expect(historyPayload['session_id'], 'sess-enriched');
+          expect(historyPayload['include_usage'], isTrue);
+          expect(historyPayload['include_persisted_context'], isTrue);
+          mockSocket.emitFromServer(
+            jsonEncode({
+              'type': 'device_event',
+              'request_id': historyRequest['request_id'],
+              'payload': {
+                'session_id': 'sess-enriched',
+                'title': 'Enriched',
+                'created_at': '2026-09-22T00:00:00.000Z',
+                'messages': [],
+              },
+            }),
+          );
+          await historyFuture;
+          await client.dispose();
+        },
+      );
+
+      test(
+        'plain status and history requests keep their original payloads',
+        () async {
+          final client = createClient();
+          await client.connect();
+          final statusFuture = client.getSessionStatus(sessionId: 'sess-plain');
+          await settle();
+          expect(
+            (sentCommands().single['payload'] as Map)['session_id'],
+            'sess-plain',
+          );
+          expect(
+            (sentCommands().single['payload'] as Map).containsKey(
+              'include_usage',
+            ),
+            isFalse,
+          );
+          expect(
+            (sentCommands().single['payload'] as Map).containsKey(
+              'include_persisted_context',
+            ),
+            isFalse,
+          );
+          mockSocket.emitFromServer(
+            jsonEncode({
+              'type': 'device_event',
+              'request_id': sentCommands().single['request_id'],
+              'payload': {
+                'session_id': 'sess-plain',
+                'title': 'Plain',
+                'created_at': '2026-09-22T00:00:00.000Z',
+              },
+            }),
+          );
+          await statusFuture;
+
+          final historyFuture = client.getSessionHistory(
+            sessionId: 'sess-plain',
+          );
+          await settle();
+          expect(
+            (sentCommands().last['payload'] as Map)['session_id'],
+            'sess-plain',
+          );
+          expect(
+            (sentCommands().last['payload'] as Map).containsKey('include_usage'),
+            isFalse,
+          );
+          expect(
+            (sentCommands().last['payload'] as Map).containsKey(
+              'include_persisted_context',
+            ),
+            isFalse,
+          );
+          mockSocket.emitFromServer(
+            jsonEncode({
+              'type': 'device_event',
+              'request_id': sentCommands().last['request_id'],
+              'payload': {
+                'session_id': 'sess-plain',
+                'title': 'Plain',
+                'created_at': '2026-09-22T00:00:00.000Z',
+                'messages': [],
+              },
+            }),
+          );
+          await historyFuture;
+          await client.dispose();
+        },
+      );
+
       test('does not mask a real transport failure with history fallback', () async {
         final client = createClient();
         await client.connect();

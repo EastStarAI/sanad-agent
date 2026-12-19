@@ -103,10 +103,16 @@ mixin LocalGatewaySessionQueries {
   Future<Map<String, dynamic>> getSessionHistory({
     required String sessionId,
     Duration? timeout,
+    bool includeUsage = false,
+    bool includePersistedContext = false,
   }) async {
     final result = await query(
       command: 'get_session_history',
-      payload: {'session_id': sessionId},
+      payload: {
+        'session_id': sessionId,
+        if (includeUsage) 'include_usage': true,
+        if (includePersistedContext) 'include_persisted_context': true,
+      },
       timeout: timeout,
     );
     LocalGatewayCliClient._throwIfError(result);
@@ -126,9 +132,16 @@ mixin LocalGatewaySessionQueries {
   Future<Map<String, dynamic>> getSessionStatus({
     required String sessionId,
     Duration? timeout,
+    bool includeUsage = false,
+    bool includePersistedContext = false,
   }) async {
     if (timeout != null) {
-      return _getSessionStatusWithTimeout(sessionId, timeout);
+      return _getSessionStatusWithTimeout(
+        sessionId,
+        timeout,
+        includeUsage: includeUsage,
+        includePersistedContext: includePersistedContext,
+      );
     }
     if (!_sessionStatusUnsupportedForProcess) {
       final statusTimeout = _statusDetectionTimeout();
@@ -142,6 +155,8 @@ mixin LocalGatewaySessionQueries {
         return await _querySessionStatus(
           sessionId: sessionId,
           timeout: statusTimeout,
+          includeUsage: includeUsage,
+          includePersistedContext: includePersistedContext,
         );
       } on CliClientException catch (error) {
         if (_isSessionStatusFallbackFailure(error)) {
@@ -158,18 +173,27 @@ mixin LocalGatewaySessionQueries {
         code: 'query_timeout',
       );
     }
-    return getSessionHistory(sessionId: sessionId, timeout: historyTimeout);
+    return getSessionHistory(
+      sessionId: sessionId,
+      timeout: historyTimeout,
+      includeUsage: includeUsage,
+      includePersistedContext: includePersistedContext,
+    );
   }
 
   Future<Map<String, dynamic>> _getSessionStatusWithTimeout(
     String sessionId,
-    Duration timeout,
-  ) async {
+    Duration timeout, {
+    bool includeUsage = false,
+    bool includePersistedContext = false,
+  }) async {
     if (!_sessionStatusUnsupportedForProcess) {
       try {
         return await _querySessionStatus(
           sessionId: sessionId,
           timeout: timeout,
+          includeUsage: includeUsage,
+          includePersistedContext: includePersistedContext,
         );
       } on CliClientException catch (error) {
         if (_isSessionStatusFallbackFailure(error)) {
@@ -179,16 +203,27 @@ mixin LocalGatewaySessionQueries {
         }
       }
     }
-    return getSessionHistory(sessionId: sessionId, timeout: timeout);
+    return getSessionHistory(
+      sessionId: sessionId,
+      timeout: timeout,
+      includeUsage: includeUsage,
+      includePersistedContext: includePersistedContext,
+    );
   }
 
   Future<Map<String, dynamic>> _querySessionStatus({
     required String sessionId,
     required Duration timeout,
+    bool includeUsage = false,
+    bool includePersistedContext = false,
   }) async {
     final result = await query(
       command: 'get_session_status',
-      payload: {'session_id': sessionId},
+      payload: {
+        'session_id': sessionId,
+        if (includeUsage) 'include_usage': true,
+        if (includePersistedContext) 'include_persisted_context': true,
+      },
       timeout: timeout,
     );
     LocalGatewayCliClient._throwIfError(result);

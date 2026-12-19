@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert' hide json;
 
 import '../../../models/runtime_retry_state.dart';
+import 'session_resource_projection.dart';
 import 'session_subcommand_base.dart';
 
 class SessionShowCommand extends SessionSubcommandBase {
@@ -41,8 +42,16 @@ class SessionShowCommand extends SessionSubcommandBase {
       return await withClient((client) async {
         final includeFullHistory = getFlag('include-messages');
         final rawResult = includeFullHistory
-            ? await client.getSessionHistory(sessionId: id)
-            : await client.getSessionStatus(sessionId: id);
+            ? await client.getSessionHistory(
+                sessionId: id,
+                includeUsage: true,
+                includePersistedContext: true,
+              )
+            : await client.getSessionStatus(
+                sessionId: id,
+                includeUsage: true,
+                includePersistedContext: true,
+              );
         final payload = unwrapSessionPayload(rawResult);
 
         // The daemon always projects a session's own identity when it knows the
@@ -227,6 +236,8 @@ class SessionShowCommand extends SessionSubcommandBase {
           'compaction': ?compaction,
           if (includeFullHistory) 'messages': messages,
         };
+        final contextUsage = appendPersistedContext(payload, showResult);
+        final providerUsage = appendProviderUsage(payload, showResult);
 
         if (json) {
           stdoutSink.writeln(jsonEncode(showResult));
@@ -259,6 +270,13 @@ class SessionShowCommand extends SessionSubcommandBase {
         }
         if (payload['title'] != null) {
           stdoutSink.writeln('Title: ${payload['title']}');
+        }
+        final contextLine = contextShareLine(contextUsage);
+        if (contextLine != null) {
+          stdoutSink.writeln(contextLine);
+        }
+        for (final line in providerUsageLines(providerUsage)) {
+          stdoutSink.writeln(line);
         }
 
         stdoutSink.writeln(

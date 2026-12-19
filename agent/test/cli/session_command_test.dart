@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:sanad_agent/cli/client/local_gateway_cli_client.dart';
+import 'package:sanad_agent/cli/runner/commands/session/session_resource_projection.dart';
 import 'package:sanad_agent/cli/runner/commands/session_command.dart';
 import 'package:sanad_agent/cli/runner/sanad_command_runner.dart';
 import 'package:sanad_agent/core/constants.dart';
@@ -21,6 +22,8 @@ class FakeSessionGatewayClient extends LocalGatewayCliClient {
   Object? statusErrorToThrow;
   int statusCallCount = 0;
   int historyCallCount = 0;
+  bool? lastStatusIncludeUsage;
+  bool? lastStatusIncludePersistedContext;
   String? lastStoppedSessionId;
   String? lastStoppedRunId;
   Object? historyErrorToThrow;
@@ -95,8 +98,12 @@ class FakeSessionGatewayClient extends LocalGatewayCliClient {
   Future<Map<String, dynamic>> getSessionStatus({
     required String sessionId,
     Duration? timeout,
+    bool includeUsage = false,
+    bool includePersistedContext = false,
   }) async {
     statusCallCount++;
+    lastStatusIncludeUsage = includeUsage;
+    lastStatusIncludePersistedContext = includePersistedContext;
     if (statusErrorToThrow != null) throw statusErrorToThrow!;
     if (errorToThrow != null) throw errorToThrow!;
     return statusToReturn ?? historyToReturn ?? {'payload': {'messages': []}};
@@ -106,6 +113,8 @@ class FakeSessionGatewayClient extends LocalGatewayCliClient {
   Future<Map<String, dynamic>> getSessionHistory({
     required String sessionId,
     Duration? timeout,
+    bool includeUsage = false,
+    bool includePersistedContext = false,
   }) async {
     historyCallCount++;
     if (historyErrorToThrow != null) throw historyErrorToThrow!;
@@ -663,6 +672,314 @@ void main() {
               jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
           expect(decoded['messages'], hasLength(2));
           expect((decoded['summary'] as Map)['message_count'], equals(2));
+        },
+      );
+
+      test(
+        'copies the persisted context_usage and derives context_percent',
+        () async {
+          client.statusToReturn = {
+            'payload': {
+              'session_id': 'sess-ctx',
+              'title': 'Context session',
+              'created_at': '2026-09-22T00:00:00.000Z',
+              'model': 'deepseek-v4-flash',
+              'context_usage': {
+                'input_tokens': 84210,
+                'output_tokens': 1280,
+                'total_tokens': 85490,
+                'context_window_tokens': 200000,
+              },
+              'context_usage_source': 'persisted_metadata',
+              'provider_usage': {
+                'status': 'not_fetched',
+                'cached': false,
+                'attempt_failure': 'timeout',
+                'provider_instance_id': 'prov-1',
+                'provider_template_id': 'opencode-go',
+              },
+            },
+          };
+
+          final runner = buildRunner();
+          final exitCode = await runner.run([
+            'session',
+            'show',
+            'sess-ctx',
+            '--json',
+          ]);
+          expect(exitCode, equals(0));
+          final decoded =
+              jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+          expect(decoded['context_usage'], {
+            'input_tokens': 84210,
+            'output_tokens': 1280,
+            'total_tokens': 85490,
+            'context_window_tokens': 200000,
+          });
+          expect(decoded['context_percent'], equals(42.1));
+          // The daemon's allowlisted projection is copied verbatim; the CLI
+          // never synthesizes or strips provider usage fields.
+          expect(decoded['provider_usage'], {
+            'status': 'not_fetched',
+            'cached': false,
+            'attempt_failure': 'timeout',
+            'provider_instance_id': 'prov-1',
+            'provider_template_id': 'opencode-go',
+          });
+          expect(decoded.containsKey('context_usage_source'), isFalse);
+        },
+      );
+
+      test(
+        'omits context_percent for invalid or non-positive window values',
+        () async {
+          for (final usage in <Map<String, dynamic>>[
+            {'input_tokens': 100},
+            {'context_window_tokens': 200000},
+            {'input_tokens': 0, 'context_window_tokens': 200000},
+            {'input_tokens': 100, 'context_window_tokens': 0},
+            {'input_tokens': -5, 'context_window_tokens': 200000},
+            {'input_tokens': 100, 'context_window_tokens': null},
+            {'input_tokens': '100', 'context_window_tokens': 200000},
+          ]) {
+            stdoutBuf.clear();
+            client.statusToReturn = {
+              'payload': {
+                'session_id': 'sess-ctx-invalid',
+                'title': 'Invalid context',
+                'created_at': '2026-09-22T00:00:00.000Z',
+                'context_usage': usage,
+                'context_usage_source': 'persisted_metadata',
+              },
+            };
+            final exitCode = await buildRunner().run([
+              'session',
+              'show',
+              'sess-ctx-invalid',
+              '--json',
+            ]);
+            expect(exitCode, equals(0), reason: usage.toString());
+            final decoded =
+                jsonDecode(stdoutBuf.toString().trim())
+                    as Map<String, dynamic>;
+            expect(decoded['context_usage'], usage, reason: usage.toString());
+            expect(
+              decoded.containsKey('context_percent'),
+              isFalse,
+              reason: usage.toString(),
+            );
+          }
+          // JSON cannot carry NaN/Infinity, so the non-finite boundary is
+          // asserted directly against the derivation owner.
+          for (final raw in <Object?>[double.nan, double.infinity, -1, null]) {
+            expect(
+              deriveContextPercent({
+                'input_tokens': raw,
+                'context_window_tokens': 200000,
+              }),
+              isNull,
+              reason: '$raw',
+            );
+          }
+        },
+      );
+
+      test('clamps context_percent to 100 and rounds to one decimal', () async {
+        client.statusToReturn = {
+          'payload': {
+            'session_id': 'sess-ctx-clamp',
+            'title': 'Clamped context',
+            'created_at': '2026-09-22T00:00:00.000Z',
+            'context_usage': {
+              'input_tokens': 250000,
+              'context_window_tokens': 200000,
+            },
+            'context_usage_source': 'persisted_metadata',
+          },
+        };
+        expect(
+          await buildRunner().run(['session', 'show', 'sess-ctx-clamp', '--json']),
+          equals(0),
+        );
+        final decoded =
+            jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+        expect(decoded['context_percent'], equals(100.0));
+
+        stdoutBuf.clear();
+        client.statusToReturn = {
+          'payload': {
+            'session_id': 'sess-ctx-round',
+            'title': 'Rounded context',
+            'created_at': '2026-09-22T00:00:00.000Z',
+            'context_usage': {
+              'input_tokens': 1,
+              'context_window_tokens': 3,
+            },
+            'context_usage_source': 'persisted_metadata',
+          },
+        };
+        expect(
+          await buildRunner().run(['session', 'show', 'sess-ctx-round', '--json']),
+          equals(0),
+        );
+        final rounded =
+            jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+        expect(rounded['context_percent'], equals(33.3));
+      });
+
+      test(
+        'omits context fields when the daemon could not establish a persisted source',
+        () async {
+          // A history envelope on an older daemon (or a history-row-derived
+          // value without the persisted marker) must never be reported as the
+          // persisted reading.
+          client.historyToReturn = {
+            'payload': {
+              'session_id': 'sess-old',
+              'title': 'Old daemon',
+              'created_at': '2026-09-22T00:00:00.000Z',
+              'context_usage': {
+                'input_tokens': 1000,
+                'context_window_tokens': 200000,
+              },
+              'messages': [],
+            },
+          };
+          expect(
+            await buildRunner().run([
+              'session',
+              'show',
+              'sess-old',
+              '--json',
+              '--include-messages',
+            ]),
+            equals(0),
+          );
+          final decoded =
+              jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+          expect(decoded.containsKey('context_usage'), isFalse);
+          expect(decoded.containsKey('context_percent'), isFalse);
+        },
+      );
+
+      test(
+        'requests persisted context and usage enrichment on the status call only',
+        () async {
+          client.statusToReturn = {
+            'payload': {
+              'session_id': 'sess-enrich',
+              'title': 'Enriched status',
+              'created_at': '2026-09-22T00:00:00.000Z',
+              'context_usage': {
+                'input_tokens': 50,
+                'context_window_tokens': 100,
+              },
+              'context_usage_source': 'persisted_metadata',
+              'provider_usage': {
+                'status': 'unsupported',
+                'provider_template_id': 'anthropic',
+                'reason': 'no_usage_adapter_for_template',
+              },
+            },
+          };
+          expect(
+            await buildRunner().run(['session', 'show', 'sess-enrich', '--json']),
+            equals(0),
+          );
+          expect(client.lastStatusIncludeUsage, isTrue);
+          expect(client.lastStatusIncludePersistedContext, isTrue);
+          final decoded =
+              jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+          expect(decoded['context_percent'], equals(50.0));
+          expect(decoded['provider_usage'], {
+            'status': 'unsupported',
+            'provider_template_id': 'anthropic',
+            'reason': 'no_usage_adapter_for_template',
+          });
+        },
+      );
+
+      test(
+        'human output appends context and provider usage lines when available',
+        () async {
+          client.statusToReturn = {
+            'payload': {
+              'session_id': 'sess-human',
+              'title': 'Human session',
+              'created_at': '2026-09-22T00:00:00.000Z',
+              'context_usage': {
+                'input_tokens': 84210,
+                'context_window_tokens': 200000,
+              },
+              'context_usage_source': 'persisted_metadata',
+              'provider_usage': {
+                'status': 'available',
+                'cached': true,
+                'stale': true,
+                'age_seconds': 120,
+                'attempt_failure': 'timeout',
+                'provider_instance_id': 'prov-1',
+                'provider_template_id': 'openai-codex',
+                'fetched_at': '2026-12-19T02:10:00.000Z',
+                'windows': [
+                  {
+                    'type': 'weekly',
+                    'label': 'Weekly',
+                    'used_percent': 41.5,
+                    'remaining_percent': 58.5,
+                    'reset_at': '2026-12-22T00:00:00.000Z',
+                  },
+                ],
+                'available_resets': 0,
+              },
+            },
+          };
+          expect(
+            await buildRunner().run(['session', 'show', 'sess-human']),
+            equals(0),
+          );
+          final out = stdoutBuf.toString();
+          expect(out, contains('Context: 42.1% (84,210 / 200,000 tokens)'));
+          expect(
+            out,
+            contains(
+              'Provider usage: cached (age 120s, stale, live read timeout)',
+            ),
+          );
+          expect(
+            out,
+            contains('  Weekly: 41.5% used, 58.5% remaining'),
+          );
+          expect(out, isNot(contains('credit_id')));
+
+          stdoutBuf.clear();
+          client.statusToReturn = {
+            'payload': {
+              'session_id': 'sess-human-unsupported',
+              'title': 'Unsupported usage',
+              'created_at': '2026-09-22T00:00:00.000Z',
+              'provider_usage': {
+                'status': 'unsupported',
+                'provider_template_id': 'anthropic',
+                'reason': 'no_usage_adapter_for_template',
+              },
+            },
+          };
+          expect(
+            await buildRunner().run([
+              'session',
+              'show',
+              'sess-human-unsupported',
+            ]),
+            equals(0),
+          );
+          final unsupportedOut = stdoutBuf.toString();
+          expect(
+            unsupportedOut,
+            contains('Provider usage: unsupported (anthropic)'),
+          );
+          expect(unsupportedOut, isNot(contains('Context:')));
         },
       );
 

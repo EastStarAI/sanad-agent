@@ -276,6 +276,11 @@ class SessionQueryHandler {
     );
     final historyMessages = projection.messages;
     final latestContextUsage = projection.latestContextUsage;
+    final includePersistedContext =
+        event.payload['include_persisted_context'] == true;
+    final persistedContextUsage = includePersistedContext && session != null
+        ? persistedContextUsageFor(sessionMetadata)
+        : null;
 
     final placement = HistoryPagePlacement(
       persistedMessages: persistedMessages,
@@ -349,9 +354,22 @@ class SessionQueryHandler {
               ..._runtimeProjection.sessionPayloadFor(
                 session: session,
                 sessionMetadata: sessionMetadata,
-                metadataOverrides: {'context_usage': ?latestContextUsage},
+                metadataOverrides: includePersistedContext
+                    ? {'context_usage': ?persistedContextUsage}
+                    : {'context_usage': ?latestContextUsage},
               ),
-            'context_usage': ?latestContextUsage,
+            // Plain history keeps its existing enriched projection. An explicit
+            // `include_persisted_context` caller (CLI `session show`) receives
+            // the persisted metadata reading and its source marker instead of
+            // a row-derived value, so a history-row fallback can never be
+            // reported as the last persisted reading.
+            if (includePersistedContext) ...{
+              'context_usage': ?persistedContextUsage,
+              if (persistedContextUsage != null)
+                'context_usage_source': persistedContextUsageSource,
+            } else ...{
+              'context_usage': ?latestContextUsage,
+            },
             'queued_messages': queuedEvents
                 .map(
                   (e) => {

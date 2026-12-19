@@ -71,6 +71,19 @@ class SessionStatusHandler {
     }
 
     final session = _sessionManager.getSessionRecord(sessionId);
+    final sessionMetadata = session == null
+        ? null
+        : _sessionManager.getSessionMetadata(sessionId);
+    // Explicit CLI enrichment: `show` asks for the persisted metadata reading
+    // and its source marker. Plain status reads stay byte-identical and never
+    // claim a source. The status path still reads only session metadata and
+    // never decodes message rows.
+    final includePersistedContext =
+        event.payload['include_persisted_context'] == true;
+    final persistedContextUsage =
+        session != null && includePersistedContext
+        ? persistedContextUsageFor(sessionMetadata)
+        : null;
     final pending = _runtimeProjection.pendingPermissionRequest(sessionId);
     final inFlight = _sessionManager.getInFlightSnapshot(sessionId);
     final runtimeNotice = _runtimeProjection.runtimeNotice(sessionId);
@@ -103,8 +116,15 @@ class SessionStatusHandler {
           if (session != null)
             ..._runtimeProjection.sessionPayloadFor(
               session: session,
-              sessionMetadata: _sessionManager.getSessionMetadata(sessionId),
+              sessionMetadata: sessionMetadata,
+              metadataOverrides: includePersistedContext
+                  ? {'context_usage': ?persistedContextUsage}
+                  : null,
             ),
+          if (persistedContextUsage != null) ...{
+            'context_usage': persistedContextUsage,
+            'context_usage_source': persistedContextUsageSource,
+          },
           'execution_snapshot': executionSnapshot,
           'in_flight': inFlight,
           'runtime_notice': ?runtimeNotice,

@@ -835,6 +835,47 @@ void main() {
     });
   });
 
+  test(
+    'plain status omits enrichment while explicit persisted context marks the metadata source',
+    () async {
+      const sessionId = 'session-persisted-context';
+      seedSession(sessionId);
+      manager.saveSessionMetadata(sessionId, const {
+        'context_usage': {
+          'input_tokens': 120,
+          'context_window_tokens': 1000,
+        },
+      });
+
+      final plain = await commandPayload(
+        CanonicalEventTypes.getSessionStatus,
+        sessionId,
+      );
+      expect((plain['context_usage'] as Map)['input_tokens'], 120);
+      expect(plain.containsKey('context_usage_source'), isFalse);
+      expect(plain.containsKey('provider_usage'), isFalse);
+
+      final enriched = await commandPayload(
+        CanonicalEventTypes.getSessionStatus,
+        sessionId,
+        extra: const {'include_persisted_context': true},
+      );
+      expect((enriched['context_usage'] as Map)['input_tokens'], 120);
+      expect(enriched['context_usage_source'], 'persisted_metadata');
+      expect(enriched.containsKey('provider_usage'), isFalse);
+
+      const withoutMetadata = 'session-no-context';
+      seedSession(withoutMetadata);
+      final omitted = await commandPayload(
+        CanonicalEventTypes.getSessionStatus,
+        withoutMetadata,
+        extra: const {'include_persisted_context': true},
+      );
+      expect(omitted.containsKey('context_usage'), isFalse);
+      expect(omitted.containsKey('context_usage_source'), isFalse);
+    },
+  );
+
   test('missing session_id returns typed invalid request error', () async {
     final emitted = <Map<String, dynamic>>[];
     final handled = await bridge.handleCommand({

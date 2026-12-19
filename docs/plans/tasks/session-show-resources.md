@@ -2,7 +2,7 @@
 title: "Task 662: Session Show and List Resource Visibility"
 description: "Expose persisted context share in `sanad session show --json`, expose live-with-cache provider account usage limits (or explicit unsupported/not_fetched) through `session show` and a dedicated `sanad providers usage` command, and make session list paginate and look up an arbitrary session id."
 status: "in-progress"
-current_gate: "G0 (plan locked; starting G1)"
+current_gate: "G2 (daemon usage live read and cache; G1 complete)"
 priority: "high"
 depends_on: "Task 55 (provider account usage limits), Task 173 (OpenCode Go usage), Task 613 (bounded session status)"
 file_budget: 30
@@ -37,9 +37,9 @@ A coordinator managing agent resources from the CLI can:
 - [x] Record O1–O7 locked decisions and every accepted critique change in this task file before implementation; no owner decisions remain pending.
 
 ### G1 — Persisted context share in `session show`
-- [ ] Red-first tests: CLI `show --json` copies persisted `context_usage` and computes `context_percent` with clamp/round/omit boundaries; old-daemon response without the explicit persisted source omits both; history-route row-derived `context_usage` is not reported as persisted; plain status/history/list omit enrichment.
-- [ ] Daemon status and history projections accept an explicit enrichment flag and emit the persisted metadata map plus a persisted-source marker, keeping plain status/history payloads unchanged and the status path history-free.
-- [ ] `show_command.dart` reads only the explicit persisted source, derives `context_percent`, and appends concise context/usage human lines when available.
+- [x] Red-first tests: CLI `show --json` copies persisted `context_usage` and computes `context_percent` with clamp/round/omit boundaries; old-daemon response without the explicit persisted source omits both; history-route row-derived `context_usage` is not reported as persisted; plain status/history/list omit enrichment.
+- [x] Daemon status and history projections accept an explicit enrichment flag and emit the persisted metadata map plus a persisted-source marker, keeping plain status/history payloads unchanged and the status path history-free.
+- [x] `show_command.dart` reads only the explicit persisted source, derives `context_percent`, and appends concise context/usage human lines when available.
 
 ### G2 — Daemon usage live read, last-good cache, and allowlisted projection
 - [ ] Red-first tests in provider-usage service/transport owners with controlled fakes (no live provider calls): one live attempt under a bounded deadline; hung transport actually aborted/closed; sequential detail request shares the same deadline; timeout/failure returns cached age or typed `not_fetched` without hanging or late publication; concurrent coalescing shares one attempt without restarting its deadline; in-flight work across instances is bounded and queued work never starts after its deadline; unsupported/no-adapter and deleted instances do zero credential/adapter I/O; revision/credential rotation, deletion, effective reset invalidation, and out-of-order completion races; memory-only restart with failing fetch; fresh/stale age; log/output redaction with sentinel secrets and credit IDs; readiness unchanged.
@@ -83,4 +83,4 @@ A coordinator managing agent resources from the CLI can:
 
 ## Current status
 
-G0 complete; starting G1 (persisted context share). Remaining work estimate: G1 small, G2 large, G3 medium, G4 small, G5 small.
+G0–G1 complete. Remaining work estimate: G2 large, G3 medium, G4 small, G5 small.
