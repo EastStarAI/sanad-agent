@@ -290,7 +290,9 @@ consumed in two frames, while large content growth keeps a comfortable bounded
 pace. Only the manual-return check uses a `24` logical-px tolerance; opening,
 keyboard resize, explicit latest, and mobile exact-bottom rules are unchanged.
 Real upward intent releases follow immediately, a near-tail manual release
-rearms, and a manual return within that tolerance re-arms follow while
+rearms, and desktop mouse-wheel and trackpad pointer scroll ends use the same
+manual-return path (their null-`dragDetails` start notification is not treated
+as programmatic). A manual return within that tolerance re-arms follow while
 streaming continues even when streaming growth advanced the scroll generation
 during the gesture; the persisted-anchor token still keeps its originating
 generation, and programmatic `jumpTo`/nested callbacks neither rearm nor
