@@ -447,11 +447,13 @@ findings (`/Users/ahmedattia/.sanad-delegate/runs/live-tooling/batch-20261215-p1
   cited sites, so both were restored to their original 100 ms waits and the
   mirror capture stub restored to the original; the other 19 event-predicate
   sites remain; 83 cases pass and analyzer clean.)
-- [ ] 3. C3b: keep the one-time compile under the original two-minute budget
+- [x] 3. C3b: keep the one-time compile under the original two-minute budget
   (no raised timeouts) — or revert C3b. Acceptance proof: compile runs inside
   the two-minute-timeout case (or original waits restored); focused
   `mcp_stdio_environment_test.dart` passes 1 case with no timeout increase;
-  `fvm dart analyze` in `agent/` clean; recorded result in QA doc/plan.
+  `fvm dart analyze` in `agent/` clean; recorded result in QA doc/plan. (Done:
+  compile moved inside the 2-minute-timeout case with `addTearDown` cleanup;
+  1 case passed twice, timeout unchanged, analyzer clean; QA G5 updated.)
 - [ ] 4. P5: preserve each source file's fixture boundaries in
   `client/test/widget/home_platform_pack_test.dart` (per-group setUp/tearDown
   that clear preferences and uninstall mocked singletons exactly as the

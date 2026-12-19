@@ -255,22 +255,23 @@ unchanged within noise.
 
 ### G5 — C3b `mcp_stdio_environment_test.dart` kernel once
 
-The probe is compiled once in `setUpAll` (hidden `(setUpAll)` timing) and the
-kernel is run in the single case; the compile is counted in total cost, not
-hidden out of the measurement. One case both sides, same assertions, Windows
-skip, and two-minute timeout; failed-setup cleanup is registered via
-`tearDownAll` plus the setup catch.
+Review fix (G20 finding 3): the probe compile was moved back inside the single
+case so the original two-minute `Timeout` governs both compilation and
+execution (the earlier `setUpAll` placement used the shorter default setup
+budget). Cleanup is an `addTearDown` registered before compile, and no timeout
+was raised. The case still runs the compiled kernel artifact rather than
+`dart run`, preserving one compile per case; same assertions and Windows skip.
 
-| Run | Process wall ms | Load ms | Case body ms | setUpAll compile ms | Cases |
-| --- | --- | --- | --- | --- | --- |
-| Before 1 | 6,581 | 764 | 5,130 | 0 (inside case) | 1 |
-| Before 2 | 5,969 | 246 | 5,091 | 0 (inside case) | 1 |
-| After 1 | 4,581 | 338 | 307 | 3,274 | 1 |
-| After 2 | 3,717 | 244 | 309 | 2,597 | 1 |
+| Run | Load ms | Case body ms (compile + run) | Total ms | Cases |
+| --- | --- | --- | --- | --- |
+| Before 1 (original `dart run`) | 764 | 5,130 | 5,894 | 1 |
+| Before 2 (original `dart run`) | 246 | 5,091 | 5,337 | 1 |
+| After review fix 1 | 2,068 | 3,985 | 6,053 | 1 |
+| After review fix 2 | 426 | 3,839 | 4,265 | 1 |
 
-Total cost (case body + compile) fell from 5.09–5.13 s to 2.90–3.58 s and
-process wall fell from 5.97–6.58 s to 3.72–4.58 s; the visible case body is
-0.31 s. `dart run` inside the case paid a fresh compile every run.
+The after-review runs keep the original two-minute case budget and one compile
+per case; body 3.84–3.99 s vs original 5.09–5.13 s in two single runs (elapsed
+intervals, spread reported; one file per process).
 
 ### G6 — C3c `interfaces_test.dart` event-predicate waits
 

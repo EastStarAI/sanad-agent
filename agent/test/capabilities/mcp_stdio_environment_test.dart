@@ -8,27 +8,24 @@ import 'package:test/test.dart';
 void main() {
   const sentinel = 'sk-mcp-isolation-sentinel-000000000000';
   const probeEntrypoint = 'test/fixtures/env_probe/mcp_stdio_env_probe.dart';
-  Directory? kernelDir;
-  late File probeKernel;
 
-  // Real-probe guards spawn the real fixture, so compilation is the expensive
-  // part of the test. Compile once per suite and run the kernel artifact
-  // instead of `dart run` inside the case (same pattern/owner as
-  // test/support/compiled_agent_cli.dart). Cleanup is registered outside the
-  // setup so a failed compile still removes the artifact directory.
-  tearDownAll(() {
-    final dir = kernelDir;
-    if (dir != null && dir.existsSync()) {
-      dir.deleteSync(recursive: true);
-    }
-  });
-
-  setUpAll(() async {
-    // This case is skipped on Windows; do not pay the compile there.
-    if (Platform.isWindows) return;
-    kernelDir = Directory.systemTemp.createTempSync('sanad-mcp-env-kernel');
-    try {
-      probeKernel = File(p.join(kernelDir!.path, 'mcp_stdio_env_probe.dill'));
+  test(
+    'a STDIO MCP child never inherits the daemon environment',
+    () async {
+      final kernelDir = Directory.systemTemp.createTempSync(
+        'sanad-mcp-env-kernel',
+      );
+      addTearDown(() {
+        if (kernelDir.existsSync()) {
+          kernelDir.deleteSync(recursive: true);
+        }
+      });
+      // Compile the real probe once inside this case so the original two-minute
+      // case budget governs compilation and execution, then run the kernel
+      // artifact instead of paying `dart run` compilation a second time.
+      final probeKernel = File(
+        p.join(kernelDir.path, 'mcp_stdio_env_probe.dill'),
+      );
       final compile = await Process.run(
         Platform.resolvedExecutable,
         ['compile', 'kernel', probeEntrypoint, '-o', probeKernel.path],
@@ -39,17 +36,7 @@ void main() {
           '${compile.stdout}${compile.stderr}',
         );
       }
-    } catch (_) {
-      if (kernelDir!.existsSync()) {
-        kernelDir!.deleteSync(recursive: true);
-      }
-      rethrow;
-    }
-  });
 
-  test(
-    'a STDIO MCP child never inherits the daemon environment',
-    () async {
       final dir = Directory.systemTemp.createTempSync('sanad-mcp-env');
       addTearDown(() => dir.deleteSync(recursive: true));
       final output = '${dir.path}/mcp-env.txt';
