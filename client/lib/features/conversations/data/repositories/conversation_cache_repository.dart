@@ -217,19 +217,29 @@ class ConversationCacheRepository {
   void _onDeviceResynchronized(DeviceConfig device) {
     _latestDevices[device.id] = device;
     final admitted = _unscopedAdmissionSeen.contains(device.id);
+    var deferUnscopedReadForPendingLoadMore = false;
     if (admitted) {
       final unscopedKey = _sectionKey(device.id, null);
-      final unscopedIdle =
-          !_sectionRefreshInFlight.containsKey(unscopedKey) && !_loadMoreInFlight.containsKey(unscopedKey);
-      if (unscopedIdle) {
+      final unscopedRefreshInFlight = _sectionRefreshInFlight.containsKey(unscopedKey);
+      final unscopedLoadMoreInFlight = _loadMoreInFlight.containsKey(unscopedKey);
+      final unscopedIdle = !unscopedRefreshInFlight && !unscopedLoadMoreInFlight;
+      final hasPendingUnscoped = _pendingUnknownSessionRevalidations.contains(unscopedKey);
+      if (hasPendingUnscoped && unscopedIdle) {
         // The reconnect's own qualifying unscoped read satisfies a pending
         // unscoped intent; never add a duplicate follow-up for the same read.
         _pendingUnknownSessionRevalidations.remove(unscopedKey);
+      } else if (hasPendingUnscoped && unscopedLoadMoreInFlight && !unscopedRefreshInFlight) {
+        // A first page started now would run in parallel with the held cursor
+        // read and advance its generation. Let the pending drain admit one
+        // trailing first page when the Load more slot releases.
+        deferUnscopedReadForPendingLoadMore = true;
       }
     }
     _drainPendingUnknownSessionRevalidationsForDevice(device);
     if (!admitted) return;
-    unawaited(_refreshSection(device, workspaceId: null, force: true));
+    if (!deferUnscopedReadForPendingLoadMore) {
+      unawaited(_refreshSection(device, workspaceId: null, force: true));
+    }
     // Keep stale workspace resources recovering on the same resynchronization
     // trigger instead of waiting for a later section success.
     final context = _cache.snapshot.contexts[device.id];

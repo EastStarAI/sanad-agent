@@ -56,6 +56,8 @@ void main() {
   late List<String> unscopedSessionIds;
   late bool workspaceHasMore;
   late String? workspaceNextCursor;
+  late bool unscopedHasMore;
+  late String? unscopedNextCursor;
 
   setUp(() {
     cloudSocket = FakeSanadSocketService(hardwareId: 'device-1')..setConnected(true);
@@ -95,6 +97,8 @@ void main() {
     unscopedSessionIds = ['unscoped-1'];
     workspaceHasMore = false;
     workspaceNextCursor = null;
+    unscopedHasMore = false;
+    unscopedNextCursor = null;
   });
 
   tearDown(() async {
@@ -183,6 +187,14 @@ void main() {
       .map((session) => session.id)
       .toList();
 
+  List<String> unscopedRowIds() => repository
+      .sidebarSnapshotFor(deviceId)!
+      .conversationGroups
+      .firstWhere((group) => group.isUnscoped)
+      .sessions
+      .map((session) => session.id)
+      .toList();
+
   Map<String, dynamic> workspaceListBody() => {
     'workspaces': [
       for (final id in workspaceIds) {'id': id, 'name': id, 'path': '/w/$id'},
@@ -211,7 +223,15 @@ void main() {
             ),
           );
         } else if (request['unscoped_only'] == true) {
-          reply(request, 'sessions_list', sessionsBody(ids: unscopedSessionIds));
+          reply(
+            request,
+            'sessions_list',
+            sessionsBody(
+              ids: unscopedSessionIds,
+              hasMore: unscopedHasMore,
+              nextCursor: unscopedNextCursor,
+            ),
+          );
         } else {
           reply(request, 'sessions_list', sessionsBody(ids: unscopedSessionIds));
         }
@@ -469,6 +489,67 @@ void main() {
     await pumpEventQueue();
     expect(workspaceRowIds().first, 'old-1');
     expect(workspaceSectionRequests(), hasLength(1));
+  });
+
+  test('a reconnect during unscoped Load more waits for the cursor slot and admits one trailing first page', () async {
+    unscopedHasMore = true;
+    unscopedNextCursor = 'unscoped-cursor-1';
+    await loadReadySidebar();
+    repository.setWorkspaceExpansion(deviceId, workspaceId, false);
+    await pumpEventQueue();
+
+    final loadMore = repository.loadMore(device, workspaceId: null);
+    await pumpEventQueue();
+    final cursorRequest = pendingCommands(
+      'get_sessions',
+    ).singleWhere((payload) => payload['cursor'] == 'unscoped-cursor-1');
+    expect(cursorRequest['limit'], 10);
+    expect(unscopedSectionRequests(), isEmpty);
+
+    emitUserMessage('old-1', requestId: 'req-1');
+    await pumpEventQueue();
+    expect(unscopedSectionRequests(), isEmpty, reason: 'Load more holds the unscoped slot');
+    expect(workspaceSectionRequests(), isEmpty);
+
+    registry.retainClientsFor([device.copyWith(isOnline: false)]);
+    await pumpEventQueue();
+    registry.retainClientsFor([device.copyWith(isOnline: true)]);
+    await pumpEventQueue();
+
+    expect(
+      unscopedSectionRequests(),
+      isEmpty,
+      reason: 'the proven-ready reconnect must not start a parallel first page ahead of held Load more',
+    );
+    // The reconnect's own default list request is not a section read.
+    for (final legacy in pendingCommands(
+      'get_sessions',
+    ).where((payload) => payload['limit'] == 100).toList()) {
+      reply(legacy, 'sessions_list', sessionsBody(ids: unscopedSessionIds));
+    }
+    await pumpEventQueue();
+
+    reply(cursorRequest, 'sessions_list', sessionsBody(ids: ['unscoped-2'], hasMore: false));
+    await loadMore;
+    await pumpEventQueue();
+
+    final trailing = unscopedSectionRequests();
+    expect(trailing, hasLength(1));
+    expect(trailing.single['cursor'], isNull);
+    expect(trailing.single['limit'], 6);
+    expect(trailing.single['unscoped_only'], true);
+
+    reply(trailing.single, 'sessions_list', sessionsBody(ids: ['old-1', 'unscoped-1'], hasMore: false));
+    await pumpEventQueue();
+    expect(unscopedRowIds().first, 'old-1');
+    expect(unscopedSectionRequests(), hasLength(1));
+    expect(
+      cloudSocket.capturedCommands.where((entry) {
+        if (entry['command'] != 'get_sessions') return false;
+        return (entry['payload'] as Map)['cursor'] == 'unscoped-cursor-1';
+      }),
+      hasLength(1),
+    );
   });
 
   test('collapse or device switch before drain issues no request for the hidden section', () async {
