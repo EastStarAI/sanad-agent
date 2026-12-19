@@ -367,8 +367,9 @@ Destination `client/test/widget/settings/settings_pack_test.dart`; metadata:
 | `client/test/widget/settings/secrets_navigation_test.dart` | `Privacy & Security holds the Secrets destination for a device`; `the destination name is the route section token` |
 | `client/test/guards/locale_stable_widget_keys_guard_test.dart` | `a navigation tile key is its stable id in every locale`; `the settings navigation source never derives a key from a label` |
 
-- [ ] Discovery before/after (3 files, 5 cases → 1 file, 5 cases), run
-  affected sources and pack, second order, analyzer; commit.
+- [x] Discovery before/after (3 files, 5 cases → 1 file, 5 cases, all
+  names/skips equal), ran affected sources and pack, random-order seed 12345
+  pass, `fvm flutter analyze` in `client/` clean; commit.
 
 #### Pack P9 — models pack (G17)
 Destination `client/test/unit/models/models_pack_test.dart`; metadata: pure unit
