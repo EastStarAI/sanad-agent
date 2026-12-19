@@ -247,18 +247,14 @@ Destination `client/test/tool/tool_contract_pack_test.dart`; metadata: all plain
 
 #### Pack P2 — release contract pack (G10)
 Destination `client/test/release/release_contract_pack_test.dart`; metadata:
-cwd-relative repo file reads (`android/...`, `../.github/workflows/release.yml`,
-`../release/release-contract.json`); normalize the one `package:test/test.dart`
-import to `flutter_test`; no setup/skip/tag/timeout.
+Android signing boundary repo file reads (`android/...`); `linux_release_compatibility_contract_test.dart` stays at its original executable path because `.github/workflows/release.yml` invokes it by path; no setup/skip/tag/timeout.
 
-| Source (Move to P2) | Original full test names |
+| Source (P2 disposition) | Original full test names |
 | --- | --- |
 | `client/test/release/android_signing_boundary_test.dart` | `Android signing guard is scoped to requested release tasks`; `repository does not contain local Android signing material` |
-| `client/test/tool/linux_release_compatibility_contract_test.dart` | `Linux release workflow enforces its compatibility gates`; `release contract publishes DEB as the primary Linux package` |
+| `client/test/tool/linux_release_compatibility_contract_test.dart` | `Linux release workflow enforces its compatibility gates`; `release contract publishes DEB as the primary Linux package` (restored at original path, not in pack) |
 
-- [x] Discovery before/after (2 files, 4 cases → 1 file, 4 cases, all names/skips
-  equal), ran affected sources and pack, random-order seed 12345 pass,
-  `fvm flutter analyze` in `client/` clean; commit.
+- [x] Discovery before/after (2 source files, 4 cases total → pack 1 file, 2 cases + restored original-path file, 2 cases = 4 cases; all names/skips equal), ran affected sources and pack, random-order seed 12345 for pack, `fvm flutter analyze` in `client/` clean; commit.
 
 #### Pack P3 — core/shared pack (G11)
 Destination `client/test/core/core_shared_pack_test.dart`; metadata: core/theme,
@@ -432,13 +428,15 @@ Excluded because the conversations area is owned by the active session-list and
 Independent review of `dcddf078` returned REQUEST-CHANGES with five binding
 findings (`/Users/ahmedattia/.sanad-delegate/runs/live-tooling/batch-20261215-p1/review-tests/REVIEW.md`).
 
-- [ ] 1. P2: restore `client/test/tool/linux_release_compatibility_contract_test.dart`
+- [x] 1. P2: restore `client/test/tool/linux_release_compatibility_contract_test.dart`
   at its original path (release.yml invokes it by path); adjust pack
   manifest/counts; no CI edits. Acceptance proof: restored file present and
   its 2 cases pass at the original path; `.github/workflows/release.yml`
   contains the exact path and that file exists; pack runs its 2 Android cases;
   discovery total remains 63 cases across 10 files; `git diff` touches no
-  workflow or CI file.
+  workflow or CI file. (Done: original path restored via `git checkout`, 2
+  cases pass; pack runs 2 Android cases; manifest/counts updated; plan total
+  now 10 executable files / 63 cases; analyzer clean.)
 - [ ] 2. C3c: wait for delivery to drain before count/absence/order assertions
   in `agent/test/interfaces/interfaces_test.dart` (or revert C3c to the original
   waits) — same protection as before. Acceptance proof: the two cited sites
