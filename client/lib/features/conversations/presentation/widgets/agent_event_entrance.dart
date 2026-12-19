@@ -23,6 +23,7 @@ class AgentEventEntrance extends StatefulWidget {
 class _AgentEventEntranceState extends State<AgentEventEntrance> with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
   late final Animation<double> _progress;
+  final GlobalKey _childHostKey = GlobalKey();
   late bool _isComplete;
 
   @override
@@ -66,9 +67,11 @@ class _AgentEventEntranceState extends State<AgentEventEntrance> with SingleTick
     super.dispose();
   }
 
+  Widget _hostChild() => KeyedSubtree(key: _childHostKey, child: widget.child);
+
   @override
   Widget build(BuildContext context) {
-    if (_isComplete) return widget.child;
+    if (_isComplete) return _hostChild();
 
     return FadeTransition(
       opacity: _progress,
@@ -77,7 +80,7 @@ class _AgentEventEntranceState extends State<AgentEventEntrance> with SingleTick
           begin: const Offset(0, 0.04),
           end: Offset.zero,
         ).animate(_progress),
-        child: widget.child,
+        child: _hostChild(),
       ),
     );
   }

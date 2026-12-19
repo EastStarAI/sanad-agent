@@ -8,8 +8,11 @@ import 'auth_state.dart';
 class AuthCubit extends Cubit<AuthState> {
   static final _logger = Logger('AuthCubit');
   final IAuthRepository _authRepository;
+  int _ownershipGeneration = 0;
 
   AuthCubit({required IAuthRepository authRepository}) : _authRepository = authRepository, super(AuthInitial());
+
+  int get ownershipGeneration => _ownershipGeneration;
 
   Future<void> init() async {
     emit(AuthLoading());
@@ -81,14 +84,18 @@ class AuthCubit extends Cubit<AuthState> {
     try {
       final session = await _authRepository.fetchCredits();
       if (session != null) {
-        emit(_authenticated(session));
+        emit(_authenticated(session, advanceOwnership: false));
       }
     } catch (e) {
       _logger.warning('Failed to fetch credits: $e');
     }
   }
 
-  AuthAuthenticated _authenticated(AuthSession session) {
+  AuthAuthenticated _authenticated(
+    AuthSession session, {
+    bool advanceOwnership = true,
+  }) {
+    if (advanceOwnership) _ownershipGeneration += 1;
     return AuthAuthenticated(
       username: session.username,
       displayName: session.displayName,

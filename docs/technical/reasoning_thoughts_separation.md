@@ -179,26 +179,39 @@ reasoning streams are discarded.
 ### Markdown content
 
 `thinking` (Thoughts) and Final Answer pass through the application-owned
-`AppMarkdownRenderer` boundary. Both running and completed text always use the
-final-answer `MarkdownBody` renderer with the same complete
-`MarkdownStyleSheet`, link handling, and inline-code builder. The inline-code
-builder returns a `Text.rich` so MarkdownBuilder merges it into the paragraph's
-single rich text; any other widget becomes a separate `Wrap` child and breaks
-text flow around the chip. LTR-only messages keep a single-line `WidgetSpan`
-chip only while the code fits on one paragraph line; wider code falls back to
-the padded styled `TextSpan` flow along with messages containing RTL text,
-using the same monospace code colors, because Flutter 3.47 lays multiple
-`WidgetSpan` placeholders out in source order instead of bidi visual order and
-a wrapped `WidgetSpan` child exceeds the package's forced paragraph strut
-height. Arabic-direction code spans follow the paragraph's RTL order, while
-LTR code spans are isolated with LRI/PDI so leading punctuation and paths stay
-LTR. The former
-progressive Markdown dependency has been removed, so conversation content has
-only one Markdown implementation. `AppMarkdownRenderer` does not synthesize
-newline or content-length milestone keys; timeline identity remains owned by
-the surrounding canonical event tile. There is no content-length threshold and no
-separate card, disclosure, measurement probe, bounded viewport, or nested
-scrollbar for streaming text.
+`AppMarkdownRenderer` boundary. Static callers keep the locked single-document
+`MarkdownBody` renderer; running and completed assistant rows use assistant
+block mode with the same complete effective `MarkdownStyleSheet`, link
+handling, inline-code builder, and block spacing. Completed blocks are parsed
+and built once and reused from a bounded conversation-scoped parse handoff
+keyed by presented device, session, `historyOpenRevision`, and account
+ownership epoch; only the trailing block renders live Markdown on each
+streaming revision. A conservative finalized-line splitter promotes
+blank-closed paragraphs, blank-terminated ATX headings, and closed fenced code
+blocks; the first unsafe or unproven construct switches that row lineage to
+sticky whole-document fallback with exact output parity. There is no plain-text
+phase, masking, or synthetic display. Whole-message direction and RTL are
+exact memoized predicates owned by the row: a late Arabic tail flips earlier
+LTR inline code rendering as a child rebuild without reparsing the cached AST.
+The block renderer keeps one stable wrapper so a single completed block is not
+remounted when the live tail appears.
+
+The inline-code builder returns a `Text.rich` so MarkdownBuilder merges it into
+the paragraph's single rich text; any other widget becomes a separate `Wrap`
+child and breaks text flow around the chip. LTR-only messages keep a
+single-line `WidgetSpan` chip only while the code fits on one paragraph line;
+wider code falls back to the padded styled `TextSpan` flow along with messages
+containing RTL text, using the same monospace code colors, because Flutter 3.47
+lays multiple `WidgetSpan` placeholders out in source order instead of bidi
+visual order and a wrapped `WidgetSpan` child exceeds the package's forced
+paragraph strut height. Arabic-direction code spans follow the paragraph's RTL
+order, while LTR code spans are isolated with LRI/PDI so leading punctuation and
+paths stay LTR. The former progressive Markdown dependency has been removed, so
+conversation content has only one Markdown implementation.
+`AppMarkdownRenderer` does not synthesize newline or content-length milestone
+keys; timeline identity remains owned by the surrounding canonical event tile.
+There is no content-length threshold and no separate card, disclosure,
+measurement probe, bounded viewport, or nested scrollbar for streaming text.
 Long content grows naturally inside the conversation timeline. Programming and
 untyped code blocks are LTR and open their horizontal viewport from the left.
 Fenced `text` blocks detect their own content direction and use it for both text
@@ -240,10 +253,55 @@ independent auto-follow, pointer-overflow handoff, or scroll-notification
 interception. The compact `reasoning` row is a fixed-height single line and
 does not drive scroll growth.
 
-When streamed content grows while the conversation is following the bottom, the
-existing outer post-layout auto-scroll follows the new conversation extent. If
-the user has scrolled away from the bottom, the ordinary conversation policy is
-respected for every event kind.
+Streamed assistant rows (`thinking` and `finalAnswer`) pass through the
+presentation-time reveal boundary (`StreamedMarkdownReveal`). The latest
+canonical text is only a target: one lazy vsync ticker advances a
+`StreamRevealBuffer` in whole grapheme clusters with carried fractional credit
+(base 40 graphemes/s, τ = 250 ms catch-up, 1200 graphemes/s cap, 100 ms frame
+delta clamp), so provider chunk timing never becomes a visual line jump.
+Chunk arrivals change only the target; a frame resolves at most one committed
+display tuple (prefix length, checked `StreamTextView.prefix` view/data, and
+canonical direction/RTL) and retains the identical tuple while the cursor has
+not advanced. Fenced code blocks and pipe tables reveal line by line uniformly
+with all other content; the earlier D3 whole-block hold/release path is removed
+(owner supersession 2026-12-19), and incomplete syntax flushes on terminal or
+bypass. Terminal, reduced-motion, and reset precedence always win over a staged tick.
+The scoped flush matrix flushes affected retained assistants on
+active→idle/end, same-ID non-running status, current-run errors, and an
+explicit UI Stop admitted before transport work awaits, bypassing pacing for
+that run including later deltas; new runs reset admission, pending navigation
+(`composerSessionId != sessionId`) flushes old rows before swapping, distinct-ID
+settle renders full canonical text on its first build, and switch/unmount
+cancels without publishing in `dispose`. Reduced motion is reactive through
+`MediaQuery.disableAnimationsOf`, platform `AccessibilityFeatures.reduceMotion`,
+and `didChangeAccessibilityFeatures`; toggle-on flushes, cancels in-flight
+pacing/scrolling, and direct-pins only while following, while toggle-off never
+hides visible text. The existing 220 ms `AgentEventEntrance` stays independent.
+
+When streamed content grows while the conversation is following the bottom,
+`ConversationTailFollow` owns a bounded continuous pixel follower. Each
+rendered frame applies at most one `12` logical-px correction toward the
+post-layout tail extent, combining a time-based smoothed tail-growth velocity
+(1500 ms time constant, 50 ms max frame delta) with a bounded proportional
+residual correction (2.5/s), with no overshoot and no restarted `animateTo`; it
+keeps converging while a residual remains even after text stops. A single new
+line is therefore spread over the next-growth interval instead of being
+consumed in two frames, while large content growth keeps a comfortable bounded
+pace. Only the manual-return check uses a `24` logical-px tolerance; opening,
+keyboard resize, explicit latest, and mobile exact-bottom rules are unchanged.
+Real upward intent releases follow immediately, a near-tail manual release
+rearms, and desktop mouse-wheel and trackpad pointer scroll ends use the same
+manual-return path (their null-`dragDetails` start notification is not treated
+as programmatic). A manual return within that tolerance re-arms follow while
+streaming continues even when streaming growth advanced the scroll generation
+during the gesture; the persisted-anchor token still keeps its originating
+generation, and programmatic `jumpTo`/nested callbacks neither rearm nor
+persist an anchor. A structurally new non-pacing agent row
+keeps the normal-motion ease-out follow animation, with its duration scaled by
+distance (`1000` logical px/s, bounded `120–900 ms`) rather than fixed; a paced
+row takes over and invalidates pending structural animation completion so only
+one scroll path writes a frame. If the user has scrolled away from the bottom,
+the ordinary conversation policy is respected for every event kind.
 
 ## Source-grounded decisions
 
@@ -259,8 +317,11 @@ adopts those principles without a nested reasoning viewport.
   `EventKind.thinking`, `EventKind.reasoning`, and `EventKind.finalAnswer`.
 - Codex commentary never enters reasoning or final-answer content.
 - Distinct Codex reasoning-summary parts retain a valid Markdown boundary.
-- `thinking` (Thoughts) and Final Answer share one primary Markdown renderer;
-  reasoning never renders as a Markdown bubble.
+- `thinking` (Thoughts) and Final Answer share one primary Markdown renderer
+  boundary; assistant rows render completed blocks once, keep the trailing
+  block live Markdown, preserve exact whole-message direction/RTL as a render
+  invalidation, and hand off parse state through the conversation-scoped
+  bounded cache; reasoning never renders as a Markdown bubble.
 - `thinking` renders with no header label or icon; reasoning feeds only the
   transient, single-line `ConversationActivityTile` (`spinner + "Thinking:" +
   first five words`) while running and never creates an independent timeline

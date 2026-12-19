@@ -29,6 +29,10 @@ import 'package:sanad_client/features/conversations/presentation/widgets/user_me
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_fork_event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/failed_turn_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/app_markdown_renderer.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_arm.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/streamed_markdown_reveal.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_probe.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
 
 enum ToolWaitingIndicator { none, permission, question }
 
@@ -65,6 +69,14 @@ class EventTile extends StatefulWidget {
   final ValueChanged<String>? onRetryEditAttachment;
   final VoidCallback? onDismissEditAttachmentError;
 
+  /// Whether streamed assistant reveal must bypass pacing for this row. The
+  /// default keeps all non-timeline callers on the direct full-text path.
+  final bool streamRevealBypassed;
+
+  /// Post-frame callback after a committed reveal growth, owned by the outer
+  /// timeline follow logic.
+  final VoidCallback? onStreamedRevealLayout;
+
   const EventTile({
     super.key,
     required this.event,
@@ -98,6 +110,8 @@ class EventTile extends StatefulWidget {
     this.onRemoveEditAttachment,
     this.onRetryEditAttachment,
     this.onDismissEditAttachmentError,
+    this.streamRevealBypassed = true,
+    this.onStreamedRevealLayout,
   });
 
   @override
@@ -108,6 +122,9 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
   bool _isExpanded = true;
   late AnimationController _expansionController;
   late Animation<double> _expansionAnimation;
+  final MarkdownMessageBidi _primaryMarkdownBidi = MarkdownMessageBidi();
+  final AssistantMarkdownMaterializationTracker _materializationTracker =
+      AssistantMarkdownMaterializationTracker();
   // ── Lifecycle ─────────────────────────────────────────────────────────────
 
   @override
@@ -423,21 +440,27 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
   }
 
   Widget _buildPrimaryMarkdown(BuildContext context) {
-    return SelectionArea(
-      child: Directionality(
-        textDirection: TextUtils.getTextDirection(widget.event.text),
-        child: KeyedSubtree(
-          key: Key('assistant_message_body:${widget.event.id}'),
-          child: SizedBox(
-            width: double.infinity,
-            child: AppMarkdownRenderer(
-              data: widget.event.text,
-              isFinal: true,
-              onTapLink: _onTapLink,
-            ),
-          ),
-        ),
-      ),
+    final text = widget.event.text;
+    final view = widget.event.textView;
+    final probe = MarkdownRenderScope.maybeOf(context)?.probe;
+    _materializationTracker.record(text: text, view: view, probe: probe);
+    _primaryMarkdownBidi.update(
+      text,
+      viewIdentity: view,
+      onScan: probe?.recordDirectionScan,
+    );
+    return AssistantMarkdownBody(
+      eventId: widget.event.id,
+      eventStatus: widget.event.status,
+      data: text,
+      textView: view,
+      direction: _primaryMarkdownBidi.direction,
+      containsRtl: _primaryMarkdownBidi.containsRtl,
+      streamRevealBypassed: widget.streamRevealBypassed,
+      blockMode: !useLockedMarkdownArm,
+      assistantProbe: true,
+      onTapLink: _onTapLink,
+      onLayoutChanged: widget.onStreamedRevealLayout,
     );
   }
 
@@ -778,10 +801,11 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       case EventKind.plan:
         return PlanTaskList(plan: widget.event.plan);
       default:
+        final text = widget.event.text;
         return Directionality(
-          textDirection: TextUtils.getTextDirection(widget.event.text),
+          textDirection: TextUtils.getTextDirection(text),
           child: AppMarkdownRenderer(
-            data: widget.event.text,
+            data: text,
             isFinal: false,
             onTapLink: _onTapLink,
           ),
