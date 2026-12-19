@@ -158,3 +158,72 @@ To ensure the Agent fast suite runs reliably in parallel on Windows without reso
    - Synthetic CLI test fixtures use platform-neutral path helpers rather than assuming hardcoded POSIX `/` or `/users/...` paths. Runtime identity comparisons use `equivalentPaths`, which performs a filesystem-free lexical check first, honors host case/separator semantics, strips real Windows `\\?\` and `\\?\UNC\` prefixes, rejects distinct roots without probing them, and resolves symlinks only as a fallback.
    - Platform bootstrap wrappers (`sanad-dev` and `sanad-dev.ps1`) maintain parity across package setup, lockfile integrity verification, checkout collision rejection, foreign checkout shim preservation, and content-addressed executable reuse. Windows locked-artifact coverage must hold a real exclusive handle and release it in `finally`; an unlocked stale-file deletion is not equivalent evidence.
    - Wrapper fixtures must not persist test directories into the host user PATH. Tests may suppress the PATH-persistence call only in their copied wrapper while continuing to verify the tracked wrapper contains the real user-scoped installation behavior. Recursive fixture teardown is strict: lock/process leakage fails the test rather than being swallowed.
+
+## Test Suite Speed Baseline (task test-speed-and-pruning)
+
+Reporter timings are elapsed intervals, not CPU accounting: per-file load and
+body intervals overlap across shards and inflate under host load. Report per
+file `load_ms` (the `loading <path>` pseudo-test elapsed) and visible-case
+`body_ms` (sum of non-hidden `testDone` durations) separately, summed by package
+and by moved cohort, with file/case counts, max/top cases, invocation counts,
+and explicit vs implicit pub counts. Process-tree CPU is measured separately in
+matched focused runs when a CPU claim is made; reporter sums are never labelled
+CPU. Compile/setup moved out of body, SDK/bootstrap, pub, `gen-l10n` and Chrome
+overhead are recorded separately from case work. Baseline and final job/SHA,
+SDK/cache state, shard/lane concurrency, and admission/load conditions are
+recorded with each result.
+
+Historical reference jobs 4 and 7 are **not interchangeable controls**: job 7
+ran under host contention (load average ~6 on 10 cores) and its load sums are
+about five times job 4's while body sums stay flat; agent file counts also
+differ (456 in job 4 vs 450 in job 7). Both were computed from the queue's JSON
+reporter streams `<git-common-dir>/sanad-test-queue/tmp/{job}-{lane}-*.json`.
+
+### Package totals (job 4 / job 7)
+
+| Package | Files (4 / 7) | Shard invocations (4 / 7) | Load sum s (4 / 7) | Body sum s (4 / 7) | Load share (4 / 7) | Cases (4 / 7) | Load median / p90 / max s (4 / 7) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Agent | 456 / 450 | 5 / 5 | 275.7 / 1,245.5 | 439.4 / 515.1 | 38.5 % / 70.7 % | 5,488 / 5,450 | 0.39 / 1.34 / 3.82 · 2.21 / 5.62 / 10.74 |
+| Client | 342 / 342 | 4 / 4 | 1,501.8 / 7,626.1 | 204.4 / 202.6 | 88.0 % / 97.4 % | 3,457 / 3,457 | 3.18 / 9.14 / 12.89 · 18.75 / 41.68 / 72.24 |
+
+### Slowest Agent files (job 4 by body)
+
+| File | Load s | Body s | Max case s | Cases | Cause class |
+| --- | --- | --- | --- | --- | --- |
+| `test/cli/standalone_cli_process_test.dart` | 0.3 | 28.5 | 13.0 | 3 | Real subprocess: compiled-CLI spawns, 1 s timeout, signal cases, 50 ms poll loop |
+| `test/cli/cli_home_selection_isolation_test.dart` | 0.7 | 25.0 | 7.2 | 6 | Six compiled-CLI spawns plus default-Home tree snapshot per case |
+| `test/guards/installer_runtime_rollback_test.dart` | 1.1 | 17.3 | 2.5 | 14 | Real `scripts/install.sh` spawn plus tar/chmod per case |
+| `test/core/setup/installer_transaction_test.dart` | 0.3 | 17.0 | 2.2 | 17 | `sh`/installer spawn per case |
+| `test/capabilities/mcp_stdio_environment_test.dart` | 0.8 | 13.3 | 13.3 | 1 | `dart run` compiles the probe inside the single case (C3b) |
+| `test/guards/cli_help_contract_test.dart` | 1.2 | 12.6 | 4.7 | 3 | Three spawns after one-time kernel compile |
+| `test/evolution/session_db_workspace_test.dart` | 2.1 | 10.3 | 9.3 | 13 | 1,200 sessions + 1,200 messages inserted row-by-row without a transaction (C3a) |
+| `test/interfaces/interfaces_test.dart` | 3.5 | 9.2 | 1.5 | 83 | Fixed 100 ms `Future.delayed` waits instead of event predicates (C3c) |
+| `test/engine/compaction_replay_aware_tail_test.dart` | 0.8 | 8.7 | 1.3 | 10 | Heavy engine fixture |
+| `test/evolution/agent_state_maintenance_test.dart` | 0.8 | 8.4 | 7.2 | 30 | Daemon-backed case compiles/spawns `bin/daemon.dart` and waits for readiness |
+
+Job 7 Agent top body differs under contention: `session_db_workspace_test.dart`
+28.0 s body (max case 21.9 s), `agent_state_maintenance_test.dart` 16.0 s,
+`schedule_query_handler_test.dart` 10.8 s, `sanad_bridge_test.dart` 10.7 s,
+`setup_status_json_test.dart` 9.4 s.
+
+### Slowest Client files (job 4 by body)
+
+| File | Load s | Body s | Max case s | Cases | Cause class |
+| --- | --- | --- | --- | --- | --- |
+| `test/unit/scripts/flutter_driver_cli_test.dart` | 8.9 | 30.4 | 2.6 | 98 | Real `Timer`/900 ms/1200 ms waits in the fake VM service (C3d) |
+| `test/widget/conversation_navigation_back_forward_test.dart` | 4.5 | 8.2 | 1.2 | 20 | 26 `pumpAndSettle` calls in 20 cases |
+| `test/widget/brain_activity_view_scroll_test.dart` | 3.0 | 7.1 | 1.1 | 39 | Fixed 500/220/140/139 ms `pump` calls + `pumpAndSettle` |
+| `test/widget/brain_activity_inline_edit_test.dart` | 9.2 | 4.8 | 1.1 | 23 | Widget pumps |
+| `test/widget/device_workspace_sidebar_structure_test.dart` | 10.6 | 4.3 | 0.7 | 25 | Widget pumps |
+| `test/widget/dictation/dictation_composer_row_test.dart` | 8.0 | 4.1 | 0.8 | 13 | Widget pumps |
+| `test/widget/conversation_keyboard_inset_test.dart` | 12.5 | 3.8 | 1.0 | 8 | Fixed 320 ms `pump` |
+| `test/widget/image_lightbox_test.dart` | 7.0 | 3.8 | 1.4 | 15 | Widget pumps |
+| `test/widget/composer_tap_outside_focus_test.dart` | 1.0 | 3.7 | 1.0 | 24 | Heavy `pumpAndSettle` |
+| `test/widget/schedules/schedule_editor_sheet_test.dart` | 10.9 | 3.2 | 1.3 | 12 | Widget pumps |
+
+Client compile/load dominates the lane: median per-file load is 3.18 s in job 4
+and 18.75 s in job 7 against a median body of 0.17 s; load correlation with file
+LOC is 0.01. Job 7's worst loader is `brain_activity_view_scroll_test.dart` at
+72.2 s load alone. The one final diagnostic run after the gates is compared
+against this baseline under the measurement contract above; per-gate matched
+focused before/after runs are recorded there as well.
