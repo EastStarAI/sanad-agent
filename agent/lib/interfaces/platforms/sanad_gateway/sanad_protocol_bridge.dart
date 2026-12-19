@@ -51,6 +51,7 @@ import 'handlers/appearance_command_handler.dart';
 import 'handlers/device_settings_command_handler.dart';
 import 'handlers/device_control_command_handler.dart';
 import 'handlers/provider_command_handler.dart';
+import 'handlers/provider_usage_read_command_handler.dart';
 import 'handlers/secret_command_handler.dart';
 import 'handlers/schedule_command_handler.dart';
 import 'handlers/schedule_query_handler.dart';
@@ -163,6 +164,9 @@ class SanadProtocolBridge {
         searchExecutor: getIt.isRegistered<SessionSearchExecutor>()
             ? getIt<SessionSearchExecutor>()
             : null,
+        usageService: getIt.isRegistered<ProviderUsageService>()
+            ? getIt<ProviderUsageService>()
+            : null,
         bridge: this,
         broadcastFamilyEvent: _publishFamilyEvent,
       );
@@ -191,6 +195,9 @@ class SanadProtocolBridge {
             : null,
         routeTransitions: getIt.isRegistered<SessionRouteTransitionRepository>()
             ? getIt<SessionRouteTransitionRepository>()
+            : null,
+        usageService: getIt.isRegistered<ProviderUsageService>()
+            ? getIt<ProviderUsageService>()
             : null,
         bridge: this,
       );
@@ -477,10 +484,14 @@ class SanadProtocolBridge {
         }
         return;
       case CanonicalEventTypes.getSessionHistory:
-        await emitEnvelope(_sessionQueryHandler.buildHistoryEnvelope(event));
+        await emitEnvelope(
+          await _sessionQueryHandler.buildHistoryEnvelopeAsync(event),
+        );
         return;
       case CanonicalEventTypes.getSessionStatus:
-        await emitEnvelope(_sessionStatusHandler.buildStatusEnvelope(event));
+        await emitEnvelope(
+          await _sessionStatusHandler.buildStatusEnvelopeAsync(event),
+        );
         return;
       case CanonicalEventTypes.sessionStreamState:
         await emitEnvelope(
@@ -902,6 +913,16 @@ class SanadProtocolBridge {
       case CanonicalEventTypes.providerUsageSupport:
         await emitEnvelope(
           await _providerHandler.buildUsageSupportEnvelope(event),
+        );
+        return;
+      case CanonicalEventTypes.providerUsageRead:
+        await emitEnvelope(
+          await ProviderUsageReadCommandHandler(
+            usageService: getIt.isRegistered<ProviderUsageService>()
+                ? getIt<ProviderUsageService>()
+                : null,
+            buildEnvelope: buildAgentEventEnvelope,
+          ).buildRead(event),
         );
         return;
       // Task 49: historical turn edit/retry.

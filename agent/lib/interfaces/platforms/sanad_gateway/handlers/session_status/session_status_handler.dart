@@ -1,4 +1,5 @@
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
+import 'package:sanad_agent/core/provider_usage/provider_usage_service.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_route_preference_store.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_selection_resolver.dart';
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
@@ -13,6 +14,7 @@ import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonica
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 
 import '../../sanad_protocol_bridge.dart';
+import '../support/session_provider_usage_projection.dart';
 import '../support/session_runtime_projection.dart';
 
 /// Bounded, whole-session status projection for `get_session_status`.
@@ -26,6 +28,7 @@ class SessionStatusHandler {
   final SanadProtocolBridge _bridge;
   final CompactionBoundaryRepository? _compactionBoundaries;
   final SessionRouteTransitionRepository? _routeTransitions;
+  final ProviderUsageService? _usageService;
   final SessionRuntimeProjection _runtimeProjection;
 
   SessionStatusHandler({
@@ -38,10 +41,12 @@ class SessionStatusHandler {
     ThinkingRoutePreferenceStore? thinkingPreferenceStore,
     CompactionBoundaryRepository? compactionBoundaries,
     SessionRouteTransitionRepository? routeTransitions,
+    ProviderUsageService? usageService,
   }) : _sessionManager = sessionManager,
        _bridge = bridge,
        _compactionBoundaries = compactionBoundaries,
        _routeTransitions = routeTransitions,
+       _usageService = usageService,
        _runtimeProjection = SessionRuntimeProjection(
          sessionManager: sessionManager,
          orchestrator: orchestrator,
@@ -140,6 +145,36 @@ class SessionStatusHandler {
         },
       ),
     );
+  }
+
+  /// Status envelope with optional explicit CLI usage enrichment.
+  ///
+  /// The plain [buildStatusEnvelope] path performs zero provider I/O. Only a
+  /// request carrying `include_usage: true` resolves the known session's
+  /// authoritative provider route and attaches the daemon's allowlisted
+  /// `provider_usage` projection. An unknown session or an error envelope is
+  /// returned unchanged, so an unknown id never triggers a provider read.
+  Future<Map<String, dynamic>> buildStatusEnvelopeAsync(
+    CanonicalEvent event,
+  ) async {
+    final envelope = buildStatusEnvelope(event);
+    if (event.payload['include_usage'] != true) return envelope;
+    final sessionId =
+        (event.sessionId ?? event.payload['session_id']?.toString())?.trim() ??
+        '';
+    if (sessionId.isEmpty) return envelope;
+    if (_sessionManager.getSessionRecord(sessionId) == null) return envelope;
+    final payload = envelope['payload'];
+    if (payload is! Map) return envelope;
+    final usage = await projectSessionProviderUsage(
+      usageService: _usageService,
+      sessionPayload: Map<String, dynamic>.from(payload),
+    );
+    if (usage == null) return envelope;
+    return {
+      ...envelope,
+      'payload': {...Map<String, dynamic>.from(payload), 'provider_usage': usage},
+    };
   }
 
   /// History renders one fork marker when the session carries fork identity;
