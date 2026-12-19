@@ -280,7 +280,7 @@ Future<_PassRecord> _runPass({
     streamingFrameNumbers.add(
       await _pumpAndCapture(tester, host, terminal: false),
     );
-    if (host.followTailAfterFrame()) {
+    if (!host.streamRevealEnabled && host.followTailAfterFrame()) {
       streamingFrameNumbers.add(
         await _pumpAndCapture(tester, host, terminal: false),
       );
@@ -309,10 +309,13 @@ Future<_PassRecord> _runPass({
   final terminalFrameNumbers = <int>[
     await _pumpAndCapture(tester, host, terminal: true),
   ];
-  if (host.followTailAfterFrame()) {
+  if (!host.streamRevealEnabled && host.followTailAfterFrame()) {
     terminalFrameNumbers.add(
       await _pumpAndCapture(tester, host, terminal: true),
     );
+  }
+  if (host.streamRevealEnabled && host.tailResidualPx > 1.0) {
+    host.scheduleFollowFrame();
   }
   for (var extra = 0; extra < 120 && host.tailResidualPx > 1.0; extra += 1) {
     terminalFrameNumbers.add(

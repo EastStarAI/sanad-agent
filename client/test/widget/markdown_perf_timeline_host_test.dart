@@ -177,6 +177,69 @@ void main() {
     expect(terminal.firstTerminalParity, isTrue);
   });
 
+  testWidgets('host paces follow once per scheduler frame without idle synthetic double drive', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final hostKey = GlobalKey<MarkdownPerfTimelineHostState>();
+    await tester.pumpWidget(
+      MarkdownPerfTimelineHost(
+        key: hostKey,
+        scrollMode: MarkdownPerfScrollMode.followTail,
+        streamReveal: true,
+      ),
+    );
+    await tester.pump();
+    final host = hostKey.currentState!;
+    host.configure(scopeKey: 'host|single-drive|0|user', probe: MarkdownRenderProbe());
+    await tester.pump();
+    host.preparePass();
+
+    final overflow = List<String>.generate(
+      60,
+      (index) =>
+          'Paragraph $index contains deterministic synthetic words for layout '
+          'height and tail-follow verification across repeated lines of prose.',
+    ).join('\n\n');
+    final accumulator = StreamTextAccumulator()..append(overflow);
+    host.showEvent(_thinkingEvent(accumulator));
+    await tester.pump();
+    var frames = 0;
+    while (frames < 300 && (host.followFrameCount == 0 || host.tailResidualPx <= 1.0)) {
+      await tester.pump(const Duration(milliseconds: 16));
+      frames += 1;
+    }
+    expect(host.followFrameCount, greaterThan(0), reason: 'paced follow became active');
+    expect(host.tailResidualPx, greaterThan(1.0), reason: 'residual remains to advance');
+
+    final offsetBefore = tester
+        .widget<CustomScrollView>(find.byKey(const Key('markdown_benchmark_timeline_scroll')))
+        .controller!
+        .offset;
+    final followFramesBefore = host.followFrameCount;
+    for (var idle = 0; idle < 80; idle += 1) {
+      expect(host.followTailAfterFrame(), isFalse);
+    }
+    final offsetAfterIdle = tester
+        .widget<CustomScrollView>(find.byKey(const Key('markdown_benchmark_timeline_scroll')))
+        .controller!
+        .offset;
+    expect(offsetAfterIdle, offsetBefore, reason: 'idle after-frame call must not synthesize a drive');
+    expect(host.followFrameCount, followFramesBefore);
+
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(host.followFrameCount - followFramesBefore, lessThanOrEqualTo(1));
+    final offsetAfterFrame = tester
+        .widget<CustomScrollView>(find.byKey(const Key('markdown_benchmark_timeline_scroll')))
+        .controller!
+        .offset;
+    expect(offsetAfterFrame - offsetAfterIdle, lessThanOrEqualTo(12.0));
+  });
+
   testWidgets('host drives real reveal path and records rendered-frame smoothness samples', (
     tester,
   ) async {
@@ -235,9 +298,11 @@ void main() {
     );
     expect(sampler.frames, hasLength(2));
     final residualBefore = host.tailResidualPx;
-    host.followTailPixelStep();
+    expect(host.followTailAfterFrame(), isFalse);
     expect(host.tailResidualPx, greaterThanOrEqualTo(0));
     expect(host.tailResidualPx, lessThanOrEqualTo(residualBefore + 0.01));
     expect(host.followFrameCount, greaterThanOrEqualTo(0));
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(host.tailResidualPx, greaterThanOrEqualTo(0));
   });
 }

@@ -75,7 +75,7 @@ class MarkdownPerfTimelineHostState extends State<MarkdownPerfTimelineHost> {
   int? _pendingArrivalUs;
   double _visibleContentTopInset = 0;
   double _visibleContentBottomInset = 0;
-  bool _followResidualScheduled = false;
+  bool _followFrameScheduled = false;
   int _followPassGeneration = 0;
   Duration? _lastFollowFrameStamp;
 
@@ -201,46 +201,92 @@ class MarkdownPerfTimelineHostState extends State<MarkdownPerfTimelineHost> {
     );
   }
 
-  Duration? get _frameTimestamp =>
-      SchedulerBinding.instance.schedulerPhase == SchedulerPhase.idle
-          ? null
-          : SchedulerBinding.instance.currentFrameTimeStamp;
-
   /// Whether the host drives the real paced reveal path.
   bool get streamRevealEnabled => widget.streamReveal;
 
-  /// Advances the shared bounded pixel follower by at most one frame step.
-  bool followTailPixelStep() {
-    if (widget.scrollMode != MarkdownPerfScrollMode.followTail) return false;
-    return _tailFollow.followTailStep(timestamp: _frameTimestamp).moved;
+  /// Requests one scheduler-stamped post-frame paced-follow assessment.
+  void scheduleFollowFrame() => _requestPacedFollowFrame();
+
+  void _requestPacedFollowFrame() {
+    if (!widget.streamReveal ||
+        widget.scrollMode != MarkdownPerfScrollMode.followTail ||
+        _event == null ||
+        _followFrameScheduled) {
+      return;
+    }
+    _followFrameScheduled = true;
+    final generation = _followPassGeneration;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _followFrameScheduled = false;
+      if (!mounted ||
+          generation != _followPassGeneration ||
+          widget.scrollMode != MarkdownPerfScrollMode.followTail ||
+          _event == null) {
+        return;
+      }
+      _drivePacedFollowOnPostFrame();
+    });
+    SchedulerBinding.instance.scheduleFrame();
+  }
+
+  void _drivePacedFollowOnPostFrame() {
+    if (widget.scrollMode != MarkdownPerfScrollMode.followTail || _event == null) {
+      return;
+    }
+    final stamp = SchedulerBinding.instance.currentFrameTimeStamp;
+    if (_lastFollowFrameStamp == stamp) {
+      _scheduleResidualFollowIfNeeded();
+      return;
+    }
+    final viewport = _viewportKey.currentContext?.findRenderObject() as RenderBox?;
+    final eventBox = _eventViewportKey.currentContext?.findRenderObject() as RenderBox?;
+    if (viewport == null ||
+        !viewport.attached ||
+        !viewport.hasSize ||
+        eventBox == null ||
+        !eventBox.attached ||
+        !eventBox.hasSize) {
+      _scheduleResidualFollowIfNeeded();
+      return;
+    }
+    final viewportOrigin = viewport.localToGlobal(Offset.zero);
+    final visibleTop = viewportOrigin.dy + _visibleContentTopInset;
+    final visibleBottom = viewportOrigin.dy + viewport.size.height - _visibleContentBottomInset;
+    final eventOrigin = eventBox.localToGlobal(Offset.zero);
+    final eventTop = eventOrigin.dy;
+    final eventBottom = eventTop + eventBox.size.height;
+    _lastFollowFrameStamp = stamp;
+    _tailFollow.followLayoutGrowth(
+      eventTop: eventTop,
+      eventBottom: eventBottom,
+      visibleTop: visibleTop,
+      visibleBottom: visibleBottom,
+      timestamp: stamp,
+    );
+    _scheduleResidualFollowIfNeeded();
   }
 
   void _scheduleResidualFollowIfNeeded() {
     if (!widget.streamReveal ||
         widget.scrollMode != MarkdownPerfScrollMode.followTail ||
+        _event == null ||
         !_tailFollow.isFollowingTail ||
-        _followResidualScheduled ||
+        _followFrameScheduled ||
         _tailFollow.tailDistance() <= ConversationTailFollow.revealTolerance) {
       return;
     }
-    _followResidualScheduled = true;
+    _followFrameScheduled = true;
     final generation = _followPassGeneration;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _followResidualScheduled = false;
+      _followFrameScheduled = false;
       if (!mounted ||
           generation != _followPassGeneration ||
           widget.scrollMode != MarkdownPerfScrollMode.followTail ||
+          _event == null ||
           !_tailFollow.isFollowingTail) {
         return;
       }
-      final stamp = SchedulerBinding.instance.currentFrameTimeStamp;
-      if (_lastFollowFrameStamp == stamp) {
-        _scheduleResidualFollowIfNeeded();
-        return;
-      }
-      _lastFollowFrameStamp = stamp;
-      final result = _tailFollow.followTailStep(timestamp: stamp);
-      if (result.hasResidual) _scheduleResidualFollowIfNeeded();
+      _drivePacedFollowOnPostFrame();
     });
     SchedulerBinding.instance.scheduleFrame();
   }
@@ -249,34 +295,7 @@ class MarkdownPerfTimelineHostState extends State<MarkdownPerfTimelineHost> {
     if (widget.scrollMode != MarkdownPerfScrollMode.followTail || _event == null) {
       return;
     }
-    final viewport = _viewportKey.currentContext?.findRenderObject() as RenderBox?;
-    final eventBox = _eventViewportKey.currentContext?.findRenderObject() as RenderBox?;
-    if (viewport == null ||
-        !viewport.attached ||
-        !viewport.hasSize ||
-        eventBox == null ||
-        !eventBox.attached ||
-        !eventBox.hasSize) {
-      return;
-    }
-    final viewportOrigin = viewport.localToGlobal(Offset.zero);
-    final visibleTop = viewportOrigin.dy + _visibleContentTopInset;
-    final visibleBottom = viewportOrigin.dy + viewport.size.height - _visibleContentBottomInset;
-    final eventOrigin = eventBox.localToGlobal(Offset.zero);
-    final eventTop = eventOrigin.dy;
-    final eventBottom = eventTop + eventBox.size.height;
-    final stamp = SchedulerBinding.instance.currentFrameTimeStamp;
-    if (_lastFollowFrameStamp != stamp) {
-      _lastFollowFrameStamp = stamp;
-      _tailFollow.followLayoutGrowth(
-        eventTop: eventTop,
-        eventBottom: eventBottom,
-        visibleTop: visibleTop,
-        visibleBottom: visibleBottom,
-        timestamp: stamp,
-      );
-    }
-    _scheduleResidualFollowIfNeeded();
+    _drivePacedFollowOnPostFrame();
   }
 
   /// Resets scroll offset and follow state between cold/warm passes.
@@ -285,16 +304,16 @@ class MarkdownPerfTimelineHostState extends State<MarkdownPerfTimelineHost> {
       _scrollController.jumpTo(0);
     }
     _followPassGeneration += 1;
-    _followResidualScheduled = false;
+    _followFrameScheduled = false;
     _lastFollowFrameStamp = null;
     _tailFollow.resetForPass();
   }
 
-  /// Applies the app's streamed-growth follow rule after a laid-out update.
-  /// In reveal mode the paced row advances through the same bounded continuous
-  /// follower as production; the locked/direct path keeps the minimal reveal
-  /// jump. Returns true when the caller should pump the scrolled frame.
+  /// Applies the app's streamed-growth follow rule after a laid-out update for
+  /// the locked/direct arm. Reveal mode drives the paced follower only through
+  /// the scheduler-stamped post-frame path and never accepts a synthetic stamp.
   bool followTailAfterFrame() {
+    if (widget.streamReveal) return false;
     if (widget.scrollMode != MarkdownPerfScrollMode.followTail || _event == null) {
       return false;
     }
@@ -314,23 +333,6 @@ class MarkdownPerfTimelineHostState extends State<MarkdownPerfTimelineHost> {
     final eventOrigin = eventBox.localToGlobal(Offset.zero);
     final eventTop = eventOrigin.dy;
     final eventBottom = eventTop + eventBox.size.height;
-    if (widget.streamReveal) {
-      final stamp = _frameTimestamp;
-      if (stamp != null && _lastFollowFrameStamp == stamp) {
-        _scheduleResidualFollowIfNeeded();
-        return false;
-      }
-      if (stamp != null) _lastFollowFrameStamp = stamp;
-      final moved = _tailFollow.followLayoutGrowth(
-        eventTop: eventTop,
-        eventBottom: eventBottom,
-        visibleTop: visibleTop,
-        visibleBottom: visibleBottom,
-        timestamp: stamp,
-      );
-      _scheduleResidualFollowIfNeeded();
-      return moved;
-    }
     return _tailFollow.followStreamedUpdate(
       eventTop: eventTop,
       eventBottom: eventBottom,
@@ -401,6 +403,7 @@ class MarkdownPerfTimelineHostState extends State<MarkdownPerfTimelineHost> {
       _event = event;
       _eventId = event?.id ?? 'none';
     });
+    _requestPacedFollowFrame();
   }
 
   @override
