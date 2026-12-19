@@ -104,7 +104,7 @@ Streaming assistant text reaches the screen at a steady, backlog-adaptive pace i
 - [x] Refine D6 follow smoothing in the locked velocity-balanced direction (bounded, no overshoot, convergent, one-line spread, smooth ordinary streaming) and keep reduced-motion/manual/opening/keyboard rules unchanged.
 - [x] Run the profile-harness measurement on the real fixture series and report before/after nonzero-motion coverage, max step, and discontinuities.
 - [x] Update owning docs, run focused tests one file per process + `fvm flutter analyze`, `graphify update .`, commit per gate, and back up to `gitlab`.
-- [ ] After the gate closes, refresh owner-test branch `live/th1-625-642-651-r3` = local `main` + `perf/638-smooth-stream-reveal` + `perf/527-local-send-bubble` via `.agent/worktrees/th1-r3-tmp`, keep every index entry on conflicts, push to `gitlab`, remove temporary worktree. Do not touch `.agent/worktrees/test-home` or any running environment.
+- [x] After the gate closes, refresh owner-test branch `live/th1-625-642-651-r3` = local `main` + `perf/638-smooth-stream-reveal` + `perf/527-local-send-bubble` via `.agent/worktrees/th1-r3-tmp`, keep every index entry on conflicts, push to `gitlab`, remove temporary worktree. Do not touch `.agent/worktrees/test-home` or any running environment.
 
 ## Acceptance Criteria
 
