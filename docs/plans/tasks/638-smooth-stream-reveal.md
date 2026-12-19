@@ -98,8 +98,10 @@ Streaming assistant text reaches the screen at a steady, backlog-adaptive pace i
 - [x] Create fresh owner-test branch `live/th1-625-642-651-r2` = local `main` + `perf/638-smooth-stream-reveal` + `perf/527-local-send-bubble` in temporary worktree `.agent/worktrees/th1-r2-tmp`, resolve `docs/llms.txt` / `docs/qa_maintenance/MOC.md` conflicts keeping every entry, push to `gitlab`, remove the temporary worktree (keep the branch). Do not touch `.agent/worktrees/test-home` or any running environment.
 
 ### G11 — Owner TH1 r2 bug and D3 supersession (reopened)
-- [x] Add a red-first widget test through the real scroll-notification path: user drags up during streaming, then drags/scrolls back near the bottom while streaming continues → follow must re-arm and keep following; verify it fails before the fix.
-- [x] Fix manual-return re-arm without weakening session/generation/callback-scoped anchor persistence or programmatic-scroll rejection.
+- [ ] Add a red-first widget test through the real scroll-notification path: user drags up during streaming, then drags/scrolls back near the bottom while streaming continues → follow must re-arm and keep following; verify it fails before the fix.
+  - TH1 r3 2026-12-19: still broken for desktop pointer scroll (wheel); touch-drag-only test
+- [ ] Fix manual-return re-arm without weakening session/generation/callback-scoped anchor persistence or programmatic-scroll rejection.
+  - TH1 r3 2026-12-19: still broken for desktop pointer scroll (wheel); touch-drag-only test
 - [x] Remove the D3 whole-block hold/release path and its tests/docs; add a red-first test proving fenced code blocks and pipe tables reveal progressively line by line; verify it fails before the fix.
 - [x] Refine D6 follow smoothing in the locked velocity-balanced direction (bounded, no overshoot, convergent, one-line spread, smooth ordinary streaming) and keep reduced-motion/manual/opening/keyboard rules unchanged.
 - [x] Run the profile-harness measurement on the real fixture series and report before/after nonzero-motion coverage, max step, and discontinuities.
