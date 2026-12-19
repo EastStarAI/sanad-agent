@@ -287,14 +287,14 @@ void main() {
     expect(_visibleText(tester), contains('more'));
   });
 
-  testWidgets('long completed prefix and large structural span avoid per-frame prefix flattening', (
+  testWidgets('long completed prefix and streamed code tail avoid per-frame prefix flattening', (
     tester,
   ) async {
     final prefixLines = List.generate(
       140,
       (index) => 'prefix line $index ${'p' * 50}',
     ).join('\n');
-    final prefix = '$prefixLines\n';
+    final prefix = '$prefixLines\n\n';
     final fixture = _RevealFixture(prefix, scopeKey: 'long-prefix');
     await tester.pumpWidget(
       _host(fixture: fixture, bypassed: true, containsRtl: false, scrollable: true),
@@ -302,8 +302,8 @@ void main() {
     await tester.pump();
     final prefixReadsBefore = fixture.probe.prefixMaterializationReads;
 
-    final fence = '```dart\n${List.generate(320, (index) => 'final value$index = $index;').join('\n')}\n```\n';
-    final tail = 'tail ${List.generate(80, (index) => 'word$index').join(' ')}\n';
+    final fence = '```dart\nfinal value = 1;\nfinal other = 2;\n```\n';
+    final tail = 'tail ${List.generate(8, (index) => 'word$index').join(' ')}\n';
     fixture.append('$fence$tail');
     await tester.pumpWidget(
       _host(fixture: fixture, bypassed: false, containsRtl: false, scrollable: true),
@@ -335,11 +335,50 @@ void main() {
       previousBuiltUnits = builtUnits;
     }
 
-    expect(_visibleText(tester), contains('word79'));
+    expect(_visibleText(tester), contains('word7'));
     expect(productiveFrames, greaterThan(0));
     expect(fixture.probe.prefixMaterializationReads, prefixReadsBefore);
     expect(fixture.accumulator.materializationCount, materializationsBeforeFrames);
     expect(maxProductiveTailBuildUnits, lessThan(prefix.length ~/ 2));
+  });
+
+  testWidgets('fenced code blocks and pipe tables reveal progressively line by line', (
+    tester,
+  ) async {
+    const source =
+        'Intro prose line.\n\n'
+        '```dart\n'
+        'final alpha = 1;\n'
+        'final beta = 2;\n'
+        '```\n\n'
+        '| AlphaCell | BetaCell |\n'
+        '| --- | --- |\n'
+        '| FirstRow | SecondRow |\n\n'
+        'Tail ending.\n';
+    final fixture = _RevealFixture(source);
+    await tester.pumpWidget(_host(fixture: fixture));
+    await tester.pump();
+
+    var sawPartialCode = false;
+    var sawPartialTable = false;
+    for (var frame = 0; frame < 600; frame += 1) {
+      await tester.pump(const Duration(milliseconds: 16));
+      final visible = _visibleText(tester);
+      if (visible.contains('final alpha = 1;') && !visible.contains('final beta = 2;')) {
+        sawPartialCode = true;
+      }
+      if (visible.contains('AlphaCell') && !visible.contains('SecondRow')) {
+        sawPartialTable = true;
+      }
+      if (visible.contains('Tail ending.')) break;
+    }
+
+    expect(sawPartialCode, isTrue, reason: 'a fenced code block must reveal progressively');
+    expect(sawPartialTable, isTrue, reason: 'a pipe table must reveal progressively');
+    final finalVisible = _visibleText(tester);
+    expect(finalVisible, contains('final beta = 2;'));
+    expect(finalVisible, contains('SecondRow'));
+    expect(finalVisible, contains('Tail ending.'));
   });
 
   testWidgets('EventTile assistant boundary preserves selection, probe, arm and full-copy parity', (

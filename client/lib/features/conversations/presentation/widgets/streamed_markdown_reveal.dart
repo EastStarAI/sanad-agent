@@ -252,7 +252,7 @@ class _StreamedMarkdownRevealState extends State<StreamedMarkdownReveal>
       _stopTicker();
       return;
     }
-    if (_buffer.hasBacklog && !_buffer.isWaitingOnSyntax) {
+    if (_buffer.hasBacklog) {
       _startTicker();
     } else {
       _stopTicker();
@@ -282,7 +282,7 @@ class _StreamedMarkdownRevealState extends State<StreamedMarkdownReveal>
     final dt = last == null ? Duration.zero : elapsed - last;
     final advanced = _buffer.advance(dt);
     if (!advanced) {
-      if (!_buffer.hasBacklog || _buffer.isWaitingOnSyntax) {
+      if (!_buffer.hasBacklog) {
         _stopTicker();
       }
       return;
@@ -295,7 +295,7 @@ class _StreamedMarkdownRevealState extends State<StreamedMarkdownReveal>
         callback();
       });
     }
-    if (!_buffer.hasBacklog || _buffer.isWaitingOnSyntax) {
+    if (!_buffer.hasBacklog) {
       _stopTicker();
     }
   }

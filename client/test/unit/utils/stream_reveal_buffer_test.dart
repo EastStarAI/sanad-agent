@@ -95,21 +95,19 @@ void main() {
       const totalChunks = 40;
       const total = totalChunks * chunk.length;
       var deliveredChunks = 0;
-      var delivered = 0;
       var source = '';
       var maxLag = 0;
       for (var frame = 0; frame < 240; frame += 1) {
         if (frame % 3 == 0 && deliveredChunks < totalChunks) {
           deliveredChunks += 1;
           source += chunk;
-          delivered = source.length;
-          buffer.updateTarget(source, append: delivered > chunk.length);
+          buffer.updateTarget(source, append: source.length > chunk.length);
         }
         buffer.advance(_frame);
-        final lag = delivered - buffer.revealedUtf16;
+        final lag = source.length - buffer.revealedUtf16;
         if (lag > maxLag) maxLag = lag;
       }
-      expect(delivered, total);
+      expect(source.length, total);
       expect(buffer.revealedUtf16, total);
       expect(maxLag, lessThanOrEqualTo(StreamRevealPacing.standard.maxExpectedLagGraphemes));
     });
@@ -165,183 +163,46 @@ void main() {
     });
   });
 
-  group('StreamRevealBuffer structural lookahead', () {
-    test('releases a confirmed fenced block whole, never character by character', () {
-      const prose = 'para\n';
-      const fence = '```dart\nline one\nline two\n```\n';
-      final buffer = StreamRevealBuffer(pacing: const StreamRevealPacing(baseGraphemesPerSecond: 4000))
-        ..updateTarget('$prose$fence\$after\n');
+  group('StreamRevealBuffer progressive structural content', () {
+    test('reveals fenced code and pipe table grapheme by grapheme without holding', () {
+      const source =
+          'intro\n\n'
+          '```dart\n'
+          'line one\n'
+          'line two\n'
+          '```\n\n'
+          '| A | B |\n'
+          '| --- | --- |\n'
+          '| one | two |\n\n';
+      final buffer = StreamRevealBuffer(
+        pacing: const StreamRevealPacing(baseGraphemesPerSecond: 100000),
+      )..updateTarget(source);
+      final offsets = _advanceUntilIdle(buffer);
+      expect(offsets.last, source.length);
 
-      final offsets = <int>[];
-      for (var i = 0; i < 20 && buffer.hasBacklog; i += 1) {
-        buffer.advance(const Duration(milliseconds: 16));
-        offsets.add(buffer.revealedUtf16);
-      }
-      expect(offsets.last, ('$prose$fence\$after\n').length);
-      final fenceEnd = prose.length + fence.length;
-      expect(offsets.contains(fenceEnd), isTrue, reason: 'must release the whole fence');
+      final fenceStart = source.indexOf('```dart');
+      final fenceBodyEnd = source.indexOf('```\n', fenceStart + 1);
+      final tableStart = source.indexOf('| A | B |');
       expect(
-        offsets.any((o) => o > prose.length && o < fenceEnd),
-        isFalse,
-        reason: 'must not reveal inside the fence',
+        offsets.any((offset) => offset > fenceStart && offset < fenceBodyEnd),
+        isTrue,
+        reason: 'fenced code must reveal progressively inside its span',
       );
-      expect(buffer.structuralReleases, 1);
-    });
-
-    test('holds an unclosed fence until close or terminal flush', () {
-      final buffer = StreamRevealBuffer(pacing: const StreamRevealPacing(baseGraphemesPerSecond: 100000))
-        ..updateTarget('para\n```dart\ncode');
-      for (var i = 0; i < 5; i += 1) {
-        buffer.advance(const Duration(milliseconds: 16));
-      }
-      expect(buffer.revealedUtf16, 'para\n'.length, reason: 'incomplete open fence holds its line start');
-
-      buffer.flush();
-      expect(buffer.revealedUtf16, 'para\n```dart\ncode'.length);
-      expect(buffer.revealedUtf16, greaterThan(0));
-    });
-
-    test('holds split fence markers until the line completes', () {
-      final buffer = StreamRevealBuffer(pacing: const StreamRevealPacing(baseGraphemesPerSecond: 100000))
-        ..updateTarget('para\n``');
-      for (var i = 0; i < 4; i += 1) {
-        buffer.advance(const Duration(milliseconds: 16));
-      }
-      expect(buffer.revealedUtf16, 'para\n'.length);
-
-      buffer.updateTarget('para\n```dart\ncode\n``');
-      for (var i = 0; i < 4; i += 1) {
-        buffer.advance(const Duration(milliseconds: 16));
-      }
-      expect(buffer.revealedUtf16, 'para\n'.length);
-
-      buffer.updateTarget('para\n```dart\ncode\n```\n');
-      for (var i = 0; i < 10; i += 1) {
-        buffer.advance(const Duration(milliseconds: 16));
-      }
-      expect(buffer.revealedUtf16, 'para\n```dart\ncode\n```\n'.length);
-    });
-
-    test('holds a candidate table header until its delimiter arrives, then releases the table whole', () {
-      final buffer = StreamRevealBuffer(pacing: const StreamRevealPacing(baseGraphemesPerSecond: 100000))
-        ..updateTarget('intro\n| a | b |');
-      for (var i = 0; i < 4; i += 1) {
-        buffer.advance(const Duration(milliseconds: 16));
-      }
-      expect(buffer.revealedUtf16, 'intro\n'.length);
-
-      const table = '| a | b |\n| --- | --- |\n| 1 | 2 |\n';
-      buffer.updateTarget('intro\n$table');
-      for (var i = 0; i < 4; i += 1) {
-        buffer.advance(const Duration(milliseconds: 16));
-      }
-      expect(buffer.revealedUtf16, 'intro\n'.length, reason: 'rows end only at a blank line');
-
-      buffer.updateTarget('intro\n$table\nafter\n');
-      final offsets = <int>[];
-      for (var i = 0; i < 20 && buffer.hasBacklog; i += 1) {
-        buffer.advance(const Duration(milliseconds: 16));
-        offsets.add(buffer.revealedUtf16);
-      }
-      final tableEnd = 'intro\n$table'.length;
-      expect(offsets.contains(tableEnd), isTrue);
       expect(
-        offsets.any((o) => o > 'intro\n'.length && o < tableEnd),
-        isFalse,
-        reason: 'must not reveal inside a confirmed table',
+        offsets.any((offset) => offset > tableStart && offset < source.length),
+        isTrue,
+        reason: 'pipe table must reveal progressively inside its span',
       );
-      expect(buffer.structuralReleases, 1);
     });
 
-    test('split before the first pipe keeps the table header uncommitted', () {
+    test('does not hold an unclosed fence or candidate table header', () {
+      const source = 'para\n```dart\ncode\n| A | B |';
       final buffer = StreamRevealBuffer(
         pacing: const StreamRevealPacing(baseGraphemesPerSecond: 100000),
-      )..updateTarget('Name');
-      final beforePipe = _advanceUntilIdle(buffer);
-      expect(beforePipe.every((offset) => offset == 0), isTrue);
-      expect(buffer.revealedUtf16, 0, reason: 'a pipe-less header prefix may become a table');
-
-      buffer.updateTarget(
-        'Name | Value\n--- | ---\nA | B\n\n',
-        append: true,
-      );
+      )..updateTarget(source);
       final offsets = _advanceUntilIdle(buffer);
-      const tableEnd = 'Name | Value\n--- | ---\nA | B\n'.length;
-      expect(offsets.contains(tableEnd), isTrue);
-      expect(offsets.any((offset) => offset > 0 && offset < tableEnd), isFalse);
-
-      final flushing = StreamRevealBuffer(
-        pacing: const StreamRevealPacing(baseGraphemesPerSecond: 100000),
-      )..updateTarget('Name');
-      flushing.updateTarget('Name | Value\n--- | ---\nA | B', append: true);
-      flushing.flush();
-      expect(flushing.revealedUtf16, 'Name | Value\n--- | ---\nA | B'.length);
-    });
-
-    test('holds a one-grapheme pipe-less header prefix uncommitted', () {
-      final buffer = StreamRevealBuffer(
-        pacing: const StreamRevealPacing(baseGraphemesPerSecond: 100000),
-      )..updateTarget('A');
-      final beforePipe = _advanceUntilIdle(buffer);
-      expect(beforePipe.every((offset) => offset == 0), isTrue);
-      expect(buffer.revealedUtf16, 0, reason: 'a one-grapheme header prefix may become a table');
-
-      buffer.updateTarget(
-        'A | B\n--- | ---\nX | Y\n\n',
-        append: true,
-      );
-      final offsets = _advanceUntilIdle(buffer);
-      const tableEnd = 'A | B\n--- | ---\nX | Y\n'.length;
-      expect(offsets.contains(tableEnd), isTrue);
-      expect(offsets.any((offset) => offset > 0 && offset < tableEnd), isFalse);
-
-      final flushing = StreamRevealBuffer(
-        pacing: const StreamRevealPacing(baseGraphemesPerSecond: 100000),
-      )..updateTarget('A');
-      flushing.updateTarget('A | B\n--- | ---\nX | Y', append: true);
-      flushing.flush();
-      expect(flushing.revealedUtf16, 'A | B\n--- | ---\nX | Y'.length);
-    });
-
-    test('prepares large structural span counts before the release tick', () {
-      final prefix = '${List.generate(400, (index) => 'prefix line $index').join('\n')}\n';
-      final fence = '```dart\n${List.generate(400, (index) => 'line $index').join('\n')}\n```\n';
-      const after = 'tail line\n';
-      final buffer = StreamRevealBuffer(
-        pacing: const StreamRevealPacing(baseGraphemesPerSecond: 100000),
-      )..updateTarget(prefix);
-      _advanceUntilIdle(buffer);
-      expect(buffer.revealedUtf16, prefix.length);
-
-      buffer.updateTarget('$prefix$fence$after', append: true);
-      final measuredAtTarget = buffer.structuralMeasurementUnits;
-      expect(measuredAtTarget, greaterThanOrEqualTo(fence.length));
-
-      for (var i = 0; i < 20 && buffer.hasBacklog; i += 1) {
-        buffer.advance(const Duration(milliseconds: 16));
-        expect(
-          buffer.structuralMeasurementUnits,
-          measuredAtTarget,
-          reason: 'release ticks use the precomputed span count',
-        );
-      }
-      expect(buffer.structuralReleases, 1);
-      expect(buffer.revealedUtf16, '$prefix$fence$after'.length);
-    });
-
-    test('prose followed by a non-delimiter line is not a table and resumes pacing', () {
-      final buffer = StreamRevealBuffer(pacing: const StreamRevealPacing(baseGraphemesPerSecond: 400))
-        ..updateTarget('intro\nnot | a table');
-      for (var i = 0; i < 6; i += 1) {
-        buffer.advance(const Duration(milliseconds: 16));
-      }
-      expect(buffer.revealedUtf16, 'intro\n'.length);
-
-      buffer.updateTarget('intro\nnot | a table\nordinary prose line\n');
-      final offsets = _advanceUntilIdle(buffer);
-      expect(buffer.structuralReleases, 0);
-      expect(offsets.any((o) => o > 'intro\n'.length), isTrue);
-      expect(buffer.revealedUtf16, 'intro\nnot | a table\nordinary prose line\n'.length);
+      expect(offsets.last, source.length);
+      expect(offsets.any((offset) => offset > 'para\n'.length), isTrue);
     });
   });
 }
