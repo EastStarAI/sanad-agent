@@ -146,7 +146,7 @@ void main() {
     expect(second.moved, isTrue);
     expect(follow.followFrameCount, 2);
 
-    for (var i = 0; i < 60; i += 1) {
+    for (var i = 0; i < 120; i += 1) {
       follow.followTailStep();
     }
     expect(
@@ -449,6 +449,124 @@ void main() {
       await tester.pump(const Duration(milliseconds: 16));
     }
     expect(controller.offset, greaterThan(rearmedOffset));
+  });
+
+  testWidgets('manual return through real scroll notifications rearms follow while streaming', (
+    tester,
+  ) async {
+    final accumulator = StreamTextAccumulator()..append('streamed seed line with enough words\n');
+    final busy = _event(
+      'streaming-manual-return',
+      EventKind.thinking, '',
+      status: EventStatus.running,
+      runId: 'run-manual-return',
+      modelStepId: 'step-manual-return',
+    ).copyWith(textView: accumulator.view);
+    final history = [
+      _event('user-1', EventKind.userMessage, 'current prompt'),
+      for (var i = 0; i < 12; i += 1)
+        _event(
+          'answer-$i',
+          EventKind.finalAnswer,
+          List.generate(12, (line) => 'answer $i line $line').join('  \n'),
+        ),
+      busy,
+    ];
+    List<CanonicalEvent> streamed() => [
+      ...history.sublist(0, history.length - 1),
+      busy.copyWith(textView: accumulator.view),
+    ];
+
+    await _pumpBrainActivityView(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      probe: probe,
+      initialMessages: history,
+      activityEligible: true,
+      followLatestOnOpen: true,
+    );
+    for (var frame = 0; frame < 120; frame += 1) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    final controller = _timelineController(tester);
+    expect(controller.offset, greaterThan(0), reason: 'history opens at the active tail');
+    final beforeUp = controller.offset;
+    final listFinder = find.byKey(const Key('chat_messages_list'));
+    final listRect = tester.getRect(listFinder);
+    final edgePoint = Offset(listRect.right - 2, listRect.center.dy);
+
+    // Real upward drag releases follow; streaming snapshots arrive during the
+    // gesture, as they do in the live app.
+    final up = await tester.startGesture(edgePoint);
+    await up.moveBy(const Offset(0, 120));
+    await tester.pump(const Duration(milliseconds: 16));
+    messagesController.add(streamed());
+    await tester.pump(const Duration(milliseconds: 16));
+    await up.moveBy(const Offset(0, 40));
+    await tester.pump(const Duration(milliseconds: 16));
+    messagesController.add(streamed());
+    await tester.pump(const Duration(milliseconds: 16));
+    await up.up();
+    for (var frame = 0; frame < 80; frame += 1) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    final releasedOffset = controller.offset;
+    expect(releasedOffset, lessThan(beforeUp - 1), reason: 'upward drag scrolls away');
+    accumulator.append(' more content while released\n');
+    messagesController.add(streamed());
+    for (var frame = 0; frame < 20; frame += 1) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(controller.offset, lessThanOrEqualTo(releasedOffset + 1));
+    // Drain the reveal backlog before returning so tail growth during the
+    // return drag is deterministic; streaming snapshots still arrive mid-drag.
+    for (var frame = 0; frame < 400; frame += 1) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+
+    // Drag back down to the bottom while streaming notifications continue.
+    final down = await tester.startGesture(edgePoint);
+    for (var step = 0; step < 4; step += 1) {
+      await down.moveBy(const Offset(0, -80));
+      await tester.pump(const Duration(milliseconds: 16));
+      if (step == 1 || step == 3) messagesController.add(streamed());
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    await down.up();
+    for (var frame = 0; frame < 20; frame += 1) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    final rearmedOffset = controller.offset;
+    expect(
+      controller.position.maxScrollExtent - rearmedOffset,
+      lessThanOrEqualTo(ConversationTailFollow.manualReturnTolerancePx + 1),
+      reason: 'manual drag reaches the tail',
+    );
+
+    // Streaming continues: re-armed follow must keep advancing to the new tail.
+    final tailBefore = controller.position.maxScrollExtent;
+    for (var cycle = 0; cycle < 20; cycle += 1) {
+      accumulator.append('\ncontinued line $cycle with enough words to grow the tail');
+      messagesController.add(streamed());
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    for (var frame = 0; frame < 120; frame += 1) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(controller.position.maxScrollExtent, greaterThan(tailBefore));
+    expect(
+      controller.offset,
+      greaterThan(rearmedOffset),
+      reason: 'follow must re-arm after a manual return during streaming',
+    );
+    expect(
+      controller.offset,
+      moreOrLessEquals(controller.position.maxScrollExtent, epsilon: 1),
+    );
   });
 
   testWidgets('committed reveal geometry activates bounded follow without another chunk', (tester) async {

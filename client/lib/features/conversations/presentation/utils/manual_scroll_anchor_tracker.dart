@@ -25,15 +25,17 @@ class ManualScrollAnchorTracker {
     return token;
   }
 
-  ManualScrollAnchorToken? consumeEnd({
-    required String? sessionId,
-    required int generation,
-  }) {
+  /// Consumes the active manual gesture at its end.
+  ///
+  /// Content growth can advance the timeline scroll generation while the user
+  /// is still holding or returning; that must not lose the manual-return
+  /// decision. The token keeps its originating generation so anchor
+  /// persistence still rejects a stale generation, while session changes and
+  /// programmatic starts clear the gesture before this point.
+  ManualScrollAnchorToken? consumeEnd({required String? sessionId}) {
     final token = _active;
     _active = null;
-    if (token == null ||
-        token.sessionId != sessionId ||
-        token.generation != generation) {
+    if (token == null || token.sessionId != sessionId) {
       return null;
     }
     return token;

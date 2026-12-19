@@ -840,7 +840,6 @@ class _BrainActivityViewState extends State<BrainActivityView>
     if (notification is ScrollEndNotification && notification.depth == 0) {
       final token = _manualAnchorTracker.consumeEnd(
         sessionId: widget.sessionId,
-        generation: _scrollGeneration,
       );
       if (token == null) return false;
       final returnedToTail = _tailFollow.isWithinManualReturnTolerance();
