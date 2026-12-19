@@ -134,4 +134,105 @@ void main() {
       contains('M shared.txt'),
     );
   });
+
+test('untracked collision fails without advancing or replacing local file', () async {
+    final repo = await _primaryMainRepo();
+    addTearDown(() => repo.delete(recursive: true));
+    final base = await mainIntegrationSha(repo);
+    final local = File(p.join(repo.path, 'docs', 'feat.md'));
+    await local.parent.create(recursive: true);
+    await local.writeAsString('LOCAL UNTRACKED\n');
+    final job = await _runPromotion(repo);
+    expect(job.verdict, 'failed');
+    expect(job.reason, 'update-error');
+    expect(job.advanced, isNot(true));
+    expect(await mainIntegrationSha(repo), base);
+    expect(await local.readAsString(), 'LOCAL UNTRACKED\n');
+    expect(
+      await queueTestGitOut(repo.path, ['rev-parse', 'HEAD']),
+      base,
+    );
+  });
+
+  test('ignored collision preserves ignored file and does not promote', () async {
+    final repo = await createTestQueueRepo();
+    addTearDown(() => repo.delete(recursive: true));
+    await commitTestQueueChange(
+      repo,
+      '.gitignore',
+      'docs/ignored.txt\n',
+      'ignore docs file',
+    );
+    await queueTestGit(repo.path, ['checkout', '-b', 'feat']);
+    final ignored = File(p.join(repo.path, 'docs', 'ignored.txt'));
+    await ignored.parent.create(recursive: true);
+    await ignored.writeAsString('CANDIDATE\n');
+    final added = await queueTestGit(repo.path, ['add', '-f', 'docs/ignored.txt']);
+    expect(added.exitCode, 0, reason: added.stderr.toString());
+    final commit = await queueTestGit(repo.path, ['commit', '-m', 'track ignored']);
+    expect(commit.exitCode, 0, reason: commit.stderr.toString());
+    await queueTestGit(repo.path, ['checkout', 'main']);
+    final base = await mainIntegrationSha(repo);
+    await ignored.parent.create(recursive: true);
+    await ignored.writeAsString('LOCAL IGNORED\n');
+    final job = await _runPromotion(repo);
+    expect(job.verdict, 'failed');
+    expect(job.reason, 'update-error');
+    expect(job.advanced, isNot(true));
+    expect(await mainIntegrationSha(repo), base);
+    expect(await ignored.readAsString(), 'LOCAL IGNORED\n');
+    expect(
+      await queueTestGitOut(repo.path, ['rev-parse', 'HEAD']),
+      base,
+    );
+  });
+
+  test('non-colliding untracked file survives clean checked-out promotion', () async {
+    final repo = await _primaryMainRepo();
+    addTearDown(() => repo.delete(recursive: true));
+    final keep = File(p.join(repo.path, 'keep.txt'));
+    await keep.writeAsString('KEEP\n');
+    final job = await _runPromotion(repo);
+    expect(job.verdict, 'green');
+    expect(job.advanced, isTrue);
+    expect(job.targetFastForwardWorktree, p.normalize(repo.path));
+    expect(job.targetFastForwarded, isTrue);
+    expect(await mainIntegrationSha(repo), job.candidate);
+    expect(
+      await queueTestGitOut(repo.path, ['rev-parse', 'HEAD']),
+      job.candidate,
+    );
+    expect(await keep.readAsString(), 'KEEP\n');
+    expect(
+      File(p.join(repo.path, 'docs', 'feat.md')).readAsStringSync(),
+      '# feat\n',
+    );
+    expect(
+      await queueTestGitOut(repo.path, ['status', '--porcelain']),
+      contains('?? keep.txt'),
+    );
+  });
+
+  test('index lock failure records update-error without advancing primary main', () async {
+    final repo = await _primaryMainRepo();
+    addTearDown(() async {
+      final lock = File(p.join(repo.path, '.git', 'index.lock'));
+      if (lock.existsSync()) lock.deleteSync();
+      await repo.delete(recursive: true);
+    });
+    final base = await mainIntegrationSha(repo);
+    final lock = File(p.join(repo.path, '.git', 'index.lock'));
+    final job = await _runPromotion(
+      repo,
+      during: () async {
+        await lock.writeAsString('held\n');
+      },
+    );
+    expect(job.verdict, 'failed');
+    expect(job.reason, startsWith('update-error'));
+    expect(job.advanced, isNot(true));
+    expect(await mainIntegrationSha(repo), base);
+    expect(await queueTestGitOut(repo.path, ['rev-parse', 'HEAD']), base);
+    expect(File(p.join(repo.path, 'docs', 'feat.md')).existsSync(), isFalse);
+  });
 }

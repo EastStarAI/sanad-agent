@@ -102,7 +102,7 @@ its faster multi-invocation split.
   by this task.
 
 ### G6 — Review fixes (review-660c REQUEST-CHANGES)
-- [ ] **Blocker 1 — Guarded checked-out promotion and CAS.** One guarded
+- [x] **Blocker 1 — Guarded checked-out promotion and CAS.** One guarded
   checked-out promotion validates target branch identity, expected old object,
   and clean index/worktree through the mutation, fails closed, and never
   advances the wrong ref or bypasses the tested-base CAS. Acceptance:
@@ -110,7 +110,7 @@ its faster multi-invocation split.
   (`checkout switch during lanes never advances the switched branch or target`,
   `moved target tip that is still an ancestor fails closed`,
   `late tracked edit during lanes aborts promotion and is preserved`).
-- [ ] **Blocker 2 — Failed checkout update and ignored files.** Checkout
+- [x] **Blocker 2 — Failed checkout update and ignored files.** Checkout
   promotion failure never falls through to ref-only advance; `--no-overwrite-ignore`
   or equivalent preserves non-colliding untracked files and prevents loss of
   ignored/untracked collisions and index-lock failures with the primary
