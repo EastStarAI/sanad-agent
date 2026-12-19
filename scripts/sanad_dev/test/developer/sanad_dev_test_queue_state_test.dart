@@ -18,7 +18,7 @@ Future<Directory> _createRepo() async {
   await File('${repo.path}/README.md').writeAsString('# base\n');
   await _git(repo.path, ['add', '.']);
   await _git(repo.path, ['commit', '-m', 'base']);
-  await _git(repo.path, ['branch', '-M', 'local/integration']);
+  await _git(repo.path, ['branch', '-M', 'main']);
   return repo;
 }
 
@@ -461,7 +461,7 @@ void main() {
     test('worker records its process group before spawning suites', () async {
       await enqueueTestQueueJob(
         context,
-        branch: 'local/integration',
+        branch: 'main',
         requestedLanes: const ['docs'],
       );
       TestQueueWorkerRecord? seen;
@@ -495,7 +495,7 @@ void main() {
     test('worker refuses a running job when previous record is missing or corrupt', () async {
       await enqueueTestQueueJob(
         context,
-        branch: 'local/integration',
+        branch: 'main',
         requestedLanes: const ['docs'],
       );
       final claimed = await claimNextQueuedTestQueueJob(context);

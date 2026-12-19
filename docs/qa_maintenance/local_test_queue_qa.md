@@ -6,20 +6,24 @@ description: "Verification matrix for the local sanad-dev test queue: FIFO state
 # Local Test Queue QA
 
 The local test queue is the local stand-in for GitHub's merge gate. It runs
-full component suites one at a time before a branch advances
-`local/integration`. `scripts/sanad_dev/AGENTS.md` §12 owns the durable laws;
+full component suites one at a time before a branch advances its target branch
+(`main` by default). `scripts/sanad_dev/AGENTS.md` §12 owns the durable laws;
 this page owns the verification evidence.
 
 ## Surfaces
 
-- `./scripts/sanad-dev test-queue enqueue --branch <ref> [--lanes auto|<lane,...>]`
-  queues a branch and starts a detached worker when none is alive.
+- `./scripts/sanad-dev test-queue enqueue --branch <ref> [--target-branch <name>]
+  [--no-advance] [--lanes auto|<lane,...>]` queues a branch, stores the target
+  branch (default `main`) and diagnostic flag per job, and starts a detached
+  worker when none is alive. `--no-advance` records verdict and timings without
+  moving the target or pushing a backup.
 - `./scripts/sanad-dev test-queue status [--json]` prints one result line per
   job (id, branch, lanes, verdict, duration, flakes, log path) or a stable JSON
   document (`schema: 1`, `state_dir`, `worker_pid`, `jobs[]` including
   `log_path`).
 - `./scripts/sanad-dev test-queue run` drains the FIFO as a worker and exits
-  when the queue is empty.
+  when the queue is empty; it drains persisted per-job targets and rejects
+  `--target-branch`.
 - `./scripts/sanad-dev test-queue log <id>` prints the job log.
 - State and logs live under `<git-common-dir>/sanad-test-queue/`, shared across
   linked worktrees and never inside `~/.sanad`.
@@ -38,15 +42,15 @@ this page owns the verification evidence.
 | `enqueue` starts the worker atomically under the queue lock; stale worker PID record never blocks start; enqueue racing retirement never strands a queued job | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_state_test.dart`, `scripts/sanad_dev/test/support/test_queue_lifecycle_probe.dart` |
 | Worker liveness follows the run lock, not PID existence; worker records its process-group id before spawning suites; POSIX guard refuses Windows with a clear message | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_state_test.dart` |
 | Backup remote persists in queue state; CLI parses `--backup-remote` and `status --brief`; brief line reports running lanes, queued count, and last verdict | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_state_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_queue_cli_backup_test.dart` |
-| Green advance pushes `local/integration` to a configured backup remote; push failure is a result warning and never fails the job; hung push is killed at timeout; push environment is non-interactive; no remote is a no-op | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_cli_backup_test.dart` |
+| Green advance pushes the job target branch to a configured backup remote; push failure is a result warning and never fails the job; hung push is killed at timeout; push environment is non-interactive; no remote is a no-op | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_cli_backup_test.dart` |
 | Worker with a running job and missing/corrupt/pre-pgid previous worker record returns non-zero, never terminates its own group, and leaves the job running | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_state_test.dart` |
 | Conflicting branch rejects with reason `conflict` and runs no tests | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart` |
-| Green result advances `local/integration` to the merge commit with compare-and-swap | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart` |
-| Moved `local/integration` re-queues the branch instead of advancing | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart` |
-| Failed result records failing files and keeps `local/integration` | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart` |
+| Green result advances the job target branch (default `main`) to the merge commit with compare-and-swap | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart` |
+| Moved target branch re-queues the branch instead of advancing | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart` |
+| Failed result records failing files and keeps the target branch | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart` |
 | Auto lanes are classified from candidate changed files through the runner | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart` |
 | Explicit lanes cover every affected lane may promote; missing affected lanes record `diagnostic`/`partial-lanes` and never advance | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
-| CAS failure with unchanged integration records `failed`/`update-error` without re-queueing | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
+| CAS failure with unchanged target records `failed`/`update-error` without re-queueing | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
 | Attached candidate worktree is rejected without reset; candidate cleanup removes untracked files at job exit | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
 | Missing lane manifest falls closed to every lane; changed-file failure records `diff-failed`; native fallback entries plan tests or mark unverified | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_queue_cli_backup_test.dart` |
 | Native prerequisite discovery requires whisper and sherpa payload; docs governance includes CI release-integrity promotion/provenance checks | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
@@ -54,15 +58,18 @@ this page owns the verification evidence.
 | Interrupted job is recovered only after the recorded worker group is terminated and proven gone; surviving or missing group record blocks worker start | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_safety_test.dart` |
 | Every lane step environment carries a UTF-8 locale (`LANG`/`LC_ALL` default `en_US.UTF-8`, inherited UTF-8 kept) | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
 | `test-queue enqueue`, `status`, and `log` need no prepared runtime or setup and run source-current; `test-queue run` still fails closed without a prepared runtime | `scripts/sanad_dev/test/cli/sanad_dev_queue_state_bootstrap_test.dart` |
-| Candidate merge commit subject names the branch and job; integration checked out in a worktree warns on enqueue and advance refuses with `update-error: integration branch checked out in <path>` | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_queue_usability_test.dart` |
-| Capacity is admitted once per job, idle independent lanes run concurrently, shard listings union into one invocation, supervisor runs one Node test process, and failed supervisor files retry as flakes | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_performance_test.dart` |
+| Candidate merge commit subject names the branch, job, and target; a guarded checked-out target promotion rejects checkout switches, moved ancestors, late edits, collisions, and locks without falling through to ref-only advance, while a dirty target refuses before advancing with `update-error: target checked out with local changes in <path>` and stays untouched | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_runner_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_queue_usability_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_queue_promotion_test.dart` |
+| `enqueue --target-branch` persists the target per job and `run --target-branch` is rejected; `enqueue --no-advance` runs the full candidate and records timings without moving the target or pushing backup | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_usability_test.dart` |
+| Capacity is admitted once per job, idle independent lanes run concurrently, package shard listings run as separate invocations at admitted concurrency, supervisor runs one Node test process, and failed supervisor files retry as flakes | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_performance_test.dart` |
+| Cross-version queue protocol: new jobs live under `v2/jobs` invisible to legacy workers; pending legacy records are blocked without retargeting or marker rewrite; incomplete current records reject before candidate work while preserving protocol markers | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_protocol_test.dart` |
+| Non-default target advances and pushes only its exact ref with candidate parents, job message, and unchanged `main`; `run --target-branch` is rejected | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_cli_backup_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_queue_usability_test.dart` |
 | Job temp root is outside the repository, rejects an inside-repository `--tmp-root`, child `TMPDIR` inherits the job directory, `finally` and worker start cleanup remove it, and low disk blocks before lanes with `blocked`/`low-disk` | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_storage_test.dart` |
 
 ## Operator Expectations
 
-- A writer whose job is rejected with `conflict` merges `local/integration`
-  into its own branch, resolves it, and re-enqueues; the queue never advances a
-  conflicted candidate.
+- A writer whose job is rejected with `conflict` merges the job target branch
+  (default `main`) into its own branch, resolves it, and re-enqueues; the queue
+  never advances a conflicted candidate.
 - Lanes are tests only: the agent lane runs dart test shards, the client lane
   runs `fvm flutter gen-l10n` before its flutter test shards, the supervisor
   lane runs `node --test` in `.agents/skills/delegate-task-supervisor`, the
@@ -87,7 +94,7 @@ this page owns the verification evidence.
   suites and every suite runs in that group. Recovery terminates and proves the
   recorded group gone before marking a job interrupted.
 - `--backup-remote <name>` persists in queue state on `run`/`enqueue`; after a
-  green advance the queue pushes `local/integration` best-effort with a bounded
+  green advance the queue pushes the job target branch best-effort with a bounded
   timeout and non-interactive Git environment (`GIT_TERMINAL_PROMPT=0`,
   non-interactive askpass, no interactive credential manager). Failure or
   timeout is a `backup=failed:<remote>` warning in the result and never fails
@@ -100,20 +107,31 @@ this page owns the verification evidence.
 - A candidate worktree must be registered, detached, and rooted at its expected
   path; an attached worktree is rejected without reset. Candidate cleanup runs
   before promotion and at job exit. A CAS failure with an unchanged
-  `local/integration` is `failed`/`update-error`; only a moved ref re-queues.
+  target branch is `failed`/`update-error`; only a moved ref re-queues.
 - `enqueue`, `status`, and `log` only touch queue state and run from package
   source without requiring `sanad-dev setup`; `run` still requires the prepared
-  runtime. Candidates merge with subject
-  `Merge <branch> into local/integration (test-queue job N)`. If
-  `local/integration` is checked out in any worktree, enqueue warns and advance
-  refuses with `update-error: integration branch checked out in <path>`.
+  runtime. New jobs live under `sanad-test-queue/v2/jobs/`, outside the legacy `jobs/` namespace, so a legacy worker scanning `jobs/` cannot claim them. Every job record carries complete protocol markers (`job_version`, `advance_mode`, `no_advance`, `target_branch`); the new worker blocks pending legacy records without retargeting or marker rewrite, and refuses incomplete, newer-schema, or unknown/inconsistent current records before candidate preparation while preserving their protocol markers on rejection. Candidates merge the job target branch with subject
+  `Merge <branch> into <target> (test-queue job N)`. `--target-branch` defaults
+  to `main` and is stored per job; enqueue warns when the target is checked out
+  in a worktree. A clean checked-out target worktree (untracked files allowed)
+  is advanced by one guarded promotion (`git merge --ff-only
+  --no-overwrite-ignore` under a `reference-transaction` guard) that verifies
+  the checked-out branch is still the job target at its recorded path, the
+  exact base-to-candidate ref move, and a clean index/worktree through the
+  mutation; a dirty target, checkout switch, moved ancestor, late tracked
+  edit, collision, or lock failure refuses with `failed`/`update-error` and
+  never falls through to a ref-only advance, preserving non-colliding
+  untracked files and local collisions (tracked, untracked, or ignored).
+  `--no-advance`
+  runs the full candidate and records verdict/timings but never moves the
+  target, fast-forwards a worktree, or pushes a backup.
 - Capacity is sampled once before the job starts. Idle admission runs
   independent lanes concurrently, moderate load runs lanes sequentially at full
   per-lane concurrency to avoid cross-lane timing flakes, and high load or low
   memory falls back to concurrency 1 under nice 10. Concurrent lanes split the
   admitted budget so the first lane keeps the remainder after each secondary
-  lane takes one worker. Each package lane runs its non-isolated files in one
-  invocation at the admitted concurrency (with isolated files separately), and
+  lane takes one worker. Each package lane runs its shard listings as separate
+  invocations at the admitted concurrency (with isolated files separately), and
   the supervisor lane uses one `node --test --test-concurrency=<n>` process.
 - Each job gets one inherited `TMPDIR` at `<tmp-root>/job-<id>` outside the
   repository; `--tmp-root` persists as `tmp_root` in queue config and defaults

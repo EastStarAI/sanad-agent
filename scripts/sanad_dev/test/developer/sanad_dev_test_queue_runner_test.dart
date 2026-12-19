@@ -20,8 +20,8 @@ void main() {
   test('conflicting branch is rejected with reason conflict', () async {
     await queueTestGit(repo.path, ['checkout', '-b', 'conflict']);
     await commitTestQueueChange(repo, 'shared.txt', 'conflict\n', 'conflict change');
-    await queueTestGit(repo.path, ['checkout', 'local/integration']);
-    // A conflicting base change on local/integration.
+    await queueTestGit(repo.path, ['checkout', 'main']);
+    // A conflicting base change on main.
     await commitTestQueueChange(repo, 'shared.txt', 'integration\n', 'integration');
     await detachTestQueueIntegration(repo);
     final base = await mainIntegrationSha(repo);
@@ -56,12 +56,12 @@ void main() {
     expect(File(context.logPathFor(job.id)).existsSync(), isTrue);
   });
 
-  test('green result advances local/integration to the merge candidate', () async {
-    // Branch off local/integration, then advance local/integration separately so
+  test('green result advances main to the merge candidate', () async {
+    // Branch off main, then advance main separately so
     // the candidate is a real merge commit.
     await queueTestGit(repo.path, ['checkout', '-b', 'feat']);
     await commitTestQueueChange(repo, 'docs/feat.md', '# feat\n', 'feat change');
-    await queueTestGit(repo.path, ['checkout', 'local/integration']);
+    await queueTestGit(repo.path, ['checkout', 'main']);
     final base = await commitTestQueueChange(
       repo,
       'docs/base2.md',
@@ -122,7 +122,7 @@ void main() {
         '--format=%s',
         job.candidate!,
       ]),
-      'Merge feat into local/integration (test-queue job 1)',
+      'Merge feat into main (test-queue job 1)',
     );
     expect(File(context.logPathFor(job.id)).existsSync(), isTrue);
     final resultLine = formatTestQueueResultLine(
@@ -136,7 +136,7 @@ void main() {
   test('moved integration re-queues the branch instead of advancing', () async {
     await queueTestGit(repo.path, ['checkout', '-b', 'feat']);
     await commitTestQueueChange(repo, 'docs/feat.md', '# feat\n', 'feat change');
-    await queueTestGit(repo.path, ['checkout', 'local/integration']);
+    await queueTestGit(repo.path, ['checkout', 'main']);
     await queueTestGit(repo.path, ['checkout', '-b', 'mover']);
     final moverSha = await commitTestQueueChange(
       repo,
@@ -164,7 +164,7 @@ void main() {
       }) async {
         final moved = await queueTestGit(repo.path, [
           'update-ref',
-          'refs/heads/local/integration',
+          'refs/heads/main',
           moverSha,
         ]);
         expect(moved.exitCode, 0);
@@ -172,7 +172,7 @@ void main() {
       },
     );
     expect(job!.verdict, 'requeued');
-    expect(job.reason, 'integration-moved');
+    expect(job.reason, 'target-moved');
     expect(job.advanced, isFalse);
     expect(job.requeuedId, 2);
     expect(await mainIntegrationSha(repo), moverSha);

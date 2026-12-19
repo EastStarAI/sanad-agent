@@ -28,7 +28,7 @@ void main() {
     expect(status.json, isFalse);
   });
 
-  test('green advance pushes local/integration to configured backup remote', () async {
+  test('green advance pushes main to configured backup remote', () async {
     final repo = await createTestQueueRepo();
     final bare = await Directory.systemTemp.createTemp('sanad-queue-bare-');
     addTearDown(() async {
@@ -66,7 +66,7 @@ void main() {
     expect(
       await queueTestGitOut(bare.path, [
         'rev-parse',
-        'refs/heads/local/integration',
+        'refs/heads/main',
       ]),
       job.candidate,
     );
@@ -145,6 +145,90 @@ void main() {
     );
     expect(warning, isNotNull);
     expect(warning, contains('timed out'));
+  });
+
+  test('non-default target advances and pushes only its exact ref', () async {
+    final repo = await createTestQueueRepo();
+    final bare = await Directory.systemTemp.createTemp('sanad-queue-bare-');
+    addTearDown(() async {
+      await repo.delete(recursive: true);
+      await bare.delete(recursive: true);
+    });
+    await queueTestGit(bare.path, ['init', '--bare']);
+    await queueTestGit(repo.path, ['remote', 'add', 'gitlab', bare.path]);
+    await queueTestGit(repo.path, ['branch', 'release']);
+    await queueTestGit(repo.path, ['checkout', '-b', 'feat', 'release']);
+    await commitTestQueueChange(repo, 'docs/feat.md', '# feat\n', 'docs change');
+    final featSha = await queueTestGitOut(repo.path, ['rev-parse', 'feat']);
+    await queueTestGit(repo.path, ['checkout', '--detach', 'release']);
+    final releaseBase = await queueTestGitOut(repo.path, [
+      'rev-parse',
+      'refs/heads/release',
+    ]);
+    final mainSha = await mainIntegrationSha(repo);
+    final context = await resolveTestQueueContext(callerDirectory: repo.path);
+    await setTestQueueBackupRemote(context, 'gitlab');
+    await enqueueTestQueueJob(
+      context,
+      branch: 'feat',
+      requestedLanes: const ['docs'],
+      targetBranch: 'release',
+    );
+    final job = await runNextTestQueueJob(
+      context,
+      laneExecutor: ({
+        required context,
+        required job,
+        required candidateWorktree,
+        required baseSha,
+        required candidateSha,
+        required lanes,
+        required log,
+      }) async => const TestQueueLaneOutcome(passed: true),
+    );
+    expect(job!.verdict, 'green');
+    expect(job.targetBranch, 'release');
+    expect(job.advanced, isTrue);
+    final candidate = job.candidate!;
+    final parents = (await queueTestGitOut(repo.path, [
+      'rev-list',
+      '--parents',
+      '-n',
+      '1',
+      candidate,
+    ])).split(' ');
+    expect(parents, hasLength(3));
+    expect(parents, contains(releaseBase));
+    expect(parents, contains(featSha));
+    expect(
+      await queueTestGitOut(repo.path, [
+        'show',
+        '-s',
+        '--format=%s',
+        candidate,
+      ]),
+      'Merge feat into release (test-queue job 1)',
+    );
+    expect(
+      await queueTestGitOut(repo.path, ['rev-parse', 'refs/heads/release']),
+      candidate,
+    );
+    expect(await mainIntegrationSha(repo), mainSha);
+    expect(
+      await queueTestGitOut(bare.path, ['rev-parse', 'refs/heads/release']),
+      candidate,
+    );
+    final mainRemote = await queueTestGit(bare.path, [
+      'rev-parse',
+      '--verify',
+      '--quiet',
+      'refs/heads/main',
+    ]);
+    expect(mainRemote.exitCode, isNot(0));
+    expect(
+      await queueTestGitOut(repo.path, ['rev-parse', 'refs/heads/release']),
+      isNot(mainSha),
+    );
   });
 
   test('no backup remote is a no-op and native lane fails closed without manifest', () async {

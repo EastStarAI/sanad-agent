@@ -35,7 +35,7 @@ void main() {
       '// b\n',
       'agent change',
     );
-    await queueTestGit(partialRepo.path, ['checkout', 'local/integration']);
+    await queueTestGit(partialRepo.path, ['checkout', 'main']);
     final base = await mainIntegrationSha(partialRepo);
     final context = await resolveTestQueueContext(
       callerDirectory: partialRepo.path,
@@ -75,7 +75,7 @@ void main() {
     await detachTestQueueIntegration(repo);
     final base = await mainIntegrationSha(repo);
     final lockFile = File(
-      p.join(repo.path, '.git', 'refs', 'heads', 'local', 'integration.lock'),
+      p.join(repo.path, '.git', 'refs', 'heads', 'main.lock'),
     );
     await lockFile.parent.create(recursive: true);
     await lockFile.writeAsString('held\n');
@@ -107,10 +107,10 @@ void main() {
   test('attached candidate worktree is rejected without reset', () async {
     await queueTestGit(repo.path, ['checkout', '-b', 'feat']);
     await commitTestQueueChange(repo, 'docs/feat.md', '# feat\n', 'feat change');
-    await queueTestGit(repo.path, ['checkout', 'local/integration']);
+    await queueTestGit(repo.path, ['checkout', 'main']);
     await queueTestGit(repo.path, ['checkout', '-b', 'other']);
     final otherSha = await commitTestQueueChange(repo, 'other.txt', 'other\n', 'other');
-    await queueTestGit(repo.path, ['checkout', 'local/integration']);
+    await queueTestGit(repo.path, ['checkout', 'main']);
     final base = await mainIntegrationSha(repo);
     final context = await resolveTestQueueContext(callerDirectory: repo.path);
     await Directory(p.dirname(context.candidateWorktreePath)).create(
@@ -155,7 +155,7 @@ void main() {
   test('candidate cleanup runs at job exit and removes untracked files', () async {
     await queueTestGit(repo.path, ['checkout', '-b', 'feat']);
     await commitTestQueueChange(repo, 'docs/feat.md', '# feat\n', 'feat change');
-    await queueTestGit(repo.path, ['checkout', 'local/integration']);
+    await queueTestGit(repo.path, ['checkout', 'main']);
     final context = await resolveTestQueueContext(callerDirectory: repo.path);
     await enqueueTestQueueJob(
       context,
@@ -235,7 +235,7 @@ void main() {
   test('changed-file failure blocks promotion with diff-failed', () async {
     await queueTestGit(repo.path, ['checkout', '-b', 'feat']);
     await commitTestQueueChange(repo, 'docs/feat.md', '# feat\n', 'feat change');
-    await queueTestGit(repo.path, ['checkout', 'local/integration']);
+    await queueTestGit(repo.path, ['checkout', 'main']);
     final base = await mainIntegrationSha(repo);
     final context = await resolveTestQueueContext(callerDirectory: repo.path);
     await enqueueTestQueueJob(
@@ -276,7 +276,7 @@ void main() {
       '// web\n',
       'web change',
     );
-    await queueTestGit(webRepo.path, ['checkout', 'local/integration']);
+    await queueTestGit(webRepo.path, ['checkout', 'main']);
     final base = await mainIntegrationSha(webRepo);
     final context = await resolveTestQueueContext(
       callerDirectory: webRepo.path,
@@ -320,7 +320,7 @@ void main() {
       '// theme\n',
       'client change',
     );
-    await queueTestGit(clientRepo.path, ['checkout', 'local/integration']);
+    await queueTestGit(clientRepo.path, ['checkout', 'main']);
     final base = await mainIntegrationSha(clientRepo);
     final context = await resolveTestQueueContext(
       callerDirectory: clientRepo.path,
@@ -397,7 +397,7 @@ void main() {
       '// stt\n',
       'stt change',
     );
-    await queueTestGit(nativeRepo.path, ['checkout', 'local/integration']);
+    await queueTestGit(nativeRepo.path, ['checkout', 'main']);
     final base = await mainIntegrationSha(nativeRepo);
     final context = await resolveTestQueueContext(
       callerDirectory: nativeRepo.path,

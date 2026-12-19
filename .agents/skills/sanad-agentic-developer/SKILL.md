@@ -232,13 +232,17 @@ Use this procedure when a disconnect, reconnect, restart, race, or device switch
 ## 4.1 Local Test Queue (Local Mode)
 
 In local mode, agents run only the focused tests for their task; full component
-suites run one at a time through the queue before a branch advances
-`local/integration`.
+suites run one at a time through the queue before a branch advances the target
+branch (`main` by default).
 
 - Enqueue a branch: `./scripts/sanad-dev test-queue enqueue --branch <ref>`
-  (optional `--lanes auto|<lane,...>` and optional persistent
-  `--backup-remote <name>`). `enqueue` starts a detached worker only when no
-  worker holds the run lock. The queue is POSIX-only (macOS/Linux).
+  (optional `--target-branch <name>` default `main`, `--no-advance`,
+  `--lanes auto|<lane,...>`, and optional persistent
+  `--backup-remote <name>`). `enqueue` stores the target branch per job and
+  starts a detached worker only when no worker holds the run lock. The queue is
+  POSIX-only (macOS/Linux).
+- `--no-advance` is diagnostic: it runs the full candidate and lanes, records
+  the verdict and timings, and never moves the target or pushes a backup.
 - Inspect results: `./scripts/sanad-dev test-queue status` (one result line per
   job), `--brief` for one compact watcher line, or `--json` for tools; read a
   job log with `./scripts/sanad-dev test-queue log <id>`.
@@ -248,12 +252,24 @@ suites run one at a time through the queue before a branch advances
   honest non-promoting outcomes, never silent passes.
 - After a green advance, a configured `--backup-remote` is pushed best-effort;
   push failure is a warning in the result and never fails the job.
-- The queue merges `local/integration` and the branch in
-  `.agent/worktrees/test-queue`. A conflict rejects the job with reason
-  `conflict`: merge `local/integration` into your branch, resolve it, and
-  re-enqueue.
-- A green job advances `local/integration` with a compare-and-swap; when the
-  ref moved meanwhile the branch is re-queued automatically.
+- The queue merges the target branch and the branch in
+  `.agent/worktrees/test-queue` with subject
+  `Merge <branch> into <target> (test-queue job N)`. A conflict rejects the job
+  with reason `conflict`: merge the target branch into your branch, resolve it,
+  and re-enqueue.
+- A green job advances the target branch with a compare-and-swap; when the ref
+  moved meanwhile the branch is re-queued automatically. `run` drains persisted
+  per-job targets and rejects `--target-branch`. New jobs live under
+  `sanad-test-queue/v2/jobs/` so legacy workers cannot claim them; pending
+  legacy records are blocked without retargeting, and incomplete or unknown
+  current records are rejected before candidate work while preserving protocol
+  markers. If the target is checked out in a clean worktree (untracked files
+  allowed), one guarded promotion (`git merge --ff-only
+  --no-overwrite-ignore` under a `reference-transaction` guard) verifies branch
+  identity, exact base-to-candidate movement, and a clean index/worktree
+  through the mutation; checkout switches, moved ancestors, late edits,
+  collisions, locks, and dirty targets refuse with `failed`/`update-error`
+  without touching the worktree or falling through to ref-only advance.
 - State and logs live under `<git-common-dir>/sanad-test-queue/`, shared by all
   worktrees. Do not run full component suites directly from an agent turn when
   the queue can run them.
