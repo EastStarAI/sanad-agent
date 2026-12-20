@@ -304,6 +304,18 @@ holds cards, decisions and status; each machine holds only its own disposable st
   back to local mode or a single catch-up read on wake (D7, D42). The mapping of each capability
   to the tracker actually used stays in the machine-local onboarding document (T5). (T33)
 
+### Event priority (owner, 2026-12-21)
+- **D49 — Local work first, with exceptions that touch running work.** When the supervisor merges
+  local agent events with tracker events (T23), it orders them in three levels. Level 1, at once:
+  local agent events that need action (completed, failed, stopped with a question) and tracker
+  events that touch running work (the owner's answer to a Decision a task waits on, the owner's
+  comment on an `In Progress` card, the owner moving an active card to `Blocked` or stopping it).
+  Level 2: the other local agent events (progress, notes). Level 3, batched: new tracker work (new
+  cards, rank changes), handled when a seat is free or local events are quiet, and never held
+  longer than 10 minutes. The watcher only reports the event kind and card number (T4); matching
+  a card against running work is the coordinator's, and the ordering is implemented in the
+  supervisor (deterministic code), not in the watcher. (T23)
+
 ## Tasks
 
 Every task is done by sub-agents; the coordinator only dispatches, verifies and lands. Roles
@@ -336,7 +348,7 @@ its short task file as its first step. Machine-local tasks change no repository 
 | T20 | Skill roles audit: list every repository skill with its proposed roles, agree them with the owner, record them (D35), remove skills no role loads | repository (plan branch) | study → writer | T10 |
 | T21 | Skill content review: check every kept development skill against this plan's workflow and current facts, search for better similar skills (D34), and re-evaluate merging the pull-request and repository skills into fewer skills | repository (plan branch) | study → writer → reviewer | T20 |
 | T22 | Smart test runner: admit runs by the resources currently free (load, free memory, other runs) instead of a fixed limit; compare with the fixed-limit baseline day | repository | study → writer → reviewer | T12 |
-| T23 | Supervisor external event source (D38): one generic watch option, no tracker code, survives a failing source | repository | writer → reviewer | T4 |
+| T23 | Supervisor external event source (D38): one generic watch option, no tracker code, survives a failing source; event priority levels per D49 | repository | writer → reviewer | T4 |
 | T24 | Keep the main branch's code graph current: the test queue rebuilds it (code only) after each green landing; no routine document indexing | repository | one agent | T19 |
 | T25 | Tracker CLI (D36): generated with the CLI-Anything skill, gates from a machine-local task file | machine-local | one agent | — |
 | T27 | Real checklist template (D41) as a reference file of the coordinator skill, plus the governance scan | repository (plan branch) | writer → reviewer | T14 |
