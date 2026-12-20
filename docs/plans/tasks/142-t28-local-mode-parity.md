@@ -1,8 +1,8 @@
 ---
 title: "Task 142-T28: Local-mode parity in the Planner and Coordinator skills"
 status: active
-current_gate: G2
-remaining_estimate: 50%
+current_gate: G3
+remaining_estimate: 25%
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 estimate_lines: 70
@@ -69,9 +69,9 @@ machine without a tracker.
 - [x] Add the local-mode pointer to each tracker section without restating or replacing its rule.
 
 ### G2 — Coordinator skill (20m)
-- [ ] Rewrite `sanad-orchestrator` §7 for D39: one checklist, first line the mode line, `tracker` mode contents (runtime facts, standing permissions, configuration tables), `local` mode contents (plus active tasks, queue, owner waits, work decisions; work-items folder for detail), the owner's two commands unchanged, no second checklist, no template.
-- [ ] Point §1's wake entry, §2's work cycle, §3's comment rule, and §7 to the mapping; in `local` mode the coordinator wakes on owner messages and supervisor events and the external event source stays off.
-- [ ] Keep D1 neutrality and make no rule that competes with the existing text.
+- [x] Rewrite `sanad-orchestrator` §7 for D39: one checklist, first line the mode line, `tracker` mode contents (runtime facts, standing permissions, configuration tables), `local` mode contents (plus active tasks, queue, owner waits, work decisions; work-items folder for detail), the owner's two commands unchanged, no second checklist, no template.
+- [x] Point §1's wake entry, §2's work cycle, §3's comment rule, and §7 to the mapping; in `local` mode the coordinator wakes on owner messages and supervisor events and the external event source stays off.
+- [x] Keep D1 neutrality and make no rule that competes with the existing text.
 
 ### G3 — Regeneration and bounded verification (20m)
 - [ ] From `agent/`: `fvm dart run tool/generate_bundled_skills.dart`, then `TMPDIR=/Volumes/Storage/development/.tmp-tests fvm dart test test/tool/generate_bundled_skills_test.dart` with bounded output.
