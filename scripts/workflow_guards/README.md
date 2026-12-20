@@ -11,7 +11,8 @@ Polls `gh pr checks <pr> --json` instead of fragile shell parsing:
 fvm dart run scripts/workflow_guards/bin/pr_checks_watch.dart <pr>
 ```
 
-- Interval: 5 seconds (default; `--interval <sec>`).
+- Interval: 30 seconds (default and minimum; `--interval <sec>`). An interval
+  below 30 seconds is rejected with exit `2`.
 - Fail-fast: stops on the first failed/cancelled check.
 - Maximum watch: 7 minutes (default; `--timeout <sec>`).
 - Bounded output: one summary line per poll, or `--json` for a final envelope.

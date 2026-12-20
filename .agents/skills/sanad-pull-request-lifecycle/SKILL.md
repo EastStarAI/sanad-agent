@@ -25,7 +25,7 @@ An unlabeled pull request is an incomplete deliverable, not a cosmetic gap: with
    ```bash
    gh workflow run protected-labels.yml -f pr_number=<number>
    gh run list --workflow protected-labels.yml --limit 1
-   gh run watch <run-id> --exit-status --compact
+   gh run watch <run-id> --interval 30 --exit-status --compact
    ```
 
    A protected label that was never followed by a dispatch leaves the aggregate check stale, so report it instead of treating the previous green result as current.
@@ -65,19 +65,15 @@ so they do not load release-only procedure tokens.
 4. Stop after a bounded repair loop and report the unresolved blocker rather than churning.
 5. Fork-origin jobs must work without signing, deployment, or repository secrets.
 
-When waiting for GitHub CI checks, never perform manual periodic polling loops in the conversation. Instead, run a single terminal command that watches the checks until completion and wait for its result. Use `gh pr checks` with `--watch`, `--interval 5`, and `--fail-fast` (specifying `timeout_ms: 420000` in `shell_execute` for a cross-platform 7-minute timeout guard):
+## CI Following
 
-```bash
-gh pr checks <pr-number> --watch --interval 5 --fail-fast
-```
-
-Alternatively, use the repository's bounded monitor:
+Only the agent landing the change follows its CI. Run one bounded watch command and wait for its result: the repository monitor below (or `gh run watch <run-id> --interval 30 --exit-status --compact` for a single run). Never wrap `gh` or any hosting CLI in a shell loop (`for`, `while`, or `until`). Writers and reviewers never poll CI.
 
 ```bash
 fvm dart run scripts/workflow_guards/bin/pr_checks_watch.dart <pr-number>
 ```
 
-`pr_checks_watch.dart` polls `gh pr checks --json` every 5 seconds, stops on the first failed check (fail-fast), enforces a 7-minute maximum, prints bounded per-poll summaries, and preserves its exit status (0 success, 1 first failure, 124 timeout). It is Windows-safe (no `for /f` parsing) and cross-platform; see `scripts/workflow_guards/README.md` for flags and exit codes.
+`pr_checks_watch.dart` polls `gh pr checks --json` every 30 seconds (default and minimum; `--interval 5` is rejected with exit 2), stops on the first failed check (fail-fast), enforces a 7-minute maximum, prints bounded per-poll summaries, and preserves its exit status (0 success, 1 first failure, 124 timeout). It is Windows-safe (no `for /f` parsing) and cross-platform; see `scripts/workflow_guards/README.md` for flags and exit codes.
 
 ## Merge, Rebase, and Conflict Safety
 
