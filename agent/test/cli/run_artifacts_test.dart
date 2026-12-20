@@ -147,6 +147,8 @@ void main() {
         expect(readFinal.exitCode, 0);
         expect(readFinal.durationMs, 5000);
         expect(readFinal.text, 'All done.');
+        // An unknown instance is omitted, never written as an empty field.
+        expect(readFinal.toJson().containsKey('provider_instance_id'), isFalse);
       },
     );
 

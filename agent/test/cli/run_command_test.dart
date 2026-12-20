@@ -556,6 +556,41 @@ void main() {
 
       final exitCode = await runFuture;
       expect(exitCode, 0);
+
+      // An explicit --model wins for that dimension; the provider still comes
+      // from the session.
+      final overrideFuture = _runTargeted(runner, [
+        'run',
+        'Continue previous topic',
+        '--session',
+        'custom-sess-777',
+        '--model',
+        'override-model',
+      ]);
+
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final overrideEnvelope =
+          jsonDecode(mockSocket.sentMessages[1]) as Map<String, dynamic>;
+      final overridePayload =
+          overrideEnvelope['payload'] as Map<String, dynamic>;
+      expect(overridePayload['model'], 'override-model');
+      expect(overridePayload['provider_instance_id'], 'session-provider');
+      expect(overridePayload.containsKey('thinking_mode'), isFalse);
+
+      mockSocket.emitFromServer(
+        jsonEncode({
+          'type': 'device_event',
+          'session_id': 'custom-sess-777',
+          'event': {
+            'type': 'turn_complete',
+            'session_id': 'custom-sess-777',
+            'payload': {'text': 'Continuing with override...'},
+          },
+        }),
+      );
+
+      final overrideExit = await overrideFuture;
+      expect(overrideExit, 0);
     });
   });
 
