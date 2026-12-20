@@ -82,6 +82,7 @@ No one-day baseline wait.
   writes an ownership marker, measures setup time and disk use, and deletes only its own
   marked root.
   - R2 (review findings 1–2): reopened; fixed with an exclusive `mkdtemp` root under a canonical external base, nonce-plus-path identity before cleanup, destination containment, overlap and pre-copy link rejection, a filtered candidate inventory and a byte/disk limit before the first write.
+  - R3 (review findings 1–3): reopened; an excluded entry marks its parent partial so no whole-subtree clone carries it past the inventory or byte limit, an unreadable Git inventory of a work tree fails closed, named inputs reject symlinked ancestors, copied links are judged by real resolution and fail closed, and macOS copy-on-write is reported only after a sentinel clone proves shared blocks.
 - [x] Focused tests with temp-dir fakes: two roots are disjoint and independently writable; an
   unmarked directory is never deleted; cleanup removes only the owned root; content survives
   the copy; the fallback path runs when COW is unavailable; setup time and disk use are
@@ -92,6 +93,7 @@ No one-day baseline wait.
   reports, both exit 0, no native-assets error. Record setup/copy time, disk use, wall time,
   and the cleanup boundary in `docs/qa_maintenance/local_test_queue_qa.md`.
   - R2 (review finding 3): reopened; the smoke now runs each command in an owned process group and disposes only after the group is gone, cleans up on a failed shard, fails on failed cleanup, and has a bounded descendant fixture.
+  - R3 (review finding 4): reopened; the group is recorded before the exit status is awaited, a failed command status is kept separate from an unknown drain, only a ps-confirmed empty group counts as drained, the root is preserved for recovery when the drain cannot be proven, and `--fixture-failure` proves that path.
 - [x] Pass `--no-pub` on client shard commands and retries after the lane's explicit
   dependency setup and localization generation.
 
@@ -117,6 +119,7 @@ No one-day baseline wait.
 - [x] Update the owning docs: `scripts/sanad_dev/AGENTS.md` §12 only if behavior changes, and
   `docs/qa_maintenance/local_test_queue_qa.md` with the smoke evidence.
   - R2 (review findings 1–3 and should-fix 1): reopened; the QA evidence now covers the ownership/limit/inventory rules, the group-drain fixture, the real smoke rerun and the fake client-lane ordering.
+  - R3 (review findings 1–4): reopened; the QA evidence records the partial-parent inventory, the Git fail-closed rule, source containment, the measured clone proof, the R3 smoke rerun and the failure fixture.
 - [x] Merge the latest `plan/142-agentic-workflow`, rerun focused checks, move only this task
   file to `docs/plans/tasks/done/`, update `docs/llms.txt`, and push the branch to the
   allowed remote.

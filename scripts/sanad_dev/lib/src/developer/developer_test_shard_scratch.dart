@@ -7,10 +7,11 @@ typedef TestShardScratchCopyRunner = Future<int> Function(List<String> command);
 ///
 /// The scan builds the candidate inventory before anything is written:
 /// [includedCount] counts the files selected for the copy, [onDiskCount]
-/// counts every file and link actually present below the entry. A directory
-/// may be copied as one subtree only when the two counts match and every child
-/// is fully included, so an excluded or unselected entry is never copied and
-/// then pruned.
+/// counts every file and link actually present below the entry, and [omitted]
+/// records an excluded entry that stays on disk but is never copied. A
+/// directory may be copied as one subtree only when the two counts match, no
+/// entry was omitted, and every child is fully included, so an excluded or
+/// unselected entry is never copied and then pruned.
 class _TestShardScratchNode {
   _TestShardScratchNode({
     required this.relative,
@@ -25,6 +26,7 @@ class _TestShardScratchNode {
   int onDiskCount = 0;
   int includedCount = 0;
   bool included = false;
+  bool omitted = false;
   bool fullyIncluded = false;
 }
 
@@ -42,9 +44,11 @@ class _TestShardScratchNode {
 /// state, secrets and stale builds are filtered before any write; otherwise the
 /// inventory is a walk that skips [excludedNames]. The logical byte total is
 /// checked against [defaultMaxBytes] (or the caller's limit) and the free space
-/// of the scratch volume before the first copy. APFS clone copies are used where
-/// the platform supports them and a real recursive copy is the bounded
-/// fallback; no hard link or symlink to a mutable output is kept.
+/// of the scratch volume before the first copy. APFS clone copies are used
+/// where the platform supports them and a real recursive copy is the bounded
+/// fallback; because macOS `cp -c` can silently fall back to a plain copy,
+/// copy-on-write is reported only after a sentinel clone proves that blocks are
+/// shared. No hard link or symlink to a mutable output is kept.
 class TestShardScratch {
   TestShardScratch._({
     required this.root,
@@ -82,7 +86,8 @@ class TestShardScratch {
   /// blocks, so this is an upper bound of the space the scratch can own.
   final int diskBytes;
 
-  /// True only when every copied input used the platform clone command.
+  /// True only when every copied input used the platform clone command and,
+  /// on macOS, a sentinel clone proved that the command shares blocks.
   final bool usedCopyOnWrite;
 
   final String _nonce;
@@ -113,14 +118,13 @@ class TestShardScratch {
     final clock = now ?? DateTime.now;
     final started = clock();
     final canonicalSource = await _canonicalTestQueuePath(sourceRoot);
+    await _rejectTestShardScratchSourceAncestors(canonicalSource, inputs);
     final canonicalBase = await _verifyTestShardScratchBase(
       scratchBase,
       canonicalSource: canonicalSource,
     );
     final safeLabel = label.replaceAll(RegExp(r'[^A-Za-z0-9._-]+'), '-');
-    final created = await Directory(
-      canonicalBase,
-    ).createTemp('$safeLabel-');
+    final created = await Directory(canonicalBase).createTemp('$safeLabel-');
     final canonicalRoot = await created.resolveSymbolicLinks();
     final nonce = _newTestShardScratchNonce();
     final runner = copyRunner ?? _runTestShardScratchCopy;
@@ -176,6 +180,12 @@ class TestShardScratch {
               runner: runner,
             ) &&
             usedCopyOnWrite;
+      }
+      if (usedCopyOnWrite && Platform.isMacOS) {
+        usedCopyOnWrite = await _probeTestShardScratchClone(
+          root: canonicalRoot,
+          runner: runner,
+        );
       }
       await _rejectEscapingTestShardScratchLinks(canonicalRoot);
       return TestShardScratch._(
@@ -287,38 +297,95 @@ String _newTestShardScratchNonce() {
 }
 
 /// The tracked file set below [inputs] when [sourceRoot] is a Git work tree,
-/// or null when Git cannot answer and the walk inventory applies.
+/// or null when the source is not a work tree and the walk inventory applies.
+///
+/// A work tree whose inventory cannot be read fails closed: falling back to
+/// the walk would copy untracked runtime state and secrets that the Git
+/// inventory exists to filter out.
 Future<Set<String>?> _testShardScratchTrackedInventory(
   String sourceRoot,
   List<String> inputs,
 ) async {
+  final ProcessResult inside;
   try {
-    final inside = await Process.run(
-      'git',
-      ['rev-parse', '--is-inside-work-tree'],
-      workingDirectory: sourceRoot,
-    );
-    if (inside.exitCode != 0 ||
-        inside.stdout.toString().trim() != 'true') {
-      return null;
+    inside = await Process.run('git', [
+      'rev-parse',
+      '--is-inside-work-tree',
+    ], workingDirectory: sourceRoot);
+  } on ProcessException {
+    if (await FileSystemEntity.type(p.join(sourceRoot, '.git')) !=
+        FileSystemEntityType.notFound) {
+      throw const TestQueueException(
+        'Cannot read the Git inventory of a shard scratch source: git is '
+        'unavailable.',
+      );
     }
-    final listed = await Process.run(
-      'git',
-      ['ls-files', '-z', '--', ...inputs],
-      workingDirectory: sourceRoot,
-      stdoutEncoding: null,
-    );
-    if (listed.exitCode != 0) return null;
-    final output = listed.stdout;
-    if (output is! List<int>) return null;
-    return {
-      for (final path in const Utf8Codec()
-          .decode(output)
-          .split('\u0000'))
-        if (path.isNotEmpty) path,
-    };
-  } on Object {
     return null;
+  }
+  if (inside.exitCode != 0 || inside.stdout.toString().trim() != 'true') {
+    return null;
+  }
+  final listed = await Process.run(
+    'git',
+    ['ls-files', '-z', '--', ...inputs],
+    workingDirectory: sourceRoot,
+    stdoutEncoding: null,
+  );
+  if (listed.exitCode != 0) {
+    throw TestQueueException(
+      'Cannot list the Git inventory for shard scratch: '
+              '${listed.stderr}'
+          .trim(),
+    );
+  }
+  final output = listed.stdout;
+  if (output is! List<int>) {
+    throw const TestQueueException(
+      'Cannot decode the Git inventory for shard scratch.',
+    );
+  }
+  final String decoded;
+  try {
+    decoded = const Utf8Codec().decode(output);
+  } on FormatException {
+    throw const TestQueueException(
+      'Cannot decode the Git inventory for shard scratch.',
+    );
+  }
+  return {
+    for (final path in decoded.split('\u0000'))
+      if (path.isNotEmpty) path,
+  };
+}
+
+/// Rejects a named input whose ancestors below [sourceRoot] are not real
+/// directories.
+///
+/// An intermediate symlink would make the scan read out-of-source files as if
+/// they were ordinary scratch inputs, so the final-component type check alone
+/// cannot establish containment.
+Future<void> _rejectTestShardScratchSourceAncestors(
+  String sourceRoot,
+  List<String> inputs,
+) async {
+  for (final input in inputs) {
+    final components = p.split(input);
+    var current = sourceRoot;
+    for (var index = 0; index < components.length - 1; index++) {
+      current = p.join(current, components[index]);
+      final type = await FileSystemEntity.type(current, followLinks: false);
+      if (type == FileSystemEntityType.notFound) break;
+      if (type == FileSystemEntityType.link) {
+        throw TestQueueException(
+          'Shard scratch input crosses a symlink: $input',
+        );
+      }
+      if (type != FileSystemEntityType.directory) {
+        throw TestQueueException(
+          'Shard scratch input crosses a non-directory: $input',
+        );
+      }
+    }
   }
 }
 
@@ -335,14 +402,16 @@ Future<_TestShardScratchNode> _scanTestShardScratchInput({
     throw TestQueueException('Shard scratch input is missing: $relative');
   }
   if (type == FileSystemEntityType.directory) {
-    final node = _TestShardScratchNode(
-      relative: relative,
-      type: type,
-      size: 0,
-    );
+    final node = _TestShardScratchNode(relative: relative, type: type, size: 0);
     await for (final child in Directory(path).list(followLinks: false)) {
       final name = p.basename(child.path);
-      if (TestShardScratch.excludedNames.contains(name)) continue;
+      if (TestShardScratch.excludedNames.contains(name)) {
+        // The entry stays on disk but is never copied: a whole-subtree clone
+        // of the parent would carry it along and bypass both the inventory and
+        // the byte limit, so the parent is copied child by child instead.
+        node.omitted = true;
+        continue;
+      }
       node.children.add(
         await _scanTestShardScratchInput(
           sourceRoot: sourceRoot,
@@ -359,6 +428,7 @@ Future<_TestShardScratchNode> _scanTestShardScratchInput({
     node.included = node.includedCount > 0;
     node.fullyIncluded =
         node.included &&
+        !node.omitted &&
         node.includedCount == node.onDiskCount &&
         node.children.every((child) => child.fullyIncluded);
     return node;
@@ -373,9 +443,7 @@ Future<_TestShardScratchNode> _scanTestShardScratchInput({
   );
   node.onDiskCount = 1;
   node.included =
-      namedFile ||
-      inventoryFiles == null ||
-      inventoryFiles.contains(relative);
+      namedFile || inventoryFiles == null || inventoryFiles.contains(relative);
   node.includedCount = node.included ? 1 : 0;
   node.fullyIncluded = node.included;
   return node;
@@ -501,9 +569,7 @@ Future<bool> _removeTestShardScratchRoot({
     return false;
   }
   final lines = content.split('\n');
-  if (!lines.contains(
-        '${TestShardScratch.ownershipMarkerVersion}',
-      ) ||
+  if (!lines.contains('${TestShardScratch.ownershipMarkerVersion}') ||
       !lines.contains('nonce=$nonce')) {
     return false;
   }
@@ -527,27 +593,82 @@ Future<int> _runTestShardScratchCopy(List<String> command) async {
   }
 }
 
-/// Copy commands for one input, from a strict clone to a real copy.
+/// Bytes of the sentinel used to prove that cloning really shares blocks.
+const _cloneProbeBytes = 8 * 1024 * 1024;
+
+/// Proves that the platform clone command shares blocks on [root]'s volume.
 ///
-/// The first command is clone-only: macOS `cp -c` and Linux
-/// `--reflink=always` fail instead of silently copying, so a success there is
-/// real copy-on-write evidence (`--reflink=auto` would report a plain copy).
+/// macOS `cp -c` falls back to `copyfile(2)` on a destination it cannot clone,
+/// so its zero exit code is not copy-on-write evidence. A sentinel of
+/// [_cloneProbeBytes] is written, cloned through the same [runner], and removed
+/// again: only a free-space change far below the sentinel size proves that the
+/// clone shared its blocks. Returns false when the probe cannot run or measure,
+/// when the clone command fails, or when the space was actually allocated.
+Future<bool> _probeTestShardScratchClone({
+  required String root,
+  required TestShardScratchCopyRunner runner,
+}) async {
+  final sentinel = p.join(root, '.sanad-clone-probe');
+  final clone = '$sentinel.clone';
+  try {
+    final file = File(sentinel);
+    await file.create(exclusive: true);
+    final sink = file.openWrite();
+    final chunk = List<int>.filled(1024 * 1024, 0);
+    for (var written = 0; written < _cloneProbeBytes; written += chunk.length) {
+      sink.add(chunk);
+    }
+    await sink.flush();
+    await sink.close();
+    final before = await defaultTestQueueFreeSpace(root);
+    final code = await runner(_testShardScratchCloneCommand(sentinel, clone));
+    final after = await defaultTestQueueFreeSpace(root);
+    if (code != 0 || before == null || after == null) return false;
+    return before - after < _cloneProbeBytes ~/ 4;
+  } finally {
+    for (final path in [clone, sentinel]) {
+      final type = await FileSystemEntity.type(path, followLinks: false);
+      if (type == FileSystemEntityType.directory) {
+        await Directory(path).delete(recursive: true);
+      } else if (type != FileSystemEntityType.notFound) {
+        await File(path).delete();
+      }
+    }
+  }
+}
+
+/// The platform's clone command, verified by the sentinel probe on macOS
+/// because `cp -c` can fall back to a plain copy.
+List<String> _testShardScratchCloneCommand(String source, String destination) {
+  if (Platform.isMacOS) {
+    return ['cp', '-c', '-R', source, destination];
+  }
+  return ['cp', '-a', '--reflink=always', source, destination];
+}
+
+/// Copy commands for one input, from a clone to a real copy.
+///
+/// The first command is clone-only on Linux (`--reflink=always` fails instead
+/// of copying, where `--reflink=auto` would report a plain copy) and is verified
+/// by the sentinel probe on macOS. The second command is the bounded real copy.
 List<List<String>> _testShardScratchCopyCommands(
   String source,
   String destination,
 ) {
-  if (Platform.isMacOS) {
-    return [
-      ['cp', '-c', '-R', source, destination],
-      ['cp', '-R', source, destination],
-    ];
-  }
   return [
-    ['cp', '-a', '--reflink=always', source, destination],
-    ['cp', '-a', source, destination],
+    _testShardScratchCloneCommand(source, destination),
+    Platform.isMacOS
+        ? ['cp', '-R', source, destination]
+        : ['cp', '-a', source, destination],
   ];
 }
 
+/// Rejects every copied symlink whose real resolution is not contained in
+/// [root].
+///
+/// The target is resolved through the copied tree, so a path that only looks
+/// contained after lexical normalization is rejected. A link whose resolution
+/// cannot be read fails closed.
 Future<void> _rejectEscapingTestShardScratchLinks(String root) async {
   final normalizedRoot = p.normalize(root);
   final directory = Directory(root);
@@ -556,15 +677,18 @@ Future<void> _rejectEscapingTestShardScratchLinks(String root) async {
     followLinks: false,
   )) {
     if (entity is! Link) continue;
-    final target = await entity.target();
-    final resolved = p.normalize(
-      p.isAbsolute(target)
-          ? target
-          : p.join(p.dirname(entity.path), target),
-    );
+    final relative = p.relative(entity.path, from: normalizedRoot);
+    final String resolved;
+    try {
+      resolved = p.normalize(await entity.resolveSymbolicLinks());
+    } on FileSystemException {
+      throw TestQueueException(
+        'Shard scratch symlink cannot be proven contained: $relative',
+      );
+    }
     if (!p.isWithin(normalizedRoot, resolved)) {
       throw TestQueueException(
-        'Shard scratch symlink escapes its root: ${p.relative(entity.path, from: normalizedRoot)}',
+        'Shard scratch symlink escapes its root: $relative',
       );
     }
   }

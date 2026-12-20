@@ -80,9 +80,9 @@ void main() {
     final first = await prepare();
     final second = await prepare();
     expect(first.root, isNot(second.root));
-    await File(p.join(first.root, 'client', 'only-first.txt')).writeAsString(
-      'x',
-    );
+    await File(
+      p.join(first.root, 'client', 'only-first.txt'),
+    ).writeAsString('x');
     expect(
       await File(p.join(second.root, 'client', 'only-first.txt')).exists(),
       isFalse,
@@ -95,36 +95,39 @@ void main() {
     await second.dispose();
   });
 
-  test('generated and runtime directories are excluded from the copy', () async {
-    await write(source.path, 'client/lib/a.dart', 'a');
-    await write(source.path, 'client/build/out.bin', 'b');
-    await write(source.path, 'client/.dart_tool/package_config.json', '{}');
-    await write(source.path, 'client/.git/HEAD', 'ref');
-    await write(source.path, 'client/macos/Flutter/ephemeral/x', 'e');
-    final scratch = await prepare();
-    expect(
-      await File(p.join(scratch.root, 'client', 'lib', 'a.dart')).exists(),
-      isTrue,
-    );
-    for (final excluded in const [
-      'build/out.bin',
-      '.dart_tool/package_config.json',
-      '.git/HEAD',
-      'macos/Flutter/ephemeral/x',
-    ]) {
+  test(
+    'generated and runtime directories are excluded from the copy',
+    () async {
+      await write(source.path, 'client/lib/a.dart', 'a');
+      await write(source.path, 'client/build/out.bin', 'b');
+      await write(source.path, 'client/.dart_tool/package_config.json', '{}');
+      await write(source.path, 'client/.git/HEAD', 'ref');
+      await write(source.path, 'client/macos/Flutter/ephemeral/x', 'e');
+      final scratch = await prepare();
       expect(
-        await File(p.join(scratch.root, 'client', excluded)).exists(),
-        isFalse,
-        reason: excluded,
-      );
-      expect(
-        await File(p.join(source.path, 'client', excluded)).exists(),
+        await File(p.join(scratch.root, 'client', 'lib', 'a.dart')).exists(),
         isTrue,
-        reason: 'source must be untouched: $excluded',
       );
-    }
-    await scratch.dispose();
-  });
+      for (final excluded in const [
+        'build/out.bin',
+        '.dart_tool/package_config.json',
+        '.git/HEAD',
+        'macos/Flutter/ephemeral/x',
+      ]) {
+        expect(
+          await File(p.join(scratch.root, 'client', excluded)).exists(),
+          isFalse,
+          reason: excluded,
+        );
+        expect(
+          await File(p.join(source.path, 'client', excluded)).exists(),
+          isTrue,
+          reason: 'source must be untouched: $excluded',
+        );
+      }
+      await scratch.dispose();
+    },
+  );
 
   test('dispose never removes a root without the ownership marker', () async {
     await write(source.path, 'client/a.txt', 'a');
@@ -155,10 +158,7 @@ void main() {
       copyRunner: (command) async {
         commands.add(command);
         if (commands.length == 1) return 1;
-        final result = await Process.run(
-          command.first,
-          command.sublist(1),
-        );
+        final result = await Process.run(command.first, command.sublist(1));
         return result.exitCode;
       },
     );
@@ -183,17 +183,127 @@ void main() {
         return 0;
       },
     );
-    expect(commands, hasLength(1));
+    expect(
+      commands.where(
+        (command) =>
+            command.any((part) => part == p.join(source.path, 'client')),
+      ),
+      hasLength(1),
+    );
+    expect(
+      commands.where(
+        (command) => command.any((part) => part.contains('.sanad-clone-probe')),
+      ),
+      hasLength(Platform.isMacOS ? 1 : 0),
+    );
     expect(scratch.usedCopyOnWrite, isTrue);
     await scratch.dispose();
   });
 
-  test('an escaping symlink is rejected and the partial root removed', () async {
-    await write(source.path, 'client/a.txt', 'a');
+  test(
+    'a clone command that silently copies is not reported as copy-on-write',
+    () async {
+      await write(source.path, 'client/a.txt', 'a');
+      final scratch = await prepare(
+        copyRunner: (command) async {
+          final result = await Process.run('cp', [
+            '-R',
+            command[command.length - 2],
+            command.last,
+          ]);
+          return result.exitCode;
+        },
+      );
+      expect(scratch.usedCopyOnWrite, isFalse);
+      expect(
+        await File(p.join(scratch.root, 'client', 'a.txt')).readAsString(),
+        'a',
+      );
+      await scratch.dispose();
+    },
+    testOn: 'mac-os',
+  );
+
+  test(
+    'an escaping symlink is rejected and the partial root removed',
+    () async {
+      await write(source.path, 'client/a.txt', 'a');
+      final outside = await Directory.systemTemp.createTemp('sanad-outside-');
+      addTearDown(() => outside.delete(recursive: true));
+      await Link(p.join(source.path, 'client', 'escape')).create(outside.path);
+      await expectLater(prepare(), throwsA(isA<TestQueueException>()));
+      expect(await baseEntries(), isEmpty);
+    },
+  );
+
+  test('a named input that crosses a symlink is rejected', () async {
     final outside = await Directory.systemTemp.createTemp('sanad-outside-');
     addTearDown(() => outside.delete(recursive: true));
-    await Link(p.join(source.path, 'client', 'escape')).create(outside.path);
+    await File(p.join(outside.path, 'secret.txt')).writeAsString('secret');
+    await Directory(p.join(source.path, 'client')).create();
+    await Link(p.join(source.path, 'client', 'imported')).create(outside.path);
+    await expectLater(
+      prepare(relativeInputs: const ['client/imported/secret.txt']),
+      throwsA(isA<TestQueueException>()),
+    );
+    expect(await baseEntries(), isEmpty);
+  });
+
+  test('a copied link is judged by its real resolution, not its lexical '
+      'target', () async {
+    await write(source.path, 'client/keep.txt', 'k');
+    await Directory(p.join(source.path, 'client', 'sub')).create();
+    await Link(
+      p.join(source.path, 'client', 'sub', 'dir'),
+    ).create(p.join('..', '..'));
+    await Link(
+      p.join(source.path, 'client', 'escape-link'),
+    ).create(p.join('sub', 'dir', '..', '..', 'escape.txt'));
+    // Lexically the link stays in client/; through the copied dir link it
+    // resolves above the scratch root, so the outside target must exist.
+    await File(p.join(scratchBase.path, 'escape.txt')).writeAsString('x');
     await expectLater(prepare(), throwsA(isA<TestQueueException>()));
+    await File(p.join(scratchBase.path, 'escape.txt')).delete();
+    expect(await baseEntries(), isEmpty);
+  });
+
+  test('an excluded child marks its parent partial so it is never cloned '
+      'along', () async {
+    await write(source.path, 'client/a.txt', 'a');
+    await write(source.path, 'client/build/stale.bin', 'stale');
+    final scratch = await prepare(maxBytes: 1);
+    expect(scratch.diskBytes, 1);
+    expect(
+      await File(p.join(scratch.root, 'client', 'a.txt')).readAsString(),
+      'a',
+    );
+    expect(
+      await File(p.join(scratch.root, 'client', 'build', 'stale.bin')).exists(),
+      isFalse,
+    );
+    await scratch.dispose();
+  });
+
+  test('a Git work tree with an unreadable inventory fails closed', () async {
+    final repo = await Directory.systemTemp.createTemp('sanad-scratch-git-');
+    addTearDown(() async {
+      final index = p.join(repo.path, '.git', 'index');
+      if (await File(index).exists()) {
+        await Process.run('chmod', ['600', index]);
+      }
+      await repo.delete(recursive: true);
+    });
+    await Process.run('git', ['init', '-q'], workingDirectory: repo.path);
+    await write(repo.path, 'client/lib/tracked.dart', 'tracked');
+    await Process.run('git', [
+      'add',
+      'client/lib/tracked.dart',
+    ], workingDirectory: repo.path);
+    await Process.run('chmod', ['000', p.join(repo.path, '.git', 'index')]);
+    await expectLater(
+      prepare(sourceRoot: repo.path),
+      throwsA(isA<TestQueueException>()),
+    );
     expect(await baseEntries(), isEmpty);
   });
 
@@ -266,10 +376,7 @@ void main() {
 
   test('the byte limit is enforced before any copy', () async {
     await write(source.path, 'client/a.txt', '0123456789');
-    await expectLater(
-      prepare(maxBytes: 4),
-      throwsA(isA<TestQueueException>()),
-    );
+    await expectLater(prepare(maxBytes: 4), throwsA(isA<TestQueueException>()));
     expect(await baseEntries(), isEmpty);
   });
 
@@ -280,14 +387,15 @@ void main() {
     await write(repo.path, 'client/lib/tracked.dart', 'tracked');
     await write(repo.path, 'client/.env.local', 'SECRET=1');
     await write(repo.path, 'client/build/stale.bin', 'stale');
-    await Process.run(
-      'git',
-      ['add', 'client/lib/tracked.dart'],
-      workingDirectory: repo.path,
-    );
+    await Process.run('git', [
+      'add',
+      'client/lib/tracked.dart',
+    ], workingDirectory: repo.path);
     final scratch = await prepare(sourceRoot: repo.path);
     expect(
-      await File(p.join(scratch.root, 'client', 'lib', 'tracked.dart')).exists(),
+      await File(
+        p.join(scratch.root, 'client', 'lib', 'tracked.dart'),
+      ).exists(),
       isTrue,
     );
     expect(
@@ -301,19 +409,22 @@ void main() {
     await scratch.dispose();
   });
 
-  test('an explicitly named file input is copied even when untracked', () async {
-    final repo = await Directory.systemTemp.createTemp('sanad-scratch-git-');
-    addTearDown(() => repo.delete(recursive: true));
-    await Process.run('git', ['init', '-q'], workingDirectory: repo.path);
-    await write(repo.path, '.fvmrc', '{"flutter":"3.47.0"}');
-    final scratch = await prepare(
-      sourceRoot: repo.path,
-      relativeInputs: const ['.fvmrc'],
-    );
-    expect(
-      await File(p.join(scratch.root, '.fvmrc')).readAsString(),
-      contains('3.47.0'),
-    );
-    await scratch.dispose();
-  });
+  test(
+    'an explicitly named file input is copied even when untracked',
+    () async {
+      final repo = await Directory.systemTemp.createTemp('sanad-scratch-git-');
+      addTearDown(() => repo.delete(recursive: true));
+      await Process.run('git', ['init', '-q'], workingDirectory: repo.path);
+      await write(repo.path, '.fvmrc', '{"flutter":"3.47.0"}');
+      final scratch = await prepare(
+        sourceRoot: repo.path,
+        relativeInputs: const ['.fvmrc'],
+      );
+      expect(
+        await File(p.join(scratch.root, '.fvmrc')).readAsString(),
+        contains('3.47.0'),
+      );
+      await scratch.dispose();
+    },
+  );
 }

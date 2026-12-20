@@ -228,12 +228,26 @@ the isolation evidence behind parallel file shards and the executor seam.
   inventory is `git ls-files` below each named directory (an explicitly named
   file is always copied), so untracked runtime state, secrets and stale builds
   are filtered before the first write; otherwise a walk skips the excluded
-  names. Logical bytes are checked against `defaultMaxBytes` (4 GiB) and the
-  scratch volume's free space before copying. The first copy command is
-  clone-only (`cp -c` on macOS, `--reflink=always` on Linux), so
-  `usedCopyOnWrite` is never reported for a plain copy; the fallback test runs
+  names. An unreadable inventory of a known work tree fails closed instead of
+  falling back to the walk. An excluded entry marks its parent partially
+  included, so such a subtree is copied child by child and the excluded bytes
+  can never ride a whole-subtree clone past the inventory or the byte limit.
+  Logical bytes are checked against `defaultMaxBytes` (4 GiB) and the scratch
+  volume's free space before copying.
+- Source containment: a named input is rejected when any ancestor below the
+  source root is a symlink, because an intermediate link would import
+  out-of-source files as ordinary scratch files before the post-copy check
+  could see them. Every copied link is judged by its real resolution in the
+  copied tree (not a lexical normalization) and fails closed when that
+  resolution cannot be read.
+- Copy-on-write is measured, not assumed: macOS `cp -c` can silently fall back
+  to `copyfile(2)`, so after the copies an 8 MB sentinel is written into the
+  root, cloned through the same command and removed again; `usedCopyOnWrite`
+  is true only when every copy used the clone command and the sentinel clone
+  left the volume's free space essentially unchanged. A runner that really
+  copies reports false. On Linux `--reflink=always` fails instead of copying,
+  so a success there is clone evidence without a probe. The fallback test runs
   a real copy and proves content plus independence from the source.
-- Real two-subset client smoke, rerun with the tracked inventory and the
   owned-group drain: two disjoint client subsets (two files each), `--no-pub
   --concurrency 2`, each in its own scratch root on the 10-core/16 GiB M4 with
   other agent sessions active: both exited 0 with complete JSON reports and no
@@ -241,14 +255,26 @@ the isolation evidence behind parallel file shards and the executor seam.
   get` and `gen-l10n`), the copied inputs were 26.5 MB logical per root, and
   the two concurrent subsets took 52.4 s wall in total. Cleanup removed both
   owned roots with no leftovers.
+- Real two-subset client smoke, rerun with the tracked inventory, the measured
+  clone proof and the owned-group drain: two disjoint client subsets (two files
+  each), `--no-pub --concurrency 2`, each in its own scratch root on the
+  10-core/16 GiB M4 with other agent sessions active: both exited 0 with
+  complete JSON reports and no native-assets error, `copyOnWrite: true` and
+  `drainProven: true`. Setup per root was 3.9 s (scratch copy 0.69 s plus `pub
+  get` and `gen-l10n`), the copied inputs were 26.5 MB logical per root, and
+  the two concurrent subsets took 50.6 s wall in total (320 MB allocated with
+  both built roots live). Cleanup removed both owned roots with no leftovers.
 - Cleanup after descendants drain: `scripts/sanad_dev/test/support/t22a_scratch_smoke.dart`
-  runs every command in its own owned process group and disposes a shard's
-  scratch only after that group is gone; a shard that throws still disposes its
-  root, and a failed cleanup fails the smoke. Its bounded `--fixture` mode
-  starts a parent that exits immediately while a stream-closed descendant
-  writes one second later, and recorded `descendantFinishedBeforeDispose:
-  true`, `cleanupSucceeded: true`, no leftover. The smoke's real mode recorded
-  only owned roots removed and an empty leftovers list.
+  records each command's process-group ownership before it waits for the exit
+  status, keeps a failed command status separate from an unknown drain, and
+  disposes a shard's scratch only after the group is proven gone (`ps` reports
+  no member; a nonzero probe alone is never absence). When the drain cannot be
+  proven the smoke fails and preserves the root for recovery instead of
+  deleting under a live descendant. Its bounded `--fixture` mode starts a
+  parent that exits immediately while a stream-closed descendant writes one
+  second later (`descendantFinishedBeforeDispose: true`, `cleanupSucceeded:
+  true`, no leftover); `--fixture-failure` outlives a 500 ms drain timeout and
+  recorded `drained: false`, `preservedBeforeRecovery: true`, then recovered.
 - The exact input set matters: a first attempt that omitted `docs/` failed one
   brand-asset test that reads `../docs/assets/...` from `client/`. The tested
   input set includes every path a subset reads outside its package.
