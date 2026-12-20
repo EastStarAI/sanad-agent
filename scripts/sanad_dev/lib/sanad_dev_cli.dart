@@ -45,6 +45,8 @@ part 'src/developer/developer_test_runner_cli.dart';
 part 'src/developer/developer_test_runner_holder.dart';
 part 'src/developer/developer_test_runner_holder_protocol.dart';
 part 'src/developer/developer_test_runner_state.dart';
+part 'src/developer/developer_test_shard_executor.dart';
+part 'src/developer/developer_test_shard_scratch.dart';
 part 'src/developer/developer_test_queue_cli.dart';
 part 'src/developer/developer_test_queue_cli_parser.dart';
 part 'src/developer/developer_test_queue_cli_usage.dart';

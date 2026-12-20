@@ -202,3 +202,37 @@ wrapper source-run check in `test/cli/sanad_dev_queue_state_bootstrap_test.dart`
 - Open milestone: the one-day trial (baseline, queue on at limit 2 fixed for the
   day, report, owner default decision) is run by the coordinator with the owner
   and stays open until then.
+
+## Parallel Shard Isolation and Executor QA (T22a)
+
+`scripts/sanad_dev/AGENTS.md` §12 owns the durable laws. This section records
+the isolation evidence behind parallel file shards and the executor seam.
+
+- Redirection proof for the pinned Flutter 3.47.0: the build directory is a
+  shared global Flutter config (`flutter config --build-dir`, read by
+  `getBuildDirectory()`), `flutter test` hardcodes `build/unit_test_assets`,
+  native assets are written under that build output, and `.dart_tool` is fixed
+  at the package root. No per-invocation setting redirects all shard-writable
+  outputs without changing shared Flutter config or cache, so shard isolation
+  uses an APFS copy-on-write snapshot of the exact inputs instead.
+- Two disjoint real client subsets (two files each), `--no-pub
+  --concurrency 2`, each in its own owned scratch root on the 10-core/16 GiB M4
+  with other agent sessions active: both exited 0 with complete JSON reports
+  and no native-assets error. Setup per root was ~3.0–3.1 s (COW copy ~0.48 s
+  plus `pub get` and `gen-l10n`), the copied inputs were 26.5 MB logical per
+  root (~160 MB allocated per root after builds), and the two concurrent
+  subsets took 55.9 s wall in total. Both owned roots were removed afterwards
+  with no leftover.
+- The exact input set matters: a first attempt that omitted `docs/` failed one
+  brand-asset test that reads `../docs/assets/...` from `client/`. The tested
+  input set includes every path a subset reads outside its package.
+- Executor seam: `scripts/sanad_dev/test/developer/sanad_dev_test_queue_performance_test.dart`
+  proves overlap up to the cap, a hard fan-out cap, plan-order aggregation after
+  out-of-order completion, full drain after a failure, empty-partition
+  skipping with exact coverage, deterministic failure/flake aggregation, and
+  unique JSON reporter paths per invocation and retry.
+  `scripts/sanad_dev/test/developer/sanad_dev_test_shard_scratch_test.dart`
+  owns the scratch helper: marked ownership, disjoint roots, exclusion of
+  generated/runtime state, COW fallback, untouched source, escaping-symlink
+  rejection, and unsafe-input rejection.
+

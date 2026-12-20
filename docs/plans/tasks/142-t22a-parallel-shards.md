@@ -2,7 +2,7 @@
 title: "Task 142 T22a — Parallel Shards: Scratch Isolation and the File-Shard Executor"
 description: "Prove disposable per-shard scratch isolation with a real two-subset client smoke, and put the file-shard executor behind a test seam with a hard fan-out cap; no production parallelism yet (first split of T22)."
 status: active
-current_gate: "G1"
+current_gate: "G3"
 remaining_estimate: "G0–G3"
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
@@ -73,35 +73,35 @@ No one-day baseline wait.
 - [x] Commit and back up the branch to the allowed remote.
 
 ### G1 — Scratch isolation and the `--no-pub` quick win (15–30 min times two runs)
-- [ ] Record the pinned Flutter tool's redirectable outputs: check the documented and observed
+- [x] Record the pinned Flutter tool's redirectable outputs: check the documented and observed
   writable paths for `flutter test` (native assets/hooks, unit test assets, `.dart_tool`) and
   state which, if any, can be redirected per invocation without shared config changes.
-- [ ] Implement one owned-scratch helper in `scripts/sanad_dev/lib/src/developer/` that creates
+- [x] Implement one owned-scratch helper in `scripts/sanad_dev/lib/src/developer/` that creates
   a unique job-owned root under a caller-provided scratch base, copies the exact relative
   inputs from a source root (APFS `cp -c` COW on macOS, bounded recursive copy otherwise),
   writes an ownership marker, measures setup time and disk use, and deletes only its own
   marked root.
-- [ ] Focused tests with temp-dir fakes: two roots are disjoint and independently writable; an
+- [x] Focused tests with temp-dir fakes: two roots are disjoint and independently writable; an
   unmarked directory is never deleted; cleanup removes only the owned root; content survives
   the copy; the fallback path runs when COW is unavailable; setup time and disk use are
   recorded.
-- [ ] Real two-subset client smoke in disposable scratch (each subset ≤ ~5 min): two disjoint
+- [x] Real two-subset client smoke in disposable scratch (each subset ≤ ~5 min): two disjoint
   client file subsets, `--no-pub --concurrency 2`, separate writable roots, complete JSON
   reports, both exit 0, no native-assets error. Record setup/copy time, disk use, wall time,
   and the cleanup boundary in `docs/qa_maintenance/local_test_queue_qa.md`.
-- [ ] Pass `--no-pub` on client shard commands and retries after the lane's explicit
+- [x] Pass `--no-pub` on client shard commands and retries after the lane's explicit
   dependency setup and localization generation.
 
 ### G2 — File-shard executor behind the test seam (15–30 min)
-- [ ] Add a `TestShardExecutor` with an injected shard runner and a hard `maxConcurrency`:
+- [x] Add a `TestShardExecutor` with an injected shard runner and a hard `maxConcurrency`:
   bounded starts, full drain, results in plan order, deterministic failure/flake aggregation,
   and no invocation for an empty shard plan.
-- [ ] Route `_runShardedPackageLane` through the executor: build plans from the existing
+- [x] Route `_runShardedPackageLane` through the executor: build plans from the existing
   `list_test_shard.sh` partitions (count is a parameter bounded by eligible files), keep
   per-plan retry and JSON paths in the owning context, keep the isolated serial pass, and keep
   the Chrome and agent/native grouping. Production passes concurrency 1 and today's shard
   counts, so lane behavior is unchanged.
-- [ ] Focused tests with fakes: a barrier proves two shards overlap at cap 2 and never three;
+- [x] Focused tests with fakes: a barrier proves two shards overlap at cap 2 and never three;
   every shard starts exactly once; an empty partition invokes nothing; a failing shard still
   drains its siblings before the executor returns; aggregation order is input order even when
   completion order differs; a retry in one shard never carries another shard's files; unique
