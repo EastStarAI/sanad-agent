@@ -42,15 +42,25 @@ release_path, macos_path, step_name, output_path = ARGV
 release = YAML.safe_load(File.read(release_path), aliases: true)
 macos = YAML.safe_load(File.read(macos_path), aliases: true)
 jobs = release.fetch('jobs')
+preflight = jobs.fetch('preflight')
 call = jobs.fetch('macos-full-suite')
 validate = jobs.fetch('validate')
 problems = []
 problems << 'release.yml does not call macos-full-suite.yml' unless call['uses'] == './.github/workflows/macos-full-suite.yml'
 problems << 'macos-full-suite call is not tag-only' unless call['if'].to_s.include?("github.ref_type == 'tag'")
+call_needs = Array(call['needs'])
+problems << 'macos-full-suite does not wait for the cheap preflight' unless call_needs.include?('preflight')
 needs = Array(validate['needs'])
+problems << 'validate does not wait for preflight' unless needs.include?('preflight')
 problems << 'validate does not wait for macos-full-suite' unless needs.include?('macos-full-suite')
 problems << 'validate condition does not accept a skipped macOS call for dispatch' unless validate['if'].to_s.include?("needs.macos-full-suite.result == 'skipped'")
 problems << 'validate condition does not require a successful macOS call on a tag' unless validate['if'].to_s.include?("needs.macos-full-suite.result == 'success'")
+preflight_steps = Array(preflight['steps'])
+contract = preflight_steps.find { |entry| entry['id'] == 'contract' }
+problems << 'preflight is missing the release contract check' unless contract && contract['run']
+problems << 'preflight is missing the existing immutable/Draft release rejection' unless preflight_steps.any? { |entry| entry['name'].to_s.start_with?('Refuse an existing immutable') }
+validate_steps = Array(validate['steps'])
+problems << 'release contract check moved back out of preflight' if validate_steps.any? { |entry| entry['id'] == 'contract' }
 on_key = macos.key?('on') ? 'on' : true
 triggers = macos[on_key]
 problems << 'macos-full-suite.yml has no workflow_call trigger' unless triggers.is_a?(Hash) && triggers.key?('workflow_call')

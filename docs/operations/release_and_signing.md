@@ -159,8 +159,11 @@ The release gate refuses to let a release proceed without complete macOS test
 jobs succeeding on the **exact commit** being released. It has two proof paths,
 plus the warning-only validation dispatch:
 
-- **Tag push:** `release.yml` calls `.github/workflows/macos-full-suite.yml` as
-  a reusable job (`if: github.ref_type == 'tag'`) and `validate` waits for it.
+- **Tag push:** a cheap `preflight` job first validates the release contract,
+  the tag/commit identity, and that no immutable or Draft release already
+  exists; a failure there skips the suite and stops the release. The reusable
+  `.github/workflows/macos-full-suite.yml` job (`needs: preflight`,
+  `if: github.ref_type == 'tag'`) then runs and `validate` waits for it.
   The called workflow forces its gate to run for `workflow_call`, so the sharded
   and isolated macOS jobs cannot all skip while the workflow reports success.
   After the reusable job succeeds, `validate` also reads the current run's jobs

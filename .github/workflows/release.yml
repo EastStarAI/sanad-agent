@@ -50,30 +50,16 @@ env:
   SANAD_AGENT_CODESIGN_IDENTIFIER: com.eaststarai.sanad.agent
 
 jobs:
-  # A tag release proves the complete macOS suite on the tag commit in this
-  # same workflow run, before `validate` and every artifact job. This removes
-  # the race with an external `macOS full suite` run and rejects gate-only or
-  # skipped runs: the called workflow forces its suite to execute for
-  # `workflow_call`, and `validate` also checks that the actual macOS test jobs
-  # succeeded in this run.
-  macos-full-suite:
-    name: macOS full suite
-    if: github.ref_type == 'tag'
-    permissions:
-      contents: read
-      pull-requests: read
-    uses: ./.github/workflows/macos-full-suite.yml
-
-  validate:
-    needs: macos-full-suite
-    if: ${{ always() && (needs.macos-full-suite.result == 'success' || needs.macos-full-suite.result == 'skipped') }}
+  # Cheap preflight first: reject a malformed tag, a bad release contract, or
+  # an existing immutable/Draft release before spending the complete macOS
+  # suite. The reusable suite waits for this job; `validate` still requires the
+  # suite as proof for a tag release.
+  preflight:
+    name: Validate release contract
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
-      # The release gate reads the `macOS full suite` runs for this commit on a
-      # dispatch, and the current run's jobs on a tag.
-      actions: read
     outputs:
       version: ${{ steps.contract.outputs.version }}
       artifact_version: ${{ steps.contract.outputs.artifact_version }}
@@ -143,6 +129,44 @@ jobs:
             echo "Release already exists; published and Draft releases are immutable candidates." >&2
             exit 1
           fi
+
+  # A tag release proves the complete macOS suite on the tag commit in this
+  # same workflow run, before `validate` and every artifact job. This removes
+  # the race with an external `macOS full suite` run and rejects gate-only or
+  # skipped runs: the called workflow forces its suite to execute for
+  # `workflow_call`, and `validate` also checks that the actual macOS test jobs
+  # succeeded in this run. The cheap preflight is a prerequisite so an invalid
+  # tag, contract, or existing release never spends the suite.
+  macos-full-suite:
+    name: macOS full suite
+    needs: preflight
+    if: github.ref_type == 'tag'
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/macos-full-suite.yml
+
+  validate:
+    needs: [preflight, macos-full-suite]
+    if: ${{ always() && needs.preflight.result == 'success' && (needs.macos-full-suite.result == 'success' || needs.macos-full-suite.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # The release gate reads the `macOS full suite` runs for this commit on a
+      # dispatch, and the current run's jobs on a tag.
+      actions: read
+    outputs:
+      version: ${{ needs.preflight.outputs.version }}
+      artifact_version: ${{ needs.preflight.outputs.artifact_version }}
+      build: ${{ needs.preflight.outputs.build }}
+      tag: ${{ needs.preflight.outputs.tag }}
+      channel: ${{ needs.preflight.outputs.channel }}
+      manifest: ${{ needs.preflight.outputs.manifest }}
+      appcast: ${{ needs.preflight.outputs.appcast }}
+      prerelease: ${{ needs.preflight.outputs.prerelease }}
+      validation_only: ${{ needs.preflight.outputs.validation_only }}
+    steps:
       # The release boundary must prove macOS, not inherit it. A tag run calls
       # `macos-full-suite.yml` as a reusable workflow on the tag commit before
       # this job, so the complete suite has already finished for the exact SHA.
@@ -163,7 +187,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           RUN_ID: ${{ github.run_id }}
           MACOS_SUITE_RESULT: ${{ needs.macos-full-suite.result }}
-          VALIDATION_ONLY: ${{ steps.contract.outputs.validation_only }}
+          VALIDATION_ONLY: ${{ needs.preflight.outputs.validation_only }}
         run: |
           set -euo pipefail
           # Require the actual macOS test jobs, not only the workflow conclusion:
