@@ -49,8 +49,10 @@ task_id	packet_path
 task_id	source_id	revision
 ```
 
-Each task lists only the sources it actually uses. This per-packet lock prevents a revision
-change in an unrelated source from making every evidence packet stale.
+Each task lists only the sources it actually uses. The `revision` records the commit cited as
+evidence, not a pin: the resolver records the inspected commit and never checks out or blocks
+on a cited revision that differs. An unrelated source changing revision does not stale a
+packet.
 
 `audit-index.tsv` optionally maps a task prefix to one or more raw audit paths:
 
@@ -66,10 +68,12 @@ navigation but never replace the packet's mandatory direct source and test inspe
 For a new task:
 
 1. Define the behavior question and the Sanad decision that needs evidence.
-2. Search existing packets and the local source catalog before discovering a new source.
+2. Search the tracked curated list `docs/operations/reference_projects.md`, existing packets,
+   and the local source catalog before discovering a new source.
 3. Select the smallest credible source set that covers implementation, failure modes, and tests.
 4. Make missing sources locally available.
-5. Pin exact revisions in `packet-sources.tsv`.
+5. Record the inspected commit in `packet-sources.tsv` as the cited revision (evidence cites
+   it; work is never pinned to it).
 6. Inspect governing instructions, license, source, and tests.
 7. Create the packet from `assets/evidence-packet-template.md`.
 8. Register it in `packet-index.tsv`.
@@ -84,18 +88,23 @@ license decision is material, or multiple incompatible patterns remain equally p
 
 Prefer sources in this order:
 
-1. A current packet already selected for the same behavior.
-2. A repository already present in the local catalog.
-3. A public repository supplied by the user.
-4. A public repository discovered through authoritative project or forge metadata.
-5. A private repository only after explicit access is available and authorized.
+1. A project on the tracked curated list `docs/operations/reference_projects.md`.
+2. A current packet already selected for the same behavior.
+3. A repository already present in the local catalog.
+4. A public repository supplied by the user.
+5. A public repository discovered through authoritative project or forge metadata.
+6. A private repository only after explicit access is available and authorized.
 
 Evaluate candidates for relevant production code, behavior-level tests, lifecycle completeness,
 platform fit, maintenance quality, and license compatibility. Popularity alone is insufficient.
 
-When a packet pins a cataloged source and its directory is absent, the resolver may clone the
-public remote automatically into the cataloged path under `refrence_projects/` and check out the
-pinned revision.
+Cloning a project outside the curated list needs the coordinator's approval. An empty curated
+list does not authorize an outside clone.
+
+When a packet cites a cataloged source and its directory is absent, the resolver clones the
+public remote automatically into the cataloged path under `refrence_projects/` at its default
+checkout; it never checks out the cited commit. The resolver records the actual inspected commit
+for each source, and a cited revision that differs neither forces a checkout nor blocks.
 
 Safety rules:
 
@@ -109,7 +118,7 @@ Safety rules:
   Sanad implementation. Preserve required notices when copying is chosen.
 
 If no catalog entry exists, add one locally with an opaque stable `source_id`, a relative path
-under `refrence_projects/`, and the public clone URL. Then record the selected revision for the
+under `refrence_projects/`, and the public clone URL. Then record the inspected commit for the
 task.
 
 ## 4. Packet authoring
@@ -117,7 +126,7 @@ task.
 Keep each packet task-specific and concise. Include:
 
 - the decision or risk being investigated;
-- pinned sources used by the task;
+- cited sources used by the task, with the inspected commit;
 - mandatory source files, symbols, and behavior tests;
 - verified behavior and failure-mode notes;
 - an `Adopt / Adapt / Reject` seed matrix;
@@ -130,17 +139,19 @@ inspection. Do not claim parity from file names or comments alone.
 
 ## 5. Refreshing stale evidence
 
-When the resolver reports `refresh_required`:
+When a reference clone has not been refreshed for more than a week, refresh it locally without
+checking out a branch (keep the current checkout and update it), then rerun the resolver. When
+the inspected commit differs from the one cited in the packet:
 
 1. Preserve the existing checkout and inspect its status.
 2. Determine whether the changed revision is intentional and relevant.
 3. Compare only the behavior, source, and tests required by the packet.
-4. Update `Adopt / Adapt / Reject`, obligations, and revision together.
-5. Rerun the resolver and record the new packet fingerprint.
+4. Update `Adopt / Adapt / Reject`, obligations, and the cited revision together.
+5. Rerun the resolver and record the new packet fingerprint and inspected commits.
 
-Do not silently change a source checkout to the old pin or update the pin to current `HEAD`.
-Both actions can hide meaningful drift. A dirty mandatory source requires reconciliation; dirty
-unrelated files may be recorded as a warning and left untouched.
+The resolver records the actual inspected commit as evidence and never blocks on a cited
+revision that differs. A dirty mandatory source requires reconciliation; dirty unrelated files
+may be recorded as a warning and left untouched.
 
 ## 6. Tracked knowledge boundary
 

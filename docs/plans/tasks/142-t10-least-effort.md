@@ -173,7 +173,7 @@ never duplicated.
       "clean branch-tracking clone".
 
 ### G3 — Resolver correction and grounding doctrine (30m)
-- [ ] Narrow resolver amendment in `scripts/resolve_packet.sh` for curated
+- [x] Narrow resolver amendment in `scripts/resolve_packet.sh` for curated
       references: no fetch or checkout of the cited SHA and no mismatch block;
       record the actual inspected `HEAD` as evidence. Preserve unrelated checks
       (evidence-store ignore, public credential-free clone URL, non-repo path
@@ -182,7 +182,24 @@ never duplicated.
       stale clone refreshes without a branch checkout; a different cited SHA neither
       forces checkout nor blocks; an empty list does not authorize an outside clone.
       Historical records and shared evidence rows untouched.
-- [ ] `sanad-reference-grounding/SKILL.md` (Resolve/refresh/hygiene wording:
+      **Fixture evidence (deleted):** scratch sanad repo with ignored
+      `refrence_projects/`, stale clone of a local origin on branch `main` at commit
+      A, origin advanced to B. (1) resolver on stale clone: `status=ready`,
+      `inspected_revision=A`, exit 0; local `pull --ff-only` (no branch checkout,
+      branch stays `main`) then rerun: `status=ready`,
+      `inspected_revision=B`, `warning=source_revision_differs`,
+      `cited_revision=A`. (2) packet cites `deadbeef…` while clone is at B:
+      `status=ready`, `inspected_revision=B`, `warning=source_revision_differs`, exit
+      0, branch still `main`, HEAD still B. (3) catalog has no entry for cited
+      `outside-one`: `status=authoring_required`,
+      `reason=source_catalog_entry_missing`, exit 10, no outside directory created.
+      Preserved checks: path outside `refrence_projects/` → `blocked`
+      `source_path_outside_reference_directory` exit 4; URL with credentials →
+      `source_unavailable` `automatic_clone_requires_public_credential_free_url` exit
+      12; dirty clone → `warning=source_worktree_dirty` with `status=ready` exit 0;
+      unignored evidence store → `blocked` `evidence_store_not_ignored` exit 4;
+      `fingerprint=sha256:…` emitted; `bash -n` clean.
+- [x] `sanad-reference-grounding/SKILL.md` (Resolve/refresh/hygiene wording:
       curated list first, refresh older than a week without a branch, cite the
       inspected commit and never pin, coordinator approval outside the list, the
       tracked list is the one tracked exception) and
