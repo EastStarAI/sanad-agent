@@ -107,18 +107,18 @@ its repository-specific rules; no import or manifest entry. No credible external
 Jev's dual-brain automation was inspected, so `jev-dual-brain-automation` stays as is.
 
 ### G1 — Developer and PR lifecycle (25 min)
-- [ ] `sanad-agentic-developer`: §5 becomes a short pointer to `sanad-pull-request-lifecycle` as the
-  single delivery owner; keep the completion move (`docs/plans/tasks/done/` + `docs/llms.txt`) and
-  the CLI-grammar/fixture Client-lane requirement; keep §1–§4, §4.1, §4.2, and the
+- [x] `sanad-agentic-developer`: §5 becomes a short pointer to `sanad-pull-request-lifecycle` as
+  the single delivery owner; keep the completion move (`docs/plans/tasks/done/` + `docs/llms.txt`)
+  and the CLI-grammar/fixture Client-lane requirement; keep §1–§4, §4.1, §4.2, and the
   least-effort/inspected-revision baseline unchanged.
-- [ ] `sanad-pull-request-lifecycle`: make it the single owner of the landing sequence and D16
+- [x] `sanad-pull-request-lifecycle`: make it the single owner of the landing sequence and D16
   backup push — after each successful merge, push the merged target branch to the configured backup
   remote before cleanup; surface a backup failure as incomplete delivery; retain the PR
   size-deviation reporting requirement in the PR body checklist or handoff.
-- [ ] `sanad-pull-request-lifecycle`: at line 8 say a card/brief *can convey explicit human
+- [x] `sanad-pull-request-lifecycle`: at line 8 say a card/brief *can convey explicit human
   authorization for named actions*, not that having a card grants it; preserve Ready/merge/
   protected-label boundaries and the validator literal `explicit authorization`.
-- [ ] `sanad-pull-request-lifecycle`: replace "delegated three-role workflow" with Plan 142 role
+- [x] `sanad-pull-request-lifecycle`: replace "delegated three-role workflow" with Plan 142 role
   names; keep the first-accepted-gate Draft PR timing (owner decision), D15 CI-following text, and
   the `.github` label flow.
 
