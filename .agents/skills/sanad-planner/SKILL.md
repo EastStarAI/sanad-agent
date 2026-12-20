@@ -32,7 +32,7 @@ holds task detail, and only the tracker operations change, through this mapping:
 | Set status | A field on the task line. |
 | Link a card to its task file, branch, or pull request | The same links on the task line or in the task entry. |
 | Link a parent card and its subtasks | A `parent: T<n>` field on the subtask's task line; the parent needs no child list, and a subtask never carries children. |
-| Waiting-on / blocking | The waiting task line carries `blocked-by: W<n>`, and the wait entry names the task numbers it blocks; a block that is not an owner wait records its reason in the same field. |
+| Waiting-on / blocking | The waiting task line carries `blocked-by: W<n>` for an owner wait or `blocked-by: T<n>` for a task wait; an owner-wait entry names the task numbers it blocks, and a blocker with no work item records only its reason in the same field. |
 | Task number without an Issue | The local number `T<n>`, from one counter in the work-items folder: allocated in creation order and never reused. Once the task has an Issue, its Issue number is the task number and the local number stays as an alias. |
 | Comment | A note in the task entry; no badge. |
 | Attach a file | Keep the file beside the task entry and name its path there. |
@@ -155,4 +155,4 @@ Moving existing work (old issues, local work items) into the tracker:
    rewording.
 4. Confirm fresh for the next batch; approval of one batch never carries to the next.
 
-The same batches serve a mode switch; "Work-state mode" owns both directions.
+For a mode switch, follow "Work-state mode".

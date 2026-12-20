@@ -54,7 +54,7 @@ machine without a tracker.
 | `sanad-orchestrator` | §1 wake entry | Local mode: owner messages and supervisor events wake you; external event source off. |
 | `sanad-orchestrator` | §2 work cycle | The cycle's rules hold in both modes; in `local` mode only its tracker operations are substituted through the mapping. |
 | `sanad-orchestrator` | §3 comment/badge | Local mode has no tracker comment or badge; see the mapping. |
-| `sanad-orchestrator` | §7 checklist | One checklist, mode line first, D39 contents per mode, mode-switch lines, no template. |
+| `sanad-orchestrator` | §7 checklist | One checklist, mode line first, D39 contents per mode, a pointer to the mapping for the mode switch, no template. |
 
 ## Gates
 
