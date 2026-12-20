@@ -1,8 +1,8 @@
 ---
 title: "Task 142-T7: Planner role skill"
-status: planned
-current_gate: G3
-remaining_estimate: 33%
+status: done
+current_gate: complete
+remaining_estimate: 0%
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 estimate_lines: 160
@@ -108,30 +108,38 @@ moves exactly those ten items as shown; the eleventh candidate waits for a fresh
 approval of the next batch never carries over to this one.
 
 ### G3 — Independent review, bundled regeneration and delivery (30m)
-- [ ] Independent reviewer checks the skill against D1, D3, D4, D8–D12, D27, D28, D33 and the paper cases.
-- [ ] Check frontmatter, internal links, and that no changed repository file names a tracker product, identifier, endpoint, or concrete command (D1), including generated content, or fixes an owner-facing language/pretranslated option (D33).
-- [ ] Create `.agents/skills/sanad-planner/LICENSE` (MIT), matching `.agents/skills/sanad-orchestrator/LICENSE`.
-- [ ] Add to `agent/bundled_skills.json` the entry `{ "id": "sanad-planner", "source": ".agents/skills/sanad-planner", "upstream": "https://github.com/EastStarAI/sanad-agent", "upstream_revision": "main", "license": "MIT", "license_file": "LICENSE" }`, matching the `sanad-orchestrator` entry shape.
-- [ ] From `agent/`, run `fvm dart run tool/generate_bundled_skills.dart` and commit `agent/lib/capabilities/skills/generated_bundled_skills.dart` in the same delivered change; run `test/tool/generate_bundled_skills_test.dart` (through the shared runner when available) and bounded `fvm dart analyze`.
-- [ ] Verify the generated diff matches the skill source, `sanad-planner` is the only new manifest id, and the D1 scan includes generated content.
-- [ ] Update the bundled-skill inventory expectations in `agent/test/capabilities/skills/bundled_skill_manager_test.dart` and `docs/qa_maintenance/bundled_product_skills_qa.md:19` to include `sanad-planner`; run that test; update `docs/llms.txt`, and update another owning doc only where a statement actually became stale.
-- [ ] Commit the skill and this task file; move the task file to `docs/plans/tasks/done/142-t7-planner-skill.md`.
+- [x] Independent reviewer checks the skill against D1, D3, D4, D8–D12, D27, D28, D33 and the paper cases.
+- [x] Check frontmatter, internal links, and that no changed repository file names a tracker product, identifier, endpoint, or concrete command (D1), including generated content, or fixes an owner-facing language/pretranslated option (D33).
+- [x] Create `.agents/skills/sanad-planner/LICENSE` (MIT), matching `.agents/skills/sanad-orchestrator/LICENSE`.
+- [x] Add to `agent/bundled_skills.json` the entry `{ "id": "sanad-planner", "source": ".agents/skills/sanad-planner", "upstream": "https://github.com/EastStarAI/sanad-agent", "upstream_revision": "main", "license": "MIT", "license_file": "LICENSE" }`, matching the `sanad-orchestrator` entry shape.
+- [x] From `agent/`, run `fvm dart run tool/generate_bundled_skills.dart` and commit `agent/lib/capabilities/skills/generated_bundled_skills.dart` in the same delivered change; run `test/tool/generate_bundled_skills_test.dart` (through the shared runner when available) and bounded `fvm dart analyze`.
+- [x] Verify the generated diff matches the skill source, `sanad-planner` is the only new manifest id, and the D1 scan includes generated content.
+- [x] Update the bundled-skill inventory expectations in `agent/test/capabilities/skills/bundled_skill_manager_test.dart` and `docs/qa_maintenance/bundled_product_skills_qa.md:19` to include `sanad-planner`; run that test; update `docs/llms.txt`, and update another owning doc only where a statement actually became stale.
+- [x] Commit the skill and this task file; move the task file to `docs/plans/tasks/done/142-t7-planner-skill.md`.
 
 ## Acceptance Criteria
 
-- [ ] Given the skill and the onboarding document, when an agent reads the skill, then it can create a D8 card, a linked D9 Decision card, set rank, and link the task file without further instruction and without tracker-specific commands in repository text.
-- [ ] Given an owner preference for a language, when the Planner writes a summary, decision, or option, then that text renders in the owner's language and agent-facing detail stays English; no fixed owner-facing language or pretranslated option exists in the skill.
-- [ ] Given a chat decision, when the owner gives it, then it is recorded immediately on the canonical linked Decision card with no re-approval; given a D4 rank judgment, when the Planner schedules, then it sets rank without approval.
-- [ ] Given an unapproved import batch, then nothing is created or moved; given an approved batch, then exactly the ten items shown (title, short summary, priority rank) are created or moved and the next batch is confirmed fresh.
-- [ ] Given a decision wait, when ranked in the decision view, then the decisions blocking the most workflow appear first, and the "other answer" option is last and rendered in the owner's language.
-- [ ] Given any changed repository file, when scanned for tracker product names, identifiers, endpoints, or commands, then none is found.
-- [ ] Given the Planner is bundled, when the generator and its test run, then generated data matches the skill source, `sanad-planner` appears once in `agent/bundled_skills.json`, and bounded `fvm dart analyze` passes.
+- [x] Given the skill and the onboarding document, when an agent reads the skill, then it can create a D8 card, a linked D9 Decision card, set rank, and link the task file without further instruction and without tracker-specific commands in repository text.
+- [x] Given an owner preference for a language, when the Planner writes a summary, decision, or option, then that text renders in the owner's language and agent-facing detail stays English; no fixed owner-facing language or pretranslated option exists in the skill.
+- [x] Given a chat decision, when the owner gives it, then it is recorded immediately on the canonical linked Decision card with no re-approval; given a D4 rank judgment, when the Planner schedules, then it sets rank without approval.
+- [x] Given an unapproved import batch, then nothing is created or moved; given an approved batch, then exactly the ten items shown (title, short summary, priority rank) are created or moved and the next batch is confirmed fresh.
+- [x] Given a decision wait, when ranked in the decision view, then the decisions blocking the most workflow appear first, and the "other answer" option is last and rendered in the owner's language.
+- [x] Given any changed repository file, when scanned for tracker product names, identifiers, endpoints, or commands, then none is found.
+- [x] Given the Planner is bundled, when the generator and its test run, then generated data matches the skill source, `sanad-planner` appears once in `agent/bundled_skills.json`, and bounded `fvm dart analyze` passes.
 
 ## Definition of Done
 
-- [ ] `.agents/skills/sanad-planner/` contains `SKILL.md` (role/dialogue, compact templates, links/numbering, status limits, bulk-import steps) and `LICENSE` (MIT).
-- [ ] Paper cases (immediate chat decision, approved/unapproved batch) recorded in the task file.
-- [ ] D1 scan clean (including generated content); D33 check clean; generator test and bounded `fvm dart analyze` pass; generated bundle committed with the skill edit.
-- [ ] Task file moved to `docs/plans/tasks/done/`; `docs/llms.txt` updated; commits use the repository identity with no attribution lines.
+- [x] `.agents/skills/sanad-planner/` contains `SKILL.md` (role/dialogue, compact templates, links/numbering, status limits, bulk-import steps) and `LICENSE` (MIT).
+- [x] Paper cases (immediate chat decision, approved/unapproved batch) recorded in the task file.
+- [x] D1 scan clean (including generated content); D33 check clean; generator test and bounded `fvm dart analyze` pass; generated bundle committed with the skill edit.
+- [x] Task file moved to `docs/plans/tasks/done/`; `docs/llms.txt` updated; commits use the repository identity with no attribution lines.
+
+## Verification Evidence
+
+- Decision review against D1 (intents only, no product/identifier/endpoint/command), D3/D4 (Planner shapes and sets rank; no execution/closure writes), D6 (badge contract with `Role — TAG`, uppercase four-plus-four tag, case-insensitive, nothing after), D8–D12 (templates, links, numbering, content split), D27 (immediate chat decision), D28 (batches of ten with fresh approval), D33 (owner language from machine-local preferences, no fixed language): skill body matches each statement.
+- D1 scan over `.agents/skills/sanad-planner/`, this task file, and the regenerated `agent/lib/capabilities/skills/generated_bundled_skills.dart`: no tracker product name, identifier, endpoint, or concrete command found.
+- `cd agent && fvm dart run tool/generate_bundled_skills.dart` — `Generated lib/capabilities/skills/generated_bundled_skills.dart: 8 skills, 63 files.`
+- `cd agent && TMPDIR=/Volumes/Storage/development/.tmp-tests fvm dart test test/tool/generate_bundled_skills_test.dart test/capabilities/skills/bundled_skill_manager_test.dart` — 23 tests passed.
+- `cd agent && fvm dart analyze` — no issues found.
 
 Out of scope follow-ups: T5 reconciles the legacy local path; T4 aligns badge filtering; T18 runs the live cycle.
