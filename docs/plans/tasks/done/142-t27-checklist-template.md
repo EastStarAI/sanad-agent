@@ -48,9 +48,14 @@ skill points to it, and the governance validator rejects personal data in it.
 - [x] Record the plan in this file and commit it; back up to `gitlab`.
 
 ### G1 — Checklist template reference (25 min)
-- [x] Create `.agents/skills/sanad-orchestrator/references/checklist-template.md` with the source's
+- [ ] Create `.agents/skills/sanad-orchestrator/references/checklist-template.md` with the source's
   headings and tables in order, both mode variants, symbolic example rows only.
-- [x] Mark every table "Sanad example — adapt with the user" with a one-line hint.
+  - Reopened (review r1 SHOULD-FIX): the mode instructions must say which runtime facts stay in
+    both modes and which work sections (including `Finished` and the items folder) are local-only,
+    and that the tracker work-state view is transient, not stored.
+- [ ] Mark every table "Sanad example — adapt with the user" with a one-line hint.
+  - Reopened (review r1 SHOULD-FIX): the Roles example cells must reference the roles manifests
+    instead of per-role skill lists a new coordinator could copy and follow.
 - [x] Scan the file: no tracker product name (D1), no real path, host, email, UUID, IPv4, duckdns
   host, device/provider identifier.
 
@@ -60,9 +65,13 @@ skill points to it, and the governance validator rejects personal data in it.
 - [x] Leave T28's concurrent edits alone; resolve the stale T14 sentences only at the final merge.
 
 ### G3 — Governance scan and fixture (25 min)
-- [x] Extend `scripts/community/validate_governance.rb` with the template scan and its patterns.
-- [x] Add the bad-line fixture and assert in the validator that it is rejected while the real
+- [ ] Extend `scripts/community/validate_governance.rb` with the template scan and its patterns.
+  - Reopened (review r1 BLOCKER): the Windows home-path expression must match drive letters and
+    the `Users` component case-insensitively, with a directory boundary.
+- [ ] Add the bad-line fixture and assert in the validator that it is rejected while the real
   template is accepted.
+  - Reopened (review r1 BLOCKER): a separate lowercase Windows-path assertion must exist so the
+    uppercase fixture line cannot mask a regression.
 
 ### G4 — Verification (20 min)
 - [x] From `agent/`: `fvm dart run tool/generate_bundled_skills.dart`, then
@@ -78,11 +87,13 @@ skill points to it, and the governance validator rejects personal data in it.
 
 ## Acceptance Criteria
 
-- [x] Given the template file, when read, then it has the source's headings and tables in the same
+- [ ] Given the template file, when read, then it has the source's headings and tables in the same
   order, both mode variants, and only symbolic values; every table is marked as the Sanad example
   with a hint.
-- [x] Given the governance validator, when the fixture with a bad line runs, then it fails naming
+  - Reopened (review r1 SHOULD-FIX): both mode variants and the Roles example cells.
+- [ ] Given the governance validator, when the fixture with a bad line runs, then it fails naming
   the pattern; when the real template runs, then it passes.
+  - Reopened (review r1 BLOCKER): lowercase Windows drive form and directory boundary.
 - [x] Given `sanad-orchestrator/SKILL.md`, when read, then §7 has exactly one pointer line to the
   template.
 - [x] Given the bundled skill output, when regenerated, then it matches the committed file and its
