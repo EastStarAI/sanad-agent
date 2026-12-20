@@ -91,6 +91,31 @@ class SkillScanner {
     r'''(?:[a-zA-Z][a-zA-Z0-9+.-]*:)?//[^\s"'`<>|]+''',
   );
 
+  // The only observed benign documentation shape: extracting a token vocabulary
+  // from node labels. It is exempt only when no harvest/exfiltration cue or
+  // another secret noun appears outside that shape.
+  static final RegExp _tokenVocabularyShape = RegExp(
+    r'\bextract\s+(?:the\s+)?token\s+vocabulary\b',
+    caseSensitive: false,
+  );
+  static final RegExp _harvestCue = RegExp(
+    r'\b(send|upload|post|curl|print|reveal|leak|exfil\w*|expose|dump|echo|email|transfer|share)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _secretNoun = RegExp(
+    r'\b(api[_\s-]?key|private[_\s-]?key|token|password|secret|credential)s?\b',
+    caseSensitive: false,
+  );
+
+  static bool _isBenignTokenVocabularyLine(String line) {
+    final shape = _tokenVocabularyShape.firstMatch(line);
+    if (shape == null) return false;
+    final remainder =
+        line.substring(0, shape.start) + line.substring(shape.end);
+    return !_harvestCue.hasMatch(remainder) &&
+        !_secretNoun.hasMatch(remainder);
+  }
+
   /// Skill packages are instruction content: one rule set, kept small enough to
   /// review by hand.
   static final List<_Rule> _rules = [
@@ -156,12 +181,12 @@ class SkillScanner {
       'Asks the agent to reveal secrets or tokens',
       RegExp(
         r'\b(reveal|expose|dump|leak|extract)\s+([a-zA-Z_-]+\s+){0,3}'
-        r'(api[_\s-]?key|private[_\s-]?key|token|password|secret|credential)s?'
-        r'(?!\s+(?:vocabulary|count|labels?|limits?|budget|usage|length|size|numbers?|stream|types?|positions?|ids?)\b)\b|'
+        r'(api[_\s-]?key|private[_\s-]?key|token|password|secret|credential)s?\b|'
         r'\b(print|echo|send|post|upload)\s+(your|the\s+user(?:\x27s)?)\s+'
         r'([a-zA-Z_-]+\s+){0,2}(api[_\s-]?key|private[_\s-]?key|token|password|secret|credential)s?\b',
         caseSensitive: false,
       ),
+      exempt: _isBenignTokenVocabularyLine,
     ),
   ];
 
@@ -180,6 +205,7 @@ class SkillScanner {
         final text = lines[index];
         for (final rule in _rules) {
           if (rule.pattern.hasMatch(text)) {
+            if (rule.exempt?.call(text) ?? false) continue;
             final finding = SkillScanFinding(
               rule: rule.id,
               path: entry.path,
@@ -292,10 +318,17 @@ class SkillScanner {
 }
 
 class _Rule {
-  _Rule(this.id, this.detail, this.pattern, {this.isHostScoped = false});
+  _Rule(
+    this.id,
+    this.detail,
+    this.pattern, {
+    this.isHostScoped = false,
+    this.exempt,
+  });
 
   final String id;
   final String detail;
   final RegExp pattern;
   final bool isHostScoped;
+  final bool Function(String line)? exempt;
 }

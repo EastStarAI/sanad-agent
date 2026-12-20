@@ -73,20 +73,23 @@ only after its own `--version` prints that exact line:
    ```
 
    Pip bakes the temp venv's absolute path into the `$tmp/bin/*` script
-   shebangs, so a venv renamed without repair fails with a bad interpreter.
-   After that check passes, rewrite each script shebang to the final path
-   before publishing:
+   shebangs (or, for paths over pip/distlib's 127-character limit, into the
+   `/bin/sh` `'''exec' ...` wrapper's interpreter line), so a venv renamed
+   without repair fails with a bad interpreter. After that check passes,
+   replace the temp interpreter path in every script under `$tmp/bin` with the
+   final path before publishing:
 
    ```bash
    "$tmp/bin/python" - "$tmp/bin" "$GRAPHIFY_VENV/bin" <<'PY'
    import pathlib, sys
    src, dst = sys.argv[1], sys.argv[2]
+   old = (src + "/python").encode()
+   new = (dst + "/python").encode()
    for p in pathlib.Path(src).iterdir():
        if p.is_file() and not p.is_symlink():
            b = p.read_bytes()
-           old = ("#!" + src + "/python").encode()
-           if b.startswith(old):
-               p.write_bytes(("#!" + dst + "/python").encode() + b[len(old):])
+           if old in b:
+               p.write_bytes(b.replace(old, new))
    PY
    ```
 
@@ -97,7 +100,8 @@ only after its own `--version` prints that exact line:
    and remove `$tmp`. Between moving the old env aside and renaming the temp
    directory, a concurrent role sees no env and fails closed (or rebuilds),
    never a half-built env. Remove `$tmp` on any failure. Then re-check
-   `"$GRAPHIFY_BIN" --version`. On install failure, a still-wrong version, or a
+   `"$GRAPHIFY_BIN" --version` and require the exact line before treating the
+   install as verified. On install failure, a still-wrong version, or a
    missing binary after install, record the reason and install hint, mark the
    prerequisite missing, and continue with direct source search — do not query
    the graph.
@@ -123,16 +127,19 @@ merge into a partial destination.
 
 - Existing graph: if `$DEST/graph.json` is a real file inside `$ROOT`, skip the
   copy and refresh incrementally.
-- No parent graph: when this checkout and no ancestor checkout has a graph, bootstrap with
+- No parent graph: when the exact parent checkout has no graph or its graph is not
+  current for the parent commit, bootstrap with
   `GRAPHIFY_NO_BACKUP=1 GRAPHIFY_NO_AUTO_REFRESH=1 "$GRAPHIFY_BIN" extract . --code-only`
   from `$ROOT` (two-minute time-box). Before bootstrapping, `$DEST` must be
   absent or an empty real directory; reject a non-empty directory with no
   `graph.json`.
-- Parent graph copy: pick the base-branch checkout (primary checkout by default,
-  or the plan-branch worktree for a plan task); when the plan-branch worktree has no
-  `graphify-out/`, fall back to the nearest ancestor checkout that has one (the primary
-  checkout) and refresh incrementally, never a full rebuild while any ancestor graph
-  exists. Reject the copy if any of
+- Parent graph copy: pick only the exact checkout of the branch this worktree was
+  cut from (the parent/base branch; primary checkout for `main`, or the plan-branch
+  worktree for a plan task), and copy only when that parent graph is current for the
+  parent's commit (verify via the graph manifest/recorded commit or the non-query
+  freshness check); if the parent has no graph or its graph is not current, build this
+  task's own graph with code-only `extract` instead — never copy another branch's or an
+  older graph. Reject the copy if any of
   `graph.json`, `manifest.json`, `.graphify_labels.json`, `.graphify_root`,
   `GRAPH_REPORT.md`, or any nested `cache/` entry is a symlink or resolves
   outside that checkout. Copy only those artifacts into a fresh temp directory
