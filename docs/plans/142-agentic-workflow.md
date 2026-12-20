@@ -173,6 +173,24 @@ holds cards, decisions and status; each machine holds only its own disposable st
   All changes to one card inside the tracker's aggregation window form one line; badged comments
   and cards without the reader's tag are dropped; a catch-up after waking is one summary line per
   changed card. (T4, T23)
+- **D39 — Work-state mode is optional.** The coordinator's single machine-local checklist starts
+  with a mode line: `local` or `tracker`. In `local` mode the checklist keeps active tasks, queue,
+  owner waits and work decisions, and the local work-items folder holds task detail, exactly as
+  today. In `tracker` mode those sections and that folder are not kept: the card is canonical
+  (D27), and the checklist holds only this machine's runtime facts, the owner's standing
+  permissions and the configuration tables. No skill forces a tracker. The owner's two commands
+  stay the same in both modes: update the checklist before compaction; read the coordinator skill
+  and the checklist after it. (T14, T26)
+- **D40 — One-command checklist in tracker mode.** In `tracker` mode one command returns the
+  checklist with the live work state already filled in, so recovery after compaction is one call.
+  It makes one filtered tracker request with a short timeout (about five seconds); on any failure
+  (offline, service down, refused key) it still returns the checklist with a wrapped error block
+  and the last good snapshot marked stale with its age, and no dispatch happens until a refresh
+  succeeds. Work state is grouped by status, one short line per card, at most 15 cards per status
+  (configurable in the mode line), and an overflow line gives the count plus the exact filter
+  command; Backlog, Closed and deferred cards are counts only; the whole checklist stays within its
+  size cap. It returns the inbox cursor so the watcher continues without duplicates. The code lives
+  in the tracker CLI, not in a skill. (T26)
 
 ## Tasks
 
@@ -197,7 +215,7 @@ its short task file as its first step. Machine-local tasks change no repository 
 | T11 | General tester skill | repository (plan branch) | study of similar skills → writer → reviewer | — |
 | T12 | Shared test runner: one command, queue switch, then a one-day trial and report | repository (`main`) | study → writer → reviewer, then a one-day trial | — |
 | T13 | Supervisor single-instance guard | repository (`main`) | one agent | — |
-| T14 | Machine-local coordinator files in Markdown and the move of today's checklist content into them | machine-local | one agent | T8 |
+| T14 | Coordinator checklist per D39: one file with the mode line, fixed headings and tables (D26), condensed under its size cap; no split into several files | machine-local | one agent | T8 |
 | T15 | Companion-repository skills study, symlink every public skill, remove competing copies | companion repository | study → writer | T7–T11 |
 | T16 | Restore earlier issues into the tracker: drop every item confirmed implemented and merged, then show the rest to the owner in priority-ranked batches of ten, moved after approval | machine-local | one agent per batch | T3 |
 | T17 | Move deferred and undone local work items (including reports extracted from the Sanad databases on each machine) the same way, after the same done-and-merged check | machine-local | one agent per batch | T3 |
@@ -209,6 +227,7 @@ its short task file as its first step. Machine-local tasks change no repository 
 | T23 | Supervisor external event source (D38): one generic watch option, no tracker code, survives a failing source | repository | writer → reviewer | T4 |
 | T24 | Keep the main branch's code graph current: the test queue rebuilds it (code only) after each green landing; no routine document indexing | repository | one agent | T19 |
 | T25 | Tracker CLI (D36): generated with the CLI-Anything skill, gates from a machine-local task file | machine-local | one agent | — |
+| T26 | One-command checklist for tracker mode (D40) in the tracker CLI, with caps, timeout, wrapped errors and stale snapshot | machine-local | one agent | T3, T14, T25 |
 
 Deferred to tracker cards: a machine-wide seat ceiling through one shared supervisor; a
 portability report for other projects.
@@ -232,7 +251,7 @@ portability report for other projects.
 
 ## Definition of Done
 
-- [ ] T1–T25 closed with their own evidence; deferred items exist as tracker cards.
+- [ ] T1–T26 closed with their own evidence; deferred items exist as tracker cards.
 - [ ] Skills updated in the same change as each rule; no rule duplicated across skills.
 - [ ] Focused tests and analyzers pass for repository tasks; hosted CI usage follows D14–D15.
 - [ ] This plan moved to `docs/plans/done/` and `docs/llms.txt` updated.
