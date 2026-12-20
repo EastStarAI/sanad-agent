@@ -5,11 +5,11 @@ description: Prepare and deliver a focused Sanad pull request through an isolate
 
 # Sanad Pull Request Lifecycle
 
-Use this skill after work is accepted and scoped. It may prepare local changes and a review handoff, but it must not push, merge, close an Issue, delete a branch, or mutate repository settings without explicit authorization.
+Use this skill after work is accepted and scoped. It is the single owner of the landing sequence and of the backup push after a merge. It may prepare local changes and a review handoff, but it must not push, merge, close an Issue, delete a branch, or mutate repository settings without explicit authorization. A tracker card or a brief can convey explicit human authorization for named actions; having a card never grants authorization by itself.
 
 ## Delegated Gate Flow
 
-In the delegated three-role workflow, open a **Draft PR after the first accepted gate** so CI runs on every push. Draft-to-Ready conversion, merge, and protected labels remain authorization boundaries unless the brief granted them up front. Mandatory `type/*` and `comp/*` labels are never deferred to review or to merge time.
+In the delegated workflow (writer produces the change, reviewer reviews it, the coordinator verifies and lands it), open a **Draft PR after the first accepted gate** so CI runs on every push. Draft-to-Ready conversion, merge, and protected labels remain authorization boundaries unless the brief or a decision in force granted them up front. Mandatory `type/*` and `comp/*` labels are never deferred to review or to merge time.
 
 ## Label Gate
 
@@ -44,9 +44,11 @@ An unlabeled pull request is an incomplete deliverable, not a cosmetic gap: with
 2. Add focused tests and run the affected analyzer. Keep verification output bounded while preserving exit status.
 3. Review the full diff and scan for secrets, personal paths, private infrastructure, generated output, and dependency changes.
 4. Update the owning task checklist and evidence only after verification. When a task or plan is completed as part of the PR, move its file via `git mv` (task plan from `docs/plans/tasks/<name>.md` to `docs/plans/tasks/done/<name>.md`, or roadmap/major plan from `docs/plans/<name>.md` to `docs/plans/done/<name>.md`) and include the file relocation in the PR commit. This move is a merge precondition; a completed plan still in the active folder blocks merge.
-5. Use a Conventional Commits pull-request title. The human PR will be squash merged, so the title must describe the final commit.
-6. Write the pull request with Problem/Goal, linked `Closes #...`, Changes, Verification, risk, cross-platform impact, documentation, and rollback.
-7. Apply the mandatory labels before creating the pull request, following the Label Gate above: exactly one `type/*` and at least one `comp/*`, plus `platform/*` only when the scope is platform-specific and `size/*` when the size is material. For any required protected positive-review label (`maintainer-reviewed`, `security-reviewed`, or `release-reviewed`), report why it is required and ask the responsible maintainer for explicit authorization after presenting the review evidence; never add a protected label merely to make CI pass. If authorization is withheld or unavailable, leave the label absent and report the merge blocker.
+5. Commit inside the owning checkout or worktree with a descriptive, plan-referenced message.
+6. Push the branch (the review head) to the authorized remote once before opening or updating the pull request. When the brief restricts pushes — for example local mode where only a backup remote is named and the hosting remote is unavailable — follow that restriction instead.
+7. Use a Conventional Commits pull-request title. The human PR will be squash merged, so the title must describe the final commit.
+8. Write the pull request with Problem/Goal, linked `Closes #...`, Changes, Verification (including any large deviation from the task file's size estimate), risk, cross-platform impact, documentation, and rollback.
+9. Apply the mandatory labels before creating the pull request, following the Label Gate above: exactly one `type/*` and at least one `comp/*`, plus `platform/*` only when the scope is platform-specific and `size/*` when the size is material. For any required protected positive-review label (`maintainer-reviewed`, `security-reviewed`, or `release-reviewed`), report why it is required and ask the responsible maintainer for explicit authorization after presenting the review evidence; never add a protected label merely to make CI pass. If authorization is withheld or unavailable, leave the label absent and report the merge blocker.
 
 ## Release Delivery Route
 
@@ -100,6 +102,6 @@ No broad merge framework is introduced here: these are the smallest fail-closed 
 
 Before merge, update the branch from current `main`, inspect the complete resulting diff, rerun affected checks, resolve review conversations, and confirm the mandatory non-protected label set (exactly one `type/*`, at least one `comp/*`, plus any `platform/*` or `size/*` that reflects the change) together with the protected labels and `All required checks pass`. Confirm the merge precondition: the completed task plan or plan has been moved to its `done/` folder and `docs/llms.txt` is updated. Preserve human attribution through Git authorship, appropriate `Co-authored-by` trailers, and release notes.
 
-Check `BEHIND` first, before any CI wait — never wait for CI on a behind head. A branch that falls behind cannot merge, because `main` requires the head to contain the current `main` tip. The merge sequence is: `gh pr update-branch <number>` → CI once → protected-label re-check → `gh pr merge <number> --squash --match-head-commit <sha>` → remove the worktree and branch. After each merge, update the next queued PRs at once so their CI runs in parallel. A rejection because the branch moved again restarts the sequence, at most three times; then stop and report the blocker rather than looping.
+Check `BEHIND` first, before any CI wait — never wait for CI on a behind head. A branch that falls behind cannot merge, because `main` requires the head to contain the current `main` tip. The merge sequence is: `gh pr update-branch <number>` → CI once → protected-label re-check → `gh pr merge <number> --squash --match-head-commit <sha>` → push the merged target branch to the configured backup remote → remove the worktree and branch. The backup push happens after every successful merge, on any branch, before cleanup; a failed backup push leaves the delivery incomplete and is reported, never silently ignored. After each merge, update the next queued PRs at once so their CI runs in parallel. A rejection because the branch moved again restarts the sequence, at most three times; then stop and report the blocker rather than looping.
 
 Squash merge only after the required human decision. Then verify the final commit and linked Issue state, and delete the branch only when authorized. No lifecycle step that merges, closes work, or changes protection may run without explicit authorization.
