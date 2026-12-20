@@ -39,10 +39,12 @@ fi
 
 for workflow in ci.yml macos-full-suite.yml; do
   path="$root/.github/workflows/$workflow"
+  # shellcheck disable=SC2016  # the literal workflow call is the pattern
   if ! grep -Fq 'scripts/ci/pr_label_check.sh "$PR_NUMBER" ci-full' "$path"; then
     echo "pr-label test: $workflow does not call the shared label check" >&2
     exit 1
   fi
+  # shellcheck disable=SC2016  # the literal invalid endpoint is the pattern
   if grep -Fq 'pulls/$PR_NUMBER/labels' "$path"; then
     echo "pr-label test: $workflow still reads the invalid /labels endpoint" >&2
     exit 1
@@ -134,7 +136,9 @@ for (( i = 0; i < total_cases; i++ )); do
     failed=$((failed + 1))
     echo "FAIL  $name — $reason"
     if [[ -n "$stderr" ]]; then
-      sed 's/^/        /' <<<"$stderr"
+      while IFS= read -r line; do
+        printf '        %s\n' "$line"
+      done <<<"$stderr"
     fi
   fi
 done

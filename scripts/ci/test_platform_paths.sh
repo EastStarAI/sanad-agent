@@ -21,12 +21,10 @@ macos_workflow="$root/.github/workflows/macos-full-suite.yml"
   echo "platform-path test: missing ${patterns_file#"$root"/}" >&2
   exit 2
 }
-for tool in ruby; do
-  command -v "$tool" >/dev/null 2>&1 || {
-    echo "platform-path test: $tool is required" >&2
-    exit 2
-  }
-done
+command -v ruby >/dev/null 2>&1 || {
+  echo "platform-path test: ruby is required" >&2
+  exit 2
+}
 
 if ! grep -Fq 'scripts/ci/platform_paths.txt' "$ci_workflow"; then
   echo "platform-path test: ci.yml does not read the shared platform path file" >&2

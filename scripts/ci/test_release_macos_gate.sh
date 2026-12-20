@@ -174,7 +174,9 @@ for (( i = 0; i < total_cases; i++ )); do
     failed=$((failed + 1))
     echo "FAIL  $name — $reason"
     if [[ -n "$output" ]]; then
-      sed 's/^/        /' <<<"$output"
+      while IFS= read -r line; do
+        printf '        %s\n' "$line"
+      done <<<"$output"
     fi
   fi
 done
