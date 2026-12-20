@@ -17,13 +17,14 @@ _Change ONLY on the owner's direct order._
 
 | Role | Skills to load | Permission | Agent | Provider / model | Thinking |
 |---|---|---|---|---|---|
-| Study | owning `AGENTS.md`; the reference-grounding skill when references help | read-only; no edits, commits or pull requests | `sanad` | `<provider-id>` / `<model>` | max |
-| Writer | `sanad-agentic-developer`; `sanad-pull-request-lifecycle` | own worktree; commit; open a pull request; no merge | `sanad` | `<provider-id>` / `<model>` | max |
-| Reviewer | `sanad-pull-request-review` | read; small `review:` commit only | `sanad` | `<provider-id>` / `<model>` | medium |
-| Merge | `sanad-pull-request-lifecycle`; `sanad-repository-maintainer` | update the branch, resolve conflicts, merge, remove the worktree | `sanad` | `<provider-id>` / `<model>` | max |
+| Study | recorded roles manifest → role `study` | read-only; no edits, commits or pull requests | `sanad` | `<provider-id>` / `<model>` | max |
+| Writer | recorded roles manifest → role `writer` | own worktree; commit; open a pull request; no merge | `sanad` | `<provider-id>` / `<model>` | max |
+| Reviewer | recorded roles manifest → role `reviewer` | read; small `review:` commit only | `sanad` | `<provider-id>` / `<model>` | medium |
+| Merge | recorded roles manifest → role `merge` | update the branch, resolve conflicts, merge, remove the worktree | `sanad` | `<provider-id>` / `<model>` | max |
 
-_Sanad example — adapt with the user: keep only the roles you actually run, and let each role's
-skills come from the recorded roles lists._
+_Sanad example — adapt with the user: keep only the roles you actually run; each role's skills are
+resolved from the recorded roles manifests (`agent/skill_roles.json`, `agent/external_skills.json`),
+never copied into this table._
 
 Pinned sessions keep their route.
 
@@ -77,6 +78,9 @@ memory, and each Test Home gets its own port and worktree._
 
 ## Live state
 
+_Rows describing this machine are runtime facts kept in both modes; the priority line is
+local-mode work state._
+
 - **`<MODE>` (owner `<date>`):** `<integration branch, backup remote, and what replaces the
   hosting service in this mode>`.
 - **TOP PRIORITY: `<plan>`** → read `items/<plan>.md` FIRST, its STATE SNAPSHOT at the end. Plan
@@ -127,8 +131,17 @@ to the archive._
 
 ## Work sections by mode
 
-`local` mode keeps Live state, Active tasks, Waiting on the owner, Decisions in force, Queue and
-the Items folder index, with task detail in the items folder. `tracker` mode keeps only runtime
-facts, standing permissions and the configuration tables: those work sections and the items folder
-are not kept (the card is canonical), and one command fills the live work state (D40). Both modes:
-update the checklist before compaction; read the coordinator skill and the checklist after it.
+Both modes keep the configuration tables, `User & machine`, and the machine runtime facts in
+`Live state`: the mode line, each environment's running or stopped state, and the primary runtime
+commit. The priority line in `Live state` is work state, not a runtime fact.
+
+`local` mode also keeps the work sections — `Active tasks`, `Waiting on the owner`, `Decisions in
+force`, `Queue`, `Finished` — and the items folder index, with task detail in the items folder.
+
+`tracker` mode drops those work sections and the items folder (the card is canonical). Its work
+state is not stored in the checklist: one command builds a transient view grouped by status (at
+most `cards-per-status` cards per status) each time the checklist is read (D40), and on refresh
+failure the last good snapshot is shown marked stale with its age (D40).
+
+Both modes: update the checklist before compaction; read the coordinator skill and the checklist
+after it.

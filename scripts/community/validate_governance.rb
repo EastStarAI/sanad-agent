@@ -20,7 +20,7 @@ REQUIRED_GROUPS = {
 SKILL_TEMPLATE = '.agents/skills/sanad-orchestrator/references/checklist-template.md'
 SKILL_TEMPLATE_FIXTURE = 'scripts/community/fixtures/checklist-template-personal-data.md'
 PERSONAL_DATA_PATTERNS = {
-  'absolute user path' => %r{(?:\A|[^A-Za-z0-9])/(?:Users|home)/|C:\\Users},
+  'absolute user path' => %r{(?:\A|[^A-Za-z0-9])/(?:Users|home)/|[A-Za-z]:[\\/]+(?i:Users)[\\/]},
   'email address' => /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/,
   'UUID' => /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i,
   'IPv4 address' => /\b(?:\d{1,3}\.){3}\d{1,3}\b/,
@@ -158,6 +158,12 @@ PERSONAL_DATA_PATTERNS.each_key do |name|
   next if fixture_violations.any? { |violation| violation.start_with?("#{name} at line ") }
   fail_validation("personal-data fixture does not exercise #{name}")
 end
+
+# The uppercase fixture line alone cannot prove case handling: assert the
+# lowercase Windows drive form and the directory boundary directly.
+windows_home = PERSONAL_DATA_PATTERNS['absolute user path']
+fail_validation('personal-data scan must reject a lowercase Windows home path') unless 'c:\\Users\\example\\project'.match?(windows_home)
+fail_validation('personal-data scan must require a directory boundary after Users') if 'c:\\Usersettings\\example'.match?(windows_home)
 
 roles_manifest_path = File.join(ROOT, 'agent/skill_roles.json')
 fail_validation('missing repository skill roles manifest agent/skill_roles.json') unless File.file?(roles_manifest_path)
