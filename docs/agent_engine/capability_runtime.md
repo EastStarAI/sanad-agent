@@ -273,6 +273,28 @@ relative paths, and undeclared hosts remain blocked. Rules that are not host-sco
 secret harvesting) are never suppressed. Packages passing solely through declared host
 allowances record the distinct verdict `allowed` and their declared host list in provenance.
 
+### External least-effort skill manifest
+
+`agent/external_skills.json` is the tracked source of external skills that roles
+load from Home instead of bundling. Each entry records `id`, `source`
+(`owner/repo`), `tag`, `commit`, `sub_path`, `license`, `license_file`, and the
+`roles` list that loads the skill.
+
+Install one entry on a machine with the existing installer:
+
+1. Read the values from the entry and confirm the tag resolves to the recorded
+   commit: `git ls-remote https://github.com/<owner>/<repo> 'refs/tags/<tag>^{}'`
+   (or the tag ref itself for a lightweight tag) equals `commit`.
+2. Run `sanad skills add <source> --skill <id> --ref <commit> --sub-path <sub_path>`
+   with no `--force` and no `--allow-flagged`.
+3. If the sub-path install carries no root licence file, keep `<license_file>`
+   from the same commit beside the Home install
+   (`<SANAD_HOME>/skills/<id>/<license_file>`).
+
+The installed provenance in `.sanad-skills.json` records the source, the commit
+as `ref`, the sub-path, and the scanner verdict. The upstream skill is never
+edited or copied into the repository.
+
 ## Platform Tools
 
 Platform-provided tools are explicit, turn-scoped contracts. Their specifications

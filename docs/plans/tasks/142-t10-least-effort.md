@@ -136,6 +136,18 @@ never duplicated.
       file at that commit; the full MIT `LICENSE` notice is present; neither the
       skill nor the notice is vendored or bundled in the repository. If the fetch
       cannot run, leave this proof open and record why.
+      **OPEN — install blocked by the existing installer's archive cap.** Tag check
+      passed: `git ls-remote https://github.com/DietrichGebert/ponytail
+      'refs/tags/v5.4.0*'` returns commit `4b36f09c…`. `sanad skills add
+      DietrichGebert/ponytail --ref 4b36f09c2754e7663f93afe1ee8b79b684e59356 --skill
+      ponytail --sub-path skills/ponytail --home <throwaway>` fails with `The archive
+      is larger than 5 MB.` (`skill_install_service.dart:140` cap; the upstream
+      tarball at that commit is 10,965,710 bytes, 12 MB on disk, mostly `assets/`
+      images outside `skills/ponytail`). No provenance entry is written. `agent/
+      external_skills.json` creates no dependency on the repository tree and
+      `ponytail` is not vendored or bundled there (checked with `git ls-files`).
+      Follow-up: the coordinator/owner decides whether to raise or sub-path-scope
+      the archive cap in a separate task with its own test.
 
 ### G2 — Empty reference list and grounding inventory (15m)
 - [ ] `docs/operations/reference_projects.md` created with frontmatter, one
