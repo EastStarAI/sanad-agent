@@ -31,9 +31,11 @@ The coordinator reports between phases and on every event in one fixed form, so 
 - [x] Write this task file with the goal, locked decisions, gates, acceptance criteria and the D44 size, weight, expected time and rationale; commit it on the task branch and back the branch up to the backup remote.
 
 ### G1 — Status form in the coordinator skill (15 min)
-- [ ] Add the D46 form to `sanad-orchestrator` §3 as one item, merging the existing items 2 and 5 (deferred list and assumptions; separate stages) instead of duplicating them.
-- [ ] Add the form's section names as one owner-preference line to `references/checklist-template.md` under `User & machine`.
-- [ ] Regenerate the bundled skills from `agent/` and run the focused bundle test, the governance validator and `git diff --check`.
+- [x] Add the D46 form to `sanad-orchestrator` §3 as one item, merging the existing items 2 and 5 (deferred list and assumptions; separate stages) instead of duplicating them.
+- [x] Add the form's section names as one owner-preference line to `references/checklist-template.md` under `User & machine`.
+- [x] Regenerate the bundled skills from `agent/` and run the focused bundle test, the governance validator and `git diff --check`.
+
+Evidence: `fvm dart run tool/generate_bundled_skills.dart` regenerated 8 skills / 64 files; the focused bundle test printed `All tests passed!` (12 tests); `validate_governance.rb` printed `Governance artifacts valid` (43 labels, 27 YAML files, 17 skill role records); `git diff --check` is clean.
 
 ### G2 — Delivery (10 min)
 - [ ] Merge the latest `plan/142-agentic-workflow`, resolve conflicts, rerun the checks.

@@ -64,6 +64,7 @@ memory, and each Test Home gets its own port and worktree._
 - **Language & refs:** `<owner's language>` for everything the owner sees (replies, progress,
   plans, dialogs); briefs and skills may stay English. Never a bare number: a short title in the
   owner's language, then the identifier.
+- **Status form:** `Running` / `Done since the last report` / `Next` / `Changed from what was agreed` / `Decisions needed`; `<the owner's wording preferences>`.
 - **Agents:** `<which agent each role runs on, and any agent that is forbidden or retired>`.
 - **Attribution:** `<the owner's commit and pull-request attribution preference>`.
 - **Private paths:** `<what is private, what must never be mutated, and which official command may
