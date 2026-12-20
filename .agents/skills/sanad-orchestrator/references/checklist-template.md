@@ -58,6 +58,7 @@ memory, and each Test Home gets its own port and worktree._
 ## User & machine
 
 - **Language & refs:** `<owner's language; how references are cited>`.
+- **Status form:** `Running` / `Done since the last report` / `Next` / `Changed from what was agreed` / `Decisions needed`, then its fixed closing line (nothing needed from the owner now, or the decision question when one is needed); `<the owner's language and wording preferences>`.
 - **Agents:** `<which agent each role runs on, and any agent that is forbidden or retired>`.
 - **Attribution:** `<the owner's commit and pull-request attribution preference>`.
 - **Private paths:** `<what is private, what must never be mutated, and which official command may
