@@ -131,9 +131,9 @@ so work proceeds as planned.
       **Evidence:** old upstream-derived 99-line file replaced by the 76-line Sanad-only
       wrapper; zero upstream section headings remain (`Routing`, `Context budget`,
       `Build and maintenance`, `Integrity`), no `/graphify` route or upstream reference
-      links, `graphify install` appears only as a prohibition; Home guide path
-      `~/.sanad/skills/graphify` is absent on this machine so no Home file was edited
-      (byte parity is proved later in G3/G4).
+      links, `graphify install` appears only as a prohibition; the default Home guide path
+      (`$SANAD_HOME/skills/graphify`, default `~/.sanad/skills/graphify`) is absent on this
+      machine so no Home file was edited (byte parity is proved later in G3/G4).
 - [x] Root `AGENTS.md` `## graphify` section is absent in full; `grep -n -i graphify AGENTS.md`
       is empty (exit 1); the file now ends after the §7 notes.
 - [x] `agent/external_skills.json` gains the `graphify` row from Locked decisions per T10's
@@ -168,6 +168,11 @@ so work proceeds as planned.
       `graphify --version` = `graphify 0.9.131`. Provision the pinned Home skill in the
       actual role Home using T10's recipe. Never install from a role outside the isolated
       G4 self-heal proof. Unavailable prerequisites leave the affected proof open.
+      **Writer dry-check state (not provisioned):** this machine's `graphify --version`
+      prints `graphify 0.9.13`, neither `uv` nor `pipx` is on `PATH`, and the Home guide at
+      `$SANAD_HOME/skills/graphify` (default `~/.sanad/skills/graphify`) is absent. Per the
+      brief the writer did not upgrade the CLI or install anything; the proof stays open for
+      the coordinator.
 
 ### G3 — Home install proof (15–20m, coordinator verification)
 - [ ] On a fresh throwaway Home, run T10's single recipe against the Graphify row; verify
@@ -176,6 +181,16 @@ so work proceeds as planned.
       install (`LICENSE`, `NOTICE`, `LICENSE-MIT`); T19 does not copy them manually. If
       T10's recipe does not, suspend G3 and record the required T10 recipe correction
       (pointing to its owner), rather than declaring the proof passed.
+      **Status — OPEN / SUSPENDED (T10 recipe dependency gap):** the tag check passed
+      (`git ls-remote` returns `refs/tags/v0.9.131` at
+      `05849b4d4fca94a4cba8b70501346720246106ed`, a lightweight tag), and upstream has
+      `LICENSE`, `NOTICE`, `LICENSE-MIT`, and `skills/graphify/SKILL.md` at that commit.
+      However T10's recipe step 3 keeps only the single `<license_file>` beside the Home
+      install (`docs/agent_engine/capability_runtime.md`, "External least-effort skill
+      manifest"); it does not install/reproduce `NOTICE` or `LICENSE-MIT`. Required T10
+      recipe correction (owner: T10 least-effort recipe, `capability_runtime.md`): retain
+      all legal files from the same commit beside the Home install (or add a manifest field
+      for companion legal files). T19 does not copy them manually and does not pass G3.
 - [ ] Record installer provenance (`.sanad-skills.json`: source, commit as `ref`, sub-path,
       scanner verdict); byte parity of installed `SKILL.md` and the full `references/` tree
       with upstream at that commit; all three legal files present; neither skill nor notices
@@ -215,13 +230,37 @@ so work proceeds as planned.
       unpinned upgrade, and never runs `graphify install`, falling back to direct source
       search. Self-install is allowed only from the wrapper. No live model suite or
       benchmark required.
+      **Status — OPEN (coordinator provisioning required):** writer bounded dry checks only:
+      manifest `roles` is `[study, writer, reviewer]`; only the wrapper, the shared
+      orchestrator directive, and the writer/reviewer direct pointers name Graphify (plus
+      the consistent implementer pointer), with no duplicated role list; the local Home
+      guide is absent and the installed CLI is `graphify 0.9.13`, so the missing-guide and
+      wrong-version fallbacks apply today. Primary-checkout graph baseline recorded
+      read-only for the later proof (`graphify-out` 1.4G, `cache` 214M; `graph.json`
+      49,758,139 bytes sha256 `6206b7ee164667fe53e763627f9790c6e9f5ac228b54982fa64706a8bf3e7a8f`;
+      `manifest.json` sha256 `66eef2357cb6bf189873f9953b76608988dc07536cca4c1684d65bb08fed8f67`;
+      `GRAPH_REPORT.md` sha256 `873dcdd719a1dbffd9188f56035701d1249e7f16f67db60d0d36ba568d578f20`).
+      No copy, update, or query was run and the CLI was not upgraded; the walkthrough,
+      graph copy/update, failure, and self-heal proofs stay open.
 
 ### G5 — Delivery (15m, writer)
-- [ ] `git diff --check`; generator `--check`; changed-text neutrality scan (no tracker
+- [x] `git diff --check`; generator `--check`; changed-text neutrality scan (no tracker
       product/IDs/endpoints, no locale choice, English agent-facing, no language hard-code);
       `scripts/lint_wiki.dart` if docs changed.
-- [ ] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated once; record
+      **Evidence:** `git diff --check` exit 0; generator `--check` printed `Bundled skills
+      valid: 8 skills, 63 files, b78fda8bb5f8e09b05fb0e5df5870ca2ae104a12f09d81c9e9e8936c1d325efc`;
+      added-line scan over the branch diff found no tracker product, identifier, endpoint,
+      or URL; `fvm dart scripts/lint_wiki.dart` reports 6 pre-existing errors in unrelated
+      docs (missing frontmatter in `docs/qa_maintenance/windows_client_tls_trust_troubleshooting.md`,
+      `windows_stt_production_crash_reproduction.md`, `mobile_new_account_onboarding_qa.md`,
+      `docs/technical/context_window_resolution.md`, and broken links in
+      `docs/qa_maintenance/release_verification.md` and `docs/technical/update_architecture.md`);
+      none is in a changed file.
+- [x] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated once; record
       pass/open with evidence for every gate; never mark an unrun proof passed.
+      **Evidence:** G0–G2 and G5 passed; G3 suspended (T10 recipe missing companion legal
+      files); G4 open pending coordinator provisioning; `docs/llms.txt` entry added; file
+      moved to `docs/plans/tasks/done/`.
 
 ## Acceptance Criteria
 - [ ] Given the manifest row, when T10's recipe runs in a fresh Home, then the tag resolves
