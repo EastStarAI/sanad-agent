@@ -1,8 +1,8 @@
 ---
 title: "Task 142-T29: Estimation and timing"
 status: "in_progress"
-current_gate: "G3"
-remaining_estimate: "65%"
+current_gate: "G6"
+remaining_estimate: "20%"
 base_branch: "plan/142-agentic-workflow"
 merge_into: "plan/142-agentic-workflow"
 size: L
@@ -126,33 +126,42 @@ and risk, never priority or rank. In tracker mode the same values live in the ca
 
 ### G3 — Task-file template fields (20m)
 
-- [ ] `sanad-agentic-developer` §2 records `size`, `weight`, `estimate_time`,
+- [x] `sanad-agentic-developer` §2 records `size`, `weight`, `estimate_time`,
       `estimate_lines`, `estimate_rationale`, the frozen-estimate rule, the separate
       re-estimate with reason, and the empty `## Timing` table with the fixed reason
       list and the value source (records, never typed by executors).
-- [ ] The minimal shape shows the new fields and the Timing table.
+- [x] The minimal shape shows the new fields and the Timing table.
 
 ### G4 — Planner estimation step and anchors (25m)
 
-- [ ] `sanad-planner` sets size, weight, expected time and rationale before work,
+- [x] `sanad-planner` sets size, weight, expected time and rationale before work,
       compares with the anchor tasks, splits at weight 8+, and states that weight is
       not priority or rank.
-- [ ] The anchors live in the machine-local `<delegate-root>/estimation-anchors.md`
+- [x] The anchors live in the machine-local `<delegate-root>/estimation-anchors.md`
       named by symbolic path (three or four finished tasks, for example weight 1, 3,
       8, each with its rationale); tracker mode uses `Size` and `Points`, local mode
       the task file.
-- [ ] `sanad-planner` points to the calibration report and `sanad-orchestrator`'s
+- [x] `sanad-planner` points to the calibration report and `sanad-orchestrator`'s
       landing step points to the timing command so the coordinator fills the table.
 
 ### G5 — Regeneration and bounded verification (25m)
 
-- [ ] From `agent/`: `fvm dart run tool/generate_bundled_skills.dart`, then the
+- [x] From `agent/`: `fvm dart run tool/generate_bundled_skills.dart`, then the
       generator test with bounded output.
-- [ ] From the supervisor skill directory: `node --test test/*_test.mjs` (or the
+- [x] From the supervisor skill directory: `node --test test/*_test.mjs` (or the
       focused timing test first) with bounded output.
-- [ ] `LANG=en_US.UTF-8 ruby scripts/community/validate_governance.rb`.
-- [ ] Neutrality scan (no tracker product, identifier, endpoint, command, fixed
+- [x] `LANG=en_US.UTF-8 ruby scripts/community/validate_governance.rb`.
+- [x] Neutrality scan (no tracker product, identifier, endpoint, command, fixed
       language, Arabic literal, private path) and `git diff --check`.
+
+#### Verification evidence (G5)
+
+- `cd agent && fvm dart run tool/generate_bundled_skills.dart` → `Generated lib/capabilities/skills/generated_bundled_skills.dart: 8 skills, 64 files.`
+- `cd agent && TMPDIR=<tmp-outside-repo> fvm dart test test/tool/generate_bundled_skills_test.dart` → 12 tests passed.
+- `cd agent && fvm dart analyze` → no issues found.
+- `cd .agents/skills/delegate-task-supervisor && TMPDIR=<tmp-outside-repo> node --test test/*_test.mjs` → 183 tests passed (including the 7 new timing tests).
+- `LANG=en_US.UTF-8 ruby scripts/community/validate_governance.rb` → `Governance artifacts valid: 43 labels, 27 YAML files, 3 contribution skills, 1 repository maintainer skill, 17 skill role records.`
+- Neutrality grep for absolute paths, URLs, emails, tracker product names, and Arabic literals over the docs diff → none; `git diff --check` → clean.
 
 ### G6 — Delivery (20m)
 
