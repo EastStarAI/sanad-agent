@@ -235,4 +235,3 @@ the isolation evidence behind parallel file shards and the executor seam.
   owns the scratch helper: marked ownership, disjoint roots, exclusion of
   generated/runtime state, COW fallback, untouched source, escaping-symlink
   rejection, and unsafe-input rejection.
-
