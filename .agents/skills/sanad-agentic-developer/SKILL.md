@@ -101,10 +101,21 @@ Every task file must include:
 6. **Current status:** frontmatter or a compact status section with the current gate and remaining-work estimate when the user requests progress tracking.
 7. **Last delivery item:** the final gate must end with moving the completed plan and recording it: `git mv` the task file from `docs/plans/tasks/<name>.md` to `docs/plans/tasks/done/<name>.md` (or a roadmap/major plan from `docs/plans/<name>.md` to `docs/plans/done/<name>.md`) and update `docs/llms.txt`. A completed task plan left in the active folder is not delivered.
 8. **Scope discipline:** never add compatibility or migration work for a feature that has never shipped.
+9. **Frontmatter keys:** required `base_branch` (the branch the work starts from) and `merge_into` (where the work lands: usually `main`, or a plan branch for plan tasks). Optional `sync_to` names a plan branch that pulls the change after it lands on `main` — the case of a task found inside a plan but owned by `main`.
+10. **Size estimate:** optional `estimate_lines` and `estimate_time` are a signal, never a cap. The writer continues past it and reports a large deviation.
+11. **OS testing flag:** optional `needs_testing_on` (an OS name) requests the full CI run for that OS.
+12. **UI screenshot:** a task that affects the UI attaches a screenshot to the tracker card before owner review.
 
 Use this minimal shape:
 
 ```markdown
+---
+base_branch: main
+merge_into: main
+estimate_lines: 80
+estimate_time: 45m
+---
+
 ## Goal
 ...
 
