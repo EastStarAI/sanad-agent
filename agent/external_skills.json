@@ -19,7 +19,7 @@
       "commit": "05849b4d4fca94a4cba8b70501346720246106ed",
       "sub_path": "skills/graphify",
       "license": "Apache-2.0",
-      "license_file": "LICENSE",
+      "license_file": ["LICENSE", "NOTICE", "LICENSE-MIT"],
       "recipe": "docs/agent_engine/capability_runtime.md#external-least-effort-skill-manifest",
       "roles": ["study", "writer", "reviewer"]
     }

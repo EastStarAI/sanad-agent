@@ -1,72 +1,151 @@
 ---
 name: graphify
-description: "Query or maintain a project's Graphify knowledge graph for codebase architecture, symbol relationships, impact analysis, and corpus exploration. Use for codebase questions when graphify-out/graph.json exists, or when the user explicitly asks to build, update, explain, or navigate a graph."
+description: "Sanad wrapper for the pinned Graphify CLI: verifies graphify 0.9.131, prepares a worktree-local code graph from the parent branch, and points to the project-local untracked usage guide."
 ---
 
 # Graphify (Sanad wrapper)
 
 ## Start here
 
-This is a discovery stub, not the usage guide. The usage guide is the unmodified
-upstream skill installed from the `graphify` row of `agent/external_skills.json`
-in the role's Sanad Home:
+This is a discovery stub, not the usage guide. The usage guide is the
+unmodified upstream skill installed from the pinned commit into the project's
+untracked tools directory beside the pinned CLI:
 
-- Guide: `${SANAD_HOME:-$HOME/.sanad}/skills/graphify/SKILL.md`
-- References: the `references/` directory beside that guide
+- Tools root: `<sanad root>/refrence_projects/.tools`, where `<sanad root>` is
+  printed by `.agents/skills/sanad-reference-grounding/scripts/resolve_sanad_root.sh`
+  (shared by all worktrees of this checkout)
+- Guide: `<tools root>/graphify-home/skills/graphify/SKILL.md`
+- References: `<tools root>/graphify-home/skills/graphify/references/`
+- Legal files: `<tools root>/graphify-home/skills/graphify.LICENSE`,
+  `graphify.NOTICE`, and `graphify.LICENSE-MIT`
+- Pinned CLI: `<tools root>/graphify-venv/bin/graphify`
 
 Read the guide and its `references/` before running any `graphify` command.
-Never edit or copy the Home guide or run `graphify install`.
+Never edit or copy the guide, and never run `graphify install`.
 
-If the Home guide is missing, record the missing prerequisite with its install
-recipe pointer
+Never create Graphify files under the user's home. If the guide is missing,
+record the missing prerequisite with its install recipe pointer
 (`docs/agent_engine/capability_runtime.md#external-least-effort-skill-manifest`),
 do not use another checkout's copy, and continue with direct source search. This
 wrapper alone is not loaded upstream usage.
 
 ## Sanad rules
 
-### Pinned tool
+### Resolve the project tools root
 
-`graphify --version` must print exactly `graphify 0.9.131`. When it does, do
-nothing. Otherwise install the pinned version:
+Run this once from the task root (a worktree uses the primary checkout's shared
+tools root):
 
 ```bash
-uv tool install --force "graphifyy==0.9.131"
+SANAD_ROOT="$(.agents/skills/sanad-reference-grounding/scripts/resolve_sanad_root.sh)" || ...
+GRAPHIFY_TOOLS="$SANAD_ROOT/refrence_projects/.tools"
+GRAPHIFY_VENV="$GRAPHIFY_TOOLS/graphify-venv"
+GRAPHIFY_BIN="$GRAPHIFY_VENV/bin/graphify"
 ```
 
-When `uv` is absent, use `pipx install --force "graphifyy==0.9.131"`. Re-check
-`graphify --version` and proceed only on an exact match. Never upgrade unpinned,
-never run the upstream Step 1 installer, and never run `graphify install`. On
-install failure, a still-wrong version, or a missing `graphify` after install,
-record the reason and install hint, mark the prerequisite missing, and continue
-with direct source search — do not query the graph.
+If resolution fails, record it and continue with direct source search. Do not
+substitute the user's Sanad Home.
+
+### Pinned tool
+
+`graphify --version` must print exactly `graphify 0.9.131`. Use an executable
+only after its own `--version` prints that exact line:
+
+1. If `$GRAPHIFY_BIN` exists and `"$GRAPHIFY_BIN" --version` prints the exact
+   line, use `$GRAPHIFY_BIN` with no install.
+2. Otherwise, if `command -v graphify` finds one whose `--version` prints the
+   exact line, resolve that executable's path and use it with no install.
+3. Otherwise build the isolated pinned venv atomically. Choose a Python
+   interpreter supported by `graphifyy==0.9.131` (3.11.5–3.14): prefer `python3`,
+   or an installed compatible `python3.x` such as `python3.13` when `python3` is
+   outside that range. Build in a fresh temp directory beside the target
+   (for example `tmp="$GRAPHIFY_TOOLS/.graphify-venv.tmp.$$"`):
+
+   ```bash
+   mkdir -p "$GRAPHIFY_TOOLS"
+   "$PY" -m venv "$tmp"
+   "$tmp/bin/python" -m pip install --disable-pip-version-check --no-input "graphifyy==0.9.131"
+   "$tmp/bin/graphify" --version   # must print exactly: graphify 0.9.131
+   ```
+
+   Publish only after that check passes: move the old `$GRAPHIFY_VENV` aside or
+   remove it, rename `$tmp` to `$GRAPHIFY_VENV`, then re-check
+   `"$GRAPHIFY_BIN" --version`. A concurrent role therefore sees either the old
+   env or the complete new one, never a half-built env. Remove `$tmp` on any
+   failure. On install failure, a still-wrong version, or a missing binary after
+   install, record the reason and install hint, mark the prerequisite missing,
+   and continue with direct source search — do not query the graph.
+
+Set `GRAPHIFY_BIN` to the executable verified above. Every later command in this
+task calls `"$GRAPHIFY_BIN"`; where the usage guide writes `graphify`, run
+`"$GRAPHIFY_BIN"`. Never upgrade unpinned.
 
 ### Start-of-task graph readiness
 
-Resolve the worktree root with `git rev-parse --show-toplevel`; refuse writes
-when `graphify-out` resolves outside it, and unset any inherited `GRAPHIFY_OUT`.
-When this checkout has no graph and the base-branch checkout has one, copy only
-its artifacts (`graph.json`, `manifest.json`, `.graphify_labels.json`,
-`.graphify_root`, `GRAPH_REPORT.md`, `cache/`) into this checkout's gitignored
-`graphify-out/` with `cp -cRp` on macOS APFS, otherwise `cp -Rp`. Run
-`GRAPHIFY_NO_BACKUP=1 GRAPHIFY_NO_AUTO_REFRESH=1 graphify update .` at task entry
-and after code edits; time-box each invocation to two minutes, and never
-force-overwrite. With no parent graph or a failed update, run
-`graphify extract . --code-only`. Never write another checkout's graph, and keep
-`graphify-out/` untracked.
+Run every graph write from the verified task root and unset `GRAPHIFY_OUT`:
+
+```bash
+ROOT="$(git rev-parse --show-toplevel)"
+cd "$ROOT" || exit 1
+unset GRAPHIFY_OUT
+DEST="$ROOT/graphify-out"
+```
+
+Fail closed to direct source search when `graphify-out` is a symlink, any
+artifact or `cache/` entry is a symlink, or any realpath leaves `$ROOT`. Never
+merge into a partial destination.
+
+- Existing graph: if `$DEST/graph.json` is a real file inside `$ROOT`, skip the
+  copy and refresh incrementally.
+- No parent graph: when this checkout has no graph, bootstrap with
+  `GRAPHIFY_NO_BACKUP=1 GRAPHIFY_NO_AUTO_REFRESH=1 "$GRAPHIFY_BIN" extract . --code-only`
+  from `$ROOT` (two-minute time-box). Before bootstrapping, `$DEST` must be
+  absent or an empty real directory; reject a non-empty directory with no
+  `graph.json`.
+- Parent graph copy: pick the base-branch checkout (primary checkout by default,
+  or the plan-branch worktree for a plan task). Reject the copy if any of
+  `graph.json`, `manifest.json`, `.graphify_labels.json`, `.graphify_root`,
+  `GRAPH_REPORT.md`, or any nested `cache/` entry is a symlink or resolves
+  outside that checkout. Copy only those artifacts into a fresh temp directory
+  inside `$ROOT` (for example `dest_tmp="$ROOT/.graphify-out.tmp.$$"`) with
+  `cp -cRp` on macOS APFS, otherwise `cp -Rp`; reject any symlink in the copy
+  and verify its realpath is inside `$ROOT`, then rename it to `$DEST`. If the
+  copy fails, delete the temp directory and fail closed to direct source search.
+  Never write another checkout's graph.
+
+After a successful copy, refresh with:
+
+```bash
+GRAPHIFY_NO_BACKUP=1 GRAPHIFY_NO_AUTO_REFRESH=1 "$GRAPHIFY_BIN" update .
+```
+
+Run it from `$ROOT`, time-boxed to two minutes. Never force-overwrite. If an
+update exits nonzero, the shrink guard refuses, the time-box expires, or the
+freshness check below fails, record the reason and switch to direct source
+search: do not run `extract` over a failed refresh and never query the copied,
+failed, or stale graph. Extraction is only for the no-parent bootstrap; it is
+not evidence that a refresh succeeded.
 
 ### Freshness before query
 
-Query only after the update succeeds and a lookup reflects the current tree.
-When the update exits nonzero, the shrink guard refuses, the time-box expires,
-or freshness cannot be established, record the reason and use direct source
-search — never query the copied, failed, or stale graph.
+Query only after the update (or bootstrap) exits 0 and this non-query check
+passes from `$ROOT`:
+
+- `$DEST`, `$DEST/graph.json`, and `$DEST/manifest.json` are real files inside
+  `$ROOT` (no symlinks, realpath inside `$ROOT`).
+- For every code file edited in this task (repository-relative path),
+  `manifest.json` has an entry whose `mtime` equals that file's current
+  modification time and whose `ast_hash` is present. A docs-only change does not
+  prove code freshness; do not claim it does.
+- If any check fails, or the update exits nonzero, the shrink guard refuses, or
+  the two-minute time-box expires, record the reason and use direct source
+  search from then on; never query the copied, failed, or stale graph.
 
 ### Code-only
 
 Task graphs stay code-only: no semantic or document build, no LLM pipeline, no
 backend or API key. Read docs directly; an existing document layer inherited with
-a parent graph is an unverified byproduct.
+a parent graph is an unverified byproduct. Keep `graphify-out/` untracked.
 
 ### Roles
 

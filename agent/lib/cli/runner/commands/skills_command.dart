@@ -92,6 +92,13 @@ class SkillsAddCommand extends SanadCommand {
         help: 'Sub-directory inside the source that holds the skills',
         valueHelp: 'path',
       )
+      ..addMultiOption(
+        'license-file',
+        help:
+            'Repository-root legal file to keep beside the installed skill '
+            '(repeatable; requires a pinned commit --ref)',
+        valueHelp: 'path',
+      )
       ..addFlag(
         'force',
         negatable: false,
@@ -111,13 +118,19 @@ class SkillsAddCommand extends SanadCommand {
   String get description =>
       'Install skills from owner/repo, a GitHub URL, or a local directory';
 
+  List<String> get _licenseFiles {
+    final values = argResults?['license-file'];
+    return values is List<String> ? values : const <String>[];
+  }
+
   @override
   Future<int> execute() async {
     final args = argResults?.rest ?? const <String>[];
     if (args.isEmpty) {
       stderrSink.writeln(
         'Usage: sanad skills add <owner/repo | github-url | local-path> '
-        '[--skill <name>] [--ref <ref>] [--workspace <path>]',
+        '[--skill <name>] [--ref <ref>] [--sub-path <path>] '
+        '[--license-file <path>] [--workspace <path>]',
       );
       return _usageExit;
     }
@@ -139,6 +152,7 @@ class SkillsAddCommand extends SanadCommand {
         skill: getOption('skill'),
         force: flagOf(this, 'force'),
         allowFlagged: flagOf(this, 'allow-flagged'),
+        licenseFiles: _licenseFiles,
       );
       if (flagOf(this, 'json')) {
         stdoutSink.writeln(

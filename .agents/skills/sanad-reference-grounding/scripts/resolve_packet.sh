@@ -7,26 +7,18 @@ if [[ $# -ne 1 ]]; then
 fi
 
 task_id="$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')"
-git_common_dir="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || {
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# shellcheck source=resolve_sanad_root.sh
+source "$script_dir/resolve_sanad_root.sh"
+if ! resolve_sanad_root; then
   echo "status=blocked"
-  echo "reason=not_in_git_checkout"
+  echo "${SANAD_ROOT_ERROR:-reason=sanad_root_not_found}"
   exit 2
-}
-primary_root="$(dirname "$git_common_dir")"
+fi
+sanad_root="$SANAD_ROOT_PATH"
+primary_root="$(dirname "$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)")"
 if [[ "$(git -C "$primary_root" rev-parse --is-inside-work-tree 2>/dev/null)" != "true" ]]; then
   primary_root="$(git rev-parse --show-toplevel)"
-fi
-
-if [[ -d "$primary_root/sanad-agent/.agents/skills" ]]; then
-  sanad_root="$primary_root/sanad-agent"
-elif [[ -d "$primary_root/.agents/skills" ]]; then
-  sanad_root="$primary_root"
-elif [[ -d "$(git rev-parse --show-toplevel 2>/dev/null)/.agents/skills" ]]; then
-  sanad_root="$(git rev-parse --show-toplevel)"
-else
-  echo "status=blocked"
-  echo "reason=sanad_root_not_found"
-  exit 2
 fi
 
 reference_root="$sanad_root/refrence_projects"

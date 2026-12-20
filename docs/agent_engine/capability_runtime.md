@@ -284,7 +284,8 @@ allowances record the distinct verdict `allowed` and their declared host list in
 
 `agent/external_skills.json` is the tracked source of external skills that roles
 load from Home instead of bundling. Each entry records `id`, `source`
-(`owner/repo`), `tag`, `commit`, `sub_path`, `license`, `license_file`, `recipe`
+(`owner/repo`), `tag`, `commit`, `sub_path`, `license`, `license_file` (one
+repository-root legal file or a list of them), `recipe`
 (the link to this section), and the `roles` list that loads the skill.
 
 Install one entry on a machine with the existing installer:
@@ -293,18 +294,22 @@ Install one entry on a machine with the existing installer:
    commit: `git ls-remote https://github.com/<owner>/<repo> 'refs/tags/<tag>^{}'`
    (or the tag ref itself for a lightweight tag) equals `commit`.
 2. Run `sanad skills add <source> --skill <id> --ref <commit> --sub-path <sub_path>`
-   with no `--force` and no `--allow-flagged`. With a pinned commit and
-   `--sub-path`, the installer fetches only that subtree (see "Third-party skill
-   installs" above) instead of the whole repository archive.
-3. The installer does not include the repository-root licence in the skill's
-   managed files; keep `<license_file>` from the same commit beside the installed
-   skill directory as `<SANAD_HOME>/skills/<id>.<license_file>` (for example
-   `ponytail.LICENSE`), never inside it, so the installed skill digest stays
-   unchanged for `update`.
+   and pass one `--license-file <path>` for every path declared by the entry's
+   `license_file` (a single string or a list), with no `--force` and no
+   `--allow-flagged`. With a pinned commit and `--sub-path`, the installer
+   fetches only that subtree (see "Third-party skill installs" above) instead
+   of the whole repository archive. Pass `--home <dir>` when the entry must
+   stay in project-local untracked storage instead of the user's Sanad Home
+   (Graphify uses `<sanad root>/refrence_projects/.tools/graphify-home`).
+3. The installer fetches every declared `--license-file` from the same pinned
+   commit and keeps it beside the installed skill directory as
+   `<SANAD_HOME>/skills/<id>.<file>` (for example `ponytail.LICENSE`,
+   `graphify.NOTICE`), never inside it, so the installed skill digest stays
+   unchanged for `update`. No manual copy is needed.
 
 The installed provenance in `.sanad-skills.json` records the source, the commit
-as `ref`, the sub-path, and the scanner verdict. The upstream skill is never
-edited or copied into the repository.
+as `ref`, the sub-path, the declared `license_files`, and the scanner verdict.
+The upstream skill is never edited or copied into the repository.
 
 ## Platform Tools
 
