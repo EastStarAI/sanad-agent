@@ -77,6 +77,7 @@ class InstalledSkillRecord {
     this.subPath,
     this.scan,
     this.allowedRemoteExec,
+    this.licenseFiles = const [],
   });
 
   final String name;
@@ -89,6 +90,7 @@ class InstalledSkillRecord {
   final String? subPath;
   final String? scan;
   final List<String>? allowedRemoteExec;
+  final List<String> licenseFiles;
 
   Map<String, Object?> toJson() => {
     'source': source,
@@ -101,6 +103,7 @@ class InstalledSkillRecord {
     if (scan != null) 'scan': scan,
     if (allowedRemoteExec != null && allowedRemoteExec!.isNotEmpty)
       'allowed_remote_exec': allowedRemoteExec,
+    if (licenseFiles.isNotEmpty) 'license_files': licenseFiles,
   };
 
   factory InstalledSkillRecord.fromJson(
@@ -130,6 +133,11 @@ class InstalledSkillRecord {
       allowedRemoteExec: (json['allowed_remote_exec'] as List?)
           ?.whereType<String>()
           .toList(growable: false),
+      licenseFiles:
+          (json['license_files'] as List?)
+              ?.whereType<String>()
+              .toList(growable: false) ??
+          const [],
     );
   }
 }
@@ -202,7 +210,9 @@ class SkillInstallService {
     String? skill,
     bool force = false,
     bool allowFlagged = false,
+    List<String> licenseFiles = const [],
   }) async {
+    final legalNames = _normalizeLicenseFiles(licenseFiles);
     final plans = await plansFor(source);
     final plan = _select(plans, skill, source);
     final target = Directory(p.join(skillsRoot.path, plan.name));
@@ -225,11 +235,19 @@ class SkillInstallService {
       );
     }
 
+    final legalPayloads = await _fetchLicenseFiles(source, legalNames);
     await skillsRoot.create(recursive: true);
     final records = Map<String, InstalledSkillRecord>.from(readProvenance());
     final previous = records[plan.name];
     final digest = digestOf(plan.files);
     await _writeAtomically(target, plan.files);
+    await _writeLegalFiles(plan.name, legalPayloads);
+    final previousLegal = previous?.licenseFiles ?? const <String>[];
+    for (final oldName in previousLegal) {
+      if (!legalNames.contains(oldName)) {
+        _deleteLegalFile(plan.name, oldName);
+      }
+    }
 
     final declaredHosts = _extractDeclaredHosts(plan.files);
     records[plan.name] = InstalledSkillRecord(
@@ -243,6 +261,7 @@ class SkillInstallService {
       subPath: source.subPath,
       scan: report.verdict,
       allowedRemoteExec: declaredHosts.isNotEmpty ? declaredHosts : null,
+      licenseFiles: legalNames,
     );
     _writeProvenance(records);
 
@@ -310,7 +329,11 @@ class SkillInstallService {
     }
 
     Directory(resolvedTarget).deleteSync(recursive: true);
-    if (records.remove(name) != null) {
+    final removed = records.remove(name);
+    if (removed != null) {
+      for (final licenseFile in removed.licenseFiles) {
+        _deleteLegalFile(name, licenseFile);
+      }
       _writeProvenance(records);
     }
     return true;
@@ -367,10 +390,15 @@ class SkillInstallService {
       final remoteDigest = digestOf(plan.files);
       final changed =
           remoteDigest != record.digest || !exists || (hasLocalEdits && force);
+      final legalPayloads = await _fetchLicenseFiles(
+        source,
+        record.licenseFiles,
+      );
 
       if (changed) {
         await _writeAtomically(target, plan.files);
       }
+      await _writeLegalFiles(record.name, legalPayloads);
 
       outcomes.add(
         SkillInstallOutcome(
@@ -396,6 +424,7 @@ class SkillInstallService {
         subPath: source.subPath,
         scan: record.scan,
         allowedRemoteExec: record.allowedRemoteExec,
+        licenseFiles: record.licenseFiles,
       );
     }
 
@@ -606,6 +635,62 @@ class SkillInstallService {
     return _FetchedSkillFiles(files, scoped: true);
   }
 
+  List<String> _normalizeLicenseFiles(List<String> values) {
+    final result = <String>[];
+    for (final raw in values) {
+      final name = raw.trim();
+      if (name == '.' || name == '..' || !_validName.hasMatch(name)) {
+        throw SkillInstallException(
+          'Invalid --license-file "$raw". Use a repository-root file name with '
+          'letters, digits, dots, dashes, and underscores.',
+        );
+      }
+      if (!result.contains(name)) result.add(name);
+    }
+    return result;
+  }
+
+  Future<Map<String, List<int>>> _fetchLicenseFiles(
+    SkillSource source,
+    List<String> names,
+  ) async {
+    if (names.isEmpty) return const {};
+    if (source.isLocal ||
+        source.owner == null ||
+        source.repo == null ||
+        source.ref == null ||
+        !_pinnedCommitPattern.hasMatch(source.ref!)) {
+      throw SkillInstallException(
+        '--license-file requires a pinned --ref commit on a GitHub source.',
+      );
+    }
+    final commit = source.ref!;
+    final files = <String, List<int>>{};
+    var totalBytes = 0;
+    for (final name in names) {
+      final uri = Uri.https(
+        'raw.githubusercontent.com',
+        '/${source.owner}/${source.repo}/$commit/$name',
+      );
+      final response = await _get(uri);
+      if (response.statusCode != 200) {
+        throw SkillInstallException(
+          response.statusCode == 404
+              ? 'GitHub returned 404 for license file "$name" at "$commit".'
+              : 'GitHub returned HTTP ${response.statusCode} for $uri.',
+        );
+      }
+      totalBytes += response.bodyBytes.length;
+      if (totalBytes > maxExtractedBytes) {
+        throw SkillInstallException(
+          'License files are larger than $maxExtractedBytes bytes.',
+        );
+      }
+      files[name] = response.bodyBytes;
+    }
+    return files;
+  }
+
   Future<Map<String, SkillArchiveEntry>> _readDirectory(
     Directory directory,
   ) async {
@@ -788,6 +873,58 @@ class SkillInstallService {
         await temp.delete(recursive: true);
       }
       rethrow;
+    }
+  }
+
+  File _legalFilePath(String skillName, String name) =>
+      File(p.join(skillsRoot.path, '$skillName.$name'));
+
+  Future<void> _writeLegalFiles(
+    String skillName,
+    Map<String, List<int>> files,
+  ) async {
+    for (final entry in files.entries) {
+      await _writeFileAtomically(
+        _legalFilePath(skillName, entry.key),
+        entry.value,
+      );
+    }
+  }
+
+  Future<void> _writeFileAtomically(File target, List<int> bytes) async {
+    final parent = target.parent;
+    await parent.create(recursive: true);
+    final type = FileSystemEntity.typeSync(target.path, followLinks: false);
+    if (type == FileSystemEntityType.link ||
+        type == FileSystemEntityType.directory) {
+      throw SkillInstallException(
+        'Refusing to replace unsafe legal file path: ${target.path}',
+      );
+    }
+    final temp = File(
+      p.join(
+        parent.path,
+        '.sanad-legal-${DateTime.now().microsecondsSinceEpoch}',
+      ),
+    );
+    try {
+      await temp.writeAsBytes(bytes, flush: true);
+      await temp.rename(target.path);
+    } on Object {
+      if (temp.existsSync()) {
+        await temp.delete();
+      }
+      rethrow;
+    }
+  }
+
+  void _deleteLegalFile(String skillName, String name) {
+    final file = _legalFilePath(skillName, name);
+    final type = FileSystemEntity.typeSync(file.path, followLinks: false);
+    if (type == FileSystemEntityType.link) {
+      Link(file.path).deleteSync();
+    } else if (type == FileSystemEntityType.file) {
+      file.deleteSync();
     }
   }
 
