@@ -48,10 +48,10 @@ skill points to it, and the governance validator rejects personal data in it.
 - [x] Record the plan in this file and commit it; back up to `gitlab`.
 
 ### G1 — Checklist template reference (25 min)
-- [ ] Create `.agents/skills/sanad-orchestrator/references/checklist-template.md` with the source's
+- [x] Create `.agents/skills/sanad-orchestrator/references/checklist-template.md` with the source's
   headings and tables in order, both mode variants, symbolic example rows only.
-- [ ] Mark every table "Sanad example — adapt with the user" with a one-line hint.
-- [ ] Scan the file: no tracker product name (D1), no real path, host, email, UUID, IPv4, duckdns
+- [x] Mark every table "Sanad example — adapt with the user" with a one-line hint.
+- [x] Scan the file: no tracker product name (D1), no real path, host, email, UUID, IPv4, duckdns
   host, device/provider identifier.
 
 ### G2 — Skill pointer (15 min)
