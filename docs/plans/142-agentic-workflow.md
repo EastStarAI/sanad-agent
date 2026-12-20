@@ -59,7 +59,9 @@ holds cards, decisions and status; each machine holds only its own disposable st
   belongs to. It holds a title, a short line on what it affects and what waits on it, the options
   with the recommended one first, and a last option "other answer" for a new option or a
   question that reframes the decision. Decisions are ranked by how much of the workflow waits on
-  them; the owner's decision view shows the most blocking first.
+  them; the owner's decision view shows the most blocking first. The Planner creates decision
+  cards while shaping work; the Coordinator creates them too when execution meets a choice that
+  needs the owner, and moves the waiting card to `Decision`.
 - **D10 — Plans on the tracker.** A plan is a parent card and its tasks are subtasks; subtasks
   never nest. Decisions link by relationship, not nesting. Dependencies use the tracker's
   waiting-on / blocking relation.
