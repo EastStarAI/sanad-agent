@@ -248,13 +248,6 @@ the isolation evidence behind parallel file shards and the executor seam.
   copies reports false. On Linux `--reflink=always` fails instead of copying,
   so a success there is clone evidence without a probe. The fallback test runs
   a real copy and proves content plus independence from the source.
-  owned-group drain: two disjoint client subsets (two files each), `--no-pub
-  --concurrency 2`, each in its own scratch root on the 10-core/16 GiB M4 with
-  other agent sessions active: both exited 0 with complete JSON reports and no
-  native-assets error. Setup per root was 3.9 s (scratch copy 0.56 s plus `pub
-  get` and `gen-l10n`), the copied inputs were 26.5 MB logical per root, and
-  the two concurrent subsets took 52.4 s wall in total. Cleanup removed both
-  owned roots with no leftovers.
 - Real two-subset client smoke, rerun with the tracked inventory, the measured
   clone proof and the owned-group drain: two disjoint client subsets (two files
   each), `--no-pub --concurrency 2`, each in its own scratch root on the

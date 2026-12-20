@@ -83,11 +83,13 @@ No one-day baseline wait.
   marked root.
   - R2 (review findings 1–2): reopened; fixed with an exclusive `mkdtemp` root under a canonical external base, nonce-plus-path identity before cleanup, destination containment, overlap and pre-copy link rejection, a filtered candidate inventory and a byte/disk limit before the first write.
   - R3 (review findings 1–3): reopened; an excluded entry marks its parent partial so no whole-subtree clone carries it past the inventory or byte limit, an unreadable Git inventory of a work tree fails closed, named inputs reject symlinked ancestors, copied links are judged by real resolution and fail closed, and macOS copy-on-write is reported only after a sentinel clone proves shared blocks.
+  - R4 (review finding 1): reopened; a source carrying a worktree marker (source `.git` or the nearest `.git` ancestor) now fails closed when `git rev-parse` cannot confirm a work tree, so a stale gitfile or corrupt `.git` never falls back to the walk; a broken-gitfile/empty-`.git` test with untracked `client/.env.local` proves the exception and that no root or secret is copied.
 - [x] Focused tests with temp-dir fakes: two roots are disjoint and independently writable; an
   unmarked directory is never deleted; cleanup removes only the owned root; content survives
   the copy; the fallback path runs when COW is unavailable; setup time and disk use are
   recorded.
   - R2 (review findings 1–2): reopened; tests now prove a foreign forged-marker directory survives failure and disposal, replaced-root refusal, base/overlap/limit rejection, the Git-tracked inventory and a real fallback copy with content and independence.
+  - R4 (review suggestion 1): the real-resolution test's directory link now resolves to the actual outside target, so it asserts the escaping branch instead of an unreadable resolution.
 - [x] Real two-subset client smoke in disposable scratch (each subset ≤ ~5 min): two disjoint
   client file subsets, `--no-pub --concurrency 2`, separate writable roots, complete JSON
   reports, both exit 0, no native-assets error. Record setup/copy time, disk use, wall time,
@@ -120,6 +122,7 @@ No one-day baseline wait.
   `docs/qa_maintenance/local_test_queue_qa.md` with the smoke evidence.
   - R2 (review findings 1–3 and should-fix 1): reopened; the QA evidence now covers the ownership/limit/inventory rules, the group-drain fixture, the real smoke rerun and the fake client-lane ordering.
   - R3 (review findings 1–4): reopened; the QA evidence records the partial-parent inventory, the Git fail-closed rule, source containment, the measured clone proof, the R3 smoke rerun and the failure fixture.
+  - R4 (review finding 2): the stale duplicate smoke fragment left under the copy-on-write bullet is removed so the rerun numbers are stated once.
 - [x] Merge the latest `plan/142-agentic-workflow`, rerun focused checks, move only this task
   file to `docs/plans/tasks/done/`, update `docs/llms.txt`, and push the branch to the
   allowed remote.

@@ -301,7 +301,8 @@ String _newTestShardScratchNonce() {
 ///
 /// A work tree whose inventory cannot be read fails closed: falling back to
 /// the walk would copy untracked runtime state and secrets that the Git
-/// inventory exists to filter out.
+/// inventory exists to filter out. A source with a worktree marker counts as
+/// a work tree even when Git cannot confirm it.
 Future<Set<String>?> _testShardScratchTrackedInventory(
   String sourceRoot,
   List<String> inputs,
@@ -313,8 +314,7 @@ Future<Set<String>?> _testShardScratchTrackedInventory(
       '--is-inside-work-tree',
     ], workingDirectory: sourceRoot);
   } on ProcessException {
-    if (await FileSystemEntity.type(p.join(sourceRoot, '.git')) !=
-        FileSystemEntityType.notFound) {
+    if (await _testShardScratchWorktreeRoot(sourceRoot) != null) {
       throw const TestQueueException(
         'Cannot read the Git inventory of a shard scratch source: git is '
         'unavailable.',
@@ -323,6 +323,17 @@ Future<Set<String>?> _testShardScratchTrackedInventory(
     return null;
   }
   if (inside.exitCode != 0 || inside.stdout.toString().trim() != 'true') {
+    // A source carrying a worktree marker is a known work tree even when Git
+    // cannot confirm it (a stale gitfile or a corrupt .git exits nonzero):
+    // walking it would copy the untracked runtime state and secrets that the
+    // Git inventory exists to filter.
+    final worktree = await _testShardScratchWorktreeRoot(sourceRoot);
+    if (worktree != null) {
+      throw TestQueueException(
+        'Cannot read the Git inventory of a shard scratch source: Git did '
+        'not confirm the work tree at $worktree.',
+      );
+    }
     return null;
   }
   final listed = await Process.run(

@@ -255,7 +255,7 @@ void main() {
     await Directory(p.join(source.path, 'client', 'sub')).create();
     await Link(
       p.join(source.path, 'client', 'sub', 'dir'),
-    ).create(p.join('..', '..'));
+    ).create('..');
     await Link(
       p.join(source.path, 'client', 'escape-link'),
     ).create(p.join('sub', 'dir', '..', '..', 'escape.txt'));
@@ -305,6 +305,30 @@ void main() {
       throwsA(isA<TestQueueException>()),
     );
     expect(await baseEntries(), isEmpty);
+  });
+
+  test('a source with a broken Git marker fails closed instead of walking '
+      'it', () async {
+    for (final broken in const ['gitfile', 'directory']) {
+      final repo = await Directory.systemTemp.createTemp(
+        'sanad-scratch-broken-git-',
+      );
+      addTearDown(() => repo.delete(recursive: true));
+      if (broken == 'gitfile') {
+        await File(
+          p.join(repo.path, '.git'),
+        ).writeAsString('gitdir: /nonexistent/gitdir');
+      } else {
+        await Directory(p.join(repo.path, '.git')).create();
+      }
+      await write(repo.path, 'client/.env.local', 'secret');
+      await expectLater(
+        prepare(sourceRoot: repo.path),
+        throwsA(isA<TestQueueException>()),
+        reason: broken,
+      );
+      expect(await baseEntries(), isEmpty, reason: broken);
+    }
   });
 
   test('absolute and parent-relative inputs are rejected', () async {
