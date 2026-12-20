@@ -168,16 +168,25 @@ Dangling references a removal would leave:
        scripts/community/validate_governance.rb` also runs in the CI governance job.
 
 ### G2 — Remove an approved unused skill with no dangling references
-- [ ] Remove only the owner-approved skill (`git rm -r .agents/skills/sanad-subagent-developer`); no other skill
+- [x] Remove only the owner-approved skill (`git rm -r .agents/skills/sanad-subagent-developer`); no other skill
       removed and no bundled skill touched for removal.
-- [ ] Whole-tree scan for the slug and display name (`sanad-subagent-developer`, `Sanad Subagent Developer`)
+      **Evidence:** only `.agents/skills/sanad-subagent-developer` removed; `agent/skill_roles.json` and
+      `agent/bundled_skills.json` unchanged.
+- [x] Whole-tree scan for the slug and display name (`sanad-subagent-developer`, `Sanad Subagent Developer`)
       excluding historical `docs/plans/**` finds no active reference in `.agents`, `AGENTS.md`, `docs` (active
       pages, `llms.txt`), `scripts`, `tests`/`evals`, generated bundled output or workflows; update any active
       reference found to the retained owner (`sanad-agentic-developer` / `sanad-pull-request-lifecycle`) —
       including `delegate-task-supervisor/SKILL.md:19` ("Sanad Subagent Developer" → "Sanad Agentic Developer"),
       regenerating the bundle for that bundled skill edit.
-- [ ] Record in the task file the private parent symlink `desktop-agent/.agent/skills/sanad-subagent-developer`
+      **Evidence:** `git grep` and whole-tree grep for both spellings excluding `docs/plans/` return no matches;
+      the only active reference found (`delegate-task-supervisor/SKILL.md:19`) was updated to
+      `Sanad Agentic Developer` and its bundle regenerated in G1. Governance validator clean: `43 labels, 27
+      YAML files, 3 contribution skills, 1 repository maintainer skill, 18 skill role records`.
+- [x] Record in the task file the private parent symlink `desktop-agent/.agent/skills/sanad-subagent-developer`
       dangling note for the coordinator on the owner's machine (outside the repository; not a writer edit).
+      **Note for coordinator:** `/Volumes/Storage/development/projects/desktop-agent/.agent/skills/sanad-subagent-developer`
+      points to `../../sanad-agent/.agents/skills/sanad-subagent-developer`; it becomes dangling once this branch
+      reaches the primary checkout/main and must be removed on the owner's machine (not edited here).
 
 ### G3 — Verification, docs and delivery
 - [ ] `git diff --check`; changed active text scanned for tracker product names/identifiers/endpoints (say "the
