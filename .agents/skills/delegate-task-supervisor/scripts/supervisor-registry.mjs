@@ -27,7 +27,7 @@ export function canonicalWorkspace(path) {
   }
 }
 
-function configRoot() {
+export function configRoot() {
   if (process.platform === 'win32') {
     return process.env.APPDATA || join(homedir(), 'AppData', 'Roaming');
   }

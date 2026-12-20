@@ -31,7 +31,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import test from 'node:test';
+import test, { beforeEach } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 // The only sanctioned way for a test to signal a process. Selected by a fixture
@@ -41,6 +41,15 @@ import { sweepOrphanedFixtures } from './process_guard.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SKILL = resolve(HERE, '..');
 const SUPERVISOR = join(SKILL, 'scripts', 'supervisor.mjs');
+// Supervisor seat state lives under the user config directory; this file owns a
+// throwaway one so parallel test files and a real local supervisor never share a
+// seat record.
+process.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), 'delegate-config-incident-test-'));
+// A fresh config root per scenario keeps a supervisor one scenario left alive
+// from holding the single-instance seat against the next.
+beforeEach(() => {
+  process.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), 'delegate-config-incident-test-'));
+});
 
 const { isActionableEvent, TERMINAL_STATUSES } = await import(join(SKILL, 'scripts', 'supervisor-events.mjs'));
 
