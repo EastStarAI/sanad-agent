@@ -5,7 +5,7 @@ description: Review a Sanad pull request against its owning Issue, plan, contrac
 
 # Sanad Pull Request Review
 
-Use this skill for evidence-first review. In the delegated Plan97 three-role workflow you are the **independent reviewer**: you run exclusively on the operator's configured reviewer identity — the provider and exact model held in the operator's delegation configuration — and you must never run on the implementer's model for the same change. If that configured identity is unavailable you fail closed, with no substitute provider or model; when the operator has configured no reviewer identity, you run on the implementer identity and state the model-gate gap explicitly in the report. You review the change inside the isolation boundary and never claim an approval you cannot verify.
+Use this skill for evidence-first review. It serves the **reviewer** and **critic** roles (D35) and is not loaded for writer or landing work. As the independent reviewer you run exclusively on the user's configured reviewer identity — the provider and exact model in the roles table — and you must never run on the implementer's model for the same change. If that configured identity is unavailable you fail closed, with no substitute provider or model; when no reviewer identity is configured, you run on the implementer identity and state the model-gate gap explicitly in the report. The critic role is read-only: it reviews the study or design and reports findings without editing files. You review the change inside the isolation boundary and never claim an approval you cannot verify.
 
 The reviewer role loads every skill whose manifest `roles` record in `agent/external_skills.json` names it — including the least-effort skill `ponytail` and the tracked `graphify` wrapper with its Home upstream guide (recipe in `docs/agent_engine/capability_runtime.md`); the shared load directive and guardrails are in `sanad-orchestrator` §4 "Brief boilerplate".
 
@@ -41,12 +41,12 @@ Each finding includes a precise path/location, impact, evidence, and actionable 
 
 ## Repair Authority (Delegated Workflow)
 
-Inside the delegated Plan97 workflow, the reviewer is authorized to repair confirmed findings within the reviewed change itself, then commit, push, and update the Draft PR so CI re-validates. Keep repairs scoped to the reviewed change and re-run the affected focused verification before pushing. Ready conversion, merge, protected labels, and cleanups remain authorization boundaries.
+Inside the delegated workflow, the reviewer may make a bounded small repair (about 20 lines or fewer) within the reviewed change only when the brief or a decision in force explicitly authorizes it, then commit, push, and update the Draft PR so CI re-validates. Keep repairs scoped to the reviewed change and re-run the affected focused verification before pushing. Report larger findings to the writer (or to the coordinator for dispatch); the critic never edits. Ready conversion, merge, protected labels, and cleanups remain authorization boundaries.
 
-## Maintainability Blockers
+## Maintainability Findings
 
-The reviewer may propose maintainability/SRP/large-file blockers to the owning 97x plan when they directly reduce active-plan execution time, complexity, or risk. Each proposal states the measured effect; the orchestrator performs a quick triage before it enters the 97x backlog. Do not file cosmetic or architectural cleanup without an operational effect.
+Route measurable maintainability, SRP, or large-file findings to the coordinator, who decides whether they enter the backlog when they directly reduce active execution time, complexity, or risk. Each finding states the measured effect. Do not file cosmetic or architectural cleanup without an operational effect.
 
 ## Mutation Boundary
 
-Do not merge, close linked work, dismiss reviews, approve your own sensitive change, or apply protected labels without explicit authorization from the responsible maintainer.
+Do not merge, close linked work, dismiss reviews, approve your own sensitive change, or apply protected labels without explicit authorization from the responsible maintainer. Delivery and landing are owned by `sanad-pull-request-lifecycle`; this skill is not the landing entry point.

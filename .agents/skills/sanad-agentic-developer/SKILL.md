@@ -297,24 +297,6 @@ branch (`main` by default).
 
 ## 5. Pull Request Delivery
 
-For review-bound work:
+`sanad-pull-request-lifecycle` is the single owner of the delivery procedure: commit, push, Draft PR, labels, verification, handoff, the landing sequence, CI following, and the backup push after a merge. Follow it instead of duplicating delivery steps here.
 
-1. Commit inside the owning checkout/worktree with a descriptive, plan-referenced message.
-2. Push the branch to origin.
-3. Create the PR with a problem/goal, technical changes, exact verification results, and any large deviation from the task file's size estimate:
-
-   ```bash
-   gh pr create --title "<plan_id>: <short_description>" --body-file - <<EOF
-   ## Problem / Goal
-   Describe the issue or requested feature.
-
-   ## Technical Changes
-   List files modified and rationale.
-
-   ## Verification
-   Detail the tests run and results.
-   EOF
-   ```
-
-   A change to agent CLI grammar or contract fixtures must also run the Client lane; confirm the client job ran.
-4. Move the completed task plan to `docs/plans/tasks/done/` (or the plan to `docs/plans/done/`) and update `docs/llms.txt` in the same pull request.
+A change to agent CLI grammar or contract fixtures must also run the Client lane; confirm the client job ran. When the change completes a task plan, move the task to `docs/plans/tasks/done/` (or the plan to `docs/plans/done/`) and update `docs/llms.txt` in the same pull request.
