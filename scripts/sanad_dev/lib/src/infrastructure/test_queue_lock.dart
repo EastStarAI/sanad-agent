@@ -27,25 +27,28 @@ class TestQueueOsLock {
   }
 
   /// Waits until the lock is acquired or [timeout] expires.
+  ///
+  /// The lock file stays open for the whole wait, so a blocked caller is
+  /// observable through the OS open-file table without extra instrumentation.
   static Future<TestQueueOsLock> acquire(
     File lockFile, {
     Duration poll = const Duration(milliseconds: 50),
     Duration? timeout,
-    void Function()? onWait,
   }) async {
+    await lockFile.parent.create(recursive: true);
+    final handle = await lockFile.open(mode: FileMode.append);
     final deadline = timeout == null ? null : DateTime.now().add(timeout);
-    var notified = false;
     while (true) {
-      final lock = await tryAcquire(lockFile);
-      if (lock != null) return lock;
-      if (!notified) {
-        notified = true;
-        onWait?.call();
+      try {
+        await handle.lock(FileLock.exclusive);
+        return TestQueueOsLock._(handle, lockFile);
+      } on FileSystemException {
+        if (deadline != null && !DateTime.now().isBefore(deadline)) {
+          await handle.close();
+          throw TimeoutException('Timed out waiting for ${lockFile.path}.');
+        }
+        await Future<void>.delayed(poll);
       }
-      if (deadline != null && !DateTime.now().isBefore(deadline)) {
-        throw TimeoutException('Timed out waiting for ${lockFile.path}.');
-      }
-      await Future<void>.delayed(poll);
     }
   }
 

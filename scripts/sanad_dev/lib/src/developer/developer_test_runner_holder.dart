@@ -352,19 +352,101 @@ Future<bool> sharedTestRunnerMarkerProcessAlive(String marker) async {
 Future<bool> _linuxMarkerProcessAlive(String token) async {
   final proc = Directory('/proc');
   if (!await proc.exists()) return true;
+  int? ownUid;
+  try {
+    ownUid = _linuxProcUid(File('/proc/self/status').readAsStringSync());
+  } on FileSystemException {
+    return true;
+  }
+  if (ownUid == null) return true;
+  final candidates = <int>[];
   await for (final entity in proc.list(followLinks: false)) {
     final entryPid = int.tryParse(p.basename(entity.path));
     if (entryPid == null || entryPid == pid) continue;
+    String status;
+    try {
+      status = await File('/proc/$entryPid/status').readAsString();
+    } on FileSystemException catch (error) {
+      if (sharedTestRunnerProcEntryVanished(error)) continue;
+      throw error;
+    }
+    // Workload descendants inherit our uid; foreign-owned processes cannot
+    // carry our marker and are unreadable by design.
+    if (_linuxProcUid(status) != ownUid) continue;
+    candidates.add(entryPid);
+  }
+  return sharedTestRunnerProcMarkerProcessAlive(
+    token: token,
+    candidatePids: candidates,
+    ownPid: pid,
+    readEnviron: (entryPid) =>
+        File('/proc/$entryPid/environ').readAsBytes(),
+    reportDiagnostic: _reportSharedTestRunnerLinuxProbeFailure,
+  );
+}
+
+/// Parses the real uid from a `/proc/<pid>/status` document, or null if absent.
+int? _linuxProcUid(String status) {
+  for (final line in const LineSplitter().convert(status)) {
+    if (!line.startsWith('Uid:')) continue;
+    final fields = line
+        .substring(4)
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((field) => field.isNotEmpty);
+    if (fields.isEmpty) return null;
+    return int.tryParse(fields.first);
+  }
+  return null;
+}
+
+/// True only when an OS read failure proves the process entry is gone.
+bool sharedTestRunnerProcEntryVanished(FileSystemException error) {
+  final code = error.osError?.errorCode;
+  // ENOENT (2) on Linux/macOS and ESRCH (3) mean the PID vanished.
+  return code == 2 || code == 3;
+}
+
+/// Scans candidate PIDs for [token], failing closed on unreadable entries.
+///
+/// A vanished PID (ENOENT/ESRCH) contributes nothing; any other read failure
+/// reports the workload as alive and emits one diagnostic, so an unreadable
+/// process can never be mistaken for completion.
+Future<bool> sharedTestRunnerProcMarkerProcessAlive({
+  required String token,
+  required Iterable<int> candidatePids,
+  required int ownPid,
+  required Future<List<int>> Function(int entryPid) readEnviron,
+  void Function(String message)? reportDiagnostic,
+}) async {
+  for (final entryPid in candidatePids) {
+    if (entryPid == ownPid) continue;
     List<int> environ;
     try {
-      environ = await File(p.join(entity.path, 'environ')).readAsBytes();
-    } on FileSystemException {
-      // The process exited or belongs to a user we cannot inspect.
-      continue;
+      environ = await readEnviron(entryPid);
+    } on FileSystemException catch (error) {
+      if (sharedTestRunnerProcEntryVanished(error)) continue;
+      reportDiagnostic?.call(
+        'Shared test runner liveness probe could not read process $entryPid '
+        '(${error.osError?.errorCode ?? 'unknown'}); treating the workload as '
+        'alive.',
+      );
+      return true;
+    } on Object {
+      reportDiagnostic?.call(
+        'Shared test runner liveness probe could not read process $entryPid; '
+        'treating the workload as alive.',
+      );
+      return true;
     }
     if (sharedTestRunnerEnvironHasToken(environ, token)) return true;
   }
   return false;
+}
+
+/// Emits one bounded diagnostic when the Linux liveness probe fails closed.
+void _reportSharedTestRunnerLinuxProbeFailure(String message) {
+  stderr.writeln(message);
 }
 
 /// True when NUL-separated environment bytes contain the exact [token] entry.

@@ -169,9 +169,11 @@ wrapper source-run check in `test/cli/sanad_dev_queue_state_bootstrap_test.dart`
   exits `74`.
 - Slot lifecycle: with queue on, a dedicated holder process owns one
   `TestQueueOsLock` slot lock, starts and waits for the complete test
-  child-process tree (an inherited environment marker read from `/proc` on
-  Linux or `ps -E` on macOS; a failed probe reports alive), and releases the
-  lock only after that tree is gone.
+  child-process tree (an inherited environment marker; Linux scans same-uid
+  `/proc/<pid>/environ` entries where only ENOENT/ESRCH means gone and any
+  other read failure reports alive with a diagnostic, while macOS uses
+  `ps -axww -E`; a failed probe reports alive), and releases the lock only
+  after that tree is gone.
   One coordination `TestQueueOsLock` serializes the settings read plus slot
   admission and settings mutation and is never held for the test's lifetime.
   There is no stale-holder reclaim or lock-file deletion.
@@ -189,12 +191,14 @@ wrapper source-run check in `test/cli/sanad_dev_queue_state_bootstrap_test.dart`
 - Verification evidence (G1–G3): process probes at limit 1 prove killing the
   invoking CLI keeps the slot until the workload tree exits and the next caller
   (including from another worktree) is admitted afterward with no overlap; a
-  limit-2 probe proves the concurrent-image cap; a lock probe proves a settings
-  request racing an admission is serialized and refused; nested `client/` and
-  `agent/` wrapper smoke from a linked worktree proves working directory, FVM
-  product selection, literal arguments after `--`, bounded output, and exit
-  code. Tests use a temporary HOME, fake FVM script, and no real test suites or
-  network.
+  limit-2 probe proves the concurrent-image cap; a lock probe holds the real
+  coordination lock across admission and observes the settings process's open
+  `admission.lock` handle (via `lsof`) to prove its blocked attempt before
+  release, with no product-side test hook or fixed sleep, and asserts refusal
+  exit `75`; nested `client/` and `agent/` wrapper smoke from a linked worktree
+  proves working directory, FVM product selection, literal arguments after
+  `--`, bounded output, and exit code. Tests use a temporary HOME, fake FVM
+  script, and no real test suites or network.
 - Open milestone: the one-day trial (baseline, queue on at limit 2 fixed for the
   day, report, owner default decision) is run by the coordinator with the owner
   and stays open until then.

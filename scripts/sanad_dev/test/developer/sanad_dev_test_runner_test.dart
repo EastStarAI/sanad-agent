@@ -200,6 +200,60 @@ void main() {
         isFalse,
       );
     });
+
+    test('linux probe fails closed on unreadable entries and ignores vanished ones', () async {
+      final token = '$sharedTestRunnerRunMarkerVariable=run-1';
+      final environ = utf8.encode('$token\u0000');
+      final diagnostics = <String>[];
+      Future<bool> probe(
+        Map<int, Object> outcomes, {
+        int ownPid = 999,
+      }) => sharedTestRunnerProcMarkerProcessAlive(
+        token: token,
+        candidatePids: outcomes.keys,
+        ownPid: ownPid,
+        readEnviron: (entryPid) async {
+          final outcome = outcomes[entryPid]!;
+          if (outcome is List<int>) return outcome;
+          throw outcome;
+        },
+        reportDiagnostic: diagnostics.add,
+      );
+
+      // Unreadable existing process (EACCES) must report alive, never gone.
+      final alive = await probe({
+        42: FileSystemException(
+          'cannot read',
+          '/proc/42/environ',
+          OSError('Permission denied', 13),
+        ),
+      });
+      expect(alive, isTrue);
+      expect(diagnostics, hasLength(1));
+      expect(diagnostics.single, contains('could not read process 42'));
+      expect(diagnostics.single, contains('treating the workload as alive'));
+
+      // Vanished processes (ENOENT/ESRCH) contribute nothing.
+      expect(sharedTestRunnerProcEntryVanished(
+        FileSystemException('gone', '/proc', OSError('No such file', 2)),
+      ), isTrue);
+      expect(sharedTestRunnerProcEntryVanished(
+        FileSystemException('gone', '/proc', OSError('No such process', 3)),
+      ), isTrue);
+      expect(sharedTestRunnerProcEntryVanished(
+        FileSystemException('denied', '/proc', OSError('Permission denied', 13)),
+      ), isFalse);
+      final gone = await probe({
+        43: FileSystemException('gone', '/proc/43/environ', OSError('No such file', 2)),
+        44: FileSystemException('gone', '/proc/44/environ', OSError('No such process', 3)),
+      });
+      expect(gone, isFalse);
+
+      // Matching token, own pid skip, and unmatched readable process.
+      expect(await probe({45: environ}), isTrue);
+      expect(await probe({999: environ}), isFalse);
+      expect(await probe({46: utf8.encode('PATH=/bin\u0000')}), isFalse);
+    });
   });
 
   group('shared test runner process probes', () {
@@ -377,22 +431,44 @@ exit 3
           });
       await slotCommitted.future;
 
-      // The settings CLI signals from inside its lock-wait path, so the test
-      // waits for an observed blocked attempt rather than a fixed sleep.
-      final waitSignal = p.join(fixture.root.path, 'lock-wait-signal');
-      final settingsFuture = cli(
-        ['--queue', 'off'],
+      // The settings process is started directly so the test can observe its
+      // open-file table: while it waits on the real coordination lock it holds
+      // admission.lock open, proving the blocked attempt without a fixed sleep
+      // or any product-side test hook.
+      final settingsProcess = await Process.start(
+        fixture.dartExecutable,
+        [fixture.cliPath, 'test', '--queue', 'off'],
+        workingDirectory: agentDir,
         environment: {
-          sharedTestRunnerCoordinationWaitSignalVariable: waitSignal,
+          ...fixture.environment(),
+          'SANAD_DEV_CALLER_DIR': agentDir,
         },
       );
+      final settingsStdout = settingsProcess.stdout
+          .transform(const SystemEncoding().decoder)
+          .join();
+      final settingsStderr = settingsProcess.stderr
+          .transform(const SystemEncoding().decoder)
+          .join();
+      addTearDown(() async {
+        settingsProcess.kill(ProcessSignal.sigkill);
+        await settingsProcess.exitCode;
+      });
+      final coordinationLock = p.join(fixture.stateRoot, 'admission.lock');
       final deadline = DateTime.now().add(const Duration(seconds: 30));
-      while (!await File(waitSignal).exists()) {
-        if (DateTime.now().isAfter(deadline)) {
-          fail('settings request never observed the held coordination lock');
+      var observedBlocked = false;
+      while (DateTime.now().isBefore(deadline)) {
+        if (await _processHasOpenFile(settingsProcess.pid, coordinationLock)) {
+          observedBlocked = true;
+          break;
         }
         await Future<void>.delayed(const Duration(milliseconds: 25));
       }
+      expect(
+        observedBlocked,
+        isTrue,
+        reason: 'settings request never reached the held coordination lock',
+      );
       final whileHeld = jsonDecode(
         await File(fixture.settingsPath).readAsString(),
       );
@@ -400,7 +476,13 @@ exit 3
 
       holder.stdin.writeln('release');
       await holder.stdin.flush();
-      final result = await settingsFuture;
+      final settingsExit = await settingsProcess.exitCode;
+      final result = ProcessResult(
+        0,
+        settingsExit,
+        await settingsStdout,
+        await settingsStderr,
+      );
       expect(
         result.exitCode,
         sharedTestRunnerBusyExit,
@@ -671,6 +753,16 @@ Future<void> _waitForSlotHeld(String stateRoot) async {
 Future<bool> _slotReleased(String stateRoot) async {
   final slot = File(p.join(stateRoot, 'slots', '0.lock'));
   return !(await slot.exists()) || !(await isTestQueueOsLockHeld(slot));
+}
+
+/// True when [pid] currently has [path] open (via `lsof` on POSIX hosts).
+Future<bool> _processHasOpenFile(int pid, String path) async {
+  final result = await Process.run('lsof', ['-a', '-p', '$pid', '-Fn']);
+  if (result.exitCode != 0) return false;
+  for (final line in result.stdout.toString().split('\n')) {
+    if (line == 'n$path') return true;
+  }
+  return false;
 }
 
 Future<List<String>> _eventLines(File events, String kind) async {
