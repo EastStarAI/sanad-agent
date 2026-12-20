@@ -147,10 +147,10 @@ holds cards, decisions and status; each machine holds only its own disposable st
   material; anything written from scratch states why in the task file. External skills that are
   adopted whole are installed from the manifest (D20), never copied. (T7, T8, T10, T11)
 
-- **D35 — Every skill names its roles.** Each skill added to or kept in the repository records
+- **D35 — Every skill names its roles.** Every skill in the repository, existing or new, records
   which roles load it (study, critic, writer, reviewer, tester, planner, coordinator, and so on),
-  agreed with the owner before it lands; a skill no role loads is not added. The roles table and
-  the role briefs load skills only from that record. (T8, T10)
+  agreed with the owner. A skill that no role loads is removed, never kept unused. The roles table
+  and the role briefs load skills only from that record. (T10, T20)
 
 ## Tasks
 
@@ -180,6 +180,8 @@ its short task file as its first step. Machine-local tasks change no repository 
 | T16 | Restore earlier issues into the tracker: shown to the owner in priority-ranked batches of ten, moved after approval | machine-local | one agent per batch | T3 |
 | T17 | Move deferred and undone local work items the same way | machine-local | one agent per batch | T3 |
 | T18 | End-to-end trial: one real card from `Backlog` to `Closed` through every role, with a report | all | coordinator + tester | T1–T15 |
+| T19 | Graphify refresh: update the code-graph tool and skill to the current release, install the skill from the manifest (D20), and fix the repository guidance so agents use the graph before they start, including from linked worktrees | repository (plan branch) | study → writer → reviewer | T10 |
+| T20 | Skill roles audit: list every repository skill with its proposed roles, agree them with the owner, record them (D35), remove skills no role loads | repository (plan branch) | study → writer | T10 |
 
 Deferred to tracker cards: a machine-wide seat ceiling through one shared supervisor; a
 portability report for other projects.
