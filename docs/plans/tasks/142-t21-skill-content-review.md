@@ -123,13 +123,13 @@ Jev's dual-brain automation was inspected, so `jev-dual-brain-automation` stays 
   the `.github` label flow.
 
 ### G2 — Review and repository maintainer (25 min)
-- [ ] `sanad-pull-request-review`: remove Plan97/three-role/97x vocabulary (lines 8, 41, 45); align
+- [x] `sanad-pull-request-review`: remove Plan97/three-role/97x vocabulary (lines 8, 41, 45); align
   reviewer identity and fail-closed/gap reporting with `sanad-orchestrator` §4 "Delegated roles";
   name the reviewer and critic roles (D35); reserve bounded, explicitly authorized small repair for
   the reviewer, report larger findings to the writer/coordinator, and make the critic read-only;
   route measurable maintainability findings to the coordinator (no 97x backlog); keep the validator
   literal, changed-tests axis, and findings format.
-- [ ] `sanad-repository-maintainer`: replace the duplicated landing sequence with a pointer to
+- [x] `sanad-repository-maintainer`: replace the duplicated landing sequence with a pointer to
   `sanad-pull-request-lifecycle` as the single landing owner, retaining maintainer authorization,
   protected-check/release boundaries, and all validator literals (`EastStarAI/sanad-agent`,
   `explicit authorization`, `All required checks pass`, `release`, `publication`, `production`,
