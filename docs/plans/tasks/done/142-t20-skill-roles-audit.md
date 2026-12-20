@@ -98,7 +98,7 @@ rows are approved as proposed.
 Only **`sanad-subagent-developer`** (`.agents/skills/sanad-subagent-developer`, 56 lines, not bundled).
 
 Evidence that nothing loads it:
-- No entry in either roles table (`/Users/ahmedattia/.sanad-delegate/coordinator/config.md:8-19` and
+- No entry in either roles table (`coordinator/config.md:8-19` and
   `orchestrator-checklist.md:7-18`) and no role in `sanad-orchestrator` §8 (`SKILL.md:87-95`).
 - No active slug reference in the repository: grep for `sanad-subagent-developer` over `.agents`, `agent`,
   `client`, `scripts`, `.github`, `docs` (excluding `docs/plans`) and `AGENTS.md` finds only its own directory.
@@ -113,7 +113,7 @@ Evidence that nothing loads it:
   is superseded by Plan 142 roles (D3, D20, D24, D29).
 
 Dangling references a removal would leave:
-- Private parent symlink `/Volumes/Storage/development/projects/desktop-agent/.agent/skills/sanad-subagent-developer`
+- Private parent symlink `../.agent/skills/sanad-subagent-developer`
   → `../../sanad-agent/.agents/skills/sanad-subagent-developer` (outside the repository; becomes dangling when the
   removal reaches the primary checkout/main; coordinator removes it on the owner's machine, or T15 companion-repo
   cleanup handles it).
@@ -158,7 +158,7 @@ Dangling references a removal would leave:
       `Sanad Subagent Developer` to `Sanad Agentic Developer` (G2 reference update); `install-sanad` untouched.
 - [x] Same commit: regenerate bundled skills and run the focused generator test (both `sanad-orchestrator` and
       `delegate-task-supervisor` are bundled: `cd agent && fvm dart run tool/generate_bundled_skills.dart`;
-      bounded `TMPDIR=/Volumes/Storage/development/.tmp-tests fvm dart test
+      bounded `TMPDIR=<external dir> fvm dart test
       test/tool/generate_bundled_skills_test.dart`); validate the manifest JSON and that every recorded role is in
       the owner-approved vocabulary.
       **Evidence:** generator wrote `lib/capabilities/skills/generated_bundled_skills.dart` (8 skills, 63 files);
@@ -184,46 +184,60 @@ Dangling references a removal would leave:
       YAML files, 3 contribution skills, 1 repository maintainer skill, 18 skill role records`.
 - [x] Record in the task file the private parent symlink `desktop-agent/.agent/skills/sanad-subagent-developer`
       dangling note for the coordinator on the owner's machine (outside the repository; not a writer edit).
-      **Note for coordinator:** `/Volumes/Storage/development/projects/desktop-agent/.agent/skills/sanad-subagent-developer`
-      points to `../../sanad-agent/.agents/skills/sanad-subagent-developer`; it becomes dangling once this branch
-      reaches the primary checkout/main and must be removed on the owner's machine (not edited here).
+      **Note for coordinator:** `../.agent/skills/sanad-subagent-developer` (in the private parent
+      `desktop-agent/.agent/skills/`) points to `../../sanad-agent/.agents/skills/sanad-subagent-developer`; it becomes
+      dangling once this branch reaches the primary checkout/main and must be removed on the owner's machine (not
+      edited here).
 
 ### G3 — Verification, docs and delivery
-- [ ] `git diff --check`; changed active text scanned for tracker product names/identifiers/endpoints (say "the
+- [x] `git diff --check`; changed active text scanned for tracker product names/identifiers/endpoints (say "the
       tracker"), no owner-locale choice, English agent-facing detail, no language hard-code. Sync stale tracked
       naming (`docs/qa_maintenance/MOC.md` "Client Tester-owned" → "Sanad Tester-owned"); no tracked roles table
       exists to sync (machine-local table is a follow-up).
-- [ ] Focused checks: manifest consistency (every kept skill has exactly one entry; removed skill absent; roles in
+      **Evidence:** `git diff --check` clean; added-line scan over the branch diff (excluding this task record)
+      finds no tracker product, identifier or endpoint, no absolute local paths, no Arabic or owner-locale text,
+      and no language hard-code. `docs/qa_maintenance/MOC.md` naming updated; whole-tree search confirms the
+      machine-local roles table has no tracked copy in this repository.
+- [x] Focused checks: manifest consistency (every kept skill has exactly one entry; removed skill absent; roles in
       the approved vocabulary); removed-skill scan clean; bundled generator test green (bundled skills changed).
-- [ ] Owning docs updated in the same change (`docs/agent_engine/capability_runtime.md` roles manifest record and
+      **Evidence:** `ruby scripts/community/validate_governance.rb` → `Governance artifacts valid: 43 labels, 27
+      YAML files, 3 contribution skills, 1 repository maintainer skill, 18 skill role records`; removed-skill
+      slug/display scan (excluding `docs/plans/`) clean; `generate_bundled_skills.dart --check` →
+      `Bundled skills valid: 8 skills, 63 files, 653fbea4…`; `generate_bundled_skills_test.dart` `+12: All tests
+      passed!`; `fvm dart analyze` `No issues found!`; supervisor `bootstrap_test.mjs` `3 pass`.
+- [x] Owning docs updated in the same change (`docs/agent_engine/capability_runtime.md` roles manifest record and
       skill inventory if it lists changed skills, `docs/llms.txt` index); final gate moves this task file with
       `git mv` to `docs/plans/tasks/done/142-t20-skill-roles-audit.md` and updates `docs/llms.txt`.
+      **Evidence:** `docs/agent_engine/capability_runtime.md` gained "Repository skill roles manifest" and the
+      bundle list now includes `sanad-setup`; `docs/llms.txt` indexes the completed T20 task; task file moved to
+      `docs/plans/tasks/done/142-t20-skill-roles-audit.md`. Merged the latest `plan/142-agentic-workflow`
+      (`94f4e071`, already up to date) and reran the focused checks above; no regeneration was needed.
 
 ## Acceptance Criteria
 
-- [ ] Given the owner-approved audit table, when the roles manifest is written, then every kept skill in
+- [x] Given the owner-approved audit table, when the roles manifest is written, then every kept skill in
       `.agents/skills/` has exactly one entry with its approved roles, no skill lacks a record, and no bundled
       product skill is removed for lacking a development role.
-- [ ] Given a role brief or the roles table, when a role loads its skills, then it resolves them only from the
+- [x] Given a role brief or the roles table, when a role loads its skills, then it resolves them only from the
       recorded roles list (repository `agent/skill_roles.json`, and T10's `agent/external_skills.json` for
       external skills) and writes no role list of its own.
-- [ ] Given the owner-approved removal, when the tree is scanned excluding historical `docs/plans/**`, then the
+- [x] Given the owner-approved removal, when the tree is scanned excluding historical `docs/plans/**`, then the
       approved skill directory is gone and no active reference remains.
-- [ ] Given changed active text, when scanned, then it names no tracker product, identifier or endpoint, chooses
+- [x] Given changed active text, when scanned, then it names no tracker product, identifier or endpoint, chooses
       no owner locale, keeps agent-facing detail in English, and hard-codes no language.
-- [ ] Given the supervisor bootstrap hint, when the Sanad CLI is missing, then the hint points to `sanad-setup`
+- [x] Given the supervisor bootstrap hint, when the Sanad CLI is missing, then the hint points to `sanad-setup`
       and its test asserts that wording; bundled skills are regenerated and the focused generator test passes.
-- [ ] Automated coverage: the manifest/roles consistency check runs against the owner-approved table; a bundled
+- [x] Automated coverage: the manifest/roles consistency check runs against the owner-approved table; a bundled
       skill change regenerates the bundle and passes the focused generator test.
 
 ## Definition of Done
 
-- [ ] G0–G3 gate evidence recorded in the task file (owner approval record, manifest check, removal scan,
+- [x] G0–G3 gate evidence recorded in the task file (owner approval record, manifest check, removal scan,
       generator test when applicable), with no duplicate command lists.
-- [ ] Every kept skill's roles recorded once in the T10 location; the orchestrator skill loads them from that
+- [x] Every kept skill's roles recorded once in the T10 location; the orchestrator skill loads them from that
       record; the approved unused skill removed with no active dangling reference; bundled skills retained as
       user-facing product features.
-- [ ] Owning docs updated; no tracker product names, owner-locale choice or language hard-code in changed active
+- [x] Owning docs updated; no tracker product names, owner-locale choice or language hard-code in changed active
       text; task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
 
 ## Follow-ups
