@@ -85,6 +85,23 @@ skill points to it, and the governance validator rejects personal data in it.
 - [x] Move this file to `docs/plans/tasks/done/`, update `docs/llms.txt`, commit and push to
   `gitlab`.
 
+### G6 — Fix-forward after independent re-check (30 min)
+
+> Note: the independent re-check of the merged template returned REQUEST-CHANGES with one
+> BLOCKER (the mode line must be the first line, literal and unfenced, with the heading and text
+> below it) and one WARNING (the template duplicated the compaction commands instead of pointing
+> to `sanad-orchestrator` §7). The coordinator agreed. This gate closes both findings and the
+> same restatement scan across the rest of the template.
+
+- [x] `.agents/skills/sanad-orchestrator/references/checklist-template.md` starts with the
+  literal, unfenced `mode:` line; the heading and explanatory text follow it.
+- [x] Restated generic rules are pointers instead of duplicates: the compaction commands, the
+  configuration-table change rule, and pinned-session routing.
+- [x] Regenerate the bundled skill from `agent/`, run its test, run the governance validator
+  (including the template fixture), and keep `git diff --check` clean.
+- [x] Merge the latest `plan/142-agentic-workflow`, rerun the checks, and push the branch to
+  `gitlab`.
+
 ## Acceptance Criteria
 
 - [x] Given the template file, when read, then it has the source's headings and tables in the same

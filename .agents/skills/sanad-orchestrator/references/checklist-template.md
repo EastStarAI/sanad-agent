@@ -1,17 +1,14 @@
-# Orchestrator checklist
-
-```
 mode: local            # local | tracker (D39)
 cards-per-status: 15   # tracker mode only (D40)
-```
 
-> Read `sanad-orchestrator` and this checklist first, then the situation check. Generic rules
-> live in the skills; this file holds configuration, user and machine specifics, live state
-> (rewritten, never appended), decisions and tasks. Archive: `archive/`.
+# Orchestrator checklist
+
+> Generic rules live in the skills; this file holds configuration, user and machine specifics,
+> live state (rewritten, never appended), decisions and tasks. Archive: `archive/`.
 
 ## Configuration tables
 
-_Change ONLY on the owner's direct order._
+_Change rules: `sanad-orchestrator` §4._
 
 ### Roles
 
@@ -26,7 +23,7 @@ _Sanad example — adapt with the user: keep only the roles you actually run; ea
 resolved from the recorded roles manifests (`agent/skill_roles.json`, `agent/external_skills.json`),
 never copied into this table._
 
-Pinned sessions keep their route.
+_Pinned-session routing: `sanad-delegate`._
 
 ### Agents
 
@@ -143,5 +140,4 @@ state is not stored in the checklist: one command builds a transient view groupe
 most `cards-per-status` cards per status) each time the checklist is read (D40), and on refresh
 failure the last good snapshot is shown marked stale with its age (D40).
 
-Both modes: update the checklist before compaction; read the coordinator skill and the checklist
-after it.
+Owner commands around compaction: `sanad-orchestrator` §7.
