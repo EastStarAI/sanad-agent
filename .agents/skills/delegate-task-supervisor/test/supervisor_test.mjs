@@ -4,7 +4,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, watch, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import test from 'node:test';
+import test, { beforeEach } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 // The only sanctioned way for a test to signal a process, plus the ownership-
@@ -14,7 +14,16 @@ import { groupMembers, processCommand, sweepOrphanedFixtures } from './process_g
 import { waitForDurableJournalEvent } from './journal_wait.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+// Supervisor seat state lives under the user config directory; this file owns a
+// throwaway one so parallel test files and a real local supervisor never share a
+// seat record.
 const SKILL = resolve(HERE, '..');
+process.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), 'delegate-config-supervisor-test-'));
+// A fresh config root per test keeps a supervisor one test left alive from
+// holding the single-instance seat against the next test.
+beforeEach(() => {
+  process.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), 'delegate-config-supervisor-test-'));
+});
 const SUPERVISOR = join(SKILL, 'scripts', 'supervisor.mjs');
 const WATCH_ONCE = join(SKILL, 'scripts', 'watch-once.mjs');
 // The shared journal vocabulary is the same module the scripts use, so a test can
@@ -41,6 +50,7 @@ const { isActionableEvent, TERMINAL_STATUSES } = await import(join(SKILL, 'scrip
 // guard below fails loudly when one is not.
 const FIXTURE_PREFIXES = [
   'delegate-add-enqueue-test-',
+  'delegate-config-supervisor-test-',
   'delegate-auto-retry-auth-test-',
   'delegate-auto-retry-spec-test-',
   'delegate-auto-retry-test-',
@@ -1853,7 +1863,7 @@ test('sanad-client remote validation requires the relay contract and rejects mal
   assert.equal(accepted.remoteDevice, 'dev-linux-build-node');
   assert.equal(resolve(accepted.timelinePath), resolve(accepted.stdoutPath));
   assert.equal(resolve(accepted.resultPath), resolve(acceptedRun, 'remote-accepted.result.json'));
-  runNode(SUPERVISOR, ['close', '--run', acceptedRun]);
+  runNode(SUPERVISOR, ['close', '--run', acceptedRun, '--wait']);
 
   // 2. Only `-d <device> run` may be relayed: no other Sanad subcommand.
   assert.match(validate({ args: ['-d', 'dev-a', 'session', 'stop', 'sess-1', '--json'] }), /sanad-client invocation must be/);
@@ -3260,10 +3270,12 @@ test('status --brief summarises several runs with queue, progress, and result fa
   ], 'tasks-a.json');
   runNode(SUPERVISOR, ['start', '--spec', specA, '--run-dir', runA, '--max-concurrency', '1'], gatedEnv);
 
-  // Run B: finished, with result facts.
+  // Run B: finished, with result facts. Two live supervisors cannot share one
+  // per-user seat, so this run uses its own config root.
+  const envB = { ...env, XDG_CONFIG_HOME: join(root, 'config-b') };
   const specB = writeSpec(root, [sanadTask(root, 'done')], 'tasks-b.json');
-  runNode(SUPERVISOR, ['start', '--spec', specB, '--run-dir', runB, '--max-concurrency', '1'], env);
-  runNode(SUPERVISOR, ['close', '--run', runB, '--wait'], env);
+  runNode(SUPERVISOR, ['start', '--spec', specB, '--run-dir', runB, '--max-concurrency', '1'], envB);
+  runNode(SUPERVISOR, ['close', '--run', runB, '--wait'], envB);
 
   try {
     const brief = runNode(SUPERVISOR, ['status', '--run', runA, '--run', runB, '--brief'], env);
@@ -3330,7 +3342,8 @@ test('start and enqueue verify the observed launch and fail on a spawn error', a
   // A queued task is reported as queued with its reason, and that is a success:
   // the launch is not silently claimed.
   const queuedRun = join(root, 'run-queued');
-  const queuedEnv = { ...env, MOCK_RUN_MS: '1500' };
+  // The first run is still live here, so the second one gets its own seat.
+  const queuedEnv = { ...env, MOCK_RUN_MS: '1500', XDG_CONFIG_HOME: join(root, 'config-queued') };
   const queuedSpec = writeSpec(root, [
     sanadTask(root, 'slot'),
     sanadTask(root, 'behind', { briefFile: writeBrief(root, 'brief-behind.md', 'behind') }),
@@ -3400,7 +3413,8 @@ test('continue re-dispatches a finished task as a numbered attempt and refuses a
   assert.equal(runs[1].argv[runs[1].argv.indexOf('--execution-root') + 1], root);
 
   // A live worker blocks a re-dispatch: one session per task.
-  const liveEnv = { ...env, MOCK_RUN_MS: '30000' };
+  // The first run is still live here, so the second one gets its own seat.
+  const liveEnv = { ...env, MOCK_RUN_MS: '30000', XDG_CONFIG_HOME: join(root, 'config-live') };
   const liveRun = join(root, 'run-live');
   const liveSpec = writeSpec(root, [sanadTask(root, 'busy')], 'tasks-live.json');
   runNode(SUPERVISOR, ['start', '--spec', liveSpec, '--run-dir', liveRun, '--max-concurrency', '1'], liveEnv);
@@ -3675,7 +3689,8 @@ test('steer relays a mid-turn message through the CLI contract and journals only
 
   // Refusals: no recorded session id, and not running.
   const noSessionRun = join(root, 'run-nosession');
-  const noSessionEnv = { ...env, MOCK_SESSION: '', MOCK_RUN_MS: '20000' };
+  // The first run is still live here, so the second one gets its own seat.
+  const noSessionEnv = { ...env, MOCK_SESSION: '', MOCK_RUN_MS: '20000', XDG_CONFIG_HOME: join(root, 'config-nosession') };
   const noSessionSpec = writeSpec(root, [sanadTask(root, 'anonymous')], 'tasks-nosession.json');
   runNode(SUPERVISOR, ['start', '--spec', noSessionSpec, '--run-dir', noSessionRun, '--max-concurrency', '1'], noSessionEnv);
   const noSession = runNodeThrows(SUPERVISOR, [
@@ -4423,13 +4438,15 @@ test('a run with no live tasks reports idle and can close itself when idle', asy
   // An open run with nothing left to do is idle, not running.
   const openRun = join(root, 'run-open');
   const openSpec = writeSpec(root, [sanadTask(root, 'idle')], 'tasks-open.json');
-  runNode(SUPERVISOR, ['start', '--spec', openSpec, '--run-dir', openRun, '--max-concurrency', '1'], env);
+  // The self-closed run above may still be exiting; give this run its own seat.
+  const openEnv = { ...env, XDG_CONFIG_HOME: join(root, 'config-open') };
+  runNode(SUPERVISOR, ['start', '--spec', openSpec, '--run-dir', openRun, '--max-concurrency', '1'], openEnv);
   await waitForCondition(() => readJsonFile(join(openRun, 'manifest.json')).tasks.idle.status === 'completed');
-  const brief = runNode(SUPERVISOR, ['status', '--run', openRun, '--brief'], env);
+  const brief = runNode(SUPERVISOR, ['status', '--run', openRun, '--brief'], openEnv);
   assert.match(brief, /running \(idle\)/);
-  const json = JSON.parse(runNode(SUPERVISOR, ['status', '--run', openRun, '--brief', '--json'], env));
+  const json = JSON.parse(runNode(SUPERVISOR, ['status', '--run', openRun, '--brief', '--json'], openEnv));
   assert.equal(json.runs[0].idle, true);
-  runNode(SUPERVISOR, ['close', '--run', openRun, '--wait'], env);
+  runNode(SUPERVISOR, ['close', '--run', openRun, '--wait'], openEnv);
 });
 
 // ---------------------------------------------------------------------------

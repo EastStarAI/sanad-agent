@@ -19,7 +19,7 @@ pr_checks_watch <pr> [options]
 Polls `gh pr checks <pr> --json` with a fixed interval and fails fast.
 
 Options:
-  --interval <sec>   Poll interval in seconds (default 5).
+  --interval <sec>   Poll interval in seconds (default 30, minimum 30).
   --timeout <sec>    Maximum watch duration in seconds (default 420 = 7 minutes).
   --gh <path>        GitHub CLI executable override (default: gh on PATH).
   --json             Print one final JSON envelope instead of per-poll summaries.
@@ -33,16 +33,26 @@ Exit codes:
   2    usage error or gh unavailable/unparseable
 ''';
 
-const _defaultInterval = Duration(seconds: 5);
+const _defaultInterval = minPollInterval;
 const _defaultTimeout = Duration(minutes: 7);
 
-Duration _seconds(String value) {
+int _positiveSeconds(String flag, String value) {
   final parsed = int.tryParse(value);
   if (parsed == null || parsed <= 0 || parsed > 86400) {
-    stderr.writeln('pr_checks_watch: --interval/--timeout must be a positive number of seconds');
+    stderr.writeln('pr_checks_watch: $flag must be a positive number of seconds (1..86400)');
     exit(2);
   }
-  return Duration(seconds: parsed);
+  return parsed;
+}
+
+Duration _interval(String value) {
+  final interval = Duration(seconds: _positiveSeconds('--interval', value));
+  final error = validatePollInterval(interval);
+  if (error != null) {
+    stderr.writeln('pr_checks_watch: $error');
+    exit(2);
+  }
+  return interval;
 }
 
 void main(List<String> args) {
@@ -66,9 +76,9 @@ void main(List<String> args) {
 
     switch (arg) {
       case '--interval':
-        interval = _seconds(valueOf(arg));
+        interval = _interval(valueOf(arg));
       case '--timeout':
-        timeout = _seconds(valueOf(arg));
+        timeout = Duration(seconds: _positiveSeconds('--timeout', valueOf(arg)));
       case '--gh':
         gh = valueOf(arg);
       case '--json':
