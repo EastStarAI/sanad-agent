@@ -1,9 +1,9 @@
 ---
 title: "Task 142-T1 — Lighten hosted CI"
 description: "Drop the half-hourly release-surface timer, make pull requests a light Linux check, run the full OS matrix only for releases, platform paths, explicit opt-in, and one guarded daily schedule, and keep every required check name."
-status: done
-current_gate: G4
-remaining_estimate: 0%
+status: active
+current_gate: G2
+remaining_estimate: 15%
 base_branch: main
 merge_into: main
 ---
@@ -95,21 +95,27 @@ an explicit pull-request opt-in, and one guarded daily run.
 - [x] The macOS suite jobs are skipped unless the gate says run; concurrency
       group and `cancel-in-progress` stay exactly as guarded by
       `ci_post_merge_proof_test.dart`.
-- [x] Enforce the D30 hosting envelope: at most 2 concurrent macOS jobs and 4
+- [ ] Enforce the D30 hosting envelope: at most 2 concurrent macOS jobs and 4
       concurrent full-matrix jobs.
-      - Evidence: `agent-tests`/`agent-isolated` use `max-parallel: 2` and the
-        isolated matrix needs `agent-tests`; Public CI caps `cli-automation` at
-        2, `native-stt` at 1, and sequences `sanad-dev-platforms` after
-        `cli-automation` at 1; `scripts/ci/test_hosting_envelope.rb` asserts
-        the caps. Commit `aadc7d57`.
-- [x] Release gate: a tag release runs `macos-full-suite.yml` as a reusable job
+      - Review r2 finding (D30): cap `agent-tests` and `client-tests` matrices
+        and stage the run so the whole run never exceeds 4 concurrent jobs and 2
+        macOS jobs across `ci.yml` plus the called macOS suite; make
+        `test_hosting_envelope.rb` assert the global invariants (per-stage sums
+        and scheduled-suite ordering) and update the docs to match.
+      - Evidence (superseded, pending r2): `agent-tests`/`agent-isolated` use
+        `max-parallel: 2` and the isolated matrix needs `agent-tests`; Public CI
+        caps `cli-automation` at 2, `native-stt` at 1, and sequences
+        `sanad-dev-platforms` after `cli-automation` at 1; commit `aadc7d57`.
+- [ ] Release gate: a tag release runs `macos-full-suite.yml` as a reusable job
       on the tag commit before `validate`, `validate` verifies the current run's
       macOS test jobs actually succeeded, and a publishing dispatch rejects
       gate-only/skipped runs.
-      - Evidence: `release.yml` reusable-suite wiring and fixtures:
-        `scripts/ci/test_release_macos_gate.sh` 6/6 cases (tag green, tag
-        gate-only, tag suite failure, dispatch green, dispatch gate-only,
-        validation-only warning); workflow YAML parse passes. Commit
+      - Review r2 finding (preflight): reject malformed tag, existing immutable
+        release, and bad contract in a cheap preflight job before the reusable
+        macOS suite runs, while keeping the suite as required proof for
+        `validate`.
+      - Evidence (superseded, pending r2): `release.yml` reusable-suite wiring
+        and fixtures: `scripts/ci/test_release_macos_gate.sh` 6/6 cases; commit
         `368970bf`.
 - [x] Daily run: `ci.yml` calls `macos-full-suite.yml` as a reusable job on the
       scheduled run's exact SHA and `All required checks pass` requires it on
@@ -119,8 +125,10 @@ an explicit pull-request opt-in, and one guarded daily run.
         it. Commit `09a519cb`.
 
 ### G3 — Documentation (20 min)
-- [x] Update `docs/operations/continuous_integration.md` (pipeline model, lanes,
+- [ ] Update `docs/operations/continuous_integration.md` (pipeline model, lanes,
       full-matrix triggers, schedule, fork guard, macOS full suite section).
+      - Review r2 finding (D30 docs): state the actually enforced staged
+        concurrency and scheduled-suite ordering.
 - [x] Update `docs/operations/release_and_signing.md` (macOS full suite trigger).
 - [x] Update `docs/qa_maintenance/release_verification.md` (surface verifier has
       no timer; macOS proof timing).
@@ -144,8 +152,12 @@ an explicit pull-request opt-in, and one guarded daily run.
       YAML files, 3 contribution skills, 1 maintainer skill).
 - [x] `scripts/ci/check_workflow_fork_guards.rb` and
       `scripts/ci/test_workflow_fork_guards.sh` (passed).
-- [x] `bash scripts/ci/test_post_merge_proof.sh` (19/19) and the Agent workflow
-      tests with `TMPDIR=/Volumes/Storage/development/.tmp-tests`:
+- [ ] `bash scripts/ci/test_post_merge_proof.sh` (19/19) and the Agent workflow
+      tests with `TMPDIR=/Volumes/Storage/development/.tmp-tests` (rerun with r2
+      fixes):
+      - Review r2 nit: drop unused `gh` dependency check in
+        `scripts/ci/test_pr_label_check.sh`; rerun the hosting envelope guard and
+        release gate fixtures.
       `ci_post_merge_proof_test.dart`, `ci_lane_inputs_test.dart`,
       `native_runtime_package_contract_test.dart`,
       `native_builder_script_test.dart` (56 passed, 1 skipped). New fixture
