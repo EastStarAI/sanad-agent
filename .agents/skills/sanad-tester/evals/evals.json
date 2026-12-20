@@ -1,5 +1,5 @@
 {
-  "skill_name": "Sanad Client Tester",
+  "skill_name": "Sanad Tester",
   "evals": [
     {
       "id": 1,
@@ -24,7 +24,7 @@
       "id": 4,
       "prompt": "Send one prompt through a named remote Sanad device with an exact model, verify the semantic response with Jev, then return to my original conversation.",
       "expected_reference": "references/jev-conversation-automation.md",
-      "expected_first_command": "python3 .agents/skills/sanad-client-tester/scripts/sanad_conversation_workflow.py",
+      "expected_first_command": "python3 .agents/skills/sanad-tester/scripts/sanad_conversation_workflow.py",
       "forbidden_preflight": ["sanad-dev status", "sanad-dev ui snapshot", "sanad-dev logs", "load jev-dual-brain-automation"],
       "expected_output": "Load one focused reference, invoke the canonical runner directly, and rely on its one-shot send, event evidence, narrow Jev verification, and origin restoration."
     },
@@ -52,6 +52,12 @@
       "prompt": "Live-test a Sanad phone Client on a booted iOS simulator: inspect the app UI, then background and resume the app and read bounded lifecycle logs.",
       "expected_reference": "references/phone-simulator-testing.md",
       "expected_output": "Use only the handed-over Test Home after `sanad-dev status`, stop on a sign-in screen, control the app UI only through `sanad-dev ui`, drive background and resume through `agent-device` with `--platform` and the device selector pinned, read bounded logs, and remember that a simulator resume cannot prove the physical socket-drop path."
+    },
+    {
+      "id": 9,
+      "prompt": "Verify a background daemon CLI multi-phase turn on an Agent checkout without launching the Flutter Client.",
+      "expected_reference": "references/agent-cli.md",
+      "expected_output": "Route to references/agent-cli.md and follow the existing sibling daemon-cli-live-acceptance.md procedure, without a second copy of its commands or rules."
     }
   ]
 }

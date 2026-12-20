@@ -198,7 +198,7 @@ New files in the existing `client/lib/driver/`: `driver_widget_filters.dart`,
 `inspect_ui_extension.dart`, `interaction_extensions.dart` (tap, scroll, enter-text, reveal).
 
 - `lib/driver_main.dart` stays the entry point path: `sanad-dev`, `docs/technical/flutter_vm_driver_cli.md`,
-  the `sanad-client-tester` skill, and the interactive test harnesses all reference it.
+  the `sanad-tester` skill, and the interactive test harnesses all reference it.
 - Retarget the six source-string assertions in `client/test/unit/scripts/flutter_driver_cli_test.dart`
   to the new owners (`interaction_extensions.dart` for the enter-text/input-channel assertions,
   `inspect_ui_extension.dart` for the census/selection assertions), and add one guard that

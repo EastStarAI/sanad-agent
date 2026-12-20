@@ -29,8 +29,8 @@ description: "Regression matrix for typed refresh outcomes, foreground resume, s
 ## Live tester method
 
 Phone live runs on iOS simulators or Android emulators use the standard method
-owned by the `sanad-client-tester` skill reference
-`.agents/skills/sanad-client-tester/references/phone-simulator-testing.md`:
+owned by the `sanad-tester` skill reference
+`.agents/skills/sanad-tester/references/phone-simulator-testing.md`:
 app UI only through `sanad-dev ui`, device-level actions (home/background,
 reopen/resume, app discovery, device logs) only through `agent-device`, with the
 platform and device selector pinned. The iOS simulator keeps the cloud socket
