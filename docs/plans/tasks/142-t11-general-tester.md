@@ -2,8 +2,8 @@
 title: "142 T11 — General tester skill (sanad-tester)"
 description: "Rename the Client tester skill in place to sanad-tester with a short surface router for Client UI, Agent and CLI, and Mobile."
 status: active
-current_gate: G0
-remaining_estimate: 100%
+current_gate: G1
+remaining_estimate: 75%
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 estimate_lines: 180
@@ -37,8 +37,8 @@ Rename the current Client tester in place to `sanad-tester`. A short router sele
 
 ### G0 — Discovery closure (~15 min)
 
-- [ ] Record the local owner of each route: Client UI (the existing seven flat references), Agent and CLI (`references/agent-cli.md` routing to the sibling daemon SOP), Mobile (`references/phone-simulator-testing.md`), and the preserved canonical fast-path and direct-routing owners.
-- [ ] Record each candidate source, licence file or header, revision where available, and one adapt-or-ignore verdict with reason; justify any fresh text.
+- [x] Record the local owner of each route: Client UI (the existing seven flat references), Agent and CLI (`references/agent-cli.md` routing to the sibling daemon SOP), Mobile (`references/phone-simulator-testing.md`), and the preserved canonical fast-path and direct-routing owners.
+- [x] Record each candidate source, licence file or header, revision where available, and one adapt-or-ignore verdict with reason; justify any fresh text.
 
 Exit: evidence and destinations are reviewable before any skill rewrite.
 
