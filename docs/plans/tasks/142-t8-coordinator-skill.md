@@ -1,8 +1,8 @@
 ---
 title: "Task 142-T8: Coordinator skill update"
 status: planned
-current_gate: G1
-remaining_estimate: 83%
+current_gate: G2
+remaining_estimate: 61%
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 estimate_lines: 120
@@ -90,10 +90,23 @@ envelope, delegation names, and attachment retention.
 - [x] State the single badge contract shared with T4: one final line `Role — TAG` with role name and uppercase tag (four machine chars + hyphen + four role chars, e.g. `MSTD-CRD1` for Coordinator and `MSTD-PLNR` for Planner), case-insensitive match, nothing after it; roles apply it to every agent tracker comment they write, never to a sub-agent comment.
 
 ### G1 — State/decision/review paper cases (25m)
-- [ ] Rewrite the tracker work cycle: pick own-tag cards whose start condition holds: `To Do` by priority then read-only column rank, or a `bug` card (D3/D4); first execution write is `In Progress`; enter `Agentic Review` before independent review, then coordinator verification; only then route to `Owner Review` if flagged (UI screenshot first) or `Closed` if not flagged; linked `Decision` card for owner waits and `Blocked` with reason for other waits, when encountered.
-- [ ] Preserve the owner-only closure rule: `Owner Review` closes only by the owner, with the owner's permission, or under a prior delegation; keep one coordinator per machine.
-- [ ] State watcher behaviour: a push watcher (tracker webhook → raw inbox → local filter) wakes the coordinator; no polling loop; one catch-up read on start (D7).
-- [ ] Add four paper cases in this task file: ordinary ranked pull; a bug card outside `To Do`; both wait types (`Decision` and `Blocked`); review/closure order including the flagged screenshot path.
+- [x] Rewrite the tracker work cycle: pick own-tag cards whose start condition holds: `To Do` by priority then read-only column rank, or a `bug` card (D3/D4); first execution write is `In Progress`; enter `Agentic Review` before independent review, then coordinator verification; only then route to `Owner Review` if flagged (UI screenshot first) or `Closed` if not flagged; linked `Decision` card for owner waits and `Blocked` with reason for other waits, when encountered.
+- [x] Preserve the owner-only closure rule: `Owner Review` closes only by the owner, with the owner's permission, or under a prior delegation; keep one coordinator per machine.
+- [x] State watcher behaviour: a push watcher (tracker webhook → raw inbox → local filter) wakes the coordinator; no polling loop; one catch-up read on start (D7).
+- [x] Add four paper cases in this task file: ordinary ranked pull; a bug card outside `To Do`; both wait types (`Decision` and `Blocked`); review/closure order including the flagged screenshot path.
+
+#### Paper case — ordinary ranked pull
+Three cards carrying this coordinator's tag sit in `To Do`: priority 2 rank 1, priority 1 rank 3, priority 1 rank 1.
+The skill takes the priority 1 rank 1 card first, then the priority 1 rank 3 card, then the priority 2 card. The rank is read only: the coordinator never changes it, and the owner's change wins. Setting `In Progress` is the first write before any sub-agent is dispatched.
+
+#### Paper case — bug card outside `To Do`
+A `bug` card carrying this coordinator's tag sits in `Backlog`. Its start condition holds because it is a bug card, so the skill picks it, sets `In Progress` first, and runs the work; the bug is a card type or tag and never a status.
+
+#### Paper case — both wait types
+Mid-execution a card needs an owner choice: the skill opens a linked Decision card (its own card, never nested, recommended option first, last option "other answer") and sets the waiting card to `Decision`. Another card waits on an external account: it gets `Blocked` with the reason recorded. Each status is cleared when its wait resolves.
+
+#### Paper case — review and closure order
+Execution finishes, so the card enters `Agentic Review`: an independent reviewer checks the change, then the coordinator verifies it. A UI-affecting card flagged for Owner Review attaches a screenshot first and routes to `Owner Review`, where only the owner, the owner's permission, or a prior delegation closes it. A card without the flag routes to `Closed` after verification. The watcher skips the coordinator's badged comment and wakes on the owner's unbadged comment.
 
 ### G2 — Release/hotfix, tag isolation, naming, retention, cross-references (25m)
 - [ ] Release card: only a pointer into the existing authorized release path and CI rules (D14/D17, `sanad-pull-request-lifecycle`); no new trigger, tag, or hierarchy.

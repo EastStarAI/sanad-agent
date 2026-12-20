@@ -1,31 +1,46 @@
 ---
 name: Sanad Project Orchestrator
-description: Generic coordinator SOP for planning, delegation, acceptance, merge coordination, and the private coordinator checklist template. Use when coordinating tasks, delegated agents, or release work in this repository or any other project with equivalent skills.
+description: Coordinator role SOP for the tracker work cycle, delegation, acceptance, merge coordination, coordinator boundaries, and the pointer to the machine-local coordinator files. Use when coordinating tracker cards, delegated agents, or release work in this repository or any other project with equivalent skills.
 ---
 
 # Project Coordinator (SOP)
 
-Use this skill when you coordinate planning, delegation, acceptance, and merges instead of implementing a task yourself. It holds the coordinator's standing rules and the structure of the coordinator's private checklist. Command detail belongs to the delegate skills: `delegate-task-supervisor` for supervisor runs, watchers, task queues, and recovery mechanics, and `sanad-delegate` for `sanad run` / `sanad session` semantics, route flags, context measurement, and compaction.
+Use this skill when you coordinate planning, delegation, acceptance, and merges instead of implementing a task yourself. It holds the coordinator's standing rules, the tracker work cycle, and a pointer to the coordinator's private checklist. Command detail belongs to the delegate skills: `delegate-task-supervisor` for supervisor runs, watchers, task queues, and recovery mechanics, and `sanad-delegate` for `sanad run` / `sanad session` semantics, route flags, context measurement, and compaction. Tracker operations are intents only (read card, create card, set status, set rank, link, comment, attach, query by tag); the machine-local onboarding document maps them to concrete operations and fields. Never write a tracker product name, identifier, endpoint, or command into repository text.
 
 Skill names in this document are this repository's own. In another project, use that project's equivalent skills: the project developer skill where `sanad-agentic-developer` is named (in another project, use that project's developer skill instead), its reviewer, tester, and delegation skills where they are named.
+
+The Planner shapes cards and decisions with the owner and records them on the tracker; you pick ready cards and run the work. Keeping those roles apart is what makes the board trustworthy: a card on `To Do` is shaped and ready.
 
 ## 1. First action: situation check
 
 Run a situation check at session start, after every compaction, before dispatching anything that needs a shared resource (worktree, test environment, local stack), after every merge or cleanup, and before any status report. After every compaction, re-read the private checklist and this skill before acting.
 
 - Name the resources (worktrees, running environments, orphan records) from the project's own read-only inventory or status command. In this repository that command is `./scripts/sanad-dev inventory` — read-only and safe while other agents work: it lists worktrees, runtimes, clients, test slots, and orphans with their cleanup command. In another project, use its equivalent read-only inventory or status command.
-- Act on the result: remove worktrees whose commits are already on a remote branch, and report orphans and stale environment references to the user for approval before cleaning them.
+- Act on the result: with several coordinators, each names, uses, and cleans only resources carrying its own tag; remove worktrees whose commits are already on a remote branch, and report orphans and stale environment references to the user for approval before cleaning them. Cleanup never touches a resource carrying another coordinator's tag.
+- Tracker wake entry: a push watcher (tracker webhook → raw inbox → local filter) wakes the coordinator; nothing polls the tracker in a loop, and on start the coordinator reads current state once to catch up.
 - The watcher output carries a short summary; read it instead of polling.
 
-## 2. Communication and evidence
+## 2. Tracker work cycle
 
-1. Pending-work reports include the deferred list. When the user answers only some open decisions, state the rest as assumptions.
-2. Never invent owner decisions; follow the gates of the loaded skill literally.
-3. Challenge an agent conclusion that contradicts daily practice. A browser or agent claim about what is on screen stays "unverified" until re-read and quoted.
-4. Report stages separately (implemented, reviewed, verified, merged); never collapse them into one "done".
-5. No private information in a public repository, its skills, or its Issues.
+The board has eight statuses: `Backlog`, `To Do`, `In Progress`, `Decision`, `Blocked`, `Agentic Review`, `Owner Review`, `Closed`. A bug is a card type or tag, never a status.
 
-## 3. Delegation
+- **Pick from your own tag.** Take cards carrying this coordinator's tag whose start condition holds: cards in `To Do` by priority first, then by a rank inside the column — read-only, because the Planner sets rank and the owner's change wins — or a `bug` card wherever it sits.
+- **Start.** Setting the card to `In Progress` is the first execution write, before any work begins.
+- **Run.** Dispatch the work to a sub-agent; the card links its task file, branch, and pull request.
+- **Review, then verify.** When execution finishes, move the card to `Agentic Review`: an independent reviewer checks the change, then the coordinator verifies it. Only after verification route the card to `Owner Review` if it carries the Owner Review flag (a UI-affecting card attaches a screenshot first) or to `Closed` if it is not flagged.
+- **Owner Review closes only by the owner**, with the owner's permission, or under a prior delegation. Keep one coordinator per machine.
+- **Waits.** A card waiting on an owner decision gets a linked `Decision` card (its own card of type Decision, never nested); a card waiting on anything else gets `Blocked` with the reason recorded. Record the wait when you encounter it and clear the status when it resolves.
+
+## 3. Communication and evidence
+
+1. **Tracker comments and badge.** Only the Planner and the Coordinator write tracker comments, and every comment you write ends with one final line `Role — TAG`: the role name and an uppercase tag of four machine characters, a hyphen, and four role characters (for example `MSTD-CRD1` for Coordinator and `MSTD-PLNR` for Planner), compared case-insensitively, with nothing after it. Apply it to every agent tracker comment you write, never to a sub-agent comment. The watcher skips badged comments and wakes on the owner's unbadged comments.
+2. Pending-work reports include the deferred list. When the user answers only some open decisions, state the rest as assumptions.
+3. Never invent owner decisions; follow the gates of the loaded skill literally.
+4. Challenge an agent conclusion that contradicts daily practice. A browser or agent claim about what is on screen stays "unverified" until re-read and quoted.
+5. Report stages separately (implemented, reviewed, verified, merged); never collapse them into one "done".
+6. No private information in a public repository, its skills, or its Issues.
+
+## 4. Delegation
 
 - **Plan before building.** Study the relevant structure, data, or protocol first; record a roadmap under `docs/plans/<major_feature_name>.md` for a large feature and break it into independent tasks of roughly 15–30 minutes each, with one task file per task in `docs/plans/tasks/<id>-<name>.md`. Keep the owning roadmap and task file current instead of creating a second tracking source; route executable work to GitHub Issues when the repository uses them.
 - **Route by blast radius.** A focused live update of the running checkout, a trivial documentation edit on the active branch, and a parallel or risky implementation use different boundaries: load `sanad-agentic-developer` (in another project, use that project's developer skill instead) for live updates, and delegate parallel, risky, or PR-bound work to an implementer in an isolated worktree. The coordinator coordinates without becoming the bottleneck and never performs long implementation, independent review, or CI repair itself.
@@ -44,7 +59,7 @@ Run a situation check at session start, after every compaction, before dispatchi
 - **Reviews.** A reviewer is for PRs above roughly 300 product lines or risk areas (concurrency/isolates, FFI/native, security/auth, install/upgrade, data loss). Small fixes (about 20 lines or fewer with a failing-then-passing test) go in a `review:` commit; larger findings are reported. Re-reviews happen in the reviewer's own same session; a role change starts a new session. A design critic reviews performance, concurrency, and security studies before implementation.
 - **Safety.** No `env` or `printenv` dumps, never print secrets, never sign in or enter credentials, kill only an inspected PID or recorded process group, and stop on any OS credential or permission dialog.
 
-## 4. Acceptance and merge
+## 5. Acceptance and merge
 
 1. **Completed is not accepted.** Read the result, review the diff, rerun focused gates, confirm exact-head CI. The stage order is: implement → review → coordinator verification → live acceptance on a designated test environment (or a simple change fully provable by tests — say which) → exact-head CI → merge.
 2. **Merging without asking** happens only when a decision in force authorizes it and only under that decision's written conditions.
@@ -55,7 +70,7 @@ Run a situation check at session start, after every compaction, before dispatchi
 7. **Worktrees.** One task, one worktree, one writer. File overlap never delays a start: each brief names the shared files and ends with merging the latest base, resolving conflicts, and rerunning tests before delivery. Remove the worktree and branch right after merge, saving any uncommitted durable content first. Confirm the primary checkout is clean on every event.
 8. **Environment lifecycle is the coordinator's.** Start an environment only when a test task needs it, keep it only while the next task uses it, otherwise stop it, and check on every event and completion. Never create a new environment without the user's approval. Clean up after each merge or cancel.
 
-## 5. Private coordinator checklist template
+## 6. Private coordinator checklist template
 
 The coordinator keeps a private checklist outside the public repository. Generic standing rules live in this skill and change through a pull request; the private checklist holds configuration, live state, decisions, tasks, and a `User & machine` section for the user's preferences and permissions, this machine's paths, homes, and ports, and user-specific standing rules. The checklist never repeats a rule and states no rule of its own: a generic standing rule that needs permission says "unless a decision in force covers it". Create the checklist with the sections below and keep it in shape with the placement table, growth rules, and size caps.
 
@@ -91,7 +106,7 @@ The coordinator keeps a private checklist outside the public repository. Generic
 - **Archive before edit:** copy the checklist to the archive before editing it. Nothing is deleted without an archived copy. No dead file: every local file is linked from the checklist. Update the section map when condensing.
 - **Size caps:** checklist soft 16 KB — condense at the next quiet point, when no agent is running; hard 24 KB — condense in the same round. Condensing means an archive copy first, then rewriting the survivors.
 
-## 6. On-demand skill inheritance
+## 7. On-demand skill inheritance
 
 Load only what the current step needs:
 
