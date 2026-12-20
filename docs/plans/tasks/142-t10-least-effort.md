@@ -234,19 +234,33 @@ never duplicated.
       `No issues found!`.
 
 ### G5 — Direct-role pointers, D21/D22 checks, five-role load evidence (20m)
-- [ ] `sanad-agentic-developer` (§5 item 3: the writer's PR report includes any
+- [x] `sanad-agentic-developer` (§5 item 3: the writer's PR report includes any
       large deviation from the size estimate), `sanad-subagent-developer` and
       `sanad-pull-request-review` each carry a one-line direct-entry pointer to
       `ponytail` / the shared load directive, with no copied rule.
-- [ ] `sanad-pull-request-review` Review Procedure item 4 flags a new competing
+- [x] `sanad-pull-request-review` Review Procedure item 4 flags a new competing
       path lacking the task file's written reason; a separate bullet treats the
       size estimate as a signal (large deviation reported and over-building
       reviewed, never a defect by size alone, never conflated with `size/*`).
-- [ ] Five-role route walkthrough recorded with evidence: a study brief, a critic
+      **Edit:** Review Procedure item 4 gains the competing-path clause; new item 10
+      carries the size-estimate signal rule.
+- [x] Five-role route walkthrough recorded with evidence: a study brief, a critic
       brief, writer direct entry, reviewer direct entry, and tester entry (via
       `sanad-orchestrator` §8 "On-demand skill inheritance" and `sanad-tester`)
       each resolves the provisioned Home skill and **loads** the same installed
       `ponytail`, not merely lists it.
+      **Evidence:** throwaway Home (deleted) provisioned with the unmodified
+      `skills/ponytail/SKILL.md` (3,496 bytes) and root `LICENSE` (1,071 bytes) from
+      the pinned commit `4b36f09c…` (G1 installer cap still blocks a CLI install).
+      Walkthrough checked the manifest `roles` record
+      `[study, critic, writer, reviewer, tester]`; each role's route text (study and
+      critic: `sanad-orchestrator` §4 "Brief boilerplate"; writer:
+      `sanad-agentic-developer` and `sanad-subagent-developer` pointers plus §4;
+      reviewer: `sanad-pull-request-review` pointer plus §4; tester:
+      `sanad-orchestrator` §8 route plus `sanad-tester`) resolves `ponytail` and
+      loads `<Home>/skills/ponytail/SKILL.md` from the role's actual Home —
+      bytes 3496, sha256 `9badd22a32e19cb884e46dfa8d3aae82bb81dfa5484105b8b4f0262df823a509`
+      identical for all five roles; the full MIT notice is present.
 
 ### G6 — Changed-text check and delivery (15m)
 - [ ] `git diff --check` clean; changed active text scanned for tracker product
