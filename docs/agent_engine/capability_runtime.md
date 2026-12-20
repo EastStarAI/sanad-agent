@@ -233,6 +233,13 @@ availability.
 product bundle lifecycle. `add` fetches a public GitHub repository as a
 `.tar.gz` over HTTPS (no `git` binary and no credentials) or reads a local
 directory, then discovers either a root `SKILL.md` or `skills/<name>/SKILL.md`.
+When `--sub-path` is given with a pinned commit (`--ref` as a 40-character
+commit SHA), `add` fetches only that subtree from that commit instead (directory
+listings through the GitHub contents API and file bytes through
+raw.githubusercontent.com), so the whole repository archive is not downloaded;
+installs without `--sub-path` and non-commit refs keep the archive path. Scoped
+fetches apply the same safe-path validation, entry count, and extracted-byte
+bounds as archive installs.
 
 The installer writes `<SANAD_HOME>/skills/<name>`. Passing the shared
 `--workspace <path|name>` option instead targets `<workspace>/.sanad/skills/<name>`,
@@ -277,8 +284,8 @@ allowances record the distinct verdict `allowed` and their declared host list in
 
 `agent/external_skills.json` is the tracked source of external skills that roles
 load from Home instead of bundling. Each entry records `id`, `source`
-(`owner/repo`), `tag`, `commit`, `sub_path`, `license`, `license_file`, and the
-`roles` list that loads the skill.
+(`owner/repo`), `tag`, `commit`, `sub_path`, `license`, `license_file`, `recipe`
+(the link to this section), and the `roles` list that loads the skill.
 
 Install one entry on a machine with the existing installer:
 
@@ -286,10 +293,14 @@ Install one entry on a machine with the existing installer:
    commit: `git ls-remote https://github.com/<owner>/<repo> 'refs/tags/<tag>^{}'`
    (or the tag ref itself for a lightweight tag) equals `commit`.
 2. Run `sanad skills add <source> --skill <id> --ref <commit> --sub-path <sub_path>`
-   with no `--force` and no `--allow-flagged`.
-3. If the sub-path install carries no root licence file, keep `<license_file>`
-   from the same commit beside the Home install
-   (`<SANAD_HOME>/skills/<id>/<license_file>`).
+   with no `--force` and no `--allow-flagged`. With a pinned commit and
+   `--sub-path`, the installer fetches only that subtree (see "Third-party skill
+   installs" above) instead of the whole repository archive.
+3. The installer does not include the repository-root licence in the skill's
+   managed files; keep `<license_file>` from the same commit beside the installed
+   skill directory as `<SANAD_HOME>/skills/<id>.<license_file>` (for example
+   `ponytail.LICENSE`), never inside it, so the installed skill digest stays
+   unchanged for `update`.
 
 The installed provenance in `.sanad-skills.json` records the source, the commit
 as `ref`, the sub-path, and the scanner verdict. The upstream skill is never

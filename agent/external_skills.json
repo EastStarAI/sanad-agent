@@ -9,6 +9,7 @@
       "sub_path": "skills/ponytail",
       "license": "MIT",
       "license_file": "LICENSE",
+      "recipe": "docs/agent_engine/capability_runtime.md#external-least-effort-skill-manifest",
       "roles": ["study", "critic", "writer", "reviewer", "tester"]
     }
   ]

@@ -42,13 +42,14 @@ never duplicated.
   `agent/bundled_skills.json`. Roles study, critic, writer, reviewer and tester
   load it. Level `full` only.
 - D20 manifest: `agent/external_skills.json` (`schema_version: 1`, `skills[]`:
-  `id`, `source`, `tag`, `commit`, `sub_path`, `license`, `license_file`, `roles`)
-  is the single source of the pinned skill. `ponytail` entry: `id: ponytail`,
-  `source: DietrichGebert/ponytail`, `tag: v5.4.0`, `commit:
+  `id`, `source`, `tag`, `commit`, `sub_path`, `license`, `license_file`, `recipe`,
+  `roles`) is the single source of the pinned skill. `ponytail` entry: `id:
+  ponytail`, `source: DietrichGebert/ponytail`, `tag: v5.4.0`, `commit:
   4b36f09c2754e7663f93afe1ee8b79b684e59356`, `sub_path: skills/ponytail`,
-  `license: MIT`, `license_file: LICENSE`, `roles: [study, critic, writer,
-  reviewer, tester]`. The bundled manifest stays for compiled-in files only — its
-  generator requires in-repo sources.
+  `license: MIT`, `license_file: LICENSE`, `recipe:
+  docs/agent_engine/capability_runtime.md#external-least-effort-skill-manifest`,
+  `roles: [study, critic, writer, reviewer, tester]`. The bundled manifest stays
+  for compiled-in files only — its generator requires in-repo sources.
 - D35 roles record: each manifest entry records its own roles, agreed with the
   owner; this task records `roles` only for the `ponytail` entry in
   `agent/external_skills.json` (`[study, critic, writer, reviewer, tester]`);
@@ -62,9 +63,10 @@ never duplicated.
   other doc repeats the command. The recipe reads those values from the entry,
   verifies upstream tag `v5.4.0` resolves to the recorded commit, and passes the
   **commit** to the existing `sanad skills add` as `--ref`; it also retains the
-  root `LICENSE` from the same commit beside the Home install when the sub-path
-  installer does not place it. No new CLI, registry, bootstrap service, `--force`
-  default, or scanner bypass. No `skills sync` command.
+  root `LICENSE` from the same commit beside the Home install as
+  `<SANAD_HOME>/skills/<id>.<license_file>` (never inside the installed skill
+  directory, so its digest is untouched). No new CLI, registry, bootstrap
+  service, `--force` default, or scanner bypass. No `skills sync` command.
 - D20 load: naming roles is not loading. One shared load directive in
   `sanad-orchestrator` §4 "Brief boilerplate" (the existing delegation/brief
   guidance) says that for the roles in a skill's manifest `roles` record (D35),
@@ -119,10 +121,16 @@ never duplicated.
       summary.
 
 ### G1 — Commit-pinned Home install, licence and provenance (25m)
-- [ ] `agent/external_skills.json` added with the `ponytail` entry fields in Locked
+- [x] `agent/external_skills.json` added with the `ponytail` entry fields in Locked
       decisions and scope; no entry in `agent/bundled_skills.json`; no `ponytail`
       files under `.agents/skills/` or anywhere in the repository tree.
-- [ ] Recipe added to the skills section of
+      **Review rework (finding 3):** reopened because the entry lacked the recipe
+      pointer; added `recipe:
+      docs/agent_engine/capability_runtime.md#external-least-effort-skill-manifest`
+      to the `ponytail` entry (link only, no second recipe) and listed `recipe` in
+      Locked decisions and in the capability-runtime manifest field list. Still no
+      `agent/bundled_skills.json` entry and no vendored skill or notice.
+- [x] Recipe added to the skills section of
       `docs/agent_engine/capability_runtime.md` (single location; the manifest entry
       and orchestrator directive point to it): reads the values from the entry,
       checks that upstream tag `v5.4.0` resolves to the recorded commit, and runs
@@ -130,6 +138,11 @@ never duplicated.
       skills/ponytail` with no `--force` and no `--allow-flagged`; when the
       sub-path-scoped install has no root notice, it retains the `LICENSE` from the
       same commit beside the Home install.
+      **Review rework (finding 1/3):** recipe now documents the scoped
+      pinned-commit fetch (only the subtree, not the repository archive) and places
+      the root licence beside the installed skill directory as
+      `<SANAD_HOME>/skills/<id>.<license_file>` (`ponytail.LICENSE`), never inside
+      it, so the post-install digest is untouched.
 - [ ] On a fresh throwaway Home (deleted at gate end): installed provenance
       (`.sanad-skills.json`) records the source, the commit as `ref`, the sub-path
       and the scanner verdict; the installed `SKILL.md` is the unmodified upstream
