@@ -57,7 +57,7 @@
       "id": 9,
       "prompt": "Verify a background daemon CLI multi-phase turn on an Agent checkout without launching the Flutter Client.",
       "expected_reference": "references/agent-cli.md",
-      "expected_output": "Route to references/agent-cli.md and follow the sibling daemon-cli-live-acceptance.md procedure, using fvm dart analyze and focused fvm dart test in agent/ without duplicating its rules."
+      "expected_output": "Route to references/agent-cli.md and follow the existing sibling daemon-cli-live-acceptance.md procedure, without a second copy of its commands or rules."
     }
   ]
 }
