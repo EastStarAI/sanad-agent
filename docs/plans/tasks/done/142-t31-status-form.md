@@ -38,8 +38,10 @@ The coordinator reports between phases and on every event in one fixed form, so 
 Evidence: `fvm dart run tool/generate_bundled_skills.dart` regenerated 8 skills / 64 files; the focused bundle test printed `All tests passed!` (12 tests); `validate_governance.rb` printed `Governance artifacts valid` (43 labels, 27 YAML files, 17 skill role records); `git diff --check` is clean.
 
 ### G2 — Delivery (10 min)
-- [ ] Merge the latest `plan/142-agentic-workflow`, resolve conflicts, rerun the checks.
-- [ ] Move this file to `docs/plans/tasks/done/`, update `docs/llms.txt`, commit, and push the branch to the backup remote.
+- [x] Merge the latest `plan/142-agentic-workflow`, resolve conflicts, rerun the checks.
+- [x] Move this file to `docs/plans/tasks/done/`, update `docs/llms.txt`, commit, and push the branch to the backup remote.
+
+Evidence: the plan branch was already at `38b1d569` (already up to date, no conflict); after the merge the bundle `--check` printed `Bundled skills valid`, the focused test printed `All tests passed!`, the governance validator passed, and `git diff --check` is clean.
 
 ## Acceptance Criteria
 
