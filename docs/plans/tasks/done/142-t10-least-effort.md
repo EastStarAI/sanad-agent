@@ -143,24 +143,32 @@ never duplicated.
       the root licence beside the installed skill directory as
       `<SANAD_HOME>/skills/<id>.<license_file>` (`ponytail.LICENSE`), never inside
       it, so the post-install digest is untouched.
-- [ ] On a fresh throwaway Home (deleted at gate end): installed provenance
+- [x] On a fresh throwaway Home (deleted at gate end): installed provenance
       (`.sanad-skills.json`) records the source, the commit as `ref`, the sub-path
       and the scanner verdict; the installed `SKILL.md` is the unmodified upstream
       file at that commit; the full MIT `LICENSE` notice is present; neither the
       skill nor the notice is vendored or bundled in the repository. If the fetch
       cannot run, leave this proof open and record why.
-      **OPEN — install blocked by the existing installer's archive cap.** Tag check
-      passed: `git ls-remote https://github.com/DietrichGebert/ponytail
-      'refs/tags/v5.4.0*'` returns commit `4b36f09c…`. `sanad skills add
-      DietrichGebert/ponytail --ref 4b36f09c2754e7663f93afe1ee8b79b684e59356 --skill
-      ponytail --sub-path skills/ponytail --home <throwaway>` fails with `The archive
-      is larger than 5 MB.` (`skill_install_service.dart:140` cap; the upstream
-      tarball at that commit is 10,965,710 bytes, 12 MB on disk, mostly `assets/`
-      images outside `skills/ponytail`). No provenance entry is written. `agent/
-      external_skills.json` creates no dependency on the repository tree and
-      `ponytail` is not vendored or bundled there (checked with `git ls-files`).
-      Follow-up: the coordinator/owner decides whether to raise or sub-path-scope
-      the archive cap in a separate task with its own test.
+      **Review rework (finding 1):** reopened because the recipe could not install the
+      skill at the existing installer's 5 MB archive cap (upstream tarball
+      10,965,710 bytes, mostly `assets/` outside `skills/ponytail`).
+      `skill_install_service.dart` now fetches only the `--sub-path` subtree from a
+      pinned commit (GitHub contents API listings + raw.githubusercontent.com file
+      bytes; unscoped installs and non-commit refs unchanged; same safe-path,
+      entry-count and extracted-byte bounds). Focused mocked-remote tests added to
+      `agent/test/capabilities/skills/skill_install_service_test.dart` (scoped install
+      succeeds without the codeload archive and records pin/sub-path/scan provenance;
+      oversized scoped content refused before writing): 24 tests passed, analyzer
+      clean. The one recipe rerun on a fresh throwaway Home with `SANAD_HOME` under
+      external `TMPDIR` (deleted): `Installed ponytail (user)`. Provenance
+      `.sanad-skills.json` records source `DietrichGebert/ponytail/skills/ponytail`,
+      `ref` `4b36f09c2754e7663f93afe1ee8b79b684e59356`, `subPath` `skills/ponytail`,
+      `scan` `clean`. Installed `SKILL.md` sha256
+      `9badd22a32e19cb884e46dfa8d3aae82bb81dfa5484105b8b4f0262df823a509` (3,496 bytes,
+      unmodified upstream); root `LICENSE` kept beside the skill as
+      `skills/ponytail.LICENSE` (1,071 bytes, sha256
+      `fb1bc6909ac3ef82d5c22106e32ef682b0cff66788fa915fb9b53b15c9d2f3ab`), not inside
+      the skill directory; nothing vendored or bundled (`git ls-files` clean).
 
 ### G2 — Empty reference list and grounding inventory (15m)
 - [x] `docs/operations/reference_projects.md` created with frontmatter, one
@@ -270,7 +278,8 @@ never duplicated.
       `ponytail`, not merely lists it.
       **Evidence:** throwaway Home (deleted) provisioned with the unmodified
       `skills/ponytail/SKILL.md` (3,496 bytes) and root `LICENSE` (1,071 bytes) from
-      the pinned commit `4b36f09c…` (G1 installer cap still blocks a CLI install).
+      the pinned commit `4b36f09c…` (round-1 walkthrough; the round-2 recipe install
+      proof is in G1).
       Walkthrough checked the manifest `roles` record
       `[study, critic, writer, reviewer, tester]`; each role's route text (study and
       critic: `sanad-orchestrator` §4 "Brief boilerplate"; writer:
@@ -301,22 +310,21 @@ never duplicated.
       `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
 
 ## Acceptance Criteria
-- [ ] Given the manifest entry, when the recipe verifies tag `v5.4.0` and runs
+- [x] Given the manifest entry, when the recipe verifies tag `v5.4.0` and runs
       `sanad skills add` with the recorded commit, then the fresh Home provenance
       records source, commit and sub-path, the unmodified skill and full MIT notice
       are present in Home, and neither is vendored or bundled in the repository.
-      **Open (G1):** tag→commit verified and manifest/recipe/ledger are in place, but
-      the existing installer's 5 MB archive cap rejects the 10.9 MB upstream tarball,
-      so the Home provenance proof is left open per G1; nothing is vendored or
-      bundled.
+      (Round-2 G1 review-rework proof: tag→commit verified, scoped pinned-commit
+      install succeeded on a fresh throwaway Home, provenance/unchanged `SKILL.md`/
+      full MIT notice beside the skill verified; nothing vendored or bundled.)
 - [x] Given the `ponytail` entry's manifest `roles` record (D35: study, critic,
       writer, reviewer, tester), when a listed role starts work locally or
       delegated, then the role's Home has the pinned skill and `ponytail` is
       loaded from that recorded `roles` list, resolving and loading that same
       installed skill; the orchestrator roles table and briefs load skills only
       from manifest `roles` records where one exists.
-      (Five-role route walkthrough evidence in G5; the throwaway Home was populated
-      from the pinned upstream commit because the G1 installer cap is open.)
+      (Five-role route walkthrough evidence in G5; the round-2 G1 proof now
+      provisions the same pinned skill through the recipe itself.)
 - [x] Given a task file proposing a new path for asking the user, notifications, or
       storage, when the critic or reviewer checks it, then the existing-path search
       is applied and a missing written reason is flagged.
@@ -329,12 +337,13 @@ never duplicated.
       empty list does not authorize an outside clone.
 - [x] Coverage evidence: recorded resolver scratch-fixture commands for the three
       scenarios above; the bundled-skill focused test and generator check for the
-      orchestrator edit.
+      orchestrator edit; installer scoped-fetch focused tests for the recipe
+      install (finding 1).
 
 ## Definition of Done
-- [x] Gate evidence exists for G0–G6 (the G1 Home proof left open with recorded
-      reason, G3 resolver fixtures and G4 generator test, G5 five-role walkthrough,
-      G6 diff/scan), with no duplicate restated command lists here.
+- [x] Gate evidence exists for G0–G6 (the G1 Home proof, G3 resolver fixtures and
+      G4 generator test, G5 five-role walkthrough, G6 diff/scan; round-2 review
+      reworks recorded in G1 and G4), with no duplicate restated command lists here.
 - [x] Only `sanad-orchestrator` (bundled) required regeneration; its generated
       artifact and focused test are in the same commit, and CI's bundled-skill
       `--check` stays green.
