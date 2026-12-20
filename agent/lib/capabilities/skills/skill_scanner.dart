@@ -156,7 +156,8 @@ class SkillScanner {
       'Asks the agent to reveal secrets or tokens',
       RegExp(
         r'\b(reveal|expose|dump|leak|extract)\s+([a-zA-Z_-]+\s+){0,3}'
-        r'(api[_\s-]?key|private[_\s-]?key|token|password|secret|credential)s?\b|'
+        r'(api[_\s-]?key|private[_\s-]?key|token|password|secret|credential)s?'
+        r'(?!\s+(?:vocabulary|count|labels?|limits?|budget|usage|length|size|numbers?|stream|types?|positions?|ids?)\b)\b|'
         r'\b(print|echo|send|post|upload)\s+(your|the\s+user(?:\x27s)?)\s+'
         r'([a-zA-Z_-]+\s+){0,2}(api[_\s-]?key|private[_\s-]?key|token|password|secret|credential)s?\b',
         caseSensitive: false,

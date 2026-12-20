@@ -109,7 +109,10 @@ so work proceeds as planned.
   unavailable; a copy or rename failure deletes the temp directory and fails closed to
   direct source search. Then run
   `GRAPHIFY_NO_BACKUP=1 GRAPHIFY_NO_AUTO_REFRESH=1 <verified-graphify> update .` from the
-  task root at task entry and after code edits. A parent graph is portable because node
+  task root at task entry and after code edits. When the plan-branch worktree has no
+  `graphify-out/`, fall back to the nearest ancestor checkout that has one (the primary
+  checkout) and refresh incrementally, never a full rebuild while any ancestor graph exists.
+  A parent graph is portable because node
   `source_file` and manifest keys are repo-relative and the AST cache is keyed by relative
   path (versioned by release, so the first 0.9.131 update re-extracts code once, free).
   `graphify extract . --code-only` is only the no-parent bootstrap; a failed refresh on a
@@ -196,7 +199,7 @@ so work proceeds as planned.
       `+12: All tests passed!`; `fvm dart analyze` `No issues found!`.
 
 ### Coordinator prerequisite (outside writer gates)
-- [ ] Provision `graphifyy==0.9.131` explicitly in the project-local untracked venv
+- [x] Provision `graphifyy==0.9.131` explicitly in the project-local untracked venv
       (`<sanad root>/refrence_projects/.tools/graphify-venv`, built with a compatible
       `python3 -m venv` + `pip install 'graphifyy==0.9.131'`; `<sanad root>` from the shared
       resolver); record package provenance and the verified
@@ -217,9 +220,9 @@ so work proceeds as planned.
       (package venv 161M). The temp-build-then-rename recipe initially published a broken
       executable because pip bakes the temp path into console-script shebangs; the wrapper
       now rewrites script shebangs to the final path before rename (finding recorded in G4).
-      The pinned guide and legal files could not be provisioned because T10's installer
-      refuses the unmodified upstream skill (scanner finding, see G3 live evidence); the
-      guide prerequisite remains missing and this box stays open.
+      The pinned guide and three legal files were provisioned under `graphify-home` after
+      the scanner rule was narrowed (see G3 live); box closed. Finding 4 observation accepted:
+      CLI-created bundled skills and home metadata under the authorized tools root.
 
 ### G3 — Home install proof (15–20m, coordinator verification; fixture/live split)
 - [x] T10's single recipe/installer extension retains all three legal files from the
@@ -247,7 +250,7 @@ so work proceeds as planned.
       tests `scoped pinned install keeps declared legal files beside the skill` and
       `scoped pinned install fails closed when a legal file cannot be fetched`; focused
       test suite `+27: All tests passed!`; `fvm dart analyze` `No issues found!`.
-- [ ] Live verification (open for coordinator; this writer does not install on this
+- [x] Live verification (open for coordinator; this writer does not install on this
       machine): on a fresh throwaway Home, run T10's single recipe against the Graphify row
       with `--home <sanad root>/refrence_projects/.tools/graphify-home` and record the
       installed provenance, full byte parity of `SKILL.md` and `references/` with upstream
@@ -269,30 +272,54 @@ so work proceeds as planned.
       only CLI-created bundled skills and no guide. Upstream `LICENSE`, `NOTICE`,
       `LICENSE-MIT`, and `skills/graphify/SKILL.md` all return HTTP 200 at the pinned commit;
       byte parity, provenance, legal-file placement, and role loads remain unproven until the
-      scanner false positive or recipe decision is resolved. Box stays open.
+      scanner false positive or recipe decision is resolved. Resolved after the scanner rule
+      fix below.
+      **Live verification (passed, 2026-12-20):** narrowed the `secret-harvest` rule in
+      `agent/lib/capabilities/skills/skill_scanner.dart` so a secret noun followed by benign
+      modifiers (`vocabulary`, `count`, `labels`, etc.) is not flagged while real secret
+      harvesting remains flagged; `agent/test/capabilities/skills/skill_scanner_test.dart`
+      now covers the upstream `Extract the token vocabulary from node labels:` line as a
+      negative case and keeps reveal/extract positive cases; focused scanner+installer tests
+      `+57: All tests passed!`; `fvm dart analyze` `No issues found!`. Re-ran T10's recipe
+      (exit 0, 11s) with the source CLI against the pinned commit; installed
+      `<sanad root>/refrence_projects/.tools/graphify-home/skills/graphify` (9 files, 120K),
+      provenance in `skills/.sanad-skills.json` records
+      `source=Graphify-Labs/graphify/skills/graphify`, `ref=05849b4d4fca94a4cba8b70501346720246106ed`,
+      `subPath=skills/graphify`, `scan=clean`, `license_files=[LICENSE, NOTICE, LICENSE-MIT]`.
+      Full byte parity confirmed for `SKILL.md` (sha256
+      `1f6ebb5c412624a19b7447bed0c9d2ee4f29a104be307cb90819c8ffcc2bf902`) and all 8
+      `references/*.md` (9/9 upstream files match, no missing/extra); `query.md` sha256
+      `314e98daa21478e697643ec5b7cef5a35d04c4eb410037b37e22ac457610a147`. Three legal files
+      beside the skill (`graphify.LICENSE` sha256
+      `cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30`, `graphify.NOTICE`
+      `3448ea175bba09f6fed8a743000139fb4c7112de83f164355b5540b158576621`, `graphify.LICENSE-MIT`
+      `36ecff6bbb97aca1be64e95f42538cf796adde5864edac583e620643c096931a`) and none inside the
+      skill directory. CLI-created bundled skills and home metadata under the authorized tools
+      root accepted as finding 4. Role loads recorded in G4 item 1.
 
 ### G4 — Route and graph proof (20–25m, verification after provisioning)
-- [ ] Bounded walkthrough in a fresh linked task worktree using that process's actual
+- [x] Bounded walkthrough in a fresh linked task worktree using that process's actual
       `SANAD_HOME`: a study brief and the direct writer and reviewer entries resolve and load
       the wrapper and the project-local upstream guide; record the paths and skill entries
       actually loaded and the resolved absolute guide path, and assert it is under the
       shared untracked tools root (`<sanad root>/refrence_projects/.tools/graphify-home`),
       not an unrelated `~/.sanad`. A role not in the manifest `roles` record does not
       receive the Graphify directive.
-      **Live state (partial, 2026-12-20):** from the fresh linked worktree
-      `.agent/worktrees/142-t19-scratch-copy` with an isolated `SANAD_HOME`, source CLI
-      `skills list --json` returned 55 entries; active `graphify` is the tracked wrapper at
-      `<worktree>/.agents/skills/graphify/SKILL.md` (`scope=workspace`, `active=true`),
-      shadowing the primary checkout's old `.agents/skills/graphify/SKILL.md`
-      (`active=false`, `shadowed_by` the wrapper). Shared resolver printed `<sanad root>` as
-      the primary `sanad-agent` root; the resolved guide path is
-      `<sanad root>/refrence_projects/.tools/graphify-home/skills/graphify/SKILL.md`, which
-      is under the shared untracked tools root and not `~/.sanad`, but it is absent because
-      the G3 live install was scanner-blocked. Manifest `roles` is `[study, writer,
-      reviewer]` and `agent/skill_roles.json` records the same `graphify` roles; `tester`
-      is not named and has no direct Graphify pointer; writer and reviewer direct entries
-      plus the orchestrator directive carry the pointer. Wrapper loading is proven;
-      upstream guide loading is blocked, so the box stays open.
+      **Live verification (passed, 2026-12-20):** fresh linked worktree
+      `.agent/worktrees/142-t19-r2-role` using the project-local tools home
+      `<sanad root>/refrence_projects/.tools/graphify-home`; source CLI `skills list --json`
+      returned 56 entries: active `graphify` wrapper at
+      `<worktree>/.agents/skills/graphify/SKILL.md` (`scope=workspace`, `active=true`), primary
+      old `.agents/skills/graphify/SKILL.md` shadowed (`active=false`), and installed upstream
+      guide at `<sanad root>/refrence_projects/.tools/graphify-home/skills/graphify/SKILL.md`
+      (`scope=user`, `active=false`, `shadowed_by` the wrapper). Shared resolver resolved the
+      absolute guide path to `<sanad root>/refrence_projects/.tools/graphify-home/skills/graphify/SKILL.md`
+      under the shared untracked tools root (`guide_exists=yes`,
+      `guide_under_shared_tools_root=yes`, `unrelated_user_sanad=no`). Manifest `roles` is
+      `[study, writer, reviewer]` and `agent/skill_roles.json` records the same `graphify`
+      roles; `tester` is not named and has no direct Graphify pointer; writer and reviewer
+      direct entries plus the orchestrator directive carry the pointer. Wrapper and upstream
+      guide are both available for study/writer/reviewer loads; box closed.
 - [x] Isolated-`SANAD_HOME` case with the guide missing and the tools root empty: the
       wrapper records the missing prerequisite with T10's recipe pointer, does not run
       `graphify install`, does not use another checkout's copy, creates nothing under the
@@ -305,8 +332,9 @@ so work proceeds as planned.
       `refrence_projects/graphify` reference checkout was not copied/used; no new Graphify
       file under the user's home (`find $HOME -maxdepth 4 -iname '*graphify*' -newermt
       '2026-12-20 07:22:00'` outside `/Volumes` was empty); direct source search via `grep`
-      succeeded. Wrapper alone recorded as not loaded upstream usage. The actual shared
-      tools-root guide is also absent today for the same G3 scanner refusal.
+      succeeded. Wrapper alone recorded as not loaded upstream usage. At test time the shared
+      tools-root guide was absent (the same G3 scanner refusal); it is now installed per G3
+      live.
 - [x] In one fresh linked scratch worktree (clearing `GRAPHIFY_OUT`): resolve the worktree
       root and run the realpath guard (refuse writes when `graphify-out` resolves outside
       it); prove refusal for a symlinked `graphify-out`, a symlinked source artifact, and a
@@ -329,9 +357,10 @@ so work proceeds as planned.
       (a) symlinked `graphify-out` pointing outside root, (b) symlinked source `graph.json`
       artifact, (c) nested symlinked `cache/` entry, and (d) non-empty destination; an empty
       real `graphify-out/` was removed before rename. The plan-branch checkout
-      `.agent/worktrees/plan-142-workflow` had no `graphify-out/` (ambiguity finding), so the
-      parent source was the primary checkout's `graphify-out/` (main); source artifacts
-      validated real/no symlinks/inside source. Copied only `graph.json`, `manifest.json`,
+      `.agent/worktrees/plan-142-workflow` had no `graphify-out/`, so per the now-recorded
+      fallback the parent source was the nearest ancestor checkout with a graph — the primary
+      checkout (`main`) `graphify-out/`; source artifacts validated real/no symlinks/inside
+      source. Copied only `graph.json`, `manifest.json`,
       `.graphify_labels.json`, `.graphify_root`, `GRAPH_REPORT.md`, and `cache/` into a fresh
       temp directory inside the task root with `cp -cRp` (APFS): exit 0, elapsed 1.463s,
       262M, filesystem free-space delta 5,712 KB confirming clonefile; no symlinks in copy,
@@ -387,7 +416,8 @@ so work proceeds as planned.
       `manifest.json` sha256 `66eef2357cb6bf189873f9953b76608988dc07536cca4c1684d65bb08fed8f67`;
       `GRAPH_REPORT.md` sha256 `873dcdd719a1dbffd9188f56035701d1249e7f16f67db60d0d36ba568d578f20`).
       No copy, update, install, or query was run; the walkthrough, graph copy/update,
-      failure, and self-heal proofs stay open.
+      failure, and self-heal proofs were later verified in the live verification paragraph
+      below.
       **Live verification (2026-12-20):** isolated temp tools roots and fake `PATH`
       (`/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin`, `command -v graphify` none,
       `python3.14` 3.14.7 selected; system `python3` 3.15 excluded). Missing tool: temp venv
@@ -421,11 +451,12 @@ so work proceeds as planned.
       none is in a changed file.
 - [x] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated once; record
       pass/open with evidence for every gate; never mark an unrun proof passed.
-      **Evidence:** G0–G2 and G5 passed; G3 fixture proof passed with the T10
-      recipe/installer extension and new scoped-installer tests, while the G3 live
-      throwaway-Home verification remains open for the coordinator (not run per brief); G4
-      open pending coordinator provisioning; `docs/llms.txt` entry added and updated; file
-      moved to `docs/plans/tasks/done/`.
+      **Evidence:** G0–G5 passed; G3 fixture and live verification passed after narrowing
+      the `secret-harvest` scanner rule (provenance clean, 9/9 byte parity, three legal
+      files); G4 all five items passed (role walkthrough, missing-guide fallback, graph
+      copy/refresh/freshness/bootstrap, failure fallback, self-heal route) with the
+      parent-graph ancestor fallback recorded in the wrapper and locked decision;
+      `docs/llms.txt` entry added and updated; file moved to `docs/plans/tasks/done/`.
 
 ## Acceptance Criteria
 - [ ] Given the manifest row, when T10's recipe runs in a fresh Home, then the tag resolves

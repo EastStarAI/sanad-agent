@@ -123,13 +123,16 @@ merge into a partial destination.
 
 - Existing graph: if `$DEST/graph.json` is a real file inside `$ROOT`, skip the
   copy and refresh incrementally.
-- No parent graph: when this checkout has no graph, bootstrap with
+- No parent graph: when this checkout and no ancestor checkout has a graph, bootstrap with
   `GRAPHIFY_NO_BACKUP=1 GRAPHIFY_NO_AUTO_REFRESH=1 "$GRAPHIFY_BIN" extract . --code-only`
   from `$ROOT` (two-minute time-box). Before bootstrapping, `$DEST` must be
   absent or an empty real directory; reject a non-empty directory with no
   `graph.json`.
 - Parent graph copy: pick the base-branch checkout (primary checkout by default,
-  or the plan-branch worktree for a plan task). Reject the copy if any of
+  or the plan-branch worktree for a plan task); when the plan-branch worktree has no
+  `graphify-out/`, fall back to the nearest ancestor checkout that has one (the primary
+  checkout) and refresh incrementally, never a full rebuild while any ancestor graph
+  exists. Reject the copy if any of
   `graph.json`, `manifest.json`, `.graphify_labels.json`, `.graphify_root`,
   `GRAPH_REPORT.md`, or any nested `cache/` entry is a symlink or resolves
   outside that checkout. Copy only those artifacts into a fresh temp directory
