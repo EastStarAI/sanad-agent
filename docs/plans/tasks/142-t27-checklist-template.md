@@ -1,0 +1,99 @@
+---
+base_branch: plan/142-agentic-workflow
+merge_into: plan/142-agentic-workflow
+estimate_lines: 260
+estimate_time: 1h30m
+---
+
+## Goal
+
+The coordinator skill ships the real checklist as an on-demand reference template
+(`references/checklist-template.md`) covering both work-state modes with symbolic values only, the
+skill points to it, and the governance validator rejects personal data in it.
+
+## Locked decisions and scope
+
+- Plan 142 decisions, read and not reopened: D1 (never name the tracker product), D26 (fixed
+  headings and tables), D33 (owner language for card text; English for agent-facing detail), D39
+  (optional `local`/`tracker` mode), D40 (tracker-mode one-command live state; `cards-per-status`
+  cap), D41 (this task).
+- Source of structure only: the live private checklist `~/.sanad-delegate/orchestrator-checklist.md`
+  (restructured by T14). Never copy its private values, and never write a real host, path, home,
+  port, provider, model instance, device or workspace identifier.
+- Allowed example values are symbolic: `~`, `<repo>`, `<delegate-root>`, `<provider-id>`,
+  `<device-id>`, `<port>`, `<model>`, plus generic `<name>`/`<task>`/`<item>`/`<env>`/`<date>`
+  placeholders.
+- Same headings and tables in the same order as the source: mode block; Configuration tables
+  (Roles, Agents, Providers, Environments); User & machine; Live state; Active tasks; Waiting on
+  the owner; Decisions in force; Queue; Finished; Items folder index; Work sections by mode. Both
+  mode variants are described.
+- Every table carries the mark "Sanad example — adapt with the user" and one hint line.
+- `sanad-orchestrator/SKILL.md` §7 gains exactly ONE pointer line. The stale "T14 performs the
+  move ... until then keep the current checklist" sentences are removed only if T28 has not
+  already changed them on the plan branch when merging; otherwise T28's text stays.
+- Governance: extend `scripts/community/validate_governance.rb` (the validator that already scans
+  skill text). It rejects absolute user paths (`/Users/`, `/home/`, `C:\Users`), email addresses,
+  UUIDs, IPv4 addresses and `*.duckdns.org` hosts in the template. A fixture proves a bad line
+  fails and the real template passes.
+- Bundled: `sanad-orchestrator` is bundled, so regenerate with
+  `fvm dart run tool/generate_bundled_skills.dart` from `agent/` and commit the generated file.
+- Local mode: no `gh`, no push to `origin`; back up this branch to `gitlab` after each gate commit.
+
+## Gates
+
+### G0 — Preflight and task record (15 min)
+- [ ] Read D1, D26, D33, D39, D40, D41 and the T27 row in `docs/plans/142-agentic-workflow.md`;
+  read the live checklist for structure only.
+- [ ] Confirm `docs/plans/tasks/142-t27-checklist-template.md` is free (no task file, no branch).
+- [ ] Record the plan in this file and commit it; back up to `gitlab`.
+
+### G1 — Checklist template reference (25 min)
+- [ ] Create `.agents/skills/sanad-orchestrator/references/checklist-template.md` with the source's
+  headings and tables in order, both mode variants, symbolic example rows only.
+- [ ] Mark every table "Sanad example — adapt with the user" with a one-line hint.
+- [ ] Scan the file: no tracker product name (D1), no real path, host, email, UUID, IPv4, duckdns
+  host, device/provider identifier.
+
+### G2 — Skill pointer (15 min)
+- [ ] Add one pointer line in `sanad-orchestrator/SKILL.md` §7: read the template on demand when
+  creating a new checklist with the user.
+- [ ] Leave T28's concurrent edits alone; resolve the stale T14 sentences only at the final merge.
+
+### G3 — Governance scan and fixture (25 min)
+- [ ] Extend `scripts/community/validate_governance.rb` with the template scan and its patterns.
+- [ ] Add the bad-line fixture and assert in the validator that it is rejected while the real
+  template is accepted.
+
+### G4 — Verification (20 min)
+- [ ] From `agent/`: `fvm dart run tool/generate_bundled_skills.dart`, then
+  `set -o pipefail; TMPDIR=/Volumes/Storage/development/.tmp-tests fvm dart test test/tool/generate_bundled_skills_test.dart 2>&1 | tail -5`.
+- [ ] `LANG=en_US.UTF-8 ruby scripts/community/validate_governance.rb` passes and the fixture check
+  runs.
+- [ ] `git diff --check` clean; review the full diff.
+
+### G5 — Delivery (20 min)
+- [ ] Merge the latest `plan/142-agentic-workflow`, resolve conflicts (SKILL.md §7), rerun G4.
+- [ ] Move this file to `docs/plans/tasks/done/`, update `docs/llms.txt`, commit and push to
+  `gitlab`.
+
+## Acceptance Criteria
+
+- [ ] Given the template file, when read, then it has the source's headings and tables in the same
+  order, both mode variants, and only symbolic values; every table is marked as the Sanad example
+  with a hint.
+- [ ] Given the governance validator, when the fixture with a bad line runs, then it fails naming
+  the pattern; when the real template runs, then it passes.
+- [ ] Given `sanad-orchestrator/SKILL.md`, when read, then §7 has exactly one pointer line to the
+  template.
+- [ ] Given the bundled skill output, when regenerated, then it matches the committed file and its
+  test passes.
+- [ ] Given the final branch, when merged into the latest plan branch, then conflicts are resolved
+  with T28's text preserved where it changed §7.
+
+## Definition of Done
+
+- [ ] Checks above green; `git diff --check` clean.
+- [ ] Documentation: the template and the §7 pointer are the documentation; `docs/llms.txt` updated
+  for the moved task file.
+- [ ] Task file moved to `docs/plans/tasks/done/`.
+- [ ] Branch backed up to `gitlab`.
