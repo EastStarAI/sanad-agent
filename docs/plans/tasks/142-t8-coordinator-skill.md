@@ -1,0 +1,101 @@
+---
+title: "Task 142-T8: Coordinator skill update"
+status: planned
+current_gate: G0
+remaining_estimate: 100%
+base_branch: plan/142-agentic-workflow
+merge_into: plan/142-agentic-workflow
+estimate_lines: 120
+estimate_time: 90m
+---
+
+# Task 142-T8: Coordinator skill update
+
+## Locked owner decisions (2026-12-20)
+
+- **O1 — Planner badge tag (locked 2026-12-20).** The Planner tag is four uppercase machine characters, a hyphen, and four uppercase role characters (for example `MSTD-PLNR`); the machine part comes from the local tag registry. No built-in machine value and no one-Planner-per-machine policy; coordinator tags stay per D5. The single badge contract (one final line `Role — TAG`, uppercase tag, case-insensitive match, nothing after it) is recorded once and aligned with T4.
+- **O2 — Planner availability (locked 2026-12-20).** The Planner is bundled alongside the coordinator skill; T7 adds its manifest entry and runs regeneration. This task only references the Planner skill by name and does not edit `agent/bundled_skills.json`.
+- **O3 — Release-card trigger (locked 2026-12-20).** No new trigger. The release card is only a pointer into the existing authorized release path and CI rules; the owner explicitly requests the release, the Planner records the card only if asked, and the coordinator runs the authorized path. No inferred readiness, version-cut, signing, or store trigger. Detail lives in the T8 task.
+
+## Goal
+
+The bundled coordinator skill `.agents/skills/sanad-orchestrator/SKILL.md` carries the tracker work
+cycle, coordinator boundaries, and delegation rules, with every competing or contradictory sentence
+replaced and the generated bundled skill data regenerated, with no duplicated rules across skills.
+
+## Locked decisions and scope
+
+- Plan 142: D1 (tracker neutral), D2 (eight statuses; bug is a type or tag), D3 (two roles; bug card
+  start eligibility), D4 (pull order; rank read-only), D5 (coordinator tag, two uppercase
+  four-character parts, machine then coordinator, case-insensitive watcher; registry readable by the
+  Planner), D6 (comment badge; watcher skips badged and wakes on the owner's), D7 (push watcher, no
+  polling, one catch-up read on start), D9/D10 (linked decisions, waiting-on/blocking), D13–D15
+  (merge targets, light CI, CI following), D17 (release notes), D26 (machine-local coordinator
+  files), D29 (coordinator boundary), D30 (hosting safety), D31 (delegation names), D32
+  (attachments), D34 (similar-skills reuse sign-off).
+- File: `.agents/skills/sanad-orchestrator/SKILL.md` (bundled; `agent/bundled_skills.json`). Its edit
+  requires `fvm dart run tool/generate_bundled_skills.dart` and
+  `test/tool/generate_bundled_skills_test.dart`; generated `agent/lib/capabilities/skills/generated_bundled_skills.dart`
+  is regenerated, never hand-edited. This task changes no manifest id; T7 adds sanad-planner.
+- Shared files: `agent/bundled_skills.json` and `agent/lib/capabilities/skills/generated_bundled_skills.dart`
+  are also touched by the sibling task; merge the latest `plan/142-agentic-workflow` branch and
+  regenerate before delivery so the generated file matches the combined manifest.
+- No separate D33 policy is added here; no new release trigger, tag, or hierarchy; no live tracker
+  board; paper cases only (T18 owns the live cycle).
+- The coordinator's current private checklist workflow stays valid until T14: the §5 replacement is a
+  pointer that keeps the existing private checklist and its template reachable while naming the
+  machine-local Markdown coordinator files T14 introduces.
+- Tracker I/O detail lives in the machine-local onboarding document (T5); wait mechanics in
+  `delegate-task-supervisor`/`sanad-delegate`; CI following, landing, and the release path in
+  `sanad-pull-request-lifecycle`. This skill points, never duplicates.
+- The local Project Manager skill on the parent project
+  (`.agent/skills/sanad-project-manager/SKILL.md`) is existing integration / local onboarding only:
+  do not copy it or load it as a competing SOP; T5 reconciles the legacy local path.
+- Out of scope: Planner skill (T7), machine-local files (T14), watcher implementation (T4),
+  onboarding document (T5), CI implementation/watch (T1/T2).
+
+## Gates
+
+### G0 — Evidence and contradiction edit map (15m)
+- [ ] Accept the study evidence already gathered; record in this task file only the sources actually used, their licence, and why the rest is Plan-derived (D34), with the local candidate above marked existing integration only.
+- [ ] Record an edit map for every contradicting sentence in the current skill: §1 scope inventory/use/cleanup to owned tags and add the single tracker push/catch-up entry; §2 put the tracker comment rule here; §3 replace alternate tracking, scheduling, and hands-on routes with tracker eligibility/rank and delegated execution (including setup; size/risk selects roles, not whether to delegate); §4 place review, verification, owner closure, and authorized landing, deleting the small-edit/conflict-repair exception and narrowing cleanup to tagged resources; keep Issues as linked intake, not a second board; replace the §5 template with a T14 pointer that keeps the current private checklist workflow and its template pointer reachable before T14; update frontmatter, intro, and §1/§3/§6 references.
+- [ ] State the single badge contract shared with T4: one final line `Role — TAG` with role name and uppercase tag (four machine chars + hyphen + four role chars, e.g. `MSTD-CRD1` for Coordinator and `MSTD-PLNR` for Planner), case-insensitive match, nothing after it; roles apply it to every agent tracker comment they write, never to a sub-agent comment.
+
+### G1 — State/decision/review paper cases (25m)
+- [ ] Rewrite the tracker work cycle: pick own-tag cards whose start condition holds: `To Do` by priority then read-only column rank, or a `bug` card (D3/D4); first execution write is `In Progress`; enter `Agentic Review` before independent review, then coordinator verification; only then route to `Owner Review` if flagged (UI screenshot first) or `Closed` if not flagged; linked `Decision` card for owner waits and `Blocked` with reason for other waits, when encountered.
+- [ ] Preserve the owner-only closure rule: `Owner Review` closes only by the owner, with the owner's permission, or under a prior delegation; keep one coordinator per machine.
+- [ ] State watcher behaviour: a push watcher (tracker webhook → raw inbox → local filter) wakes the coordinator; no polling loop; one catch-up read on start (D7).
+- [ ] Add four paper cases in this task file: ordinary ranked pull; a bug card outside `To Do`; both wait types (`Decision` and `Blocked`); review/closure order including the flagged screenshot path.
+
+### G2 — Release/hotfix, tag isolation, naming, retention, cross-references (25m)
+- [ ] Release card: only a pointer into the existing authorized release path and CI rules (D14/D17, `sanad-pull-request-lifecycle`); no new trigger, tag, or hierarchy.
+- [ ] Hotfix path: uses D3 bug eligibility and existing risk-based delegation/landing; a main-owned fix uses `base_branch: main`, `merge_into: main`, and `sync_to` only when a plan needs the landed fix (D13/T9).
+- [ ] Coordinator boundary (D29): the coordinator never does task work itself; every task, including tracker setup, goes to a sub-agent; with several coordinators each names, uses, and cleans only resources carrying its own tag.
+- [ ] Delegation names (D31): `<role>-<short branch slug>`, with `-r2`, `-r3` on repeats — named once here, mechanics referenced in the supervisor skill.
+- [ ] Hosting safety (D30): no wasted runs or API calls locally or in the cloud; public-repo envelope (light PR checks of about ten minutes, about 25 runs on a busy day, at most 4 concurrent jobs and 2 macOS jobs, macOS minutes for release work); no polling loops against any hosting or tracker API; backups never refetch everything. Link to T1/T2's CI implementation/watch, adding no new command and not rewriting CI.
+- [ ] Attachments (D32): when tracker storage runs short, old attachments on closed cards are removed first; no other retention policy.
+- [ ] Point to the tracker onboarding document for tracker I/O and to supervisor/delegate/lifecycle for their own mechanics; remove duplicated commands.
+
+### G3 — Regeneration, focused verification, handoff (25m)
+- [ ] From `agent/`, run `fvm dart run tool/generate_bundled_skills.dart` and commit the regenerated `agent/lib/capabilities/skills/generated_bundled_skills.dart` in the same delivered change as the skill edit.
+- [ ] Run `test/tool/generate_bundled_skills_test.dart` through the shared test runner when available, and bounded `fvm dart analyze` in `agent/`.
+- [ ] Verify the generated diff matches the skill source and that this task changes no manifest id in agent/bundled_skills.json (the only new id is T7's sanad-planner).
+- [ ] In-skill D1 review of changed files including generated content: no tracker product name, identifier, endpoint, or concrete command, while distinguishing the existing source host and issue URLs from the external tracker.
+- [ ] Update `docs/llms.txt` and any owning doc only where a statement actually became stale; move this task file to `docs/plans/tasks/done/142-t8-coordinator-skill.md` in the last commit.
+
+## Acceptance Criteria
+
+- [ ] Given an ordinary card in `To Do` carrying the coordinator tag, when the coordinator wakes, then the skill picks it by priority then rank, sets `In Progress` first, and handles its waits; given a `bug` card outside `To Do`, then the bug eligibility path applies.
+- [ ] Given a card finishing execution, then the skill enters `Agentic Review` before independent review, verifies after review, and only then routes to `Owner Review` (screenshot first for UI) or `Closed`; `Owner Review` closes only by the owner or authorized delegation.
+- [ ] Given a badged agent comment or an owner's unbadged comment, then the single shared badge contract lets the watcher skip the first and wake on the second; the skill states no polling loop and one catch-up read on start.
+- [ ] Given a release request or a hotfix, then the skill points to the existing authorized release/CI path or uses existing bug eligibility and merge targets, with no new trigger, tag, review sequence, or CI command.
+- [ ] Given the skill edit, when the generator and its test run, then generated data matches the source, the test passes, and manifest ids are unchanged by this task (T7's sanad-planner is the only addition).
+- [ ] Given any changed repository file including generated content, when reviewed for D1, then no external tracker product name, identifier, endpoint, or command appears.
+
+## Definition of Done
+
+- [ ] `.agents/skills/sanad-orchestrator/SKILL.md` updated with the edit map fully replaced; bundled skills regenerated; generator test and bounded `fvm dart analyze` pass.
+- [ ] Paper cases and contradiction edit map recorded in this task file; D1 review clean; `docs/llms.txt` and stale owning docs updated.
+- [ ] Task file moved to `docs/plans/tasks/done/`; source and generated data in the same delivered change; commits use the repository identity with no attribution lines.
+
+Out of scope follow-ups: T4 aligns badge filtering; T5 reconciles onboarding and legacy path; T14 moves machine-local heading content; T18 runs the live cycle.

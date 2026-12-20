@@ -1,0 +1,106 @@
+---
+title: "Task 142-T7: Planner role skill"
+status: planned
+current_gate: G0
+remaining_estimate: 100%
+base_branch: plan/142-agentic-workflow
+merge_into: plan/142-agentic-workflow
+estimate_lines: 160
+estimate_time: 90m
+---
+
+# Task 142-T7: Planner role skill
+
+## Locked owner decisions (2026-12-20)
+
+- **O1 — Planner badge tag (locked 2026-12-20).** The Planner tag is four uppercase machine characters, a hyphen, and four uppercase role characters (for example `MSTD-PLNR`); the machine part comes from the local tag registry. No built-in machine value and no one-Planner-per-machine policy; coordinator tags stay per D5. The single badge contract (one final line `Role — TAG`, uppercase tag, case-insensitive match, nothing after it) is recorded once and aligned with T4.
+- **O2 — Availability (locked 2026-12-20).** `.agents/skills/sanad-planner/` lives with the coordinator skill and is bundled like it: add `sanad-planner` to `agent/bundled_skills.json` (with `LICENSE` in the skill directory), run `agent/tool/generate_bundled_skills.dart`, and run `agent/test/tool/generate_bundled_skills_test.dart` plus bounded `fvm dart analyze` in `agent/`.
+- **O3 — Release-card trigger (locked 2026-12-20).** No new trigger. The release card is only a pointer into the existing authorized release path and CI rules; the owner explicitly requests the release, the Planner records the card only if asked, and the coordinator runs the authorized path. No inferred readiness, version-cut, signing, or store trigger. Detail lives in the T8 task.
+
+## Goal
+
+A Planner role skill lets an agent hold the owner conversation, shape a task and its decisions, and
+create the card, linked Decision cards, and rank on the tracker using only the tracker-neutral
+operation vocabulary mapped by the machine-local onboarding document.
+
+## Locked decisions and scope
+
+- Plan 142: D1 (say "the tracker"; no product, identifier, endpoint, or command in repository text),
+  D3 (Planner shapes, Coordinator runs), D4 (Planner sets rank on owner request or its own judgment;
+  owner's change wins; Coordinator reads), D6 (badge rule, shared contract), D8 (card content),
+  D9 (decision content and blocking rank), D10 (plans, links, waiting-on/blocking), D11 (task number),
+  D12 (card vs. task file), D27 (chat decision recorded at once), D28 (bulk import in batches of ten
+  after approval), D33 (owner language from machine-local preferences; no fixed language), D34
+  (similar-skills search and reuse sign-off).
+- Availability (O2 locked): one small bundled repository skill `.agents/skills/sanad-planner/`
+  (`SKILL.md` + `LICENSE`), containing compact card/decision templates and bulk-import steps; split
+  into references only if scanning suffers. Added to `agent/bundled_skills.json` and treated like
+  `sanad-orchestrator`; G3 runs the generator, generator test, and bounded analyzer.
+- Shared files: `agent/bundled_skills.json` and `agent/lib/capabilities/skills/generated_bundled_skills.dart`
+  are also touched by the sibling task; merge the latest `plan/142-agentic-workflow` branch and
+  regenerate before delivery so the generated file matches the combined manifest.
+- No universal write approval: rank judgment (D4) and immediate chat-decision recording (D27) need
+  no approval; unresolved owner choices are confirmed; each bulk-import batch of ten needs explicit
+  approval (D28).
+- Tracker operations are intents only (read card, create card, set status, set rank, link, comment,
+  attach, query by tag); the machine-local onboarding document (T5) maps each to concrete commands
+  and fields.
+- Existing local candidate on the parent project (`.agent/skills/sanad-project-manager/SKILL.md`) is
+  existing integration / local onboarding only: do not copy it, and do not load it as a competing
+  SOP. T5 reconciles the legacy local path.
+- The Planner badge uses the one badge contract shared with T4; the Planner applies it to every
+  agent tracker comment it writes, never to a sub-agent comment.
+- Out of scope: tracker setup (T3), watcher (T4), onboarding document (T5), coordinator skill (T8),
+  repository issue triage (`sanad-contribution-triage`), a new connector or question tool,
+  decomposition/backlog-sweep features.
+
+## Gates
+
+### G0 — Study/reuse sign-off (15m)
+- [ ] Accept the study evidence already gathered in the batch out-dir; no repeated broad search.
+- [ ] Record in this task file only the sources actually used, their licence, and why the rest is Plan-derived (D34), marking the local candidate above as existing integration only.
+- [ ] For any source whose protectable text is adapted (not just ideas), verify the exact source file licence and NOTICE first and carry the applicable notice, attribution, and change notice in original wording; otherwise use ideas only. No CC BY-NC-SA text, unverified source text, whole-skill copy, or external skill manifest entry. (The Planner's own repository-owned manifest entry is added under locked O2 in G3.)
+
+### G1 — Role boundary, owner dialogue, immediate-decision case (20m)
+- [ ] Create `.agents/skills/sanad-planner/SKILL.md`: frontmatter `name: Sanad Planner`, description naming owner dialogue, cards, decisions, rank, and when to load it; state the role boundary (Planner shapes and writes cards/decisions/rank; never executes a task).
+- [ ] Add the dialogue procedure: gather context → clarify → recommend → confirm unresolved owner choices. Do not re-ask for an already-given decision and do not require approval for D4 rank judgment.
+- [ ] State the language rule: the owner preference supplies the language for summaries, decisions, and options; agent-facing detail stays English; no fixed owner-facing language or pretranslated option; the "other answer" option is a meaning rendered in the owner's language, not an English UI literal.
+- [ ] State the comment rule: one shared badge contract (one final line `Role — TAG`; Planner tag four uppercase machine chars + hyphen + four uppercase role chars, e.g. `MSTD-PLNR`; case-insensitive match; nothing after it); the Planner applies it to every agent tracker comment it writes, never to a sub-agent comment.
+- [ ] Add a short paper case in the task file: a decision given in chat is recorded immediately on its canonical linked Decision card with no extra approval.
+
+### G2 — Card/decision templates and batch-import cases (25m)
+- [ ] Compact card template (D8): focused title of five to seven words, one-to-three-line summary, details agents need, impact (design, user experience, performance, security, developer and agent experience), roles involved (extendable), Owner Review flag, links (issue URL, task file, branch, pull request), UI screenshot rule before `Owner Review`.
+- [ ] Compact decision template (D9): title, what it affects and what waits on it, options with the recommended one first, last option "other answer"; decisions ranked by how much of the workflow waits on them.
+- [ ] Links and numbering: decision is its own card of type Decision linked to its card, never nested; plan = parent card with non-nested subtasks; dependencies use the waiting-on/blocking relation (D10); an issue-backed task number is the issue number, otherwise the tracker's custom task id, with no concrete ids in repository text (D11).
+- [ ] Content split and reciprocal links (D12): card holds summary, decisions, status; task file holds gates and detail; each links to the other; refer to the existing task-file contract instead of repeating its merge fields.
+- [ ] Status writes (only what the Planner owns): new cards land in `Backlog`; the Planner schedules by setting `To Do` and rank; a card waiting on an owner decision carries status `Decision` while its linked Decision card is the blocker. Leave execution and closure rules to T8.
+- [ ] Bulk-import steps (D28) with two paper cases in the task file: unapproved batch creates or moves nothing; approved batch creates or moves exactly the ten shown as title plus short summary, ranked by priority, with a fresh confirmation before the next batch.
+
+### G3 — Independent review, bundled regeneration and delivery (30m)
+- [ ] Independent reviewer checks the skill against D1, D3, D4, D8–D12, D27, D28, D33 and the paper cases.
+- [ ] Check frontmatter, internal links, and that no changed repository file names a tracker product, identifier, endpoint, or concrete command (D1), including generated content, or fixes an owner-facing language/pretranslated option (D33).
+- [ ] Create `.agents/skills/sanad-planner/LICENSE` (MIT), matching `.agents/skills/sanad-orchestrator/LICENSE`.
+- [ ] Add to `agent/bundled_skills.json` the entry `{ "id": "sanad-planner", "source": ".agents/skills/sanad-planner", "upstream": "https://github.com/EastStarAI/sanad-agent", "upstream_revision": "main", "license": "MIT", "license_file": "LICENSE" }`, matching the `sanad-orchestrator` entry shape.
+- [ ] From `agent/`, run `fvm dart run tool/generate_bundled_skills.dart` and commit `agent/lib/capabilities/skills/generated_bundled_skills.dart` in the same delivered change; run `test/tool/generate_bundled_skills_test.dart` (through the shared runner when available) and bounded `fvm dart analyze`.
+- [ ] Verify the generated diff matches the skill source, `sanad-planner` is the only new manifest id, and the D1 scan includes generated content.
+- [ ] Update the bundled-skill inventory expectations in `agent/test/capabilities/skills/bundled_skill_manager_test.dart` and `docs/qa_maintenance/bundled_product_skills_qa.md:19` to include `sanad-planner`; run that test; update `docs/llms.txt`, and update another owning doc only where a statement actually became stale.
+- [ ] Commit the skill and this task file; move the task file to `docs/plans/tasks/done/142-t7-planner-skill.md`.
+
+## Acceptance Criteria
+
+- [ ] Given the skill and the onboarding document, when an agent reads the skill, then it can create a D8 card, a linked D9 Decision card, set rank, and link the task file without further instruction and without tracker-specific commands in repository text.
+- [ ] Given an owner preference for a language, when the Planner writes a summary, decision, or option, then that text renders in the owner's language and agent-facing detail stays English; no fixed owner-facing language or pretranslated option exists in the skill.
+- [ ] Given a chat decision, when the owner gives it, then it is recorded immediately on the canonical linked Decision card with no re-approval; given a D4 rank judgment, when the Planner schedules, then it sets rank without approval.
+- [ ] Given an unapproved import batch, then nothing is created or moved; given an approved batch, then exactly the ten items shown (title, short summary, priority rank) are created or moved and the next batch is confirmed fresh.
+- [ ] Given a decision wait, when ranked in the decision view, then the decisions blocking the most workflow appear first, and the "other answer" option is last and rendered in the owner's language.
+- [ ] Given any changed repository file, when scanned for tracker product names, identifiers, endpoints, or commands, then none is found.
+- [ ] Given the Planner is bundled, when the generator and its test run, then generated data matches the skill source, `sanad-planner` appears once in `agent/bundled_skills.json`, and bounded `fvm dart analyze` passes.
+
+## Definition of Done
+
+- [ ] `.agents/skills/sanad-planner/` contains `SKILL.md` (role/dialogue, compact templates, links/numbering, status limits, bulk-import steps) and `LICENSE` (MIT).
+- [ ] Paper cases (immediate chat decision, approved/unapproved batch) recorded in the task file.
+- [ ] D1 scan clean (including generated content); D33 check clean; generator test and bounded `fvm dart analyze` pass; generated bundle committed with the skill edit.
+- [ ] Task file moved to `docs/plans/tasks/done/`; `docs/llms.txt` updated; commits use the repository identity with no attribution lines.
+
+Out of scope follow-ups: T5 reconciles the legacy local path; T4 aligns badge filtering; T18 runs the live cycle.
