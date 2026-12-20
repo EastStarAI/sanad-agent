@@ -72,6 +72,24 @@ only after its own `--version` prints that exact line:
    "$tmp/bin/graphify" --version   # must print exactly: graphify 0.9.131
    ```
 
+   Pip bakes the temp venv's absolute path into the `$tmp/bin/*` script
+   shebangs, so a venv renamed without repair fails with a bad interpreter.
+   After that check passes, rewrite each script shebang to the final path
+   before publishing:
+
+   ```bash
+   "$tmp/bin/python" - "$tmp/bin" "$GRAPHIFY_VENV/bin" <<'PY'
+   import pathlib, sys
+   src, dst = sys.argv[1], sys.argv[2]
+   for p in pathlib.Path(src).iterdir():
+       if p.is_file() and not p.is_symlink():
+           b = p.read_bytes()
+           old = ("#!" + src + "/python").encode()
+           if b.startswith(old):
+               p.write_bytes(("#!" + dst + "/python").encode() + b[len(old):])
+   PY
+   ```
+
    Publish only after that check passes: rename `$tmp` to `$GRAPHIFY_VENV`, or
    when an old `$GRAPHIFY_VENV` exists, move it aside to a unique
    `"$GRAPHIFY_TOOLS/.graphify-venv.old.$$"` first, rename `$tmp` into place,

@@ -211,6 +211,15 @@ so work proceeds as planned.
       graphifyy 0.9.131's 3.11.5–3.14 range) while `python3.13` is available. Per the brief
       the writer did not install or upgrade anything; the proof stays open for the
       coordinator.
+      **Live state (2026-12-20):** project-local venv provisioned at
+      `<sanad root>/refrence_projects/.tools/graphify-venv` with `python3.14` (3.14.7) and
+      `graphifyy==0.9.131`; `graphify-venv/bin/graphify --version` prints `graphify 0.9.131`
+      (package venv 161M). The temp-build-then-rename recipe initially published a broken
+      executable because pip bakes the temp path into console-script shebangs; the wrapper
+      now rewrites script shebangs to the final path before rename (finding recorded in G4).
+      The pinned guide and legal files could not be provisioned because T10's installer
+      refuses the unmodified upstream skill (scanner finding, see G3 live evidence); the
+      guide prerequisite remains missing and this box stays open.
 
 ### G3 — Home install proof (15–20m, coordinator verification; fixture/live split)
 - [x] T10's single recipe/installer extension retains all three legal files from the
@@ -244,6 +253,23 @@ so work proceeds as planned.
       installed provenance, full byte parity of `SKILL.md` and `references/` with upstream
       at `05849b4d4fca94a4cba8b70501346720246106ed`, scanner verdict, all three legal files
       beside the skill, and actual role loads.
+      **Live verification attempt (blocked, 2026-12-20):** tag `refs/tags/v0.9.131` resolved
+      via `git ls-remote` to `05849b4d4fca94a4cba8b70501346720246106ed`. Ran T10's recipe
+      with the source CLI (`fvm dart run bin/sanad_agent.dart`, 1.0.29, commit `7be05046`)
+      from `agent/`: `--home <sanad root>/refrence_projects/.tools/graphify-home skills add
+      Graphify-Labs/graphify --skill graphify --ref
+      05849b4d4fca94a4cba8b70501346720246106ed --sub-path skills/graphify --license-file
+      LICENSE --license-file NOTICE --license-file LICENSE-MIT --json`. The installer refused
+      (exit 1) with scanner finding `references/query.md:29 [secret-harvest]`; upstream line
+      29 at the pinned commit is `1. Extract the token vocabulary from node labels:`, a false
+      positive of the `secret-harvest` regex matching `Extract the token vocabulary`. T10's
+      recipe and the locked decisions forbid `--allow-flagged` and `--force`. Result: fail
+      closed with no `skills/graphify`, no `.sanad-skills.json`, and no
+      `graphify.LICENSE`/`graphify.NOTICE`/`graphify.LICENSE-MIT`; `graphify-home` contains
+      only CLI-created bundled skills and no guide. Upstream `LICENSE`, `NOTICE`,
+      `LICENSE-MIT`, and `skills/graphify/SKILL.md` all return HTTP 200 at the pinned commit;
+      byte parity, provenance, legal-file placement, and role loads remain unproven until the
+      scanner false positive or recipe decision is resolved. Box stays open.
 
 ### G4 — Route and graph proof (20–25m, verification after provisioning)
 - [ ] Bounded walkthrough in a fresh linked task worktree using that process's actual
@@ -253,12 +279,35 @@ so work proceeds as planned.
       shared untracked tools root (`<sanad root>/refrence_projects/.tools/graphify-home`),
       not an unrelated `~/.sanad`. A role not in the manifest `roles` record does not
       receive the Graphify directive.
-- [ ] Isolated-`SANAD_HOME` case with the guide missing and the tools root empty: the
+      **Live state (partial, 2026-12-20):** from the fresh linked worktree
+      `.agent/worktrees/142-t19-scratch-copy` with an isolated `SANAD_HOME`, source CLI
+      `skills list --json` returned 55 entries; active `graphify` is the tracked wrapper at
+      `<worktree>/.agents/skills/graphify/SKILL.md` (`scope=workspace`, `active=true`),
+      shadowing the primary checkout's old `.agents/skills/graphify/SKILL.md`
+      (`active=false`, `shadowed_by` the wrapper). Shared resolver printed `<sanad root>` as
+      the primary `sanad-agent` root; the resolved guide path is
+      `<sanad root>/refrence_projects/.tools/graphify-home/skills/graphify/SKILL.md`, which
+      is under the shared untracked tools root and not `~/.sanad`, but it is absent because
+      the G3 live install was scanner-blocked. Manifest `roles` is `[study, writer,
+      reviewer]`; `tester` is not named and has no direct Graphify pointer; writer,
+      reviewer, and implementer direct entries plus the orchestrator directive carry the
+      pointer. Wrapper loading is proven; upstream guide loading is blocked, so the box
+      stays open.
+- [x] Isolated-`SANAD_HOME` case with the guide missing and the tools root empty: the
       wrapper records the missing prerequisite with T10's recipe pointer, does not run
       `graphify install`, does not use another checkout's copy, creates nothing under the
       user's home, and continues with direct source search; the wrapper alone is never
       treated as loaded upstream usage.
-- [ ] In one fresh linked scratch worktree (clearing `GRAPHIFY_OUT`): resolve the worktree
+      **Evidence:** isolated temp tools root and isolated `SANAD_HOME` both empty; guide
+      path absent (`guide_present=no`); wrapper's missing-guide branch names recipe pointer
+      `docs/agent_engine/capability_runtime.md#external-least-effort-skill-manifest`
+      (`docs/agent_engine/capability_runtime.md:283`); `graphify install` was not run;
+      `refrence_projects/graphify` reference checkout was not copied/used; no new Graphify
+      file under the user's home (`find $HOME -maxdepth 4 -iname '*graphify*' -newermt
+      '2026-12-20 07:22:00'` outside `/Volumes` was empty); direct source search via `grep`
+      succeeded. Wrapper alone recorded as not loaded upstream usage. The actual shared
+      tools-root guide is also absent today for the same G3 scanner refusal.
+- [x] In one fresh linked scratch worktree (clearing `GRAPHIFY_OUT`): resolve the worktree
       root and run the realpath guard (refuse writes when `graphify-out` resolves outside
       it); prove refusal for a symlinked `graphify-out`, a symlinked source artifact, and a
       nested symlinked `cache/` entry; copy the base-branch checkout's graph artifacts only
@@ -275,12 +324,46 @@ so work proceeds as planned.
       `git status` adds only the edit; when no parent graph exists, confirm the
       `graphify extract . --code-only` bootstrap and that it is not treated as refresh
       proof.
-- [ ] Update-failure case: make the refresh fail or be refused (nonzero update, shrink
+      **Evidence:** scratch worktree `.agent/worktrees/142-t19-scratch-copy` created fresh
+      from `plan/142-agentic-workflow` with `GRAPHIFY_OUT` unset. Realpath guards refused
+      (a) symlinked `graphify-out` pointing outside root, (b) symlinked source `graph.json`
+      artifact, (c) nested symlinked `cache/` entry, and (d) non-empty destination; an empty
+      real `graphify-out/` was removed before rename. The plan-branch checkout
+      `.agent/worktrees/plan-142-workflow` had no `graphify-out/` (ambiguity finding), so the
+      parent source was the primary checkout's `graphify-out/` (main); source artifacts
+      validated real/no symlinks/inside source. Copied only `graph.json`, `manifest.json`,
+      `.graphify_labels.json`, `.graphify_root`, `GRAPH_REPORT.md`, and `cache/` into a fresh
+      temp directory inside the task root with `cp -cRp` (APFS): exit 0, elapsed 1.463s,
+      262M, filesystem free-space delta 5,712 KB confirming clonefile; no symlinks in copy,
+      realpath inside root, destination absent before rename, destination present and temp
+      name absent after rename. `GRAPHIFY_NO_BACKUP=1 GRAPHIFY_NO_AUTO_REFRESH=1
+      <verified-graphify> update .` exited 0 in 21.64s (57,386 nodes, 86,609 edges, 1,649
+      communities); local output 95M (`graph.json` 51M, `cache` 36M, `graph.html` 2.4M).
+      Controlled edit added `graphifyT19Probe` to `agent/bin/cli.dart`; refresh exited 0 in
+      12.77s (57,387 nodes, 86,611 edges, 1,710 communities); non-query freshness passed
+      (`manifest.json` entry mtime `1797744569.1456602` equals file mtime, `ast_hash`
+      `b26c646cb509700a5032b06743906027`); `graphify query "graphifyT19Probe" --budget 300`
+      returned node `graphifyT19Probe` at `agent/bin/cli.dart` L54; `git status` showed only
+      `M agent/bin/cli.dart`. Primary checkout fingerprint unchanged: `graph.json` sha256
+      `6206b7ee164667fe53e763627f9790c6e9f5ac228b54982fa64706a8bf3e7a8f`, `manifest.json`
+      sha256 `66eef2357cb6bf189873f9953b76608988dc07536cca4c1684d65bb08fed8f67`, `GRAPH_REPORT.md`
+      sha256 `873dcdd719a1dbffd9188f56035701d1249e7f16f67db60d0d36ba568d578f20` (match
+      baseline). No-parent bootstrap in fresh linked `.agent/worktrees/142-t19-scratch-bootstrap`
+      (no `graphify-out/`) with `extract . --code-only`: exit 0 in 16.18s, 48,020 nodes,
+      77,297 edges, 1,140 communities, 104M output; recorded as bootstrap only, never as
+      refresh proof. Scratch worktrees and temp dirs removed.
+- [x] Update-failure case: make the refresh fail or be refused (nonzero update, shrink
       guard refusal, or two-minute time-box expiry) and verify the wrapper records the
       reason, switches to direct source search, does not run `extract` over the failed
       refresh, and runs no query against the copied, failed, or stale graph; a successful
       update is never overwritten with `--force`.
-- [ ] Missing/wrong-version route with an isolated tools root and fake `PATH`: the
+      **Evidence:** in the scratch worktree after the successful refresh, made
+      `graphify-out/` read-only (`chmod 555`) and ran the same `update .`; exited 1 in 0.17s
+      with `PermissionError: [Errno 13] Permission denied: 'graphify-out/.rebuild.lock'`;
+      `graph.json` and `manifest.json` sha256 unchanged and permissions restored. Wrapper
+      recorded the nonzero reason and switched to direct source search; no `extract`, no
+      graph query, and no `--force` were run.
+- [x] Missing/wrong-version route with an isolated tools root and fake `PATH`: the
       wrapper's atomic project-local venv route provisions `0.9.131`, verifies the temp
       executable before renaming, and work proceeds; a wrong version is replaced by the
       same pinned venv; exact match is a no-op (idempotent); in a failing/still-wrong case
@@ -305,6 +388,20 @@ so work proceeds as planned.
       `GRAPH_REPORT.md` sha256 `873dcdd719a1dbffd9188f56035701d1249e7f16f67db60d0d36ba568d578f20`).
       No copy, update, install, or query was run; the walkthrough, graph copy/update,
       failure, and self-heal proofs stay open.
+      **Live verification (2026-12-20):** isolated temp tools roots and fake `PATH`
+      (`/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin`, `command -v graphify` none,
+      `python3.14` 3.14.7 selected; system `python3` 3.15 excluded). Missing tool: temp venv
+      built 19.34s, temp `graphify --version` printed `graphify 0.9.131`, shebang rewrite
+      applied, rename published, final `graphify-venv/bin/graphify --version` printed
+      `graphify 0.9.131`, temp absent. Exact match: no-op in 0.072s, mtime and inode
+      unchanged. Wrong version (`graphify 0.9.13` fake): replaced via old-aside rename in
+      4.83s, old and temp dirs removed, final printed `graphify 0.9.131`. Install failure
+      (`PIP_NO_INDEX=1` empty find-links): pip exit 1, temp removed, no final env, fallback
+      to direct source search. Local fake wheel with wrong binary (`graphify 0.9.13`): temp
+      executable check failed, temp removed; local fake wheel with missing binary: missing
+      executable detected, temp removed. No query, no unpinned upgrade, no `graphify
+      install`, and no Graphify entry under the user's home. Wrapper recipe now rewrites
+      temp venv script shebangs to the final path before publishing.
 
 ### G5 — Delivery (15m, writer)
 - [x] `git diff --check`; generator `--check`; changed-text neutrality scan (no tracker
