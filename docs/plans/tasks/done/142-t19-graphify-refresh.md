@@ -128,7 +128,7 @@ so work proceeds as planned.
       manifest-installed upstream guide and `references/` in the role's Sanad Home; no
       upstream text is copied and `graphify install` is forbidden. A diff/byte comparison
       shows no extended upstream prose copied and no edits to the Home guide.
-      **Evidence:** old upstream-derived 99-line file replaced by the 76-line Sanad-only
+      **Evidence:** old upstream-derived 99-line file replaced by the 78-line Sanad-only
       wrapper; zero upstream section headings remain (`Routing`, `Context budget`,
       `Build and maintenance`, `Integrity`), no `/graphify` route or upstream reference
       links, `graphify install` appears only as a prohibition; the default Home guide path

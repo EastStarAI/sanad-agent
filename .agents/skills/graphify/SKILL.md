@@ -5,6 +5,8 @@ description: "Query or maintain a project's Graphify knowledge graph for codebas
 
 # Graphify (Sanad wrapper)
 
+## Start here
+
 This is a discovery stub, not the usage guide. The usage guide is the unmodified
 upstream skill installed from the `graphify` row of `agent/external_skills.json`
 in the role's Sanad Home:
