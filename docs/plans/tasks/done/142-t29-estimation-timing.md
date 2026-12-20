@@ -1,8 +1,8 @@
 ---
 title: "Task 142-T29: Estimation and timing"
-status: "in_progress"
-current_gate: "G6"
-remaining_estimate: "20%"
+status: "done"
+current_gate: "complete"
+remaining_estimate: "0%"
 base_branch: "plan/142-agentic-workflow"
 merge_into: "plan/142-agentic-workflow"
 size: L
@@ -165,11 +165,15 @@ and risk, never priority or rank. In tracker mode the same values live in the ca
 
 ### G6 — Delivery (20m)
 
-- [ ] Merge the latest `plan/142-agentic-workflow`, resolve conflicts, rerun G5.
-- [ ] Fill this file's gate states, move it with `git mv` to `docs/plans/tasks/done/`,
+- [x] Merge the latest `plan/142-agentic-workflow`, resolve conflicts, rerun G5.
+- [x] Fill this file's gate states, move it with `git mv` to `docs/plans/tasks/done/`,
       and update `docs/llms.txt`.
-- [ ] Commit, push the branch to `gitlab`, and write `REPORT.md` (with the real
+- [x] Commit, push the branch to `gitlab`, and write `REPORT.md` (with the real
       sample table) in the out-dir.
+
+#### Verification evidence (G6)
+
+- Merged `plan/142-agentic-workflow` at `8fe29609` (one generated-file conflict, resolved by regenerating the bundled skills); generator test 12 passed, supervisor suite 183 passed, governance valid, `git diff --check` clean after the merge.
 
 ## Acceptance Criteria
 
