@@ -39,6 +39,23 @@ ROUTED_REFERENCES = {
 
 DAEMON_SOP = "daemon-cli-live-acceptance.md"
 LINK = re.compile(r"\[[^\]]*\]\(([^)#]+)\)")
+ROUTING_ROW = re.compile(
+    r"^\|\s*([^|]+?)\s*\|[^|]*\|\s*\[`references/([^`]+)`\]"
+    r"\(references/[^)]+\)\s*\|$"
+)
+SURFACE_ROUTES = {
+    "Client UI": {
+        "references/automated-testing.md",
+        "references/interactive-ui-testing.md",
+        "references/runtime-and-worktrees.md",
+        "references/connection-switching.md",
+        "references/jev-conversation-automation.md",
+        "references/multi-question-ui.md",
+        "references/decision-layer-routing.md",
+    },
+    "Agent and CLI": {"references/agent-cli.md"},
+    "Mobile": {"references/phone-simulator-testing.md"},
+}
 
 
 class ClientTesterSkillContractTest(unittest.TestCase):
@@ -63,10 +80,14 @@ class ClientTesterSkillContractTest(unittest.TestCase):
         self.assertLessEqual(len(self.skill.splitlines()), 100)
         self.assertIn("Non-negotiable invariants", self.skill)
         self.assertIn("Routing table", self.skill)
-        for surface in ("| Surface |", "| Client UI |", "| Agent and CLI |", "| Mobile |"):
-            self.assertIn(surface, self.skill)
-        self.assertIn("references/agent-cli.md", self.skill)
-        self.assertIn("references/phone-simulator-testing.md", self.skill)
+        self.assertIn("| Surface |", self.skill)
+        routes: dict[str, set[str]] = {}
+        for line in self.skill.splitlines():
+            match = ROUTING_ROW.match(line)
+            if match:
+                surface, reference = match.groups()
+                routes.setdefault(surface, set()).add(f"references/{reference}")
+        self.assertEqual(routes, SURFACE_ROUTES)
         self.assertNotIn("../sanad-agentic-developer", self.skill)
 
     def test_relative_links_resolve_to_existing_targets(self) -> None:

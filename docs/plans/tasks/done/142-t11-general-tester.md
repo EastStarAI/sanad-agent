@@ -63,7 +63,7 @@ Fresh text rationale: the surface labels, trigger description, and `references/a
 - [x] Add `references/agent-cli.md` as a thin route to `../../sanad-agentic-developer/references/daemon-cli-live-acceptance.md`; no duplicated CLI rules or commands.
 - [x] Amend `Boundary selection` in place for the three surfaces and conditional live escalation; apply existing rules only where relevant.
 - [x] Update internal paths and evals: skill name and `expected_first_command` in `evals/evals.json`, add the Agent and CLI eval case, stale path literals in `references/jev-conversation-automation.md`, `references/decision-layer-routing.md`, `scripts/decision_layer/{cli,__main__,smoke}.py`, and `tests/test_skill_contract.py`. Change only stale literals; no script behavior changes.
-- [x] Extend the existing contract and eval cases in `tests/test_skill_contract.py` (no new suite) to verify local relative link targets resolve, including the daemon handoff; surface dispatch for Client UI, Agent and CLI, and Mobile; and the preserved canonical fast path and direct-decision routing rule.
+- [x] Extend the existing contract and eval cases in `tests/test_skill_contract.py` (no new suite) to verify local relative link targets resolve, including the daemon handoff; surface dispatch for Client UI, Agent and CLI, and Mobile; and the preserved canonical fast path and direct-decision routing rule. Review finding 2 reopened this item: the dispatch test now asserts exact surface-to-reference pairs, including every Client UI subroute.
 - [x] Keep the router at or below 100 lines.
 
 Exit: the tester contract passes for the ≤100-line router, all three routes, relative target resolution, and the preserved fast-path and direct-decision rules.
