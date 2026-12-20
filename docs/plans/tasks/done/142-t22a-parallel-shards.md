@@ -1,9 +1,9 @@
 ---
 title: "Task 142 T22a — Parallel Shards: Scratch Isolation and the File-Shard Executor"
 description: "Prove disposable per-shard scratch isolation with a real two-subset client smoke, and put the file-shard executor behind a test seam with a hard fan-out cap; no production parallelism yet (first split of T22)."
-status: active
-current_gate: "G3"
-remaining_estimate: "G0–G3"
+status: done
+current_gate: "done"
+remaining_estimate: "none for T22a (T22b and T22c remain open)"
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 size_class: M
@@ -108,11 +108,11 @@ No one-day baseline wait.
   JSON paths per invocation.
 
 ### G3 — Verification and delivery (15–30 min)
-- [ ] Bounded analyzer on changed files, focused `scripts/sanad_dev` tests through
+- [x] Bounded analyzer on changed files, focused `scripts/sanad_dev` tests through
   `sanad-dev test`, and `git diff --check`; no absolute paths added.
-- [ ] Update the owning docs: `scripts/sanad_dev/AGENTS.md` §12 only if behavior changes, and
+- [x] Update the owning docs: `scripts/sanad_dev/AGENTS.md` §12 only if behavior changes, and
   `docs/qa_maintenance/local_test_queue_qa.md` with the smoke evidence.
-- [ ] Merge the latest `plan/142-agentic-workflow`, rerun focused checks, move only this task
+- [x] Merge the latest `plan/142-agentic-workflow`, rerun focused checks, move only this task
   file to `docs/plans/tasks/done/`, update `docs/llms.txt`, and push the branch to the
   allowed remote.
 
