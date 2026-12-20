@@ -150,7 +150,7 @@ never duplicated.
       the archive cap in a separate task with its own test.
 
 ### G2 — Empty reference list and grounding inventory (15m)
-- [ ] `docs/operations/reference_projects.md` created with frontmatter, one
+- [x] `docs/operations/reference_projects.md` created with frontmatter, one
       header-only `Name | Clone URL` table and the line that only the owner adds
       3–5 entries; the rule text (list is the first source; refresh older than a
       week without branches; cite the inspected commit, never pin; coordinator
@@ -163,6 +163,14 @@ never duplicated.
       record the inventory in this task file or the gate report. Do not publish
       behavior-facing instructions that contradict the still-active resolver; those
       land with G3.
+      **Inventory (pre-G3):** `sanad-reference-grounding/SKILL.md:3` description
+      "pinned external reference evidence"; `:28` `refresh_required` status;
+      `references/evidence-packet-authoring.md:52` "per-packet lock",
+      `:96–98` clone + "check out the pinned revision", `:119–120` "pinned sources",
+      `:133–143` `refresh_required` + "old pin"/"update the pin to current `HEAD`";
+      `scripts/resolve_packet.sh:76,130–137,147–155` expected-revision checkout/fetch
+      and `refresh_required` mismatch block; `sanad-orchestrator/SKILL.md:57`
+      "clean branch-tracking clone".
 
 ### G3 — Resolver correction and grounding doctrine (30m)
 - [ ] Narrow resolver amendment in `scripts/resolve_packet.sh` for curated
