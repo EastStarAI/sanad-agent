@@ -267,7 +267,7 @@ holds cards, decisions and status; each machine holds only its own disposable st
   public issue) without loss; agent-internal tags never appear on the issue host, and community or
   review labels never enter the board. The tracker gains two list fields with exactly the issue
   label values: `Component` (single) and `Platform` (multi). Mapping, used by the bulk import
-  (D28), the migration (T16) and the issue writer:
+  (D28), the migration (T16 triage, T17 upload) and the issue writer:
 
   | Issue label | Tracker |
   |---|---|
@@ -329,8 +329,8 @@ its short task file as its first step. Machine-local tasks change no repository 
 | T13 | Supervisor single-instance guard | repository (`main`) | one agent | — |
 | T14 | Coordinator checklist per D39: one file with the mode line, fixed headings and tables (D26), condensed under its size cap; no split into several files | machine-local | one agent | T8 |
 | T15 | Companion-repository skills study, symlink every public skill, remove competing copies | companion repository | study → writer | T7–T11 |
-| T16 | Tracker mode only (merged with T17): restore earlier issues into the tracker: drop every item confirmed implemented and merged, then show the rest to the owner in priority-ranked batches of ten, moved after approval | machine-local | one agent per batch | T3 |
-| T17 | Move deferred and undone local work items (including reports extracted from the Sanad databases on each machine) the same way, after the same done-and-merged check | machine-local | one agent per batch | T3 |
+| T16 | Gather and triage earlier work (owner 12-21): collect every open item from all sources — open Issues, the reports in the Sanad databases on this machine and on the hosted server, and the coordinator's deferred list and task lists — into one review list; drop every item confirmed implemented and merged (with its evidence); show the rest to the owner in priority-ranked batches of ten for approval. Works in either mode | machine-local | study → one agent per source | — |
+| T17 | Upload the owner-approved items from T16 as tracker cards, batch by batch, with label-to-field mapping through D47 and links back to their source | machine-local | one agent per batch | T16, T3, T25, T32 |
 | T18 | End-to-end trial: one real card from `Backlog` to `Closed` through every role in tracker mode, plus a short local-mode run, with a report | all | coordinator + tester | T1–T15, T30 |
 | T19 | Graphify refresh: update the code-graph tool and skill to the current release, install the skill from the manifest (D20), and fix the repository guidance so agents use the graph before they start, including from linked worktrees | repository (plan branch) | study → writer → reviewer | T10 |
 | T20 | Skill roles audit: list every repository skill with its proposed roles, agree them with the owner, record them (D35), remove skills no role loads | repository (plan branch) | study → writer | T10 |
