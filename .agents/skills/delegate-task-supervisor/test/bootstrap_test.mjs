@@ -23,78 +23,84 @@ function tempDir(t, prefix) {
   return directory;
 }
 
-test('bootstrap reports a validated source-development fallback with the sanad-setup hint', (t) => {
-  const root = tempDir(t, 'delegate-bootstrap-path-');
-  // Points out to a dir with no implementer CLIs. Prerequisite probes will
-  // report missing, which is informational state, not a failure.
+function supervisorFixture(t, prefix, { sourceCheckout }) {
+  const root = tempDir(t, prefix);
+  const scripts = join(root, '.agents', 'skills', 'delegate-task-supervisor', 'scripts');
+  mkdirSync(scripts, { recursive: true });
+  const bootstrap = join(scripts, 'bootstrap.mjs');
+  copyFileSync(BOOTSTRAP, bootstrap);
+  if (sourceCheckout) {
+    const bin = join(root, 'agent', 'bin');
+    mkdirSync(bin, { recursive: true });
+    writeFileSync(join(bin, 'sanad_agent.dart'), '', 'utf8');
+  }
   const emptyDir = join(root, 'empty');
   mkdirSync(emptyDir, { recursive: true });
-  const launcherDir = join(root, 'bin');
+  return { root, bootstrap, emptyDir };
+}
+
+test('bootstrap developer mode accepts a validated source-development fallback', (t) => {
+  const fixture = supervisorFixture(t, 'delegate-bootstrap-path-', { sourceCheckout: true });
+  const launcherDir = join(fixture.root, 'launcher');
   mkdirSync(launcherDir, { recursive: true });
   const isWin = process.platform === 'win32';
   const fvmPath = join(launcherDir, isWin ? 'fvm.cmd' : 'fvm');
   writeFileSync(fvmPath, isWin ? '@echo off\r\n' : '#!/bin/sh\n', 'utf8');
   if (!isWin) chmodSync(fvmPath, 0o755);
-  const env = { ...process.env, PATH: launcherDir, SANAD_DELEGATE_BOOTSTRAP_PATH: emptyDir };
+  const env = { ...process.env, PATH: launcherDir, SANAD_DELEGATE_BOOTSTRAP_PATH: fixture.emptyDir };
 
-  const state = JSON.parse(runBootstrap(['check', '--json'], env)).state;
+  const state = JSON.parse(runBootstrap(['check', '--json'], env, fixture.bootstrap)).state;
   const sanad = state.implementers.sanad;
 
   assert.equal(sanad.installed, false);
-  // The repo checkout itself is the validated source-development fallback.
   assert.equal(sanad.sourceFallback.entryFound, true);
   assert.equal(sanad.sourceFallback.launcher, 'fvm');
   assert.equal(sanad.sourceFallback.available, true);
   assert.equal(
     resolve(sanad.sourceFallback.entryPath),
-    resolve(SKILL, '..', '..', '..', 'agent', 'bin', 'sanad_agent.dart'),
+    resolve(fixture.root, 'agent', 'bin', 'sanad_agent.dart'),
   );
 
-  const text = runBootstrap(['check'], env);
-  assert.match(text, /validated source-development fallback/);
-  assert.match(text, /install the packaged CLI with sanad-setup only when a release binary is required/);
-  assert.doesNotMatch(text, /install-sanad/);
+  const text = runBootstrap(['check'], env, fixture.bootstrap);
+  assert.match(text, /developer mode \(source checkout\): validated source-development fallback/);
+  assert.match(text, /install the packaged CLI via the sanad-setup skill only when a release binary is required/);
+  assert.doesNotMatch(text, /end-user mode/);
 });
 
-test('bootstrap asks for fvm when the source entry exists but no launcher is on PATH', (t) => {
-  const root = tempDir(t, 'delegate-bootstrap-nolauncher-');
-  const emptyDir = join(root, 'empty');
-  mkdirSync(emptyDir, { recursive: true });
-  const env = { ...process.env, PATH: emptyDir, SANAD_DELEGATE_BOOTSTRAP_PATH: emptyDir };
+test('bootstrap developer mode asks for fvm when the source entry has no launcher', (t) => {
+  const fixture = supervisorFixture(t, 'delegate-bootstrap-nolauncher-', { sourceCheckout: true });
+  const env = { ...process.env, PATH: fixture.emptyDir, SANAD_DELEGATE_BOOTSTRAP_PATH: fixture.emptyDir };
 
-  const state = JSON.parse(runBootstrap(['check', '--json'], env)).state;
+  const state = JSON.parse(runBootstrap(['check', '--json'], env, fixture.bootstrap)).state;
   const sanad = state.implementers.sanad;
   assert.equal(sanad.sourceFallback.entryFound, true);
   assert.equal(sanad.sourceFallback.launcher, null);
   assert.equal(sanad.sourceFallback.available, false);
 
-  const text = runBootstrap(['check'], env);
-  assert.match(text, /source entry found but no fvm\/dart launcher on PATH — install fvm for the source workflow/);
-  assert.doesNotMatch(text, /install with sanad-setup skill/);
-  assert.doesNotMatch(text, /install-sanad/);
+  const text = runBootstrap(['check'], env, fixture.bootstrap);
+  assert.match(
+    text,
+    /developer mode \(source checkout\): source entry found but no fvm\/dart launcher on PATH — install fvm for the source workflow/,
+  );
+  assert.doesNotMatch(text, /end-user mode/);
+  assert.doesNotMatch(text, /sanad-setup/);
 });
 
-test('bootstrap points a missing source checkout at the sanad-setup skill', (t) => {
-  const root = tempDir(t, 'delegate-bootstrap-nosource-');
-  const scripts = join(root, '.agents', 'skills', 'delegate-task-supervisor', 'scripts');
-  mkdirSync(scripts, { recursive: true });
-  const fixtureBootstrap = join(scripts, 'bootstrap.mjs');
-  copyFileSync(BOOTSTRAP, fixtureBootstrap);
-  const emptyDir = join(root, 'empty');
-  mkdirSync(emptyDir, { recursive: true });
-  const env = { ...process.env, PATH: emptyDir, SANAD_DELEGATE_BOOTSTRAP_PATH: emptyDir };
+test('bootstrap end-user mode points a missing source checkout at the sanad-setup skill', (t) => {
+  const fixture = supervisorFixture(t, 'delegate-bootstrap-nosource-', { sourceCheckout: false });
+  const env = { ...process.env, PATH: fixture.emptyDir, SANAD_DELEGATE_BOOTSTRAP_PATH: fixture.emptyDir };
 
-  const state = JSON.parse(runBootstrap(['check', '--json'], env, fixtureBootstrap)).state;
+  const state = JSON.parse(runBootstrap(['check', '--json'], env, fixture.bootstrap)).state;
   const sanad = state.implementers.sanad;
   assert.equal(sanad.installed, false);
   assert.equal(sanad.sourceFallback.entryFound, false);
   assert.equal(sanad.sourceFallback.available, false);
 
-  const text = runBootstrap(['check'], env, fixtureBootstrap);
-  assert.match(text, /sanad: missing \(install with sanad-setup skill\); skill=/);
+  const text = runBootstrap(['check'], env, fixture.bootstrap);
+  assert.match(text, /end-user mode \(no source checkout\): install the packaged CLI via the sanad-setup skill/);
+  assert.doesNotMatch(text, /developer mode/);
   assert.doesNotMatch(text, /validated source-development fallback/);
   assert.doesNotMatch(text, /install fvm for the source workflow/);
-  assert.doesNotMatch(text, /install-sanad/);
 });
 
 test('bootstrap reports an installed sanad CLI found on the scanned path', (t) => {
