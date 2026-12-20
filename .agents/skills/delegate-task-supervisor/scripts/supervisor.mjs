@@ -42,6 +42,7 @@ import {
   writeJsonAtomic,
 } from './supervisor-core.mjs';
 import { identityCommand } from './supervisor-registry.mjs';
+import { assertSupervisorSeatFree, recordSupervisorSeat } from './supervisor-seat.mjs';
 import { codeIdentity } from './supervisor-provenance.mjs';
 import { validateSpec } from './supervisor-spec.mjs';
 import {
@@ -238,6 +239,7 @@ async function startCommand(options) {
   if (!options.spec || !options['run-dir']) fail('start requires --spec and --run-dir');
   if (!isAbsolute(options['run-dir'])) fail('--run-dir must be absolute');
   const runDir = resolve(options['run-dir']);
+  assertSupervisorSeatFree();
   const paths = runPaths(runDir);
   mkdirSync(runDir, { recursive: true });
   mkdirSync(paths.requests, { recursive: true });
@@ -332,6 +334,7 @@ async function startCommand(options) {
       const brokerPath = writeWindowsWorkerBroker(runDir, paths, maxConcurrency, queuedStallMs, progressStallMs, autoRetry, follow, closeWhenIdle, cancelForceKillMs);
       launchThroughWindowsExplorer(brokerPath);
       const running = waitForWindowsWorkerHandshake(paths);
+      recordSupervisorSeat(running.supervisorPid, runDir);
       const verification = await observeLaunch(runDir, tasks.map((task) => task.id), { verifyMs });
       process.stdout.write(`${JSON.stringify({
         runDir,
@@ -374,6 +377,7 @@ async function startCommand(options) {
   });
   closeSync(logFd);
   child.unref();
+  recordSupervisorSeat(child.pid, runDir);
   // A launch is only reported after it is observed: every submitted task must
   // be running, honestly queued behind busy slots, or visibly failed.
   const verification = await observeLaunch(runDir, tasks.map((task) => task.id), { verifyMs });

@@ -198,7 +198,7 @@ node "<skill-dir>/scripts/supervisor.mjs" start \
   [--max-concurrency <n>]
 ```
 
-The command returns after the detached supervisor publishes a startup handshake. Record its JSON output (`runDir`, `supervisorPid`, and `cursor`). Artifacts remain outside the source workspace so relay bookkeeping does not dirty the repository. On Windows, the launcher uses the existing Explorer shell as a broker so an Agent-owned kill-on-close Job does not terminate the supervisor when the initiating tool call returns; a missing broker handshake is a launch failure, never a reported running task.
+The command returns after the detached supervisor publishes a startup handshake. Record its JSON output (`runDir`, `supervisorPid`, and `cursor`). One supervisor runs per user: while another live supervisor holds the per-user seat (`<configRoot>/delegate-task-supervisor/supervisor-seat.json`), `start` refuses with that pid and run directory and a non-zero exit, and replaces a stale dead-pid record silently; run-scoped commands (`add`, `enqueue`, `status`, `steer`, `watch`) never consult the seat. Artifacts remain outside the source workspace so relay bookkeeping does not dirty the repository. On Windows, the launcher uses the existing Explorer shell as a broker so an Agent-owned kill-on-close Job does not terminate the supervisor when the initiating tool call returns; a missing broker handshake is a launch failure, never a reported running task.
 
 Register tasks in `held` state without immediately launching them:
 
@@ -376,6 +376,7 @@ A terminal status means the relay exited; it does not prove correctness. Follow 
 - `scripts/supervisor-watch.mjs` — the durable `watch` loop with its cursor, the actionable-event enrichment every wake-up goes through (including the compact route on each line and the `route_changed` event), and `reconcileRun`, which turns a dead worker or a settled session into manifest state (`status` imports it too, so both surfaces repair the same way).
 - `scripts/supervisor-summary.mjs` — the compact per-event summary: route formatting, `--summary-command` output condensation, seats/queued counts, offline `origin/main` staleness for the CLI, per-event Home/endpoint daemon resolution, and supervisor code, one-statfs disk free, and `--size-cap` checks.
 - `scripts/supervisor-provenance.mjs` — the code a run executes (`git rev-parse` of the skill's own checkout at `start`) and the offline comparison with `origin/main` that `status` reports as its `CODE` line.
+- `scripts/supervisor-seat.mjs` — the per-user single-instance seat: `start` refuses a live supervisor pid and silently replaces a dead one.
 - `scripts/supervisor-worker/context.mjs` — `createWorkerContext`: run configuration, mutable worker state, and the four journal writers (`persist`, `persistTasks`, `transition`, `notice`).
 - `scripts/supervisor-worker/child-process.mjs` — process spawning, task environment composition, process-group signalling, and group-survival probes.
 - `scripts/supervisor-worker/reconcile.mjs` — `createReconciler`: progress-signal sampling (timeline, stdout/stderr, and result artifact growth), queue stall, progress stall, and lost-worker detection.

@@ -261,6 +261,7 @@ These files are mandatory execution contracts governing subdirectories. Always r
 - [Queue Target Branch Task](docs/plans/tasks/done/660c-queue-target-branch.md): Issue 660c record — per-job `--target-branch` (default `main`), guarded checked-out promotion with dirty refusal, fail-closed v2 queue protocol, diagnostic `enqueue --no-advance`, and restored agent shard-invocation throughput.
 - [Test Value Rules Task](docs/plans/tasks/done/661-test-value-rules.md): Issue 661 record — test-writing rules and a pruning reference in the developer skill, a changed-tests review axis in the PR review skill, and the test-value-over-volume law in the root contract.
 - [Sanad Setup Bundled Skill Plan](docs/plans/tasks/done/sanad-setup-skill.md): Plan record — `sanad-setup` as a product-bundled skill covering installation, first-run personalization, browser/account setup, connectors and MCP servers, skills install, and verification.
+- [Supervisor Single-Instance Guard Task](docs/plans/tasks/done/142-t13-supervisor-single-instance.md): Task T13 record (Plan 142 D19) — one per-user supervisor seat under the config directory: `start` refuses a live pid with its run directory, replaces a stale dead pid silently, and run-scoped commands never consult the seat.
 - [Implementation Plans](docs/plans/): Architectural blueprints, milestones, and step-by-step implementation plans for project development phases.
 
 ## Reference Projects
