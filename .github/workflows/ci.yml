@@ -1443,22 +1443,18 @@ jobs:
             "$RUNNER_TEMP/gitleaks" detect --source . --config .gitleaks.toml --redact --no-banner
           fi
 
-  # The daily full run includes the complete macOS suite. `workflow_dispatch` is
-  # the one event the repository token may trigger for another workflow, and the
-  # job is canonical-repository only so a fork's timer never dispatches.
-  trigger-macos-full-suite:
-    name: Dispatch the daily macOS full suite
+  # The daily full run includes the complete macOS suite on the scheduled
+  # run's exact commit: calling the workflow as a reusable job binds it to
+  # `github.sha` (no detached dispatch that could pick up a newer `main`) and
+  # places its result inside `All required checks pass`. The job is
+  # canonical-repository only so a fork's timer never runs the suite.
+  macos-full-suite:
+    name: macOS full suite on schedule
     if: github.repository == 'EastStarAI/sanad-agent' && github.event_name == 'schedule'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
     permissions:
       contents: read
-      actions: write
-    steps:
-      - name: Dispatch the macOS full suite on main
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh workflow run macos-full-suite.yml --ref main
+      pull-requests: read
+    uses: ./.github/workflows/macos-full-suite.yml
 
   sensitive-review:
     name: Verify protected review labels
@@ -1523,7 +1519,7 @@ jobs:
   all-required:
     name: All required checks pass
     if: always() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent')
-    needs: [classify, history, agent-checks, agent-tests, supervisor-skill, cli-automation, native-stt, client-analyze, client-tests, client-web, sanad-dev-platforms, docs-governance, release-security, sensitive-review]
+    needs: [classify, history, agent-checks, agent-tests, supervisor-skill, cli-automation, native-stt, client-analyze, client-tests, client-web, sanad-dev-platforms, docs-governance, release-security, sensitive-review, macos-full-suite]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -1542,6 +1538,8 @@ jobs:
           DOCS: ${{ needs.docs-governance.result }}
           RELEASE_SECURITY: ${{ needs.release-security.result }}
           SENSITIVE_REVIEW: ${{ needs.sensitive-review.result }}
+          MACOS_FULL_SUITE: ${{ needs.macos-full-suite.result }}
+          EVENT_NAME: ${{ github.event_name }}
           # What the classifier required, lane for lane, in the same order as the
           # results below: a lane it required must have succeeded, not skipped.
           REQUIRED: >-
@@ -1566,3 +1564,13 @@ jobs:
             esac
           done
           test "$SENSITIVE_REVIEW" = success
+          # The daily scheduled run requires the complete macOS suite on this
+          # exact commit; every other event skips that scheduled-only job.
+          if [[ "$EVENT_NAME" == schedule ]]; then
+            if [[ "$MACOS_FULL_SUITE" != success ]]; then
+              echo "::error::The daily macOS full suite did not succeed (${MACOS_FULL_SUITE:-missing})."
+              exit 1
+            fi
+          else
+            test "$MACOS_FULL_SUITE" = skipped
+          fi
