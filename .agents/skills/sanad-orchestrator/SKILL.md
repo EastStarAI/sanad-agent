@@ -84,9 +84,9 @@ The coordinator keeps one private checklist outside the public repository. Gener
 
 The checklist's first line is the mode line, `local` or `tracker`; read it before acting, and never force a tracker. In `tracker` mode the checklist holds only this machine's runtime facts, the owner's standing permissions, and the configuration tables; it keeps neither the local work sections nor the work-items folder, and the card is canonical for work state. In `local` mode it keeps both: the checklist also holds active tasks, the queue, owner waits, and work decisions, and the local work-items folder holds task detail. The owner's two commands are the same in both modes: update the checklist before compaction, and read this skill and the checklist after it.
 
-The machine-local coordinator files in Markdown with fixed headings and tables (machine, owner preferences, decision log) will hold that content; T14 performs the move. Until then, keep the current private checklist workflow as it is: the existing checklist's own section map stays its structure pointer, and no second checklist is created.
-
 In `local` mode only the tracker operations of §2 are substituted through the mapping in `sanad-planner` ("Work-state mode"); its rules still hold. The mapping also carries the mode switch: `local` → `tracker` by bulk import, `tracker` → `local` from the tracker backup.
+
+When creating a new checklist with the user, read [references/checklist-template.md](references/checklist-template.md) on demand.
 
 ## 8. On-demand skill inheritance
 

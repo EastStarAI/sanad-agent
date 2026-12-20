@@ -230,6 +230,24 @@ holds cards, decisions and status; each machine holds only its own disposable st
   actual time per role and its spread, and the areas that are repeatedly under- or
   over-estimated. Tracker fields: `Size` (list) and `Points` (number). (T29)
 
+### Final cross-role audit (owner, 2026-12-21)
+- **D45 — Cross-role skills audit after the skill changes.** When every skill-changing task of this
+  plan has landed, a read-only study reviews the skills of every role together (Planner,
+  Coordinator, Study, Critic, Writer, Reviewer, Tester, Ops and the delegation skills) against
+  this plan and finds: gaps and missing information (as found in the Planner during D42);
+  contradictions between roles, above all between the Planner and the Coordinator; responsibility
+  losses (a step no role owns, a handoff with no receiver, or two roles owning the same step);
+  stale, duplicated or competing rules; and mode differences (local versus tracker) one role
+  covers and another misses. Findings are split into coordinator-closable and owner-only; the
+  fixes go to a writer and an independent reviewer. It runs before the end-to-end trial. (T30)
+- **D46 — Coordinator status form.** Between phases and on every event the coordinator reports
+  in one fixed form: sections Running, Done since the last report, Next, Changed from what was
+  agreed (only when something changed), and Decisions needed; each item is one line with a short
+  title of four to five words in the owner's language plus the task code, with no detail unless
+  the owner asks or something changed; when nothing is needed from the owner the report says so
+  in one line. The form is generic in the coordinator skill; the owner's language and wording
+  preferences stay in the machine-local checklist. (T31)
+
 ## Tasks
 
 Every task is done by sub-agents; the coordinator only dispatches, verifies and lands. Roles
@@ -257,7 +275,7 @@ its short task file as its first step. Machine-local tasks change no repository 
 | T15 | Companion-repository skills study, symlink every public skill, remove competing copies | companion repository | study → writer | T7–T11 |
 | T16 | Tracker mode only (merged with T17): restore earlier issues into the tracker: drop every item confirmed implemented and merged, then show the rest to the owner in priority-ranked batches of ten, moved after approval | machine-local | one agent per batch | T3 |
 | T17 | Move deferred and undone local work items (including reports extracted from the Sanad databases on each machine) the same way, after the same done-and-merged check | machine-local | one agent per batch | T3 |
-| T18 | End-to-end trial: one real card from `Backlog` to `Closed` through every role in tracker mode, plus a short local-mode run, with a report | all | coordinator + tester | T1–T15 |
+| T18 | End-to-end trial: one real card from `Backlog` to `Closed` through every role in tracker mode, plus a short local-mode run, with a report | all | coordinator + tester | T1–T15, T30 |
 | T19 | Graphify refresh: update the code-graph tool and skill to the current release, install the skill from the manifest (D20), and fix the repository guidance so agents use the graph before they start, including from linked worktrees | repository (plan branch) | study → writer → reviewer | T10 |
 | T20 | Skill roles audit: list every repository skill with its proposed roles, agree them with the owner, record them (D35), remove skills no role loads | repository (plan branch) | study → writer | T10 |
 | T21 | Skill content review: check every kept development skill against this plan's workflow and current facts, search for better similar skills (D34), and re-evaluate merging the pull-request and repository skills into fewer skills | repository (plan branch) | study → writer → reviewer | T20 |
@@ -268,6 +286,8 @@ its short task file as its first step. Machine-local tasks change no repository 
 | T27 | Real checklist template (D41) as a reference file of the coordinator skill, plus the governance scan | repository (plan branch) | writer → reviewer | T14 |
 | T28 | Local-mode equivalents of every tracker intent (D42) in the Planner and Coordinator skills | repository (plan branch) | writer → reviewer | T7, T8 |
 | T29 | Estimation and timing (D43, D44): a command that reads the supervisor run and test-queue job records of a task and prints the timing table; task-file template fields (size class, weight, expected time, rationale, re-estimate, timing table); the Planner's estimation step with the anchor tasks; the calibration report | repository (plan branch) | writer → reviewer | T9, T28 |
+| T30 | Cross-role skills audit (D45): read-only study of all role skills for gaps, contradictions (Planner versus Coordinator first), responsibility losses and stale or duplicated rules; then writer → reviewer for the fixes | repository (plan branch) | study → writer → reviewer | every skill-changing task of this plan |
+| T31 | Coordinator status form (D46) in the coordinator skill, generic and language-neutral | repository (plan branch) | one agent → reviewer | T28 |
 | T26 | One-command checklist for tracker mode (D40) in the tracker CLI, with caps, timeout, wrapped errors and stale snapshot | machine-local | one agent | T3, T14, T25 |
 
 Deferred to tracker cards: a machine-wide seat ceiling through one shared supervisor; a
@@ -292,7 +312,7 @@ portability report for other projects.
 
 ## Definition of Done
 
-- [ ] T1–T29 closed with their own evidence; deferred items exist as tracker cards.
+- [ ] T1–T31 closed with their own evidence; deferred items exist as tracker cards.
 - [ ] Skills updated in the same change as each rule; no rule duplicated across skills.
 - [ ] Focused tests and analyzers pass for repository tasks; hosted CI usage follows D14–D15.
 - [ ] This plan moved to `docs/plans/done/` and `docs/llms.txt` updated.
