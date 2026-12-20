@@ -145,6 +145,26 @@ void main() {
     });
   });
 
+  group('full-matrix push', () {
+    test('a full-matrix push never reuses a partial proof', () {
+      final skip = workflow.indexOf(
+        'Full-matrix push runs every lane; not reusing a proof.',
+      );
+      final queue = workflow.indexOf('if prove_from_merge_queue; then');
+      expect(
+        workflow,
+        contains(r'if [[ "$full" == true ]]; then'),
+        reason: 'the proof selector must branch on the classifier full output',
+      );
+      expect(skip, isNonNegative);
+      expect(
+        queue,
+        greaterThan(skip),
+        reason: 'full-matrix pushes must bypass both proof sources',
+      );
+    });
+  });
+
   group('fail-closed ordering', () {
     test('the queue proof is tried first and every other outcome keeps all lanes', () {
       final queueFirst = workflow.indexOf('if prove_from_merge_queue; then');
