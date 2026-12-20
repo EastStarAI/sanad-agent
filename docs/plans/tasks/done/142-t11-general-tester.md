@@ -1,9 +1,9 @@
 ---
 title: "142 T11 — General tester skill (sanad-tester)"
 description: "Rename the Client tester skill in place to sanad-tester with a short surface router for Client UI, Agent and CLI, and Mobile."
-status: active
-current_gate: G3
-remaining_estimate: 25%
+status: done
+current_gate: complete
+remaining_estimate: 0%
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 estimate_lines: 180
@@ -79,28 +79,28 @@ Exit: the Jev contract and bundle test pass; the diff adds no bundle entry; no C
 
 ### G3 — Offline regression and delivery (~20 min)
 
-- [ ] Run the renamed Python skill suites (`python3 -m unittest discover -s .agents/skills/sanad-tester/tests`) and the Jev contract suite with bounded output and preserved exit status; use the shared runner for test invocations where available in the task base (D18) without implementing it here.
-- [ ] Run `git diff --check`.
-- [ ] Move the task file once with `git mv docs/plans/tasks/142-t11-general-tester.md docs/plans/tasks/done/142-t11-general-tester.md` and update `docs/llms.txt`.
-- [ ] Scan tracked content plus new and renamed files for both old identifiers case-insensitively, including inside the renamed skill and generated output. Allow only historical plan or issue prose and explicit migration or audit wording in this task record, not old operational paths.
-- [ ] Check the diff for secret-free evidence, tracker neutrality, and locale neutrality: no tracker vendor named; no fixed owner-facing locale or new language-selection policy; existing English agent-facing prose is fine.
-- [ ] Run `graphify update .` only if code actually changes, under the existing repository rule.
+- [x] Run the renamed Python skill suites (`python3 -m unittest discover -s .agents/skills/sanad-tester/tests`) and the Jev contract suite with bounded output and preserved exit status; use the shared runner for test invocations where available in the task base (D18) without implementing it here.
+- [x] Run `git diff --check`.
+- [x] Move the task file once with `git mv docs/plans/tasks/142-t11-general-tester.md docs/plans/tasks/done/142-t11-general-tester.md` and update `docs/llms.txt`.
+- [x] Scan tracked content plus new and renamed files for both old identifiers case-insensitively, including inside the renamed skill and generated output. Allow only historical plan or issue prose and explicit migration or audit wording in this task record, not old operational paths.
+- [x] Check the diff for secret-free evidence, tracker neutrality, and locale neutrality: no tracker vendor named; no fixed owner-facing locale or new language-selection policy; existing English agent-facing prose is fine.
+- [x] Run `graphify update .` only if code actually changes, under the existing repository rule.
 
 Exit: all focused suites and the bundle test pass; the identifier scan is clean outside allowed history; the moved task file and updated index are in the final commit.
 
 ## Acceptance Criteria
 
-- [ ] Given a case-insensitive scan of tracked content plus new and renamed files for `sanad-client-tester` and `Sanad Client Tester`, when it runs, then only historical `docs/plans/**`, the `docs/llms.txt` issue-653 record, and migration wording in this task record match.
-- [ ] Given the tester skill router, when it is read, then it is at most 100 lines, names Client UI, Agent and CLI, and Mobile, keeps the eight leaf references flat, and links exactly one reference set per surface.
-- [ ] Given an Agent daemon or CLI task, when the tester routes it, then it loads `references/agent-cli.md` and follows the sibling `daemon-cli-live-acceptance.md` link without duplicated content.
-- [ ] Given a phone simulator or emulator task, when the tester routes it, then it loads `references/phone-simulator-testing.md` with its content unchanged apart from rename and link repairs, still pinning `--platform` and the device selector.
-- [ ] Given the bundled orchestrator edit, when the writer finishes, then `agent/tool/generate_bundled_skills.dart` regenerated output and the bundled-skills test pass, and `agent/bundled_skills.json` has no new entry.
-- [ ] Given the existing skill contract and eval cases, when they run, then the router bound, surface dispatch, relative link resolution (including the daemon handoff), and the preserved fast-path and direct-routing rules pass.
-- [ ] The discovery record states which candidate material was adapted or ignored and why nothing was adopted whole.
+- [x] Given a case-insensitive scan of tracked content plus new and renamed files for `sanad-client-tester` and `Sanad Client Tester`, when it runs, then only historical `docs/plans/**`, the `docs/llms.txt` issue-653 record, and migration wording in this task record match.
+- [x] Given the tester skill router, when it is read, then it is at most 100 lines, names Client UI, Agent and CLI, and Mobile, keeps the eight leaf references flat, and links exactly one reference set per surface.
+- [x] Given an Agent daemon or CLI task, when the tester routes it, then it loads `references/agent-cli.md` and follows the sibling `daemon-cli-live-acceptance.md` link without duplicated content.
+- [x] Given a phone simulator or emulator task, when the tester routes it, then it loads `references/phone-simulator-testing.md` with its content unchanged apart from rename and link repairs, still pinning `--platform` and the device selector.
+- [x] Given the bundled orchestrator edit, when the writer finishes, then `agent/tool/generate_bundled_skills.dart` regenerated output and the bundled-skills test pass, and `agent/bundled_skills.json` has no new entry.
+- [x] Given the existing skill contract and eval cases, when they run, then the router bound, surface dispatch, relative link resolution (including the daemon handoff), and the preserved fast-path and direct-routing rules pass.
+- [x] The discovery record states which candidate material was adapted or ignored and why nothing was adopted whole.
 
 ## Definition of Done
 
-- [ ] Focused Python tester suites, the Jev contract suite, Agent analysis, the bundled-skills test, and `git diff --check` pass.
-- [ ] Documentation updated: moved reference paths, affected QA pages, `docs/llms.txt`, and the moved task file under `docs/plans/tasks/done/`.
-- [ ] No secret or entered value, no tracker vendor named, and no fixed owner-facing locale or new language-selection policy in the diff.
-- [ ] Follow-up recorded for T15: retarget the companion-repository symlink to `.agents/skills/sanad-tester/`.
+- [x] Focused Python tester suites, the Jev contract suite, Agent analysis, the bundled-skills test, and `git diff --check` pass.
+- [x] Documentation updated: moved reference paths, affected QA pages, `docs/llms.txt`, and the moved task file under `docs/plans/tasks/done/`.
+- [x] No secret or entered value, no tracker vendor named, and no fixed owner-facing locale or new language-selection policy in the diff.
+- [x] Follow-up recorded for T15: retarget the companion-repository symlink to `.agents/skills/sanad-tester/`.
