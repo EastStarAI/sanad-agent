@@ -17,6 +17,16 @@ REQUIRED_GROUPS = {
   'size' => %w[size/small size/medium size/large]
 }.freeze
 
+SKILL_TEMPLATE = '.agents/skills/sanad-orchestrator/references/checklist-template.md'
+SKILL_TEMPLATE_FIXTURE = 'scripts/community/fixtures/checklist-template-personal-data.md'
+PERSONAL_DATA_PATTERNS = {
+  'absolute user path' => %r{(?:\A|[^A-Za-z0-9])/(?:Users|home)/|C:\\Users},
+  'email address' => /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/,
+  'UUID' => /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i,
+  'IPv4 address' => /\b(?:\d{1,3}\.){3}\d{1,3}\b/,
+  'dynamic host' => /\b[a-z0-9-]+\.duckdns\.org\b/i
+}.freeze
+
 
 def fail_validation(message)
   warn "Governance validation failed: #{message}"
@@ -28,6 +38,16 @@ def load_yaml(path)
   YAML.safe_load(File.read(path), aliases: false) || {}
 rescue Psych::SyntaxError => e
   fail_validation("invalid YAML in #{path.sub(ROOT + '/', '')}: #{e.message.lines.first.strip}")
+end
+
+def personal_data_violations(text)
+  violations = []
+  text.each_line.with_index(1) do |line, number|
+    PERSONAL_DATA_PATTERNS.each do |name, pattern|
+      violations << "#{name} at line #{number}" if line.match?(pattern)
+    end
+  end
+  violations
 end
 
 labels_path = if ARGV.first == '--labels-only'
@@ -123,6 +143,21 @@ end
 
 active_skills = Dir.glob(File.join(ROOT, '.agents/skills/**/SKILL.md')).map { |path| File.read(path) }.join("\n")
 fail_validation('ClickUp remains in active public skills') if active_skills.match?(/clickup/i)
+
+template_path = File.join(ROOT, SKILL_TEMPLATE)
+fail_validation("missing #{SKILL_TEMPLATE}") unless File.file?(template_path)
+template_violations = personal_data_violations(File.read(template_path))
+fail_validation("#{SKILL_TEMPLATE} exposes personal data: #{template_violations.join('; ')}") unless template_violations.empty?
+
+# The scan is itself tested: the fixture carries one fake value per pattern, so a
+# broken expression cannot silently pass the real template.
+fixture_path = File.join(ROOT, SKILL_TEMPLATE_FIXTURE)
+fail_validation("missing #{SKILL_TEMPLATE_FIXTURE}") unless File.file?(fixture_path)
+fixture_violations = personal_data_violations(File.read(fixture_path))
+PERSONAL_DATA_PATTERNS.each_key do |name|
+  next if fixture_violations.any? { |violation| violation.start_with?("#{name} at line ") }
+  fail_validation("personal-data fixture does not exercise #{name}")
+end
 
 roles_manifest_path = File.join(ROOT, 'agent/skill_roles.json')
 fail_validation('missing repository skill roles manifest agent/skill_roles.json') unless File.file?(roles_manifest_path)

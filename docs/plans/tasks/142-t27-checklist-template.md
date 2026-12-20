@@ -60,8 +60,8 @@ skill points to it, and the governance validator rejects personal data in it.
 - [x] Leave T28's concurrent edits alone; resolve the stale T14 sentences only at the final merge.
 
 ### G3 — Governance scan and fixture (25 min)
-- [ ] Extend `scripts/community/validate_governance.rb` with the template scan and its patterns.
-- [ ] Add the bad-line fixture and assert in the validator that it is rejected while the real
+- [x] Extend `scripts/community/validate_governance.rb` with the template scan and its patterns.
+- [x] Add the bad-line fixture and assert in the validator that it is rejected while the real
   template is accepted.
 
 ### G4 — Verification (20 min)
