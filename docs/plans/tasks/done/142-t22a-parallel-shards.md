@@ -81,14 +81,17 @@ No one-day baseline wait.
   inputs from a source root (APFS `cp -c` COW on macOS, bounded recursive copy otherwise),
   writes an ownership marker, measures setup time and disk use, and deletes only its own
   marked root.
+  - R2 (review findings 1–2): reopened; fixed with an exclusive `mkdtemp` root under a canonical external base, nonce-plus-path identity before cleanup, destination containment, overlap and pre-copy link rejection, a filtered candidate inventory and a byte/disk limit before the first write.
 - [x] Focused tests with temp-dir fakes: two roots are disjoint and independently writable; an
   unmarked directory is never deleted; cleanup removes only the owned root; content survives
   the copy; the fallback path runs when COW is unavailable; setup time and disk use are
   recorded.
+  - R2 (review findings 1–2): reopened; tests now prove a foreign forged-marker directory survives failure and disposal, replaced-root refusal, base/overlap/limit rejection, the Git-tracked inventory and a real fallback copy with content and independence.
 - [x] Real two-subset client smoke in disposable scratch (each subset ≤ ~5 min): two disjoint
   client file subsets, `--no-pub --concurrency 2`, separate writable roots, complete JSON
   reports, both exit 0, no native-assets error. Record setup/copy time, disk use, wall time,
   and the cleanup boundary in `docs/qa_maintenance/local_test_queue_qa.md`.
+  - R2 (review finding 3): reopened; the smoke now runs each command in an owned process group and disposes only after the group is gone, cleans up on a failed shard, fails on failed cleanup, and has a bounded descendant fixture.
 - [x] Pass `--no-pub` on client shard commands and retries after the lane's explicit
   dependency setup and localization generation.
 
@@ -96,6 +99,7 @@ No one-day baseline wait.
 - [x] Add a `TestShardExecutor` with an injected shard runner and a hard `maxConcurrency`:
   bounded starts, full drain, results in plan order, deterministic failure/flake aggregation,
   and no invocation for an empty shard plan.
+  - R2 (review finding 3 and should-fix 2): reopened; the contract now states that it drains callback futures and does not prove OS-child exit, a thrown callback still drains its live sibling before rethrowing, and `stopStartingAfterFailure` preserves the serial short circuit for the lane.
 - [x] Route `_runShardedPackageLane` through the executor: build plans from the existing
   `list_test_shard.sh` partitions (count is a parameter bounded by eligible files), keep
   per-plan retry and JSON paths in the owning context, keep the isolated serial pass, and keep
@@ -112,6 +116,7 @@ No one-day baseline wait.
   `sanad-dev test`, and `git diff --check`; no absolute paths added.
 - [x] Update the owning docs: `scripts/sanad_dev/AGENTS.md` §12 only if behavior changes, and
   `docs/qa_maintenance/local_test_queue_qa.md` with the smoke evidence.
+  - R2 (review findings 1–3 and should-fix 1): reopened; the QA evidence now covers the ownership/limit/inventory rules, the group-drain fixture, the real smoke rerun and the fake client-lane ordering.
 - [x] Merge the latest `plan/142-agentic-workflow`, rerun focused checks, move only this task
   file to `docs/plans/tasks/done/`, update `docs/llms.txt`, and push the branch to the
   allowed remote.
@@ -121,11 +126,13 @@ No one-day baseline wait.
 - [ ] Given two disjoint client file subsets and separate writable scratch roots, when they
   run concurrently with `--no-pub --concurrency 2`, then both exit 0 with complete JSON
   reports and no native-assets error, and the recorded setup/copy time and disk use exist.
-- [ ] Given an owned scratch root, when cleanup runs, then only that marked root is removed and
+- [x] Given an owned scratch root, when cleanup runs, then only that marked root is removed and
   no path outside it is touched.
-- [ ] Given a shard executor at cap 2 with three plans, when they run, then at most two are
+  - R2 (review finding 1): reopened; proven for a forged-marker foreign directory and a root replaced at its recorded path.
+- [x] Given a shard executor at cap 2 with three plans, when they run, then at most two are
   active at any instant, two demonstrably overlap, all three start exactly once, and the call
   returns only after all three finish.
+  - R2 (review finding 3): reopened; a thrown callback now also drains its live sibling before the error is rethrown.
 - [ ] Given an empty shard partition, when plans are built, then no test invocation is made for
   it.
 - [ ] Given shards that finish out of order with one failure and one flake, when outcomes are
@@ -133,15 +140,16 @@ No one-day baseline wait.
   completion order.
 - [ ] Given a shard whose first invocation fails on one file, when it retries, then only that
   file is rerun and its JSON path differs from every other invocation's.
-- [ ] Given the production lane call sites in this task, when a package lane runs, then shard
+- [x] Given the production lane call sites in this task, when a package lane runs, then shard
   fan-out is 1 and the existing shard counts and isolated serial pass produce the same
   invocations as before, plus `--no-pub` on client shards.
+  - R2 (review should-fix 2): reopened; `stopStartingAfterFailure` restores the serial short circuit and the fake client lane proves the setup order, `--no-pub`, fresh retry report and concurrency-1 isolated pass.
 
 ## Definition of Done
 
-- [ ] Focused tests pass through `sanad-dev test`; analyzer clean on changed files;
+- [x] Focused tests pass through `sanad-dev test`; analyzer clean on changed files;
   `git diff --check` clean.
-- [ ] Smoke evidence (subset sizes, setup/copy seconds, disk use, per-subset wall time,
+- [x] Smoke evidence (subset sizes, setup/copy seconds, disk use, per-subset wall time,
   cleanup boundary) is recorded in `docs/qa_maintenance/local_test_queue_qa.md`.
 - [ ] No production parallelism enabled, no ledger/capacity code introduced, no runtime or
   foreign process touched, no scratch outside the owned roots left behind.

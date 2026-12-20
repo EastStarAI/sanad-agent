@@ -215,14 +215,40 @@ the isolation evidence behind parallel file shards and the executor seam.
   at the package root. No per-invocation setting redirects all shard-writable
   outputs without changing shared Flutter config or cache, so shard isolation
   uses an APFS copy-on-write snapshot of the exact inputs instead.
-- Two disjoint real client subsets (two files each), `--no-pub
-  --concurrency 2`, each in its own owned scratch root on the 10-core/16 GiB M4
-  with other agent sessions active: both exited 0 with complete JSON reports
-  and no native-assets error. Setup per root was ~3.0–3.1 s (COW copy ~0.48 s
-  plus `pub get` and `gen-l10n`), the copied inputs were 26.5 MB logical per
-  root (~160 MB allocated per root after builds), and the two concurrent
-  subsets took 55.9 s wall in total. Both owned roots were removed afterwards
-  with no leftover.
+- Scratch ownership is established before mutation: `TestShardScratch`
+  allocates an exclusive private `mkdtemp` root under a canonicalized base
+  that is refused when it is inside the source checkout or any Git worktree.
+  The marker records a random nonce, and cleanup requires that nonce at the
+  recorded canonical path, so a pre-existing or substituted directory is
+  never adopted or removed. `scripts/sanad_dev/test/developer/sanad_dev_test_shard_scratch_test.dart`
+  proves a foreign forged-marker directory survives both a failed preparation
+  and a disposal, a replaced root is refused, absolute/parent/duplicate/nested
+  inputs are rejected, and a Git source copies only its tracked inventory.
+- Candidate inventory and limits: when the source is a Git work tree the
+  inventory is `git ls-files` below each named directory (an explicitly named
+  file is always copied), so untracked runtime state, secrets and stale builds
+  are filtered before the first write; otherwise a walk skips the excluded
+  names. Logical bytes are checked against `defaultMaxBytes` (4 GiB) and the
+  scratch volume's free space before copying. The first copy command is
+  clone-only (`cp -c` on macOS, `--reflink=always` on Linux), so
+  `usedCopyOnWrite` is never reported for a plain copy; the fallback test runs
+  a real copy and proves content plus independence from the source.
+- Real two-subset client smoke, rerun with the tracked inventory and the
+  owned-group drain: two disjoint client subsets (two files each), `--no-pub
+  --concurrency 2`, each in its own scratch root on the 10-core/16 GiB M4 with
+  other agent sessions active: both exited 0 with complete JSON reports and no
+  native-assets error. Setup per root was 3.9 s (scratch copy 0.56 s plus `pub
+  get` and `gen-l10n`), the copied inputs were 26.5 MB logical per root, and
+  the two concurrent subsets took 52.4 s wall in total. Cleanup removed both
+  owned roots with no leftovers.
+- Cleanup after descendants drain: `scripts/sanad_dev/test/support/t22a_scratch_smoke.dart`
+  runs every command in its own owned process group and disposes a shard's
+  scratch only after that group is gone; a shard that throws still disposes its
+  root, and a failed cleanup fails the smoke. Its bounded `--fixture` mode
+  starts a parent that exits immediately while a stream-closed descendant
+  writes one second later, and recorded `descendantFinishedBeforeDispose:
+  true`, `cleanupSucceeded: true`, no leftover. The smoke's real mode recorded
+  only owned roots removed and an empty leftovers list.
 - The exact input set matters: a first attempt that omitted `docs/` failed one
   brand-asset test that reads `../docs/assets/...` from `client/`. The tested
   input set includes every path a subset reads outside its package.
@@ -231,7 +257,9 @@ the isolation evidence behind parallel file shards and the executor seam.
   out-of-order completion, full drain after a failure, empty-partition
   skipping with exact coverage, deterministic failure/flake aggregation, and
   unique JSON reporter paths per invocation and retry.
-  `scripts/sanad_dev/test/developer/sanad_dev_test_shard_scratch_test.dart`
-  owns the scratch helper: marked ownership, disjoint roots, exclusion of
-  generated/runtime state, COW fallback, untouched source, escaping-symlink
-  rejection, and unsafe-input rejection.
+  `stopStartingAfterFailure` starts no further shard after a failure, and a
+  thrown callback still drains its live sibling before the error is rethrown;
+  the executor contract states it drains callback futures, not OS children.
+  The fake client lane proves `pub get → gen-l10n → test --no-pub`, no test
+  after a failed setup, the same `--no-pub` flag and a fresh JSON path on
+  retry, and the isolated pass at concurrency 1.

@@ -1,30 +1,42 @@
 ---
-title: "Task 142 T22b — Resource Admission: Capacity, Cost Model, Ledger and Group Lifecycle"
-description: "Replace the fixed test limit with a pre-start capacity and cost model, one machine-wide durable admission ledger shared by the queue and runner, and a verified process-group lifetime for every reservation (second split of T22)."
-status: active
+title: "Subplan 142 T22b — Resource Admission: Capacity, Cost Model, Ledger and Group Lifecycle"
+description: "Subplan for the second split of T22: three separately estimated slices (capacity and cost model, admission ledger, verified group lifecycle), each weight below 8 per D44."
+status: subplan
+current_gate: "slices open"
+remaining_estimate: "three slices; T22c starts after all three land"
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
-size_class: L
-weight: 8
-estimate_time: "3–4 h hands-on"
-estimate_rationale: "Three 15–30 min gates of concurrency-critical work. Size L: it adds the capacity/cost model, a cross-process ledger transaction and a real process-group lifecycle across two entry points. Weight 8: wrong reclaim or a leaked charge can silently over-admit the machine or starve the queue; OS group identity and probe errors are the highest-risk area in T22. It is already the split of that risky middle; if a gate outruns its box, split again along its gates instead of weakening them."
-estimate_lines: 700
 ---
 
-# Task 142 T22b — Resource Admission: Capacity, Cost Model, Ledger and Group Lifecycle
+# Subplan 142 T22b — Resource Admission: Capacity, Cost Model, Ledger and Group Lifecycle
 
 ## Goal
 
 Both local test entry points admit work from what is free right now instead of a fixed
 number. One owner-only ledger, shared by the queue and the shared runner for one OS user,
 holds durable reservations; capacity and per-invocation costs decide how many fit; a verified
-process group owns each reservation's lifetime. This task lands the decision, the ledger
-transaction and the group lifecycle, with no queue or runner integration yet.
+process group owns each reservation's lifetime.
+
+This is a **subplan**, not an executable task: D44 requires a weight of 8 or more to split,
+and the combined work stays weight 8. It is delivered as three separately estimated slices,
+each with its own task file, gates, evidence and delivery:
+
+| Slice | File | T22 critique gate | Weight |
+| --- | --- | --- | --- |
+| T22b1 Capacity and cost model | `docs/plans/tasks/142-t22b1-capacity-cost-model.md` | gate 3 | 5 |
+| T22b2 Admission ledger | `docs/plans/tasks/142-t22b2-admission-ledger.md` | gate 4 | 5 |
+| T22b3 Group lifecycle | `docs/plans/tasks/142-t22b3-group-lifecycle.md` | gate 5 | 5 |
+
+The eight T22 critique gates stay mapped 2/3/3: T22a (`docs/plans/tasks/done/142-t22a-parallel-shards.md`)
+owns gates 1–2, the three slices above own gates 3–5, and T22c
+(`docs/plans/tasks/142-t22c-integration-evidence.md`) owns gates 6–8. Slices land in order
+b1 → b2 → b3; T22c starts when all three are done.
 
 ## Locked Decisions and Scope
 
 Split of T22, applying the T22 critique. No one-day baseline wait. Admission is only as good
-as its evidence, so the model is conservative, testable and fail-closed.
+as its evidence, so the model is conservative, testable and fail-closed. These decisions are
+shared by the three slices; each slice file restates the ones it executes.
 
 - **Capacity and costs.** Use a pre-start load/headroom snapshot and a testable cost table, not
   a minimum of one. Under the admission lock, calculate
@@ -85,68 +97,17 @@ as its evidence, so the model is conservative, testable and fail-closed.
 - Out of scope: queue and runner wiring (T22c), production parallelism, matched-Mac lane
   evidence (T22c), CI workflows, Windows, Flutter upgrades, Rosetta.
 
-## Gates
+## Slices
 
-### G1 — Capacity and cost model (15–30 min)
-- [ ] Replace the threshold logic with the locked formula as a pure, injectable decision that
-  takes capacity readings, the cost table and outstanding reservations, and returns runs,
-  tester concurrency and a wait reason.
-- [ ] Tests with injected readings: idle 10 cores/16 GiB with 12 GiB available and an empty
-  ledger → four at nominal 2 GiB; load-bound fixture with six occupied cores and ample memory
-  → four nominal one-core slots; 4 GiB after reserve → two nominal 2 GiB slots with
-  sufficient CPU; below reserve, malformed or unknown readings → zero admission. Include
-  mixed costs, the tested tester-concurrency cost, and a capacity change while waiting
-  versus an immutable grant after start.
-- [ ] Log conservative underfill and never add reservation estimates back to observed
-  headroom.
-
-### G2 — Ledger transaction (15–30 min)
-- [ ] Implement the owner-only ledger: stable lock file, atomic durable writes, reservation
-  fields (run id, process-group id, kind, memory/cores, heartbeat), bounded backoff, a common
-  pending order, and an in-process mutex where callers can overlap.
-- [ ] Tests with concurrent distinct processes (and same-process callers if applicable): the
-  combined memory/core total or a same-build-path reservation can never be exceeded; a third
-  runner and a queue contender both fit or wait; hold/release works; the queue makes bounded
-  progress against a stream of small runner grants; writer interruption leaves atomic state.
-
-### G3 — Group lifecycle (15–30 min)
-- [ ] Publish the dedicated test PGID and start permit before any child starts; normal release
-  waits for verified completion of the owned tree; a crash never releases on lock close or
-  parent exit.
-- [ ] Real subprocess fixture tests in throwaway roots/groups: no pre-commit child start;
-  holder/worker death with a surviving child keeps the charge; group absence then permits
-  reclaim. Inject probe errors and ambiguous group identity; neither frees it. No kill or
-  purge of unrelated processes.
-
-### G4 — Verification and delivery (15–30 min)
-- [ ] Bounded analyzer, focused `scripts/sanad_dev` tests through `sanad-dev test`,
-  `git diff --check`.
-- [ ] Update `scripts/sanad_dev/AGENTS.md` §12 and `docs/qa_maintenance/local_test_queue_qa.md`
-  for the ledger, the capacity model and the T12 cutover.
-- [ ] Merge the latest `plan/142-agentic-workflow`, rerun checks, move only this task file to
-  `docs/plans/tasks/done/`, update `docs/llms.txt`, push the branch to the allowed remote.
-
-## Acceptance Criteria
-
-- [ ] Given an idle 10-core/16 GiB machine with 12 GiB available and no reservations, when a
-  client workload is admitted, then four 2 GiB slots are granted; given four GiB after reserve,
-  then two; below reserve or with malformed readings, then zero with a wait reason.
-- [ ] Given capacity changes while a request waits, then the next sample may change the
-  decision; given a grant, then a later sample never resizes it.
-- [ ] Given concurrent queue and runner contenders, then the sum of granted costs never
-  exceeds the memory or core budget and a queue job is not starved by small runner grants.
-- [ ] Given a killed holder with a surviving child, then the reservation stays charged; given
-  a confirmed absent group and no escaped work, then it is reclaimed without signaling it;
-  given `EPERM`, timeout or ambiguous identity, then it stays charged.
-- [ ] Automated tests use injected readings and throwaway roots/groups, never the live ledger.
+- [ ] `142-t22b1-capacity-cost-model.md` — pure injectable admission decision, capacity probe
+  correction, cost table and tester-concurrency charge.
+- [ ] `142-t22b2-admission-ledger.md` — owner-only ledger, stable lock, atomic durable writes,
+  reservations, bounded backoff and queue progress.
+- [ ] `142-t22b3-group-lifecycle.md` — verified dedicated PGID and start permit, normal release
+  after tree completion, fail-closed stale reclaim.
 
 ## Definition of Done
 
-- [ ] Focused tests through `sanad-dev test`; analyzer clean; `git diff --check` clean.
-- [ ] No live ledger or foreign process touched; no queue/runner integration started.
-- [ ] Docs updated and the task file moved to `docs/plans/tasks/done/` with `docs/llms.txt`.
-
-## Follow-ups
-
-- T22c: queue and runner integration, matched-Mac evidence, full-lane documentation.
-- Further splitting inside a gate if the timebox does not fit, rather than weakening it.
+- [ ] All three slices are delivered with their own analyzer, focused tests and documentation.
+- [ ] The 2/3/3 critique-gate mapping is intact and each slice's weight is below 8.
+- [ ] This subplan is not executable on its own; no code is delivered from this file.

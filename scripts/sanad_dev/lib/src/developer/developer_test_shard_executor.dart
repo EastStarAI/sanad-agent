@@ -48,16 +48,24 @@ List<TestShardPlan> buildTestShardPlans({
 /// Runs planned shards with a hard fan-out cap and a full drain.
 ///
 /// At most [maxConcurrency] shards are active at any instant. Every started
-/// shard is awaited before [run] returns, even after a failure, so cleanup can
-/// never race a live child. Outcomes are returned in plan order, independent
-/// of completion order.
+/// shard's callback future is awaited before [run] returns, even after a
+/// failed outcome or a thrown callback, so the caller may clean up whatever
+/// those callbacks own. This proves callback drain, not OS child exit: a
+/// process tree that outlives its callback must be drained by the owner that
+/// started it. Outcomes are returned in plan order, independent of completion
+/// order. With [stopStartingAfterFailure] no new shard starts after the first
+/// failed outcome or thrown callback, while already started shards still
+/// drain; a thrown callback is rethrown after the drain. Skipped plans after a
+/// stopped start contribute no outcome.
 class TestShardExecutor {
   TestShardExecutor({
     required int maxConcurrency,
     required this.runShard,
+    this.stopStartingAfterFailure = false,
   }) : maxConcurrency = maxConcurrency < 1 ? 1 : maxConcurrency;
 
   final int maxConcurrency;
+  final bool stopStartingAfterFailure;
   final Future<TestQueueShardRetryOutcome> Function(TestShardPlan plan)
   runShard;
 
@@ -68,11 +76,22 @@ class TestShardExecutor {
       null,
     );
     var next = 0;
+    var stopped = false;
+    Object? failure;
+    StackTrace? failureStack;
     Future<void> worker() async {
-      while (true) {
+      while (!stopped) {
         final index = next++;
         if (index >= plans.length) return;
-        outcomes[index] = await runShard(plans[index]);
+        try {
+          final outcome = await runShard(plans[index]);
+          outcomes[index] = outcome;
+          if (stopStartingAfterFailure && !outcome.passed) stopped = true;
+        } on Object catch (error, stackTrace) {
+          stopped = true;
+          failure ??= error;
+          failureStack ??= stackTrace;
+        }
       }
     }
 
@@ -84,7 +103,13 @@ class TestShardExecutor {
       workers.add(worker());
     }
     await Future.wait(workers);
-    return [for (final outcome in outcomes) outcome!];
+    if (failure != null) {
+      Error.throwWithStackTrace(failure!, failureStack!);
+    }
+    return [
+      for (final outcome in outcomes)
+        if (outcome != null) outcome,
+    ];
   }
 }
 

@@ -75,6 +75,9 @@ Future<bool> _runShardedPackageLane({
   );
   final executor = TestShardExecutor(
     maxConcurrency: maxConcurrentShards,
+    // Keep the pre-existing serial short circuit: a terminal shard failure
+    // starts no further shard, and started shards still drain.
+    stopStartingAfterFailure: true,
     runShard: (plan) {
       final execution = shard.execution;
       shard.log(

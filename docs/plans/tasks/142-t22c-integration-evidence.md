@@ -7,7 +7,7 @@ merge_into: plan/142-agentic-workflow
 size_class: L
 weight: 5
 estimate_time: "3–4 h hands-on plus evidence runs"
-estimate_rationale: "Three 15–30 min gates, two of them integration across two entry points, plus the matched evidence runs (each client lane run is minutes). Size L: it touches the queue worker/runner paths and the shared holder. Weight 5: the admission, ledger and executor are already proven in T22a/T22b; this task is wiring and measurement, though the full-lane comparison can still surface an integration gap."
+estimate_rationale: "Three 15–30 min gates, two of them integration across two entry points, plus the matched evidence runs (each client lane run is minutes). Size L: it touches the queue worker/runner paths and the shared holder. Weight 5: the admission, ledger and executor are already proven in T22a and the T22b slices; this task is wiring and measurement, though the full-lane comparison can still surface an integration gap."
 estimate_lines: 550
 ---
 
@@ -15,11 +15,12 @@ estimate_lines: 550
 
 ## Goal
 
-The admission decision from T22b and the executor from T22a become the real behavior of both
-local test entry points. The queue reserves before resource-heavy work and runs parallel file
-shards only behind proven isolation; the shared runner admits through the same ledger. A
-matched sequential-versus-admitted comparison on the 10-core/16 GiB M4 shows the client lane
-at a ~300 s target and passes at ≤330 s when four shards are safely granted.
+The admission decision and ledger from the T22b slices and the executor from T22a become the
+real behavior of both local test entry points. The queue reserves before resource-heavy work
+and runs parallel file shards only behind proven isolation; the shared runner admits through
+the same ledger. A matched sequential-versus-admitted comparison on the 10-core/16 GiB M4
+shows the client lane at a ~300 s target and passes at ≤330 s when four shards are safely
+granted.
 
 ## Locked Decisions and Scope
 
