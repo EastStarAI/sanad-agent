@@ -32,6 +32,7 @@ void main() {
           workspaceId: 'ws-test',
           executionRoot: '/path/to/exec/root',
           provider: 'OpenCode Go',
+          providerInstanceId: 'prov-opencode-1',
           model: 'deepseek-v4-flash',
           status: 'needs_permission',
           exitCode: 0,
@@ -62,6 +63,7 @@ void main() {
         expect(json['workspace_id'], 'ws-test');
         expect(json['execution_root'], '/path/to/exec/root');
         expect(json['provider'], 'OpenCode Go');
+        expect(json['provider_instance_id'], 'prov-opencode-1');
         expect(json['model'], 'deepseek-v4-flash');
         expect(json['status'], 'needs_permission');
         expect(json['pending_intervention']['tool_name'], 'bash');
@@ -76,6 +78,7 @@ void main() {
         expect(deserialized.workspaceId, artifact.workspaceId);
         expect(deserialized.executionRoot, artifact.executionRoot);
         expect(deserialized.provider, artifact.provider);
+        expect(deserialized.providerInstanceId, artifact.providerInstanceId);
         expect(deserialized.model, artifact.model);
         expect(deserialized.status, artifact.status);
         expect(deserialized.durationMs, 1200);
@@ -183,6 +186,7 @@ void main() {
           exitCode: 0,
           status: 'completed',
           text: 'Finished successfully after rapid transitions.',
+          finalProviderInstanceId: 'prov-opencode-1',
         );
         // Attempt another non-terminal call after terminal has been invoked
         final f5 = coordinator.recordResumed();
@@ -209,6 +213,7 @@ void main() {
         expect(finalResult.terminalOutput!['exit_code'], equals(0));
         expect(finalResult.executionRoot, equals('/tmp/worktree'));
         expect(finalResult.provider, equals('OpenCode Go'));
+        expect(finalResult.providerInstanceId, equals('prov-opencode-1'));
         expect(finalResult.model, equals('deepseek-v4-flash'));
 
         // Verify events file was written without file-write race corruption
