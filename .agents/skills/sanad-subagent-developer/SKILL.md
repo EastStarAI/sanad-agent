@@ -35,11 +35,11 @@ You are the scoped **implementer** in the three-role workflow (orchestrator / im
 ## 3. Verification
 
 1. Run the relevant analyzer before completion.
-2. Run focused tests covering the changed behavior and failure/recovery paths.
+2. Run focused tests covering the changed behavior and failure/recovery paths through the shared runner (`sanad-dev test [--] <test args...>`; `.agents/skills/sanad-agentic-developer/SKILL.md` §4.1).
 3. Run the full fast suite only for broad or shared-surface changes.
 4. Run E2E/integration tests only when mocks cannot validate a real daemon/client, socket, restart, persistent-state, provider, or worktree-runtime boundary.
 5. Use `sanad-dev run --driver` plus `.agents/skills/sanad-client-tester/SKILL.md` when live UI verification is required. Local and cloud connections are enabled by default; append `--no-cloud` for explicit local-only verification.
-6. Preserve command exit status while bounding successful analyzer/test output to the final five lines. Rerun only a failing command without filtering when diagnosis needs full output.
+6. Preserve command exit status while bounding successful analyzer output to the final five lines; the shared runner bounds test output itself. Rerun only a failing command without filtering when diagnosis needs full output.
 7. Record exact commands, outcomes, skipped coverage, and unresolved uncertainty.
 
 ## 4. Pull Request Delivery

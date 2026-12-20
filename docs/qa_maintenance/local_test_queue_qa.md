@@ -145,3 +145,60 @@ this page owns the verification evidence.
   their process group is terminated or proven gone; otherwise the worker
   refuses to start rather than doubling a running suite. The queue owns no pub
   cache.
+
+## Shared Test Runner QA
+
+The shared test runner (`sanad-dev test`) covers focused per-test runs; it is
+separate from the whole-branch queue worker and its state root is machine-wide
+at `~/.sanad/dev/test-runner/` (resolved from the real user home, never
+`SANAD_HOME` or a repository path). `scripts/sanad_dev/AGENTS.md` §12 owns the
+durable laws; the runner's focused coverage is
+`scripts/sanad_dev/test/developer/sanad_dev_test_runner_test.dart` and the
+wrapper source-run check in `test/cli/sanad_dev_queue_state_bootstrap_test.dart`.
+
+- Settings: `sanad-dev test --queue [on|off] [--limit N]` changes machine
+  settings only while idle (exit `75` when a slot is held); bare `--queue`
+  prints switch, limit, state path, and busy count. Unset settings resolve to
+  queue off, and a test invocation (`sanad-dev test [--] <test args...>`)
+  never changes or overrides a stored limit (runner options before `--` are
+  usage errors, exit `64`).
+- Package resolution: `client/` selects `fvm flutter test`; `agent/`,
+  `scripts/sanad_dev/`, `scripts/workflow_guards/`, `release/contract/`, and
+  `shared/*/` select `fvm dart test`. Unknown packages, Windows, or missing
+  FVM exit `69` without running anything. An unwritable or invalid state root
+  exits `74`.
+- Slot lifecycle: with queue on, a dedicated holder process owns one
+  `TestQueueOsLock` slot lock, starts and waits for the complete test
+  child-process tree (an inherited environment marker; Linux scans same-uid
+  `/proc/<pid>/environ` entries where only ENOENT/ESRCH means gone and any
+  other read failure reports alive with a diagnostic, while macOS uses
+  `ps -axww -E`; a failed probe reports alive), and releases the lock only
+  after that tree is gone.
+  One coordination `TestQueueOsLock` serializes the settings read plus slot
+  admission and settings mutation and is never held for the test's lifetime.
+  There is no stale-holder reclaim or lock-file deletion.
+- Output and records: the last five lines plus one summary line naming the
+  bounded log path are printed; the test exit code is preserved. Log capture
+  keeps a bounded rolling tail of the final 64 KiB in a ring buffer so the
+  stored log and printed lines are the true end of the output, and tail reads
+  read at most the final 16 KiB; a noisy workload cannot fill the disk or make
+  the CLI load the whole log. Logs
+  keep a fixed retention count and prune only completed logs (any log still
+  referenced by an active request or unfinished status artifact is kept).
+  `runs.jsonl` creation, append, and trim are serialized under one records lock
+  with only run/wait timing, load and free-memory at start and end, exit,
+  package kind, switch, limit, and slot.
+- Verification evidence (G1–G3): process probes at limit 1 prove killing the
+  invoking CLI keeps the slot until the workload tree exits and the next caller
+  (including from another worktree) is admitted afterward with no overlap; a
+  limit-2 probe proves the concurrent-image cap; a lock probe holds the real
+  coordination lock across admission and observes the settings process's open
+  `admission.lock` handle (via `lsof`) to prove its blocked attempt before
+  release, with no product-side test hook or fixed sleep, and asserts refusal
+  exit `75`; nested `client/` and `agent/` wrapper smoke from a linked worktree
+  proves working directory, FVM product selection, literal arguments after
+  `--`, bounded output, and exit code. Tests use a temporary HOME, fake FVM
+  script, and no real test suites or network.
+- Open milestone: the one-day trial (baseline, queue on at limit 2 fixed for the
+  day, report, owner default decision) is run by the coordinator with the owner
+  and stays open until then.

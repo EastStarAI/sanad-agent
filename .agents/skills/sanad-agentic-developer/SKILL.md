@@ -231,9 +231,19 @@ Use this procedure when a disconnect, reconnect, restart, race, or device switch
 
 ## 4.1 Local Test Queue (Local Mode)
 
-In local mode, agents run only the focused tests for their task; full component
-suites run one at a time through the queue before a branch advances the target
-branch (`main` by default).
+In local mode, every agent test run goes through the shared runner: focused
+tests run as `sanad-dev test [--] <test args...>` from the package directory
+(for example `client/` or `agent/`). The runner runs the test in the caller's
+worktree through FVM and prints the last five lines plus a summary line with the
+log path; it reads the machine-local queue switch (`sanad-dev test --queue on|off
+[--limit N]`, unset resolves to queue off) and never changes or overrides the
+stored settings. With the switch on, at most the stored limit of runner-managed
+test workloads run at once; the whole-branch `test-queue` worker does not
+participate in that cap. Machine-local settings change only with owner
+authorization and only while the runner is idle.
+
+Full component suites run one at a time through the queue before a branch
+advances the target branch (`main` by default).
 
 - Enqueue a branch: `./scripts/sanad-dev test-queue enqueue --branch <ref>`
   (optional `--target-branch <name>` default `main`, `--no-advance`,
