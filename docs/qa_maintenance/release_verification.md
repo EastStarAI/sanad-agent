@@ -140,11 +140,11 @@ alone is the whole suite. The release Agent job runs the complete suite on Linux
 and the macOS platform subset (`scripts/ci/list_test_shard.sh --platform-macos`,
 which contains both hard-gated Keychain tests at
 `agent/test/core/agent_secret_store_test.dart:500,527`) on each macOS
-architecture. The complete agent suite on macOS comes from the post-merge
+architecture. The complete agent suite on macOS comes from the full-matrix
 `macOS full suite` workflow, which is not a required check. Release verification
 therefore cannot cite "the release was green" as whole-suite macOS evidence: cite
-the post-merge run for the same merge commit instead, and treat a red one as a
-release blocker.
+the full-matrix run for the same commit (or dispatch it on the release tag when
+none exists) instead, and treat a red one as a release blocker.
 
 A Linux arm64 Agent is built and published, but the hosted arm64 job proves the
 build, the shipped-binary smoke, and provenance, not a host install. Clean
@@ -568,13 +568,8 @@ newest published Stable release.
 
 The workflow is read-only: `contents: read`, no secret, no Environment, no
 deployment, and no repository write. It runs after every `Prepare stable
-release` run, on demand, and — in the canonical `EastStarAI/sanad-agent`
-repository only — every 30 minutes on a schedule. The schedule is the one
-trigger a fork inherits without asking for it, and a fork publishes no Stable
-release, so every tick would stop at `resolve` before its owner changed
-anything; the job condition therefore skips `schedule` events outside the
-canonical repository while `workflow_run` and `workflow_dispatch` stay identical
-everywhere.
+release` run and on demand through `workflow_dispatch`; it has no timer, so it
+never fires unattended in a fork or consumes runners while nothing changed.
 
 ### Release window
 
@@ -585,8 +580,9 @@ the Draft window Production must still serve the previous Stable release.
 Stable release, ignores prereleases, and reports `release window: open` while a
 newer Draft exists. The workflow then records the window in its step summary and
 runs no surface comparison, so a Draft is never reported as a defect. A window
-that never closes is caught by the next scheduled run, which fails as soon as
-the release leaves Draft.
+that never closes is caught by the next `Prepare stable release` run or by a
+manual `Verify Production release surfaces` dispatch after the Draft is
+published.
 
 ### Verified surfaces
 

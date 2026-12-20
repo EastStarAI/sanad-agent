@@ -118,22 +118,27 @@ filesystem owners that use POSIX-only primitives. The Windows lane runs no Agent
 suite; it runs the one release-contract test its packaging needs.
 
 The rest of the suite is not unproven, it is proven elsewhere: Public CI runs all
-381 agent test files on four Ubuntu shards for every pull request and merge, and
-`.github/workflows/macos-full-suite.yml` runs the same complete suite on
-`macos-26` and `macos-15-intel` on every push to `main`. That workflow is
-deliberately not a required check — it reports on the merge commit and is fixed
-forward — so a red `macOS full suite` run blocks the next release even though it
-does not block a merge. `docs/operations/continuous_integration.md` owns the
-split and the reasons behind it.
+381 agent test files on four Ubuntu shards whenever the Agent lane is selected,
+and `.github/workflows/macos-full-suite.yml` runs the same complete suite on
+`macos-26` and `macos-15-intel` for platform-path pushes to `main`, release tags,
+`workflow_dispatch`, pull requests carrying the `ci-full` opt-in label, and the
+daily scheduled full run. That workflow is deliberately not a required check —
+it reports on the requested commit and is fixed forward — so a red `macOS full
+suite` run blocks the next release even though it does not block a merge. When a
+release commit has no suite run, dispatch the workflow on the release tag before
+publishing, as the gate section describes.
+`docs/operations/continuous_integration.md` owns the split and the reasons behind
+it.
 
 Two consequences are worth stating explicitly, because they are easy to get
 wrong:
 
 - "The release is green" is never evidence that the whole macOS suite is green.
   Only the subset ran there.
-- A macOS-only regression must be caught by the post-merge workflow before a
-  release tag is cut. The release workflow enforces exactly that, rather than
-  relying on the operator to check it.
+- A macOS-only regression must be caught by the full-matrix macOS run before a
+  release tag is cut. The release workflow enforces that evidence; if the
+  release commit has no suite run, the operator dispatches the suite on the
+  tag and re-runs the release workflow.
 
 ### Release gate on the macOS full suite
 
