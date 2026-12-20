@@ -97,8 +97,29 @@ skill points to it, and the governance validator rejects personal data in it.
   literal, unfenced `mode:` line; the heading and explanatory text follow it.
 - [x] Restated generic rules are pointers instead of duplicates: the compaction commands, the
   configuration-table change rule, and pinned-session routing.
+  - Reopened (review r2 WARNING): the scan missed the header blockquote's live-state rule, the
+    language and reference formatting prescriptions, and the D40 refresh/grouping/staleness
+    procedure. Closed in G7.
 - [x] Regenerate the bundled skill from `agent/`, run its test, run the governance validator
   (including the template fixture), and keep `git diff --check` clean.
+- [x] Merge the latest `plan/142-agentic-workflow`, rerun the checks, and push the branch to
+  `gitlab`.
+
+### G7 — Review round 2 fix-forward (20 min)
+
+> Review r2 and the coordinator agreed: the template keeps only the symbolic preference fields,
+> the tracker-only `cards-per-status` setting, and the transient-vs-stored distinction; every
+> restated rule becomes a pointer to its owning skill section.
+
+- [x] The header blockquote points to `sanad-orchestrator` §7 instead of restating what the
+  checklist holds and how live state is written.
+- [x] `Language & refs` records only the owner's preference field, not language or reference
+  formatting rules.
+- [x] The tracker-mode paragraph keeps the transient-vs-stored distinction and the
+  `cards-per-status` cap; the refresh, grouping, and staleness mechanics stay with D40 and the
+  mode rules with `sanad-orchestrator` §7.
+- [x] Regenerate the bundled skill from `agent/`, run its test, run the governance validator, and
+  keep `git diff --check` clean.
 - [x] Merge the latest `plan/142-agentic-workflow`, rerun the checks, and push the branch to
   `gitlab`.
 
