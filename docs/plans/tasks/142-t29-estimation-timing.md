@@ -1,8 +1,8 @@
 ---
 title: "Task 142-T29: Estimation and timing"
 status: "in_progress"
-current_gate: "G0"
-remaining_estimate: "100%"
+current_gate: "G3"
+remaining_estimate: "65%"
 base_branch: "plan/142-agentic-workflow"
 merge_into: "plan/142-agentic-workflow"
 size: L
@@ -98,25 +98,31 @@ and risk, never priority or rank. In tracker mode the same values live in the ca
 
 ### G1 — Timing command for one task (30m)
 
-- [ ] `timing-report.mjs task --run <run-dir> --task <id> [--task <id>...]` reads only
+- [x] `timing-report.mjs task --run <run-dir> --task <id> [--task <id>...]` reads only
       existing records and prints the D43 Markdown table.
-- [ ] Role rows from task ids (writer, each review round, study, critic, test queue),
+- [x] Role rows from task ids (writer, each review round, study, critic, test queue),
       model from the recorded route or result, active from attempt windows, waiting
       from seat waits, rework gaps, retry/limit gaps and attention waits.
-- [ ] Unknown gaps are `unclassified`; a task with no records is reported, not invented.
-- [ ] Estimate versus actual (time, lines, weight) from an optional task file and the
+- [x] Unknown gaps are `unclassified`; a task with no records is reported, not invented.
+- [x] Estimate versus actual (time, lines, weight) from an optional task file and the
       review-round count.
-- [ ] Focused tests from synthetic run records.
+- [x] Focused tests from synthetic run records.
 
 ### G2 — Test queue and calibration (25m)
 
-- [ ] Test-queue job records are matched by the task branch when resolvable, else by
+- [x] Test-queue job records are matched by the task branch when resolvable, else by
       time overlap, and shown as a `test queue` row with its wait.
-- [ ] `timing-report.mjs calibrate [--tasks-dir <dir>] [--json]` aggregates the timing
+- [x] `timing-report.mjs calibrate [--tasks-dir <dir>] [--json]` aggregates the timing
       tables of finished task files: per weight the median actual time per role and
       its spread, plus the areas repeatedly under- or over-estimated.
-- [ ] An empty record set prints a clear "no timing tables" result instead of zeros.
-- [ ] Focused tests for matching and calibration.
+- [x] An empty record set prints a clear "no timing tables" result instead of zeros.
+- [x] Focused tests for matching and calibration.
+
+#### Verification evidence (G1–G2)
+
+- `cd .agents/skills/delegate-task-supervisor && TMPDIR=<tmp-outside-repo> node --test test/timing_report_test.mjs` → 7 tests passed (wait mapping, unclassified cause, missing task, JSON, queue matching, calibration aggregation, empty calibration).
+- Real sample (T28 pair) and the empty calibration output are recorded in `REPORT.md`.
+- Inputs are never written: the test snapshots every fixture file before and after the run.
 
 ### G3 — Task-file template fields (20m)
 
