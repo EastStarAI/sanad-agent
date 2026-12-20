@@ -207,7 +207,7 @@ never duplicated.
       amended resolver.
 
 ### G4 — `sanad-orchestrator` amendments and regeneration (25m)
-- [ ] `sanad-orchestrator` §4: replace "Reference first" in place with "Start with
+- [x] `sanad-orchestrator` §4: replace "Reference first" in place with "Start with
       the curated list; refresh a clone older than seven days without checking out
       a branch; cite the inspected commit, never pin work to it. Get coordinator
       approval before cloning outside the list." plus the D21 search-and-extend
@@ -225,10 +225,13 @@ never duplicated.
       safety and accessibility are never cut. §8 "On-demand skill inheritance"
       gains the direct tester load pointer as a new line (`sanad-tester` is new
       from T8/T11 and has no `ponytail` pointer today).
-- [ ] Regenerate the bundled skill in the same commit:
+- [x] Regenerate the bundled skill in the same commit:
       `cd agent && fvm dart run tool/generate_bundled_skills.dart`; focused
       `fvm dart test test/tool/generate_bundled_skills_test.dart` passes, plus
       bounded `fvm dart analyze`.
+      **Evidence:** generator wrote `lib/capabilities/skills/generated_bundled_skills.dart`
+      (8 skills, 63 files); focused test `+12: All tests passed!`; `fvm dart analyze`
+      `No issues found!`.
 
 ### G5 — Direct-role pointers, D21/D22 checks, five-role load evidence (20m)
 - [ ] `sanad-agentic-developer` (§5 item 3: the writer's PR report includes any
