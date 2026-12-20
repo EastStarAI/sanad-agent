@@ -29,7 +29,7 @@ The board has eight statuses: `Backlog`, `To Do`, `In Progress`, `Decision`, `Bl
 - **Run.** Dispatch the work to a sub-agent; the card links its task file, branch, and pull request.
 - **Review, then verify.** When execution finishes, move the card to `Agentic Review`: an independent reviewer checks the change, then the coordinator verifies it. Only after verification route the card to `Owner Review` if it carries the Owner Review flag (a UI-affecting card attaches a screenshot first) or to `Closed` if it is not flagged.
 - **Owner Review closes only by the owner**, with the owner's permission, or under a prior delegation. Keep one coordinator per machine.
-- **Waits.** A card waiting on an owner decision gets a linked `Decision` card (its own card of type Decision, never nested); a card waiting on anything else gets `Blocked` with the reason recorded. Record the wait when you encounter it and clear the status when it resolves.
+- **Waits.** During execution, when a card waits on an owner decision, set the waiting card to `Decision` and create and link the canonical Decision card as the blocker, using the Decision-card template and linkage contract in `sanad-planner` (never nested), then announce it with your badged comment. A card waiting on anything else gets `Blocked` with the reason recorded. When the wait resolves, the Coordinator alone restores the card's prior status and resumes the work.
 
 ## 3. Communication and evidence
 
@@ -88,7 +88,7 @@ The machine-local coordinator files in Markdown with fixed headings and tables (
 
 Load only what the current step needs:
 
-- **For the tracker roles:** `sanad-planner` for the Planner's card, decision, and rank conventions; reference only, since the Planner writes them.
+- **For the tracker roles:** `sanad-planner` for the Decision-card template, linkage and numbering, and the Planner's card and rank conventions; reference only — the Coordinator applies them when it creates a Decision card for a wait it encounters.
 - **For delegation mechanics and command detail:** `delegate-task-supervisor` for supervisor runs, watchers, and recovery; `sanad-delegate` for `sanad run` / `sanad session` flags, route semantics, context measurement, and compaction.
 - **For live or isolated development runtime control:** `sanad-agentic-developer` (in another project, use that project's developer skill instead) and `sanad-pull-request-lifecycle` for delivery.
 - **For review evidence:** `sanad-pull-request-review` and `sanad-repository-maintainer`.

@@ -99,7 +99,13 @@ The Planner writes only what it owns:
 - Scheduling sets `To Do` and the card's rank — on the owner's request or your own judgment; the
   owner may change the rank at any time and the owner's change wins.
 - A card waiting on an owner decision carries status `Decision` while its linked Decision card is
-  the blocker; when the decision is recorded, the card returns to its prior status.
+  the blocker; you set this while shaping, and the Coordinator handles an execution wait the same
+  way (see `sanad-orchestrator`). When the decision is recorded, the card returns to its prior
+  status.
+
+Decision cards are not Planner-only: while the Planner creates them during shaping and records chat
+decisions, the Coordinator may itself create and link a Decision card for a wait it meets during
+execution, using the template and linkage contract in this skill.
 
 Leave execution (`In Progress`, `Agentic Review`) and closure (`Owner Review`, `Closed`) to the
 Coordinator.

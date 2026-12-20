@@ -99,6 +99,7 @@ work — the Coordinator picks the card when its start condition holds.
 - [x] Links and numbering: decision is its own card of type Decision linked to its card, never nested; plan = parent card with non-nested subtasks; dependencies use the waiting-on/blocking relation (D10); an issue-backed task number is the issue number, otherwise the tracker's custom task id, with no concrete ids in repository text (D11).
 - [x] Content split and reciprocal links (D12): card holds summary, decisions, status; task file holds gates and detail; each links to the other; refer to the existing task-file contract instead of repeating its merge fields.
 - [x] Status writes (only what the Planner owns): new cards land in `Backlog`; the Planner schedules by setting `To Do` and rank; a card waiting on an owner decision carries status `Decision` while its linked Decision card is the blocker. Leave execution and closure rules to T8.
+  - Owner correction (2026-12-20) reopened this item: Decision cards are not Planner-only; the skill states that the Coordinator may create and link a Decision card for an execution wait using the same template and linkage contract, and sets the waiting card to `Decision` there.
 - [x] Bulk-import steps (D28) with two paper cases in the task file: unapproved batch creates or moves nothing; approved batch creates or moves exactly the ten shown as title plus short summary, ranked by priority, with a fresh confirmation before the next batch.
 
 #### Paper case — bulk import

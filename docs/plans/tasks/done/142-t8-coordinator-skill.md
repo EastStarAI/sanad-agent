@@ -92,6 +92,7 @@ envelope, delegation names, and attachment retention.
 
 ### G1 — State/decision/review paper cases (25m)
 - [x] Rewrite the tracker work cycle: pick own-tag cards whose start condition holds: `To Do` by priority then read-only column rank, or a `bug` card (D3/D4); first execution write is `In Progress`; enter `Agentic Review` before independent review, then coordinator verification; only then route to `Owner Review` if flagged (UI screenshot first) or `Closed` if not flagged; linked `Decision` card for owner waits and `Blocked` with reason for other waits, when encountered.
+  - Review finding 2 (BLOCKER) and the owner correction (2026-12-20) reopened this item: the coordinator sets the waiting card to `Decision`, creates and links the canonical Decision card with the Planner-owned template/linkage contract, announces it with its badge, and alone restores the prior status when the wait resolves; Decision cards are not Planner-only.
 - [x] Preserve the owner-only closure rule: `Owner Review` closes only by the owner, with the owner's permission, or under a prior delegation; keep one coordinator per machine.
 - [x] State watcher behaviour: a push watcher (tracker webhook → raw inbox → local filter) wakes the coordinator; no polling loop; one catch-up read on start (D7).
 - [x] Add four paper cases in this task file: ordinary ranked pull; a bug card outside `To Do`; both wait types (`Decision` and `Blocked`); review/closure order including the flagged screenshot path.
@@ -104,7 +105,7 @@ The skill takes the priority 1 rank 1 card first, then the priority 1 rank 3 car
 A `bug` card carrying this coordinator's tag sits in `Backlog`. Its start condition holds because it is a bug card, so the skill picks it, sets `In Progress` first, and runs the work; the bug is a card type or tag and never a status.
 
 #### Paper case — both wait types
-Mid-execution a card needs an owner choice: the skill opens a linked Decision card (its own card, never nested, recommended option first, last option "other answer") and sets the waiting card to `Decision`. Another card waits on an external account: it gets `Blocked` with the reason recorded. Each status is cleared when its wait resolves.
+Mid-execution a card needs an owner choice: the Coordinator sets the waiting card to `Decision`, creates and links the canonical Decision card as the blocker using the Decision-card template and linkage contract owned in `sanad-planner` (its own card, never nested, recommended option first, last option "other answer"), and announces it with its badged comment. Another card waits on an external account: it gets `Blocked` with the reason recorded. When a wait resolves, the Coordinator alone restores the card's prior status and resumes the work.
 
 #### Paper case — review and closure order
 Execution finishes, so the card enters `Agentic Review`: an independent reviewer checks the change, then the coordinator verifies it. A UI-affecting card flagged for Owner Review attaches a screenshot first and routes to `Owner Review`, where only the owner, the owner's permission, or a prior delegation closes it. A card without the flag routes to `Closed` after verification. The watcher skips the coordinator's badged comment and wakes on the owner's unbadged comment.
