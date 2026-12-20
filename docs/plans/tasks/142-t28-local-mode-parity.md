@@ -1,8 +1,8 @@
 ---
 title: "Task 142-T28: Local-mode parity in the Planner and Coordinator skills"
 status: active
-current_gate: G3
-remaining_estimate: 25%
+current_gate: G4
+remaining_estimate: 15%
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 estimate_lines: 70
@@ -74,10 +74,18 @@ machine without a tracker.
 - [x] Keep D1 neutrality and make no rule that competes with the existing text.
 
 ### G3 — Regeneration and bounded verification (20m)
-- [ ] From `agent/`: `fvm dart run tool/generate_bundled_skills.dart`, then `TMPDIR=/Volumes/Storage/development/.tmp-tests fvm dart test test/tool/generate_bundled_skills_test.dart` with bounded output.
-- [ ] `LANG=en_US.UTF-8 ruby scripts/community/validate_governance.rb`.
-- [ ] D1/D33 neutrality grep on the changed text (no tracker product, identifier, endpoint, command, fixed language, or Arabic literal), no private path, and `git diff --check`.
-- [ ] Tick the gates, commit, and back up to `gitlab`.
+- [x] From `agent/`: `fvm dart run tool/generate_bundled_skills.dart`, then `TMPDIR=/Volumes/Storage/development/.tmp-tests fvm dart test test/tool/generate_bundled_skills_test.dart` with bounded output.
+- [x] `LANG=en_US.UTF-8 ruby scripts/community/validate_governance.rb`.
+- [x] D1/D33 neutrality grep on the changed text (no tracker product, identifier, endpoint, command, fixed language, or Arabic literal), no private path, and `git diff --check`.
+- [x] Tick the gates, commit, and back up to `gitlab`.
+
+#### Verification evidence
+
+- `cd agent && fvm dart run tool/generate_bundled_skills.dart` → `Generated lib/capabilities/skills/generated_bundled_skills.dart: 8 skills, 63 files.`
+- `cd agent && TMPDIR=/Volumes/Storage/development/.tmp-tests fvm dart test test/tool/generate_bundled_skills_test.dart` → 12 tests passed.
+- `cd agent && fvm dart analyze` → no issues found.
+- `LANG=en_US.UTF-8 ruby scripts/community/validate_governance.rb` → `Governance artifacts valid: 43 labels, 27 YAML files, 3 contribution skills, 1 repository maintainer skill, 17 skill role records.`
+- Diff scan for tracker product names, URLs, absolute or home paths, and emails → none; Arabic-literal scan → none; `git diff --check` → clean.
 
 ### G4 — Delivery (15m)
 - [ ] Merge the latest `plan/142-agentic-workflow` and resolve conflicts, rerunning the G3 checks after.
