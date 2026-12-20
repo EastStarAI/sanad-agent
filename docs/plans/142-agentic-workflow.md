@@ -147,6 +147,11 @@ holds cards, decisions and status; each machine holds only its own disposable st
   material; anything written from scratch states why in the task file. External skills that are
   adopted whole are installed from the manifest (D20), never copied. (T7, T8, T10, T11)
 
+- **D35 — Every skill names its roles.** Each skill added to or kept in the repository records
+  which roles load it (study, critic, writer, reviewer, tester, planner, coordinator, and so on),
+  agreed with the owner before it lands; a skill no role loads is not added. The roles table and
+  the role briefs load skills only from that record. (T8, T10)
+
 ## Tasks
 
 Every task is done by sub-agents; the coordinator only dispatches, verifies and lands. Roles
