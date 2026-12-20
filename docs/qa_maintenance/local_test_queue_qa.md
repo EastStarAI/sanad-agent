@@ -174,10 +174,14 @@ wrapper source-run check in `test/cli/sanad_dev_queue_state_bootstrap_test.dart`
   admission and settings mutation and is never held for the test's lifetime.
   There is no stale-holder reclaim or lock-file deletion.
 - Output and records: the last five lines plus one summary line naming the
-  bounded log path are printed; the test exit code is preserved. `runs.jsonl`
-  appends safely from concurrent runs in owner-only storage with only run/wait
-  timing, load and free-memory at start and end, exit, package kind, switch,
-  limit, and slot; logs keep a fixed retention count and history is bounded.
+  bounded log path are printed; the test exit code is preserved. Log capture is
+  capped at 64 KiB per run and tail reads read at most the final 16 KiB, so a
+  noisy workload cannot fill the disk or make the CLI load the whole log. Logs
+  keep a fixed retention count and prune only completed logs (any log still
+  referenced by an active request or unfinished status artifact is kept).
+  `runs.jsonl` creation, append, and trim are serialized under one records lock
+  with only run/wait timing, load and free-memory at start and end, exit,
+  package kind, switch, limit, and slot.
 - Verification evidence (G1–G3): process probes at limit 1 prove killing the
   invoking CLI keeps the slot until the workload tree exits and the next caller
   (including from another worktree) is admitted afterward with no overlap; a

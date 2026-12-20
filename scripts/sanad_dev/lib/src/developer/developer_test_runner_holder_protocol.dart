@@ -136,16 +136,34 @@ SharedTestRunnerStatus? readSharedTestRunnerStatusSync(String statusPath) {
 int sharedTestRunnerShellExit(int exit) => exit < 0 ? 128 + (-exit) : exit;
 
 /// Reads the bounded tail of a log file.
+///
+/// Reads at most [sharedTestRunnerLogTailByteLimit] bytes from the end of the
+/// file instead of loading the whole log, then returns the last [lines].
 Future<List<String>> readSharedTestRunnerLogTail(
   String path, {
   int lines = 5,
 }) async {
+  RandomAccessFile? handle;
   try {
     final file = File(path);
     if (!await file.exists()) return const [];
-    final all = await file.readAsLines();
+    handle = await file.open(mode: FileMode.read);
+    final length = await handle.length();
+    final start = length > sharedTestRunnerLogTailByteLimit
+        ? length - sharedTestRunnerLogTailByteLimit
+        : 0;
+    await handle.setPosition(start);
+    final bytes = await handle.read(length - start);
+    final text = utf8.decode(bytes, allowMalformed: true);
+    final all = const LineSplitter().convert(text);
     return all.length <= lines ? all : all.sublist(all.length - lines);
   } on Object {
     return const [];
+  } finally {
+    try {
+      await handle?.close();
+    } on Object {
+      // Reading the tail is diagnostic only.
+    }
   }
 }

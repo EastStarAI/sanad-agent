@@ -23,9 +23,10 @@ sanad-dev test e2e_test/
 ```
 
 Focused tests go through the shared runner (`.agents/skills/sanad-agentic-developer/SKILL.md`
-§4.1), which bounds output to the last five lines plus a summary line and preserves the exit
-code. For a port-binding test, append its supported sequential-execution option. If a
-command fails, rerun only that command without filtering for diagnosis.
+§4.1), which bounds output to the last five lines plus a summary line naming the log path and
+preserves the exit code. For a port-binding test, append its supported sequential-execution
+option. If a command fails, rerun only that command without filtering for diagnosis, or inspect
+the run log named by the summary line.
 
 ## Test correctness
 

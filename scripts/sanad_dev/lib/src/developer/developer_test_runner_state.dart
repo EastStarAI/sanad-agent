@@ -21,6 +21,16 @@ const int sharedTestRunnerDefaultLimit = 1;
 /// Bounded diagnostic log retention count.
 const int sharedTestRunnerLogRetention = 20;
 
+/// Bound on stored log bytes per run.
+const int sharedTestRunnerLogByteLimit = 64 * 1024;
+
+/// Bound on bytes read from a log when printing the tail.
+const int sharedTestRunnerLogTailByteLimit = 16 * 1024;
+
+/// Environment marker inherited by every descendant of one test workload.
+const String sharedTestRunnerRunMarkerVariable =
+    'SANAD_DEV_TEST_RUNNER_RUN';
+
 /// Bounded record history length.
 const int sharedTestRunnerRecordRetention = 500;
 
@@ -52,6 +62,7 @@ class SharedTestRunnerRoot {
   String get logsDirectory => p.join(directory, 'logs');
   String get activeDirectory => p.join(directory, 'active');
   String get recordsFile => p.join(directory, 'runs.jsonl');
+  String get recordsLockFile => p.join(directory, 'runs.lock');
 
   String slotLockFile(int slot) => p.join(slotsDirectory, '$slot.lock');
   String logPathFor(String runId) => p.join(logsDirectory, '$runId.log');
@@ -266,60 +277,122 @@ class SharedTestRunnerSlot {
   Future<void> release() => lock.release();
 }
 
-/// Appends one bounded JSON record line and trims the history.
+/// Serializes record creation, append, and trim through the existing OS
+/// advisory lock so concurrent completions cannot truncate or lose a row.
+Future<T> withSharedTestRunnerRecordsLock<T>(
+  SharedTestRunnerRoot root,
+  Future<T> Function() action, {
+  Duration timeout = const Duration(seconds: 30),
+}) async {
+  await prepareSharedTestRunnerRoot(root);
+  TestQueueOsLock lock;
+  try {
+    lock = await TestQueueOsLock.acquire(
+      File(root.recordsLockFile),
+      timeout: timeout,
+    );
+  } on FileSystemException catch (error) {
+    throw SharedTestRunnerException(
+      'Shared test runner records lock failed: ${error.message}',
+      exitStatus: sharedTestRunnerStateErrorExit,
+    );
+  } on TimeoutException {
+    throw const SharedTestRunnerException(
+      'Timed out waiting for the shared test runner records lock.',
+      exitStatus: sharedTestRunnerStateErrorExit,
+    );
+  }
+  try {
+    return await action();
+  } finally {
+    await lock.release();
+  }
+}
+
+/// Appends one bounded JSON record line and trims the history under the records
+/// lock; creation, append, and trim are one atomic replacement.
 Future<void> appendSharedTestRunnerRecord(
   SharedTestRunnerRoot root,
   Map<String, Object?> record,
 ) async {
   try {
-    await prepareSharedTestRunnerRoot(root);
-    final file = File(root.recordsFile);
-    for (var attempt = 0; attempt < 2; attempt++) {
-      try {
-        await secureRuntimeAppendFile(root.directory, root.recordsFile);
-        break;
-      } on FileSystemException {
-        // Concurrent first writers race the exclusive create; the second
-        // attempt finds the file already restricted by its creator.
-        if (attempt == 1) rethrow;
+    await withSharedTestRunnerRecordsLock(root, () async {
+      final file = File(root.recordsFile);
+      final type = await FileSystemEntity.type(
+        root.recordsFile,
+        followLinks: false,
+      );
+      if (type != FileSystemEntityType.notFound &&
+          type != FileSystemEntityType.file) {
+        throw const SecureRuntimeFileException('unsafe_file');
       }
-    }
-    final handle = await file.open(mode: FileMode.append);
-    try {
-      await handle.writeString('${jsonEncode(record)}\n');
-      await handle.flush();
-    } finally {
-      await handle.close();
-    }
-    await _trimSharedTestRunnerRecords(root);
+      final lines = type == FileSystemEntityType.file
+          ? (await file.readAsLines()).where((line) => line.isNotEmpty).toList()
+          : <String>[];
+      lines.add(jsonEncode(record));
+      final kept = lines.length <= sharedTestRunnerRecordRetention
+          ? lines
+          : lines.sublist(lines.length - sharedTestRunnerRecordRetention);
+      await secureRuntimeAtomicWrite(
+        root.directory,
+        root.recordsFile,
+        '${kept.join('\n')}\n',
+      );
+    });
   } on SecureRuntimeFileException catch (error) {
     throw SharedTestRunnerException(
       'Could not append a shared test runner record: ${error.code}',
       exitStatus: sharedTestRunnerStateErrorExit,
     );
+  } on FileSystemException catch (error) {
+    throw SharedTestRunnerException(
+      'Could not append a shared test runner record: ${error.message}',
+      exitStatus: sharedTestRunnerStateErrorExit,
+    );
   }
 }
 
-Future<void> _trimSharedTestRunnerRecords(SharedTestRunnerRoot root) async {
-  final file = File(root.recordsFile);
-  if (!await file.exists()) return;
-  final lines = await file.readAsLines();
-  if (lines.length <= sharedTestRunnerRecordRetention) return;
-  final kept = lines.sublist(lines.length - sharedTestRunnerRecordRetention);
-  await secureRuntimeAtomicWrite(
-    root.directory,
-    root.recordsFile,
-    '${kept.join('\n')}\n',
-  );
+/// Log paths referenced by live or not-yet-cleaned run artifacts.
+///
+/// A request artifact always references an active workload. A status artifact
+/// keeps its log active only until the holder records `done`.
+Future<Set<String>> _sharedTestRunnerActiveLogPaths(
+  SharedTestRunnerRoot root,
+) async {
+  final active = <String>{};
+  final dir = Directory(root.activeDirectory);
+  if (!await dir.exists()) return active;
+  await for (final entity in dir.list(followLinks: false)) {
+    if (entity is! File) continue;
+    try {
+      final decoded = jsonDecode(await entity.readAsString());
+      if (decoded is! Map) continue;
+      final logPath = decoded['log_path'];
+      if (logPath is! String || logPath.isEmpty) continue;
+      final isStatus = decoded.containsKey('state');
+      if (isStatus && decoded['state'] == 'done') continue;
+      active.add(p.normalize(p.absolute(logPath)));
+    } on Object {
+      // An unreadable artifact contributes nothing; its log is not proven
+      // active and is pruned only by age like any completed log.
+    }
+  }
+  return active;
 }
 
-/// Deletes diagnostic logs beyond the fixed retention count.
+/// Deletes completed diagnostic logs beyond the fixed retention count.
+///
+/// A log referenced by an active request or status artifact is never pruned,
+/// so a quiet running workload cannot lose its log to count-only pruning.
 Future<void> pruneSharedTestRunnerLogs(SharedTestRunnerRoot root) async {
   final dir = Directory(root.logsDirectory);
   if (!await dir.exists()) return;
+  final active = await _sharedTestRunnerActiveLogPaths(root);
   final logs = <File>[];
   await for (final entity in dir.list(followLinks: false)) {
-    if (entity is File) logs.add(entity);
+    if (entity is! File) continue;
+    if (active.contains(p.normalize(p.absolute(entity.path)))) continue;
+    logs.add(entity);
   }
   if (logs.length <= sharedTestRunnerLogRetention) return;
   final stats = <MapEntry<File, DateTime>>[];

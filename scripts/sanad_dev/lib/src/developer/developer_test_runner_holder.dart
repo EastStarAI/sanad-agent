@@ -9,9 +9,11 @@ class _SharedTestRunnerAdmission {
 
 /// Runs the detached slot holder for one run request.
 ///
-/// The holder, not the invoking CLI, owns the slot lock, starts and waits for
-/// the complete test child-process tree, and releases the lock only after that
-/// tree is gone. Killing the invoking CLI therefore never frees the slot early.
+/// The holder, not the invoking CLI, owns the slot lock. It stamps every test
+/// workload with a unique environment marker inherited by all descendants —
+/// including ones that start a new process group or session — and releases the
+/// slot only after a successful liveness probe finds no marked descendant. A
+/// failed probe is never treated as completion.
 Future<int> runSharedTestRunnerHolderCommand(List<String> args) async {
   if (args.isEmpty) return sharedTestRunnerStateErrorExit;
   final requestPath = args.first;
@@ -29,14 +31,6 @@ Future<int> runSharedTestRunnerHolderCommand(List<String> args) async {
     await prepareSharedTestRunnerRoot(root);
   } on SharedTestRunnerException {
     return sharedTestRunnerStateErrorExit;
-  }
-
-  // Own a fresh session so the holder's process group contains only its own
-  // workload tree, never the invoking CLI.
-  try {
-    ensureTestQueueProcessGroupLeader();
-  } on Object {
-    // Without a private group the holder still owns the slot lock.
   }
 
   final startedAt = DateTime.now();
@@ -96,10 +90,11 @@ Future<int> runSharedTestRunnerHolderCommand(List<String> args) async {
       ),
     );
 
+    final marker = '${request.runId}-$pid';
     var exit = sharedTestRunnerStateErrorExit;
     String? failure;
     try {
-      exit = await _runSharedTestRunnerWorkload(request, root);
+      exit = await _runSharedTestRunnerWorkload(request, root, marker);
     } on SharedTestRunnerException catch (error) {
       failure = error.message;
       exit = error.exitStatus;
@@ -108,8 +103,9 @@ Future<int> runSharedTestRunnerHolderCommand(List<String> args) async {
       exit = sharedTestRunnerStateErrorExit;
     }
 
-    // Release the slot only after the complete test child-process tree is gone.
-    await _waitForSharedTestRunnerTreeGone();
+    // Release the slot only after a successful probe proves no marked
+    // descendant remains; a failed or unprovable probe never completes.
+    await _waitForSharedTestRunnerTreeGone(marker);
     await slot?.release();
     slot = null;
 
@@ -194,6 +190,7 @@ Future<void> _tryWriteSharedTestRunnerStatus(
 Future<int> _runSharedTestRunnerWorkload(
   SharedTestRunnerRequest request,
   SharedTestRunnerRoot root,
+  String marker,
 ) async {
   try {
     await secureRuntimeAppendFile(root.directory, request.logPath);
@@ -203,7 +200,10 @@ Future<int> _runSharedTestRunnerWorkload(
       exitStatus: sharedTestRunnerStateErrorExit,
     );
   }
-  final logFile = File(request.logPath);
+  final info = _SharedTestRunnerBoundedLog(
+    File(request.logPath),
+    sharedTestRunnerLogByteLimit,
+  );
   Process process;
   try {
     process = await Process.start(
@@ -214,78 +214,143 @@ Future<int> _runSharedTestRunnerWorkload(
         ...request.testArguments,
       ],
       workingDirectory: request.packageDirectory,
+      environment: {
+        ...Platform.environment,
+        sharedTestRunnerRunMarkerVariable: marker,
+      },
     );
   } on ProcessException catch (error) {
-    await logFile.writeAsString(
-      'Shared test runner could not start FVM: ${error.message}\n',
-      mode: FileMode.append,
+    await info.writeNote(
+      'Shared test runner could not start FVM: ${error.message}',
     );
+    await info.close();
     throw SharedTestRunnerException(
       'Could not start the test workload through ${request.fvm}: '
       '${error.message}',
       exitStatus: sharedTestRunnerUnsupportedExit,
     );
   }
-  final sink = logFile.openWrite(mode: FileMode.append);
-  final outputDone = process.stdout.listen(sink.add).asFuture<void>();
-  final errorDone = process.stderr.listen(sink.add).asFuture<void>();
+  final outputDone = process.stdout.listen(info.add).asFuture<void>();
+  final errorDone = process.stderr.listen(info.add).asFuture<void>();
   final rawExit = await process.exitCode;
   await outputDone;
   await errorDone;
-  await sink.flush();
-  await sink.close();
+  await info.close();
   return sharedTestRunnerShellExit(rawExit);
 }
 
-/// Waits until no process other than this holder remains in the holder's
-/// process group, which is the complete test child-process tree.
-Future<void> _waitForSharedTestRunnerTreeGone() async {
-  final leader = await _sharedTestRunnerProcessGroupOfPid(pid);
-  if (leader == null || leader != pid) return;
+/// Streams child output to the log up to its byte bound, dropping excess.
+///
+/// Queue memory is bounded by the same byte limit, so a noisy workload can
+/// neither fill the disk nor grow the holder's heap without bound.
+class _SharedTestRunnerBoundedLog {
+  _SharedTestRunnerBoundedLog(this.file, this.byteLimit);
+
+  final File file;
+  final int byteLimit;
+  RandomAccessFile? _handle;
+  Future<void> _chain = Future<void>.value();
+  int _accepted = 0;
+  int _queued = 0;
+  bool _dropped = false;
+
+  Future<RandomAccessFile> _open() async {
+    final existing = _handle;
+    if (existing != null) return existing;
+    final handle = await file.open(mode: FileMode.append);
+    _handle = handle;
+    return handle;
+  }
+
+  void add(List<int> bytes) {
+    if (_accepted >= byteLimit || _queued >= byteLimit) {
+      _dropped = true;
+      return;
+    }
+    final remaining = byteLimit - _accepted;
+    final chunk = bytes.length <= remaining
+        ? List<int>.from(bytes)
+        : List<int>.from(bytes.sublist(0, remaining));
+    if (chunk.length < bytes.length) _dropped = true;
+    _accepted += chunk.length;
+    _queued += chunk.length;
+    _chain = _chain.then((_) async {
+      try {
+        final handle = await _open();
+        await handle.writeFrom(chunk);
+      } on Object {
+        // A failed log write must never fail the workload.
+      } finally {
+        _queued -= chunk.length;
+      }
+    });
+  }
+
+  Future<void> writeNote(String message) {
+    _chain = _chain.then((_) async {
+      try {
+        final handle = await _open();
+        await handle.writeString('$message\n');
+      } on Object {
+        // A failed log write must never fail the workload.
+      }
+    });
+    return _chain;
+  }
+
+  Future<void> close() async {
+    await _chain;
+    try {
+      final handle = await _open();
+      if (_dropped) {
+        await handle.writeString(
+          '\n[shared test runner: output truncated at '
+          '$sharedTestRunnerLogByteLimit bytes]\n',
+        );
+      }
+      await handle.flush();
+      await handle.close();
+    } on Object {
+      // A failed log write must never fail the workload.
+    } finally {
+      _handle = null;
+    }
+  }
+}
+
+/// Waits until a successful liveness probe finds no process carrying [marker].
+///
+/// Every probe must exit 0 and print its listing; a failed probe is treated as
+/// "still alive" rather than completion, so an unobservable workload keeps its
+/// slot instead of admitting a second one.
+Future<void> _waitForSharedTestRunnerTreeGone(String marker) async {
   while (true) {
-    final members = await _sharedTestRunnerGroupMembers(leader);
-    if (members.isEmpty || members.every((member) => member == pid)) return;
+    final alive = await sharedTestRunnerMarkerProcessAlive(marker);
+    if (!alive) return;
     await Future<void>.delayed(const Duration(milliseconds: 100));
   }
 }
 
-Future<int?> _sharedTestRunnerProcessGroupOfPid(int target) async {
+/// True while any process carries the workload marker.
+///
+/// Returns `true` (still alive) whenever the probe itself fails, because an
+/// unreadable process table can never prove containment is gone.
+Future<bool> sharedTestRunnerMarkerProcessAlive(String marker) async {
+  final token = '$sharedTestRunnerRunMarkerVariable=$marker';
   try {
-    final result = await Process.run('ps', [
-      '-o',
-      'pgid=',
-      '-p',
-      '$target',
-    ]);
-    if (result.exitCode != 0) return null;
-    return int.tryParse(result.stdout.toString().trim());
-  } on Object {
-    return null;
-  }
-}
-
-Future<List<int>> _sharedTestRunnerGroupMembers(int group) async {
-  try {
-    final process = await Process.start('ps', ['-ax', '-o', 'pid=,pgid=']);
-    final probePid = process.pid;
-    final output = await process.stdout
-        .transform(const SystemEncoding().decoder)
-        .join();
-    await process.stderr.drain<void>();
-    await process.exitCode;
-    final members = <int>[];
-    for (final line in output.split('\n')) {
-      final parts = line.trim().split(RegExp(r'\s+'));
-      if (parts.length < 2) continue;
-      if (int.tryParse(parts[1]) != group) continue;
-      final member = int.tryParse(parts[0]);
-      // The ps probe itself inherits the holder's group and is never a
-      // workload process.
-      if (member != null && member != probePid) members.add(member);
+    final result = await Process.run('ps', ['-axww', '-E', '-o', 'pid=,command=']);
+    if (result.exitCode != 0) return true;
+    final listing = result.stdout.toString();
+    if (listing.trim().isEmpty) return true;
+    for (final line in listing.split('\n')) {
+      if (!line.contains(token)) continue;
+      final pidText = line.trim().split(RegExp(r'\s+')).first;
+      if (int.tryParse(pidText) == pid) continue;
+      return true;
     }
-    return members;
+    return false;
   } on Object {
-    return const [];
+    return true;
   }
 }
 
