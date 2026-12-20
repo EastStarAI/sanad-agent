@@ -89,7 +89,8 @@ holds cards, decisions and status; each machine holds only its own disposable st
 ### Tests and resources
 - **D18 — Shared test runner.** Agents run every test through one runner command. With its queue
   switched off it runs the test at once; with the queue on it serializes runs to the machine's
-  limit. The switch is machine-local. A one-day trial on one machine decides the default.
+  limit. The switch is machine-local. The trial runs with the queue on and judges it by use
+  (owner, 2026-12-20); admission by the resources currently free replaces the fixed limit (T22).
 - **D19 — One supervisor per machine.** The supervisor refuses to start a second instance. A
   machine-wide seat ceiling through one shared supervisor is deferred.
 
@@ -152,6 +153,27 @@ holds cards, decisions and status; each machine holds only its own disposable st
   agreed with the owner. A skill that no role loads is removed, never kept unused. The roles table
   and the role briefs load skills only from that record. (T10, T20)
 
+### Tracker access and events (owner, 2026-12-20)
+- **D36 — Tracker CLI.** Agents reach the tracker through a command-line tool generated from the
+  tracker's API with the CLI-Anything skill, not through hand-written API calls; the tracker's own
+  agent protocol stays a fallback. The tool and its task file are machine-local. (T25)
+- **D37 — Owner notifications.** The owner's phone notifications come from an installable web app
+  that reads the same event inbox as the watchers; it is machine-local and improved later. One
+  public inbox endpoint only; changing it must keep that app receiving events. (T4)
+- **D38 — Event source and event content.** The tracker watcher is a standalone tool the Planner
+  can run alone. The supervisor holds no tracker code: its watch command gains one generic option
+  that reads one-line events from a configured external command or path and shows them in the same
+  stream as sub-agent events, and keeps working when that source fails. Every event carries what
+  happened, so the reader rarely needs a fetch:
+  - new card: number, title, type, status, tag, roles, size, rank, parent and the description,
+    cut at a fixed length with a visible cut mark;
+  - owner comment: number, title and the comment text;
+  - status or field change: number, title, old value → new value;
+  - description edit: only the changed lines; attachment: file name and size.
+  All changes to one card inside the tracker's aggregation window form one line; badged comments
+  and cards without the reader's tag are dropped; a catch-up after waking is one summary line per
+  changed card. (T4, T23)
+
 ## Tasks
 
 Every task is done by sub-agents; the coordinator only dispatches, verifies and lands. Roles
@@ -165,7 +187,7 @@ its short task file as its first step. Machine-local tasks change no repository 
 | T1 | Lighten hosted CI: drop the half-hourly schedule, light PR check, full matrix only for releases and platform paths, one daily full run | repository (`main`) | writer → reviewer | — |
 | T2 | CI-following rule and tool: align the PR-checks watcher with D15 (interval, bounds) and point the skills to it | repository (`main`) | one agent | — |
 | T3 | Board setup: statuses, card types, tags, decision view, fields; verify reading and setting the order | machine-local | one agent | — |
-| T4 | Watcher: local Git repository, case-insensitive tags, badge skipping, inbox health check and catch-up, per-user read keys | machine-local | writer → reviewer (security) | T3 |
+| T4 | Watcher: local Git repository, case-insensitive tags, badge skipping, inbox health check and catch-up, per-user read keys, event lines per D38, one inbox endpoint kept (D37) | machine-local | writer → reviewer (security) | T3 |
 | T5 | Onboarding document on the tracker with the zipped watcher (non-secret keys only) | machine-local | one agent | T4 |
 | T6 | Tracker backup: built from the inbox event log plus a one-time export, local only, no repeated full fetches | machine-local | one agent | T4 |
 | T7 | Planner role skill: dialogue, card and decision templates, creation on the tracker | repository (plan branch) | study of similar skills → writer → reviewer | T3 |
@@ -177,12 +199,16 @@ its short task file as its first step. Machine-local tasks change no repository 
 | T13 | Supervisor single-instance guard | repository (`main`) | one agent | — |
 | T14 | Machine-local coordinator files in Markdown and the move of today's checklist content into them | machine-local | one agent | T8 |
 | T15 | Companion-repository skills study, symlink every public skill, remove competing copies | companion repository | study → writer | T7–T11 |
-| T16 | Restore earlier issues into the tracker: shown to the owner in priority-ranked batches of ten, moved after approval | machine-local | one agent per batch | T3 |
-| T17 | Move deferred and undone local work items the same way | machine-local | one agent per batch | T3 |
+| T16 | Restore earlier issues into the tracker: drop every item confirmed implemented and merged, then show the rest to the owner in priority-ranked batches of ten, moved after approval | machine-local | one agent per batch | T3 |
+| T17 | Move deferred and undone local work items (including reports extracted from the Sanad databases on each machine) the same way, after the same done-and-merged check | machine-local | one agent per batch | T3 |
 | T18 | End-to-end trial: one real card from `Backlog` to `Closed` through every role, with a report | all | coordinator + tester | T1–T15 |
 | T19 | Graphify refresh: update the code-graph tool and skill to the current release, install the skill from the manifest (D20), and fix the repository guidance so agents use the graph before they start, including from linked worktrees | repository (plan branch) | study → writer → reviewer | T10 |
 | T20 | Skill roles audit: list every repository skill with its proposed roles, agree them with the owner, record them (D35), remove skills no role loads | repository (plan branch) | study → writer | T10 |
 | T21 | Skill content review: check every kept development skill against this plan's workflow and current facts, search for better similar skills (D34), and re-evaluate merging the pull-request and repository skills into fewer skills | repository (plan branch) | study → writer → reviewer | T20 |
+| T22 | Smart test runner: admit runs by the resources currently free (load, free memory, other runs) instead of a fixed limit; compare with the fixed-limit baseline day | repository | study → writer → reviewer | T12 |
+| T23 | Supervisor external event source (D38): one generic watch option, no tracker code, survives a failing source | repository | writer → reviewer | T4 |
+| T24 | Keep the main branch's code graph current: the test queue rebuilds it (code only) after each green landing; no routine document indexing | repository | one agent | T19 |
+| T25 | Tracker CLI (D36): generated with the CLI-Anything skill, gates from a machine-local task file | machine-local | one agent | — |
 
 Deferred to tracker cards: a machine-wide seat ceiling through one shared supervisor; a
 portability report for other projects.
@@ -199,12 +225,14 @@ portability report for other projects.
   change or release runs the full matrix.
 - [ ] Given parallel agents with the queue switched on, when they run tests, then runs never exceed
   the machine limit.
+- [ ] Given a tracker change, when the coordinator wakes through the supervisor, then the event line
+  holds what changed (D38) and no fetch is needed for an owner comment or a status change.
 - [ ] Given any repository file, when scanned, then it names no tracker product, identifier,
   endpoint or secret.
 
 ## Definition of Done
 
-- [ ] T1–T18 closed with their own evidence; deferred items exist as tracker cards.
+- [ ] T1–T25 closed with their own evidence; deferred items exist as tracker cards.
 - [ ] Skills updated in the same change as each rule; no rule duplicated across skills.
 - [ ] Focused tests and analyzers pass for repository tasks; hosted CI usage follows D14–D15.
 - [ ] This plan moved to `docs/plans/done/` and `docs/llms.txt` updated.
