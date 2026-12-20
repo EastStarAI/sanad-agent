@@ -31,6 +31,11 @@ const int sharedTestRunnerLogTailByteLimit = 16 * 1024;
 const String sharedTestRunnerRunMarkerVariable =
     'SANAD_DEV_TEST_RUNNER_RUN';
 
+/// Test-only path written when a caller first observes the coordination lock
+/// held; lets a race probe prove it reached the lock without fixed sleeps.
+const String sharedTestRunnerCoordinationWaitSignalVariable =
+    'SANAD_DEV_TEST_RUNNER_LOCK_WAIT_SIGNAL';
+
 /// Bounded record history length.
 const int sharedTestRunnerRecordRetention = 500;
 
@@ -206,11 +211,23 @@ Future<T> withSharedTestRunnerCoordinationLock<T>(
   Duration timeout = const Duration(seconds: 30),
 }) async {
   await prepareSharedTestRunnerRoot(root);
+  final waitSignal =
+      Platform.environment[sharedTestRunnerCoordinationWaitSignalVariable] ??
+      '';
   TestQueueOsLock lock;
   try {
     lock = await TestQueueOsLock.acquire(
       File(root.coordinationLockFile),
       timeout: timeout,
+      onWait: waitSignal.isEmpty
+          ? null
+          : () {
+              try {
+                File(waitSignal).writeAsStringSync('waiting\n');
+              } on Object {
+                // Diagnostic only; a failed signal never blocks the lock.
+              }
+            },
     );
   } on FileSystemException catch (error) {
     throw SharedTestRunnerException(

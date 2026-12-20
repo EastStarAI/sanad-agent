@@ -180,6 +180,26 @@ void main() {
       expect(gone.exitCode, 0, reason: '${gone.stderr}');
       expect((gone.stdout as String).trim(), 'gone');
     });
+
+    test('environ token match is exact and portable across NUL entries', () {
+      final environ = utf8.encode(
+        'PATH=/bin\u0000$sharedTestRunnerRunMarkerVariable=run-1\u0000',
+      );
+      expect(
+        sharedTestRunnerEnvironHasToken(
+          environ,
+          '$sharedTestRunnerRunMarkerVariable=run-1',
+        ),
+        isTrue,
+      );
+      expect(
+        sharedTestRunnerEnvironHasToken(
+          environ,
+          '$sharedTestRunnerRunMarkerVariable=run-',
+        ),
+        isFalse,
+      );
+    });
   });
 
   group('shared test runner process probes', () {
@@ -262,8 +282,15 @@ exit 3
       final result = await cli(['test/a_test.dart']);
       expect(result.exitCode, 3);
       final out = result.stdout as String;
-      expect(out.trim().split('\n').length, 6);
-      expect(out, contains('output truncated at'));
+      final outLines = out.trim().split('\n');
+      expect(outLines, hasLength(6));
+      // The printed tail is the true end of the test output, not the prefix.
+      expect(outLines[0], startsWith('noisy-line-3996-'));
+      expect(outLines[1], startsWith('noisy-line-3997-'));
+      expect(outLines[2], startsWith('noisy-line-3998-'));
+      expect(outLines[3], startsWith('noisy-line-3999-'));
+      expect(outLines[4], 'boom');
+      expect(outLines[5], contains('exit=3'));
       final logPath = RegExp(
         r'log=(.+)$',
         multiLine: true,
@@ -276,7 +303,11 @@ exit 3
           sharedTestRunnerLogByteLimit + 200,
         ),
       );
-      expect(log.readAsStringSync(), contains('output truncated'));
+      final stored = log.readAsStringSync();
+      expect(stored, contains('output truncated; showing final'));
+      expect(stored, contains('noisy-line-3999-'));
+      expect(stored.trimRight(), endsWith('boom'));
+      expect(stored, isNot(contains('noisy-line-0-')));
     });
 
     test('settings change is refused while busy and the idle change applies '
@@ -346,10 +377,22 @@ exit 3
           });
       await slotCommitted.future;
 
-      final settingsFuture = cli(['--queue', 'off']);
-      // While the admission holds the coordination lock and has committed slot
-      // 0, a settings request must block and cannot mutate the file.
-      await Future<void>.delayed(const Duration(milliseconds: 500));
+      // The settings CLI signals from inside its lock-wait path, so the test
+      // waits for an observed blocked attempt rather than a fixed sleep.
+      final waitSignal = p.join(fixture.root.path, 'lock-wait-signal');
+      final settingsFuture = cli(
+        ['--queue', 'off'],
+        environment: {
+          sharedTestRunnerCoordinationWaitSignalVariable: waitSignal,
+        },
+      );
+      final deadline = DateTime.now().add(const Duration(seconds: 30));
+      while (!await File(waitSignal).exists()) {
+        if (DateTime.now().isAfter(deadline)) {
+          fail('settings request never observed the held coordination lock');
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
       final whileHeld = jsonDecode(
         await File(fixture.settingsPath).readAsString(),
       );

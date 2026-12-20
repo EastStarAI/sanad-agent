@@ -31,11 +31,17 @@ class TestQueueOsLock {
     File lockFile, {
     Duration poll = const Duration(milliseconds: 50),
     Duration? timeout,
+    void Function()? onWait,
   }) async {
     final deadline = timeout == null ? null : DateTime.now().add(timeout);
+    var notified = false;
     while (true) {
       final lock = await tryAcquire(lockFile);
       if (lock != null) return lock;
+      if (!notified) {
+        notified = true;
+        onWait?.call();
+      }
       if (deadline != null && !DateTime.now().isBefore(deadline)) {
         throw TimeoutException('Timed out waiting for ${lockFile.path}.');
       }

@@ -239,81 +239,71 @@ Future<int> _runSharedTestRunnerWorkload(
   return sharedTestRunnerShellExit(rawExit);
 }
 
-/// Streams child output to the log up to its byte bound, dropping excess.
+/// Retains the final [byteLimit] bytes of child output in a ring buffer.
 ///
-/// Queue memory is bounded by the same byte limit, so a noisy workload can
-/// neither fill the disk nor grow the holder's heap without bound.
+/// Storage and heap stay bounded by the same byte limit while the stored log
+/// (and therefore the printed last five lines) is the true end of the output.
 class _SharedTestRunnerBoundedLog {
-  _SharedTestRunnerBoundedLog(this.file, this.byteLimit);
+  _SharedTestRunnerBoundedLog(this.file, this.byteLimit)
+    : _ring = List<int>.filled(byteLimit, 0);
 
   final File file;
   final int byteLimit;
-  RandomAccessFile? _handle;
-  Future<void> _chain = Future<void>.value();
-  int _accepted = 0;
-  int _queued = 0;
-  bool _dropped = false;
-
-  Future<RandomAccessFile> _open() async {
-    final existing = _handle;
-    if (existing != null) return existing;
-    final handle = await file.open(mode: FileMode.append);
-    _handle = handle;
-    return handle;
-  }
+  final List<int> _ring;
+  int _write = 0;
+  int _length = 0;
+  bool _truncated = false;
+  String? _note;
 
   void add(List<int> bytes) {
-    if (_accepted >= byteLimit || _queued >= byteLimit) {
-      _dropped = true;
+    if (bytes.isEmpty) return;
+    if (bytes.length >= byteLimit) {
+      _truncated = true;
+      _ring.setRange(0, byteLimit, bytes, bytes.length - byteLimit);
+      _write = 0;
+      _length = byteLimit;
       return;
     }
-    final remaining = byteLimit - _accepted;
-    final chunk = bytes.length <= remaining
-        ? List<int>.from(bytes)
-        : List<int>.from(bytes.sublist(0, remaining));
-    if (chunk.length < bytes.length) _dropped = true;
-    _accepted += chunk.length;
-    _queued += chunk.length;
-    _chain = _chain.then((_) async {
-      try {
-        final handle = await _open();
-        await handle.writeFrom(chunk);
-      } on Object {
-        // A failed log write must never fail the workload.
-      } finally {
-        _queued -= chunk.length;
-      }
-    });
+    final overflow = _length + bytes.length - byteLimit;
+    if (overflow > 0) {
+      _truncated = true;
+      _length -= overflow;
+    }
+    for (final byte in bytes) {
+      _ring[_write] = byte;
+      _write = (_write + 1) % byteLimit;
+      _length += 1;
+    }
   }
 
-  Future<void> writeNote(String message) {
-    _chain = _chain.then((_) async {
-      try {
-        final handle = await _open();
-        await handle.writeString('$message\n');
-      } on Object {
-        // A failed log write must never fail the workload.
-      }
-    });
-    return _chain;
+  Future<void> writeNote(String message) async {
+    _note = message;
+  }
+
+  List<int> _tailBytes() {
+    final start = (_write - _length) % byteLimit;
+    return [for (var i = 0; i < _length; i++) _ring[(start + i) % byteLimit]];
   }
 
   Future<void> close() async {
-    await _chain;
     try {
-      final handle = await _open();
-      if (_dropped) {
-        await handle.writeString(
-          '\n[shared test runner: output truncated at '
-          '$sharedTestRunnerLogByteLimit bytes]\n',
-        );
+      final handle = await file.open(mode: FileMode.write);
+      try {
+        if (_truncated) {
+          await handle.writeString(
+            '[shared test runner: output truncated; showing final '
+            '$byteLimit bytes]\n',
+          );
+        }
+        final note = _note;
+        if (note != null) await handle.writeString('$note\n');
+        await handle.writeFrom(_tailBytes());
+        await handle.flush();
+      } finally {
+        await handle.close();
       }
-      await handle.flush();
-      await handle.close();
     } on Object {
       // A failed log write must never fail the workload.
-    } finally {
-      _handle = null;
     }
   }
 }
@@ -333,11 +323,16 @@ Future<void> _waitForSharedTestRunnerTreeGone(String marker) async {
 
 /// True while any process carries the workload marker.
 ///
-/// Returns `true` (still alive) whenever the probe itself fails, because an
-/// unreadable process table can never prove containment is gone.
+/// Reads `/proc/<pid>/environ` on Linux and `ps -axww -E` on macOS, since
+/// Linux `ps` has no `-E`. Returns `true` (still alive) whenever the probe
+/// itself fails, because an unreadable process table can never prove
+/// containment is gone.
 Future<bool> sharedTestRunnerMarkerProcessAlive(String marker) async {
   final token = '$sharedTestRunnerRunMarkerVariable=$marker';
   try {
+    if (Platform.isLinux) {
+      return await _linuxMarkerProcessAlive(token);
+    }
     final result = await Process.run('ps', ['-axww', '-E', '-o', 'pid=,command=']);
     if (result.exitCode != 0) return true;
     final listing = result.stdout.toString();
@@ -352,6 +347,30 @@ Future<bool> sharedTestRunnerMarkerProcessAlive(String marker) async {
   } on Object {
     return true;
   }
+}
+
+Future<bool> _linuxMarkerProcessAlive(String token) async {
+  final proc = Directory('/proc');
+  if (!await proc.exists()) return true;
+  await for (final entity in proc.list(followLinks: false)) {
+    final entryPid = int.tryParse(p.basename(entity.path));
+    if (entryPid == null || entryPid == pid) continue;
+    List<int> environ;
+    try {
+      environ = await File(p.join(entity.path, 'environ')).readAsBytes();
+    } on FileSystemException {
+      // The process exited or belongs to a user we cannot inspect.
+      continue;
+    }
+    if (sharedTestRunnerEnvironHasToken(environ, token)) return true;
+  }
+  return false;
+}
+
+/// True when NUL-separated environment bytes contain the exact [token] entry.
+bool sharedTestRunnerEnvironHasToken(List<int> environ, String token) {
+  final decoded = utf8.decode(environ, allowMalformed: true);
+  return decoded.split('\u0000').contains(token);
 }
 
 /// Starts the detached holder process for [requestPath].

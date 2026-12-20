@@ -169,14 +169,18 @@ wrapper source-run check in `test/cli/sanad_dev_queue_state_bootstrap_test.dart`
   exits `74`.
 - Slot lifecycle: with queue on, a dedicated holder process owns one
   `TestQueueOsLock` slot lock, starts and waits for the complete test
-  child-process tree, and releases the lock only after that tree is gone.
+  child-process tree (an inherited environment marker read from `/proc` on
+  Linux or `ps -E` on macOS; a failed probe reports alive), and releases the
+  lock only after that tree is gone.
   One coordination `TestQueueOsLock` serializes the settings read plus slot
   admission and settings mutation and is never held for the test's lifetime.
   There is no stale-holder reclaim or lock-file deletion.
 - Output and records: the last five lines plus one summary line naming the
-  bounded log path are printed; the test exit code is preserved. Log capture is
-  capped at 64 KiB per run and tail reads read at most the final 16 KiB, so a
-  noisy workload cannot fill the disk or make the CLI load the whole log. Logs
+  bounded log path are printed; the test exit code is preserved. Log capture
+  keeps a bounded rolling tail of the final 64 KiB in a ring buffer so the
+  stored log and printed lines are the true end of the output, and tail reads
+  read at most the final 16 KiB; a noisy workload cannot fill the disk or make
+  the CLI load the whole log. Logs
   keep a fixed retention count and prune only completed logs (any log still
   referenced by an active request or unfinished status artifact is kept).
   `runs.jsonl` creation, append, and trim are serialized under one records lock
