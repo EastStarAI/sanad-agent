@@ -3,97 +3,74 @@ name: graphify
 description: "Query or maintain a project's Graphify knowledge graph for codebase architecture, symbol relationships, impact analysis, and corpus exploration. Use for codebase questions when graphify-out/graph.json exists, or when the user explicitly asks to build, update, explain, or navigate a graph."
 ---
 
-# Graphify
+# Graphify (Sanad wrapper)
 
-Use Graphify as a bounded discovery map. For code questions, verify conclusions
-against source files and tests; the graph may be broad or stale.
+This is a discovery stub, not the usage guide. The usage guide is the unmodified
+upstream skill installed from the `graphify` row of `agent/external_skills.json`
+in the role's Sanad Home:
 
-## Routing
+- Guide: `${SANAD_HOME:-$HOME/.sanad}/skills/graphify/SKILL.md`
+- References: the `references/` directory beside that guide
 
-1. Check for `graphify-out/graph.json`.
-2. For a natural-language codebase question with an existing graph, run one
-   narrow graph operation before direct source search.
-3. Choose the smallest operation:
-   - One known symbol: `graphify explain "Symbol"`.
-   - Relationship between two known symbols: `graphify path "A" "B"`.
-   - Unknown entry point or broad concept: `graphify query "terms" --budget 800`.
-   - Reverse impact: `graphify affected "Symbol"`.
-4. After Graphify identifies likely files or symbols, use `rg` and read the
-   source/tests for the authoritative answer.
+Read the guide and its `references/` before running any `graphify` command.
+Never edit or copy the Home guide or run `graphify install`.
 
-For stack traces or exact exception text, query only the top project-owned
-symbols once with `--budget 600`, then move immediately to `rg`. Do not use
-generic runtime names such as `List`, `Map`, `String`, `async`, or package names
-as query anchors.
+If the Home guide is missing, record the missing prerequisite with its install
+recipe pointer
+(`docs/agent_engine/capability_runtime.md#external-least-effort-skill-manifest`),
+do not use another checkout's copy, and continue with direct source search. This
+wrapper alone is not loaded upstream usage.
 
-Read [references/query.md](references/query.md) only for query/path/explain
-selection, output-noise handling, or CLI fallback behavior.
+## Sanad rules
 
-## Context budget and noise guard
+### Pinned tool
 
-- Default to 800 output tokens; use 600 for stack traces and at most 1500 for
-  broad architecture work.
-- Prefer exact identifiers from the request, stack trace, or repository.
-- If a query reports more than 80 nodes, is truncated, or mostly returns generic
-  language/runtime symbols, classify it as noisy. Do not paste or analyze the
-  full traversal and do not retry with a broader query.
-- On noisy output, pivot to `explain`/`path` for exact symbols or continue with
-  `rg` in the surfaced files.
-- Summarize only the few relevant nodes and source locations in the answer.
-- Do not treat the presence of a node or path as proof that runtime behavior is
-  correct. Confirm behavior in code and focused tests.
+`graphify --version` must print exactly `graphify 0.9.131`. When it does, do
+nothing. Otherwise install the pinned version:
 
-Graphify normally returns material from the corpus used to build the current
-graph. It can still be outside the immediate question, stale, or sourced from a
-previously merged/external corpus. Inspect source paths when provenance matters.
-
-## Existing graph
-
-When a graph exists, do not rebuild it for a question. Dirty `graphify-out/`
-files are expected and do not invalidate queries by themselves.
-
-Use `graphify-out/wiki/index.md` for broad navigation when available. Read
-`graphify-out/GRAPH_REPORT.md` only for broad architecture audits or when scoped
-operations are insufficient.
-
-If the CLI subcommand is unavailable, use the minimal fallback in
-[references/query.md](references/query.md). Do not load the full graph into the
-conversation.
-
-## Build and maintenance
-
-Only build when the user explicitly requests Graphify output or no graph exists
-and graph construction is necessary for the task.
-
-- Full extraction: use `graphify extract <path>`; add `--code-only` when only
-  source code is needed.
-- Incremental code update: use `graphify update <path>`.
-- Recluster: use `graphify cluster-only <path>`.
-- Explicit `/graphify --help` or `/graphify -h`: print the concise usage below
-  and stop.
-
-```text
-/graphify <path>                    build a graph
-/graphify query "question"          scoped BFS query
-/graphify path "A" "B"              shortest relationship path
-/graphify explain "Symbol"          focused node explanation
-/graphify update <path>             incremental code update
+```bash
+uv tool install --force "graphifyy==0.9.131"
 ```
 
-Load advanced references only when the requested operation needs them:
+When `uv` is absent, use `pipx install --force "graphifyy==0.9.131"`. Re-check
+`graphify --version` and proceed only on an exact match. Never upgrade unpinned,
+never run the upstream Step 1 installer, and never run `graphify install`. On
+install failure, a still-wrong version, or a missing `graphify` after install,
+record the reason and install hint, mark the prerequisite missing, and continue
+with direct source search — do not query the graph.
 
-- Multiple repositories: [references/github-and-merge.md](references/github-and-merge.md)
-- Audio/video: [references/transcribe.md](references/transcribe.md)
-- Semantic extraction schema: [references/extraction-spec.md](references/extraction-spec.md)
-- Updates and clustering: [references/update.md](references/update.md)
-- Exports: [references/exports.md](references/exports.md)
-- URL ingest/watch: [references/add-watch.md](references/add-watch.md)
-- Hooks: [references/hooks.md](references/hooks.md)
+### Start-of-task graph readiness
 
-## Integrity
+Resolve the worktree root with `git rev-parse --show-toplevel`; refuse writes
+when `graphify-out` resolves outside it, and unset any inherited `GRAPHIFY_OUT`.
+When this checkout has no graph and the base-branch checkout has one, copy only
+its artifacts (`graph.json`, `manifest.json`, `.graphify_labels.json`,
+`.graphify_root`, `GRAPH_REPORT.md`, `cache/`) into this checkout's gitignored
+`graphify-out/` with `cp -cRp` on macOS APFS, otherwise `cp -Rp`. Run
+`GRAPHIFY_NO_BACKUP=1 GRAPHIFY_NO_AUTO_REFRESH=1 graphify update .` at task entry
+and after code edits; time-box each invocation to two minutes, and never
+force-overwrite. With no parent graph or a failed update, run
+`graphify extract . --code-only`. Never write another checkout's graph, and keep
+`graphify-out/` untracked.
 
-- Never invent an edge or source location.
-- Distinguish extracted, inferred, and ambiguous relationships.
-- State when the graph lacks enough evidence.
-- After modifying project code, run `graphify update .` when the repository
-  contract requires the graph to stay current.
+### Freshness before query
+
+Query only after the update succeeds and a lookup reflects the current tree.
+When the update exits nonzero, the shrink guard refuses, the time-box expires,
+or freshness cannot be established, record the reason and use direct source
+search — never query the copied, failed, or stale graph.
+
+### Code-only
+
+Task graphs stay code-only: no semantic or document build, no LLM pipeline, no
+backend or API key. Read docs directly; an existing document layer inherited with
+a parent graph is an unverified byproduct.
+
+### Roles
+
+Roles come only from the `graphify` row's `roles` record in
+`agent/external_skills.json` (D35); do not invent or repeat a role list.
+
+### Authority
+
+Source and tests decide; direct `rg` remains authoritative for exact text.

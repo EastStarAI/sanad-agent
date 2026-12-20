@@ -119,19 +119,26 @@ so work proceeds as planned.
       with every critique edit applied.
 
 ### G1 — Repo migration and wrapper stub (20m, writer)
-- [ ] `.agents/skills/graphify/` contains only the new tracked wrapper `SKILL.md`; the old
+- [x] `.agents/skills/graphify/` contains only the new tracked wrapper `SKILL.md`; the old
       upstream-derived `SKILL.md`, 8 `references/*.md`, and `.graphify_version` are removed
       (`git ls-files -- .agents/skills/graphify` lists only the wrapper). No dangling
       tracked reference to the removed paths or to stale `/graphify` routing; valid CLI
       mentions such as "Graphify update" stay.
-- [ ] Wrapper carries the Sanad rules in Locked decisions and a "Start here" pointer to the
+- [x] Wrapper carries the Sanad rules in Locked decisions and a "Start here" pointer to the
       manifest-installed upstream guide and `references/` in the role's Sanad Home; no
       upstream text is copied and `graphify install` is forbidden. A diff/byte comparison
       shows no extended upstream prose copied and no edits to the Home guide.
-- [ ] Root `AGENTS.md` `## graphify` section is absent in full; `rg -n -i graphify AGENTS.md`
-      is empty.
-- [ ] `agent/external_skills.json` gains the `graphify` row from Locked decisions per T10's
-      schema, including `recipe`; `agent/bundled_skills.json` unchanged.
+      **Evidence:** old upstream-derived 99-line file replaced by the 76-line Sanad-only
+      wrapper; zero upstream section headings remain (`Routing`, `Context budget`,
+      `Build and maintenance`, `Integrity`), no `/graphify` route or upstream reference
+      links, `graphify install` appears only as a prohibition; Home guide path
+      `~/.sanad/skills/graphify` is absent on this machine so no Home file was edited
+      (byte parity is proved later in G3/G4).
+- [x] Root `AGENTS.md` `## graphify` section is absent in full; `grep -n -i graphify AGENTS.md`
+      is empty (exit 1); the file now ends after the §7 notes.
+- [x] `agent/external_skills.json` gains the `graphify` row from Locked decisions per T10's
+      schema, including `recipe`; `agent/bundled_skills.json` unchanged. JSON parses
+      (`python3 -m json.tool` succeeded).
 
 ### G2 — Load directive, direct-entry pointers, bundled skill (20m, writer)
 - [ ] `sanad-orchestrator` shared load directive ("Brief boilerplate") covers every
