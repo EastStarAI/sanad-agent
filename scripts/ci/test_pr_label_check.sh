@@ -16,14 +16,10 @@ root="$(cd "$script_dir/../.." && pwd)"
 checker="$script_dir/pr_label_check.sh"
 fixtures="$script_dir/fixtures/pr_label_check/cases.json"
 
-for tool in jq gh; do
-  if [[ "$tool" == "jq" ]]; then
-    command -v "$tool" >/dev/null 2>&1 || {
-      echo "pr-label test: jq is required" >&2
-      exit 2
-    }
-  fi
-done
+command -v jq >/dev/null 2>&1 || {
+  echo "pr-label test: jq is required" >&2
+  exit 2
+}
 
 temp="$(mktemp -d "${TMPDIR:-/tmp}/sanad-pr-label-test.XXXXXX")" || exit 2
 trap 'rm -rf "$temp"' EXIT
