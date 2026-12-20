@@ -289,10 +289,10 @@ so work proceeds as planned.
       `<sanad root>/refrence_projects/.tools/graphify-home/skills/graphify/SKILL.md`, which
       is under the shared untracked tools root and not `~/.sanad`, but it is absent because
       the G3 live install was scanner-blocked. Manifest `roles` is `[study, writer,
-      reviewer]`; `tester` is not named and has no direct Graphify pointer; writer,
-      reviewer, and implementer direct entries plus the orchestrator directive carry the
-      pointer. Wrapper loading is proven; upstream guide loading is blocked, so the box
-      stays open.
+      reviewer]` and `agent/skill_roles.json` records the same `graphify` roles; `tester`
+      is not named and has no direct Graphify pointer; writer and reviewer direct entries
+      plus the orchestrator directive carry the pointer. Wrapper loading is proven;
+      upstream guide loading is blocked, so the box stays open.
 - [x] Isolated-`SANAD_HOME` case with the guide missing and the tools root empty: the
       wrapper records the missing prerequisite with T10's recipe pointer, does not run
       `graphify install`, does not use another checkout's copy, creates nothing under the
