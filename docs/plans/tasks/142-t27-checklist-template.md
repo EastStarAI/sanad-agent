@@ -65,11 +65,11 @@ skill points to it, and the governance validator rejects personal data in it.
   template is accepted.
 
 ### G4 — Verification (20 min)
-- [ ] From `agent/`: `fvm dart run tool/generate_bundled_skills.dart`, then
+- [x] From `agent/`: `fvm dart run tool/generate_bundled_skills.dart`, then
   `set -o pipefail; TMPDIR=/Volumes/Storage/development/.tmp-tests fvm dart test test/tool/generate_bundled_skills_test.dart 2>&1 | tail -5`.
-- [ ] `LANG=en_US.UTF-8 ruby scripts/community/validate_governance.rb` passes and the fixture check
+- [x] `LANG=en_US.UTF-8 ruby scripts/community/validate_governance.rb` passes and the fixture check
   runs.
-- [ ] `git diff --check` clean; review the full diff.
+- [x] `git diff --check` clean; review the full diff.
 
 ### G5 — Delivery (20 min)
 - [ ] Merge the latest `plan/142-agentic-workflow`, resolve conflicts (SKILL.md §7), rerun G4.
