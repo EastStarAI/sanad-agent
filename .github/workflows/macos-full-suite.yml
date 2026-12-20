@@ -1,14 +1,16 @@
-# macOS full-suite coverage after merge.
+# macOS full-suite coverage after merge and on demand.
 #
-# This workflow is NOT part of the required-check aggregate: `All required checks
-# pass` belongs to `ci.yml` only. It exists because the release lanes stopped
-# carrying the whole Agent suite on macOS — a release run now proves the full
-# suite on Linux plus the macOS platform subset
-# (`scripts/ci/list_test_shard.sh --platform-macos`) on both macOS
-# architectures, while the complete macOS suite runs here on every push to
-# `main`. A red run means the merge commit regressed macOS-only behavior and must
-# be fixed forward; wiring it into branch protection would block every unrelated
-# pull request on a post-merge signal.
+# This workflow is NOT part of the Public CI required-check aggregate: `All
+# required checks pass` belongs to `ci.yml` only. It runs the complete Agent
+# suite on both macOS architectures when the full matrix is requested: a push
+# to `main` touching a platform path, a manual dispatch, a pull request carrying
+# the `ci-full` opt-in label, or a call from another workflow. The daily
+# scheduled Public CI run calls it as a reusable workflow so the suite is bound
+# to that run's exact commit inside the required aggregate, and a release tag
+# calls it from `release.yml` before `validate` so the release never races a
+# detached suite. A red run means the merged commit regressed macOS-only
+# behavior and must be fixed forward; wiring it into branch protection would
+# block every unrelated pull request on a post-merge signal.
 #
 # `docs/operations/continuous_integration.md` owns the model behind this split.
 name: macOS full suite
@@ -16,7 +18,48 @@ name: macOS full suite
 on:
   push:
     branches: [main]
+    paths:
+      - 'client/android/**'
+      - 'client/ios/**'
+      - 'client/linux/**'
+      - 'client/macos/**'
+      - 'client/web/**'
+      - 'client/windows/**'
+      - 'client/release/**'
+      - 'client/third_party/**'
+      - 'client/config/prod.json'
+      - 'agent/native/**'
+      - 'agent/windows/**'
+      - 'agent/macos/**'
+      - 'agent/linux/**'
+      - '.github/workflows/**'
+      - '.github/actions/**'
+      - '.github/release/**'
+      - 'pubspec.yaml'
+      - '**/pubspec.yaml'
+      - 'pubspec.lock'
+      - '**/pubspec.lock'
+      - 'agent/tool/pubspec_overrides*.yaml'
+      - 'agent/tool/release_*.dart'
+      - 'scripts/ci/list_test_shard.sh'
+      - 'scripts/ci/dart_sdk_version.txt'
+      - 'scripts/install.sh'
+      - 'scripts/install.ps1'
+      - 'scripts/release/**'
+      - 'scripts/sanad-dev'
+      - 'scripts/sanad-dev.ps1'
+      - 'agent/tool/build_whispercpp.*'
+      - 'agent/tool/ensure_native_stt.dart'
+      - 'agent/tool/package_windows_launcher.dart'
+      - 'agent/tool/stt_native_*.dart'
+      - 'release/**'
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+  # Called by release.yml for a tag and by Public CI for the daily schedule so
+  # the complete suite runs on that run's exact commit without a detached
+  # dispatch or a race with the release gate.
+  workflow_call:
 
 permissions:
   contents: read
@@ -34,12 +77,57 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
+  gate:
+    name: Decide whether the full macOS suite runs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - uses: actions/checkout@v6
+      - id: decide
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run=true
+          if [[ "$EVENT_NAME" == pull_request ]]; then
+            # Read labels at run time instead of from the event payload, so a
+            # re-run sees the label applied after the pull request opened.
+            label_status=0
+            scripts/ci/pr_label_check.sh "$PR_NUMBER" ci-full || label_status=$?
+            case "$label_status" in
+              0) run=true ;;
+              1) run=false ;;
+              *)
+                echo "::error::Could not determine whether pull request #$PR_NUMBER carries ci-full; refusing to guess." >&2
+                exit "$label_status"
+                ;;
+            esac
+          elif [[ "$EVENT_NAME" == workflow_call ]]; then
+            # A caller (a release tag or the daily Public CI schedule) owns the
+            # exact commit, so the complete suite must execute, never skip.
+            run=true
+          fi
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   agent-tests:
     name: Test agent macOS (${{ matrix.runner }} ${{ matrix.shard }}/4)
+    needs: gate
+    if: needs.gate.outputs.run == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      # D30 hosting envelope: at most two concurrent macOS jobs for the full
+      # suite, instead of fanning all eight shards out at once.
+      max-parallel: 2
       matrix:
         # Both published macOS architectures, on the same runners the release
         # matrix uses, so a macOS-only regression is caught on the merge commit.
@@ -72,10 +160,15 @@ jobs:
   # architecture, both reading the same `--isolated` listing `ci.yml` uses.
   agent-isolated:
     name: Test CWD-sensitive suites macOS (${{ matrix.runner }})
+    # Runs after the sharded suite so at most two macOS jobs are active at once
+    # (D30: two macOS jobs, four concurrent jobs overall).
+    needs: [gate, agent-tests]
+    if: needs.gate.outputs.run == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         runner: [macos-26, macos-15-intel]
     steps:
