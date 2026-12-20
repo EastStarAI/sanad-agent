@@ -121,7 +121,7 @@ Public CI is the only workflow with a schedule (`0 3 * * *`, daily on `main`).
 Every job's `if:` carries the guard in the form
 `github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent'`,
 so a fork skips the timer while normal pull-request runs still work there; the
-`Daily macOS full suite` dispatch job is canonical-repository only. No schedule
+`Dispatch the daily macOS full suite` job is canonical-repository only. No schedule
 anywhere in `.github/workflows/` may run faster than hourly.
 `release-surface-verifier.yml` has no timer: it runs on `workflow_run` after
 `Prepare stable release` and on `workflow_dispatch`.
