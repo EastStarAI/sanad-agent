@@ -167,51 +167,51 @@ Jev's dual-brain automation was inspected, so `jev-dual-brain-automation` stays 
   Plan 97 or three-role vocabulary; content and scripts (imported by `sanad-tester`) are untouched.
 
 ### G4 — Verification and delivery (20 min)
-- [ ] Run `LANG=en_US.UTF-8 ruby scripts/community/validate_governance.rb` and
-  `LANG=en_US.UTF-8 ruby scripts/community/simulate_workflows.rb` once on the final diff (baseline
-  only if diagnosing an existing failure); fix any failure caused by this diff.
-- [ ] Run the grounding fixtures from G3 and `git diff --check`.
-- [ ] Search the edited skill content for active obsolete vocabulary (`Plan ?97`, `three-role`,
-  `97x`, `Gate R0`); confirm none remains; assert no scope/artifact changes.
-- [ ] Confirm `agent/bundled_skills.json` and `agent/lib/capabilities/skills/generated_bundled_skills.dart`
+- [x] Run `LANG=en_US.UTF-8 ruby scripts/community/validate_governance.rb` and
+  `LANG=en_US.UTF-8 ruby scripts/community/simulate_workflows.rb` once on the final diff: both pass
+  (`43 labels, 27 YAML files, 3 contribution skills, 1 repository maintainer skill, 17 skill role
+  records`; `5 routes, 4 review paths, 8 lifecycle stages`).
+- [x] Grounding fixtures from G3 pass and `git diff --check` is clean.
+- [x] Search the edited skill content for active obsolete vocabulary (`Plan ?97`, `three-role`,
+  `97x`, `Gate R0`): none remains; skill names, role records, and scope are unchanged.
+- [x] Confirm `agent/bundled_skills.json` and `agent/lib/capabilities/skills/generated_bundled_skills.dart`
   are unchanged and no out-of-scope skill or role record was edited.
-- [ ] Review the complete diff; ordinary post-code Graphify refresh under `AGENTS.md:196` is
-  housekeeping only if the shell script changes.
-- [ ] Move this task file to `docs/plans/tasks/done/` and update `docs/llms.txt` in the final commit.
+- [x] Review the complete diff; `resolve_packet.sh` changed, but this tree carries no graphify rule
+  and no tracked graph, so no Graphify deliverable was produced.
+- [x] Move this task file to `docs/plans/tasks/done/` and update `docs/llms.txt` in the final commit.
 
 ## Acceptance Criteria
 
-- [ ] Given the edited skill content, when searched, then no active `Plan97`, `three-role`, `97x`,
+- [x] Given the edited skill content, when searched, then no active `Plan97`, `three-role`, `97x`,
   or `Gate R0` vocabulary remains, while skill names, role records, and scope are unchanged.
-- [ ] Given the four GitHub-related skills, when read, then `sanad-pull-request-lifecycle` is the
+- [x] Given the four GitHub-related skills, when read, then `sanad-pull-request-lifecycle` is the
   single owner of the landing sequence and the D16 backup push (failure surfaced as incomplete
   delivery) and the others point to it; `ruby scripts/community/validate_governance.rb` passes
   unchanged; a card/brief can convey explicit human authorization for named actions without
   granting it.
-- [ ] Given `sanad-pull-request-review`, when read, then reviewer identity and fail-closed/gap
+- [x] Given `sanad-pull-request-review`, when read, then reviewer identity and fail-closed/gap
   reporting align with the orchestrator, bounded explicitly authorized small repair is reserved to
   the reviewer, and the critic is read-only.
-- [ ] Given `sanad-contribution-triage`, when accepted team work is routed, then it hands off to
+- [x] Given `sanad-contribution-triage`, when accepted team work is routed, then it hands off to
   the Planner for a tracker card linked to the Issue, with a parent card, subtasks, and linked task
   files when the plan threshold is met; public routing and the no-mutation boundary are preserved.
-- [ ] Given reference grounding, when `resolve_packet.sh` runs without a local checkout, then it
+- [x] Given reference grounding, when `resolve_packet.sh` runs without a local checkout, then it
   returns an actionable status with no clone and no filesystem creation; an existing source still
   reports the inspected HEAD; a clean stale fixture refreshed by the SOP ends detached with no new
   local branch.
-- [ ] Given the D34 ledger, when read, then candidates, exact paths, inspected commits, verified
+- [x] Given the D34 ledger, when read, then candidates, exact paths, inspected commits, verified
   licence status, search terms, and the no-adoption conclusion are recorded (no credible Jev
   substitute inspected).
-- [ ] Given the final diff, when checked, then no bundled artifact, role record, validator, brief,
+- [x] Given the final diff, when checked, then no bundled artifact, role record, validator, brief,
   or out-of-scope skill changed, and `git diff --check` is clean.
 
 ## Definition of Done
 
-- [ ] Verification: governance validator and workflow simulation pass on the final diff; grounding
+- [x] Verification: governance validator and workflow simulation pass on the final diff; grounding
   fixtures pass; `git diff --check` clean; no bundled regeneration.
-- [ ] Documentation: edited skill files (and community docs only if a statement became stale)
-  updated in the same change.
-- [ ] Graph: ordinary post-code refresh only if `resolve_packet.sh` changed; no Graphify
-  deliverable.
-- [ ] Task file moved from `docs/plans/tasks/142-t21-skill-content-review.md` to
+- [x] Documentation: edited skill files updated in the same change; community docs were unchanged
+  because no statement became stale.
+- [x] Graph: no tracked graph in this tree and no Graphify deliverable.
+- [x] Task file moved from `docs/plans/tasks/142-t21-skill-content-review.md` to
   `docs/plans/tasks/done/142-t21-skill-content-review.md` and `docs/llms.txt` updated in the final
   commit.
