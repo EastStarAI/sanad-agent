@@ -1,0 +1,247 @@
+---
+base_branch: plan/142-agentic-workflow
+merge_into: plan/142-agentic-workflow
+estimate_lines: 120
+estimate_time: 2h
+---
+
+# Task 142 T19 — Graphify refresh
+
+## Goal
+
+Agents use a current, worktree-local Graphify code graph before they start work: the
+outdated tracked skill copy is replaced by a small tracked Sanad wrapper that loads the
+pinned, unmodified upstream skill installed from the manifest, the stale `AGENTS.md`
+graphify section is removed, a worktree reuses its parent branch's graph through an APFS
+copy plus one incremental code-only update, and the pinned tool installs itself when missing
+so work proceeds as planned.
+
+## Locked decisions and scope
+
+- Owner 2026-12-20: keep and adopt Graphify; roles = study, writer, reviewer; a missing
+  tool means install the pinned version and proceed (no skip-and-continue); our own wrapper
+  skill carries Sanad rules (Direction 2); reuse the parent branch's graph instead of
+  per-branch cold builds; document-indexing decision follows the STUDY-DELTA recommendation.
+  Adopt/ignore conclusion recorded once: adopt the unmodified upstream `skills/graphify`
+  from the manifest into each role's Sanad Home; a tracked Sanad wrapper is the only
+  repository copy; no `AGENTS.md` section and no shared writable graph.
+- Prerequisite: T10 is landed on the plan branch. The `graphify` row in
+  `agent/external_skills.json` is added by T19 (T10 created the manifest and the single
+  install recipe; no second recipe or installer): `id: graphify`,
+  `source: Graphify-Labs/graphify`, `tag: v0.9.131`,
+  `commit: 05849b4d4fca94a4cba8b70501346720246106ed`, `sub_path: skills/graphify`,
+  `license: Apache-2.0`, `license_file: LICENSE`,
+  `recipe: docs/agent_engine/capability_runtime.md#external-least-effort-skill-manifest`,
+  `roles: [study, writer, reviewer]`. T10's recipe verifies the tag resolves to that
+  commit. The `graphify` row is the single roles record for both the Home upstream skill
+  and the tracked wrapper (D35): the wrapper shares that row's `roles` record and invents
+  no second roles list; T20 records repository-skill roles in its own file, which T19 does
+  not create. No schema field, `--force`, or `--allow-flagged`; the upstream skill is never
+  edited and never installed with `graphify install`; nothing is added to
+  `agent/bundled_skills.json`.
+- Legal files: T10's single recipe must install/reproduce all three legal files from the
+  same commit beside the Home install (`LICENSE`, `NOTICE`, and `LICENSE-MIT`); T19 does
+  not copy them manually. If T10's recipe does not, the dependency is incomplete: suspend
+  G3 and record the required T10 recipe correction (pointing to its owner), rather than
+  declaring the proof passed.
+- Wrapper skill: tracked `.agents/skills/graphify/SKILL.md` (the only tracked file under
+  that directory; the old tracked `references/*.md` ×8, `.graphify_version`, and old
+  `SKILL.md` content are removed). Modeled on `.agents/skills/agent-browser/SKILL.md`: a
+  short Sanad stub whose frontmatter name is `graphify`, pointing at the upstream usage
+  guide installed from the manifest in the role's Sanad Home
+  (`$SANAD_HOME/skills/graphify/SKILL.md`, default `~/.sanad/skills/graphify/SKILL.md`) and
+  its `references/`, because Graphify 0.9.131 has no CLI command that prints its skill text.
+  Workspace skill precedence makes this wrapper the active `graphify` and shadows the Home
+  copy intentionally; the wrapper never copies upstream text. The wrapper carries only
+  Sanad overrides: pinned version check/install; start-of-task graph readiness, parent-copy
+  guard and incremental refresh; code-only policy (no semantic pipeline); roles loaded only
+  from the manifest `roles` record (D35); and the missing-guide and missing-tool fallback
+  instructions. It includes one Sanad authority sentence only ("source and tests decide;
+  direct `rg` remains authoritative for exact text"), no generic graph-vs-search usage
+  text, and no query command recipes. No graphify text is restored to `AGENTS.md`.
+- Missing upstream guide: if the pinned upstream guide (`$SANAD_HOME/skills/graphify/SKILL.md`)
+  is absent, report and save the missing prerequisite together with T10's recipe pointer,
+  do not run `graphify install`, do not use another checkout's copy, and continue with
+  direct source search; never treat the wrapper alone as loaded upstream usage.
+- Pinned tool: `graphify --version` must equal exactly `graphify 0.9.131`. If not, run the
+  pinned installer `uv tool install --force "graphifyy==0.9.131"` (fallback when `uv` is
+  absent: `pipx install --force "graphifyy==0.9.131"`) and re-check; proceed only on an
+  exact match. Exact match is a no-op (idempotent: no install runs when the version already
+  matches). On install failure, a still-wrong version, or missing `graphify` after install,
+  record the reason and install hint, mark the prerequisite missing, and continue with
+  direct source search (no graph query). Never an unpinned upgrade, never the upstream
+  skill's Step 1 installer, never `graphify install`. Self-install is allowed only from the
+  wrapper. The coordinator pre-provisions the pinned tool and Home skill for rollout; an
+  unavailable prerequisite leaves the affected proof open, not passed.
+- Graph readiness in a worktree: resolve the worktree root
+  (`git rev-parse --show-toplevel`) and refuse writes when `graphify-out` resolves outside
+  it; unset any inherited `GRAPHIFY_OUT` for the same invocation. Copy the base-branch
+  checkout's `graphify-out/` artifacts (`graph.json`, `manifest.json`,
+  `.graphify_labels.json`, `.graphify_root`, `GRAPH_REPORT.md`, `cache/`) with `cp -cRp` on
+  macOS APFS (clonefile copy-on-write), otherwise `cp -Rp`; a different filesystem or
+  unsupported target accepts the documented normal copy (record the actual copy mode). Then
+  run `GRAPHIFY_NO_BACKUP=1 GRAPHIFY_NO_AUTO_REFRESH=1 graphify update .` at task entry and
+  after code edits. Use only the checkout's own gitignored `graphify-out/`; never write
+  another checkout's graph. A parent graph is portable because node `source_file` and
+  manifest keys are repo-relative and the AST cache is keyed by relative path (versioned by
+  release, so the first 0.9.131 update re-extracts code once, free). Fall back to
+  `graphify extract . --code-only` only when no parent graph exists or the update fails.
+  Time-box each graph invocation to two minutes initially; never force-overwrite
+  (`--force` on a refresh).
+- Freshness before query: query the graph only after the update succeeds and a graph lookup
+  reflects the controlled edit or current manifest; if the update exits nonzero, the shrink
+  guard refuses, the two-minute time-box expires, or freshness cannot be established, record
+  the reason and switch to direct source search — never query the copied, failed, or stale
+  graph.
+- Document indexing: task graphs stay code-only. Reusing a parent graph keeps any existing
+  document layer only as an unverified byproduct for free and code-only `update` preserves
+  semantic nodes; no full semantic build, no LLM pipeline, no backend/API key in task runs.
+  Docs are read directly. (Owner accepts the cost if useful; STUDY-DELTA quantifies it and
+  recommends not building it now; fresh doc concepts would be one explicit, budgeted
+  operator run outside task gates with `docs/plans/**` and binaries excluded.)
+- D35: the orchestrator's shared load directive (T10) covers every manifest row: roles in
+  the `roles` record load the listed skills before work; Graphify's start-of-task readiness
+  lives in the wrapper, not duplicated in the brief. Direct role entries
+  (`sanad-agentic-developer`, `sanad-pull-request-review`) reuse T10's pointer pattern.
+- Out of scope: hosted MCP/`graphify-mcp`, git hooks, a full semantic doc rebuild, pruning
+  the primary checkout's `graphify-out/`, rewriting historical `docs/plans/tasks/**`, any
+  new installer/CLI/recipe, and the T20 repository-skill roles file. Changed active text
+  names no tracker product, identifier, or endpoint; no owner locale choice; English
+  agent-facing detail; no language hard-code.
+
+## Gates
+
+### G0 — Task file (10m, writer)
+- [x] Branch cut from the plan branch with T10 landed; this task file committed at
+      `docs/plans/tasks/142-t19-graphify-refresh.md` in the §2 format, including the
+      study's adopt/ignore conclusion recorded once (adopt upstream `skills/graphify` from
+      the manifest; tracked wrapper only; no AGENTS.md section; no shared writable graph),
+      with every critique edit applied.
+
+### G1 — Repo migration and wrapper stub (20m, writer)
+- [ ] `.agents/skills/graphify/` contains only the new tracked wrapper `SKILL.md`; the old
+      upstream-derived `SKILL.md`, 8 `references/*.md`, and `.graphify_version` are removed
+      (`git ls-files -- .agents/skills/graphify` lists only the wrapper). No dangling
+      tracked reference to the removed paths or to stale `/graphify` routing; valid CLI
+      mentions such as "Graphify update" stay.
+- [ ] Wrapper carries the Sanad rules in Locked decisions and a "Start here" pointer to the
+      manifest-installed upstream guide and `references/` in the role's Sanad Home; no
+      upstream text is copied and `graphify install` is forbidden. A diff/byte comparison
+      shows no extended upstream prose copied and no edits to the Home guide.
+- [ ] Root `AGENTS.md` `## graphify` section is absent in full; `rg -n -i graphify AGENTS.md`
+      is empty.
+- [ ] `agent/external_skills.json` gains the `graphify` row from Locked decisions per T10's
+      schema, including `recipe`; `agent/bundled_skills.json` unchanged.
+
+### G2 — Load directive, direct-entry pointers, bundled skill (20m, writer)
+- [ ] `sanad-orchestrator` shared load directive ("Brief boilerplate") covers every
+      `agent/external_skills.json` row whose `roles` record names the role, including
+      `graphify`: the wrapper and the pinned Home upstream guide are loaded before work,
+      and the wrapper's own start-of-task readiness applies before code navigation. No
+      Graphify query or startup rule is duplicated in the brief.
+- [ ] T10's direct-entry pointers in `sanad-agentic-developer` and
+      `sanad-pull-request-review` resolve the wrapper and the same shared directive at
+      writer and reviewer direct entry; widen the pointer wording only if necessary; no new
+      Graphify-specific rule copy and no router/mechanism change.
+- [ ] Regenerate the bundled orchestrator in the same commit:
+      `cd agent && fvm dart run tool/generate_bundled_skills.dart`; focused
+      `fvm dart test test/tool/generate_bundled_skills_test.dart` passes, plus bounded
+      `fvm dart analyze`.
+
+### Coordinator prerequisite (outside writer gates)
+- [ ] Provision `graphifyy==0.9.131` explicitly (`uv tool install --force
+      "graphifyy==0.9.131"`, or `pipx` fallback); record package provenance and
+      `graphify --version` = `graphify 0.9.131`. Provision the pinned Home skill in the
+      actual role Home using T10's recipe. Never install from a role outside the isolated
+      G4 self-heal proof. Unavailable prerequisites leave the affected proof open.
+
+### G3 — Home install proof (15–20m, coordinator verification)
+- [ ] On a fresh throwaway Home, run T10's single recipe against the Graphify row; verify
+      tag `v0.9.131` resolves to `05849b4d4fca94a4cba8b70501346720246106ed`; T10's recipe
+      must install/reproduce all three legal files from the same commit beside the Home
+      install (`LICENSE`, `NOTICE`, `LICENSE-MIT`); T19 does not copy them manually. If
+      T10's recipe does not, suspend G3 and record the required T10 recipe correction
+      (pointing to its owner), rather than declaring the proof passed.
+- [ ] Record installer provenance (`.sanad-skills.json`: source, commit as `ref`, sub-path,
+      scanner verdict); byte parity of installed `SKILL.md` and the full `references/` tree
+      with upstream at that commit; all three legal files present; neither skill nor notices
+      vendored or bundled in the repository. Verify roles from the manifest and actual role
+      loads, not from provenance. Remove only that throwaway Home; a fetch or scanner
+      failure leaves this proof open with the reason.
+
+### G4 — Route and graph proof (20–25m, verification after provisioning)
+- [ ] Bounded walkthrough in a fresh linked task worktree using that process's actual
+      `SANAD_HOME`: a study brief and the direct writer and reviewer entries resolve and load
+      the wrapper and the Home upstream guide; record the paths and skill entries actually
+      loaded and the resolved absolute guide path, and assert it is under the worktree-scoped
+      Home (or the explicitly chosen shared Home), not an unrelated `~/.sanad`. A role not in
+      the manifest `roles` record does not receive the Graphify directive.
+- [ ] Isolated-`SANAD_HOME` case with the Home guide removed: the wrapper records the
+      missing prerequisite with T10's recipe pointer, does not run `graphify install`, does
+      not use another checkout's copy, and continues with direct source search; the wrapper
+      alone is never treated as loaded upstream usage.
+- [ ] In one fresh linked scratch worktree (clearing `GRAPHIFY_OUT`): resolve the worktree
+      root and run the realpath guard (refuse writes when `graphify-out` resolves outside
+      it); copy the base-branch checkout's graph artifacts with `cp -cRp` on macOS APFS, or
+      `cp -Rp` otherwise, recording the actual copy mode and whether clonefile was used; run
+      `GRAPHIFY_NO_BACKUP=1 GRAPHIFY_NO_AUTO_REFRESH=1 graphify update .`; execute a
+      controlled code edit; show the graph lookup changes after a successful incremental
+      refresh; record elapsed times and local output size; confirm the primary checkout's
+      graph fingerprint is unchanged and `git status` adds only the edit; when no parent
+      graph exists, confirm the `graphify extract . --code-only` fallback.
+- [ ] Update-failure case: make the refresh fail or be refused (nonzero update, shrink
+      guard refusal, or two-minute time-box expiry) and verify the wrapper records the
+      reason, switches to direct source search, and runs no query against the copied,
+      failed, or stale graph; a successful update is never overwritten with `--force`.
+- [ ] Missing/wrong-version route with an isolated `PATH` and temporary uv tool dir: the
+      wrapper's pinned install provisions `0.9.131` and work proceeds; a wrong version is
+      replaced by the same pinned install; exact match is a no-op (idempotent); in a
+      failing/still-wrong case (install fails, or `PATH` still resolves a wrong/missing
+      binary) the wrapper records the reason and install hint, runs no query, performs no
+      unpinned upgrade, and never runs `graphify install`, falling back to direct source
+      search. Self-install is allowed only from the wrapper. No live model suite or
+      benchmark required.
+
+### G5 — Delivery (15m, writer)
+- [ ] `git diff --check`; generator `--check`; changed-text neutrality scan (no tracker
+      product/IDs/endpoints, no locale choice, English agent-facing, no language hard-code);
+      `scripts/lint_wiki.dart` if docs changed.
+- [ ] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated once; record
+      pass/open with evidence for every gate; never mark an unrun proof passed.
+
+## Acceptance Criteria
+- [ ] Given the manifest row, when T10's recipe runs in a fresh Home, then the tag resolves
+      to the recorded commit, provenance records source/commit/sub-path/verdict, the
+      unmodified upstream skill tree and all three legal files from the same commit are
+      present, and nothing Graphify is tracked as an upstream copy or bundled.
+- [ ] Given a fresh task worktree whose base-branch checkout has a graph, when a role in the
+      `roles` record starts work, then it resolves/loads the wrapper and Home guide, copies
+      the parent graph with the guarded copy (APFS clone where supported), and refreshes
+      incrementally; after a code edit a graph lookup reflects the change only after a
+      successful update, the primary graph is untouched, and no Git status noise appears;
+      with no parent graph it builds `graphify extract . --code-only`.
+- [ ] Given a missing or wrong-version CLI, when a role starts, then the wrapper installs
+      the pinned `graphifyy==0.9.131`, verifies `graphify --version`, and proceeds; exact
+      match is a no-op; a failed or still-wrong install is recorded and direct source
+      search is used without a stale query; no unpinned upgrade or `graphify install`
+      occurs.
+- [ ] Given a missing Home upstream guide, when a role starts, then the wrapper records the
+      missing prerequisite with T10's recipe pointer, does not run `graphify install` or use
+      another checkout's copy, and continues with direct source search.
+- [ ] Given a failed or unverifiable refresh, when the role would query the graph, then it
+      records the reason and queries nothing; source and tests decide.
+- [ ] Given the repository after the change, when active text is scanned, then `AGENTS.md`
+      has no graphify section, only the small wrapper is tracked under
+      `.agents/skills/graphify/`, no upstream skill files or router exist there, and the
+      wrapper carries the Sanad rules and Home guide pointer.
+- [ ] Automated coverage: existing focused bundled-skill generator test and `--check` for
+      the orchestrator edit; no new suite for deleted files or Markdown wording.
+
+## Definition of Done
+- [ ] Gate evidence exists for G0–G5 with pass/open recorded per gate, no duplicate command
+      lists here.
+- [ ] Only `sanad-orchestrator` (bundled) required regeneration; artifact and focused test
+      in the same commit; CI bundled `--check` green.
+- [ ] Owning docs updated only where needed (`docs/llms.txt`, task file); historical plans
+      untouched; no tracked upstream copy, router, or AGENTS.md graphify text.
+- [ ] Task plan moved to `docs/plans/tasks/done/`.
