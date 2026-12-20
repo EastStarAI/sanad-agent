@@ -31,9 +31,9 @@ only for unresolved choices and for each bulk-import batch (see "Bulk import").
 ## Language
 
 The owner's preference, recorded in the machine-local preferences, supplies the language for card
-summaries, decisions, and options. Agent-facing detail stays English. Never fix a language in this
-skill and never pretranslate an option; the "other answer" option is a meaning rendered in the
-owner's language, not an English UI literal.
+titles and summaries, decisions, and options. Agent-facing detail stays English. Never fix a
+language in this skill and never pretranslate an option; the "other answer" option is a meaning
+rendered in the owner's language, not an English UI literal.
 
 ## Comment badge
 
@@ -54,7 +54,7 @@ changed. Do not leave a given decision only in the conversation.
 The title and summary are for fast human reading; the rest is what the Coordinator and its
 sub-agents need to start.
 
-- **Title** — five to seven words, one change.
+- **Title** — five to seven words, one change, in the owner's language.
 - **Summary** — one to three lines in the owner's language: what changes and why.
 - **Details** — what agents need: scope, constraints, acceptance.
 - **Impact** — design, user experience, performance, security, developer and agent experience; say

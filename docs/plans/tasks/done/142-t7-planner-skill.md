@@ -81,7 +81,8 @@ manifest entry is used.
 ### G1 — Role boundary, owner dialogue, immediate-decision case (20m)
 - [x] Create `.agents/skills/sanad-planner/SKILL.md`: frontmatter `name: Sanad Planner`, description naming owner dialogue, cards, decisions, rank, and when to load it; state the role boundary (Planner shapes and writes cards/decisions/rank; never executes a task).
 - [x] Add the dialogue procedure: gather context → clarify → recommend → confirm unresolved owner choices. Do not re-ask for an already-given decision and do not require approval for D4 rank judgment.
-- [x] State the language rule: the owner preference supplies the language for summaries, decisions, and options; agent-facing detail stays English; no fixed owner-facing language or pretranslated option; the "other answer" option is a meaning rendered in the owner's language, not an English UI literal.
+- [x] State the language rule: the owner preference supplies the language for card titles and summaries, decisions, and options; agent-facing detail stays English; no fixed owner-facing language or pretranslated option; the "other answer" option is a meaning rendered in the owner's language, not an English UI literal.
+  - Review finding 6 (SHOULD-FIX) reopened this item: the title is owner-facing text (D8) and now takes the owner's language alongside the summary, decisions, and options.
 - [x] State the comment rule: apply the single shared badge contract owned in `sanad-orchestrator` §3 (one final line `Role — TAG`, case-insensitive match, nothing after it) to every agent tracker comment the Planner writes, never to a sub-agent comment; keep only the Planner tag source (four uppercase machine chars from the local tag registry + hyphen + four uppercase role chars, e.g. `MSTD-PLNR`).
   - Review finding 4 (SHOULD-FIX) reopened this item: the full badge grammar, matching, and watcher behavior now has one owner (`sanad-orchestrator` §3); the Planner references it and keeps only the tag source.
 - [x] Add a short paper case in the task file: a decision given in chat is recorded immediately on its canonical linked Decision card with no extra approval.
@@ -95,7 +96,8 @@ decision is recorded the waiting card returns to its prior status. The Planner d
 work — the Coordinator picks the card when its start condition holds.
 
 ### G2 — Card/decision templates and batch-import cases (25m)
-- [x] Compact card template (D8): focused title of five to seven words, one-to-three-line summary, details agents need, impact (design, user experience, performance, security, developer and agent experience), roles involved (extendable), Owner Review flag, links (issue URL, task file, branch, pull request), UI screenshot rule before `Owner Review`.
+- [x] Compact card template (D8): focused title of five to seven words and one-to-three-line summary in the owner's language, details agents need, impact (design, user experience, performance, security, developer and agent experience), roles involved (extendable), Owner Review flag, links (issue URL, task file, branch, pull request), UI screenshot rule before `Owner Review`.
+  - Review finding 6 (SHOULD-FIX) reopened this item: the card template now states the owner's language for the title as well as the summary.
 - [x] Compact decision template (D9): title, what it affects and what waits on it, options with the recommended one first, last option "other answer"; decisions ranked by how much of the workflow waits on them.
 - [x] Links and numbering: decision is its own card of type Decision linked to its card, never nested; plan = parent card with non-nested subtasks; dependencies use the waiting-on/blocking relation (D10); an issue-backed task number is the issue number, otherwise the tracker's custom task id, with no concrete ids in repository text (D11).
 - [x] Content split and reciprocal links (D12): card holds summary, decisions, status; task file holds gates and detail; each links to the other; refer to the existing task-file contract instead of repeating its merge fields.
@@ -122,7 +124,7 @@ approval of the next batch never carries over to this one.
 ## Acceptance Criteria
 
 - [x] Given the skill and the onboarding document, when an agent reads the skill, then it can create a D8 card, a linked D9 Decision card, set rank, and link the task file without further instruction and without tracker-specific commands in repository text.
-- [x] Given an owner preference for a language, when the Planner writes a summary, decision, or option, then that text renders in the owner's language and agent-facing detail stays English; no fixed owner-facing language or pretranslated option exists in the skill.
+- [x] Given an owner preference for a language, when the Planner writes a card title, summary, decision, or option, then that text renders in the owner's language and agent-facing detail stays English; no fixed owner-facing language or pretranslated option exists in the skill.
 - [x] Given a chat decision, when the owner gives it, then it is recorded immediately on the canonical linked Decision card with no re-approval; given a D4 rank judgment, when the Planner schedules, then it sets rank without approval.
 - [x] Given an unapproved import batch, then nothing is created or moved; given an approved batch, then exactly the ten items shown (title, short summary, priority rank) are created or moved and the next batch is confirmed fresh.
 - [x] Given a decision wait, when ranked in the decision view, then the decisions blocking the most workflow appear first, and the "other answer" option is last and rendered in the owner's language.
