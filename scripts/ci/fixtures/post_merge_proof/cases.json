@@ -672,6 +672,50 @@
         }
       ],
       "expect": {"complement": false, "proof": "", "proven": ""}
+    },
+    {
+      "name": "light-pr-proof-platform-push",
+      "description": "a valid light pull-request proof does not reduce a full-matrix platform push",
+      "sha": "__SAME__",
+      "full": true,
+      "routes": [
+        {
+          "match": "^repos/[^/]+/[^/]+/actions/workflows/ci\\.yml/runs\\?event=merge_group&head_sha=[0-9a-f]{40}&per_page=100$",
+          "body": {"workflow_runs": []}
+        },
+        {
+          "match": "^repos/[^/]+/[^/]+/commits/[0-9a-f]{40}/pulls$",
+          "body": [
+            {"number": 42, "head": {"sha": "__HEAD__", "ref": "docs/example"}, "base": {"ref": "main"}, "merged_at": "2026-11-10T12:00:00Z"}
+          ]
+        },
+        {
+          "match": "^repos/[^/]+/[^/]+/git/commits/[0-9a-f]{40}$",
+          "body": {"tree": {"sha": "__HEAD_TREE__"}}
+        },
+        {
+          "match": "^repos/[^/]+/[^/]+/compare/[0-9a-f]{40}\\.\\.\\.[0-9a-f]{40}$",
+          "body": {"status": "ahead"}
+        },
+        {
+          "match": "^repos/[^/]+/[^/]+/actions/workflows/ci\\.yml/runs\\?event=pull_request&head_sha=[0-9a-f]{40}&per_page=100$",
+          "body": {
+            "workflow_runs": [
+              {"id": 700, "head_sha": "__HEAD__", "head_branch": "docs/example", "event": "pull_request", "conclusion": "success", "run_started_at": "2026-11-10T11:00:00Z"}
+            ]
+          }
+        },
+        {
+          "match": "^repos/[^/]+/[^/]+/actions/runs/700/jobs\\?filter=all&per_page=100$",
+          "body": {
+            "jobs": [
+              {"name": "Analyze client", "conclusion": "success"},
+              {"name": "Validate docs and governance", "conclusion": "success"}
+            ]
+          }
+        }
+      ],
+      "expect": {"complement": false, "proof": "", "proven": ""}
     }
   ]
 }
