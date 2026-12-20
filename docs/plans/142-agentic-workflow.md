@@ -287,6 +287,23 @@ holds cards, decisions and status; each machine holds only its own disposable st
 
   A change to either vocabulary updates this table in the same change. (T32)
 
+### Tracker requirements (owner, 2026-12-21)
+- **D48 — Tracker capability reference.** The coordinator skill ships an on-demand reference file
+  that lists what a tracker must or should offer for this workflow, without naming a product
+  (D1). Each capability names the decision it serves and the fallback when it is missing, and the
+  file ends with a short yes/no checklist the coordinator walks through with the user when a
+  tracker is chosen. Required: an API with per-user keys of limited scope (the CLI is built on it,
+  D36); signed outgoing webhooks for card created or updated, comment and attachment (D7, D38);
+  custom statuses with free transitions (D2); a Decision card type (D9); custom fields of type
+  number, single list, multi list and boolean (D4, D8, D44, D47); tags compared case-insensitively
+  (D5); subtasks and a blocking relation (D10); comments carrying their author (D6); attachments
+  (D8, D32); saved filtered queries (D9, D40); import, export and backup (D28, T6). Preferred: a
+  readable and writable manual order (fallback: the `Rank` field, D4); a board view; phone
+  notifications (D37); right-to-left display in the owner's language; custom task numbers (D11);
+  event aggregation in a time window (D38); self-hosting or data ownership. Missing webhooks fall
+  back to local mode or a single catch-up read on wake (D7, D42). The mapping of each capability
+  to the tracker actually used stays in the machine-local onboarding document (T5). (T33)
+
 ## Tasks
 
 Every task is done by sub-agents; the coordinator only dispatches, verifies and lands. Roles
@@ -328,6 +345,7 @@ its short task file as its first step. Machine-local tasks change no repository 
 | T30 | Cross-role skills audit (D45): read-only study of all role skills for gaps, contradictions (Planner versus Coordinator first), responsibility losses and stale or duplicated rules; then writer → reviewer for the fixes | repository (plan branch) | study → writer → reviewer | every skill-changing task of this plan |
 | T31 | Coordinator status form (D46) in the coordinator skill, generic and language-neutral | repository (plan branch) | one agent → reviewer | T28 |
 | T32 | Labels mapping (D47): add the `Component` and `Platform` list fields to the tracker, CLI flags for them, and point the bulk import and the issue writer to the D47 table | machine-local + repository (plan branch) | one agent (browser) + writer → reviewer | T3, T25 |
+| T33 | Tracker capability reference (D48) as an on-demand file of the coordinator skill, with the yes/no checklist; the onboarding document maps it to the tracker in use | repository (plan branch) | writer → reviewer | T27, T28 |
 | T26 | One-command checklist for tracker mode (D40) in the tracker CLI, with caps, timeout, wrapped errors and stale snapshot | machine-local | one agent | T3, T14, T25 |
 
 Deferred to tracker cards: a machine-wide seat ceiling through one shared supervisor; a
@@ -352,7 +370,7 @@ portability report for other projects.
 
 ## Definition of Done
 
-- [ ] T1–T32 closed with their own evidence; deferred items exist as tracker cards.
+- [ ] T1–T33 closed with their own evidence; deferred items exist as tracker cards.
 - [ ] Skills updated in the same change as each rule; no rule duplicated across skills.
 - [ ] Focused tests and analyzers pass for repository tasks; hosted CI usage follows D14–D15.
 - [ ] This plan moved to `docs/plans/done/` and `docs/llms.txt` updated.
