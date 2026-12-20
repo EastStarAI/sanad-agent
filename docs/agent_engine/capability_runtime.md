@@ -206,7 +206,7 @@ run, or after the compiled bundle revision changes, the daemon reconciles those
 packages into `<SANAD_HOME>/skills/`. An unchanged start reads only the small
 managed-state revision and does not walk or hash skill directories. The bundle
 currently carries `skill-creator`, `find-skills`, `agent-browser`,
-`sanad-orchestrator`, `sanad-delegate`, and `delegate-task-supervisor`. A
+`sanad-orchestrator`, `sanad-planner`, `sanad-delegate`, and `delegate-task-supervisor`. A
 manifest skill may declare an `exclude` list (for example the supervisor's
 `test` and `evals` folders) so its own test fixtures stay out of the compiled
 bundle.
