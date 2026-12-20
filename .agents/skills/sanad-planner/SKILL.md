@@ -155,4 +155,6 @@ Moving existing work (old issues, local work items) into the tracker:
    rewording.
 4. Confirm fresh for the next batch; approval of one batch never carries to the next.
 
+Map imported Issue labels to card fields through the D47 table in `docs/plans/142-agentic-workflow.md`; do not restate it.
+
 For a mode switch, follow "Work-state mode".
