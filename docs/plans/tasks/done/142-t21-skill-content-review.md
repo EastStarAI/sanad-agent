@@ -69,13 +69,13 @@ evidenced stale content; Jev reviewed, unchanged.
 ## Gates
 
 ### G0 — Preflight and D34 search (20 min)
+- [x] D34 search: inspect the candidate ledger below at the pinned commits, verify licence status at
+  the inspected revision, record search terms and Sanad paths compared.
 - [x] Confirm the task number is free on the base branch, branches, and tracked task files
   (orchestrator §4).
 - [x] Confirm T10 baseline `94f4e071` is in the branch and its least-effort and inspected-revision
   changes are preserved (`docs/plans/tasks/done/142-t10-least-effort.md`).
 - [x] Confirm `agent/skill_roles.json` (T20) is present and untouched by this task.
-- [x] D34 search: inspect the candidate ledger below at the pinned commits, verify licence status at
-  the inspected revision, record search terms and Sanad paths compared.
 - [x] Record the merge decision and the narrower-alternative assessment above in this task file.
 
 #### D34 candidate ledger (inspected 2026-12-20)
@@ -102,9 +102,11 @@ triage skill repository`. Sanad paths compared: `.agents/skills/sanad-pull-reque
 Pins identify what was inspected; they do not pin reference work (D23/D34,
 `docs/plans/142-agentic-workflow.md:108–111,144–148`).
 
-Conclusion: none better among the candidates inspected; edit existing Sanad content in place for
-its repository-specific rules; no import or manifest entry. No credible external substitute for
-Jev's dual-brain automation was inspected, so `jev-dual-brain-automation` stays as is.
+Conclusion: none better among the candidates inspected for grounding, review, delivery, or triage;
+edit existing Sanad content in place for its repository-specific rules; no import or manifest entry.
+Limits: no credible external grounding candidate beyond the inspected ledger entries was inspected,
+and no credible external substitute for Jev's dual-brain automation was inspected; neither limit
+implies coverage beyond the ledger, and `jev-dual-brain-automation` stays as is.
 
 ### G1 — Developer and PR lifecycle (25 min)
 - [x] `sanad-agentic-developer`: §5 becomes a short pointer to `sanad-pull-request-lifecycle` as
@@ -121,6 +123,13 @@ Jev's dual-brain automation was inspected, so `jev-dual-brain-automation` stays 
 - [x] `sanad-pull-request-lifecycle`: replace "delegated three-role workflow" with Plan 142 role
   names; keep the first-accepted-gate Draft PR timing (owner decision), D15 CI-following text, and
   the `.github` label flow.
+- [x] `sanad-pull-request-lifecycle`: own the writer's commit and push once — commit inside the
+  owning checkout or worktree with a descriptive, plan-referenced message, then push the review
+  head to the authorized remote once before opening or updating the pull request, preserving
+  brief-specific local-mode push restrictions (backup remote only).
+- [x] `sanad-pull-request-lifecycle`: routing links from `sanad-pull-request-review` and
+  `sanad-contribution-triage` point to it as the delivery/landing owner without loading either
+  skill for landing or changing public intake.
 
 ### G2 — Review and repository maintainer (25 min)
 - [x] `sanad-pull-request-review`: remove Plan97/three-role/97x vocabulary (lines 8, 41, 45); align
@@ -143,8 +152,10 @@ Jev's dual-brain automation was inspected, so `jev-dual-brain-automation` stays 
   thresholds, public routing, mutation and label rules; do not authorize the issue writer to create
   cards or require public tracker links.
 - [x] `docs/operations/community_governance.md` / `docs/qa_maintenance/community_governance_qa.md`:
-  no statement became stale — the four skills are kept, the maintainer boundary and the public
-  contributor journey stay accurate — so no community-doc edit was made.
+  the duplicated landing sequence and old role wording in `community_governance.md` became stale
+  against the lifecycle pointer, so that paragraph now points to `sanad-pull-request-lifecycle`
+  (delegated landing agent runs it, coordinator verifies); `community_governance_qa.md` needed no
+  change.
 - [x] `sanad-reference-grounding`: replace `Gate R0` and "exhaust" language with the task's named
   gate and a bounded search only for a concrete evidence question; add the D20 "skip when no
   reference question exists" line; reconcile `references/evidence-packet-authoring.md`.
@@ -157,11 +168,14 @@ Jev's dual-brain automation was inspected, so `jev-dual-brain-automation` stays 
   list in T21.
 - [x] Grounding fixtures (local temp root outside the repository, deleted after the run): missing
   source returned exit 12, `status=source_unavailable`, `reason=source_checkout_missing`, an
-  actionable `action=` line, and created no source directory; an existing source returned
-  `status=ready` with `inspected_revision=<actual HEAD>` and `warning=source_revision_differs` for a
-  stale cited revision; a clean stale clone refreshed per the documented branchless procedure
-  (`fetch origin`, `checkout --detach origin/HEAD`) ended detached at the new HEAD with no local
-  branch added, and the resolver reported the new inspected HEAD.
+  actionable `action=` line, with the whole fixture tree unchanged in content and metadata and git
+  clean (no clone, no source directory, no evidence-store file or directory created, no network);
+  the authoring path still initializes the evidence store on `authoring_required`; an existing
+  source returned `status=ready` with `inspected_revision=<actual HEAD>` and
+  `warning=source_revision_differs` for a stale cited revision; a clean stale clone refreshed per
+  the documented branchless procedure (`fetch origin`, `checkout --detach origin/HEAD`) ended
+  detached at the new HEAD with no local branch added, and the resolver reported the new inspected
+  HEAD.
 - [x] `jev-dual-brain-automation` reviewed and intentionally unchanged: its ownership, phase,
   circuit-breaker, browser-adapter, and Sanad-integration rules align with Plan 142; it carries no
   Plan 97 or three-role vocabulary; content and scripts (imported by `sanad-tester`) are untouched.
@@ -209,8 +223,9 @@ Jev's dual-brain automation was inspected, so `jev-dual-brain-automation` stays 
 
 - [x] Verification: governance validator and workflow simulation pass on the final diff; grounding
   fixtures pass; `git diff --check` clean; no bundled regeneration.
-- [x] Documentation: edited skill files updated in the same change; community docs were unchanged
-  because no statement became stale.
+- [x] Documentation: edited skill files and the stale landing paragraph in
+  `docs/operations/community_governance.md` updated in the same change;
+  `docs/qa_maintenance/community_governance_qa.md` needed no change.
 - [x] Graph: no tracked graph in this tree and no Graphify deliverable.
 - [x] Task file moved from `docs/plans/tasks/142-t21-skill-content-review.md` to
   `docs/plans/tasks/done/142-t21-skill-content-review.md` and `docs/llms.txt` updated in the final

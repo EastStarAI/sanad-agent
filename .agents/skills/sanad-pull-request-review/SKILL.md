@@ -49,4 +49,4 @@ Route measurable maintainability, SRP, or large-file findings to the coordinator
 
 ## Mutation Boundary
 
-Do not merge, close linked work, dismiss reviews, approve your own sensitive change, or apply protected labels without explicit authorization from the responsible maintainer.
+Do not merge, close linked work, dismiss reviews, approve your own sensitive change, or apply protected labels without explicit authorization from the responsible maintainer. Delivery and landing are owned by `sanad-pull-request-lifecycle`; this skill is not the landing entry point.

@@ -106,7 +106,8 @@ list does not authorize an outside clone.
 
 The resolver never clones or fetches. When a packet cites a cataloged source and its local
 checkout is absent, it returns an actionable `status=source_unavailable` with
-`reason=source_checkout_missing` and makes no network call and creates no source directory. The
+`reason=source_checkout_missing` and makes no network call, creates no source directory, and writes
+nothing to the evidence store. The
 study agent checks the tracked curated list first and acquires a source outside the list only with
 the coordinator's approval. For an existing source the resolver records the actual inspected
 commit, and a cited revision that differs neither forces a checkout nor blocks.

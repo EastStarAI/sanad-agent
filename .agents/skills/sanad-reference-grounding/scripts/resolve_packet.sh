@@ -30,16 +30,20 @@ if ! git -C "$primary_root" check-ignore -q "$evidence_root"; then
   exit 4
 fi
 
-mkdir -p "$evidence_root/packets" "$evidence_root/runs"
 index_file="$evidence_root/packet-index.tsv"
 catalog_file="$evidence_root/source-catalog.tsv"
 packet_sources_file="$evidence_root/packet-sources.tsv"
 audit_index_file="$evidence_root/audit-index.tsv"
-touch "$index_file" "$catalog_file" "$packet_sources_file" "$audit_index_file"
+
+ensure_evidence_store() {
+  mkdir -p "$evidence_root/packets" "$evidence_root/runs"
+  touch "$index_file" "$catalog_file" "$packet_sources_file" "$audit_index_file"
+}
 
 packet_rel="$(
-  awk -F $'\t' -v wanted="$task_id" '$1 == wanted { print $2; found = 1 } END { if (!found) exit 1 }' "$index_file"
+  [[ -f "$index_file" ]] && awk -F $'\t' -v wanted="$task_id" '$1 == wanted { print $2; found = 1 } END { if (!found) exit 1 }' "$index_file"
 )" || {
+  ensure_evidence_store
   echo "status=authoring_required"
   echo "reason=packet_not_registered"
   echo "task_id=$task_id"
@@ -49,6 +53,7 @@ packet_rel="$(
 packet_path="$evidence_root/$packet_rel"
 
 if [[ ! -f "$packet_path" ]]; then
+  ensure_evidence_store
   echo "status=authoring_required"
   echo "reason=packet_file_missing"
   echo "task_id=$task_id"
@@ -57,8 +62,9 @@ if [[ ! -f "$packet_path" ]]; then
 fi
 
 source_rows="$(
-  awk -F $'\t' -v wanted="$task_id" '$1 == wanted { print; found = 1 } END { if (!found) exit 1 }' "$packet_sources_file"
+  [[ -f "$packet_sources_file" ]] && awk -F $'\t' -v wanted="$task_id" '$1 == wanted { print; found = 1 } END { if (!found) exit 1 }' "$packet_sources_file"
 )" || {
+  ensure_evidence_store
   echo "status=authoring_required"
   echo "reason=packet_sources_missing"
   echo "task_id=$task_id"
@@ -68,8 +74,9 @@ source_rows="$(
 while IFS=$'\t' read -r mapped_task source_id cited_revision; do
   [[ -z "$mapped_task" || "$mapped_task" == \#* ]] && continue
   catalog_row="$(
-    awk -F $'\t' -v wanted="$source_id" '$1 == wanted { print; found = 1 } END { if (!found) exit 1 }' "$catalog_file"
+    [[ -f "$catalog_file" ]] && awk -F $'\t' -v wanted="$source_id" '$1 == wanted { print; found = 1 } END { if (!found) exit 1 }' "$catalog_file"
   )" || {
+    ensure_evidence_store
     echo "status=authoring_required"
     echo "reason=source_catalog_entry_missing"
     echo "task_id=$task_id"
@@ -133,9 +140,11 @@ echo "task_id=$task_id"
 echo "packet=$packet_path"
 echo "fingerprint=sha256:$fingerprint"
 echo "run_records=$evidence_root/runs"
-while IFS=$'\t' read -r task_prefix audit_rel; do
-  [[ -z "$task_prefix" || "$task_prefix" == \#* ]] && continue
-  if [[ "$task_id" == "$task_prefix"* && -f "$evidence_root/$audit_rel" ]]; then
-    echo "navigation_aid=$evidence_root/$audit_rel"
-  fi
-done < "$audit_index_file"
+if [[ -f "$audit_index_file" ]]; then
+  while IFS=$'\t' read -r task_prefix audit_rel; do
+    [[ -z "$task_prefix" || "$task_prefix" == \#* ]] && continue
+    if [[ "$task_id" == "$task_prefix"* && -f "$evidence_root/$audit_rel" ]]; then
+      echo "navigation_aid=$evidence_root/$audit_rel"
+    fi
+  done < "$audit_index_file"
+fi
