@@ -5,7 +5,7 @@ Load this reference for a reusable one-message flow that selects a Sanad device 
 ## Canonical runner
 
 ```text
-.agents/skills/sanad-client-tester/scripts/sanad_conversation_workflow.py
+.agents/skills/sanad-tester/scripts/sanad_conversation_workflow.py
 ```
 
 Use `--help` only when a required argument is unknown or the runner contract is being developed; it is not a routine preflight command.

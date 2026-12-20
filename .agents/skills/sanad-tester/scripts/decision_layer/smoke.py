@@ -7,7 +7,7 @@ irreversible-authorization boundary - without any live runtime.
 
 Run from the repository root so the Jev client can find its key file:
 
-    PYTHONPATH=.agents/skills/sanad-client-tester/scripts \\
+    PYTHONPATH=.agents/skills/sanad-tester/scripts \\
       python3 -m decision_layer smoke --trace /tmp/decision-smoke.jsonl --out /tmp/decision-smoke.json
 """
 

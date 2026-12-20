@@ -67,7 +67,7 @@ chosen from a known, finite set:
 ## Module layout
 
 ```text
-.agents/skills/sanad-client-tester/scripts/decision_layer/
+.agents/skills/sanad-tester/scripts/decision_layer/
   modes.py        deterministic screen-mode classifier + detail refinement
   actions.py      the action table: scope per mode, tap/type, preconditions, irreversibility
   candidates.py   mode-scoped extractor: stable ids, enabled filter, structural pre-filter, cap 32, abstain/reobserve
@@ -216,20 +216,20 @@ but it is a one-shot phase: never retry it after an ambiguous outcome.
 
 ```bash
 # Read a screen without spending a model call: mode, evidence, candidate table.
-PYTHONPATH=.agents/skills/sanad-client-tester/scripts \
+PYTHONPATH=.agents/skills/sanad-tester/scripts \
   python3 -m decision_layer decide \
-  --snapshot .agents/skills/sanad-client-tester/tests/fixtures/snapshots/20-permission-card.json \
+  --snapshot .agents/skills/sanad-tester/tests/fixtures/snapshots/20-permission-card.json \
   --goal "Approve this file read for this one time only" --phase approve_once --explain
 
 # Decide with a real model, authorizing exactly one irreversible control.
-PYTHONPATH=.agents/skills/sanad-client-tester/scripts \
+PYTHONPATH=.agents/skills/sanad-tester/scripts \
   python3 -m decision_layer decide --snapshot <snapshot.json> \
   --goal "Approve this file read for this one time only" --phase approve_once \
   --expect-mode permission_card --authorize permission_option_once \
   --trace .agent/decision-trace.jsonl
 
 # Offline dry run with a scripted model: no network, no key.
-PYTHONPATH=.agents/skills/sanad-client-tester/scripts \
+PYTHONPATH=.agents/skills/sanad-tester/scripts \
   python3 -m decision_layer decide --snapshot <snapshot.json> --goal g --phase p \
   --model fake:abstain:1.0
 ```

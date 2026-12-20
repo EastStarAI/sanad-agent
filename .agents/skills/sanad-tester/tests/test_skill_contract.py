@@ -1,4 +1,5 @@
 import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -33,7 +34,11 @@ ROUTED_REFERENCES = {
     "references/multi-question-ui.md",
     "references/decision-layer-routing.md",
     "references/phone-simulator-testing.md",
+    "references/agent-cli.md",
 }
+
+DAEMON_SOP = "daemon-cli-live-acceptance.md"
+LINK = re.compile(r"\[[^\]]*\]\(([^)#]+)\)")
 
 
 class ClientTesterSkillContractTest(unittest.TestCase):
@@ -58,6 +63,28 @@ class ClientTesterSkillContractTest(unittest.TestCase):
         self.assertLessEqual(len(self.skill.splitlines()), 100)
         self.assertIn("Non-negotiable invariants", self.skill)
         self.assertIn("Routing table", self.skill)
+        for surface in ("| Surface |", "| Client UI |", "| Agent and CLI |", "| Mobile |"):
+            self.assertIn(surface, self.skill)
+        self.assertIn("references/agent-cli.md", self.skill)
+        self.assertIn("references/phone-simulator-testing.md", self.skill)
+        self.assertNotIn("../sanad-agentic-developer", self.skill)
+
+    def test_relative_links_resolve_to_existing_targets(self) -> None:
+        for document in (
+            SKILL_ROOT / "SKILL.md",
+            REFERENCES / "agent-cli.md",
+        ):
+            text = document.read_text(encoding="utf-8")
+            targets = LINK.findall(text)
+            self.assertTrue(targets, document)
+            for target in targets:
+                self.assertFalse(target.startswith(("http://", "https://")), target)
+                resolved = (document.parent / target).resolve()
+                self.assertTrue(resolved.is_file(), f"{document}: {target}")
+        agent_cli = (REFERENCES / "agent-cli.md").read_text(encoding="utf-8")
+        daemon_link = f"../../sanad-agentic-developer/references/{DAEMON_SOP}"
+        self.assertIn(daemon_link, agent_cli)
+        self.assertTrue((REFERENCES / daemon_link).resolve().is_file())
 
     def test_canonical_conversation_path_skips_redundant_preflight(self) -> None:
         self.assertIn("Canonical conversation fast path", self.skill)
@@ -120,6 +147,8 @@ class ClientTesterSkillContractTest(unittest.TestCase):
             "jev-conversation-automation.md",
             "multi-question-ui.md",
             "decision-layer-routing.md",
+            "phone-simulator-testing.md",
+            "agent-cli.md",
         )
         for name in names:
             self.assertTrue((REFERENCES / name).is_file(), name)
@@ -143,7 +172,7 @@ class ClientTesterSkillContractTest(unittest.TestCase):
         conversation = next(item for item in payload["evals"] if item["id"] == 4)
         self.assertEqual(
             conversation["expected_first_command"],
-            "python3 .agents/skills/sanad-client-tester/scripts/sanad_conversation_workflow.py",
+            "python3 .agents/skills/sanad-tester/scripts/sanad_conversation_workflow.py",
         )
         self.assertEqual(len(conversation["forbidden_preflight"]), 4)
         self.assertNotIn("additional_skill", conversation)

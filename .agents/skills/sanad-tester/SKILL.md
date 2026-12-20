@@ -1,11 +1,11 @@
 ---
-name: Sanad Client Tester
-description: Comprehensive testing and interactive verification protocol for the Sanad Flutter client, including analyzer, unit, widget, E2E, managed-runtime, phone simulator/emulator live testing, and agent-driven UI testing through the Dart VM Service. Use whenever validating Client changes, controlling a driver-enabled Sanad UI, testing conversations or connection switching, or selecting the correct Client verification boundary.
+name: Sanad Tester
+description: Testing and verification protocol for Sanad across Client UI, Agent and CLI, and Mobile (iOS simulator/Android emulator) surfaces, including analyzer, unit, widget, E2E, managed-runtime, daemon CLI acceptance, and agent-driven UI testing through the Dart VM Service. Use whenever validating Client or Agent changes, controlling a driver-enabled Sanad UI, testing conversations or connection switching, executing live daemon CLI acceptance, running live phone simulator or emulator tests, or selecting the correct verification boundary.
 ---
 
-# Sanad Client Tester
+# Sanad Tester
 
-Use this skill to select and execute the smallest reliable verification boundary for the Sanad Flutter Client. The main file owns invariants and routing only; load the focused reference that matches the task instead of reading every procedure.
+Use this skill to select and execute the smallest reliable verification surface for Sanad. The main file owns invariants and routing only; load the focused reference that matches the task instead of reading every procedure.
 
 ## Non-negotiable invariants
 
@@ -52,27 +52,27 @@ Load [`references/decision-layer-routing.md`](references/decision-layer-routing.
 
 Load only the references needed for the requested task:
 
-| Task | Required reference |
-| --- | --- |
-| Select analyzer, unit, widget, integration, or E2E coverage | [`references/automated-testing.md`](references/automated-testing.md) |
-| Inspect or control a live driver-enabled Client | [`references/interactive-ui-testing.md`](references/interactive-ui-testing.md) |
-| Run a live phone test on an iOS simulator or Android emulator | [`references/phone-simulator-testing.md`](references/phone-simulator-testing.md) |
-| Launch, discover, isolate, restart, or stop a managed runtime/worktree | [`references/runtime-and-worktrees.md`](references/runtime-and-worktrees.md) |
-| Verify local-to-cloud connection switching | [`references/connection-switching.md`](references/connection-switching.md) |
-| Send and verify one conversation through deterministic orchestration plus Jev | [`references/jev-conversation-automation.md`](references/jev-conversation-automation.md) |
-| Test multi-question `system.ask_user` parsing and navigation | [`references/multi-question-ui.md`](references/multi-question-ui.md) |
-| Decide whether a step belongs to the decision layer or the agent | [`references/decision-layer-routing.md`](references/decision-layer-routing.md) |
-| Execute live acceptance or multi-phase turns against a background daemon via CLI | [`../sanad-agentic-developer/references/daemon-cli-live-acceptance.md`](../sanad-agentic-developer/references/daemon-cli-live-acceptance.md) |
+| Surface | Task | Required reference |
+| --- | --- | --- |
+| Client UI | Select analyzer, unit, widget, integration, or E2E coverage | [`references/automated-testing.md`](references/automated-testing.md) |
+| Client UI | Inspect or control a live driver-enabled Client | [`references/interactive-ui-testing.md`](references/interactive-ui-testing.md) |
+| Client UI | Launch, discover, isolate, restart, or stop a managed runtime/worktree | [`references/runtime-and-worktrees.md`](references/runtime-and-worktrees.md) |
+| Client UI | Verify local-to-cloud connection switching | [`references/connection-switching.md`](references/connection-switching.md) |
+| Client UI | Send and verify one conversation through deterministic orchestration plus Jev | [`references/jev-conversation-automation.md`](references/jev-conversation-automation.md) |
+| Client UI | Test multi-question `system.ask_user` parsing and navigation | [`references/multi-question-ui.md`](references/multi-question-ui.md) |
+| Client UI | Decide whether a step belongs to the decision layer or the agent | [`references/decision-layer-routing.md`](references/decision-layer-routing.md) |
+| Agent and CLI | Execute live acceptance or multi-phase turns against a background daemon via CLI | [`references/agent-cli.md`](references/agent-cli.md) |
+| Mobile | Run a live phone test on an iOS simulator or Android emulator | [`references/phone-simulator-testing.md`](references/phone-simulator-testing.md) |
 
-For manual or custom live UI work, load both `interactive-ui-testing.md` and `runtime-and-worktrees.md`. For a phone live test on a simulator/emulator, add `phone-simulator-testing.md`: the app UI goes through `sanad-dev ui` and device-level control through `agent-device`. The canonical conversation fast path is the explicit exception: its bundled runner imports the reusable Jev layer programmatically, so loading the full Jev skill or manual UI/runtime references before execution is redundant. Load them only to design, modify, or diagnose custom automation.
+For manual or custom live UI work, load both `interactive-ui-testing.md` and `runtime-and-worktrees.md`. For a phone live test on a simulator/emulator, add `phone-simulator-testing.md`: the app UI goes through `sanad-dev ui` and device-level control through `agent-device`. A task that crosses surfaces loads each applicable surface reference. The canonical conversation fast path is the explicit exception: its bundled runner imports the reusable Jev layer programmatically, so loading the full Jev skill or manual UI/runtime references before execution is redundant. Load them only to design, modify, or diagnose custom automation.
 
 ## Boundary selection
 
-1. Classify the change surface before running anything.
+1. Classify the change surface before running anything: Client UI, Agent and CLI, or Mobile.
 2. Prefer static analysis and focused deterministic tests.
 3. Add full fast-suite coverage only for broad/shared changes.
 4. Add integration/E2E only for real socket, daemon/client, persistence, port, runtime-isolation, or other system boundaries that mocks cannot validate.
-5. Use a live driver-enabled Client last, when static tests cannot prove behavior or interactive/visual evidence is explicitly required.
+5. Use a live driver-enabled Client or live phone simulator/emulator last, only when static tests cannot prove behavior or interactive/visual evidence is explicitly required.
 
 ## Bundled resources
 
