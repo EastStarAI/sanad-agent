@@ -7,7 +7,7 @@ description: Standard operating procedure for isolated coding, verification, and
 
 Execute one well-defined task in an isolated worktree, prove its Definition of Done, and return a reviewable result without contaminating another active runtime.
 
-The implementer role loads the least-effort skill `ponytail` from the manifest `roles` record in `agent/external_skills.json` (recipe in `docs/agent_engine/capability_runtime.md`); the shared load directive and guardrails are in `sanad-orchestrator` §4 "Brief boilerplate".
+The implementer role loads every skill whose manifest `roles` record in `agent/external_skills.json` names it — including the least-effort skill `ponytail` and the tracked `graphify` wrapper with its Home upstream guide (recipe in `docs/agent_engine/capability_runtime.md`); the shared load directive and guardrails are in `sanad-orchestrator` §4 "Brief boilerplate".
 
 ## Role Boundaries
 

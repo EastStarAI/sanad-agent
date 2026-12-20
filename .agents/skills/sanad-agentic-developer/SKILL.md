@@ -7,7 +7,7 @@ description: Standard operating procedures for live and isolated Sanad developme
 
 Use this protocol to choose the correct development boundary, modify Sanad, verify the result, control the active runtime, and deliver reviewable changes.
 
-The writer role loads the least-effort skill `ponytail` from the manifest `roles` record in `agent/external_skills.json` (recipe in `docs/agent_engine/capability_runtime.md`); the shared load directive and guardrails are in `sanad-orchestrator` §4 "Brief boilerplate".
+The writer role loads every skill whose manifest `roles` record in `agent/external_skills.json` names it — including the least-effort skill `ponytail` and the tracked `graphify` wrapper with its Home upstream guide (recipe in `docs/agent_engine/capability_runtime.md`); the shared load directive and guardrails are in `sanad-orchestrator` §4 "Brief boilerplate".
 
 ## Progressive References
 

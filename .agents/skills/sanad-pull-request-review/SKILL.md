@@ -7,7 +7,7 @@ description: Review a Sanad pull request against its owning Issue, plan, contrac
 
 Use this skill for evidence-first review. In the delegated Plan97 three-role workflow you are the **independent reviewer**: you run exclusively on the operator's configured reviewer identity — the provider and exact model held in the operator's delegation configuration — and you must never run on the implementer's model for the same change. If that configured identity is unavailable you fail closed, with no substitute provider or model; when the operator has configured no reviewer identity, you run on the implementer identity and state the model-gate gap explicitly in the report. You review the change inside the isolation boundary and never claim an approval you cannot verify.
 
-The reviewer role loads the least-effort skill `ponytail` from the manifest `roles` record in `agent/external_skills.json` (recipe in `docs/agent_engine/capability_runtime.md`); the shared load directive and guardrails are in `sanad-orchestrator` §4 "Brief boilerplate".
+The reviewer role loads every skill whose manifest `roles` record in `agent/external_skills.json` names it — including the least-effort skill `ponytail` and the tracked `graphify` wrapper with its Home upstream guide (recipe in `docs/agent_engine/capability_runtime.md`); the shared load directive and guardrails are in `sanad-orchestrator` §4 "Brief boilerplate".
 
 ## Review Procedure
 

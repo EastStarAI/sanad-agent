@@ -141,19 +141,26 @@ so work proceeds as planned.
       (`python3 -m json.tool` succeeded).
 
 ### G2 — Load directive, direct-entry pointers, bundled skill (20m, writer)
-- [ ] `sanad-orchestrator` shared load directive ("Brief boilerplate") covers every
+- [x] `sanad-orchestrator` shared load directive ("Brief boilerplate") covers every
       `agent/external_skills.json` row whose `roles` record names the role, including
       `graphify`: the wrapper and the pinned Home upstream guide are loaded before work,
       and the wrapper's own start-of-task readiness applies before code navigation. No
       Graphify query or startup rule is duplicated in the brief.
-- [ ] T10's direct-entry pointers in `sanad-agentic-developer` and
+- [x] T10's direct-entry pointers in `sanad-agentic-developer` and
       `sanad-pull-request-review` resolve the wrapper and the same shared directive at
       writer and reviewer direct entry; widen the pointer wording only if necessary; no new
       Graphify-specific rule copy and no router/mechanism change.
-- [ ] Regenerate the bundled orchestrator in the same commit:
+      **Edit:** the same pointer wording also covers the existing pointer in
+      `sanad-subagent-developer` (implementer/writer entry) so all local writer entries
+      match; no new rule was copied.
+- [x] Regenerate the bundled orchestrator in the same commit:
       `cd agent && fvm dart run tool/generate_bundled_skills.dart`; focused
       `fvm dart test test/tool/generate_bundled_skills_test.dart` passes, plus bounded
       `fvm dart analyze`.
+      **Evidence:** generator wrote `lib/capabilities/skills/generated_bundled_skills.dart`
+      (8 skills, 63 files); `--check` printed `Bundled skills valid: 8 skills, 63 files,
+      b78fda8bb5f8e09b05fb0e5df5870ca2ae104a12f09d81c9e9e8936c1d325efc`; focused test
+      `+12: All tests passed!`; `fvm dart analyze` `No issues found!`.
 
 ### Coordinator prerequisite (outside writer gates)
 - [ ] Provision `graphifyy==0.9.131` explicitly (`uv tool install --force
