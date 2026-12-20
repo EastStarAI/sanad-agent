@@ -18,15 +18,16 @@ identifiers, endpoints, or commands into repository text.
 ## Work-state mode
 
 The first line of the coordinator's machine-local checklist is the mode line, `local` or `tracker`;
-read it before acting, and never force one mode. Everything below describes `tracker` mode. In
-`local` mode no tracker is involved, one machine serves the whole workflow, and the local
-work-items folder holds task detail; the intents then map as follows.
+read it before acting, and never force one mode. The rules below hold in both modes; in `local`
+mode no tracker is involved, one machine serves the whole workflow, the local work-items folder
+holds task detail, and only the tracker operations change, through this mapping:
 
 | Tracker intent | `local` equivalent |
 |---|---|
 | Read a card, query by tag | Read the matching task entry in the local work-items folder; on one machine no tag filter is needed. |
 | Create a card | A file in the local work-items folder. |
 | Create a Decision card | An entry under the owner's waits. |
+| Record an owner decision | Resolve its owner-waits entry and record the chosen option there at once, with no extra approval; the entry is canonical. |
 | Set rank | Queue order. |
 | Set status | A field on the task line. |
 | Link a card to its task file, branch, or pull request | The same links on the task line or in the task entry. |

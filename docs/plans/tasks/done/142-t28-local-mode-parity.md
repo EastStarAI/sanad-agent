@@ -65,12 +65,12 @@ machine without a tracker.
 
 ### G1 — Planner skill (20m)
 - [x] Add "Work-state mode" to `.agents/skills/sanad-planner/SKILL.md`: read the mode line before acting, never force a mode, `local` serves one machine, local work-items folder holds detail.
-- [x] Add the compact mapping table covering every intent the two skills use (read/query, create card, Decision card, rank, status, link, comment, attach, badge/tag, watcher wake-up) with the D42 equivalents; add the mode-switch lines (local → tracker bulk import, tracker → local tracker backup).
-- [x] Add the local-mode pointer to each tracker section without restating or replacing its rule.
+- [x] Add the compact mapping table covering every intent the two skills use (read/query, create card, Decision card, rank, status, link, comment, attach, badge/tag, watcher wake-up, owner decision) with the D42 equivalents; add the mode-switch lines (local → tracker bulk import, tracker → local tracker backup). Review r1 BLOCKER 1: the mapping lacked the local decision write and declared the text tracker-only — reopened, added the owner-decision row and "the rules below hold in both modes", re-ticked.
+- [x] Add the local-mode pointer to each tracker section without restating or replacing its rule. Review r1 BLOCKER 1: the blanket "everything below describes tracker mode" wording excluded the rules — reopened, removed it, re-ticked.
 
 ### G2 — Coordinator skill (20m)
-- [x] Rewrite `sanad-orchestrator` §7 for D39: one checklist, first line the mode line, `tracker` mode contents (runtime facts, standing permissions, configuration tables), `local` mode contents (plus active tasks, queue, owner waits, work decisions; work-items folder for detail), the owner's two commands unchanged, no second checklist, no template.
-- [x] Point §1's wake entry, §2's work cycle, §3's comment rule, and §7 to the mapping; in `local` mode the coordinator wakes on owner messages and supervisor events and the external event source stays off.
+- [x] Rewrite `sanad-orchestrator` §7 for D39: one checklist, first line the mode line, `tracker` mode contents (runtime facts, standing permissions, configuration tables), `local` mode contents (plus active tasks, queue, owner waits, work decisions; work-items folder for detail), the owner's two commands unchanged, no second checklist, no template. Review r1 BLOCKER 2: the opening listed contents and the mode paragraph did not retire the work-items folder in tracker mode — reopened, opening keeps only ownership and standing rules, the mode paragraph is the sole contents rule (tracker keeps neither the local work sections nor the work-items folder; local keeps both), re-ticked.
+- [x] Point §1's wake entry, §2's work cycle, §3's comment rule, and §7 to the mapping; in `local` mode the coordinator wakes on owner messages and supervisor events and the external event source stays off. Review r1 BLOCKER 1: §2 and §7 told local mode to bypass the cycle — reopened, both now say only the tracker operations are substituted while the rules hold, re-ticked.
 - [x] Keep D1 neutrality and make no rule that competes with the existing text.
 
 ### G3 — Regeneration and bounded verification (20m)
@@ -86,6 +86,12 @@ machine without a tracker.
 - `cd agent && fvm dart analyze` → no issues found.
 - `LANG=en_US.UTF-8 ruby scripts/community/validate_governance.rb` → `Governance artifacts valid: 43 labels, 27 YAML files, 3 contribution skills, 1 repository maintainer skill, 17 skill role records.`
 - Diff scan for tracker product names, URLs, absolute or home paths, and emails → none; Arabic-literal scan → none; `git diff --check` → clean.
+
+#### Review r1 evidence
+
+- BLOCKER 1: `.agents/skills/sanad-planner/SKILL.md:20–30` now says the rules hold in both modes and only tracker operations change through the mapping; the table adds the "Record an owner decision" row (resolve the owner-waits entry and record at once, entry canonical). `.agents/skills/sanad-orchestrator/SKILL.md:25` and `:89` say only the tracker operations of §2 are substituted; its rules still hold.
+- BLOCKER 2: `.agents/skills/sanad-orchestrator/SKILL.md:83–85` opening keeps only ownership and standing rules, names the mode paragraph as the sole contents rule, and the mode paragraph states tracker mode keeps neither the local work sections nor the work-items folder while local mode keeps both; one checklist, first-line mode, and the two compaction instructions unchanged.
+- Rerun after r1: generator `8 skills, 63 files`, generator test 12 passed, governance valid, `git diff --check` clean.
 
 ### G4 — Delivery (15m)
 - [x] Merge the latest `plan/142-agentic-workflow` and resolve conflicts, rerunning the G3 checks after.

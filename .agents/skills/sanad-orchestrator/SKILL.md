@@ -22,7 +22,7 @@ Run a situation check at session start, after every compaction, before dispatchi
 
 ## 2. Tracker work cycle
 
-The board has eight statuses: `Backlog`, `To Do`, `In Progress`, `Decision`, `Blocked`, `Agentic Review`, `Owner Review`, `Closed`. A bug is a card type or tag, never a status. This cycle is `tracker` mode; in `local` mode, follow the mapping in `sanad-planner` ("Work-state mode").
+The board has eight statuses: `Backlog`, `To Do`, `In Progress`, `Decision`, `Blocked`, `Agentic Review`, `Owner Review`, `Closed`. A bug is a card type or tag, never a status. The cycle's rules hold in both modes; in `local` mode only its tracker operations are substituted through the mapping in `sanad-planner` ("Work-state mode").
 
 - **Pick from your own tag.** Take cards carrying this coordinator's tag whose start condition holds: cards in `To Do` by priority first, then by a rank inside the column — read-only, because the Planner sets rank and the owner's change wins — or a `bug` card wherever it sits.
 - **Start.** Setting the card to `In Progress` is the first execution write, before any work begins.
@@ -80,13 +80,13 @@ The board has eight statuses: `Backlog`, `To Do`, `In Progress`, `Decision`, `Bl
 
 ## 7. Private coordinator checklist
 
-The coordinator keeps one private checklist outside the public repository: configuration, live state, decisions, tasks, and a `User & machine` section for the owner's preferences and permissions, this machine's paths, homes, and ports, and user-specific standing rules. Generic standing rules live in this skill and change through a pull request; the checklist repeats no rule and states no rule of its own — a generic standing rule that needs permission says "unless a decision in force covers it".
+The coordinator keeps one private checklist outside the public repository. Generic standing rules live in this skill and change through a pull request; the checklist repeats no rule and states no rule of its own — a generic standing rule that needs permission says "unless a decision in force covers it". The mode paragraph below is the sole rule for what the checklist holds.
 
-The checklist's first line is the mode line, `local` or `tracker`; read it before acting, and never force a tracker. In `tracker` mode the checklist holds only this machine's runtime facts, the owner's standing permissions, and the configuration tables, and the card is canonical for work state. In `local` mode it also holds active tasks, the queue, owner waits, and work decisions, and the local work-items folder holds task detail. The owner's two commands are the same in both modes: update the checklist before compaction, and read this skill and the checklist after it.
+The checklist's first line is the mode line, `local` or `tracker`; read it before acting, and never force a tracker. In `tracker` mode the checklist holds only this machine's runtime facts, the owner's standing permissions, and the configuration tables; it keeps neither the local work sections nor the work-items folder, and the card is canonical for work state. In `local` mode it keeps both: the checklist also holds active tasks, the queue, owner waits, and work decisions, and the local work-items folder holds task detail. The owner's two commands are the same in both modes: update the checklist before compaction, and read this skill and the checklist after it.
 
 The machine-local coordinator files in Markdown with fixed headings and tables (machine, owner preferences, decision log) will hold that content; T14 performs the move. Until then, keep the current private checklist workflow as it is: the existing checklist's own section map stays its structure pointer, and no second checklist is created.
 
-In `local` mode, follow the mapping in `sanad-planner` ("Work-state mode") instead of the tracker cycle in §2. It also carries the mode switch: `local` → `tracker` by bulk import, `tracker` → `local` from the tracker backup.
+In `local` mode only the tracker operations of §2 are substituted through the mapping in `sanad-planner` ("Work-state mode"); its rules still hold. The mapping also carries the mode switch: `local` → `tracker` by bulk import, `tracker` → `local` from the tracker backup.
 
 ## 8. On-demand skill inheritance
 
