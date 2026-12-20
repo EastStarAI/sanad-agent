@@ -30,6 +30,7 @@ holds task detail, and only the tracker operations change, through this mapping:
 | Create a Decision card | An entry under the owner's waits, identified as `W<n>`. |
 | Record an owner decision | Resolve its owner-waits entry and record the chosen option there at once, with no extra approval; the entry is canonical. |
 | Set rank | Queue order. |
+| Set Size and Points | The task file frontmatter (`size`, `weight`, `estimate_time`, `estimate_rationale`), see "Estimation". |
 | Set status | A field on the task line. |
 | Link a card to its task file, branch, or pull request | The same links on the task line or in the task entry. |
 | Link a parent card and its subtasks | A `parent: T<n>` field on the subtask's task line; the parent needs no child list, and a subtask never carries children. |
@@ -55,6 +56,33 @@ the tracker backup. The Coordinator reads the same mode line, and `sanad-orchest
 
 Your own scheduling judgment and recording a decision the owner just gave need no approval. Ask
 only for unresolved choices and for each bulk-import batch (see "Bulk import").
+
+## Estimation
+
+Before work starts, when you shape or schedule a card, set its size class (`S`, `M`, `L`), its
+weight (1, 2, 3, 5, 8, 13), the expected time and a short rationale. Judge by the criteria, not by
+a feeling: areas and files touched, unknowns, risk areas (concurrency, security, install, data
+loss weigh more), roles needed, and tests. Compare with the anchor tasks first.
+
+- **Anchors.** Three or four finished tasks, for example weight 1, 3 and 8, each with its
+  rationale and actual time, are the fixed comparison for every new estimate. They live in the
+  machine-local reference `<delegate-root>/estimation-anchors.md`, named by symbolic path. Read
+  it before estimating; replace an anchor only when the owner agrees (a Decision card in
+  `tracker` mode, an owner-waits entry in `local` mode).
+- **Where the values go.** In `tracker` mode the card's `Size` and `Points` fields carry the size
+  and weight, and the expected time and rationale go in the card details. In `local` mode they are
+  the task file's frontmatter fields (`size`, `weight`, `estimate_time`, `estimate_lines`,
+  `estimate_rationale`), as the mapping above says.
+- **Frozen first estimate.** The first estimate is never edited; a later re-estimate is a separate
+  field with its reason (`reestimate_time`, `reestimate_weight`, `reestimate_reason`).
+- **Weight 8 or more** splits the task or makes it a plan; do not schedule it as one task.
+- **Weight is not priority or rank.** Weight is effort, complexity, uncertainty and risk; rank is
+  how much of the workflow waits on a card, and priority is the order the Coordinator picks in.
+
+At landing the Coordinator fills the task file's timing table. The calibration report
+(`timing-report.mjs calibrate` in `delegate-task-supervisor`) gives, per weight, the median actual
+time per role with its spread and the areas repeatedly under- or over-estimated; use it to keep the
+anchors honest, never as a promise.
 
 ## Language
 

@@ -388,6 +388,7 @@ A terminal status means the relay exited; it does not prove correctness. Follow 
 - `scripts/supervisor-worker/requests.mjs` — `createRequestHandler`: control request processing (`cancel`, `continue`, `steer`, `retry`, `add`, `enqueue`, `set-concurrency`, `close`) and auto-retry evaluation; `continue` rewrites the delta brief and, with `--new-session`, strips the session pin the session owner later restores.
 - `scripts/bootstrap.mjs` — discover and check delegate skills or implementer CLIs (`opencode`, `agy`, `sanad`).
 - `scripts/watch-once.mjs` — race-safe event-driven wait for intervention (`needs_input`, `needs_permission`) or terminal transitions.
+- `scripts/timing-report.mjs` — read-only per-task timing table from the run records and test-queue job records (D43): role, model, active and waiting minutes, mapped wait reason, estimate versus actual; `calibrate` aggregates the timing tables of finished task files per weight.
 - `scripts/supervisor-events.mjs` — the shared journal vocabulary: terminal states, actionable notices, and the `watch-once` wake set.
 - `scripts/supervisor-stalls.mjs` — the stall policy both the worker and `status` import: the artifact signatures that count as progress, the silence verdict measured from the latest signal, and the queue verdict that separates `awaiting_slot` from `launch_pending` and `slots_frozen`.
 
