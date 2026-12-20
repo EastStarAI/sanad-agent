@@ -122,20 +122,20 @@ is touched later (then regenerate with `agent/tool/generate_bundled_skills.dart`
 Estimate: ~350 lines and 2 hours hands-on plus the elapsed trial; a signal only (D22).
 
 ### G1 — Settings and slot lifecycle proof (25–30 min)
-- [ ] Settings: read/write `~/.sanad/dev/test-runner/settings.json`
+- [x] Settings: read/write `~/.sanad/dev/test-runner/settings.json`
   (`{"queue":"on|off","limit":N}`) through the owner-only atomic secure runtime file
   boundary; unset settings resolve to switch off; limit is a positive integer, with the
   trial value set explicitly (no formula). Refuse a settings change while any slot is held
   (settings-command exit status `75`); an unwritable or invalid state root fails with a
   diagnostic and exit status `74`; usage errors exit `64`; unsupported host/package/FVM
   contexts exit `69`.
-- [ ] Serialize settings and admission through one existing lock primitive: a coordination
+- [x] Serialize settings and admission through one existing lock primitive: a coordination
   lock (`TestQueueOsLock`) covers the short settings read plus slot acquisition and every
   settings mutation. Admission acquires its slot before releasing the coordination lock; a
   settings mutation checks for held slots and writes under the same lock; the coordination
   lock is never held for the test's lifetime. The clear refusal must not rely only on a
   sampled busy count.
-- [ ] Slot lifecycle: reuse `TestQueueOsLock`; a dedicated holder process, independent of
+- [x] Slot lifecycle: reuse `TestQueueOsLock`; a dedicated holder process, independent of
   the invoking CLI, owns the slot lock, starts and waits for the complete test child-process
   tree, and releases the lock only after that tree is gone. Prove this smallest supported
   lifecycle first with a process probe at limit 1 (kill the invoking CLI while its test
@@ -143,13 +143,13 @@ Estimate: ~350 lines and 2 hours hands-on plus the elapsed trial; a signal only 
   eventual admission after it exits), across processes and across worktrees. If
   implementation proof rejects this holder mechanism, stop and return to design rather
   than weaken the no-overlap check.
-- [ ] A permanent state error (unwritable or invalid state root, or an impossible lock
+- [x] A permanent state error (unwritable or invalid state root, or an impossible lock
   open) fails clearly with a diagnostic and non-zero exit rather than waiting forever.
   One wait notice is printed when all slots are busy; polling is bounded to normal
   waiting, and no stale-holder reclaim or deletion of lock files exists.
 
 ### G2 — Command, wrapper, and supported contexts (25–30 min)
-- [ ] Add `sanad-dev test` with two distinct command forms: a **settings command**
+- [x] Add `sanad-dev test` with two distinct command forms: a **settings command**
   (`sanad-dev test --queue on|off [--limit N]`, `sanad-dev test --limit N`, and bare
   `sanad-dev test --queue` to print the switch, limit, state path, and busy slots) that
   changes or prints machine settings and exits, allowed to change settings only while
@@ -158,19 +158,19 @@ Estimate: ~350 lines and 2 hours hands-on plus the elapsed trial; a signal only 
   invocation. Runner options (`--queue`, `--limit`) before the test arguments are rejected
   on a test invocation with a clear message; `--` ends runner options and passes everything
   after it verbatim. Test arguments stay in the caller's worktree and are never rewritten.
-- [ ] Package resolution selects `fvm flutter test` under `client/` and `fvm dart test`
+- [x] Package resolution selects `fvm flutter test` under `client/` and `fvm dart test`
   under `agent/`, `scripts/sanad_dev/`, `scripts/workflow_guards/`, `release/contract/`,
   and `shared/*/`; any other directory, Windows, or a missing FVM is rejected clearly.
   Extend the `scripts/sanad-dev` wrapper's source-run bypass (beside the `test-queue`
   state commands) so the command runs from package source through FVM without the
   prepared runtime CLI.
-- [ ] Public wrapper smoke from nested Client and Agent package directories in a linked
+- [x] Public wrapper smoke from nested Client and Agent package directories in a linked
   worktree, using `sanad-dev` on PATH (not `./scripts/sanad-dev` from inside `client/`):
   a process probe verifies the working directory, FVM and package command selection,
   literal argument passthrough (including after `--`), bounded output, and exit code.
 
 ### G3 — Focused regression checks (25–30 min)
-- [ ] Focused regression run for the cap, kill, queue-off, and settings cases: queue off
+- [x] Focused regression run for the cap, kill, queue-off, and settings cases: queue off
   starts immediately with no slot and ordinary scheduling; queue on admits at most `limit`
   concurrent runner-managed workloads and waits beyond it; the limit-1 kill-invoking-runner
   probe shows no overlap and eventual admission; a settings change is refused while busy
@@ -179,11 +179,11 @@ Estimate: ~350 lines and 2 hours hands-on plus the elapsed trial; a signal only 
   sampled busy count; a test invocation cannot override the stored limit; exit codes are
   preserved; output is bounded to the last five lines plus one summary line naming the
   bounded log path.
-- [ ] Records append safely from concurrent runs into owner-only storage with only
+- [x] Records append safely from concurrent runs into owner-only storage with only
   trial-needed fields (run and wait timing, capacity at start and end, exit/failure,
   package kind, switch, limit, slot); diagnostics are bounded logs with a fixed retention
   count; history is bounded.
-- [ ] Tests use process probes and an isolated test-only state fixture: no real Flutter or
+- [x] Tests use process probes and an isolated test-only state fixture: no real Flutter or
   Dart test suites and no network.
 
 ### G4 — Contracts, skills, and docs (25–30 min)

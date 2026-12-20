@@ -465,6 +465,13 @@ test_queue_state_command() {
   esac
 }
 
+# The shared test runner runs from package source through FVM because it must
+# work without a prepared runtime CLI or another component's package setup.
+shared_test_runner_command() {
+  [ "${1:-}" = test ] || return 1
+  return 0
+}
+
 run_test_queue_state_cli() {
   command -v fvm >/dev/null 2>&1 || {
     echo 'FVM is not installed. Run: sanad-dev install' >&2
@@ -550,6 +557,10 @@ main() {
       ;;
   esac
   if test_queue_state_command "$@"; then
+    run_test_queue_state_cli "$@"
+    return
+  fi
+  if shared_test_runner_command "$@"; then
     run_test_queue_state_cli "$@"
     return
   fi
