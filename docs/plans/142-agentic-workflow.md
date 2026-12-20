@@ -139,6 +139,12 @@ holds cards, decisions and status; each machine holds only its own disposable st
   recorded in the owner's machine-local preferences; agent-facing detail stays in English.
   Skills never hard-code a language. (T7)
 
+- **D34 — Similar skills first.** Before writing or rewriting a skill, the task's first gate
+  searches for similar published skills (skill registries, popular skill repositories, the local
+  reference clones) and the existing skills of this repository, then adopts or adapts the best
+  material; anything written from scratch states why in the task file. External skills that are
+  adopted whole are installed from the manifest (D20), never copied. (T7, T8, T10, T11)
+
 ## Tasks
 
 Every task is done by sub-agents; the coordinator only dispatches, verifies and lands. Roles
@@ -155,11 +161,11 @@ its short task file as its first step. Machine-local tasks change no repository 
 | T4 | Watcher: local Git repository, case-insensitive tags, badge skipping, inbox health check and catch-up, per-user read keys | machine-local | writer → reviewer (security) | T3 |
 | T5 | Onboarding document on the tracker with the zipped watcher (non-secret keys only) | machine-local | one agent | T4 |
 | T6 | Tracker backup: built from the inbox event log plus a one-time export, local only, no repeated full fetches | machine-local | one agent | T4 |
-| T7 | Planner role skill: dialogue, card and decision templates, creation on the tracker | repository (plan branch) | writer → reviewer | T3 |
-| T8 | Coordinator skill update: pull order, status cycle, badge, linked decisions, Owner Review, release card, hotfix path | repository (plan branch) | writer → reviewer | T3 |
+| T7 | Planner role skill: dialogue, card and decision templates, creation on the tracker | repository (plan branch) | study of similar skills → writer → reviewer | T3 |
+| T8 | Coordinator skill update: pull order, status cycle, badge, linked decisions, Owner Review, release card, hotfix path | repository (plan branch) | study of similar skills → writer → reviewer | T3 |
 | T9 | Task-file template: merge-target keys, size estimate, OS-testing flag, UI screenshot | repository (plan branch) | one agent | — |
-| T10 | Least effort: external-skill manifest entry, existing-path-first rule, reference-project list, drop commit pinning | repository (plan branch) | one agent | — |
-| T11 | General tester skill | repository (plan branch) | writer → reviewer | — |
+| T10 | Least effort: external-skill manifest entry, existing-path-first rule, reference-project list, drop commit pinning | repository (plan branch) | study of similar skills → writer | — |
+| T11 | General tester skill | repository (plan branch) | study of similar skills → writer → reviewer | — |
 | T12 | Shared test runner: one command, queue switch, then a one-day trial and report | repository (`main`) | study → writer → reviewer, then a one-day trial | — |
 | T13 | Supervisor single-instance guard | repository (`main`) | one agent | — |
 | T14 | Machine-local coordinator files in Markdown and the move of today's checklist content into them | machine-local | one agent | T8 |
