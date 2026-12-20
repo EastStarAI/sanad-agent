@@ -15,6 +15,30 @@ link, comment, attach, query by tag. The machine-local onboarding document maps 
 concrete operation and field names for this machine's tracker. Never write tracker product names,
 identifiers, endpoints, or commands into repository text.
 
+## Work-state mode
+
+The first line of the coordinator's machine-local checklist is the mode line, `local` or `tracker`;
+read it before acting, and never force one mode. The rules below hold in both modes; in `local`
+mode no tracker is involved, one machine serves the whole workflow, the local work-items folder
+holds task detail, and only the tracker operations change, through this mapping:
+
+| Tracker intent | `local` equivalent |
+|---|---|
+| Read a card, query by tag | Read the matching task entry in the local work-items folder; on one machine no tag filter is needed. |
+| Create a card | A file in the local work-items folder. |
+| Create a Decision card | An entry under the owner's waits. |
+| Record an owner decision | Resolve its owner-waits entry and record the chosen option there at once, with no extra approval; the entry is canonical. |
+| Set rank | Queue order. |
+| Set status | A field on the task line. |
+| Link a card to its task file, branch, or pull request | The same links on the task line or in the task entry. |
+| Comment | A note in the task entry; no badge. |
+| Attach a file | Keep the file beside the task entry and name its path there. |
+| Badge, tag | Not needed. |
+| Watcher wake-up | The owner's messages and supervisor events; the supervisor's external event source stays off. |
+
+Switching modes: `local` → `tracker` uses the bulk import below; `tracker` → `local` restores from
+the tracker backup. The Coordinator reads the same mode line, and `sanad-orchestrator` points here.
+
 ## Dialogue with the owner
 
 1. **Gather context** — ask open questions first and let the owner give the whole picture before
@@ -42,12 +66,16 @@ case-insensitive match, nothing after it — to every agent tracker comment you 
 sub-agent comment. Your Planner tag is the four-character machine part from the machine-local tag
 registry, a hyphen, and the four role characters `PLNR` (for example `MSTD-PLNR`).
 
+In `local` mode see "Work-state mode".
+
 ## Recording decisions
 
 A decision the owner gives outside the tracker (in chat, in a call, in a review note) is recorded at
 once on its canonical linked Decision card, with no extra approval: the card is canonical. Record the
 chosen option, keep the full option list, and update the rank if the amount of waiting workflow
 changed. Do not leave a given decision only in the conversation.
+
+In `local` mode see "Work-state mode".
 
 ## Card template
 
@@ -64,6 +92,8 @@ sub-agents need to start.
 - **Links** — issue URL, task file, branch, pull request; add each as it exists.
 - **Screenshot** — a card that affects the UI gets a screenshot attached before `Owner Review`.
 
+In `local` mode see "Work-state mode".
+
 ## Decision template
 
 A decision is its own card of type Decision, linked to the card it belongs to — never nested.
@@ -75,6 +105,8 @@ A decision is its own card of type Decision, linked to the card it belongs to �
   option is "other answer" for a new option or a question that reframes the decision.
 - **Rank** — how much of the workflow waits on it; the decision view shows the most blocking first.
 
+In `local` mode see "Work-state mode".
+
 ## Links and numbering
 
 - Plans and dependencies: a plan is a parent card whose tasks are subtasks, and subtasks never
@@ -85,6 +117,8 @@ A decision is its own card of type Decision, linked to the card it belongs to �
   the gates and the detail. No content is duplicated; each links to the other. When the work has a
   task file, follow the existing task-plan contract in `sanad-agentic-developer` §2 rather than
   repeating its fields.
+
+In `local` mode see "Work-state mode".
 
 ## Status writes
 
@@ -105,6 +139,8 @@ execution, using the template and linkage contract in this skill.
 Leave execution (`In Progress`, `Agentic Review`) and closure (`Owner Review`, `Closed`) to the
 Coordinator.
 
+In `local` mode see "Work-state mode".
+
 ## Bulk import
 
 Moving existing work (old issues, local work items) into the tracker:
@@ -115,3 +151,6 @@ Moving existing work (old issues, local work items) into the tracker:
 3. On approval, create or move exactly the ten items shown — no additions, drops, reordering, or
    rewording.
 4. Confirm fresh for the next batch; approval of one batch never carries to the next.
+
+The same batches move `local` work into the tracker when the mode switches; `tracker` → `local`
+restores from the tracker backup ("Work-state mode").
