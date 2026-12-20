@@ -376,15 +376,33 @@ cancellation on `main` or stop pull requests from cancelling superseded runs.
 ### macOS contention without cancellation
 
 The account runs on the Free plan cap of five concurrent macOS jobs, and the
-D30 hosting envelope caps a Public CI run at **two concurrent macOS jobs and four
-concurrent full-matrix OS jobs**. `macos-full-suite.yml` caps its eight-shard
-matrix at `max-parallel: 2` and runs the CWD-sensitive isolated matrix only
-after the sharded matrix completes, so at most two macOS jobs are active at
-once; Public CI caps `cli-automation` at `max-parallel: 2`, runs `native-stt`
-(its only two-macOS-runner matrix) at `max-parallel: 1`, and runs
-`sanad-dev-platforms` after `cli-automation` with `max-parallel: 1` so the
-macOS-bearing full-matrix lanes never overlap beyond the ceiling.
-`scripts/ci/test_hosting_envelope.rb` asserts these caps.
+D30 hosting envelope caps a Public CI run at **four concurrent jobs and two
+concurrent macOS jobs at any point**, including the called macOS suite. Public
+CI enforces this by sequencing jobs into dependency stages, with each stage's
+worst-case full-matrix concurrency capped:
+
+- stage 0: `classify` + `history` (2 Ubuntu jobs);
+- stage 1: `agent-checks`, `client-analyze`, `supervisor-skill`, and
+  `sensitive-review` (4 Ubuntu jobs);
+- stage 2: `agent-tests` and `client-tests`, each `max-parallel: 2` (4 Ubuntu
+  jobs);
+- stage 3: `cli-automation` `max-parallel: 2` and `native-stt`
+  `max-parallel: 1` (3 jobs, at most 2 macOS);
+- stage 4: `sanad-dev-platforms` `max-parallel: 1`, `client-web`,
+  `docs-governance`, and `release-security` (4 jobs, at most 1 macOS);
+- stage 5: the scheduled reusable `macos-full-suite.yml` call, after every
+  other CI job and specifically after `cli-automation`, `native-stt`, and
+  `sanad-dev-platforms` via `needs` (the called workflow runs at most 2 macOS
+  jobs at once: its eight shards at `max-parallel: 2`, then the isolated matrix
+  after the sharded matrix);
+- stage 6: `All required checks pass` (1 Ubuntu job).
+
+`scripts/ci/test_hosting_envelope.rb` parses both workflows, computes each
+job's full-matrix active jobs and macOS jobs, sums them per dependency stage,
+and fails if any stage exceeds four concurrent jobs or two concurrent macOS
+jobs; it also requires the reusable macOS suite job to depend transitively on
+every other CI job (including CI's own macOS lanes) so scheduled macOS work
+never overlaps.
 
 Measured over the strict-mode period, macOS demand was about 43 runner-minutes
 for the suite and about 65 macOS-minutes per merge including PR and push jobs,

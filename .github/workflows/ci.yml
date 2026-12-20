@@ -500,8 +500,9 @@ jobs:
 
   agent-checks:
     name: Agent contract checks and analyze
-    needs: classify
-    if: (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.agent_checks == 'true'
+    # D30 envelope stage 1: analyzers and docs run four-wide after classify/history.
+    needs: [classify, history]
+    if: always() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.agent_checks == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -596,12 +597,14 @@ jobs:
 
   agent-tests:
     name: Test agent (${{ matrix.shard }}/4)
-    needs: classify
-    if: (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.agent_tests == 'true'
+    # D30 envelope stage 2: agent and client shards share the four-job ceiling.
+    needs: [classify, agent-checks, client-analyze, sensitive-review, supervisor-skill]
+    if: always() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.agent_tests == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         shard: [1, 2, 3, 4]
     env:
@@ -634,8 +637,8 @@ jobs:
   # `docs/operations/continuous_integration.md`.
   supervisor-skill:
     name: Supervisor skill tests
-    needs: classify
-    if: (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.supervisor_skill == 'true'
+    needs: [classify, history]
+    if: always() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.supervisor_skill == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -650,8 +653,10 @@ jobs:
 
   cli-automation:
     name: CLI automation (${{ matrix.os }})
-    needs: classify
-    if: (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.cli_automation == 'true'
+    # D30 envelope stage 3: max two CLI jobs overlap native-stt's single job
+    # (3 concurrent jobs, at most 2 macOS).
+    needs: [classify, agent-tests, client-tests]
+    if: always() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.cli_automation == 'true'
     strategy:
       fail-fast: false
       # D30 hosting envelope: cap the full-matrix fan-out (at most four OS
@@ -723,8 +728,8 @@ jobs:
 
   native-stt:
     name: Native dictation (${{ matrix.os }})
-    needs: classify
-    if: (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.native_stt == 'true'
+    needs: [classify, agent-tests, client-tests]
+    if: always() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.native_stt == 'true'
     strategy:
       fail-fast: false
       # This is the only matrix with two macOS runners; one at a time keeps the
@@ -984,8 +989,8 @@ jobs:
 
   client-analyze:
     name: Analyze client
-    needs: classify
-    if: (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.client_analyze == 'true'
+    needs: [classify, history]
+    if: always() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.client_analyze == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -999,12 +1004,13 @@ jobs:
 
   client-tests:
     name: Test client (${{ matrix.shard }}/4)
-    needs: classify
-    if: (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.client_tests == 'true'
+    needs: [classify, agent-checks, client-analyze, sensitive-review, supervisor-skill]
+    if: always() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.client_tests == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         shard: [1, 2, 3, 4]
     env:
@@ -1040,8 +1046,10 @@ jobs:
 
   client-web:
     name: Web startup composition
-    needs: classify
-    if: (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.client_web == 'true'
+    # D30 envelope stage 4: sanad-dev, client-web, docs, and release-security
+    # run four-wide after the OS matrices (at most one macOS job).
+    needs: [classify, cli-automation, native-stt]
+    if: always() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.client_web == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -1064,7 +1072,7 @@ jobs:
     # Full-matrix ordering: this lane waits for the CLI matrix so the two lanes
     # that carry macOS jobs never overlap beyond D30's two macOS jobs and at
     # most four concurrent full-matrix jobs.
-    needs: [classify, cli-automation]
+    needs: [classify, cli-automation, native-stt]
     if: always() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.sanad_dev == 'true' && (needs.cli-automation.result == 'success' || needs.cli-automation.result == 'skipped')
     strategy:
       fail-fast: false
@@ -1103,8 +1111,8 @@ jobs:
 
   docs-governance:
     name: Validate docs and governance
-    needs: classify
-    if: (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.docs_governance == 'true'
+    needs: [classify, cli-automation, native-stt]
+    if: always() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.docs_governance == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -1128,8 +1136,8 @@ jobs:
 
   release-security:
     name: Validate release and security boundaries
-    needs: classify
-    if: (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.release_security == 'true'
+    needs: [classify, cli-automation, native-stt]
+    if: always() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.release_security == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -1462,6 +1470,10 @@ jobs:
   # canonical-repository only so a fork's timer never runs the suite.
   macos-full-suite:
     name: macOS full suite on schedule
+    # D30 envelope stage 5: run only after every CI lane (including its macOS
+    # lanes) has finished, so the called suite's two macOS jobs never overlap
+    # CI work. The schedule condition remains canonical-repository only.
+    needs: [sanad-dev-platforms, client-web, docs-governance, release-security]
     if: github.repository == 'EastStarAI/sanad-agent' && github.event_name == 'schedule'
     permissions:
       contents: read
@@ -1470,8 +1482,8 @@ jobs:
 
   sensitive-review:
     name: Verify protected review labels
-    needs: classify
-    if: github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent'
+    needs: [classify, history]
+    if: always() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
