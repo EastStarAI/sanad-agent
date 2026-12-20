@@ -14,8 +14,7 @@ Tracker operations in this skill are intents only: read card, create card, set s
 link, comment, attach, query by tag. The machine-local onboarding document maps each intent to the
 concrete operation and field names for this machine's tracker. Never write tracker product names,
 identifiers, endpoints, or commands into repository text.
-Read `.agents/skills/sanad-orchestrator/references/tracker-capabilities.md` on demand when a
-tracker is chosen or onboarded.
+Read `.agents/skills/sanad-orchestrator/references/tracker-capabilities.md` on demand when a tracker is chosen or onboarded.
 
 ## Work-state mode
 

@@ -20,7 +20,7 @@ A missing Required row stops `tracker` mode: use its fallback, or stay in `local
 | Comments carrying their author | D6 | The badge line names the role and tag; the key's user is taken as the author. |
 | Attachments | D8, D32 | Keep the file beside the task and link it in a comment. |
 | Saved filtered queries | D9, D40 | Run the same filter as an ad-hoc query; the view stays transient and capped. |
-| Import, export, and backup | D28, D30 | The inbox event log plus a one-time manual export; the backup is rebuilt from them. |
+| Import, export, and backup | D28, T6, D30 | Missing import: an owner-approved manual import path, or `local` mode. Missing native backup: the inbox event log plus a one-time export when export exists; with no usable baseline export, `local` mode. |
 
 ## Preferred
 
@@ -45,7 +45,7 @@ Required:
 - [ ] Can agents reach it through an API with per-user keys of limited scope?
 - [ ] Does it send signed webhooks for card created or updated, comment, and attachment?
 - [ ] Can statuses be defined freely and changed in any order?
-- [ ] Is there a card type for a decision, or a card that can carry one?
+- [ ] Is there a dedicated card type for a decision?
 - [ ] Does it have number, single-list, multi-list, and boolean fields?
 - [ ] Are tags compared case-insensitively?
 - [ ] Does it have subtasks and a blocking relation?

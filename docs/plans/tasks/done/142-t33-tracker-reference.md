@@ -50,6 +50,14 @@ The coordinator skill ships an on-demand reference of what a tracker must or sho
   Evidence: `Governance artifacts valid: 43 labels, 27 YAML files, 3 contribution skills, 1 repository maintainer skill, 17 skill role records.`; no product name, endpoint, absolute path, or non-ASCII literal in the new reference or the two pointer lines; `git diff --check` silent.
 - [x] Merge the latest `plan/142-agentic-workflow`, rerun the checks, move this file to `docs/plans/tasks/done/`, update `docs/llms.txt`, commit, and push the branch to `gitlab`.
 
+### G4 — Review round 2 (15 min)
+- [x] The Decision-card checklist asks only for a dedicated Decision card type, so a `no` leads to the tag-and-link fallback row or `local` mode.
+- [x] The import/export/backup fallback is split: missing import → an owner-approved manual import path or `local` mode; missing native backup → the inbox event log plus a one-time export when export exists; no usable baseline export → `local` mode. T6 is cited beside D28.
+- [x] The Planner pointer is one source line.
+  Evidence: reviewer findings 1–3 fixed in `.agents/skills/sanad-orchestrator/references/tracker-capabilities.md` and `.agents/skills/sanad-planner/SKILL.md`.
+- [x] From `agent/`: the bundled generator `--check` matches and `test/tool/generate_bundled_skills_test.dart` passes; the governance validator and `git diff --check` pass; the branch is merged with the latest plan branch and backed up to `gitlab`.
+  Evidence: the generator reported `8 skills, 65 files` valid; the test printed `12` tests passed (`All tests passed!`), exit 0.
+
 ## Acceptance Criteria
 
 - [x] Given the reference file, when read, then it has exactly two capability sections (Required, Preferred), and every row names the capability, the decision it serves, and the fallback when it is missing.
