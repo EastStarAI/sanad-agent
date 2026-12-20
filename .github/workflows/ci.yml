@@ -136,40 +136,23 @@ jobs:
           # dependency cannot silently stop being tested.
           lane_inputs=scripts/ci/lane_inputs.txt
           all_patterns=(); native_patterns=(); sanad_dev_patterns=()
-          # Platform-path triggers for the full matrix: native platform folders
-          # under `client/` and `agent/`, dependency manifests and lockfiles,
-          # build and signing configuration, workflows/actions, and install and
+          # Platform-path triggers for the full matrix live in one shared file:
+          # native platform folders under `client/` and `agent/`, dependency
+          # manifests and lockfiles, engine overlays, build and signing
+          # configuration, release tooling, workflows/actions, and install and
           # upgrade scripts. docs/operations/continuous_integration.md owns the
           # list and the reason for each group.
-          platform_patterns=(
-            'client/android/*'
-            'client/ios/*'
-            'client/linux/*'
-            'client/macos/*'
-            'client/web/*'
-            'client/windows/*'
-            'client/release/*'
-            'agent/native/*'
-            'agent/windows/*'
-            'agent/macos/*'
-            'agent/linux/*'
-            '.github/workflows/*'
-            '.github/actions/*'
-            'pubspec.yaml'
-            '*/pubspec.yaml'
-            'pubspec.lock'
-            '*/pubspec.lock'
-            'scripts/install.sh'
-            'scripts/install.ps1'
-            'scripts/release/*'
-            'scripts/sanad-dev'
-            'scripts/sanad-dev.ps1'
-            'agent/tool/build_whispercpp.*'
-            'agent/tool/ensure_native_stt.dart'
-            'agent/tool/package_windows_launcher.dart'
-            'agent/tool/stt_native_*.dart'
-            'release/*'
-          )
+          platform_paths=scripts/ci/platform_paths.txt
+          platform_patterns=()
+          if [[ ! -f "$platform_paths" ]]; then
+            echo "::error::$platform_paths is missing; running the full matrix."
+            classification_failed=true
+          else
+            while IFS= read -r pattern; do
+              [[ -z "$pattern" || "$pattern" == '#'* ]] && continue
+              platform_patterns+=("$pattern")
+            done < "$platform_paths"
+          fi
           match_any() {
             local path="$1"
             shift
@@ -224,7 +207,7 @@ jobs:
             if match_any "$path" "${all_patterns[@]+"${all_patterns[@]}"}"; then every_lane=true; fi
             if match_any "$path" "${native_patterns[@]+"${native_patterns[@]}"}"; then native_inputs=true; fi
             if match_any "$path" "${sanad_dev_patterns[@]+"${sanad_dev_patterns[@]}"}"; then sanad_dev_inputs=true; fi
-            if match_any "$path" "${platform_patterns[@]}"; then platform_changed=true; fi
+            if match_any "$path" "${platform_patterns[@]+"${platform_patterns[@]}"}"; then platform_changed=true; fi
           done < "$RUNNER_TEMP/changed"
           # A broken classifier must never skip validation, so every path that
           # matches nothing at all, every event without a changed-path diff
@@ -1159,6 +1142,7 @@ jobs:
           scripts/ci/check_workflow_fork_guards.rb
           scripts/ci/test_workflow_fork_guards.sh
           scripts/ci/test_pr_label_check.sh
+          scripts/ci/test_platform_paths.sh
           ! grep -E 'WINDOWS_SIGNING_PFX|Prepared Authenticode|Authenticode verification' \
             .github/workflows/release.yml scripts/install.ps1 client/release/windows/release.ps1
           grep -F 'environment: release-publication' .github/workflows/release.yml

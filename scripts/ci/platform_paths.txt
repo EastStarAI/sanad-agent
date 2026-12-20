@@ -1,0 +1,47 @@
+# Platform-path patterns for the full OS matrix on a push to `main`.
+#
+# This file is the canonical shell-pattern definition read by `classify` in
+# `.github/workflows/ci.yml`; `.github/workflows/macos-full-suite.yml` mirrors
+# the same groups in its `on.push.paths` filter because GitHub trigger filters
+# cannot read a repository file. `scripts/ci/test_platform_paths.sh` checks
+# representative paths against both definitions so they cannot drift.
+#
+# Native platform folders under client/ and agent/.
+client/android/*
+client/ios/*
+client/linux/*
+client/macos/*
+client/web/*
+client/windows/*
+client/release/*
+client/third_party/*
+agent/native/*
+agent/windows/*
+agent/macos/*
+agent/linux/*
+# Build and signing configuration.
+.github/workflows/*
+.github/actions/*
+.github/release/*
+release/*
+scripts/release/*
+client/config/prod.json
+# Dependency manifests, lockfiles, and the sherpa/no-sherpa engine overlays.
+pubspec.yaml
+*/pubspec.yaml
+pubspec.lock
+*/pubspec.lock
+agent/tool/pubspec_overrides*.yaml
+# Release build and test-selection inputs referenced by release.yml.
+agent/tool/release_*.dart
+scripts/ci/list_test_shard.sh
+scripts/ci/dart_sdk_version.txt
+# Install, upgrade, and native build tooling.
+scripts/install.sh
+scripts/install.ps1
+scripts/sanad-dev
+scripts/sanad-dev.ps1
+agent/tool/build_whispercpp.*
+agent/tool/ensure_native_stt.dart
+agent/tool/package_windows_launcher.dart
+agent/tool/stt_native_*.dart
