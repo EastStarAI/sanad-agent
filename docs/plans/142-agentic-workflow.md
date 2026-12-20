@@ -33,8 +33,10 @@ holds cards, decisions and status; each machine holds only its own disposable st
   creates the card and its decisions. The **Coordinator** picks cards carrying its own tag whose
   start conditions hold (`To Do`, or a `bug` card), and runs the work. Several coordinators may
   exist on several machines; for now one coordinator runs per machine.
-- **D4 — Pull order.** The coordinator takes its cards from `To Do` by priority first, then by the
-  owner's order inside the column. Changing the card's status to `In Progress` is the first
+- **D4 — Pull order.** The coordinator takes its cards from `To Do` by priority first, then by a
+  rank inside the column. The Planner sets the rank when it schedules the card (on the owner's
+  request or its own judgement); the owner may change it at any time and the owner's change wins;
+  the coordinator only reads it. Changing the card's status to `In Progress` is the first
   execution step.
 - **D5 — Coordinator tag.** Two four-character parts, machine then coordinator, uppercase
   (for example `MSTD-CRD1`). The owner assigns it at start; the tag registry is readable by the
@@ -117,30 +119,32 @@ holds cards, decisions and status; each machine holds only its own disposable st
 
 ## Tasks
 
-Repository tasks get their own task file (gates of 15–30 minutes) and run study → critic →
-writer → independent review → coordinator verification → land. Machine-local tasks change no
-repository file.
+Every task is done by sub-agents; the coordinator only dispatches, verifies and lands. Roles
+are chosen per task, not by default: a small task is one agent that also runs its own
+verification; study, critic and independent review are added only where the risk asks for them.
+Each repository task has its own task file (gates of 15–30 minutes); a single-agent task writes
+its short task file as its first step. Machine-local tasks change no repository file.
 
-| # | Task | Where | Depends on |
-|---|---|---|---|
-| T1 | Lighten hosted CI: drop the half-hourly schedule, light PR check, full matrix only for releases and platform paths, one daily full run | repository (`main`) | — |
-| T2 | CI-following rule and tool: align the PR-checks watcher with D15 (interval, bounds) and point the skills to it | repository (`main`) | — |
-| T3 | Board setup: statuses, card types, tags, decision view, fields; verify reading and setting the order | machine-local | — |
-| T4 | Watcher: local Git repository, case-insensitive tags, badge skipping, inbox health check and catch-up, per-user read keys | machine-local | T3 |
-| T5 | Onboarding document on the tracker with the zipped watcher (non-secret keys only) | machine-local | T4 |
-| T6 | Tracker backup: built from the inbox event log plus a one-time export, local only, no repeated full fetches | machine-local | T4 |
-| T7 | Planner role skill: dialogue, card and decision templates, creation on the tracker | repository (plan branch) | T3 |
-| T8 | Coordinator skill update: pull order, status cycle, badge, linked decisions, Owner Review, release card, hotfix path | repository (plan branch) | T3 |
-| T9 | Task-file template: merge-target keys, size estimate, OS-testing flag, UI screenshot | repository (plan branch) | — |
-| T10 | Least effort: external-skill manifest entry, existing-path-first rule, reference-project list, drop commit pinning | repository (plan branch) | — |
-| T11 | General tester skill | repository (plan branch) | — |
-| T12 | Shared test runner: one command, queue switch, then a one-day trial and report | repository (`main`) | — |
-| T13 | Supervisor single-instance guard | repository (`main`) | — |
-| T14 | Machine-local coordinator files in Markdown and the move of today's checklist content into them | machine-local | T8 |
-| T15 | Companion-repository skills study, symlink every public skill, remove competing copies | companion repository | T7–T11 |
-| T16 | Restore earlier issues into the tracker: shown to the owner in priority-ranked batches of ten, moved after approval | machine-local | T3 |
-| T17 | Move deferred and undone local work items the same way | machine-local | T3 |
-| T18 | End-to-end trial: one real card from `Backlog` to `Closed` through every role, with a report | all | T1–T15 |
+| # | Task | Where | Roles | Depends on |
+|---|---|---|---|---|
+| T1 | Lighten hosted CI: drop the half-hourly schedule, light PR check, full matrix only for releases and platform paths, one daily full run | repository (`main`) | writer → reviewer | — |
+| T2 | CI-following rule and tool: align the PR-checks watcher with D15 (interval, bounds) and point the skills to it | repository (`main`) | one agent | — |
+| T3 | Board setup: statuses, card types, tags, decision view, fields; verify reading and setting the order | machine-local | one agent | — |
+| T4 | Watcher: local Git repository, case-insensitive tags, badge skipping, inbox health check and catch-up, per-user read keys | machine-local | writer → reviewer (security) | T3 |
+| T5 | Onboarding document on the tracker with the zipped watcher (non-secret keys only) | machine-local | one agent | T4 |
+| T6 | Tracker backup: built from the inbox event log plus a one-time export, local only, no repeated full fetches | machine-local | one agent | T4 |
+| T7 | Planner role skill: dialogue, card and decision templates, creation on the tracker | repository (plan branch) | writer → reviewer | T3 |
+| T8 | Coordinator skill update: pull order, status cycle, badge, linked decisions, Owner Review, release card, hotfix path | repository (plan branch) | writer → reviewer | T3 |
+| T9 | Task-file template: merge-target keys, size estimate, OS-testing flag, UI screenshot | repository (plan branch) | one agent | — |
+| T10 | Least effort: external-skill manifest entry, existing-path-first rule, reference-project list, drop commit pinning | repository (plan branch) | one agent | — |
+| T11 | General tester skill | repository (plan branch) | writer → reviewer | — |
+| T12 | Shared test runner: one command, queue switch, then a one-day trial and report | repository (`main`) | study → writer → reviewer, then a one-day trial | — |
+| T13 | Supervisor single-instance guard | repository (`main`) | one agent | — |
+| T14 | Machine-local coordinator files in Markdown and the move of today's checklist content into them | machine-local | one agent | T8 |
+| T15 | Companion-repository skills study, symlink every public skill, remove competing copies | companion repository | study → writer | T7–T11 |
+| T16 | Restore earlier issues into the tracker: shown to the owner in priority-ranked batches of ten, moved after approval | machine-local | one agent per batch | T3 |
+| T17 | Move deferred and undone local work items the same way | machine-local | one agent per batch | T3 |
+| T18 | End-to-end trial: one real card from `Backlog` to `Closed` through every role, with a report | all | coordinator + tester | T1–T15 |
 
 Deferred to tracker cards: a machine-wide seat ceiling through one shared supervisor; a
 portability report for other projects.
