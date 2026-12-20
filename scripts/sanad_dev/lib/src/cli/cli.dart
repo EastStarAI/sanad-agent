@@ -1,13 +1,7 @@
 part of '../../sanad_dev_cli.dart';
 
 void main(List<String> args) async {
-  if (args.isNotEmpty && args.first == sharedTestRunnerHolderArgument) {
-    exit(await runSharedTestRunnerHolderCommand(args.sublist(1)));
-  }
-  if (args.isNotEmpty && args.first == 'test') {
-    await handleSanadDevTestRunnerCommand(args.sublist(1));
-    return;
-  }
+  if (await dispatchSanadDevTestRunnerEntry(args)) return;
   if (args.isEmpty) {
     printUsage();
     exit(1);

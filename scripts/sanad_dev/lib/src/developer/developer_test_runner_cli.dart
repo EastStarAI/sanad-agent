@@ -1,5 +1,16 @@
 part of '../../sanad_dev_cli.dart';
 
+/// Handles the holder and test entry points before normal CLI parsing.
+Future<bool> dispatchSanadDevTestRunnerEntry(List<String> args) async {
+  if (args.isEmpty) return false;
+  if (args.first == sharedTestRunnerHolderArgument) {
+    exit(await runSharedTestRunnerHolderCommand(args.sublist(1)));
+  }
+  if (args.first != 'test') return false;
+  await handleSanadDevTestRunnerCommand(args.sublist(1));
+  return true;
+}
+
 String printSharedTestRunnerUsage() => '''
 Usage: sanad-dev test [--] <test args...>
        sanad-dev test --queue [on|off] [--limit N]

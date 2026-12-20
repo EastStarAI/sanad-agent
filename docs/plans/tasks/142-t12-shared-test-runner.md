@@ -2,7 +2,7 @@
 title: "Task 142 T12 — Shared Test Runner"
 description: "One shared sanad-dev test command for every agent test run, with a machine-local queue switch, a machine-wide cap on concurrent runner-managed test workloads, and a one-day trial that lets the owner set the default (D18, D21)."
 status: active
-current_gate: "G0"
+current_gate: "G5"
 base_branch: main
 merge_into: main
 estimate_lines: 350
@@ -187,20 +187,20 @@ Estimate: ~350 lines and 2 hours hands-on plus the elapsed trial; a signal only 
   Dart test suites and no network.
 
 ### G4 — Contracts, skills, and docs (25–30 min)
-- [ ] Amend the opening of existing
+- [x] Amend the opening of existing
   `.agents/skills/sanad-agentic-developer/SKILL.md` §4.1 as the canonical test execution
   SOP: focused tests run through `sanad-dev test`, whole-branch lanes through the existing
   queue, and machine-local settings change only with owner authorization.
-- [ ] In `.agents/skills/sanad-client-tester/references/automated-testing.md`,
+- [x] In `.agents/skills/sanad-client-tester/references/automated-testing.md`,
   `.agents/skills/sanad-subagent-developer/SKILL.md`, and
   `.agents/skills/sanad-pull-request-lifecycle/SKILL.md`, replace stale direct test
   commands with runner examples where useful and link to §4.1; keep analyzer guidance.
-- [ ] Amend the existing root bounded-output rule (`AGENTS.md`), the relevant
+- [x] Amend the existing root bounded-output rule (`AGENTS.md`), the relevant
   `client/AGENTS.md` and `agent/AGENTS.md` lines, and `scripts/sanad_dev/AGENTS.md` §§2, 11,
   and 12 where applicable — no new §13. Update leaf contracts only to fix stale statements.
   Add a short runner/QA subsection to `docs/qa_maintenance/local_test_queue_qa.md` (no
   second runbook) and update `docs/llms.txt` only for changed entries.
-- [ ] Consistency check: review every touched section for contradictory direct-test
+- [x] Consistency check: review every touched section for contradictory direct-test
   guidance and duplicate normative rules; confirm the bundle manifest no-match and leave
   generated output untouched.
 

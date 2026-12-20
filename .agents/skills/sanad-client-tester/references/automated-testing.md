@@ -18,11 +18,14 @@ Preserve command status and show only the final five lines by default:
 
 ```bash
 set -o pipefail; fvm flutter analyze 2>&1 | tail -5
-set -o pipefail; fvm flutter test <path> 2>&1 | tail -5
-set -o pipefail; fvm flutter test 2>&1 | tail -5
+sanad-dev test <path>
+sanad-dev test e2e_test/
 ```
 
-For a port-binding test, append its supported sequential-execution option. If a command fails, rerun only that command without `tail` for diagnosis.
+Focused tests go through the shared runner (`.agents/skills/sanad-agentic-developer/SKILL.md`
+§4.1), which bounds output to the last five lines plus a summary line and preserves the exit
+code. For a port-binding test, append its supported sequential-execution option. If a
+command fails, rerun only that command without filtering for diagnosis.
 
 ## Test correctness
 

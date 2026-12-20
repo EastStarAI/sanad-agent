@@ -41,7 +41,7 @@ An unlabeled pull request is an incomplete deliverable, not a cosmetic gap: with
 ## Implement and Verify
 
 1. Keep the diff focused and reusable; do not mix unrelated cleanup.
-2. Add focused tests and run the affected analyzer. Keep verification output bounded while preserving exit status.
+2. Add focused tests and run the affected analyzer. Run focused tests through the shared runner (`sanad-dev test [--] <test args...>`; `.agents/skills/sanad-agentic-developer/SKILL.md` §4.1) and keep analyzer output bounded while preserving exit status.
 3. Review the full diff and scan for secrets, personal paths, private infrastructure, generated output, and dependency changes.
 4. Update the owning task checklist and evidence only after verification. When a task or plan is completed as part of the PR, move its file via `git mv` (task plan from `docs/plans/tasks/<name>.md` to `docs/plans/tasks/done/<name>.md`, or roadmap/major plan from `docs/plans/<name>.md` to `docs/plans/done/<name>.md`) and include the file relocation in the PR commit. This move is a merge precondition; a completed plan still in the active folder blocks merge.
 5. Use a Conventional Commits pull-request title. The human PR will be squash merged, so the title must describe the final commit.
