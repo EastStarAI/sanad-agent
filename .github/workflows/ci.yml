@@ -448,7 +448,12 @@ jobs:
           }
           if [[ "$EVENT_NAME" == push ]]; then
             proof=""
-            if prove_from_merge_queue; then
+            if [[ "$full" == true ]]; then
+              # A full-matrix push (tag, platform path, or classifier fallback)
+              # runs every OS lane; a light pull-request proof must never reduce
+              # it to its Linux subset.
+              echo "Full-matrix push runs every lane; not reusing a proof."
+            elif prove_from_merge_queue; then
               complement=true
             elif prove_from_merged_pull_request; then
               complement=true

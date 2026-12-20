@@ -189,6 +189,7 @@ for index in "${selected[@]}"; do
 
   name="$(jq -r '.name' "$rendered")"
   sha="$(jq -r '.sha' "$rendered")"
+  full="$(jq -r '.full // false' "$rendered")"
   expected_complement="$(jq -r '.expect.complement' "$rendered")"
   expected_proof="$(jq -r '.expect.proof // ""' "$rendered")"
   expected_proven="$(normalize "$(jq -r '.expect.proven // ""' "$rendered")")"
@@ -203,6 +204,7 @@ for index in "${selected[@]}"; do
       GITHUB_SHA="$sha" \
       RUNNER_TEMP="$temp/runner" \
       EVENT_NAME=push \
+      FULL="$full" \
       bash -c '
         # `set -e` is deliberately absent: the workflow calls these functions
         # from `if` conditions, where bash disables errexit for the whole call
@@ -211,6 +213,7 @@ for index in "${selected[@]}"; do
         complement=false
         proof=""
         proven=" "
+        full="${FULL:-false}"
         source "$SELECTOR"
         printf "complement=%s\nproof=%s\nproven=%s\n" "$complement" "$proof" "$proven"
       ' 2>"$temp/runner/stderr.log"
