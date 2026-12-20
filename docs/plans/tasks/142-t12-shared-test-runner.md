@@ -2,6 +2,7 @@
 title: "Task 142 T12 — Shared Test Runner"
 description: "One shared sanad-dev test command for every agent test run, with a machine-local queue switch, a machine-wide cap on concurrent runner-managed test workloads, and a one-day trial that lets the owner set the default (D18, D21)."
 status: active
+remaining_estimate: "G5 review/landing + G6 one-day trial + report"
 current_gate: "G5"
 base_branch: main
 merge_into: main
@@ -205,9 +206,13 @@ Estimate: ~350 lines and 2 hours hands-on plus the elapsed trial; a signal only 
   generated output untouched.
 
 ### G5 — Verification and delivery (15–30 min, review wait is external)
-- [ ] Bounded analyzer, the focused sanad_dev suite run through the new runner, and
+- [x] Bounded analyzer, the focused sanad_dev suite run through the new runner, and
   `git diff --check`; no absolute paths in code or docs; no tracker product, identifier, or
-  endpoint named.
+  endpoint named. Evidence: `fvm dart analyze` in `scripts/sanad_dev/` clean;
+  `../../scripts/sanad-dev test test/developer/sanad_dev_test_runner_test.dart` from
+  `scripts/sanad_dev/` printed `13 tests passed` plus the summary line with the log path
+  and exit 0 (17 total with `sanad_dev_queue_state_bootstrap_test.dart`); `git diff --check`
+  clean; no absolute paths or tracker names added.
 - [ ] Independent review, then authorized delivery into `main`. This landing is an external
   milestone before G6, not part of the gate's active time.
 
