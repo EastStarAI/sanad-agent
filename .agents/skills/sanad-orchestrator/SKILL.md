@@ -17,8 +17,8 @@ Run a situation check at session start, after every compaction, before dispatchi
 
 - Name the resources (worktrees, running environments, orphan records) from the project's own read-only inventory or status command. In this repository that command is `./scripts/sanad-dev inventory` — read-only and safe while other agents work: it lists worktrees, runtimes, clients, test slots, and orphans with their cleanup command. In another project, use its equivalent read-only inventory or status command.
 - Act on the result: with several coordinators, each names, uses, and cleans only resources carrying its own tag. Remove a task worktree only through the inventory's cleanup path, only for a resource carrying this coordinator's own tag, and only after confirmed landing (merged) — a branch pushed to a backup remote has not landed. Report orphans and stale environment references to the user for approval before cleaning them; cleanup never touches a resource carrying another coordinator's tag.
-- Tracker wake entry: a push watcher (tracker webhook → raw inbox → local filter) wakes the coordinator; nothing polls the tracker in a loop, and on start the coordinator reads current state once to catch up. In `local` mode nothing watches a tracker: you wake on the owner's messages and supervisor events, and the supervisor's external event source stays off.
-- The watcher output carries a short summary; read it instead of polling.
+- Tracker wake entry: a push watcher (tracker webhook → raw inbox → local filter) wakes the coordinator; nothing polls the tracker in a loop, and on start the coordinator reads current state once to catch up. In `local` mode the wake-up source is mapped in `sanad-planner` ("Work-state mode").
+- In `tracker` mode the watcher output carries a short summary; read it instead of polling.
 
 ## 2. Tracker work cycle
 
@@ -34,11 +34,10 @@ The board has eight statuses: `Backlog`, `To Do`, `In Progress`, `Decision`, `Bl
 ## 3. Communication and evidence
 
 1. **Tracker comments and badge.** Only the Planner and the Coordinator write tracker comments, and every comment you write ends with one final line `Role — TAG`: the role name and an uppercase tag of four machine characters, a hyphen, and four role characters (for example `MSTD-CRD1` for Coordinator and `MSTD-PLNR` for Planner), compared case-insensitively, with nothing after it. Apply it to every agent tracker comment you write, never to a sub-agent comment. The watcher skips badged comments and wakes on the owner's unbadged comments. In `local` mode no tracker comment or badge is written; follow the mapping in `sanad-planner` ("Work-state mode").
-2. Pending-work reports include the deferred list. When the user answers only some open decisions, state the rest as assumptions.
+2. **Status form.** Between phases and on every event, report in one fixed form: `Running`, `Done since the last report`, `Next`, `Changed from what was agreed` (only when something changed), `Decisions needed`. Each item is one line: a short title of four to five words in the owner's language plus the task code, with no detail unless the owner asks or something changed. `Done` keeps the stages separate (implemented, reviewed, verified, merged) and never collapses them into one "done"; pending work carries its deferred list, and when the owner answers only some open decisions the rest are stated as assumptions. The report's last line is part of the form, not a preference: when no decision is needed it says in one fixed line, in the owner's language, that nothing is needed from the owner now (for example `Nothing needed from you now.`); when a decision is needed the report ends with the decision question instead, so the missing closing line tells the owner to read the report carefully.
 3. Never invent owner decisions; follow the gates of the loaded skill literally.
 4. Challenge an agent conclusion that contradicts daily practice. A browser or agent claim about what is on screen stays "unverified" until re-read and quoted.
-5. Report stages separately (implemented, reviewed, verified, merged); never collapse them into one "done".
-6. No private information in a public repository, its skills, or its Issues.
+5. No private information in a public repository, its skills, or its Issues.
 
 ## 4. Delegation
 
@@ -84,7 +83,7 @@ The coordinator keeps one private checklist outside the public repository. Gener
 
 The checklist's first line is the mode line, `local` or `tracker`; read it before acting, and never force a tracker. In `tracker` mode the checklist holds only this machine's runtime facts, the owner's standing permissions, and the configuration tables; it keeps neither the local work sections nor the work-items folder, and the card is canonical for work state. In `local` mode it keeps both: the checklist also holds active tasks, the queue, owner waits, and work decisions, and the local work-items folder holds task detail. The owner's two commands are the same in both modes: update the checklist before compaction, and read this skill and the checklist after it.
 
-In `local` mode only the tracker operations of §2 are substituted through the mapping in `sanad-planner` ("Work-state mode"); its rules still hold. The mapping also carries the mode switch: `local` → `tracker` by bulk import, `tracker` → `local` from the tracker backup.
+In `local` mode only the tracker operations of §2 are substituted through the mapping in `sanad-planner` ("Work-state mode"); its rules still hold, and that mapping owns the switch between modes.
 
 When creating a new checklist with the user, read [references/checklist-template.md](references/checklist-template.md) on demand.
 

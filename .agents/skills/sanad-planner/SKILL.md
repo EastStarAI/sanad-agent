@@ -26,11 +26,14 @@ holds task detail, and only the tracker operations change, through this mapping:
 |---|---|
 | Read a card, query by tag | Read the matching task entry in the local work-items folder; on one machine no tag filter is needed. |
 | Create a card | A file in the local work-items folder. |
-| Create a Decision card | An entry under the owner's waits. |
+| Create a Decision card | An entry under the owner's waits, identified as `W<n>`. |
 | Record an owner decision | Resolve its owner-waits entry and record the chosen option there at once, with no extra approval; the entry is canonical. |
 | Set rank | Queue order. |
 | Set status | A field on the task line. |
 | Link a card to its task file, branch, or pull request | The same links on the task line or in the task entry. |
+| Link a parent card and its subtasks | A `parent: T<n>` field on the subtask's task line; the parent needs no child list, and a subtask never carries children. |
+| Waiting-on / blocking | The waiting task line carries `blocked-by: W<n>` for an owner wait or `blocked-by: T<n>` for a task wait; an owner-wait entry names the task numbers it blocks, and a blocker with no work item records only its reason in the same field. |
+| Task number without an Issue | The local number `T<n>`, from one counter in the work-items folder: allocated in creation order and never reused. Once the task has an Issue, its Issue number is the task number and the local number stays as an alias. |
 | Comment | A note in the task entry; no badge. |
 | Attach a file | Keep the file beside the task entry and name its path there. |
 | Badge, tag | Not needed. |
@@ -152,5 +155,4 @@ Moving existing work (old issues, local work items) into the tracker:
    rewording.
 4. Confirm fresh for the next batch; approval of one batch never carries to the next.
 
-The same batches move `local` work into the tracker when the mode switches; `tracker` → `local`
-restores from the tracker backup ("Work-state mode").
+For a mode switch, follow "Work-state mode".
