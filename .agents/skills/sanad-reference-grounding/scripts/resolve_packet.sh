@@ -73,7 +73,7 @@ source_rows="$(
   exit 10
 }
 
-while IFS=$'\t' read -r mapped_task source_id expected_revision; do
+while IFS=$'\t' read -r mapped_task source_id cited_revision; do
   [[ -z "$mapped_task" || "$mapped_task" == \#* ]] && continue
   catalog_row="$(
     awk -F $'\t' -v wanted="$source_id" '$1 == wanted { print; found = 1 } END { if (!found) exit 1 }' "$catalog_file"
@@ -121,20 +121,11 @@ while IFS=$'\t' read -r mapped_task source_id expected_revision; do
       exit 12
     fi
     mkdir -p "$(dirname "$source_path")"
-    if ! git clone --no-checkout -- "$remote_url" "$source_path" >&2; then
+    if ! git clone -- "$remote_url" "$source_path" >&2; then
       echo "status=source_unavailable"
       echo "reason=source_clone_failed"
       echo "source_id=$source_id"
       exit 12
-    fi
-    if ! git -C "$source_path" checkout --detach "$expected_revision" >&2; then
-      git -C "$source_path" fetch origin "$expected_revision" >&2 || true
-      if ! git -C "$source_path" checkout --detach "$expected_revision" >&2; then
-        echo "status=source_unavailable"
-        echo "reason=pinned_revision_unavailable"
-        echo "source_id=$source_id"
-        exit 12
-      fi
     fi
   fi
 
@@ -144,14 +135,11 @@ while IFS=$'\t' read -r mapped_task source_id expected_revision; do
     echo "source_id=$source_id"
     exit 12
   }
-  if [[ "$actual_revision" != "$expected_revision" ]]; then
-    echo "status=refresh_required"
-    echo "reason=source_revision_changed"
-    echo "task_id=$task_id"
-    echo "source_id=$source_id"
-    echo "expected_revision=$expected_revision"
-    echo "actual_revision=$actual_revision"
-    exit 11
+  echo "source_id=$source_id"
+  echo "inspected_revision=$actual_revision"
+  if [[ "$actual_revision" != "$cited_revision" ]]; then
+    echo "warning=source_revision_differs"
+    echo "cited_revision=$cited_revision"
   fi
   if [[ -n "$(git -C "$source_path" status --short)" ]]; then
     echo "warning=source_worktree_dirty"

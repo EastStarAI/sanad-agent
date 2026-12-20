@@ -7,6 +7,8 @@ description: Standard operating procedure for isolated coding, verification, and
 
 Execute one well-defined task in an isolated worktree, prove its Definition of Done, and return a reviewable result without contaminating another active runtime.
 
+The implementer role loads the least-effort skill `ponytail` from the manifest `roles` record in `agent/external_skills.json` (recipe in `docs/agent_engine/capability_runtime.md`); the shared load directive and guardrails are in `sanad-orchestrator` §4 "Brief boilerplate".
+
 ## Role Boundaries
 
 You are the scoped **implementer** in the three-role workflow (orchestrator / implementer / independent reviewer). You own the assigned change inside its worktree and brief: implement, verify, and report. You do not perform the final independent review, and you do not stand in for the orchestrator or run its review/CI-repair work. Merge, Ready conversion, protected labels, and destructive cleanup remain authorization boundaries unless the brief granted them up front.

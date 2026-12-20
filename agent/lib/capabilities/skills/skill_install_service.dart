@@ -37,6 +37,14 @@ class SkillInstallPlan {
   final Map<String, SkillArchiveEntry> files;
 }
 
+/// Files fetched for a source, with whether they are already subtree-scoped.
+class _FetchedSkillFiles {
+  const _FetchedSkillFiles(this.files, {this.scoped = false});
+
+  final Map<String, SkillArchiveEntry> files;
+  final bool scoped;
+}
+
 /// Result of an install or update of a single skill.
 class SkillInstallOutcome {
   const SkillInstallOutcome({
@@ -148,6 +156,7 @@ class SkillInstallService {
   static const String bundledStateFileName = '.sanad-managed.json';
 
   static final RegExp _validName = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]*$');
+  static final RegExp _pinnedCommitPattern = RegExp(r'^[0-9a-fA-F]{40}$');
 
   final Directory skillsRoot;
   final SkillScope scope;
@@ -184,8 +193,8 @@ class SkillInstallService {
   }
 
   Future<List<SkillInstallPlan>> plansFor(SkillSource source) async {
-    final files = await _fetch(source);
-    return _discover(files, source);
+    final fetched = await _fetch(source);
+    return _discover(fetched.files, source, alreadyScoped: fetched.scoped);
   }
 
   Future<SkillInstallOutcome> install(
@@ -438,20 +447,23 @@ class SkillInstallService {
     );
   }
 
-  Future<Map<String, SkillArchiveEntry>> _fetch(SkillSource source) async {
+  Future<_FetchedSkillFiles> _fetch(SkillSource source) async {
     if (source.isLocal) {
-      return _readDirectory(Directory(source.directory!));
+      return _FetchedSkillFiles(
+        await _readDirectory(Directory(source.directory!)),
+      );
     }
     final ref = source.ref ?? 'HEAD';
+    if (source.subPath != null &&
+        source.subPath!.isNotEmpty &&
+        source.ref != null &&
+        _pinnedCommitPattern.hasMatch(source.ref!)) {
+      return _fetchScopedAtCommit(source, source.ref!);
+    }
     final uri = Uri.parse(
       'https://codeload.github.com/${source.owner}/${source.repo}/tar.gz/${Uri.encodeComponent(ref)}',
     );
-    final http.Response response;
-    try {
-      response = await _client.get(uri);
-    } on Object catch (error) {
-      throw SkillInstallException('Could not reach GitHub: $error');
-    }
+    final response = await _get(uri);
     if (response.statusCode != 200) {
       throw SkillInstallException(
         response.statusCode == 404
@@ -465,10 +477,133 @@ class SkillInstallService {
         'The archive is larger than ${maxArchiveBytes ~/ (1024 * 1024)} MB.',
       );
     }
-    return SkillArchive.decode(
-      response.bodyBytes,
-      maxExtractedBytes: maxExtractedBytes,
+    return _FetchedSkillFiles(
+      SkillArchive.decode(
+        response.bodyBytes,
+        maxExtractedBytes: maxExtractedBytes,
+      ),
     );
+  }
+
+  Future<http.Response> _get(Uri uri) async {
+    try {
+      return await _client.get(uri);
+    } on Object catch (error) {
+      throw SkillInstallException('Could not reach GitHub: $error');
+    }
+  }
+
+  /// Fetches only the subtree at [SkillSource.subPath] from a pinned commit.
+  ///
+  /// The GitHub contents API lists each directory and raw.githubusercontent.com
+  /// serves the files, so a scoped install never downloads or decodes the whole
+  /// repository archive. Paths, entries, and total bytes keep the same bounds
+  /// as archive installs.
+  Future<_FetchedSkillFiles> _fetchScopedAtCommit(
+    SkillSource source,
+    String commit,
+  ) async {
+    final rawSubPath = source.subPath!.replaceAll(RegExp(r'^/+|/+$'), '');
+    final subPath = SkillArchive.safeRelativePath(rawSubPath);
+    if (subPath == null || subPath.isEmpty) {
+      throw SkillInstallException('Invalid --sub-path "${source.subPath}".');
+    }
+    final files = <String, SkillArchiveEntry>{};
+    var totalBytes = 0;
+    var entryCount = 0;
+
+    Future<void> readDirectory(String directory) async {
+      final uri = Uri.https(
+        'api.github.com',
+        '/repos/${source.owner}/${source.repo}/contents/$directory',
+        {'ref': commit},
+      );
+      final response = await _get(uri);
+      if (response.statusCode != 200) {
+        throw SkillInstallException(
+          response.statusCode == 404
+              ? 'GitHub returned 404 for ${source.owner}/${source.repo} at "$commit". '
+                    'Check the repository, or pass --ref <branch|tag|commit>.'
+              : 'GitHub returned HTTP ${response.statusCode} for $uri.',
+        );
+      }
+      final Object? decoded;
+      try {
+        decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      } on FormatException {
+        throw SkillInstallException(
+          'GitHub returned an invalid directory listing for "$directory".',
+        );
+      }
+      if (decoded is! List) {
+        throw SkillInstallException(
+          'GitHub returned an invalid directory listing for "$directory".',
+        );
+      }
+      for (final item in decoded) {
+        if (item is! Map<String, Object?>) {
+          throw SkillInstallException(
+            'GitHub returned an invalid directory entry for "$directory".',
+          );
+        }
+        final rawPath = item['path'];
+        final type = item['type'];
+        final path = rawPath is String
+            ? SkillArchive.safeRelativePath(rawPath)
+            : null;
+        if (path == null || !path.startsWith('$subPath/')) {
+          throw SkillInstallException(
+            'GitHub returned a path outside "$subPath": "$rawPath".',
+          );
+        }
+        entryCount += 1;
+        if (entryCount > SkillArchive.maxEntries) {
+          throw SkillInstallException(
+            'Scoped skill content contains too many entries.',
+          );
+        }
+        if (type == 'dir') {
+          await readDirectory(path);
+          continue;
+        }
+        if (type != 'file') {
+          throw SkillInstallException(
+            'GitHub entry "$path" has unsupported type "$type".',
+          );
+        }
+        final declaredSize = item['size'];
+        if (declaredSize is num &&
+            declaredSize > maxExtractedBytes - totalBytes) {
+          throw SkillInstallException(
+            'Scoped skill content is larger than $maxExtractedBytes bytes.',
+          );
+        }
+        final rawUri = Uri.https(
+          'raw.githubusercontent.com',
+          '/${source.owner}/${source.repo}/$commit/$path',
+        );
+        final fileResponse = await _get(rawUri);
+        if (fileResponse.statusCode != 200) {
+          throw SkillInstallException(
+            'GitHub returned HTTP ${fileResponse.statusCode} for $rawUri.',
+          );
+        }
+        totalBytes += fileResponse.bodyBytes.length;
+        if (totalBytes > maxExtractedBytes) {
+          throw SkillInstallException(
+            'Scoped skill content is larger than $maxExtractedBytes bytes.',
+          );
+        }
+        final relative = path.substring(subPath.length + 1);
+        files[relative] = SkillArchiveEntry(
+          path: relative,
+          bytes: fileResponse.bodyBytes,
+        );
+      }
+    }
+
+    await readDirectory(subPath);
+    return _FetchedSkillFiles(files, scoped: true);
   }
 
   Future<Map<String, SkillArchiveEntry>> _readDirectory(
@@ -501,9 +636,12 @@ class SkillInstallService {
 
   List<SkillInstallPlan> _discover(
     Map<String, SkillArchiveEntry> files,
-    SkillSource source,
-  ) {
-    final scoped = _applySubPath(_stripCommonRoot(files), source.subPath);
+    SkillSource source, {
+    bool alreadyScoped = false,
+  }) {
+    final scoped = alreadyScoped
+        ? files
+        : _applySubPath(_stripCommonRoot(files), source.subPath);
     if (scoped.isEmpty) return const [];
 
     final rootSkill = scoped['SKILL.md'];

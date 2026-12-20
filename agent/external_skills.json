@@ -1,0 +1,16 @@
+{
+  "schema_version": 1,
+  "skills": [
+    {
+      "id": "ponytail",
+      "source": "DietrichGebert/ponytail",
+      "tag": "v5.4.0",
+      "commit": "4b36f09c2754e7663f93afe1ee8b79b684e59356",
+      "sub_path": "skills/ponytail",
+      "license": "MIT",
+      "license_file": "LICENSE",
+      "recipe": "docs/agent_engine/capability_runtime.md#external-least-effort-skill-manifest",
+      "roles": ["study", "critic", "writer", "reviewer", "tester"]
+    }
+  ]
+}

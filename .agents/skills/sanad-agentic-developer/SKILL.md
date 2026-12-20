@@ -7,6 +7,8 @@ description: Standard operating procedures for live and isolated Sanad developme
 
 Use this protocol to choose the correct development boundary, modify Sanad, verify the result, control the active runtime, and deliver reviewable changes.
 
+The writer role loads the least-effort skill `ponytail` from the manifest `roles` record in `agent/external_skills.json` (recipe in `docs/agent_engine/capability_runtime.md`); the shared load directive and guardrails are in `sanad-orchestrator` §4 "Brief boilerplate".
+
 ## Progressive References
 
 Load only the detailed procedure needed for the current task:
@@ -299,7 +301,7 @@ For review-bound work:
 
 1. Commit inside the owning checkout/worktree with a descriptive, plan-referenced message.
 2. Push the branch to origin.
-3. Create the PR with a problem/goal, technical changes, and exact verification results:
+3. Create the PR with a problem/goal, technical changes, exact verification results, and any large deviation from the task file's size estimate:
 
    ```bash
    gh pr create --title "<plan_id>: <short_description>" --body-file - <<EOF
