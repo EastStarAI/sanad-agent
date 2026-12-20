@@ -1,8 +1,8 @@
 ---
 title: "Task 142-T7: Planner role skill"
 status: planned
-current_gate: G2
-remaining_estimate: 61%
+current_gate: G3
+remaining_estimate: 33%
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 estimate_lines: 160
@@ -94,12 +94,18 @@ decision is recorded the waiting card returns to its prior status. The Planner d
 work — the Coordinator picks the card when its start condition holds.
 
 ### G2 — Card/decision templates and batch-import cases (25m)
-- [ ] Compact card template (D8): focused title of five to seven words, one-to-three-line summary, details agents need, impact (design, user experience, performance, security, developer and agent experience), roles involved (extendable), Owner Review flag, links (issue URL, task file, branch, pull request), UI screenshot rule before `Owner Review`.
-- [ ] Compact decision template (D9): title, what it affects and what waits on it, options with the recommended one first, last option "other answer"; decisions ranked by how much of the workflow waits on them.
-- [ ] Links and numbering: decision is its own card of type Decision linked to its card, never nested; plan = parent card with non-nested subtasks; dependencies use the waiting-on/blocking relation (D10); an issue-backed task number is the issue number, otherwise the tracker's custom task id, with no concrete ids in repository text (D11).
-- [ ] Content split and reciprocal links (D12): card holds summary, decisions, status; task file holds gates and detail; each links to the other; refer to the existing task-file contract instead of repeating its merge fields.
-- [ ] Status writes (only what the Planner owns): new cards land in `Backlog`; the Planner schedules by setting `To Do` and rank; a card waiting on an owner decision carries status `Decision` while its linked Decision card is the blocker. Leave execution and closure rules to T8.
-- [ ] Bulk-import steps (D28) with two paper cases in the task file: unapproved batch creates or moves nothing; approved batch creates or moves exactly the ten shown as title plus short summary, ranked by priority, with a fresh confirmation before the next batch.
+- [x] Compact card template (D8): focused title of five to seven words, one-to-three-line summary, details agents need, impact (design, user experience, performance, security, developer and agent experience), roles involved (extendable), Owner Review flag, links (issue URL, task file, branch, pull request), UI screenshot rule before `Owner Review`.
+- [x] Compact decision template (D9): title, what it affects and what waits on it, options with the recommended one first, last option "other answer"; decisions ranked by how much of the workflow waits on them.
+- [x] Links and numbering: decision is its own card of type Decision linked to its card, never nested; plan = parent card with non-nested subtasks; dependencies use the waiting-on/blocking relation (D10); an issue-backed task number is the issue number, otherwise the tracker's custom task id, with no concrete ids in repository text (D11).
+- [x] Content split and reciprocal links (D12): card holds summary, decisions, status; task file holds gates and detail; each links to the other; refer to the existing task-file contract instead of repeating its merge fields.
+- [x] Status writes (only what the Planner owns): new cards land in `Backlog`; the Planner schedules by setting `To Do` and rank; a card waiting on an owner decision carries status `Decision` while its linked Decision card is the blocker. Leave execution and closure rules to T8.
+- [x] Bulk-import steps (D28) with two paper cases in the task file: unapproved batch creates or moves nothing; approved batch creates or moves exactly the ten shown as title plus short summary, ranked by priority, with a fresh confirmation before the next batch.
+
+#### Paper case — bulk import
+The Planner shows ten candidates as title plus short summary, ranked by priority. The owner has not
+approved that batch, so nothing is created or moved. After explicit approval the Planner creates or
+moves exactly those ten items as shown; the eleventh candidate waits for a fresh confirmation and
+approval of the next batch never carries over to this one.
 
 ### G3 — Independent review, bundled regeneration and delivery (30m)
 - [ ] Independent reviewer checks the skill against D1, D3, D4, D8–D12, D27, D28, D33 and the paper cases.
