@@ -117,6 +117,28 @@ holds cards, decisions and status; each machine holds only its own disposable st
   tables (machine, owner preferences, decision log); tool-written caches stay JSON. They live
   outside every repository and hold no secret values.
 
+### Coordination rules that land in skills
+- **D27 — Chat decisions.** A decision the owner gives outside the tracker is recorded on its
+  card by the Planner at once; the card is canonical. (T7)
+- **D28 — Bulk import.** Moving existing work into the tracker (old issues, local work items) is
+  shown to the owner as title plus short summary, ranked by priority, in batches of ten, and
+  moved only after approval. (T7)
+- **D29 — Coordinator boundary.** The coordinator never does task work itself; every task,
+  including tracker setup, goes to a sub-agent. With several coordinators, each names, uses and
+  cleans only resources carrying its own tag. (T8)
+- **D30 — Hosting safety.** Accounts on hosting services are protected: no wasted runs or API
+  calls, locally or in the cloud. Safe envelope for a public repository: light PR checks of about
+  ten minutes, about 25 runs on a busy day, at most 4 concurrent jobs and 2 macOS jobs, macOS
+  minutes kept to release work. No polling loops against any hosting or tracker API; trackers
+  are read through their push watcher, and backups never refetch everything. (T1, T8)
+- **D31 — Delegation names.** Delegation run folders are named `<role>-<short branch slug>`,
+  with `-r2`, `-r3` on repeats. (T8)
+- **D32 — Attachments.** When tracker storage runs short, old attachments on closed cards are
+  removed first. (T8)
+- **D33 — Owner language.** Card summaries, decisions and options use the owner's language as
+  recorded in the owner's machine-local preferences; agent-facing detail stays in English.
+  Skills never hard-code a language. (T7)
+
 ## Tasks
 
 Every task is done by sub-agents; the coordinator only dispatches, verifies and lands. Roles
