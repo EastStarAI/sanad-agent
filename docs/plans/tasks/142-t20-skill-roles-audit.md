@@ -140,20 +140,32 @@ Dangling references a removal would leave:
       repository.
 
 ### G1 — Record roles in the T10 location
-- [ ] Add `agent/skill_roles.json` in T10's manifest-entry `roles` shape (`schema_version: 1`, `skills[]` entries
+- [x] Add `agent/skill_roles.json` in T10's manifest-entry `roles` shape (`schema_version: 1`, `skills[]` entries
       `id`, `source`, `roles`) with one entry per kept `.agents/skills/*` folder and the owner-approved roles;
       every kept skill appears exactly once, the removed skill does not; no `roles` field added to
       `agent/bundled_skills.json`.
-- [ ] Update the `sanad-orchestrator` load directive ("Brief boilerplate" and §8 skill inheritance) so the roles
+      **Evidence:** 18 kept folders recorded once each; `sanad-subagent-developer` has no entry; bundled manifest
+      unchanged and product-only (validator rejects a `roles` key there).
+- [x] Update the `sanad-orchestrator` load directive ("Brief boilerplate" and §8 skill inheritance) so the roles
       table and briefs load skills only from the recorded roles lists (repository `agent/skill_roles.json`; T10's
       `agent/external_skills.json` for `ponytail`) and never write a role list of their own; no copied table.
-- [ ] Supervisor bootstrap hint points to `sanad-setup`: `.agents/skills/delegate-task-supervisor/scripts/bootstrap.mjs`,
+      **Evidence:** `sanad-orchestrator` §4 "Brief boilerplate" and §8 "On-demand skill inheritance" point to
+      both manifests; §4 role-skills line and §8 tester line updated; no table copied.
+- [x] Supervisor bootstrap hint points to `sanad-setup`: `.agents/skills/delegate-task-supervisor/scripts/bootstrap.mjs`,
       its `SKILL.md`, and `test/bootstrap_test.mjs`; `install-sanad` itself is not rewritten.
-- [ ] Same commit: regenerate bundled skills and run the focused generator test (both `sanad-orchestrator` and
+      **Evidence:** `bootstrap.mjs` fallback and missing-CLI hints, `SKILL.md` `check` notes, and
+      `bootstrap_test.mjs` assertions now name `sanad-setup`; `SKILL.md` line 19 also updated from the removed
+      `Sanad Subagent Developer` to `Sanad Agentic Developer` (G2 reference update); `install-sanad` untouched.
+- [x] Same commit: regenerate bundled skills and run the focused generator test (both `sanad-orchestrator` and
       `delegate-task-supervisor` are bundled: `cd agent && fvm dart run tool/generate_bundled_skills.dart`;
       bounded `TMPDIR=/Volumes/Storage/development/.tmp-tests fvm dart test
       test/tool/generate_bundled_skills_test.dart`); validate the manifest JSON and that every recorded role is in
       the owner-approved vocabulary.
+      **Evidence:** generator wrote `lib/capabilities/skills/generated_bundled_skills.dart` (8 skills, 63 files);
+      generator test `+12: All tests passed!`; `fvm dart analyze` `No issues found!`; supervisor bootstrap tests
+      `3 pass`; `validate_governance.rb` validates the roles JSON, approved vocabulary and bundled no-`roles`
+       rule (its folder-equality check stays red until G2 removes the approved skill); `ruby
+       scripts/community/validate_governance.rb` also runs in the CI governance job.
 
 ### G2 — Remove an approved unused skill with no dangling references
 - [ ] Remove only the owner-approved skill (`git rm -r .agents/skills/sanad-subagent-developer`); no other skill

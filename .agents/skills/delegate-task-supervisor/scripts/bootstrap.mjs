@@ -260,12 +260,12 @@ function printState(state, actions, json) {
         // Distinct state: the installed CLI is absent, but the checkout is a
         // validated source-development fallback, so this is not a blocker.
         process.stdout.write(
-          `${name}: installed CLI missing; validated source-development fallback at ${details.sourceFallback.entryPath} via ${details.sourceFallback.launcher}; skill=${skillStatus}; install the packaged CLI with install-sanad only when a release binary is required\n`,
+          `${name}: installed CLI missing; validated source-development fallback at ${details.sourceFallback.entryPath} via ${details.sourceFallback.launcher}; skill=${skillStatus}; install the packaged CLI with sanad-setup only when a release binary is required\n`,
         );
       } else {
         const guidance = details.sourceFallback.entryFound
           ? '; source entry found but no fvm/dart launcher on PATH — install fvm for the source workflow'
-          : ' (install with install-sanad skill)';
+          : ' (install with sanad-setup skill)';
         process.stdout.write(`${name}: missing${guidance}; skill=${skillStatus}\n`);
       }
     } else if (name === 'claude') {

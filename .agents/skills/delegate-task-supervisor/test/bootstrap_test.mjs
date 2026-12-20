@@ -41,10 +41,13 @@ test('bootstrap distinguishes a missing installed CLI from a validated source-de
   const text = runBootstrap(['check'], env);
   if (sanad.sourceFallback.available) {
     assert.match(text, /validated source-development fallback/);
-    assert.doesNotMatch(text, /sanad: missing \(install with install-sanad skill\)/);
+    assert.doesNotMatch(text, /sanad: missing \(install with sanad-setup skill\)/);
+    assert.doesNotMatch(text, /install-sanad/);
   } else {
     // Honest fallback: actionable guidance instead of a false blocker claim.
     assert.match(text, /missing/);
+    assert.match(text, /\(install with sanad-setup skill\)/);
+    assert.doesNotMatch(text, /install-sanad/);
   }
 });
 

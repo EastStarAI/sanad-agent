@@ -206,10 +206,10 @@ run, or after the compiled bundle revision changes, the daemon reconciles those
 packages into `<SANAD_HOME>/skills/`. An unchanged start reads only the small
 managed-state revision and does not walk or hash skill directories. The bundle
 currently carries `skill-creator`, `find-skills`, `agent-browser`,
-`sanad-orchestrator`, `sanad-planner`, `sanad-delegate`, and `delegate-task-supervisor`. A
-manifest skill may declare an `exclude` list (for example the supervisor's
-`test` and `evals` folders) so its own test fixtures stay out of the compiled
-bundle.
+`sanad-orchestrator`, `sanad-planner`, `sanad-delegate`, `delegate-task-supervisor`,
+and `sanad-setup`. A manifest skill may declare an `exclude` list (for example the
+supervisor's `test` and `evals` folders) so its own test fixtures stay out of the
+compiled bundle.
 
 The lifecycle manager records the origin hash it installed. It updates or
 removes only content that still matches that origin, preserves collisions and
@@ -305,6 +305,19 @@ Install one entry on a machine with the existing installer:
 The installed provenance in `.sanad-skills.json` records the source, the commit
 as `ref`, the sub-path, and the scanner verdict. The upstream skill is never
 edited or copied into the repository.
+
+### Repository skill roles manifest
+
+`agent/skill_roles.json` is the tracked record of which roles load each repository
+skill (D35). It uses the same manifest-entry shape as `agent/external_skills.json`:
+`schema_version: 1` and a `skills` list with one entry per `.agents/skills/<id>`
+folder, each recording `id`, `source` (`.agents/skills/<id>`), and the `roles`
+list agreed with the owner. A repository skill folder always has exactly one
+entry; a skill no role loads is removed rather than kept unrecorded.
+`agent/bundled_skills.json` remains product-only and carries no `roles` field,
+because bundled skills are end-user product features. The roles table and role
+briefs load skills only from these recorded `roles` lists, never from a role list
+of their own.
 
 ## Platform Tools
 
