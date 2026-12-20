@@ -591,6 +591,20 @@ void main() {
 
       final overrideExit = await overrideFuture;
       expect(overrideExit, 0);
+
+      // Resolving the stored route never rewrites it: the session keeps its
+      // model, provider and thinking mode for the next turn.
+      final afterDb = AgentStateDatabase.atPath(getSanadStateHome());
+      try {
+        final stored = SessionRepository(
+          afterDb,
+        ).getSessionRecord('custom-sess-777');
+        expect(stored?.model, 'session-model');
+        expect(stored?.providerId, 'session-provider');
+        expect(stored?.thinkingMode, 'high');
+      } finally {
+        afterDb.dispose();
+      }
     });
   });
 
