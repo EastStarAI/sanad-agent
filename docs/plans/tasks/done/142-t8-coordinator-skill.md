@@ -1,8 +1,8 @@
 ---
 title: "Task 142-T8: Coordinator skill update"
-status: planned
-current_gate: G3
-remaining_estimate: 28%
+status: done
+current_gate: complete
+remaining_estimate: 0%
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 estimate_lines: 120
@@ -118,25 +118,33 @@ Execution finishes, so the card enters `Agentic Review`: an independent reviewer
 - [x] Point to the tracker onboarding document for tracker I/O and to supervisor/delegate/lifecycle for their own mechanics; remove duplicated commands.
 
 ### G3 — Regeneration, focused verification, handoff (25m)
-- [ ] From `agent/`, run `fvm dart run tool/generate_bundled_skills.dart` and commit the regenerated `agent/lib/capabilities/skills/generated_bundled_skills.dart` in the same delivered change as the skill edit.
-- [ ] Run `test/tool/generate_bundled_skills_test.dart` through the shared test runner when available, and bounded `fvm dart analyze` in `agent/`.
-- [ ] Verify the generated diff matches the skill source and that this task changes no manifest id in agent/bundled_skills.json (the only new id is T7's sanad-planner).
-- [ ] In-skill D1 review of changed files including generated content: no tracker product name, identifier, endpoint, or concrete command, while distinguishing the existing source host and issue URLs from the external tracker.
-- [ ] Update `docs/llms.txt` and any owning doc only where a statement actually became stale; move this task file to `docs/plans/tasks/done/142-t8-coordinator-skill.md` in the last commit.
+- [x] From `agent/`, run `fvm dart run tool/generate_bundled_skills.dart` and commit the regenerated `agent/lib/capabilities/skills/generated_bundled_skills.dart` in the same delivered change as the skill edit.
+- [x] Run `test/tool/generate_bundled_skills_test.dart` through the shared test runner when available, and bounded `fvm dart analyze` in `agent/`.
+- [x] Verify the generated diff matches the skill source and that this task changes no manifest id in agent/bundled_skills.json (the only new id is T7's sanad-planner).
+- [x] In-skill D1 review of changed files including generated content: no tracker product name, identifier, endpoint, or concrete command, while distinguishing the existing source host and issue URLs from the external tracker.
+- [x] Update `docs/llms.txt` and any owning doc only where a statement actually became stale; move this task file to `docs/plans/tasks/done/142-t8-coordinator-skill.md` in the last commit.
 
 ## Acceptance Criteria
 
-- [ ] Given an ordinary card in `To Do` carrying the coordinator tag, when the coordinator wakes, then the skill picks it by priority then rank, sets `In Progress` first, and handles its waits; given a `bug` card outside `To Do`, then the bug eligibility path applies.
-- [ ] Given a card finishing execution, then the skill enters `Agentic Review` before independent review, verifies after review, and only then routes to `Owner Review` (screenshot first for UI) or `Closed`; `Owner Review` closes only by the owner or authorized delegation.
-- [ ] Given a badged agent comment or an owner's unbadged comment, then the single shared badge contract lets the watcher skip the first and wake on the second; the skill states no polling loop and one catch-up read on start.
-- [ ] Given a release request or a hotfix, then the skill points to the existing authorized release/CI path or uses existing bug eligibility and merge targets, with no new trigger, tag, review sequence, or CI command.
-- [ ] Given the skill edit, when the generator and its test run, then generated data matches the source, the test passes, and manifest ids are unchanged by this task (T7's sanad-planner is the only addition).
-- [ ] Given any changed repository file including generated content, when reviewed for D1, then no external tracker product name, identifier, endpoint, or command appears.
+- [x] Given an ordinary card in `To Do` carrying the coordinator tag, when the coordinator wakes, then the skill picks it by priority then rank, sets `In Progress` first, and handles its waits; given a `bug` card outside `To Do`, then the bug eligibility path applies.
+- [x] Given a card finishing execution, then the skill enters `Agentic Review` before independent review, verifies after review, and only then routes to `Owner Review` (screenshot first for UI) or `Closed`; `Owner Review` closes only by the owner or authorized delegation.
+- [x] Given a badged agent comment or an owner's unbadged comment, then the single shared badge contract lets the watcher skip the first and wake on the second; the skill states no polling loop and one catch-up read on start.
+- [x] Given a release request or a hotfix, then the skill points to the existing authorized release/CI path or uses existing bug eligibility and merge targets, with no new trigger, tag, review sequence, or CI command.
+- [x] Given the skill edit, when the generator and its test run, then generated data matches the source, the test passes, and manifest ids are unchanged by this task (T7's sanad-planner is the only addition).
+- [x] Given any changed repository file including generated content, when reviewed for D1, then no external tracker product name, identifier, endpoint, or command appears.
 
 ## Definition of Done
 
-- [ ] `.agents/skills/sanad-orchestrator/SKILL.md` updated with the edit map fully replaced; bundled skills regenerated; generator test and bounded `fvm dart analyze` pass.
-- [ ] Paper cases and contradiction edit map recorded in this task file; D1 review clean; `docs/llms.txt` and stale owning docs updated.
-- [ ] Task file moved to `docs/plans/tasks/done/`; source and generated data in the same delivered change; commits use the repository identity with no attribution lines.
+- [x] `.agents/skills/sanad-orchestrator/SKILL.md` updated with the edit map fully replaced; bundled skills regenerated; generator test and bounded `fvm dart analyze` pass.
+- [x] Paper cases and contradiction edit map recorded in this task file; D1 review clean; `docs/llms.txt` and stale owning docs updated.
+- [x] Task file moved to `docs/plans/tasks/done/`; source and generated data in the same delivered change; commits use the repository identity with no attribution lines.
+
+## Verification Evidence
+
+- Contradiction edit map applied: §1 tag-scoped cleanup plus tracker push/catch-up entry; §2 tracker work cycle; §3 badge contract; §4 delegation boundary with no small-edit or conflict-repair exception and Issues as linked intake; §5 owner closure and tag-scoped cleanup; §6 release-card pointer, hotfix path, hosting envelope, attachment retention; §7 checklist pointer that keeps the current private checklist workflow reachable before T14; §8 cross-references including `sanad-planner`.
+- D1 scan over `.agents/skills/sanad-orchestrator/`, this task file, and the regenerated `agent/lib/capabilities/skills/generated_bundled_skills.dart`: no external tracker product name, identifier, endpoint, or concrete command found; `GitHub Issues` remains the repository's linked intake.
+- `cd agent && fvm dart run tool/generate_bundled_skills.dart` — `Generated lib/capabilities/skills/generated_bundled_skills.dart: 8 skills, 63 files.`; the regenerated diff is the coordinator `SKILL.md` content only (3 insertions, 3 deletions) and `agent/bundled_skills.json` is unchanged by this task.
+- `cd agent && TMPDIR=/Volumes/Storage/development/.tmp-tests fvm dart test test/tool/generate_bundled_skills_test.dart test/capabilities/skills/bundled_skill_manager_test.dart` — 23 tests passed.
+- `cd agent && fvm dart analyze` — no issues found.
 
 Out of scope follow-ups: T4 aligns badge filtering; T5 reconciles onboarding and legacy path; T14 moves machine-local heading content; T18 runs the live cycle.
