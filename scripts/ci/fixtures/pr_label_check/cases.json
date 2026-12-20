@@ -1,0 +1,92 @@
+{
+  "about": [
+    "Fixtures for scripts/ci/test_pr_label_check.sh, which runs the shared",
+    "pull-request label helper with a fake gh answering from these routes.",
+    "The endpoint is GET /pulls/{number}; a labeled pull request must exit 0,",
+    "an unlabeled one must exit 1 (not an error), and an API or response error",
+    "must exit 2 with a visible ::error:: annotation."
+  ],
+  "cases": [
+    {
+      "name": "labeled-pr",
+      "description": "a pull request carrying ci-full is recognized from GET /pulls/{number} .labels",
+      "number": "42",
+      "label": "ci-full",
+      "routes": [
+        {
+          "match": "^repos/[^/]+/[^/]+/pulls/42$",
+          "body": {
+            "number": 42,
+            "labels": [
+              {"name": "type/feature"},
+              {"name": "ci-full"}
+            ]
+          }
+        }
+      ],
+      "expect": {"status": 0}
+    },
+    {
+      "name": "unlabeled-pr",
+      "description": "a pull request without ci-full is a normal answer (exit 1)",
+      "number": "42",
+      "label": "ci-full",
+      "routes": [
+        {
+          "match": "^repos/[^/]+/[^/]+/pulls/42$",
+          "body": {
+            "number": 42,
+            "labels": [
+              {"name": "type/feature"},
+              {"name": "release-reviewed"}
+            ]
+          }
+        }
+      ],
+      "expect": {"status": 1}
+    },
+    {
+      "name": "api-error",
+      "description": "an unreadable pull-request endpoint fails visibly instead of assuming no label",
+      "number": "42",
+      "label": "ci-full",
+      "routes": [
+        {
+          "match": "^repos/[^/]+/[^/]+/pulls/42$",
+          "error": true
+        }
+      ],
+      "expect": {
+        "status": 2,
+        "stderr_contains": ["::error::", "Not Found"]
+      }
+    },
+    {
+      "name": "malformed-response",
+      "description": "a label field that is not a list fails visibly instead of being ignored",
+      "number": "42",
+      "label": "ci-full",
+      "routes": [
+        {
+          "match": "^repos/[^/]+/[^/]+/pulls/42$",
+          "body": {"number": 42, "labels": "ci-full"}
+        }
+      ],
+      "expect": {
+        "status": 2,
+        "stderr_contains": ["::error::"]
+      }
+    },
+    {
+      "name": "missing-number",
+      "description": "a pull request event without a number is an error, not an unlabeled pull request",
+      "number": "",
+      "label": "ci-full",
+      "routes": [],
+      "expect": {
+        "status": 2,
+        "stderr_contains": ["::error::"]
+      }
+    }
+  ]
+}
