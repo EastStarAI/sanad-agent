@@ -1,7 +1,7 @@
 ---
 title: "Keep a pinned session's route on same-session turns"
 description: "Stop `sanad run --session` from resolving the Home default route and overwriting the session's stored provider/model, fail clearly when the stored route cannot be honored, report the dispatched provider instance in result.json, and report any attempt-to-attempt route change in the supervisor."
-status: active
+status: done
 base_branch: main
 merge_into: main
 size: M
@@ -65,68 +65,68 @@ Scope boundaries:
 ## Gates
 
 ### G0 — Task file and scope lock
-- [ ] Write this task file from the study draft with the owner decisions, the D44 size, weight,
+- [x] Write this task file from the study draft with the owner decisions, the D44 size, weight,
       expected time and rationale; commit it and back the branch up to the `gitlab` remote.
 
 ### G1 — Agent CLI keeps the pinned session route
-- [ ] Add one resolver owner method that reads the stored session route through
+- [x] Add one resolver owner method that reads the stored session route through
       `AgentStateDatabase` + `SessionRepository.getSessionRecord` only when `--session` is pinned,
       seeds `activeSessionProviderId`/`activeSessionModel` for the dimensions the caller did not
       pass explicitly, and returns a clear failure when the stored provider or model cannot be
       honored; no implicit switch to the Home default.
-- [ ] Use it from the oneshot runner without growing the ratcheted
+- [x] Use it from the oneshot runner without growing the ratcheted
       `oneshot_runner.dart` past its allowlist entry, and keep `thinkingMode` unchanged (null
       when no flag was given).
-- [ ] Cover it in `agent/test/cli/model_provider_resolver_test.dart`: stored session route as
+- [x] Cover it in `agent/test/cli/model_provider_resolver_test.dart`: stored session route as
       default, explicit flag wins, stored route unavailable fails clearly.
-- [ ] Cover it in `agent/test/cli/run_command_test.dart`: a pinned session without flags
+- [x] Cover it in `agent/test/cli/run_command_test.dart`: a pinned session without flags
       dispatches a turn request carrying the session route; `--model` dispatches the override.
 
 ### G2 — `provider_instance_id` in the run result
-- [ ] Add the additive `provider_instance_id` field to the `result.json` artifact (and the
+- [x] Add the additive `provider_instance_id` field to the `result.json` artifact (and the
       `--json` stdout envelope) from the dispatched provider instance id, beside the adapter
       label, with schema/docs updated.
-- [ ] Extend `agent/test/cli/run_artifacts_test.dart` (or the owning artifact test) to prove the
+- [x] Extend `agent/test/cli/run_artifacts_test.dart` (or the owning artifact test) to prove the
       field is written when known and omitted when not.
 
 ### G3 — Supervisor reports an attempt-to-attempt route change
-- [ ] Read the attempt route (`model`, adapter `provider`, `provider_instance_id`) from
+- [x] Read the attempt route (`model`, adapter `provider`, `provider_instance_id`) from
       `result.json` into the supervisor's result digest and add one shared settle owner that
       archives the attempt and journals `route_changed` with both route ends, the attempt number
       and `routeKept` when the route differs from the archived previous attempt.
-- [ ] Surface the last route change in `status` beside the existing route-kept verdict.
-- [ ] Add one named incident scenario to `delegate-task-supervisor/test/incident_regression_test.mjs`:
+- [x] Surface the last route change in `status` beside the existing route-kept verdict.
+- [x] Add one named incident scenario to `delegate-task-supervisor/test/incident_regression_test.mjs`:
       a pinned continue strips the route flags, and a differing result route raises
       `route_changed`.
 
 ### G4 — Documentation
-- [ ] Update the owning CLI run/session route page
+- [x] Update the owning CLI run/session route page
       (`docs/technical/sanad_cli_architecture.md` §13 plus the result envelope) with the pinned
       route rule, the failure rule, and `provider_instance_id`.
-- [ ] Update the supervisor route-kept note and the settle route-change guard in
+- [x] Update the supervisor route-kept note and the settle route-change guard in
       `docs/agent_engine/sanad_delegate_relay.md`.
-- [ ] Update `docs/llms.txt` for the task record when it moves to `done/`.
+- [x] Update `docs/llms.txt` for the task record when it moves to `done/`.
 
 ### G5 — Delivery
-- [ ] Analyze changed Dart files, run the three focused test files and the supervisor suite
+- [x] Analyze changed Dart files, run the three focused test files and the supervisor suite
       through `sanad-dev test`, and run `git diff --check`.
-- [ ] Merge the latest local `main`, rerun the focused tests, move this task file to
+- [x] Merge the latest local `main`, rerun the focused tests, move this task file to
       `docs/plans/tasks/done/`, and back the branch up to `gitlab`.
-- [ ] Do not enqueue the test queue: the coordinator does.
+- [x] Do not enqueue the test queue: the coordinator does.
 
 ## Acceptance Criteria
 
-- [ ] Given a pinned session whose stored route is provider P and model M, when `sanad run --session <id> "<prompt>"` runs without route flags, then the dispatched turn request carries P and M, `thinking_mode` is absent, and the session route revision does not change.
-- [ ] Given a pinned session and an explicit `--model` (or `--provider`), then the explicit value wins for that dimension and the other dimension still comes from the session.
-- [ ] Given a pinned session whose stored provider or model is unavailable, then the turn exits non-zero with a message naming the stored route and how to override it, and no turn is dispatched.
-- [ ] Given a turn that dispatched on provider instance P, then `result.json` carries `provider_instance_id: P` beside the adapter `provider` label.
-- [ ] Given a pinned continue whose result route differs from the archived previous attempt, then the journal has one `route_changed` event with both routes, the attempt number and `routeKept`, and `status` shows it.
-- [ ] Automated coverage proves each bullet above; `fvm dart analyze` on `agent/` and the supervisor node suite are clean.
+- [x] Given a pinned session whose stored route is provider P and model M, when `sanad run --session <id> "<prompt>"` runs without route flags, then the dispatched turn request carries P and M, `thinking_mode` is absent, and the session route revision does not change.
+- [x] Given a pinned session and an explicit `--model` (or `--provider`), then the explicit value wins for that dimension and the other dimension still comes from the session.
+- [x] Given a pinned session whose stored provider or model is unavailable, then the turn exits non-zero with a message naming the stored route and how to override it, and no turn is dispatched.
+- [x] Given a turn that dispatched on provider instance P, then `result.json` carries `provider_instance_id: P` beside the adapter `provider` label.
+- [x] Given a pinned continue whose result route differs from the archived previous attempt, then the journal has one `route_changed` event with both routes, the attempt number and `routeKept`, and `status` shows it.
+- [x] Automated coverage proves each bullet above; `fvm dart analyze` on `agent/` and the supervisor node suite are clean.
 
 ## Definition of Done
 
-- [ ] Focused agent tests and the supervisor incident suite pass through `sanad-dev test`.
-- [ ] Analyzer clean on changed Dart files; `git diff --check` clean.
-- [ ] Owning documentation updated in the same session.
-- [ ] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
-- [ ] Branch backed up to `gitlab`; no `gh`, no push to `origin`, no test-queue enqueue.
+- [x] Focused agent tests and the supervisor incident suite pass through `sanad-dev test`.
+- [x] Analyzer clean on changed Dart files; `git diff --check` clean.
+- [x] Owning documentation updated in the same session.
+- [x] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+- [x] Branch backed up to `gitlab`; no `gh`, no push to `origin`, no test-queue enqueue.
