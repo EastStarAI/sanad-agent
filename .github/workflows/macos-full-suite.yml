@@ -75,6 +75,7 @@ jobs:
     outputs:
       run: ${{ steps.decide.outputs.run }}
     steps:
+      - uses: actions/checkout@v6
       - id: decide
         shell: bash
         env:
@@ -87,9 +88,16 @@ jobs:
           if [[ "$EVENT_NAME" == pull_request ]]; then
             # Read labels at run time instead of from the event payload, so a
             # re-run sees the label applied after the pull request opened.
-            labels="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/labels" \
-              --jq '[.[].name]' 2>/dev/null || true)"
-            if [[ "$labels" != *'"ci-full"'* ]]; then run=false; fi
+            label_status=0
+            scripts/ci/pr_label_check.sh "$PR_NUMBER" ci-full || label_status=$?
+            case "$label_status" in
+              0) run=true ;;
+              1) run=false ;;
+              *)
+                echo "::error::Could not determine whether pull request #$PR_NUMBER carries ci-full; refusing to guess." >&2
+                exit "$label_status"
+                ;;
+            esac
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
 

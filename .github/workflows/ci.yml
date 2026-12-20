@@ -246,11 +246,16 @@ jobs:
           full=false
           case "$EVENT_NAME" in
             pull_request)
-              if [[ -n "$PR_NUMBER" ]]; then
-                labels="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/labels" \
-                  --jq '[.[].name]' 2>/dev/null || true)"
-                if [[ "$labels" == *'"ci-full"'* ]]; then full=true; fi
-              fi
+              label_status=0
+              scripts/ci/pr_label_check.sh "$PR_NUMBER" ci-full || label_status=$?
+              case "$label_status" in
+                0) full=true ;;
+                1) ;;
+                *)
+                  echo "::error::Could not determine whether pull request #$PR_NUMBER carries ci-full; refusing to guess." >&2
+                  exit "$label_status"
+                  ;;
+              esac
               ;;
             push)
               if [[ "$GITHUB_REF" == refs/tags/* || "$platform_changed" == true || "$classification_failed" == true ]]; then
@@ -1148,6 +1153,7 @@ jobs:
           # or that sits on a job the timer never starts.
           scripts/ci/check_workflow_fork_guards.rb
           scripts/ci/test_workflow_fork_guards.sh
+          scripts/ci/test_pr_label_check.sh
           ! grep -E 'WINDOWS_SIGNING_PFX|Prepared Authenticode|Authenticode verification' \
             .github/workflows/release.yml scripts/install.ps1 client/release/windows/release.ps1
           grep -F 'environment: release-publication' .github/workflows/release.yml
