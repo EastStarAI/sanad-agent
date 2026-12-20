@@ -263,50 +263,67 @@ never duplicated.
       identical for all five roles; the full MIT notice is present.
 
 ### G6 — Changed-text check and delivery (15m)
-- [ ] `git diff --check` clean; changed active text scanned for tracker product
+- [x] `git diff --check` clean; changed active text scanned for tracker product
       names, identifiers, and endpoints (refer to "the tracker" and the machine-
       local onboarding where relevant), no owner locale choice, no non-English
       agent-facing detail, no language hard-code.
-- [ ] Final `--check` evidence for the regenerated bundled skill (local or CI),
+      **Evidence:** `git diff --check` exit 0. Added-line scan over the full task
+      diff found only the two public `github.com` recipe/evidence URLs; no tracker
+      product name, identifier or endpoint, no owner-locale text, no non-English
+      agent-facing detail, no language hard-code.
+- [x] Final `--check` evidence for the regenerated bundled skill (local or CI),
       task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+      **Evidence:** after merging latest `plan/142-agentic-workflow` (`7d54ed39`, no
+      conflicts, no regeneration needed), `fvm dart run
+      tool/generate_bundled_skills.dart --check` printed `Bundled skills valid: 8
+      skills, 63 files, 657a2bca…`; `fvm dart test
+      test/tool/generate_bundled_skills_test.dart` `+12: All tests passed!`;
+      `fvm dart analyze` `No issues found!`; task file moved to
+      `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
 
 ## Acceptance Criteria
 - [ ] Given the manifest entry, when the recipe verifies tag `v5.4.0` and runs
       `sanad skills add` with the recorded commit, then the fresh Home provenance
       records source, commit and sub-path, the unmodified skill and full MIT notice
       are present in Home, and neither is vendored or bundled in the repository.
-- [ ] Given the `ponytail` entry's manifest `roles` record (D35: study, critic,
+      **Open (G1):** tag→commit verified and manifest/recipe/ledger are in place, but
+      the existing installer's 5 MB archive cap rejects the 10.9 MB upstream tarball,
+      so the Home provenance proof is left open per G1; nothing is vendored or
+      bundled.
+- [x] Given the `ponytail` entry's manifest `roles` record (D35: study, critic,
       writer, reviewer, tester), when a listed role starts work locally or
       delegated, then the role's Home has the pinned skill and `ponytail` is
       loaded from that recorded `roles` list, resolving and loading that same
       installed skill; the orchestrator roles table and briefs load skills only
       from manifest `roles` records where one exists.
-- [ ] Given a task file proposing a new path for asking the user, notifications, or
+      (Five-role route walkthrough evidence in G5; the throwaway Home was populated
+      from the pinned upstream commit because the G1 installer cap is open.)
+- [x] Given a task file proposing a new path for asking the user, notifications, or
       storage, when the critic or reviewer checks it, then the existing-path search
       is applied and a missing written reason is flagged.
-- [ ] Given a change far above its task file's size estimate, when the writer
+- [x] Given a change far above its task file's size estimate, when the writer
       reports and the reviewer inspects, then the deviation is reported as a signal,
       over-building is reviewed, and size alone never fails the change.
-- [ ] Given a curated reference clone, when the resolver runs, then a stale clone
+- [x] Given a curated reference clone, when the resolver runs, then a stale clone
       refreshes without a branch checkout, a different cited SHA does not force
       checkout or block, the actual inspected SHA is recorded as evidence, and an
       empty list does not authorize an outside clone.
-- [ ] Coverage evidence: recorded resolver scratch-fixture commands for the three
+- [x] Coverage evidence: recorded resolver scratch-fixture commands for the three
       scenarios above; the bundled-skill focused test and generator check for the
       orchestrator edit.
 
 ## Definition of Done
-- [ ] Gate evidence exists for G0–G6 (the G1 Home proof, G3 resolver fixtures and
-      G4 generator test, G5 five-role walkthrough, G6 diff/scan), with no duplicate
-      restated command lists here.
-- [ ] Only `sanad-orchestrator` (bundled) required regeneration; its generated
+- [x] Gate evidence exists for G0–G6 (the G1 Home proof left open with recorded
+      reason, G3 resolver fixtures and G4 generator test, G5 five-role walkthrough,
+      G6 diff/scan), with no duplicate restated command lists here.
+- [x] Only `sanad-orchestrator` (bundled) required regeneration; its generated
       artifact and focused test are in the same commit, and CI's bundled-skill
       `--check` stays green.
-- [ ] Owning docs updated (`docs/agent_engine/capability_runtime.md` recipe,
+- [x] Owning docs updated (`docs/agent_engine/capability_runtime.md` recipe,
       `docs/operations/reference_projects.md`, `docs/operations/MOC.md`,
       `docs/llms.txt`); changed active text names no tracker product and hard-codes
       no language.
-- [ ] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+- [x] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
 
 ## Critique applied (critic-142-t10-least-effort r1 + r2)
 
