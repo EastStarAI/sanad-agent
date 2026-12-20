@@ -1,0 +1,117 @@
+---
+base_branch: plan/142-agentic-workflow
+merge_into: plan/142-agentic-workflow
+estimate_lines: 320
+estimate_time: 3h
+---
+
+# Task 142 T24 — Keep the integration branch's code graph current
+
+## Goal
+
+After every green test-queue landing that advances the integration branch, the queue
+refreshes the code graph of that branch head in the checkout it just advanced (code only),
+stamped with the exact landed commit, so task worktrees cut from that branch reuse an
+exact-commit graph instead of rebuilding one each time. The rebuild is best-effort and
+bounded: it never changes or blocks the landing verdict, runs one at a time, and reuses
+T19's pinned tool, output location and commit stamp instead of defining a second path.
+
+## Locked decisions and scope
+
+- **Only a green advance rebuilds.** The rebuild runs after `advance.advanced` is true.
+  A failed, rejected, requeued, interrupted, or diagnostic `--no-advance` job rebuilds
+  nothing, and a rebuild failure never changes the job's `verdict=green`/`advanced=true`.
+- **Target is the advanced checkout.** The rebuild runs in the worktree the queue
+  fast-forwarded (the checkout that holds the target branch). A ref-only advance with no
+  checked-out target logs a skip warning; it never creates a worktree or checks out a branch.
+- **Code only.** An existing graph is refreshed incrementally with
+  `GRAPHIFY_NO_BACKUP=1 GRAPHIFY_NO_AUTO_REFRESH=1 <graphify> update .`; T19's no-parent
+  bootstrap `extract . --code-only` runs only when the target checkout has no graph at all.
+  No semantic or document build, no LLM pipeline, no backend or API key, and no routine
+  document indexing. Docs are read directly.
+- **T19's tool, not a new one.** The executable is T19's pinned
+  `graphify 0.9.131` at `<sanad root>/refrence_projects/.tools/graphify-venv/bin/graphify`,
+  where `<sanad root>` comes from the shared
+  `.agents/skills/sanad-reference-grounding/scripts/resolve_sanad_root.sh`. Its own
+  `--version` must print exactly `graphify 0.9.131` before use. The queue never installs a
+  tool, never runs `graphify install`, never upgrades unpinned, and never writes a Graphify
+  file under the user's home; a missing or wrong tool is a warning skip with the install
+  hint.
+- **T19's output and stamp.** The graph lives at `<target checkout>/graphify-out/` and the
+  exact-commit proof is `built_at_commit` in `graphify-out/graph.json` equal to the landed
+  commit (the same field T19's exact-parent copy rule checks). No second output location, no
+  second stamp file, no full JSON parse of the graph just to read the stamp.
+- **One rebuild at a time.** An OS advisory lock at
+  `<git-common-dir>/sanad-test-queue/graph-rebuild.lock` serializes rebuilds across queue
+  workers and worktrees; a held lock is a warning skip, never a wait that blocks a landing.
+- **Bounded.** One five-minute default timeout kills the child process; a timeout, nonzero
+  exit, or stamp mismatch writes warning lines to the job log only.
+- **No real graph build in this task.** Verification uses fixture repositories and a fake
+  pinned `graphify` executable; the primary checkout's graph is never rebuilt here, and no
+  existing graph backup is deleted (pruning the old 1.4 GB backups is a separate owner
+  decision, recorded as a follow-up).
+- Out of scope: document indexing, backup pruning, installing the graph tool from the
+  queue, a new CLI flag or config key, rebuilding the graph for jobs that did not advance,
+  and changing T19's wrapper rules.
+
+## Gates
+
+### G0 — Task file (15m, writer)
+- [ ] Branch `feat/142-t24-graph-rebuild` is cut from `plan/142-agentic-workflow` with T19
+      landed, the task number is free, and this task file is committed at
+      `docs/plans/tasks/142-t24-main-graph-rebuild.md` in the §2 format with the locked
+      decisions above, then backed up with `git push gitlab feat/142-t24-graph-rebuild`.
+
+### G1 — Queue rebuild after a green advance (25m, writer)
+- [ ] A green advance in `executeTestQueueJob` triggers exactly one graph rebuild attempt
+      after the backup push; a failed lane run, a diagnostic no-advance job, and a
+      requeued job trigger none.
+- [ ] The rebuild resolves the advanced checkout (fast-forwarded target worktree),
+      refuses symlinked graph artifacts, skips without error when the graph is already
+      stamped at the landed commit, and takes the rebuild lock or skips when it is held.
+- [ ] The rebuild uses the verified pinned executable through the shared resolver and runs
+      the code-only `update .` (or the no-graph `extract . --code-only` bootstrap) with
+      `GRAPHIFY_NO_BACKUP=1`, `GRAPHIFY_NO_AUTO_REFRESH=1`, and an unset `GRAPHIFY_OUT`,
+      under a bounded timeout that kills the child.
+- [ ] Every failure path (no checkout, no tool, wrong version, busy lock, nonzero exit,
+      timeout, stamp mismatch) only logs a warning and leaves the job green and advanced.
+- [ ] Focused tests in `scripts/sanad_dev/test/developer/` cover the stamp reader, the
+      success path with a fake pinned binary, the failure paths, and the dry-run proof
+      (green landing → exactly one rebuild; a throwing rebuild → still green; failed
+      landing → zero rebuilds), all run with
+      `TMPDIR=/Volumes/Storage/development/.tmp-tests`; `fvm dart analyze` in
+      `scripts/sanad_dev/` is clean.
+
+### G2 — Docs and delivery (20m, writer)
+- [ ] `docs/qa_maintenance/local_test_queue_qa.md` documents the post-landing graph rebuild
+      (best-effort, lock, code-only, exact-commit stamp, log evidence), and the graph
+      guidance T19 touched (`docs/agent_engine/capability_runtime.md`) records that the
+      queue keeps the integration branch's graph current with the pinned tool.
+- [ ] `docs/llms.txt` lists this task; `git diff --check` is clean; the changed text is
+      English, names no tracker product/identifier/endpoint, and hard-codes no locale.
+- [ ] The latest `plan/142-agentic-workflow` is merged, focused checks are rerun, and the
+      task file is moved to `docs/plans/tasks/done/` and pushed to gitlab.
+
+## Acceptance Criteria
+
+- [ ] Given a green queue landing that advances `main`, when the job finishes, then the
+      checkout at the new head has `graphify-out/graph.json` with
+      `built_at_commit` equal to that head and the job log records one rebuild.
+- [ ] Given a red landing, a `--no-advance` job, or a requeued job, when it finishes, then
+      no graph rebuild command runs.
+- [ ] Given a graph rebuild that exits nonzero, times out, or leaves a mismatched stamp,
+      when the job finishes, then its verdict stays `green`, `advanced` stays true, and the
+      job log carries the warning.
+- [ ] Given a missing or wrong-version graph tool, when a green landing finishes, then the
+      queue skips the rebuild with a warning and installs nothing.
+- [ ] Given two workers, when both try to rebuild, then only one holds
+      `graph-rebuild.lock` and the other skips with a warning.
+
+## Definition of Done
+
+- [ ] G0–G2 closed with their evidence; every unrun proof recorded as open, never passed.
+- [ ] Focused `scripts/sanad_dev` tests and analyzer pass; no unrelated suite regression.
+- [ ] Owning docs updated in the same change (`docs/llms.txt`,
+      `docs/qa_maintenance/local_test_queue_qa.md`,
+      `docs/agent_engine/capability_runtime.md`).
+- [ ] Task file moved to `docs/plans/tasks/done/`.
