@@ -125,6 +125,9 @@ jobs:
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      # D30 hosting envelope: at most two concurrent macOS jobs for the full
+      # suite, instead of fanning all eight shards out at once.
+      max-parallel: 2
       matrix:
         # Both published macOS architectures, on the same runners the release
         # matrix uses, so a macOS-only regression is caught on the merge commit.
@@ -157,12 +160,15 @@ jobs:
   # architecture, both reading the same `--isolated` listing `ci.yml` uses.
   agent-isolated:
     name: Test CWD-sensitive suites macOS (${{ matrix.runner }})
-    needs: gate
+    # Runs after the sharded suite so at most two macOS jobs are active at once
+    # (D30: two macOS jobs, four concurrent jobs overall).
+    needs: [gate, agent-tests]
     if: needs.gate.outputs.run == 'true'
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         runner: [macos-26, macos-15-intel]
     steps:
