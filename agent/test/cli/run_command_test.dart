@@ -4,8 +4,12 @@ import 'dart:io';
 
 import 'package:sanad_agent/cli/cli.dart';
 import 'package:sanad_agent/cli/runner/sanad_command_runner.dart';
+import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/sanad_home/runtime_ownership.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_identity.dart';
+import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/db/session_repository.dart';
+import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_credentials.dart';
 import 'package:test/test.dart';
@@ -481,6 +485,62 @@ void main() {
       final payload = sentEnvelope['payload'] as Map<String, dynamic>;
       expect(payload['session_id'], 'custom-sess-777');
       expect(payload['message'], 'Continue previous topic');
+
+      mockSocket.emitFromServer(
+        jsonEncode({
+          'type': 'device_event',
+          'session_id': 'custom-sess-777',
+          'event': {
+            'type': 'turn_complete',
+            'session_id': 'custom-sess-777',
+            'payload': {'text': 'Continuing topic...'},
+          },
+        }),
+      );
+
+      final exitCode = await runFuture;
+      expect(exitCode, 0);
+    });
+
+    test('a pinned session without route flags dispatches the session route', () async {
+      final db = AgentStateDatabase.atPath(getSanadStateHome());
+      try {
+        SessionRepository(db).saveSession(
+          SessionState(
+            sessionId: 'custom-sess-777',
+            model: 'session-model',
+            providerId: 'session-provider',
+            thinkingMode: 'high',
+            createdAt: DateTime.now(),
+            updatedAt: DateTime.now(),
+          ),
+        );
+      } finally {
+        db.dispose();
+      }
+
+      final runner = SanadCommandRunner(
+        stdoutSink: stdoutBuffer,
+        stderrSink: stderrBuffer,
+        client: client,
+        stdinReader: () async => null,
+      );
+
+      final runFuture = _runTargeted(runner, [
+        'run',
+        'Continue previous topic',
+        '--session',
+        'custom-sess-777',
+      ]);
+
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final sentEnvelope =
+          jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
+      final payload = sentEnvelope['payload'] as Map<String, dynamic>;
+      expect(payload['session_id'], 'custom-sess-777');
+      expect(payload['model'], 'session-model');
+      expect(payload['provider_instance_id'], 'session-provider');
+      expect(payload.containsKey('thinking_mode'), isFalse);
 
       mockSocket.emitFromServer(
         jsonEncode({
