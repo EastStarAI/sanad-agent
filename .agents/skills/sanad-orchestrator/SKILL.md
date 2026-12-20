@@ -84,6 +84,8 @@ The coordinator keeps a private checklist outside the public repository: configu
 
 The machine-local coordinator files in Markdown with fixed headings and tables (machine, owner preferences, decision log) will hold that content; T14 performs the move. Until then, keep the current private checklist workflow as it is: the existing checklist's own section map stays its structure pointer, and no second checklist is created.
 
+When creating a new checklist with the user, read [references/checklist-template.md](references/checklist-template.md) on demand.
+
 ## 8. On-demand skill inheritance
 
 Load only what the current step needs. The lists below name the owning skill for each need; a skill's role membership comes only from the recorded roles lists (`agent/skill_roles.json` for repository skills, `agent/external_skills.json` for external skills), never from this list or a brief's own role list:

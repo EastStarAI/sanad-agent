@@ -55,9 +55,9 @@ skill points to it, and the governance validator rejects personal data in it.
   host, device/provider identifier.
 
 ### G2 — Skill pointer (15 min)
-- [ ] Add one pointer line in `sanad-orchestrator/SKILL.md` §7: read the template on demand when
+- [x] Add one pointer line in `sanad-orchestrator/SKILL.md` §7: read the template on demand when
   creating a new checklist with the user.
-- [ ] Leave T28's concurrent edits alone; resolve the stale T14 sentences only at the final merge.
+- [x] Leave T28's concurrent edits alone; resolve the stale T14 sentences only at the final merge.
 
 ### G3 — Governance scan and fixture (25 min)
 - [ ] Extend `scripts/community/validate_governance.rb` with the template scan and its patterns.
