@@ -1,7 +1,7 @@
 ---
 title: "Task 142 T32 (remainder) — Labels Mapping Pointers"
 description: "Point the issue writer and the bulk import to the D47 label mapping table instead of restating it."
-status: active
+status: done
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 size: S
@@ -28,19 +28,25 @@ The D47 mapping table stays the single source of the issue-label to tracker-fiel
 ## Gates
 
 ### G0 — Task file and scope lock (10 min)
-- [ ] Write this task file with the goal, locked decisions, gates, acceptance criteria and the D44 size, weight, expected time and rationale; commit it on the task branch and back the branch up to the `gitlab` remote.
+- [x] Write this task file with the goal, locked decisions, gates, acceptance criteria and the D44 size, weight, expected time and rationale; commit it on the task branch and back the branch up to the `gitlab` remote.
+
+Evidence: commit `f0dcc128`, pushed to `gitlab` as `feat/142-t32-mapping-pointers`.
 
 ### G1 — One-line pointers (10 min)
-- [ ] `sanad-contribution-triage`: one line in §Labels pointing at the D47 table for label-to-field mapping in both directions.
-- [ ] `sanad-repository-maintainer`: one line in §Managed Repository Surfaces pointing at the same table when ordinary labels are created or corrected.
-- [ ] `sanad-planner` §Bulk import: one line pointing imported Issue labels at the same table.
-- [ ] Plan rows T16 and T17: one pointer each to D47; the T26 row is not touched.
-- [ ] No line copies a table row, and no line names a tracker product.
+- [x] `sanad-contribution-triage`: one line in §Labels pointing at the D47 table for label-to-field mapping in both directions.
+- [x] `sanad-repository-maintainer`: one line in §Managed Repository Surfaces pointing at the same table when ordinary labels are created or corrected.
+- [x] `sanad-planner` §Bulk import: one line pointing imported Issue labels at the same table.
+- [x] Plan rows T16 and T17: one pointer each to D47; the T26 row is not touched.
+- [x] No line copies a table row, and no line names a tracker product.
+
+Evidence: commit `e1a9823b`; the plan diff touches only the T16 and T17 rows, and no task file exists for T16 or T17.
 
 ### G2 — Verification and delivery (10 min)
-- [ ] Regenerate the bundled skills from `agent/`, then run `fvm dart run tool/generate_bundled_skills.dart --check` and the focused bundle test with `TMPDIR` on the external test temp directory.
-- [ ] Run `LANG=en_US.UTF-8 ruby scripts/community/validate_governance.rb` and `git diff --check`.
-- [ ] Move this file to `docs/plans/tasks/done/`, add its `docs/llms.txt` line, commit, and push the branch to the `gitlab` remote.
+- [x] Regenerate the bundled skills from `agent/`, then run `fvm dart run tool/generate_bundled_skills.dart --check` and the focused bundle test with `TMPDIR` on the external test temp directory.
+- [x] Run `LANG=en_US.UTF-8 ruby scripts/community/validate_governance.rb` and `git diff --check`.
+- [x] Move this file to `docs/plans/tasks/done/`, add its `docs/llms.txt` line, commit, and push the branch to the `gitlab` remote.
+
+Evidence: the generator wrote 8 skills / 64 files; `--check` printed `Bundled skills valid` (hash `762c27ea`); the focused test printed `All tests passed!` (12 tests); the governance validator printed `Governance artifacts valid: 43 labels, 27 YAML files, 3 contribution skills, 1 repository maintainer skill, 17 skill role records`; `git diff --check` is clean.
 
 ## Acceptance Criteria
 
