@@ -208,6 +208,28 @@ holds cards, decisions and status; each machine holds only its own disposable st
   the tracker backup. In local mode nothing watches a tracker: the coordinator wakes on the owner's
   messages and supervisor events, and the external event source (D38) stays off. (T28)
 
+### Estimation and timing (owner, 2026-12-21)
+- **D43 — Per-role timing.** When a task lands, the coordinator records a timing table in its task
+  file (and, in tracker mode, a card comment): for each role (study, critic, writer, each review
+  round, test queue) the model, active minutes, waiting minutes and the wait reason from a fixed
+  list (provider limit or slowness, seat wait, test-queue wait, owner decision, resources or
+  environment, rework round) with an optional short note; then estimate versus actual for time,
+  lines and weight, and the number of review rounds. The values come from the supervisor's run
+  records and the test queue's job records, never typed by the executors. The purpose is
+  estimation: after enough tasks, size, weight and duration are predicted from the task
+  description alone. (T29)
+- **D44 — Weight and estimate.** Every task carries a size class (`S`, `M`, `L`) and a numeric
+  weight on the scale 1, 2, 3, 5, 8, 13 (relative effort, complexity, uncertainty and risk; risk
+  areas such as concurrency, security, install and data loss weigh more). Before work starts the
+  Planner sets size, weight and expected time with a short rationale: why this size, by which
+  criteria (areas and files touched, unknowns, risk areas, roles needed, tests). The first
+  estimate is frozen; a later re-estimate is a separate field with its reason. Three or four
+  finished anchor tasks (for example weight 1, 3 and 8), each with its rationale, are the fixed
+  comparison for every new estimate. A weight of 8 or more splits the task or makes it a plan.
+  Weight is not priority or rank. A periodic calibration report gives, per weight, the median
+  actual time per role and its spread, and the areas that are repeatedly under- or
+  over-estimated. Tracker fields: `Size` (list) and `Points` (number). (T29)
+
 ## Tasks
 
 Every task is done by sub-agents; the coordinator only dispatches, verifies and lands. Roles
@@ -245,6 +267,7 @@ its short task file as its first step. Machine-local tasks change no repository 
 | T25 | Tracker CLI (D36): generated with the CLI-Anything skill, gates from a machine-local task file | machine-local | one agent | — |
 | T27 | Real checklist template (D41) as a reference file of the coordinator skill, plus the governance scan | repository (plan branch) | writer → reviewer | T14 |
 | T28 | Local-mode equivalents of every tracker intent (D42) in the Planner and Coordinator skills | repository (plan branch) | writer → reviewer | T7, T8 |
+| T29 | Estimation and timing (D43, D44): a command that reads the supervisor run and test-queue job records of a task and prints the timing table; task-file template fields (size class, weight, expected time, rationale, re-estimate, timing table); the Planner's estimation step with the anchor tasks; the calibration report | repository (plan branch) | writer → reviewer | T9, T28 |
 | T26 | One-command checklist for tracker mode (D40) in the tracker CLI, with caps, timeout, wrapped errors and stale snapshot | machine-local | one agent | T3, T14, T25 |
 
 Deferred to tracker cards: a machine-wide seat ceiling through one shared supervisor; a
@@ -269,7 +292,7 @@ portability report for other projects.
 
 ## Definition of Done
 
-- [ ] T1–T28 closed with their own evidence; deferred items exist as tracker cards.
+- [ ] T1–T29 closed with their own evidence; deferred items exist as tracker cards.
 - [ ] Skills updated in the same change as each rule; no rule duplicated across skills.
 - [ ] Focused tests and analyzers pass for repository tasks; hosted CI usage follows D14–D15.
 - [ ] This plan moved to `docs/plans/done/` and `docs/llms.txt` updated.
