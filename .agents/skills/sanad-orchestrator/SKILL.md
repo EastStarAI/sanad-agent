@@ -98,4 +98,4 @@ Load only what the current step needs:
 - **For delegation mechanics and command detail:** `delegate-task-supervisor` for supervisor runs, watchers, and recovery; `sanad-delegate` for `sanad run` / `sanad session` flags, route semantics, context measurement, and compaction.
 - **For live or isolated development runtime control:** `sanad-agentic-developer` (in another project, use that project's developer skill instead) and `sanad-pull-request-lifecycle` for delivery.
 - **For review evidence:** `sanad-pull-request-review` and `sanad-repository-maintainer`.
-- **For live UI verification:** `sanad-client-tester` (in another project, use that project's tester skill instead).
+- **For live UI verification:** `sanad-tester` (in another project, use that project's tester skill instead).

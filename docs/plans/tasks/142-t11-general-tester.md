@@ -2,8 +2,8 @@
 title: "142 T11 — General tester skill (sanad-tester)"
 description: "Rename the Client tester skill in place to sanad-tester with a short surface router for Client UI, Agent and CLI, and Mobile."
 status: active
-current_gate: G2
-remaining_estimate: 50%
+current_gate: G3
+remaining_estimate: 25%
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 estimate_lines: 180
@@ -70,10 +70,10 @@ Exit: the tester contract passes for the ≤100-line router, all three routes, r
 
 ### G2 — Consumers and bundle (~25 min)
 
-- [ ] Update the Jev skill's Client Tester handoff text, its `tests/test_skill_contract.py` literal, and its `evals/evals.json` mention to the new skill name.
-- [ ] Update `sanad-subagent-developer/SKILL.md` to `.agents/skills/sanad-tester/SKILL.md`.
-- [ ] Update the orchestrator role name in `.agents/skills/sanad-orchestrator/SKILL.md` to `sanad-tester`. In `agent/`, immediately run `fvm dart run tool/generate_bundled_skills.dart` after the edit and keep the generated output with the source change; run the relevant Agent analysis before the focused bundle test `fvm dart test test/tool/generate_bundled_skills_test.dart`.
-- [ ] Patch only stale references in the existing QA pages: `docs/qa_maintenance/jev_sanad_ui_automation.md`, `docs/qa_maintenance/mobile_session_resume_recovery_qa.md`, and `docs/qa_maintenance/windows_first_performance_qa.md`.
+- [x] Update the Jev skill's Client Tester handoff text, its `tests/test_skill_contract.py` literal, and its `evals/evals.json` mention to the new skill name.
+- [x] Update `sanad-subagent-developer/SKILL.md` to `.agents/skills/sanad-tester/SKILL.md`.
+- [x] Update the orchestrator role name in `.agents/skills/sanad-orchestrator/SKILL.md` to `sanad-tester`. In `agent/`, immediately run `fvm dart run tool/generate_bundled_skills.dart` after the edit and keep the generated output with the source change; run the relevant Agent analysis before the focused bundle test `fvm dart test test/tool/generate_bundled_skills_test.dart`.
+- [x] Patch only stale references in the existing QA pages: `docs/qa_maintenance/jev_sanad_ui_automation.md`, `docs/qa_maintenance/mobile_session_resume_recovery_qa.md`, and `docs/qa_maintenance/windows_first_performance_qa.md`.
 
 Exit: the Jev contract and bundle test pass; the diff adds no bundle entry; no Client analysis or new registry test is added.
 
