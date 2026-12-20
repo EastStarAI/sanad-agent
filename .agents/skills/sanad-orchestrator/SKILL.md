@@ -34,11 +34,10 @@ The board has eight statuses: `Backlog`, `To Do`, `In Progress`, `Decision`, `Bl
 ## 3. Communication and evidence
 
 1. **Tracker comments and badge.** Only the Planner and the Coordinator write tracker comments, and every comment you write ends with one final line `Role — TAG`: the role name and an uppercase tag of four machine characters, a hyphen, and four role characters (for example `MSTD-CRD1` for Coordinator and `MSTD-PLNR` for Planner), compared case-insensitively, with nothing after it. Apply it to every agent tracker comment you write, never to a sub-agent comment. The watcher skips badged comments and wakes on the owner's unbadged comments. In `local` mode no tracker comment or badge is written; follow the mapping in `sanad-planner` ("Work-state mode").
-2. Pending-work reports include the deferred list. When the user answers only some open decisions, state the rest as assumptions.
+2. **Status form.** Between phases and on every event, report in one fixed form: `Running`, `Done since the last report`, `Next`, `Changed from what was agreed` (only when something changed), `Decisions needed`. Each item is one line: a short title of four to five words in the owner's language plus the task code, with no detail unless the owner asks or something changed. `Done` keeps the stages separate (implemented, reviewed, verified, merged) and never collapses them into one "done"; pending work carries its deferred list, and when the owner answers only some open decisions the rest are stated as assumptions. The report's last line is part of the form, not a preference: when no decision is needed it says in one fixed line, in the owner's language, that nothing is needed from the owner now (for example `Nothing needed from you now.`); when a decision is needed the report ends with the decision question instead, so the missing closing line tells the owner to read the report carefully.
 3. Never invent owner decisions; follow the gates of the loaded skill literally.
 4. Challenge an agent conclusion that contradicts daily practice. A browser or agent claim about what is on screen stays "unverified" until re-read and quoted.
-5. Report stages separately (implemented, reviewed, verified, merged); never collapse them into one "done".
-6. No private information in a public repository, its skills, or its Issues.
+5. No private information in a public repository, its skills, or its Issues.
 
 ## 4. Delegation
 
