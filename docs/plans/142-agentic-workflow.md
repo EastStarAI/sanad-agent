@@ -239,7 +239,53 @@ holds cards, decisions and status; each machine holds only its own disposable st
   losses (a step no role owns, a handoff with no receiver, or two roles owning the same step);
   stale, duplicated or competing rules; and mode differences (local versus tracker) one role
   covers and another misses. Findings are split into coordinator-closable and owner-only; the
-  fixes go to a writer and an independent reviewer. It runs before the end-to-end trial. (T30)
+  fixes go to a writer and an independent reviewer. It runs before the end-to-end trial. The study
+  also covers (owner, 2026-12-21): a paper walk-through of one card through every role, with each
+  handoff's input, output, location and reader named; failure paths (provider limit, agent crash,
+  repeated review rejection, red test queue, tracker outage, compaction mid-task), each with an
+  owner and a recovery step; stop and escalation rules (when an agent stops and asks, who answers,
+  what happens without an answer); permissions in the skills matching the roles table, with no
+  role able to do a forbidden action; one source per fact and one vocabulary for statuses, roles
+  and tags; the reading load per role at start and after compaction; every owner touchpoint
+  visible in one place; several machines and coordinators (tag ownership, shared worktrees, test
+  queue and environments); portability to another project from the skills and the template alone;
+  and measurability (each role produces what D43 needs and has a clear done definition). (T30)
+- **D46 — Coordinator status form.** Between phases and on every event the coordinator reports
+  in one fixed form: sections Running, Done since the last report, Next, Changed from what was
+  agreed (only when something changed), and Decisions needed; each item is one line with a short
+  title of four to five words in the owner's language plus the task code, with no detail unless
+  the owner asks or something changed; when nothing is needed from the owner the report says so
+  in one fixed last line (in the owner's language, for example "Nothing needed from you now"), used
+  only when no decision is needed, so that its absence tells the owner to read the report
+  carefully. The form, including that closing line, is generic in the coordinator skill; only the
+  owner's language and wording preferences stay in the machine-local checklist. (T31)
+
+### Labels and fields across the issue host and the tracker (owner, 2026-12-21)
+- **D47 — Shared concepts, separate vocabularies.** Issue labels stay the public, governance-checked
+  contributor vocabulary; tracker tags and fields stay the private agent workflow. Where a concept
+  exists on both sides it uses the same values so an issue becomes a card (and a card becomes a
+  public issue) without loss; agent-internal tags never appear on the issue host, and community or
+  review labels never enter the board. The tracker gains two list fields with exactly the issue
+  label values: `Component` (single) and `Platform` (multi). Mapping, used by the bulk import
+  (D28), the migration (T16) and the issue writer:
+
+  | Issue label | Tracker |
+  |---|---|
+  | `type/bug` | card type `Bug` |
+  | `type/feature`, `type/docs`, `type/refactor`, `type/test`, `type/maintenance` | card type `Task` |
+  | `type/security`, `type/performance` | card type `Task` + `Impact` security / performance |
+  | `comp/agent`, `comp/client`, `comp/protocol`, `comp/providers`, `comp/tools`, `comp/install-update`, `comp/ci-release`, `comp/docs` | `Component` field, same value |
+  | `platform/windows`, `platform/macos`, `platform/linux`, `platform/android`, `platform/ios`, `platform/web` | `Platform` field, same values |
+  | `P0-critical`, `P1-high`, `P2-medium`, `P3-low` | priority Immediate, High, Normal, Low |
+  | `size/small`, `size/medium`, `size/large` | `Size` S, M, L |
+  | `needs-decision` | status `Decision` with a linked Decision card |
+  | `blocked` | status `Blocked` with the reason |
+  | `needs-triage`, `needs-repro` | status `Backlog` + tag `needs-study` |
+  | `good-first-issue`, `help-wanted`, `ready-for-contributor`, `maintainer-reviewed`, `security-reviewed`, `release-reviewed` | issue host only |
+  | `duplicate`, `invalid`, `wontfix`, `not-planned` | issue host only; not imported (closed issues are dropped by T16) |
+  | — | tracker only: coordinator and Planner tags, `deferred`, `needs-study`, `Rank`, `Points`, `Roles`, `Impact`, `Owner Review` |
+
+  A change to either vocabulary updates this table in the same change. (T32)
 
 ## Tasks
 
@@ -280,6 +326,8 @@ its short task file as its first step. Machine-local tasks change no repository 
 | T28 | Local-mode equivalents of every tracker intent (D42) in the Planner and Coordinator skills | repository (plan branch) | writer → reviewer | T7, T8 |
 | T29 | Estimation and timing (D43, D44): a command that reads the supervisor run and test-queue job records of a task and prints the timing table; task-file template fields (size class, weight, expected time, rationale, re-estimate, timing table); the Planner's estimation step with the anchor tasks; the calibration report | repository (plan branch) | writer → reviewer | T9, T28 |
 | T30 | Cross-role skills audit (D45): read-only study of all role skills for gaps, contradictions (Planner versus Coordinator first), responsibility losses and stale or duplicated rules; then writer → reviewer for the fixes | repository (plan branch) | study → writer → reviewer | every skill-changing task of this plan |
+| T31 | Coordinator status form (D46) in the coordinator skill, generic and language-neutral | repository (plan branch) | one agent → reviewer | T28 |
+| T32 | Labels mapping (D47): add the `Component` and `Platform` list fields to the tracker, CLI flags for them, and point the bulk import and the issue writer to the D47 table | machine-local + repository (plan branch) | one agent (browser) + writer → reviewer | T3, T25 |
 | T26 | One-command checklist for tracker mode (D40) in the tracker CLI, with caps, timeout, wrapped errors and stale snapshot | machine-local | one agent | T3, T14, T25 |
 
 Deferred to tracker cards: a machine-wide seat ceiling through one shared supervisor; a
@@ -304,7 +352,7 @@ portability report for other projects.
 
 ## Definition of Done
 
-- [ ] T1–T30 closed with their own evidence; deferred items exist as tracker cards.
+- [ ] T1–T32 closed with their own evidence; deferred items exist as tracker cards.
 - [ ] Skills updated in the same change as each rule; no rule duplicated across skills.
 - [ ] Focused tests and analyzers pass for repository tasks; hosted CI usage follows D14–D15.
 - [ ] This plan moved to `docs/plans/done/` and `docs/llms.txt` updated.
