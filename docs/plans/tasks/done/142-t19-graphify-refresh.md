@@ -72,21 +72,25 @@ so work proceeds as planned.
   executable only after its own `--version` prints that exact line; exact match is a no-op
   (idempotent). Otherwise build the isolated pinned venv at
   `<sanad root>/refrence_projects/.tools/graphify-venv` (shared by all worktrees of the
-  checkout, untracked under `refrence_projects/`) with a supported Python interpreter
-  (graphifyy 0.9.131 requires 3.11.5–3.14; prefer `python3`, or an installed compatible
-  `python3.x` such as `python3.13`): `python3 -m venv <temp>` and
+  checkout, untracked under `refrence_projects/`) with a supported Python interpreter:
+  graphifyy 0.9.131 requires 3.11.5–3.14, so select an installed supported `python3.1x`
+  first (`python3.14`, `python3.13`, `python3.12`, `python3.11`) and use plain `python3`
+  only when its version is in range (on this host `python3` is 3.15 while `python3.13`
+  is available). Build in a temp dir with `<python> -m venv <temp>` and
   `<temp>/bin/python -m pip install --disable-pip-version-check --no-input
   "graphifyy==0.9.131"`, verify `<temp>/bin/graphify --version` prints the exact line, then
-  publish atomically by renaming the temp dir to `graphify-venv` (old env moved aside or
-  removed only after verification) so a concurrent role never sees a half-built env. Every
-  later command calls that verified executable. On install failure, a still-wrong version,
-  or missing `graphify` after install, remove the temp dir, record the reason and install
-  hint, mark the prerequisite missing, and continue with direct source search (no graph
-  query). Never an unpinned upgrade, never the upstream skill's Step 1 installer, never
-  `graphify install`, and never anything under the user's home for Graphify. Self-install
-  is allowed only from the wrapper. The coordinator pre-provisions the pinned tool and
-  guide for rollout; an unavailable prerequisite leaves the affected proof open, not
-  passed.
+  publish by renaming the temp dir to `graphify-venv`; when an old env exists, move it
+  aside to a unique temp name, rename the new env into place, then remove the moved-aside
+  env (restore the old env and remove the temp dir if the rename fails). Between moving
+  the old env aside and the rename a concurrent role sees no env and fails closed (or
+  rebuilds), never a half-built env. Every later command calls that verified executable.
+  On install failure, a still-wrong version, or missing `graphify` after install, remove
+  the temp dir, record the reason and install hint, mark the prerequisite missing, and
+  continue with direct source search (no graph query). Never an unpinned upgrade, never the
+  upstream skill's Step 1 installer, never `graphify install`, and never anything under the
+  user's home for Graphify. Self-install is allowed only from the wrapper. The coordinator
+  pre-provisions the pinned tool and guide for rollout; an unavailable prerequisite leaves
+  the affected proof open, not passed.
 - Graph readiness in a worktree: resolve the worktree root
   (`git rev-parse --show-toplevel`), `cd` there for every write, and unset any inherited
   `GRAPHIFY_OUT`. Write only to a fresh, non-linked `graphify-out/` inside that root; fail
@@ -97,9 +101,13 @@ so work proceeds as planned.
   directory (never merge into a partial destination and never write another checkout's
   graph); reject redirected source artifacts (including nested cache entries), copy into a
   fresh temp directory inside the verified task root with `cp -cRp` on macOS APFS or
-  `cp -Rp` otherwise, reject any symlink in the copy, then rename it into place. A plain
-  copy is the fallback where cloning is unavailable; a copy failure deletes the temp
-  directory and fails closed to direct source search. Then run
+  `cp -Rp` otherwise, reject any symlink in the copy, verify its realpath is inside the
+  root, then require the destination absent: remove an empty real `graphify-out/` first
+  and fail closed if it is non-empty or not a real directory; rename the temp directory
+  into place and verify the destination exists and the temp name is gone (renaming onto an
+  existing directory would nest inside it). A plain copy is the fallback where cloning is
+  unavailable; a copy or rename failure deletes the temp directory and fails closed to
+  direct source search. Then run
   `GRAPHIFY_NO_BACKUP=1 GRAPHIFY_NO_AUTO_REFRESH=1 <verified-graphify> update .` from the
   task root at task entry and after code edits. A parent graph is portable because node
   `source_file` and manifest keys are repo-relative and the AST cache is keyed by relative
@@ -152,7 +160,7 @@ so work proceeds as planned.
       resolver); no upstream text is copied and `graphify install` is forbidden. A
       diff/byte comparison shows no extended upstream prose copied and no edits to the
       guide.
-      **Evidence:** old upstream-derived 99-line file replaced by the 157-line Sanad-only
+      **Evidence:** old upstream-derived 99-line file replaced by the 170-line Sanad-only
       wrapper; zero upstream section headings remain (`Routing`, `Context budget`,
       `Build and maintenance`, `Integrity`), no `/graphify` route or upstream reference
       links, `graphify install` appears only as a prohibition, and the description is a
@@ -204,7 +212,7 @@ so work proceeds as planned.
       the writer did not install or upgrade anything; the proof stays open for the
       coordinator.
 
-### G3 — Home install proof (15–20m, fixture verification)
+### G3 — Home install proof (15–20m, coordinator verification; fixture/live split)
 - [x] T10's single recipe/installer extension retains all three legal files from the
       same pinned commit beside the installed skill (`LICENSE`, `NOTICE`, `LICENSE-MIT`):
       manifest `license_file` accepts one path or a list, the installer fetches each
@@ -229,9 +237,13 @@ so work proceeds as planned.
       **Evidence:** `agent/test/capabilities/skills/skill_install_service_test.dart` new
       tests `scoped pinned install keeps declared legal files beside the skill` and
       `scoped pinned install fails closed when a legal file cannot be fetched`; focused
-      test suite `+27: All tests passed!`; `fvm dart analyze` `No issues found!`. Live
-      throwaway-Home install remains coordinator verification because this writer does not
-      install on this machine.
+      test suite `+27: All tests passed!`; `fvm dart analyze` `No issues found!`.
+- [ ] Live verification (open for coordinator; this writer does not install on this
+      machine): on a fresh throwaway Home, run T10's single recipe against the Graphify row
+      with `--home <sanad root>/refrence_projects/.tools/graphify-home` and record the
+      installed provenance, full byte parity of `SKILL.md` and `references/` with upstream
+      at `05849b4d4fca94a4cba8b70501346720246106ed`, scanner verdict, all three legal files
+      beside the skill, and actual role loads.
 
 ### G4 — Route and graph proof (20–25m, verification after provisioning)
 - [ ] Bounded walkthrough in a fresh linked task worktree using that process's actual
@@ -251,8 +263,11 @@ so work proceeds as planned.
       it); prove refusal for a symlinked `graphify-out`, a symlinked source artifact, and a
       nested symlinked `cache/` entry; copy the base-branch checkout's graph artifacts only
       into a fresh temp dir inside the task root with `cp -cRp` on macOS APFS, or `cp -Rp`
-      otherwise, recording the actual copy mode and whether clonefile was used, then rename
-      to `graphify-out`; run `GRAPHIFY_NO_BACKUP=1 GRAPHIFY_NO_AUTO_REFRESH=1
+      otherwise, recording the actual copy mode and whether clonefile was used; verify the
+      destination is absent before rename (remove an empty real `graphify-out/` first and
+      fail closed if non-empty or not a real directory), rename the temp dir to
+      `graphify-out`, and verify the destination exists and the temp name is gone; run
+      `GRAPHIFY_NO_BACKUP=1 GRAPHIFY_NO_AUTO_REFRESH=1
       <verified-graphify> update .` from the task root; execute a controlled code edit;
       confirm the non-query freshness check (manifest entry mtime matches the current file
       plus `ast_hash`) and a graph lookup reflects the change; record elapsed times and
@@ -297,8 +312,11 @@ so work proceeds as planned.
       `scripts/lint_wiki.dart` if docs changed.
       **Evidence:** `git diff --check` exit 0; generator `--check` printed `Bundled skills
       valid: 8 skills, 63 files, b78fda8bb5f8e09b05fb0e5df5870ca2ae104a12f09d81c9e9e8936c1d325efc`;
-      added-line scan over the branch diff found no tracker product, identifier, endpoint,
-      or URL; `fvm dart scripts/lint_wiki.dart` reports 6 pre-existing errors in unrelated
+      `test/cli/cli_relay_grammar_contract_test.dart` `+4: All tests passed!` after
+      regenerating `agent/test/fixtures/cli_relay_grammar.json` for the new `--license-file`
+      option; installer test `+27: All tests passed!`; added-line scan over the branch diff
+      found no tracker product, identifier, endpoint, or URL; `fvm dart scripts/lint_wiki.dart`
+      reports 6 pre-existing errors in unrelated
       docs (missing frontmatter in `docs/qa_maintenance/windows_client_tls_trust_troubleshooting.md`,
       `windows_stt_production_crash_reproduction.md`, `mobile_new_account_onboarding_qa.md`,
       `docs/technical/context_window_resolution.md`, and broken links in
@@ -306,10 +324,11 @@ so work proceeds as planned.
       none is in a changed file.
 - [x] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated once; record
       pass/open with evidence for every gate; never mark an unrun proof passed.
-      **Evidence:** G0–G2 and G5 passed; G3 closed with bounded fixture proof (T10
-      recipe/installer extension and new scoped-installer tests; live install not run per
-      brief); G4 open pending coordinator provisioning; `docs/llms.txt` entry added and
-      updated; file moved to `docs/plans/tasks/done/`.
+      **Evidence:** G0–G2 and G5 passed; G3 fixture proof passed with the T10
+      recipe/installer extension and new scoped-installer tests, while the G3 live
+      throwaway-Home verification remains open for the coordinator (not run per brief); G4
+      open pending coordinator provisioning; `docs/llms.txt` entry added and updated; file
+      moved to `docs/plans/tasks/done/`.
 
 ## Acceptance Criteria
 - [ ] Given the manifest row, when T10's recipe runs in a fresh Home, then the tag resolves

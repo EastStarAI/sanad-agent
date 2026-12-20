@@ -56,9 +56,13 @@ only after its own `--version` prints that exact line:
 2. Otherwise, if `command -v graphify` finds one whose `--version` prints the
    exact line, resolve that executable's path and use it with no install.
 3. Otherwise build the isolated pinned venv atomically. Choose a Python
-   interpreter supported by `graphifyy==0.9.131` (3.11.5–3.14): prefer `python3`,
-   or an installed compatible `python3.x` such as `python3.13` when `python3` is
-   outside that range. Build in a fresh temp directory beside the target
+   interpreter supported by `graphifyy==0.9.131` (3.11.5–3.14): select an
+   installed supported `python3.1x` first (`python3.14`, `python3.13`,
+   `python3.12`, `python3.11`), and use plain `python3` only when its version is
+   in range; never use a `python3` outside that range (on this host `python3`
+   is 3.15, while `python3.13` is available). Verify with
+   `"$PY" -c 'import sys; sys.exit(0 if (3, 11, 5) <= sys.version_info[:3] < (3, 15) else 1)'`.
+   Build in a fresh temp directory beside the target
    (for example `tmp="$GRAPHIFY_TOOLS/.graphify-venv.tmp.$$"`):
 
    ```bash
@@ -68,13 +72,17 @@ only after its own `--version` prints that exact line:
    "$tmp/bin/graphify" --version   # must print exactly: graphify 0.9.131
    ```
 
-   Publish only after that check passes: move the old `$GRAPHIFY_VENV` aside or
-   remove it, rename `$tmp` to `$GRAPHIFY_VENV`, then re-check
-   `"$GRAPHIFY_BIN" --version`. A concurrent role therefore sees either the old
-   env or the complete new one, never a half-built env. Remove `$tmp` on any
-   failure. On install failure, a still-wrong version, or a missing binary after
-   install, record the reason and install hint, mark the prerequisite missing,
-   and continue with direct source search — do not query the graph.
+   Publish only after that check passes: rename `$tmp` to `$GRAPHIFY_VENV`, or
+   when an old `$GRAPHIFY_VENV` exists, move it aside to a unique
+   `"$GRAPHIFY_TOOLS/.graphify-venv.old.$$"` first, rename `$tmp` into place,
+   then remove the moved-aside old env; if the rename fails, restore the old env
+   and remove `$tmp`. Between moving the old env aside and renaming the temp
+   directory, a concurrent role sees no env and fails closed (or rebuilds),
+   never a half-built env. Remove `$tmp` on any failure. Then re-check
+   `"$GRAPHIFY_BIN" --version`. On install failure, a still-wrong version, or a
+   missing binary after install, record the reason and install hint, mark the
+   prerequisite missing, and continue with direct source search — do not query
+   the graph.
 
 Set `GRAPHIFY_BIN` to the executable verified above. Every later command in this
 task calls `"$GRAPHIFY_BIN"`; where the usage guide writes `graphify`, run
@@ -109,9 +117,14 @@ merge into a partial destination.
   outside that checkout. Copy only those artifacts into a fresh temp directory
   inside `$ROOT` (for example `dest_tmp="$ROOT/.graphify-out.tmp.$$"`) with
   `cp -cRp` on macOS APFS, otherwise `cp -Rp`; reject any symlink in the copy
-  and verify its realpath is inside `$ROOT`, then rename it to `$DEST`. If the
-  copy fails, delete the temp directory and fail closed to direct source search.
-  Never write another checkout's graph.
+  and verify its realpath is inside `$ROOT`. Before renaming, `$DEST` must be
+  absent: remove an empty real `$DEST` first (re-check it is a non-symlink
+  directory with no entries) and fail closed if `$DEST` is non-empty or is not
+  a real directory. Then rename `dest_tmp` to `$DEST`, verify `$DEST` exists as
+  a real directory inside `$ROOT`, and verify `dest_tmp` is absent — renaming
+  onto an existing directory would nest the temp directory inside it instead
+  of replacing it. If the copy or rename fails, delete `dest_tmp` and fail
+  closed to direct source search. Never write another checkout's graph.
 
 After a successful copy, refresh with:
 

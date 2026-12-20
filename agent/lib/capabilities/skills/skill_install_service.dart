@@ -909,9 +909,6 @@ class SkillInstallService {
     );
     try {
       await temp.writeAsBytes(bytes, flush: true);
-      if (target.existsSync()) {
-        await target.delete();
-      }
       await temp.rename(target.path);
     } on Object {
       if (temp.existsSync()) {
