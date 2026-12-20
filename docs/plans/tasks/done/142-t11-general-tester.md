@@ -82,7 +82,7 @@ Exit: the Jev contract and bundle test pass; the diff adds no bundle entry; no C
 - [x] Run the renamed Python skill suites (`python3 -m unittest discover -s .agents/skills/sanad-tester/tests`) and the Jev contract suite with bounded output and preserved exit status; use the shared runner for test invocations where available in the task base (D18) without implementing it here.
 - [x] Run `git diff --check`.
 - [x] Move the task file once with `git mv docs/plans/tasks/142-t11-general-tester.md docs/plans/tasks/done/142-t11-general-tester.md` and update `docs/llms.txt`.
-- [x] Scan tracked content plus new and renamed files for both old identifiers case-insensitively, including inside the renamed skill and generated output. Allow only historical plan or issue prose and explicit migration or audit wording in this task record, not old operational paths.
+- [x] Scan tracked content plus new and renamed files for both old identifiers case-insensitively, including inside the renamed skill and generated output. Only archived `docs/plans/tasks/done/` records (including migration wording in this task record) may match; old operational paths must be gone. Review finding 1 reopened this item: operational and archived literals outside `docs/plans/tasks/done/` were updated or rephrased, then the scan was rerun and the claim corrected.
 - [x] Check the diff for secret-free evidence, tracker neutrality, and locale neutrality: no tracker vendor named; no fixed owner-facing locale or new language-selection policy; existing English agent-facing prose is fine.
 - [x] Run `graphify update .` only if code actually changes, under the existing repository rule.
 
@@ -90,7 +90,7 @@ Exit: all focused suites and the bundle test pass; the identifier scan is clean 
 
 ## Acceptance Criteria
 
-- [x] Given a case-insensitive scan of tracked content plus new and renamed files for `sanad-client-tester` and `Sanad Client Tester`, when it runs, then only historical `docs/plans/**`, the `docs/llms.txt` issue-653 record, and migration wording in this task record match.
+- [x] Given a case-insensitive scan of tracked content plus new and renamed files for `sanad-client-tester` and `Sanad Client Tester`, when it runs, then only archived `docs/plans/tasks/done/` records (including migration wording in this task record) match. Review finding 1 reopened this criterion: the wider exception was removed after fixing or rephrasing the remaining hits outside `docs/plans/tasks/done/`.
 - [x] Given the tester skill router, when it is read, then it is at most 100 lines, names Client UI, Agent and CLI, and Mobile, keeps the eight leaf references flat, and links exactly one reference set per surface.
 - [x] Given an Agent daemon or CLI task, when the tester routes it, then it loads `references/agent-cli.md` and follows the sibling `daemon-cli-live-acceptance.md` link without duplicated content.
 - [x] Given a phone simulator or emulator task, when the tester routes it, then it loads `references/phone-simulator-testing.md` with its content unchanged apart from rename and link repairs, still pinning `--platform` and the device selector.
