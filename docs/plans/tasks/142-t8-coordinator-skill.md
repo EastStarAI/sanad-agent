@@ -1,8 +1,8 @@
 ---
 title: "Task 142-T8: Coordinator skill update"
 status: planned
-current_gate: G2
-remaining_estimate: 61%
+current_gate: G3
+remaining_estimate: 28%
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 estimate_lines: 120
@@ -109,13 +109,13 @@ Mid-execution a card needs an owner choice: the skill opens a linked Decision ca
 Execution finishes, so the card enters `Agentic Review`: an independent reviewer checks the change, then the coordinator verifies it. A UI-affecting card flagged for Owner Review attaches a screenshot first and routes to `Owner Review`, where only the owner, the owner's permission, or a prior delegation closes it. A card without the flag routes to `Closed` after verification. The watcher skips the coordinator's badged comment and wakes on the owner's unbadged comment.
 
 ### G2 — Release/hotfix, tag isolation, naming, retention, cross-references (25m)
-- [ ] Release card: only a pointer into the existing authorized release path and CI rules (D14/D17, `sanad-pull-request-lifecycle`); no new trigger, tag, or hierarchy.
-- [ ] Hotfix path: uses D3 bug eligibility and existing risk-based delegation/landing; a main-owned fix uses `base_branch: main`, `merge_into: main`, and `sync_to` only when a plan needs the landed fix (D13/T9).
-- [ ] Coordinator boundary (D29): the coordinator never does task work itself; every task, including tracker setup, goes to a sub-agent; with several coordinators each names, uses, and cleans only resources carrying its own tag.
-- [ ] Delegation names (D31): `<role>-<short branch slug>`, with `-r2`, `-r3` on repeats — named once here, mechanics referenced in the supervisor skill.
-- [ ] Hosting safety (D30): no wasted runs or API calls locally or in the cloud; public-repo envelope (light PR checks of about ten minutes, about 25 runs on a busy day, at most 4 concurrent jobs and 2 macOS jobs, macOS minutes for release work); no polling loops against any hosting or tracker API; backups never refetch everything. Link to T1/T2's CI implementation/watch, adding no new command and not rewriting CI.
-- [ ] Attachments (D32): when tracker storage runs short, old attachments on closed cards are removed first; no other retention policy.
-- [ ] Point to the tracker onboarding document for tracker I/O and to supervisor/delegate/lifecycle for their own mechanics; remove duplicated commands.
+- [x] Release card: only a pointer into the existing authorized release path and CI rules (D14/D17, `sanad-pull-request-lifecycle`); no new trigger, tag, or hierarchy.
+- [x] Hotfix path: uses D3 bug eligibility and existing risk-based delegation/landing; a main-owned fix uses `base_branch: main`, `merge_into: main`, and `sync_to` only when a plan needs the landed fix (D13/T9).
+- [x] Coordinator boundary (D29): the coordinator never does task work itself; every task, including tracker setup, goes to a sub-agent; with several coordinators each names, uses, and cleans only resources carrying its own tag.
+- [x] Delegation names (D31): `<role>-<short branch slug>`, with `-r2`, `-r3` on repeats — named once here, mechanics referenced in the supervisor skill.
+- [x] Hosting safety (D30): no wasted runs or API calls locally or in the cloud; public-repo envelope (light PR checks of about ten minutes, about 25 runs on a busy day, at most 4 concurrent jobs and 2 macOS jobs, macOS minutes for release work); no polling loops against any hosting or tracker API; backups never refetch everything. Link to T1/T2's CI implementation/watch, adding no new command and not rewriting CI.
+- [x] Attachments (D32): when tracker storage runs short, old attachments on closed cards are removed first; no other retention policy.
+- [x] Point to the tracker onboarding document for tracker I/O and to supervisor/delegate/lifecycle for their own mechanics; remove duplicated commands.
 
 ### G3 — Regeneration, focused verification, handoff (25m)
 - [ ] From `agent/`, run `fvm dart run tool/generate_bundled_skills.dart` and commit the regenerated `agent/lib/capabilities/skills/generated_bundled_skills.dart` in the same delivered change as the skill edit.
