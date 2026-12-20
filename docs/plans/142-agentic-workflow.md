@@ -185,12 +185,28 @@ holds cards, decisions and status; each machine holds only its own disposable st
   checklist with the live work state already filled in, so recovery after compaction is one call.
   It makes one filtered tracker request with a short timeout (about five seconds); on any failure
   (offline, service down, refused key) it still returns the checklist with a wrapped error block
-  and the last good snapshot marked stale with its age, and no dispatch happens until a refresh
-  succeeds. Work state is grouped by status, one short line per card, at most 15 cards per status
+  and the last good snapshot marked stale with its age, and no new dispatch happens until a
+  refresh succeeds or the owner approves continuing: the coordinator asks the owner whether to
+  continue on its current list and running tasks or to wait for the tracker, and the owner
+  decides. Work state is grouped by status, one short line per card, at most 15 cards per status
   (configurable in the mode line), and an overflow line gives the count plus the exact filter
-  command; Backlog, Closed and deferred cards are counts only; the whole checklist stays within its
-  size cap. It returns the inbox cursor so the watcher continues without duplicates. The code lives
-  in the tracker CLI, not in a skill. (T26)
+  command; Backlog, Closed and deferred cards are counts only; the whole checklist stays within
+  its size cap. It returns the inbox cursor so the watcher continues without duplicates. The code
+  lives in the tracker CLI, not in a skill. (T26)
+- **D41 — Real checklist template.** The coordinator skill ships an on-demand reference file with
+  the real checklist this project uses (mode line, roles, agents, providers, environments, owner
+  preferences, machine facts, both mode variants of the work sections), with symbolic paths and
+  identifiers (`~`, `<repo>`, `<delegate-root>`, `<provider-id>`) and no user name, email, host,
+  address or device identifier. Each table is marked as the Sanad example to adapt with the user
+  (for example the number of environments by the machine's cores and memory, the providers the
+  user has). The governance check rejects a real path, identifier or email in it. (T27)
+- **D42 — Both roles follow the mode.** The Planner and the Coordinator read the same mode line.
+  Every tracker intent has a local-mode equivalent in both skills: create card → a file in the
+  local work-items folder; Decision card → an entry under the owner's waits; rank → queue order;
+  status → a field on the task line; badges and tags are not needed locally. Local mode serves one
+  machine only. Switching local → tracker uses the bulk-import method (D28); tracker → local uses
+  the tracker backup. In local mode nothing watches a tracker: the coordinator wakes on the owner's
+  messages and supervisor events, and the external event source (D38) stays off. (T28)
 
 ## Tasks
 
@@ -206,8 +222,8 @@ its short task file as its first step. Machine-local tasks change no repository 
 | T2 | CI-following rule and tool: align the PR-checks watcher with D15 (interval, bounds) and point the skills to it | repository (`main`) | one agent | — |
 | T3 | Board setup: statuses, card types, tags, decision view, fields; verify reading and setting the order | machine-local | one agent | — |
 | T4 | Watcher: local Git repository, case-insensitive tags, badge skipping, inbox health check and catch-up, per-user read keys, event lines per D38, one inbox endpoint kept (D37) | machine-local | writer → reviewer (security) | T3 |
-| T5 | Onboarding document on the tracker with the zipped watcher (non-secret keys only) | machine-local | one agent | T4 |
-| T6 | Tracker backup: built from the inbox event log plus a one-time export, local only, no repeated full fetches | machine-local | one agent | T4 |
+| T5 | Tracker mode only: onboarding document on the tracker with the zipped watcher (non-secret keys only) | machine-local | one agent | T4 |
+| T6 | Tracker mode only: tracker backup built from the inbox event log plus a one-time export, local only, no repeated full fetches | machine-local | one agent | T4 |
 | T7 | Planner role skill: dialogue, card and decision templates, creation on the tracker | repository (plan branch) | study of similar skills → writer → reviewer | T3 |
 | T8 | Coordinator skill update: pull order, status cycle, badge, linked decisions, Owner Review, release card, hotfix path | repository (plan branch) | study of similar skills → writer → reviewer | T3 |
 | T9 | Task-file template: merge-target keys, size estimate, OS-testing flag, UI screenshot | repository (plan branch) | one agent | — |
@@ -217,9 +233,9 @@ its short task file as its first step. Machine-local tasks change no repository 
 | T13 | Supervisor single-instance guard | repository (`main`) | one agent | — |
 | T14 | Coordinator checklist per D39: one file with the mode line, fixed headings and tables (D26), condensed under its size cap; no split into several files | machine-local | one agent | T8 |
 | T15 | Companion-repository skills study, symlink every public skill, remove competing copies | companion repository | study → writer | T7–T11 |
-| T16 | Restore earlier issues into the tracker: drop every item confirmed implemented and merged, then show the rest to the owner in priority-ranked batches of ten, moved after approval | machine-local | one agent per batch | T3 |
+| T16 | Tracker mode only (merged with T17): restore earlier issues into the tracker: drop every item confirmed implemented and merged, then show the rest to the owner in priority-ranked batches of ten, moved after approval | machine-local | one agent per batch | T3 |
 | T17 | Move deferred and undone local work items (including reports extracted from the Sanad databases on each machine) the same way, after the same done-and-merged check | machine-local | one agent per batch | T3 |
-| T18 | End-to-end trial: one real card from `Backlog` to `Closed` through every role, with a report | all | coordinator + tester | T1–T15 |
+| T18 | End-to-end trial: one real card from `Backlog` to `Closed` through every role in tracker mode, plus a short local-mode run, with a report | all | coordinator + tester | T1–T15 |
 | T19 | Graphify refresh: update the code-graph tool and skill to the current release, install the skill from the manifest (D20), and fix the repository guidance so agents use the graph before they start, including from linked worktrees | repository (plan branch) | study → writer → reviewer | T10 |
 | T20 | Skill roles audit: list every repository skill with its proposed roles, agree them with the owner, record them (D35), remove skills no role loads | repository (plan branch) | study → writer | T10 |
 | T21 | Skill content review: check every kept development skill against this plan's workflow and current facts, search for better similar skills (D34), and re-evaluate merging the pull-request and repository skills into fewer skills | repository (plan branch) | study → writer → reviewer | T20 |
@@ -227,6 +243,8 @@ its short task file as its first step. Machine-local tasks change no repository 
 | T23 | Supervisor external event source (D38): one generic watch option, no tracker code, survives a failing source | repository | writer → reviewer | T4 |
 | T24 | Keep the main branch's code graph current: the test queue rebuilds it (code only) after each green landing; no routine document indexing | repository | one agent | T19 |
 | T25 | Tracker CLI (D36): generated with the CLI-Anything skill, gates from a machine-local task file | machine-local | one agent | — |
+| T27 | Real checklist template (D41) as a reference file of the coordinator skill, plus the governance scan | repository (plan branch) | writer → reviewer | T14 |
+| T28 | Local-mode equivalents of every tracker intent (D42) in the Planner and Coordinator skills | repository (plan branch) | writer → reviewer | T7, T8 |
 | T26 | One-command checklist for tracker mode (D40) in the tracker CLI, with caps, timeout, wrapped errors and stale snapshot | machine-local | one agent | T3, T14, T25 |
 
 Deferred to tracker cards: a machine-wide seat ceiling through one shared supervisor; a
@@ -251,7 +269,7 @@ portability report for other projects.
 
 ## Definition of Done
 
-- [ ] T1–T26 closed with their own evidence; deferred items exist as tracker cards.
+- [ ] T1–T28 closed with their own evidence; deferred items exist as tracker cards.
 - [ ] Skills updated in the same change as each rule; no rule duplicated across skills.
 - [ ] Focused tests and analyzers pass for repository tasks; hosted CI usage follows D14–D15.
 - [ ] This plan moved to `docs/plans/done/` and `docs/llms.txt` updated.
