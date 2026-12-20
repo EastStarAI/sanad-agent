@@ -1,8 +1,8 @@
 ---
 title: "Task 142-T8: Coordinator skill update"
 status: planned
-current_gate: G0
-remaining_estimate: 100%
+current_gate: G1
+remaining_estimate: 83%
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 estimate_lines: 120
@@ -54,12 +54,40 @@ replaced and the generated bundled skill data regenerated, with no duplicated ru
 - Out of scope: Planner skill (T7), machine-local files (T14), watcher implementation (T4),
   onboarding document (T5), CI implementation/watch (T1/T2).
 
+## Study evidence (D34)
+
+Accepted from the study in the batch out-dir; no repeated broad search. The base is the repository's
+own `.agents/skills/sanad-orchestrator/SKILL.md` (MIT, repository-owned); no external skill is
+adopted or copied, and every borrowed flow is rewritten in original wording.
+
+| Source | Licence | Use |
+|---|---|---|
+| `.agents/skills/sanad-orchestrator/SKILL.md` (in-repo) | MIT | Base to edit in place: keep the §1–§4 and §6 shape, replace the contradicting sentences and §5. |
+| `.agents/skills/delegate-task-supervisor/SKILL.md`, `sanad-delegate/SKILL.md`, `sanad-pull-request-lifecycle/SKILL.md`, `sanad-agentic-developer/SKILL.md` §2 (in-repo) | MIT | Reference only: wait mechanics, route/context mechanics, CI following and landing, task-plan contract. This skill points, never duplicates. |
+| `.agent/skills/sanad-project-manager/SKILL.md` (parent project) | local existing integration | Existing integration / local onboarding only; not copied and never loaded as a competing SOP. T5 reconciles the legacy path. |
+
+Everything else is Plan-derived and written from scratch in original wording: the tracker work cycle,
+the badge contract, tag-scoped ownership, the release-card pointer, the hotfix path, the hosting
+envelope, delegation names, and attachment retention.
+
+## Contradiction edit map (G0)
+
+| Current skill | Contradicting text | Edit |
+|---|---|---|
+| Frontmatter, intro | No tracker work cycle; duplicates delegate skills | Name the tracker work cycle and the badge contract; keep pointers to supervisor/delegate/lifecycle. |
+| §1 situation check | Cleanup rule not tag-scoped; no tracker wake entry | Scope inventory/use/cleanup to resources carrying this coordinator's own tag; add the single tracker push watcher and one catch-up read on start. |
+| §2 communication | No tracker comment rule | Add the shared badge contract and the comment-authorship rule here. |
+| §3 delegation | Alternate tracking, scheduling, and hands-on routes; route by blast radius can read as permission to do the work; GitHub Issues as tracking source | Replace with tracker eligibility (`To Do` by priority then read-only rank, or a `bug` card) and delegated execution for every task including tracker setup; size and risk select roles, not whether to delegate; Issues stay linked intake, not a second board. |
+| §4 acceptance and merge | Small-edit exception and coordinator-owned conflict repair; cleanup not tag-scoped | Put review, verification, owner closure, and authorized landing here; delete the small-edit/conflict-repair exception; narrow cleanup to tagged resources. |
+| §5 checklist template | Full local checklist template (to move in T14) | Replace with a T14 pointer that keeps the current private checklist workflow and its template pointer reachable before T14 lands. |
+| §1/§3/§6 references | Stale skill/section names | Update cross-references after the edits. |
+
 ## Gates
 
 ### G0 — Evidence and contradiction edit map (15m)
-- [ ] Accept the study evidence already gathered; record in this task file only the sources actually used, their licence, and why the rest is Plan-derived (D34), with the local candidate above marked existing integration only.
-- [ ] Record an edit map for every contradicting sentence in the current skill: §1 scope inventory/use/cleanup to owned tags and add the single tracker push/catch-up entry; §2 put the tracker comment rule here; §3 replace alternate tracking, scheduling, and hands-on routes with tracker eligibility/rank and delegated execution (including setup; size/risk selects roles, not whether to delegate); §4 place review, verification, owner closure, and authorized landing, deleting the small-edit/conflict-repair exception and narrowing cleanup to tagged resources; keep Issues as linked intake, not a second board; replace the §5 template with a T14 pointer that keeps the current private checklist workflow and its template pointer reachable before T14; update frontmatter, intro, and §1/§3/§6 references.
-- [ ] State the single badge contract shared with T4: one final line `Role — TAG` with role name and uppercase tag (four machine chars + hyphen + four role chars, e.g. `MSTD-CRD1` for Coordinator and `MSTD-PLNR` for Planner), case-insensitive match, nothing after it; roles apply it to every agent tracker comment they write, never to a sub-agent comment.
+- [x] Accept the study evidence already gathered; record in this task file only the sources actually used, their licence, and why the rest is Plan-derived (D34), with the local candidate above marked existing integration only.
+- [x] Record an edit map for every contradicting sentence in the current skill: §1 scope inventory/use/cleanup to owned tags and add the single tracker push/catch-up entry; §2 put the tracker comment rule here; §3 replace alternate tracking, scheduling, and hands-on routes with tracker eligibility/rank and delegated execution (including setup; size/risk selects roles, not whether to delegate); §4 place review, verification, owner closure, and authorized landing, deleting the small-edit/conflict-repair exception and narrowing cleanup to tagged resources; keep Issues as linked intake, not a second board; replace the §5 template with a T14 pointer that keeps the current private checklist workflow and its template pointer reachable before T14; update frontmatter, intro, and §1/§3/§6 references.
+- [x] State the single badge contract shared with T4: one final line `Role — TAG` with role name and uppercase tag (four machine chars + hyphen + four role chars, e.g. `MSTD-CRD1` for Coordinator and `MSTD-PLNR` for Planner), case-insensitive match, nothing after it; roles apply it to every agent tracker comment they write, never to a sub-agent comment.
 
 ### G1 — State/decision/review paper cases (25m)
 - [ ] Rewrite the tracker work cycle: pick own-tag cards whose start condition holds: `To Do` by priority then read-only column rank, or a `bug` card (D3/D4); first execution write is `In Progress`; enter `Agentic Review` before independent review, then coordinator verification; only then route to `Owner Review` if flagged (UI screenshot first) or `Closed` if not flagged; linked `Decision` card for owner waits and `Blocked` with reason for other waits, when encountered.
