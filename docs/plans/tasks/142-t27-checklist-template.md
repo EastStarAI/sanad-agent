@@ -42,10 +42,10 @@ skill points to it, and the governance validator rejects personal data in it.
 ## Gates
 
 ### G0 — Preflight and task record (15 min)
-- [ ] Read D1, D26, D33, D39, D40, D41 and the T27 row in `docs/plans/142-agentic-workflow.md`;
+- [x] Read D1, D26, D33, D39, D40, D41 and the T27 row in `docs/plans/142-agentic-workflow.md`;
   read the live checklist for structure only.
-- [ ] Confirm `docs/plans/tasks/142-t27-checklist-template.md` is free (no task file, no branch).
-- [ ] Record the plan in this file and commit it; back up to `gitlab`.
+- [x] Confirm `docs/plans/tasks/142-t27-checklist-template.md` is free (no task file, no branch).
+- [x] Record the plan in this file and commit it; back up to `gitlab`.
 
 ### G1 — Checklist template reference (25 min)
 - [ ] Create `.agents/skills/sanad-orchestrator/references/checklist-template.md` with the source's
