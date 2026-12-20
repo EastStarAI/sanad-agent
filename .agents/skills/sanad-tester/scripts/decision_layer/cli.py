@@ -10,7 +10,7 @@ Two commands, both offline by default:
 
 Run from the repository root:
 
-    PYTHONPATH=.agents/skills/sanad-client-tester/scripts python3 -m decision_layer decide --help
+    PYTHONPATH=.agents/skills/sanad-tester/scripts python3 -m decision_layer decide --help
 """
 
 from __future__ import annotations
