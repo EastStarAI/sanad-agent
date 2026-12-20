@@ -63,24 +63,47 @@ T19's pinned tool, output location and commit stamp instead of defining a second
       decisions above, then backed up with `git push gitlab feat/142-t24-graph-rebuild`.
 
 ### G1 — Queue rebuild after a green advance (25m, writer)
-- [ ] A green advance in `executeTestQueueJob` triggers exactly one graph rebuild attempt
+- [x] A green advance in `executeTestQueueJob` triggers exactly one graph rebuild attempt
       after the backup push; a failed lane run, a diagnostic no-advance job, and a
       requeued job trigger none.
-- [ ] The rebuild resolves the advanced checkout (fast-forwarded target worktree),
+      **Evidence:** `rebuildTestQueueGraphAfterAdvance` is called only inside the
+      `advance.advanced` branch; the dry-run tests prove green → one attempt (even when the
+      rebuild throws), failed → zero, `--no-advance` → zero.
+- [x] The rebuild resolves the advanced checkout (fast-forwarded target worktree),
       refuses symlinked graph artifacts, skips without error when the graph is already
       stamped at the landed commit, and takes the rebuild lock or skips when it is held.
-- [ ] The rebuild uses the verified pinned executable through the shared resolver and runs
+      **Evidence:** `testQueueGraphTargetWorktree` prefers `targetFastForwardWorktree` and
+      otherwise accepts exactly one target checkout;
+      `testQueueGraphArtifactsAreSafe` rejects a symlinked `graphify-out`/artifact or a
+      realpath outside the checkout; `readGraphBuiltAtCommit` short-circuits a current
+      stamp; `TestQueueOsLock.tryAcquire` on
+      `<git-common-dir>/sanad-test-queue/graph-rebuild.lock` skips when held.
+- [x] The rebuild uses the verified pinned executable through the shared resolver and runs
       the code-only `update .` (or the no-graph `extract . --code-only` bootstrap) with
       `GRAPHIFY_NO_BACKUP=1`, `GRAPHIFY_NO_AUTO_REFRESH=1`, and an unset `GRAPHIFY_OUT`,
       under a bounded timeout that kills the child.
-- [ ] Every failure path (no checkout, no tool, wrong version, busy lock, nonzero exit,
+      **Evidence:** `resolveTestQueueGraphifyToolsRoot` runs T19's shared
+      `resolve_sanad_root.sh`; `resolveTestQueueGraphifyBinary` requires the exact
+      `graphify 0.9.131` version line; `_runBoundedGraphify` sets the T19 environment (with
+      `GRAPHIFY_OUT` removed and `includeParentEnvironment: false`) and kills on the
+      5-minute default bound. Fake-binary tests assert `update .` once, the code-only
+      bootstrap when no graph exists, both environment flags, the exact stamp, a
+      300 ms timeout kill, and a wrong version/no tool skip.
+- [x] Every failure path (no checkout, no tool, wrong version, busy lock, nonzero exit,
       timeout, stamp mismatch) only logs a warning and leaves the job green and advanced.
-- [ ] Focused tests in `scripts/sanad_dev/test/developer/` cover the stamp reader, the
+      **Evidence:** the default rebuild catches its own errors and the hook catches a
+      throwing injected rebuilder; the dry-run test keeps `verdict=green`,
+      `advanced=true`, and the job log holds `Graph rebuild warning: Bad state: rebuild
+      exploded`.
+- [x] Focused tests in `scripts/sanad_dev/test/developer/` cover the stamp reader, the
       success path with a fake pinned binary, the failure paths, and the dry-run proof
       (green landing → exactly one rebuild; a throwing rebuild → still green; failed
       landing → zero rebuilds), all run with
       `TMPDIR=/Volumes/Storage/development/.tmp-tests`; `fvm dart analyze` in
       `scripts/sanad_dev/` is clean.
+      **Evidence:** `sanad_dev_test_queue_graph_test.dart` 12 passed (including the
+      busy-lock skip and the stamp-mismatch warning); the 9 existing test-queue suites 95
+      passed; `fvm dart analyze` `No issues found!`.
 
 ### G2 — Docs and delivery (20m, writer)
 - [ ] `docs/qa_maintenance/local_test_queue_qa.md` documents the post-landing graph rebuild

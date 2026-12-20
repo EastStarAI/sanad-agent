@@ -50,6 +50,7 @@ part 'src/developer/developer_test_queue_cli_parser.dart';
 part 'src/developer/developer_test_queue_cli_usage.dart';
 part 'src/developer/developer_test_queue_disk.dart';
 part 'src/developer/developer_test_queue_docs_commands.dart';
+part 'src/developer/developer_test_queue_graph.dart';
 part 'src/developer/developer_test_queue_job.dart';
 part 'src/developer/developer_test_queue_lane_context.dart';
 part 'src/developer/developer_test_queue_lane_runners.dart';
