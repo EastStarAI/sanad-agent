@@ -353,6 +353,22 @@ test('queue matching keeps branch identity and the task run window', () => {
       started_at: '2025-12-30T10:01:00.000Z',
       finished_at: '2025-12-30T10:02:00.000Z',
     });
+    // Same branch, enqueued after the final review: the landing verification.
+    writeJson(path.join(jobsDir, '4.json'), {
+      id: 4,
+      branch: 'feat/demo',
+      enqueued_at: '2026-01-01T10:40:00.000Z',
+      started_at: '2026-01-01T10:41:00.000Z',
+      finished_at: '2026-01-01T10:50:00.000Z',
+    });
+    // A second post-review job of the branch is beyond the bounded window.
+    writeJson(path.join(jobsDir, '5.json'), {
+      id: 5,
+      branch: 'feat/demo',
+      enqueued_at: '2026-01-02T09:00:00.000Z',
+      started_at: '2026-01-02T09:01:00.000Z',
+      finished_at: '2026-01-02T09:10:00.000Z',
+    });
     const output = run([
       'task',
       '--run',
@@ -364,9 +380,10 @@ test('queue matching keeps branch identity and the task run window', () => {
       '--queue-dir',
       fixture.queueDir,
     ]);
-    assert.match(output, /job #1 \(matched by branch\)/);
+    assert.match(output, /job #1, #4 \(matched by branch, branch landing\)/);
     assert.doesNotMatch(output, /#2/);
     assert.doesNotMatch(output, /#3/);
+    assert.doesNotMatch(output, /#5/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -407,6 +424,112 @@ test('task mode prints a machine-readable record', () => {
     assert.deepEqual(writer.waitReasons, ['provider limit or slowness', 'seat wait', 'rework round']);
     assert.deepEqual(writer.attempts.map((attempt) => attempt.attempt), [1, 2]);
     assert.equal(record.rows.filter((row) => row.role.startsWith('reviewer')).length, 2);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('task mode keeps provider-instance identity and flags review route changes', () => {
+  const root = tempRoot();
+  try {
+    const fixture = buildRun(root);
+    const reviewA1 = path.join(fixture.root, 'out', 'review-a1', 'result.json');
+    const reviewA2 = path.join(fixture.root, 'out', 'review-a2', 'result.json');
+    const reviewA3 = path.join(fixture.root, 'out', 'review-a3', 'result.json');
+    // Attempt 1: terminal-only evidence on instance b with the same model.
+    writeJson(reviewA1, { provider_instance_id: 'inst-b', model: 'same-model' });
+    // Attempt 2: the producer's notice shape switches the instance, not the model.
+    writeJson(reviewA2, { provider_instance_id: 'inst-a', model: 'same-model' });
+    // Attempt 3: terminal-only again, on the route attempt 2 already reached.
+    writeJson(reviewA3, { provider_instance_id: 'inst-a', model: 'same-model' });
+    const manifestPath = path.join(fixture.runDir, 'manifest.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    manifest.tasks['review-100-demo'].finishedAt = '2026-01-01T10:42:00.000Z';
+    manifest.tasks['review-100-demo'].attempts[0].result.path = reviewA1;
+    manifest.tasks['review-100-demo'].attempts[1].result.path = reviewA2;
+    manifest.tasks['review-100-demo'].attempts.push({
+      attempt: 3,
+      startedAt: '2026-01-01T10:40:00.000Z',
+      finishedAt: '2026-01-01T10:42:00.000Z',
+      status: 'completed',
+      result: { path: reviewA3 },
+    });
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+    fs.appendFileSync(
+      path.join(fixture.runDir, 'events.jsonl'),
+      `\n${event(19, 'review-100-demo', 'running', 'route_changed', '2026-01-01T10:33:00.000Z', {
+        kind: 'route_changed',
+        fromRoute: { providerInstanceId: 'inst-b', model: 'same-model', thinkingMode: 'low', revision: 3 },
+        toRoute: { providerInstanceId: 'inst-a', model: 'same-model', thinkingMode: 'low', revision: 4 },
+        route: { providerInstanceId: 'inst-a', model: 'same-model', thinkingMode: 'low', revision: 4 },
+      })}`,
+    );
+    const args = ['task', '--run', fixture.runDir, '--task', 'review-100-demo', '--queue-dir', fixture.queueDir];
+    const output = run(args);
+    // The instance switch survives even though the model is unchanged.
+    assert.match(output, /reviewer r1 \| inst-b\/same-model \(terminal\) \|/);
+    assert.match(output, /reviewer r2 \| inst-b\/same-model → inst-a\/same-model \|/);
+    // r2 names the change; r1 has no earlier round, and r3 only differs in its
+    // evidence label (terminal) so it is not a change.
+    assert.match(output, /reviewer r2 .*route changed from inst-b\/same-model to inst-a\/same-model/);
+    assert.doesNotMatch(output, /reviewer r1 .*route changed/);
+    assert.match(output, /reviewer r3 \| inst-a\/same-model \(terminal\) \|/);
+    assert.doesNotMatch(output, /reviewer r3 .*route changed/);
+    const record = JSON.parse(run([...args, '--json']));
+    const rounds = record.rows.filter((row) => row.role.startsWith('reviewer'));
+    assert.deepEqual(rounds.map((row) => row.routeChanged), [false, true, false]);
+    assert.deepEqual(rounds[1].routeChange, { from: 'inst-b/same-model', to: 'inst-a/same-model' });
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('task mode never reads a queued launch retry as a seat wait', () => {
+  const root = tempRoot();
+  try {
+    const fixture = buildRun(root);
+    const manifestPath = path.join(fixture.runDir, 'manifest.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    // One attempt only: this test is about the queued interval before it.
+    manifest.tasks['write-100-demo'].attempts = [manifest.tasks['write-100-demo'].attempts[0]];
+    manifest.tasks['write-100-demo'].finishedAt = '2026-01-01T10:20:00.000Z';
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+    fs.writeFileSync(
+      path.join(fixture.runDir, 'events.jsonl'),
+      [
+        event(1, 'write-100-demo', 'held', 'queued', '2026-01-01T10:01:00.000Z'),
+        event(2, 'write-100-demo', 'queued', 'running', '2026-01-01T10:02:00.000Z'),
+        // The launcher re-queues after a spawn that never reached a healthy daemon.
+        event(3, 'write-100-demo', 'running', 'queued', '2026-01-01T10:02:30.000Z', {
+          cause: 'daemon_unavailable',
+          launchRetryAt: '2026-01-01T10:04:00.000Z',
+        }),
+        event(4, 'write-100-demo', 'queued', 'running', '2026-01-01T10:05:00.000Z'),
+        event(5, 'write-100-demo', 'running', 'completed', '2026-01-01T10:20:00.000Z'),
+      ].join('\n'),
+    );
+    const output = run(['task', '--run', fixture.runDir, '--task', 'write-100-demo', '--queue-dir', fixture.queueDir]);
+    assert.doesNotMatch(output, /seat wait/);
+    assert.match(output, /\| 15\.0 \| 2\.5 \| unclassified \|/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('task mode correlates the journal start with the manifest start', () => {
+  const root = tempRoot();
+  try {
+    const fixture = buildRun(root);
+    const eventsPath = path.join(fixture.runDir, 'events.jsonl');
+    // The manifest startedAt and the journal `running` record are sampled
+    // independently: a sub-second difference is still the same start.
+    fs.writeFileSync(
+      eventsPath,
+      fs.readFileSync(eventsPath, 'utf8').replace('2026-01-01T10:05:00.000Z', '2026-01-01T10:04:59.600Z'),
+    );
+    const output = run(['task', '--run', fixture.runDir, '--task', 'write-100-demo', '--queue-dir', fixture.queueDir]);
+    assert.match(output, /seat wait 4m/);
+    assert.doesNotMatch(output, /unclassified/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

@@ -104,8 +104,10 @@ and risk, never priority or rank. In tracker mode the same values live in the ca
       model from the recorded route or result, active from attempt windows, waiting
       from seat waits, rework gaps, retry/limit gaps and attention waits.
       - R2: model now comes only from attempt-scoped evidence (in-attempt `route_changed` notices and the attempt's own result); the task-level snapshot and args are never read as actual, terminal-only evidence is labelled, and an attempt with no evidence is `unknown`.
+      - R3: route identity normalises the producer's `providerInstanceId`/`provider_instance_id` (legacy `provider` stays a fallback), so a same-model provider-instance switch stays two labels; a review round whose route differs from the previous round is named in Markdown and flagged as `routeChanged`/`routeChange` in JSON, while an evidence-label difference alone (`terminal` vs observed) is never a route change.
 - [x] Unknown gaps are `unclassified`; a task with no records is reported, not invented.
       - R2: an unknown wait is never relabeled by the next event, `resuming` closes a wait, generic `timeout` is not a provider cause, a seat wait needs this attempt's own queue entry, and an unexplained inter-attempt gap is reported as `unclassified`, not dropped.
+      - R3: a queued launch retry (`daemon_unavailable`/`launchRetryAt`/`launch_retry`) is not seat evidence and is kept as `unclassified`; the journal `running` record and the manifest `startedAt` are correlated with a tolerance instead of exact equality; a rejected initial queued interval still becomes an `unclassified` wait.
 - [x] Estimate versus actual (time, lines, weight) from an optional task file and the
       review-round count.
 - [x] Focused tests from synthetic run records.
@@ -115,6 +117,7 @@ and risk, never priority or rank. In tracker mode the same values live in the ca
 - [x] Test-queue job records are matched by the task branch when resolvable, else by
       time overlap, and shown as a `test queue` row with its wait.
       - R2: when the task branch is known it is the identity and the job must overlap the task run window (a concurrent other-branch job and a stale same-branch job are excluded); time-only matching is labelled as branch-unknown.
+      - R3: coordinator verification and landing run after the final review, so the first same-branch job enqueued after the run window is matched as `branch landing` inside a bounded landing window; stale and unrelated jobs stay excluded and a later post-review job is not absorbed.
 - [x] `timing-report.mjs calibrate [--tasks-dir <dir>] [--json]` aggregates the timing
       tables of finished task files: per weight the median actual time per role and
       its spread, plus the areas repeatedly under- or over-estimated.
@@ -168,6 +171,7 @@ and risk, never priority or rank. In tracker mode the same values live in the ca
 - `cd agent && fvm dart analyze` → no issues found.
 - `cd .agents/skills/delegate-task-supervisor && TMPDIR=<tmp-outside-repo> node --test test/*_test.mjs` → 183 tests passed (including the 7 new timing tests).
 - R2 after the review fixes: generator → 8 skills, 65 files; generator test → 12 passed; `fvm dart analyze` → no issues; focused timing test → 12 passed; full supervisor suite → 188 tests, 187 passed, 1 environment flake (`single_instance_test.mjs` supervisor-close timeout) that passes 4/4 when run alone and moves between files on rerun; governance valid; `git diff --check` clean.
+- R3 after review round 2: focused timing test → 15 passed (new: producer-shaped provider-instance route with an unchanged model and a review-round change flagged in Markdown and JSON, a queued launch retry that stays `unclassified`, an independent journal/manifest start timestamp, and a landing job enqueued after the final review); generator `--check` → 8 skills, 65 files; generator test → 12 passed; `fvm dart analyze` → no issues; governance valid; `git diff --check` clean. The details are in `REPORT-r3.md`.
 - `LANG=en_US.UTF-8 ruby scripts/community/validate_governance.rb` → `Governance artifacts valid: 43 labels, 27 YAML files, 3 contribution skills, 1 repository maintainer skill, 17 skill role records.`
 - Neutrality grep for absolute paths, URLs, emails, tracker product names, and Arabic literals over the docs diff → none; `git diff --check` → clean.
 

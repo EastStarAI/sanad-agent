@@ -80,6 +80,15 @@ const WAIT_STATES = new Set(['retrying', 'waiting', 'blocked', 'needs_input', 'n
 // `resuming` is a live turn too: a wait ends when the session resumes.
 const ACTIVE_STATES = new Set(['running', 'resumed', 'resuming']);
 
+// The journal records a transition and the manifest records an attempt start
+// independently, so their timestamps differ by a few milliseconds.
+const START_TOLERANCE_MS = 5000;
+// Coordinator verification and landing run after the final review, so a
+// same-branch test-queue job enqueued after the run window can still belong to
+// the task. The window is bounded so a later unrelated job of that branch is
+// never absorbed forever.
+const LANDING_WINDOW_MS = 6 * 60 * 60 * 1000;
+
 const ROLE_NAMES = {
   write: 'writer',
   writer: 'writer',
@@ -312,27 +321,53 @@ function waitIntervals(events, attemptStart, attemptEnd) {
   return intervals.filter((interval) => interval.end !== null && interval.end > interval.start);
 }
 
-// The seat wait is the queued-to-start gap of this attempt only: the queue
-// entry must be the one that led into the attempt (no other state change
-// between them) and must not belong to an earlier attempt.
+// The queued-to-start gap of this attempt, and only when the queue entry is
+// affirmative seat evidence: this attempt's own enqueue, with nothing but the
+// attempt's own start after it. The launcher also re-queues a task for a
+// daemon-launch retry (`cause: daemon_unavailable`, `launchRetryAt`, a
+// `launch_retry` notice); that backoff proves no seat contention, so the
+// interval is reported as unclassified instead of as a seat wait. The journal's
+// `running` record and the manifest `startedAt` are sampled independently, so
+// the start is correlated within START_TOLERANCE_MS instead of requiring exact
+// equality.
 function seatWait(events, attempt, previousFinish) {
   let queued = null;
   for (const event of events) {
     const at = toMs(event.at);
-    if (at === null || at > attempt.start) continue;
-    if (event.to === 'queued') queued = { at, seq: event.seq ?? 0 };
+    if (at === null || at > attempt.start + START_TOLERANCE_MS) continue;
+    if (event.to === 'queued') queued = { at, seq: event.seq ?? 0, event };
   }
-  if (!queued) return { ms: 0, from: null };
-  if (previousFinish !== null && queued.at < previousFinish) return { ms: 0, from: null };
+  if (!queued) return { ms: 0, from: null, reason: null };
+  if (previousFinish !== null && queued.at < previousFinish) return { ms: 0, from: null, reason: null };
+  let startAt = attempt.start;
+  let launchRetry = queued.event.cause === 'daemon_unavailable' || queued.event.launchRetryAt != null;
   for (const event of events) {
     const at = toMs(event.at);
     if (at === null || at < queued.at) continue;
-    if (at > attempt.start) break;
-    if ((event.seq ?? 0) <= queued.seq || event.to === 'queued' || event.kind) continue;
-    if (at === attempt.start && ACTIVE_STATES.has(event.to)) continue;
-    return { ms: 0, from: null };
+    if (at > attempt.start + START_TOLERANCE_MS) break;
+    if ((event.seq ?? 0) <= queued.seq) continue;
+    if (event.kind === 'launch_retry') {
+      launchRetry = true;
+      continue;
+    }
+    if (event.to === 'queued') {
+      launchRetry = launchRetry || event.cause === 'daemon_unavailable' || event.launchRetryAt != null;
+      continue;
+    }
+    if (event.kind) continue;
+    if (ACTIVE_STATES.has(event.to) && Math.abs(at - attempt.start) <= START_TOLERANCE_MS) {
+      startAt = at;
+      break;
+    }
+    // Another state change sits between this queue entry and the attempt
+    // start: the queue entry is not this attempt's seat evidence.
+    return { ms: Math.max(0, attempt.start - queued.at), from: queued.at, reason: 'unclassified' };
   }
-  return { ms: Math.max(0, attempt.start - queued.at), from: queued.at };
+  return {
+    ms: Math.max(0, startAt - queued.at),
+    from: queued.at,
+    reason: launchRetry ? 'unclassified' : 'seat wait',
+  };
 }
 
 // Waits between two attempts: a continuation marker is a rework round, a fresh
@@ -355,7 +390,7 @@ function betweenAttemptWaits(events, previousFinish, attempt) {
   const seat = seatWait(events, attempt, previousFinish);
   if (seat.from !== null && seat.from >= cursor) {
     if (seat.from > cursor) waits.push({ reason: 'unclassified', ms: seat.from - cursor });
-    waits.push({ reason: 'seat wait', ms: Math.max(0, attempt.start - seat.from) });
+    waits.push({ reason: seat.reason, ms: seat.ms });
   } else if (attempt.start > cursor) {
     waits.push({ reason: 'unclassified', ms: attempt.start - cursor });
   }
@@ -367,13 +402,49 @@ function overlap(ms, start, end) {
   return Math.max(0, Math.min(end, ms.end ?? end) - Math.max(start, ms.start));
 }
 
-function routeLabel(route) {
+function firstText(...values) {
+  for (const value of values) {
+    if (typeof value === 'string' && value.trim()) return value.trim();
+  }
+  return null;
+}
+
+// One route as the producer records it. A `route_changed` notice carries
+// `providerInstanceId`, and a terminal result may carry `provider_instance_id`
+// (new) or `provider` (legacy). They are normalised to one identity; the legacy
+// provider name is only a fallback, so an instance-only switch never collapses
+// into one label.
+function routeParts(route) {
   if (!route) return null;
-  if (typeof route === 'string') return route.trim() || null;
-  const provider = route.provider ?? '';
-  const model = route.model ?? '';
+  if (typeof route === 'string') {
+    const text = route.trim();
+    return text ? { provider: null, providerIsInstance: false, model: text } : null;
+  }
+  if (typeof route !== 'object') return null;
+  const providerInstance = firstText(route.providerInstanceId, route.provider_instance_id);
+  const provider = firstText(providerInstance, route.provider, route.modelProvider, route.model_provider);
+  const model = firstText(route.model, route.modelId, route.model_id);
   if (!provider && !model) return null;
-  return [provider, model].filter(Boolean).join('/');
+  return { provider, providerIsInstance: providerInstance !== null, model };
+}
+
+function routeLabel(route) {
+  const parts = routeParts(route);
+  if (!parts) return null;
+  return [parts.provider, parts.model].filter(Boolean).join('/');
+}
+
+// A route change is proven only by a different model or by two different
+// provider instance ids. A legacy provider name and an instance id cannot be
+// compared, so their mismatch alone is not a change; evidence labels (observed,
+// terminal) never take part in the comparison.
+function sameRoute(a, b) {
+  if (!a || !b) return false;
+  if (a.model && b.model && a.model !== b.model) return false;
+  if (a.provider && b.provider && a.provider !== b.provider && a.providerIsInstance && b.providerIsInstance) {
+    return false;
+  }
+  return true;
 }
 
 // Attempt-scoped route evidence only: the route_changed notices recorded inside
@@ -387,22 +458,26 @@ function attemptRoute(events, attempt) {
     if (at === null) continue;
     if (attempt.start !== null && at < attempt.start) continue;
     if (attempt.finish !== null && at > attempt.finish) continue;
-    const from = routeLabel(event.fromRoute);
-    const to = routeLabel(event.toRoute);
-    if (from) observed.push(from);
-    if (to) observed.push(to);
+    for (const route of [event.fromRoute, event.toRoute]) {
+      const parts = routeParts(route);
+      if (!parts) continue;
+      if (observed.length === 0 || !sameRoute(observed[observed.length - 1], parts)) observed.push(parts);
+    }
   }
-  const terminal = attempt.result?.path ? routeLabel(readJson(attempt.result.path)) : null;
-  const routes = [];
-  for (const route of observed) {
-    if (routes[routes.length - 1] !== route) routes.push(route);
+  const result = attempt.result?.path ? readJson(attempt.result.path) : null;
+  const terminal = result ? routeParts(result) ?? routeParts(result.route) : null;
+  if (observed.length > 0) {
+    let model = observed.map((parts) => routeLabel(parts)).join(' → ');
+    if (terminal && !sameRoute(observed[observed.length - 1], terminal)) {
+      model += ` → ${routeLabel(terminal)} (terminal)`;
+      return { model, evidence: 'observed', first: observed[0], last: terminal };
+    }
+    return { model, evidence: 'observed', first: observed[0], last: observed[observed.length - 1] };
   }
-  if (routes.length > 0) {
-    if (terminal && terminal !== routes[routes.length - 1]) routes.push(`${terminal} (terminal)`);
-    return { model: routes.join(' → '), evidence: 'observed' };
+  if (terminal) {
+    return { model: `${routeLabel(terminal)} (terminal)`, evidence: 'terminal', first: terminal, last: terminal };
   }
-  if (terminal) return { model: `${terminal} (terminal)`, evidence: 'terminal' };
-  return { model: 'unknown', evidence: 'unknown' };
+  return { model: 'unknown', evidence: 'unknown', first: null, last: null };
 }
 
 function taskRows(run, taskId) {
@@ -416,6 +491,7 @@ function taskRows(run, taskId) {
   const reviewTaskCount = Object.keys(run.manifest.tasks ?? {}).filter((id) => isReviewRole(id)).length;
   const rows = [];
   let previousFinish = null;
+  let previousRoute = null;
   attempts.forEach((attempt) => {
     if (attempt.start === null) return;
     const finish = attempt.finish ?? attempt.start;
@@ -424,7 +500,7 @@ function taskRows(run, taskId) {
     const waiting = [];
     if (attempt.attempt === 1) {
       const seat = seatWait(events, attempt, null);
-      if (seat.ms > 1000) waiting.push({ reason: 'seat wait', ms: seat.ms });
+      if (seat.ms > 1000) waiting.push({ reason: seat.reason, ms: seat.ms });
     } else {
       waiting.push(...betweenAttemptWaits(events, previousFinish, attempt));
     }
@@ -434,6 +510,19 @@ function taskRows(run, taskId) {
       if (wait.cause && wait.reason === 'unclassified') noteParts.push(`cause ${wait.cause}`);
     }
     const route = attemptRoute(events, attempt);
+    let routeChange = null;
+    const changedTo =
+      route.first && !sameRoute(previousRoute, route.first)
+        ? route.first
+        : route.last && !sameRoute(previousRoute, route.last)
+          ? route.last
+          : null;
+    if (review && previousRoute && changedTo) {
+      // A review round runs in its own row, so the change between rounds is
+      // named here; a different evidence label for the same route is not one.
+      routeChange = { from: routeLabel(previousRoute), to: routeLabel(changedTo) };
+      noteParts.push(`route changed from ${routeChange.from} to ${routeChange.to}`);
+    }
     if (route.evidence === 'terminal') noteParts.push('route terminal-only');
     if (route.evidence === 'unknown') noteParts.push('route unknown');
     const role = review ? `reviewer r${attempt.attempt}` : roleOf(taskId);
@@ -442,11 +531,16 @@ function taskRows(run, taskId) {
       role: label,
       model: route.model,
       attempts: [{ attempt: attempt.attempt, model: route.model, evidence: route.evidence }],
+      routeFirst: route.first,
+      routeLast: route.last,
+      routeChanged: routeChange !== null,
+      routeChange,
       activeMs,
       waiting,
       note: noteParts.join('; '),
     });
     previousFinish = finish;
+    previousRoute = route.last ?? previousRoute;
   });
   if (rows.length === 0) {
     rows.push({ role: roleOf(taskId), model: '-', activeMs: null, waiting: [], note: 'task did not start' });
@@ -457,11 +551,21 @@ function taskRows(run, taskId) {
     const models = [...new Set(rows.map((row) => row.model))];
     const attemptNotes = rows.map((row) => `attempt ${row.attempts[0].attempt}: ${row.model}`);
     const causes = [...new Set(rows.flatMap((row) => (row.note ? [row.note] : [])))];
+    let routeChange = null;
+    for (let index = 1; index < rows.length && routeChange === null; index += 1) {
+      const before = rows[index - 1].routeLast;
+      const after = rows[index].routeFirst;
+      if (before && after && !sameRoute(before, after)) {
+        routeChange = { from: routeLabel(before), to: routeLabel(after) };
+      }
+    }
     return [
       {
         role: rows[0].role,
         model: models.join(' → '),
         attempts: rows.flatMap((row) => row.attempts),
+        routeChanged: routeChange !== null,
+        routeChange,
         activeMs: rows.reduce((total, row) => total + (row.activeMs ?? 0), 0),
         waiting: rows.flatMap((row) => row.waiting),
         note: [models.length > 1 ? attemptNotes.join('; ') : `${rows.length} attempts`, ...causes].join('; '),
@@ -515,7 +619,13 @@ function queueRow(run, taskIds, queueDir) {
     }
   }
   const branchKnown = branches.size > 0;
+  // Coordinator verification and landing checks run after the final review,
+  // so the window closes a bounded time after the run instead of exactly at
+  // the last attempt finish; only the first post-run job of the branch is the
+  // landing verification.
+  const landingEnd = windowEnd === null ? null : windowEnd + LANDING_WINDOW_MS;
   const matched = [];
+  let landingMatched = false;
   for (const job of jobs) {
     const enqueued = toMs(job.enqueued_at);
     const started = toMs(job.started_at);
@@ -529,7 +639,13 @@ function queueRow(run, taskIds, queueDir) {
       // another branch and a stale job of the same branch from an earlier run
       // are both out of scope. Time keeps the identity honest across runs.
       if (!job.branch || !branches.has(job.branch)) continue;
-      if (!overlaps && jobStart !== null && jobEnd !== null && windowStart !== null) continue;
+      if (!overlaps && jobStart !== null && jobEnd !== null && windowStart !== null) {
+        const landing = !landingMatched && landingEnd !== null && jobStart > windowEnd && jobStart <= landingEnd;
+        if (!landing) continue;
+        landingMatched = true;
+        matched.push({ job, basis: 'branch landing' });
+        continue;
+      }
       matched.push({ job, basis: 'branch' });
     } else if (overlaps) {
       matched.push({ job, basis: 'time overlap (branch unknown)' });
@@ -750,6 +866,8 @@ function taskReport(options) {
           role: row.role,
           model: row.model,
           attempts: row.attempts ?? [],
+          routeChanged: row.routeChanged ?? false,
+          routeChange: row.routeChange ?? null,
           activeMin: row.activeMs === null ? null : minutes(row.activeMs),
           waitingMin: minutes(row.waiting.reduce((total, wait) => total + wait.ms, 0)),
           waitReasons: [...new Set(row.waiting.map((wait) => wait.reason))].sort((a, b) => reasonRank(a) - reasonRank(b)),
