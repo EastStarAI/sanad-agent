@@ -239,14 +239,26 @@ holds cards, decisions and status; each machine holds only its own disposable st
   losses (a step no role owns, a handoff with no receiver, or two roles owning the same step);
   stale, duplicated or competing rules; and mode differences (local versus tracker) one role
   covers and another misses. Findings are split into coordinator-closable and owner-only; the
-  fixes go to a writer and an independent reviewer. It runs before the end-to-end trial. (T30)
+  fixes go to a writer and an independent reviewer. It runs before the end-to-end trial. The study
+  also covers (owner, 2026-12-21): a paper walk-through of one card through every role, with each
+  handoff's input, output, location and reader named; failure paths (provider limit, agent crash,
+  repeated review rejection, red test queue, tracker outage, compaction mid-task), each with an
+  owner and a recovery step; stop and escalation rules (when an agent stops and asks, who answers,
+  what happens without an answer); permissions in the skills matching the roles table, with no
+  role able to do a forbidden action; one source per fact and one vocabulary for statuses, roles
+  and tags; the reading load per role at start and after compaction; every owner touchpoint
+  visible in one place; several machines and coordinators (tag ownership, shared worktrees, test
+  queue and environments); portability to another project from the skills and the template alone;
+  and measurability (each role produces what D43 needs and has a clear done definition). (T30)
 - **D46 — Coordinator status form.** Between phases and on every event the coordinator reports
   in one fixed form: sections Running, Done since the last report, Next, Changed from what was
   agreed (only when something changed), and Decisions needed; each item is one line with a short
   title of four to five words in the owner's language plus the task code, with no detail unless
   the owner asks or something changed; when nothing is needed from the owner the report says so
-  in one line. The form is generic in the coordinator skill; the owner's language and wording
-  preferences stay in the machine-local checklist. (T31)
+  in one fixed last line (in the owner's language, for example "Nothing needed from you now"), used
+  only when no decision is needed, so that its absence tells the owner to read the report
+  carefully. The form, including that closing line, is generic in the coordinator skill; only the
+  owner's language and wording preferences stay in the machine-local checklist. (T31)
 
 ## Tasks
 
