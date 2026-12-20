@@ -206,10 +206,10 @@ run, or after the compiled bundle revision changes, the daemon reconciles those
 packages into `<SANAD_HOME>/skills/`. An unchanged start reads only the small
 managed-state revision and does not walk or hash skill directories. The bundle
 currently carries `skill-creator`, `find-skills`, `agent-browser`,
-`sanad-orchestrator`, `sanad-delegate`, and `delegate-task-supervisor`. A
-manifest skill may declare an `exclude` list (for example the supervisor's
-`test` and `evals` folders) so its own test fixtures stay out of the compiled
-bundle.
+`sanad-orchestrator`, `sanad-planner`, `sanad-delegate`, `delegate-task-supervisor`,
+and `sanad-setup`. A manifest skill may declare an `exclude` list (for example the
+supervisor's `test` and `evals` folders) so its own test fixtures stay out of the
+compiled bundle.
 
 The lifecycle manager records the origin hash it installed. It updates or
 removes only content that still matches that origin, preserves collisions and
@@ -233,6 +233,13 @@ availability.
 product bundle lifecycle. `add` fetches a public GitHub repository as a
 `.tar.gz` over HTTPS (no `git` binary and no credentials) or reads a local
 directory, then discovers either a root `SKILL.md` or `skills/<name>/SKILL.md`.
+When `--sub-path` is given with a pinned commit (`--ref` as a 40-character
+commit SHA), `add` fetches only that subtree from that commit instead (directory
+listings through the GitHub contents API and file bytes through
+raw.githubusercontent.com), so the whole repository archive is not downloaded;
+installs without `--sub-path` and non-commit refs keep the archive path. Scoped
+fetches apply the same safe-path validation, entry count, and extracted-byte
+bounds as archive installs.
 
 The installer writes `<SANAD_HOME>/skills/<name>`. Passing the shared
 `--workspace <path|name>` option instead targets `<workspace>/.sanad/skills/<name>`,
@@ -272,6 +279,50 @@ relative paths, and undeclared hosts remain blocked. Rules that are not host-sco
 (credential paths, destructive filesystem commands, chmod 777, instruction overrides,
 secret harvesting) are never suppressed. Packages passing solely through declared host
 allowances record the distinct verdict `allowed` and their declared host list in provenance.
+
+### External least-effort skill manifest
+
+`agent/external_skills.json` is the tracked source of external skills that roles
+load from Home instead of bundling. Each entry records `id`, `source`
+(`owner/repo`), `tag`, `commit`, `sub_path`, `license`, `license_file` (one
+repository-root legal file or a list of them), `recipe`
+(the link to this section), and the `roles` list that loads the skill.
+
+Install one entry on a machine with the existing installer:
+
+1. Read the values from the entry and confirm the tag resolves to the recorded
+   commit: `git ls-remote https://github.com/<owner>/<repo> 'refs/tags/<tag>^{}'`
+   (or the tag ref itself for a lightweight tag) equals `commit`.
+2. Run `sanad skills add <source> --skill <id> --ref <commit> --sub-path <sub_path>`
+   and pass one `--license-file <path>` for every path declared by the entry's
+   `license_file` (a single string or a list), with no `--force` and no
+   `--allow-flagged`. With a pinned commit and `--sub-path`, the installer
+   fetches only that subtree (see "Third-party skill installs" above) instead
+   of the whole repository archive. Pass `--home <dir>` when the entry must
+   stay in project-local untracked storage instead of the user's Sanad Home
+   (Graphify uses `<sanad root>/refrence_projects/.tools/graphify-home`).
+3. The installer fetches every declared `--license-file` from the same pinned
+   commit and keeps it beside the installed skill directory as
+   `<SANAD_HOME>/skills/<id>.<file>` (for example `ponytail.LICENSE`,
+   `graphify.NOTICE`), never inside it, so the installed skill digest stays
+   unchanged for `update`. No manual copy is needed.
+
+The installed provenance in `.sanad-skills.json` records the source, the commit
+as `ref`, the sub-path, the declared `license_files`, and the scanner verdict.
+The upstream skill is never edited or copied into the repository.
+
+### Repository skill roles manifest
+
+`agent/skill_roles.json` is the tracked record of which roles load each repository
+skill (D35). It uses the same manifest-entry shape as `agent/external_skills.json`:
+`schema_version: 1` and a `skills` list with one entry per `.agents/skills/<id>`
+folder, each recording `id`, `source` (`.agents/skills/<id>`), and the `roles`
+list agreed with the owner. A repository skill folder always has exactly one
+entry; a skill no role loads is removed rather than kept unrecorded.
+`agent/bundled_skills.json` remains product-only and carries no `roles` field,
+because bundled skills are end-user product features. The roles table and role
+briefs load skills only from these recorded `roles` lists, never from a role list
+of their own.
 
 ## Platform Tools
 

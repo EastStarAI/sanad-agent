@@ -100,6 +100,21 @@ the printed refresh guidance for the current shell. The agent creates its user
 configuration from the embedded template on first run. Never commit provider
 keys, Sanad tokens, or generated user state.
 
+### Update a developer checkout
+
+1. Inspect the active branch, upstream, worktrees, and dirty files.
+2. Confirm the intended remote before `git fetch`, and explain incoming commits
+   before integrating them.
+3. For a clean checkout on the intended tracking branch, propose
+   `git pull --ff-only`; do not create merge commits implicitly.
+4. For a dirty checkout, stop and present preservation options. Do not stash,
+   commit, rebase, switch, reset, or discard without explicit authorization.
+5. After a successful source update, rerun the platform-specific
+   `sanad-dev install`, then `sanad-dev run` or the user's requested bounded
+   verification command.
+6. Never use `sanad update` for a source/FVM runtime; source updates belong to
+   Git and `sanad-dev`.
+
 ## Run a matched agent and client
 
 Use the repository launcher for normal development:

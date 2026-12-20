@@ -37,6 +37,14 @@ class SkillInstallPlan {
   final Map<String, SkillArchiveEntry> files;
 }
 
+/// Files fetched for a source, with whether they are already subtree-scoped.
+class _FetchedSkillFiles {
+  const _FetchedSkillFiles(this.files, {this.scoped = false});
+
+  final Map<String, SkillArchiveEntry> files;
+  final bool scoped;
+}
+
 /// Result of an install or update of a single skill.
 class SkillInstallOutcome {
   const SkillInstallOutcome({
@@ -69,6 +77,7 @@ class InstalledSkillRecord {
     this.subPath,
     this.scan,
     this.allowedRemoteExec,
+    this.licenseFiles = const [],
   });
 
   final String name;
@@ -81,6 +90,7 @@ class InstalledSkillRecord {
   final String? subPath;
   final String? scan;
   final List<String>? allowedRemoteExec;
+  final List<String> licenseFiles;
 
   Map<String, Object?> toJson() => {
     'source': source,
@@ -93,6 +103,7 @@ class InstalledSkillRecord {
     if (scan != null) 'scan': scan,
     if (allowedRemoteExec != null && allowedRemoteExec!.isNotEmpty)
       'allowed_remote_exec': allowedRemoteExec,
+    if (licenseFiles.isNotEmpty) 'license_files': licenseFiles,
   };
 
   factory InstalledSkillRecord.fromJson(
@@ -122,6 +133,11 @@ class InstalledSkillRecord {
       allowedRemoteExec: (json['allowed_remote_exec'] as List?)
           ?.whereType<String>()
           .toList(growable: false),
+      licenseFiles:
+          (json['license_files'] as List?)
+              ?.whereType<String>()
+              .toList(growable: false) ??
+          const [],
     );
   }
 }
@@ -148,6 +164,7 @@ class SkillInstallService {
   static const String bundledStateFileName = '.sanad-managed.json';
 
   static final RegExp _validName = RegExp(r'^[A-Za-z0-9][A-Za-z0-9._-]*$');
+  static final RegExp _pinnedCommitPattern = RegExp(r'^[0-9a-fA-F]{40}$');
 
   final Directory skillsRoot;
   final SkillScope scope;
@@ -184,8 +201,8 @@ class SkillInstallService {
   }
 
   Future<List<SkillInstallPlan>> plansFor(SkillSource source) async {
-    final files = await _fetch(source);
-    return _discover(files, source);
+    final fetched = await _fetch(source);
+    return _discover(fetched.files, source, alreadyScoped: fetched.scoped);
   }
 
   Future<SkillInstallOutcome> install(
@@ -193,7 +210,9 @@ class SkillInstallService {
     String? skill,
     bool force = false,
     bool allowFlagged = false,
+    List<String> licenseFiles = const [],
   }) async {
+    final legalNames = _normalizeLicenseFiles(licenseFiles);
     final plans = await plansFor(source);
     final plan = _select(plans, skill, source);
     final target = Directory(p.join(skillsRoot.path, plan.name));
@@ -216,11 +235,19 @@ class SkillInstallService {
       );
     }
 
+    final legalPayloads = await _fetchLicenseFiles(source, legalNames);
     await skillsRoot.create(recursive: true);
     final records = Map<String, InstalledSkillRecord>.from(readProvenance());
     final previous = records[plan.name];
     final digest = digestOf(plan.files);
     await _writeAtomically(target, plan.files);
+    await _writeLegalFiles(plan.name, legalPayloads);
+    final previousLegal = previous?.licenseFiles ?? const <String>[];
+    for (final oldName in previousLegal) {
+      if (!legalNames.contains(oldName)) {
+        _deleteLegalFile(plan.name, oldName);
+      }
+    }
 
     final declaredHosts = _extractDeclaredHosts(plan.files);
     records[plan.name] = InstalledSkillRecord(
@@ -234,6 +261,7 @@ class SkillInstallService {
       subPath: source.subPath,
       scan: report.verdict,
       allowedRemoteExec: declaredHosts.isNotEmpty ? declaredHosts : null,
+      licenseFiles: legalNames,
     );
     _writeProvenance(records);
 
@@ -301,7 +329,11 @@ class SkillInstallService {
     }
 
     Directory(resolvedTarget).deleteSync(recursive: true);
-    if (records.remove(name) != null) {
+    final removed = records.remove(name);
+    if (removed != null) {
+      for (final licenseFile in removed.licenseFiles) {
+        _deleteLegalFile(name, licenseFile);
+      }
       _writeProvenance(records);
     }
     return true;
@@ -358,10 +390,15 @@ class SkillInstallService {
       final remoteDigest = digestOf(plan.files);
       final changed =
           remoteDigest != record.digest || !exists || (hasLocalEdits && force);
+      final legalPayloads = await _fetchLicenseFiles(
+        source,
+        record.licenseFiles,
+      );
 
       if (changed) {
         await _writeAtomically(target, plan.files);
       }
+      await _writeLegalFiles(record.name, legalPayloads);
 
       outcomes.add(
         SkillInstallOutcome(
@@ -387,6 +424,7 @@ class SkillInstallService {
         subPath: source.subPath,
         scan: record.scan,
         allowedRemoteExec: record.allowedRemoteExec,
+        licenseFiles: record.licenseFiles,
       );
     }
 
@@ -438,20 +476,23 @@ class SkillInstallService {
     );
   }
 
-  Future<Map<String, SkillArchiveEntry>> _fetch(SkillSource source) async {
+  Future<_FetchedSkillFiles> _fetch(SkillSource source) async {
     if (source.isLocal) {
-      return _readDirectory(Directory(source.directory!));
+      return _FetchedSkillFiles(
+        await _readDirectory(Directory(source.directory!)),
+      );
     }
     final ref = source.ref ?? 'HEAD';
+    if (source.subPath != null &&
+        source.subPath!.isNotEmpty &&
+        source.ref != null &&
+        _pinnedCommitPattern.hasMatch(source.ref!)) {
+      return _fetchScopedAtCommit(source, source.ref!);
+    }
     final uri = Uri.parse(
       'https://codeload.github.com/${source.owner}/${source.repo}/tar.gz/${Uri.encodeComponent(ref)}',
     );
-    final http.Response response;
-    try {
-      response = await _client.get(uri);
-    } on Object catch (error) {
-      throw SkillInstallException('Could not reach GitHub: $error');
-    }
+    final response = await _get(uri);
     if (response.statusCode != 200) {
       throw SkillInstallException(
         response.statusCode == 404
@@ -465,10 +506,189 @@ class SkillInstallService {
         'The archive is larger than ${maxArchiveBytes ~/ (1024 * 1024)} MB.',
       );
     }
-    return SkillArchive.decode(
-      response.bodyBytes,
-      maxExtractedBytes: maxExtractedBytes,
+    return _FetchedSkillFiles(
+      SkillArchive.decode(
+        response.bodyBytes,
+        maxExtractedBytes: maxExtractedBytes,
+      ),
     );
+  }
+
+  Future<http.Response> _get(Uri uri) async {
+    try {
+      return await _client.get(uri);
+    } on Object catch (error) {
+      throw SkillInstallException('Could not reach GitHub: $error');
+    }
+  }
+
+  /// Fetches only the subtree at [SkillSource.subPath] from a pinned commit.
+  ///
+  /// The GitHub contents API lists each directory and raw.githubusercontent.com
+  /// serves the files, so a scoped install never downloads or decodes the whole
+  /// repository archive. Paths, entries, and total bytes keep the same bounds
+  /// as archive installs.
+  Future<_FetchedSkillFiles> _fetchScopedAtCommit(
+    SkillSource source,
+    String commit,
+  ) async {
+    final rawSubPath = source.subPath!.replaceAll(RegExp(r'^/+|/+$'), '');
+    final subPath = SkillArchive.safeRelativePath(rawSubPath);
+    if (subPath == null || subPath.isEmpty) {
+      throw SkillInstallException('Invalid --sub-path "${source.subPath}".');
+    }
+    final files = <String, SkillArchiveEntry>{};
+    var totalBytes = 0;
+    var entryCount = 0;
+
+    Future<void> readDirectory(String directory) async {
+      final uri = Uri.https(
+        'api.github.com',
+        '/repos/${source.owner}/${source.repo}/contents/$directory',
+        {'ref': commit},
+      );
+      final response = await _get(uri);
+      if (response.statusCode != 200) {
+        throw SkillInstallException(
+          response.statusCode == 404
+              ? 'GitHub returned 404 for ${source.owner}/${source.repo} at "$commit". '
+                    'Check the repository, or pass --ref <branch|tag|commit>.'
+              : 'GitHub returned HTTP ${response.statusCode} for $uri.',
+        );
+      }
+      final Object? decoded;
+      try {
+        decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      } on FormatException {
+        throw SkillInstallException(
+          'GitHub returned an invalid directory listing for "$directory".',
+        );
+      }
+      if (decoded is! List) {
+        throw SkillInstallException(
+          'GitHub returned an invalid directory listing for "$directory".',
+        );
+      }
+      for (final item in decoded) {
+        if (item is! Map<String, Object?>) {
+          throw SkillInstallException(
+            'GitHub returned an invalid directory entry for "$directory".',
+          );
+        }
+        final rawPath = item['path'];
+        final type = item['type'];
+        final path = rawPath is String
+            ? SkillArchive.safeRelativePath(rawPath)
+            : null;
+        if (path == null || !path.startsWith('$subPath/')) {
+          throw SkillInstallException(
+            'GitHub returned a path outside "$subPath": "$rawPath".',
+          );
+        }
+        entryCount += 1;
+        if (entryCount > SkillArchive.maxEntries) {
+          throw SkillInstallException(
+            'Scoped skill content contains too many entries.',
+          );
+        }
+        if (type == 'dir') {
+          await readDirectory(path);
+          continue;
+        }
+        if (type != 'file') {
+          throw SkillInstallException(
+            'GitHub entry "$path" has unsupported type "$type".',
+          );
+        }
+        final declaredSize = item['size'];
+        if (declaredSize is num &&
+            declaredSize > maxExtractedBytes - totalBytes) {
+          throw SkillInstallException(
+            'Scoped skill content is larger than $maxExtractedBytes bytes.',
+          );
+        }
+        final rawUri = Uri.https(
+          'raw.githubusercontent.com',
+          '/${source.owner}/${source.repo}/$commit/$path',
+        );
+        final fileResponse = await _get(rawUri);
+        if (fileResponse.statusCode != 200) {
+          throw SkillInstallException(
+            'GitHub returned HTTP ${fileResponse.statusCode} for $rawUri.',
+          );
+        }
+        totalBytes += fileResponse.bodyBytes.length;
+        if (totalBytes > maxExtractedBytes) {
+          throw SkillInstallException(
+            'Scoped skill content is larger than $maxExtractedBytes bytes.',
+          );
+        }
+        final relative = path.substring(subPath.length + 1);
+        files[relative] = SkillArchiveEntry(
+          path: relative,
+          bytes: fileResponse.bodyBytes,
+        );
+      }
+    }
+
+    await readDirectory(subPath);
+    return _FetchedSkillFiles(files, scoped: true);
+  }
+
+  List<String> _normalizeLicenseFiles(List<String> values) {
+    final result = <String>[];
+    for (final raw in values) {
+      final name = raw.trim();
+      if (name == '.' || name == '..' || !_validName.hasMatch(name)) {
+        throw SkillInstallException(
+          'Invalid --license-file "$raw". Use a repository-root file name with '
+          'letters, digits, dots, dashes, and underscores.',
+        );
+      }
+      if (!result.contains(name)) result.add(name);
+    }
+    return result;
+  }
+
+  Future<Map<String, List<int>>> _fetchLicenseFiles(
+    SkillSource source,
+    List<String> names,
+  ) async {
+    if (names.isEmpty) return const {};
+    if (source.isLocal ||
+        source.owner == null ||
+        source.repo == null ||
+        source.ref == null ||
+        !_pinnedCommitPattern.hasMatch(source.ref!)) {
+      throw SkillInstallException(
+        '--license-file requires a pinned --ref commit on a GitHub source.',
+      );
+    }
+    final commit = source.ref!;
+    final files = <String, List<int>>{};
+    var totalBytes = 0;
+    for (final name in names) {
+      final uri = Uri.https(
+        'raw.githubusercontent.com',
+        '/${source.owner}/${source.repo}/$commit/$name',
+      );
+      final response = await _get(uri);
+      if (response.statusCode != 200) {
+        throw SkillInstallException(
+          response.statusCode == 404
+              ? 'GitHub returned 404 for license file "$name" at "$commit".'
+              : 'GitHub returned HTTP ${response.statusCode} for $uri.',
+        );
+      }
+      totalBytes += response.bodyBytes.length;
+      if (totalBytes > maxExtractedBytes) {
+        throw SkillInstallException(
+          'License files are larger than $maxExtractedBytes bytes.',
+        );
+      }
+      files[name] = response.bodyBytes;
+    }
+    return files;
   }
 
   Future<Map<String, SkillArchiveEntry>> _readDirectory(
@@ -501,9 +721,12 @@ class SkillInstallService {
 
   List<SkillInstallPlan> _discover(
     Map<String, SkillArchiveEntry> files,
-    SkillSource source,
-  ) {
-    final scoped = _applySubPath(_stripCommonRoot(files), source.subPath);
+    SkillSource source, {
+    bool alreadyScoped = false,
+  }) {
+    final scoped = alreadyScoped
+        ? files
+        : _applySubPath(_stripCommonRoot(files), source.subPath);
     if (scoped.isEmpty) return const [];
 
     final rootSkill = scoped['SKILL.md'];
@@ -650,6 +873,58 @@ class SkillInstallService {
         await temp.delete(recursive: true);
       }
       rethrow;
+    }
+  }
+
+  File _legalFilePath(String skillName, String name) =>
+      File(p.join(skillsRoot.path, '$skillName.$name'));
+
+  Future<void> _writeLegalFiles(
+    String skillName,
+    Map<String, List<int>> files,
+  ) async {
+    for (final entry in files.entries) {
+      await _writeFileAtomically(
+        _legalFilePath(skillName, entry.key),
+        entry.value,
+      );
+    }
+  }
+
+  Future<void> _writeFileAtomically(File target, List<int> bytes) async {
+    final parent = target.parent;
+    await parent.create(recursive: true);
+    final type = FileSystemEntity.typeSync(target.path, followLinks: false);
+    if (type == FileSystemEntityType.link ||
+        type == FileSystemEntityType.directory) {
+      throw SkillInstallException(
+        'Refusing to replace unsafe legal file path: ${target.path}',
+      );
+    }
+    final temp = File(
+      p.join(
+        parent.path,
+        '.sanad-legal-${DateTime.now().microsecondsSinceEpoch}',
+      ),
+    );
+    try {
+      await temp.writeAsBytes(bytes, flush: true);
+      await temp.rename(target.path);
+    } on Object {
+      if (temp.existsSync()) {
+        await temp.delete();
+      }
+      rethrow;
+    }
+  }
+
+  void _deleteLegalFile(String skillName, String name) {
+    final file = _legalFilePath(skillName, name);
+    final type = FileSystemEntity.typeSync(file.path, followLinks: false);
+    if (type == FileSystemEntityType.link) {
+      Link(file.path).deleteSync();
+    } else if (type == FileSystemEntityType.file) {
+      file.deleteSync();
     }
   }
 

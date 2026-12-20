@@ -144,6 +144,7 @@ void main() {
     test('first-party coordinator skills are bundled with their license', () {
       for (final id in const [
         'sanad-orchestrator',
+        'sanad-planner',
         'sanad-delegate',
         'delegate-task-supervisor',
       ]) {

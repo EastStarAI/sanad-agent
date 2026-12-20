@@ -7,6 +7,8 @@ description: Standard operating procedures for live and isolated Sanad developme
 
 Use this protocol to choose the correct development boundary, modify Sanad, verify the result, control the active runtime, and deliver reviewable changes.
 
+The writer role loads every skill whose manifest `roles` record in `agent/external_skills.json` names it — including the least-effort skill `ponytail` and the tracked `graphify` wrapper with its Home upstream guide (recipe in `docs/agent_engine/capability_runtime.md`); the shared load directive and guardrails are in `sanad-orchestrator` §4 "Brief boilerplate".
+
 ## Progressive References
 
 Load only the detailed procedure needed for the current task:
@@ -101,10 +103,21 @@ Every task file must include:
 6. **Current status:** frontmatter or a compact status section with the current gate and remaining-work estimate when the user requests progress tracking.
 7. **Last delivery item:** the final gate must end with moving the completed plan and recording it: `git mv` the task file from `docs/plans/tasks/<name>.md` to `docs/plans/tasks/done/<name>.md` (or a roadmap/major plan from `docs/plans/<name>.md` to `docs/plans/done/<name>.md`) and update `docs/llms.txt`. A completed task plan left in the active folder is not delivered.
 8. **Scope discipline:** never add compatibility or migration work for a feature that has never shipped.
+9. **Frontmatter keys:** required `base_branch` (the branch the work starts from) and `merge_into` (where the work lands: usually `main`, or a plan branch for plan tasks). Optional `sync_to` names a plan branch that pulls the change after it lands on `main` — the case of a task found inside a plan but owned by `main`.
+10. **Size estimate:** optional `estimate_lines` and `estimate_time` are a signal, never a cap. The writer continues past it and reports a large deviation.
+11. **OS testing flag:** optional `needs_testing_on` (an OS name) requests the full CI run for that OS.
+12. **UI screenshot:** a task that affects the UI attaches a screenshot to the tracker card before owner review.
 
 Use this minimal shape:
 
 ```markdown
+---
+base_branch: main
+merge_into: main
+estimate_lines: 80
+estimate_time: 45m
+---
+
 ## Goal
 ...
 
@@ -294,24 +307,6 @@ advances the target branch (`main` by default).
 
 ## 5. Pull Request Delivery
 
-For review-bound work:
+`sanad-pull-request-lifecycle` is the single owner of the delivery procedure: commit, push, Draft PR, labels, verification, handoff, the landing sequence, CI following, and the backup push after a merge. Follow it instead of duplicating delivery steps here.
 
-1. Commit inside the owning checkout/worktree with a descriptive, plan-referenced message.
-2. Push the branch to origin.
-3. Create the PR with a problem/goal, technical changes, and exact verification results:
-
-   ```bash
-   gh pr create --title "<plan_id>: <short_description>" --body-file - <<EOF
-   ## Problem / Goal
-   Describe the issue or requested feature.
-
-   ## Technical Changes
-   List files modified and rationale.
-
-   ## Verification
-   Detail the tests run and results.
-   EOF
-   ```
-
-   A change to agent CLI grammar or contract fixtures must also run the Client lane; confirm the client job ran.
-4. Move the completed task plan to `docs/plans/tasks/done/` (or the plan to `docs/plans/done/`) and update `docs/llms.txt` in the same pull request.
+A change to agent CLI grammar or contract fixtures must also run the Client lane; confirm the client job ran. When the change completes a task plan, move the task to `docs/plans/tasks/done/` (or the plan to `docs/plans/done/`) and update `docs/llms.txt` in the same pull request.

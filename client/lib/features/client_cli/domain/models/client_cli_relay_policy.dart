@@ -69,6 +69,7 @@ const Set<String> clientCliRelayLongValueOptions = {
   'url',
   'health-timeout',
   'home',
+  'license-file',
   'max-entries',
   'message',
   'message-file',

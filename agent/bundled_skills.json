@@ -43,6 +43,14 @@
       "license_file": "LICENSE"
     },
     {
+      "id": "sanad-planner",
+      "source": ".agents/skills/sanad-planner",
+      "upstream": "https://github.com/EastStarAI/sanad-agent",
+      "upstream_revision": "main",
+      "license": "MIT",
+      "license_file": "LICENSE"
+    },
+    {
       "id": "sanad-delegate",
       "source": ".agents/skills/sanad-delegate",
       "upstream": "https://github.com/EastStarAI/sanad-agent",

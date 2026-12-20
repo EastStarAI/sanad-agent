@@ -16,7 +16,7 @@ Coordinate external implementers without duplicating their own delegation contra
 - Supported implementers are `opencode`, `agy`/`antigravity`, `sanad`, and `claude`.
 - Load and follow `agy-delegate` for Antigravity, `opencode-delegate` for OpenCode, `sanad-delegate` for Sanad Agent, and `claude-delegate` for Claude Code. Do not copy or reinterpret their operational instructions.
 - Use `delegate-setup` only when the user wants reusable fleet lanes. Direct one-off dispatch does not require a lane.
-- For Sanad implementation, also load `Sanad Subagent Developer`; use an isolated worktree for every parallel write task.
+- For Sanad implementation, also load `Sanad Agentic Developer`; use an isolated worktree for every parallel write task.
 - Never run two tasks concurrently in the same OpenCode session, Antigravity conversation, or Sanad session.
 - Never commit, push, merge, or open a pull request unless the user explicitly authorizes that delivery action.
 
@@ -30,7 +30,7 @@ Check prerequisites and installed integrations:
 node "<skill-dir>/scripts/bootstrap.mjs" check
 ```
 
-`check` distinguishes the installed Sanad CLI from a validated source-development fallback. When the installed binary is absent but the invoking checkout contains `agent/bin/sanad_agent.dart` and `fvm` (or `dart`) resolves on PATH, the report names the fallback as validated and actionable instead of treating the missing CLI as a blocker; `install-sanad` is then only needed when a release binary is required. An installed `sanad` command always remains the preferred delegation path.
+`check` distinguishes the installed Sanad CLI from the source workflow. Developer mode (a Sanad source checkout is present): a validated source-development fallback is accepted, and an entry found without `fvm`/`dart` on PATH asks to install fvm for the source workflow. End-user mode (no source checkout): the packaged CLI is installed via the `sanad-setup` skill. An installed `sanad` command always remains the preferred delegation path.
 
 If anything is missing, show the complete planned changes and obtain explicit approval. Then run:
 
@@ -38,7 +38,7 @@ If anything is missing, show the complete planned changes and obtain explicit ap
 node "<skill-dir>/scripts/bootstrap.mjs" install --yes
 ```
 
-The installer adds only missing dependencies. Authentication remains user-owned: after installation, complete any browser/keyring login requested by the implementer CLI, then rerun `check`. When `sanad` is missing, refer users to the `install-sanad` skill; the bootstrap script does not attempt automatic Sanad installation. Claude Code is an optional implementer lane: `check` reports its CLI, version, and auth state, and its `claude-delegate` skill is planned for installation only when that CLI exists, so a coordinator that never delegates to Claude is never told its machine is unprepared.
+The installer adds only missing dependencies. Authentication remains user-owned: after installation, complete any browser/keyring login requested by the implementer CLI, then rerun `check`. The bootstrap script does not attempt automatic Sanad installation. Claude Code is an optional implementer lane: `check` reports its CLI, version, and auth state, and its `claude-delegate` skill is planned for installation only when that CLI exists, so a coordinator that never delegates to Claude is never told its machine is unprepared.
 
 ## 2. Choose workspace and continuity
 

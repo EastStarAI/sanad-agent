@@ -1,0 +1,238 @@
+---
+title: "Plan 142 — Agentic Workflow"
+description: "One role-based workflow driven by an external task tracker: a planner shapes work with the owner, a coordinator picks ready cards and runs study, build, review and verification, CI stays light except for releases and platform changes, tests share one runner, and every agent applies a least-effort rule."
+status: active
+current_gate: G0
+remaining_estimate: 100%
+supersedes: "Task 142 (Round C skills consolidation draft) and the Round C portable-coordination draft"
+---
+
+# Plan 142 — Agentic Workflow
+
+## Goal
+
+Any coordinator on any of the owner's machines can take work from one shared tracker, run it
+through study, build, review and verification with sub-agents, and land it without wasting
+machine or hosted-CI resources. The repository holds the generic rules and tools; the tracker
+holds cards, decisions and status; each machine holds only its own disposable state.
+
+## Locked decisions
+
+### Tracker and roles
+- **D1 — Tracker.** Work is tracked on an external task tracker. The repository never names the
+  tracker product, its identifiers or its endpoints; skills say "the tracker" and point to a
+  machine-local onboarding document that the tracker itself hosts. Replacing the tracker later
+  must not require rewriting skills.
+- **D2 — Board statuses.** Eight statuses: `Backlog` (every new card lands here; tags tell the
+  rest, for example `deferred` for studied-and-postponed, `needs-study`, `bug`), `To Do`,
+  `In Progress`, `Decision` (waits for an owner decision), `Blocked` (waits for anything else,
+  reason recorded), `Agentic Review` (independent reviewer agent, then coordinator verification),
+  `Owner Review` (closed only by the owner, with the owner's permission, or under a prior
+  delegation), `Closed`. A bug is a card type or tag, never a status.
+- **D3 — Two coordination roles.** The **Planner** talks with the owner, shapes the change, and
+  creates the card and its decisions. The **Coordinator** picks cards carrying its own tag whose
+  start conditions hold (`To Do`, or a `bug` card), and runs the work. Several coordinators may
+  exist on several machines; for now one coordinator runs per machine.
+- **D4 — Pull order.** The coordinator takes its cards from `To Do` by priority first, then by a
+  rank inside the column. The Planner sets the rank when it schedules the card (on the owner's
+  request or its own judgement); the owner may change it at any time and the owner's change wins;
+  the coordinator only reads it. Changing the card's status to `In Progress` is the first
+  execution step.
+- **D5 — Coordinator tag.** Two four-character parts, machine then coordinator, uppercase
+  (for example `MSTD-CRD1`). The owner assigns it at start; the tag registry is readable by the
+  Planner. Watchers compare tags case-insensitively.
+- **D6 — Comment authorship.** Only the Planner and the Coordinator write tracker comments, and
+  they end every comment with a last-line badge carrying their role and tag. The watcher wakes on
+  comments without a badge (the owner's) and skips badged ones.
+- **D7 — Watching.** A push watcher (tracker webhook → raw inbox → local filter) wakes the
+  coordinator. Nothing polls the tracker in a loop; on start the coordinator reads current state
+  once to catch up.
+
+### Cards and decisions
+- **D8 — Card content.** A focused title of five to seven words and a one-to-three-line summary
+  for fast human reading in the owner's language; then the details agents need; the impact
+  (design, user experience, performance, security, developer and agent experience); the roles
+  involved (extendable during the work); an `Owner Review` flag; links to the issue (as a URL),
+  task file, branch and pull request. Changes that affect the UI attach a screenshot before
+  `Owner Review`. The language choice is an owner preference, never a repository rule.
+- **D9 — Decision content.** A decision is its own card of type Decision, linked to the card it
+  belongs to. It holds a title, a short line on what it affects and what waits on it, the options
+  with the recommended one first, and a last option "other answer" for a new option or a
+  question that reframes the decision. Decisions are ranked by how much of the workflow waits on
+  them; the owner's decision view shows the most blocking first. The Planner creates decision
+  cards while shaping work; the Coordinator creates them too when execution meets a choice that
+  needs the owner, and moves the waiting card to `Decision`.
+- **D10 — Plans on the tracker.** A plan is a parent card and its tasks are subtasks; subtasks
+  never nest. Decisions link by relationship, not nesting. Dependencies use the tracker's
+  waiting-on / blocking relation.
+- **D11 — Numbering.** An issue number is the task number where an issue exists; otherwise the
+  tracker's custom task id. Issues stay in use; a task may start from an issue.
+- **D12 — Card versus task file.** The card holds the summary, decisions and status; the task file
+  holds gates and detail. No content is duplicated; each links to the other.
+
+### Branches, verification and CI
+- **D13 — Task-file merge target.** Task-file frontmatter states `base_branch`, `merge_into`
+  (usually `main`, a plan branch for plan tasks) and optional `sync_to` (a plan branch that pulls
+  the change after it lands on `main`, for a task found inside a plan but owned by `main`).
+- **D14 — Hosted CI.** Pull requests run a light check (analyzer plus tests of the affected
+  packages, Linux only, short timeouts, path filters, cancel-in-progress). The full build and test
+  matrix runs for releases, for platform-path changes detected automatically (native platform
+  folders, dependency manifests and lockfiles, build and signing configuration, workflows,
+  install and upgrade scripts), and when a card flags "needs testing on <OS>". At most one
+  scheduled full run per day. No schedule faster than hourly.
+- **D15 — CI following.** Only the agent landing the change follows CI, with one bounded watch
+  command at an interval of at least 30 seconds. No shell loops around hosting-CLI calls; writers
+  and reviewers never poll CI.
+- **D16 — Backup remote.** Every merge on any branch is also pushed to the backup remote.
+- **D17 — Release notes** keep coming from merged pull requests, not from the tracker.
+
+### Tests and resources
+- **D18 — Shared test runner.** Agents run every test through one runner command. With its queue
+  switched off it runs the test at once; with the queue on it serializes runs to the machine's
+  limit. The switch is machine-local. The trial runs with the queue on and judges it by use
+  (owner, 2026-12-20); admission by the resources currently free replaces the fixed limit (T22).
+- **D19 — One supervisor per machine.** The supervisor refuses to start a second instance. A
+  machine-wide seat ceiling through one shared supervisor is deferred.
+
+### Least effort and references
+- **D20 — Least effort.** Every role (study, critic, writer, reviewer, tester) loads an external
+  least-effort skill pinned to a version and installed from a manifest, never copied into the
+  repository. Order of choice: is it needed at all → existing code → standard library → an
+  installed dependency → the minimum new code. Validation, security, data safety and
+  accessibility are never cut.
+- **D21 — Existing path first.** Before building any path (asking the user, notifications,
+  storage, and similar), search for one that already serves the purpose and extend it. A new
+  competing path needs a written reason in the task file; the critic and reviewer check it.
+- **D22 — Size estimate.** A task file records an estimate of lines and time as a signal, never a
+  cap. The writer continues past it and reports a large deviation; the reviewer looks for
+  over-building.
+- **D23 — Reference projects.** A short owner-curated tracked list of three to five reference
+  projects is the first source. A reference clone is refreshed when older than a week, without
+  branches; evidence may cite the commit, but work is never pinned to it. Cloning a project
+  outside the list needs the coordinator's approval.
+
+### Skills and local state
+- **D24 — Tester skill.** The client tester skill becomes one general tester skill with a short
+  router and references per surface: Client UI, Agent and CLI, mobile, simulators.
+- **D25 — Companion repository.** The role-isolated companion repository links every public
+  skill by symlink and holds no competing copy.
+- **D26 — Machine-local coordinator files** are human-readable Markdown with fixed headings and
+  tables (machine, owner preferences, decision log); tool-written caches stay JSON. They live
+  outside every repository and hold no secret values.
+
+### Coordination rules that land in skills
+- **D27 — Chat decisions.** A decision the owner gives outside the tracker is recorded on its
+  card by the Planner at once; the card is canonical. (T7)
+- **D28 — Bulk import.** Moving existing work into the tracker (old issues, local work items) is
+  shown to the owner as title plus short summary, ranked by priority, in batches of ten, and
+  moved only after approval. (T7)
+- **D29 — Coordinator boundary.** The coordinator never does task work itself; every task,
+  including tracker setup, goes to a sub-agent. With several coordinators, each names, uses and
+  cleans only resources carrying its own tag. (T8)
+- **D30 — Hosting safety.** Accounts on hosting services are protected: no wasted runs or API
+  calls, locally or in the cloud. Safe envelope for a public repository: light PR checks of about
+  ten minutes, about 25 runs on a busy day, at most 4 concurrent jobs and 2 macOS jobs, macOS
+  minutes kept to release work. No polling loops against any hosting or tracker API; trackers
+  are read through their push watcher, and backups never refetch everything. (T1, T8)
+- **D31 — Delegation names.** Delegation run folders are named `<role>-<short branch slug>`,
+  with `-r2`, `-r3` on repeats. (T8)
+- **D32 — Attachments.** When tracker storage runs short, old attachments on closed cards are
+  removed first. (T8)
+- **D33 — Owner language.** Card summaries, decisions and options use the owner's language as
+  recorded in the owner's machine-local preferences; agent-facing detail stays in English.
+  Skills never hard-code a language. (T7)
+
+- **D34 — Similar skills first.** Before writing or rewriting a skill, the task's first gate
+  searches for similar published skills (skill registries, popular skill repositories, the local
+  reference clones) and the existing skills of this repository, then adopts or adapts the best
+  material; anything written from scratch states why in the task file. External skills that are
+  adopted whole are installed from the manifest (D20), never copied. (T7, T8, T10, T11)
+
+- **D35 — Every skill names its roles.** Every skill in the repository, existing or new, records
+  which roles load it (study, critic, writer, reviewer, tester, planner, coordinator, and so on),
+  agreed with the owner. A skill that no role loads is removed, never kept unused. The roles table
+  and the role briefs load skills only from that record. (T10, T20)
+
+### Tracker access and events (owner, 2026-12-20)
+- **D36 — Tracker CLI.** Agents reach the tracker through a command-line tool generated from the
+  tracker's API with the CLI-Anything skill, not through hand-written API calls; the tracker's own
+  agent protocol stays a fallback. The tool and its task file are machine-local. (T25)
+- **D37 — Owner notifications.** The owner's phone notifications come from an installable web app
+  that reads the same event inbox as the watchers; it is machine-local and improved later. One
+  public inbox endpoint only; changing it must keep that app receiving events. (T4)
+- **D38 — Event source and event content.** The tracker watcher is a standalone tool the Planner
+  can run alone. The supervisor holds no tracker code: its watch command gains one generic option
+  that reads one-line events from a configured external command or path and shows them in the same
+  stream as sub-agent events, and keeps working when that source fails. Every event carries what
+  happened, so the reader rarely needs a fetch:
+  - new card: number, title, type, status, tag, roles, size, rank, parent and the description,
+    cut at a fixed length with a visible cut mark;
+  - owner comment: number, title and the comment text;
+  - status or field change: number, title, old value → new value;
+  - description edit: only the changed lines; attachment: file name and size.
+  All changes to one card inside the tracker's aggregation window form one line; badged comments
+  and cards without the reader's tag are dropped; a catch-up after waking is one summary line per
+  changed card. (T4, T23)
+
+## Tasks
+
+Every task is done by sub-agents; the coordinator only dispatches, verifies and lands. Roles
+are chosen per task, not by default: a small task is one agent that also runs its own
+verification; study, critic and independent review are added only where the risk asks for them.
+Each repository task has its own task file (gates of 15–30 minutes); a single-agent task writes
+its short task file as its first step. Machine-local tasks change no repository file.
+
+| # | Task | Where | Roles | Depends on |
+|---|---|---|---|---|
+| T1 | Lighten hosted CI: drop the half-hourly schedule, light PR check, full matrix only for releases and platform paths, one daily full run | repository (`main`) | writer → reviewer | — |
+| T2 | CI-following rule and tool: align the PR-checks watcher with D15 (interval, bounds) and point the skills to it | repository (`main`) | one agent | — |
+| T3 | Board setup: statuses, card types, tags, decision view, fields; verify reading and setting the order | machine-local | one agent | — |
+| T4 | Watcher: local Git repository, case-insensitive tags, badge skipping, inbox health check and catch-up, per-user read keys, event lines per D38, one inbox endpoint kept (D37) | machine-local | writer → reviewer (security) | T3 |
+| T5 | Onboarding document on the tracker with the zipped watcher (non-secret keys only) | machine-local | one agent | T4 |
+| T6 | Tracker backup: built from the inbox event log plus a one-time export, local only, no repeated full fetches | machine-local | one agent | T4 |
+| T7 | Planner role skill: dialogue, card and decision templates, creation on the tracker | repository (plan branch) | study of similar skills → writer → reviewer | T3 |
+| T8 | Coordinator skill update: pull order, status cycle, badge, linked decisions, Owner Review, release card, hotfix path | repository (plan branch) | study of similar skills → writer → reviewer | T3 |
+| T9 | Task-file template: merge-target keys, size estimate, OS-testing flag, UI screenshot | repository (plan branch) | one agent | — |
+| T10 | Least effort: external-skill manifest entry, existing-path-first rule, reference-project list, drop commit pinning | repository (plan branch) | study of similar skills → writer | — |
+| T11 | General tester skill | repository (plan branch) | study of similar skills → writer → reviewer | — |
+| T12 | Shared test runner: one command, queue switch, then a one-day trial and report | repository (`main`) | study → writer → reviewer, then a one-day trial | — |
+| T13 | Supervisor single-instance guard | repository (`main`) | one agent | — |
+| T14 | Machine-local coordinator files in Markdown and the move of today's checklist content into them | machine-local | one agent | T8 |
+| T15 | Companion-repository skills study, symlink every public skill, remove competing copies | companion repository | study → writer | T7–T11 |
+| T16 | Restore earlier issues into the tracker: drop every item confirmed implemented and merged, then show the rest to the owner in priority-ranked batches of ten, moved after approval | machine-local | one agent per batch | T3 |
+| T17 | Move deferred and undone local work items (including reports extracted from the Sanad databases on each machine) the same way, after the same done-and-merged check | machine-local | one agent per batch | T3 |
+| T18 | End-to-end trial: one real card from `Backlog` to `Closed` through every role, with a report | all | coordinator + tester | T1–T15 |
+| T19 | Graphify refresh: update the code-graph tool and skill to the current release, install the skill from the manifest (D20), and fix the repository guidance so agents use the graph before they start, including from linked worktrees | repository (plan branch) | study → writer → reviewer | T10 |
+| T20 | Skill roles audit: list every repository skill with its proposed roles, agree them with the owner, record them (D35), remove skills no role loads | repository (plan branch) | study → writer | T10 |
+| T21 | Skill content review: check every kept development skill against this plan's workflow and current facts, search for better similar skills (D34), and re-evaluate merging the pull-request and repository skills into fewer skills | repository (plan branch) | study → writer → reviewer | T20 |
+| T22 | Smart test runner: admit runs by the resources currently free (load, free memory, other runs) instead of a fixed limit; compare with the fixed-limit baseline day | repository | study → writer → reviewer | T12 |
+| T23 | Supervisor external event source (D38): one generic watch option, no tracker code, survives a failing source | repository | writer → reviewer | T4 |
+| T24 | Keep the main branch's code graph current: the test queue rebuilds it (code only) after each green landing; no routine document indexing | repository | one agent | T19 |
+| T25 | Tracker CLI (D36): generated with the CLI-Anything skill, gates from a machine-local task file | machine-local | one agent | — |
+
+Deferred to tracker cards: a machine-wide seat ceiling through one shared supervisor; a
+portability report for other projects.
+
+## Acceptance Criteria
+
+- [ ] Given a fresh machine with tracker and repository access, when an agent reads the
+  onboarding document, then it can start coordinating without asking for more than its secrets.
+- [ ] Given a card in `To Do` with a coordinator's tag, when the watcher wakes, then the
+  coordinator moves it to `In Progress` as its first step and runs it to `Agentic Review`.
+- [ ] Given a badged comment, when the watcher sees it, then it does not wake; an owner comment
+  wakes it.
+- [ ] Given an ordinary pull request, when CI runs, then only the light check runs; a platform-path
+  change or release runs the full matrix.
+- [ ] Given parallel agents with the queue switched on, when they run tests, then runs never exceed
+  the machine limit.
+- [ ] Given a tracker change, when the coordinator wakes through the supervisor, then the event line
+  holds what changed (D38) and no fetch is needed for an owner comment or a status change.
+- [ ] Given any repository file, when scanned, then it names no tracker product, identifier,
+  endpoint or secret.
+
+## Definition of Done
+
+- [ ] T1–T25 closed with their own evidence; deferred items exist as tracker cards.
+- [ ] Skills updated in the same change as each rule; no rule duplicated across skills.
+- [ ] Focused tests and analyzers pass for repository tasks; hosted CI usage follows D14–D15.
+- [ ] This plan moved to `docs/plans/done/` and `docs/llms.txt` updated.

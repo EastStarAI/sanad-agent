@@ -19,7 +19,7 @@ Measured Windows host environment established in 97a:
 - **Continuous Animation Baseline (User-Reported):** CPU +15–30% and GPU 0→100% with a single animated indicator; load drops to idle when indicator is removed. Hardware GPU counter sampling in autonomous CLI is marked blocked (requires interactive desktop release binary profiler); budget frozen for static indicator policy (97j).
 - **Tool Execution / Checkpoint Stale-Reuse Reproduction (97a) and Repair (97b):** In 97a a runnable, deterministic fixture in `agent/test/engine/runtime/checkpoint_tool_identity_reproduction_test.dart` proved that when `continuationMetadata` contains a completed result for a tool-call ID (for example `shell_execute_0`), a subsequent model step repeating that ID caused `ToolExecutionCoordinator.executeToolCalls` to reuse the prior result without executing the new call (stale-reuse mechanism observed repeatedly in the user logs). In 97b the same file became the regression suite asserting the repaired model-step-scoped reuse behavior and the required recovery scenarios (5 deterministic tests): reused provider IDs across model steps/turns with different arguments execute once; same-checkpoint replay, restart-after-durable-result and restart-during-side-effecting-tool preserve results without replaying side effects; no repeated-request loop. It does not claim exact parity with the complete ~15-iteration trace.
 Windows acceptance is first; cross-platform verification follows Windows success.
-Execution procedures live in the Sanad Agentic Developer and Sanad Client Tester
+Execution procedures live in the Sanad Agentic Developer and Sanad Tester
 skills, not this QA record.
 
 ## Comparable measurement design
