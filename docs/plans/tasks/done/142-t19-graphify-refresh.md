@@ -111,8 +111,9 @@ so work proceeds as planned.
   `GRAPHIFY_NO_BACKUP=1 GRAPHIFY_NO_AUTO_REFRESH=1 <verified-graphify> update .` from the
   task root at task entry and after code edits. A task branch copies the graph only from
   the exact branch it was cut from (its parent/base) and only if that parent graph is
-  current for the parent's commit (verify via the graph manifest/recorded commit or the
-  non-query freshness check); if the parent has no graph or its graph is not current, it
+  current for the parent's commit (verify `built_at_commit` in the parent graph's
+  `graph.json` equals the parent commit, and/or the non-query freshness check); if the
+  parent has no graph or its graph is not current, it
   builds its own graph with code-only `extract`, never copying another branch's or an older
   graph. A parent graph is portable because node
   `source_file` and manifest keys are repo-relative and the AST cache is keyed by relative
@@ -277,12 +278,13 @@ so work proceeds as planned.
       fix below.
       **Live verification (passed, 2026-12-20):** the `secret-harvest` rule in
       `agent/lib/capabilities/skills/skill_scanner.dart` keeps the original pattern and
-      exempts only the observed benign `Extract [the] token vocabulary` documentation shape
-      when the rest of the line has no harvest/exfiltration cue and no other secret noun; no
-      generic modifier allowlist. `agent/test/capabilities/skills/skill_scanner_test.dart`
-      keeps the upstream `Extract the token vocabulary from node labels:` line negative,
-      keeps reveal/extract positives, and flags all ten review bypass strings plus two extra
-      cue/secret-noun cases; focused scanner+installer tests `+57: All tests passed!`;
+      exempts only the anchored whole-line documentation sentence `[N.] Extract (the) token
+      vocabulary (from node labels):` with nothing after it; any continuation stays flagged.
+      `agent/test/capabilities/skills/skill_scanner_test.dart` keeps the upstream
+      `Extract the token vocabulary from node labels:` line negative, keeps reveal/extract
+      positives, and flags all ten prior review bypass strings, all seven r2 continuation
+      strings, plus two extra cue/secret-noun cases; focused scanner+installer tests
+      `+57: All tests passed!`;
       `fvm dart analyze` `No issues found!`. The r2 live install at
       `<sanad root>/refrence_projects/.tools/graphify-home/skills/graphify` (9 files, 120K)
       remains with provenance in `skills/.sanad-skills.json`:

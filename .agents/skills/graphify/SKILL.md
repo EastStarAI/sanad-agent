@@ -136,8 +136,8 @@ merge into a partial destination.
 - Parent graph copy: pick only the exact checkout of the branch this worktree was
   cut from (the parent/base branch; primary checkout for `main`, or the plan-branch
   worktree for a plan task), and copy only when that parent graph is current for the
-  parent's commit (verify via the graph manifest/recorded commit or the non-query
-  freshness check); if the parent has no graph or its graph is not current, build this
+  parent's commit (verify `built_at_commit` in the parent graph's `graph.json` equals
+  the parent commit, and/or the non-query freshness check); if the parent has no graph or its graph is not current, build this
   task's own graph with code-only `extract` instead — never copy another branch's or an
   older graph. Reject the copy if any of
   `graph.json`, `manifest.json`, `.graphify_labels.json`, `.graphify_root`,

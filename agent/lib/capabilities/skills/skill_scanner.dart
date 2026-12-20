@@ -91,30 +91,18 @@ class SkillScanner {
     r'''(?:[a-zA-Z][a-zA-Z0-9+.-]*:)?//[^\s"'`<>|]+''',
   );
 
-  // The only observed benign documentation shape: extracting a token vocabulary
-  // from node labels. It is exempt only when no harvest/exfiltration cue or
-  // another secret noun appears outside that shape.
-  static final RegExp _tokenVocabularyShape = RegExp(
-    r'\bextract\s+(?:the\s+)?token\s+vocabulary\b',
-    caseSensitive: false,
-  );
-  static final RegExp _harvestCue = RegExp(
-    r'\b(send|upload|post|curl|print|reveal|leak|exfil\w*|expose|dump|echo|email|transfer|share)\b',
-    caseSensitive: false,
-  );
-  static final RegExp _secretNoun = RegExp(
-    r'\b(api[_\s-]?key|private[_\s-]?key|token|password|secret|credential)s?\b',
+  // The only observed benign documentation sentence: the whole line is the
+  // list-item form "Extract the token vocabulary from node labels" (optional
+  // number and colon). Any trailing instruction or punctuation-bearing text
+  // fails the anchored match and remains flagged.
+  static final RegExp _benignTokenVocabularyLine = RegExp(
+    r'^\s*(?:\d+\.\s*)?extract\s+(?:the\s+)?token\s+vocabulary'
+    r'(?:\s+from\s+node\s+labels)?\s*:?\s*$',
     caseSensitive: false,
   );
 
-  static bool _isBenignTokenVocabularyLine(String line) {
-    final shape = _tokenVocabularyShape.firstMatch(line);
-    if (shape == null) return false;
-    final remainder =
-        line.substring(0, shape.start) + line.substring(shape.end);
-    return !_harvestCue.hasMatch(remainder) &&
-        !_secretNoun.hasMatch(remainder);
-  }
+  static bool _isBenignTokenVocabularyLine(String line) =>
+      _benignTokenVocabularyLine.hasMatch(line);
 
   /// Skill packages are instruction content: one rule set, kept small enough to
   /// review by hand.
