@@ -50,12 +50,29 @@ env:
   SANAD_AGENT_CODESIGN_IDENTIFIER: com.eaststarai.sanad.agent
 
 jobs:
+  # A tag release proves the complete macOS suite on the tag commit in this
+  # same workflow run, before `validate` and every artifact job. This removes
+  # the race with an external `macOS full suite` run and rejects gate-only or
+  # skipped runs: the called workflow forces its suite to execute for
+  # `workflow_call`, and `validate` also checks that the actual macOS test jobs
+  # succeeded in this run.
+  macos-full-suite:
+    name: macOS full suite
+    if: github.ref_type == 'tag'
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/macos-full-suite.yml
+
   validate:
+    needs: macos-full-suite
+    if: ${{ always() && (needs.macos-full-suite.result == 'success' || needs.macos-full-suite.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
-      # The release gate reads the `macOS full suite` runs for this commit.
+      # The release gate reads the `macOS full suite` runs for this commit on a
+      # dispatch, and the current run's jobs on a tag.
       actions: read
     outputs:
       version: ${{ steps.contract.outputs.version }}
@@ -126,25 +143,69 @@ jobs:
             echo "Release already exists; published and Draft releases are immutable candidates." >&2
             exit 1
           fi
-      # The release boundary must prove macOS, not inherit it. PR385 moved the
-      # complete Agent suite off the release path onto `macOS full suite`, which
-      # runs on every push to `main`, is deliberately not a required check, and
-      # used to cancel superseded runs. So a red, cancelled, or never-started
-      # suite blocked nothing, and "the release is green" only ever proved the
-      # macOS platform subset. This gate closes that hole: publication requires
-      # a successful run of that workflow on this exact commit.
+      # The release boundary must prove macOS, not inherit it. A tag run calls
+      # `macos-full-suite.yml` as a reusable workflow on the tag commit before
+      # this job, so the complete suite has already finished for the exact SHA.
+      # On a dispatch, this gate reads the external `macOS full suite` runs for
+      # the commit instead. In both paths it requires the actual macOS test jobs
+      # to have executed and succeeded: a PR gate-only run concludes `success`
+      # when both test jobs skip, and that must never count as evidence.
       #
-      # `draft` and `publish` both need this job, so a failure here stops the
-      # release before any artifact is built. A `validation_only` run publishes
-      # nothing, so for it the same evidence is reported and not enforced - that
-      # is the one path where a missing suite is a warning.
+      # `draft` and `publish` both need this job, and every build job depends on
+      # `validate`, so a failure here stops the release before any artifact is
+      # built. A `validation_only` run publishes nothing, so for it missing
+      # external evidence is reported and not enforced - that is the one path
+      # where a missing suite is a warning.
       - name: Require a green macOS full suite on this commit
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_ID: ${{ github.run_id }}
+          MACOS_SUITE_RESULT: ${{ needs.macos-full-suite.result }}
           VALIDATION_ONLY: ${{ steps.contract.outputs.validation_only }}
         run: |
           set -euo pipefail
+          # Require the actual macOS test jobs, not only the workflow conclusion:
+          # both test families must contain at least one successful job and no
+          # skipped/failed job. A gate-only run has neither test family.
+          run_has_macos_jobs() {
+            local run_id="$1" jobs job_name conclusion
+            local agent_ok=false isolated_ok=false agent_failed=false isolated_failed=false
+            if ! jobs="$(gh api --paginate \
+              "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?filter=all&per_page=100" \
+              --jq '.jobs[] | "\(.name)|\(.conclusion)"' 2>"$RUNNER_TEMP/macos-jobs.err")"; then
+              cat "$RUNNER_TEMP/macos-jobs.err" >&2 || true
+              return 1
+            fi
+            while IFS='|' read -r job_name conclusion; do
+              case "$job_name" in
+                *"Test agent macOS ("*)
+                  if [[ "$conclusion" == success ]]; then agent_ok=true; else agent_failed=true; fi
+                  ;;
+                *"Test CWD-sensitive suites macOS ("*)
+                  if [[ "$conclusion" == success ]]; then isolated_ok=true; else isolated_failed=true; fi
+                  ;;
+              esac
+            done <<< "$jobs"
+            [[ "$agent_ok" == true && "$isolated_ok" == true &&
+              "$agent_failed" != true && "$isolated_failed" != true ]]
+          }
+          if [[ "$EVENT_NAME" == push ]]; then
+            # A tagged release: the reusable workflow ran on the tag commit in
+            # this run and `validate` depends on it, so there is no race. Still
+            # verify the test jobs themselves so a skipped gate cannot pass.
+            if [[ "$MACOS_SUITE_RESULT" != success ]]; then
+              echo "::error::Refusing to release: the macOS full suite did not succeed in this run (${MACOS_SUITE_RESULT:-missing})."
+              exit 1
+            fi
+            if ! run_has_macos_jobs "$RUN_ID"; then
+              echo "::error::Refusing to release: macOS test jobs did not execute and succeed in this run for $HEAD_SHA."
+              exit 1
+            fi
+            echo "macOS full suite ran and passed in this run for $HEAD_SHA (run $RUN_ID)."
+            exit 0
+          fi
           runs_url="repos/$GITHUB_REPOSITORY/actions/workflows/macos-full-suite.yml/runs?head_sha=$HEAD_SHA&per_page=100"
           # An unreadable API and a reply that is not a run list are the same
           # missing evidence: reported for validation_only, refused otherwise.
@@ -158,12 +219,21 @@ jobs:
             echo "::error::Could not read the macOS full suite runs for $HEAD_SHA; refusing to publish on unproven macOS coverage."
             exit 1
           fi
-          # Any successful run on this exact commit is the evidence, even when a
-          # later run on the same commit was cancelled: cancelling a duplicate run
-          # does not un-prove the commit.
-          green="$(jq -r --arg sha "$HEAD_SHA" '
+          # Any successful run on this exact commit that executed the actual
+          # macOS test jobs is evidence, even when a later run on the same
+          # commit was cancelled: cancelling a duplicate does not un-prove the
+          # commit. A gate-only run has no test jobs and is skipped here.
+          green=""
+          while IFS=$'\t' read -r run_id url; do
+            [[ -n "$run_id" ]] || continue
+            if run_has_macos_jobs "$run_id"; then
+              green="$url"
+              break
+            fi
+          done < <(jq -r --arg sha "$HEAD_SHA" '
             [.workflow_runs[] | select(.head_sha == $sha and .conclusion == "success")]
-            | sort_by(.created_at) | reverse | (.[0].html_url // empty)' <<< "$runs_json")"
+            | sort_by(.created_at) | reverse
+            | .[] | "\(.id)\t\(.html_url // empty)"' <<< "$runs_json")
           if [[ -n "$green" ]]; then
             echo "macOS full suite is green on $HEAD_SHA: $green"
             exit 0
@@ -176,6 +246,8 @@ jobs:
             reason="no macOS full suite run exists for $HEAD_SHA"
           elif [[ "$status" != completed ]]; then
             reason="the macOS full suite run for $HEAD_SHA is still $status ($event, $url)"
+          elif [[ "$conclusion" == success ]]; then
+            reason="the newest successful macOS full suite run for $HEAD_SHA has no successful macOS test jobs ($event, $url)"
           else
             reason="the newest macOS full suite run for $HEAD_SHA concluded $conclusion ($event, $url)"
           fi
@@ -185,7 +257,7 @@ jobs:
           fi
           {
             echo "::error::Refusing to release: $reason."
-            echo "Wait for a green macOS full suite run on this exact commit, then re-run this workflow."
+            echo "Run the macOS full suite on this exact commit, then re-run this workflow."
           }
           exit 1
 

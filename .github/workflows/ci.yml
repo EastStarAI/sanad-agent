@@ -1143,6 +1143,7 @@ jobs:
           scripts/ci/test_workflow_fork_guards.sh
           scripts/ci/test_pr_label_check.sh
           scripts/ci/test_platform_paths.sh
+          scripts/ci/test_release_macos_gate.sh
           ! grep -E 'WINDOWS_SIGNING_PFX|Prepared Authenticode|Authenticode verification' \
             .github/workflows/release.yml scripts/install.ps1 client/release/windows/release.ps1
           grep -F 'environment: release-publication' .github/workflows/release.yml

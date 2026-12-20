@@ -1,13 +1,16 @@
 # macOS full-suite coverage after merge and on demand.
 #
-# This workflow is NOT part of the required-check aggregate: `All required checks
-# pass` belongs to `ci.yml` only. It runs the complete Agent suite on both macOS
-# architectures when the full matrix is requested: a push to `main` touching a
-# platform path, a release tag, a manual dispatch, a pull request carrying the
-# `ci-full` opt-in label, or the daily scheduled Public CI full run (which
-# dispatches this workflow). A red run means the merged commit regressed
-# macOS-only behavior and must be fixed forward; wiring it into branch protection
-# would block every unrelated pull request on a post-merge signal.
+# This workflow is NOT part of the Public CI required-check aggregate: `All
+# required checks pass` belongs to `ci.yml` only. It runs the complete Agent
+# suite on both macOS architectures when the full matrix is requested: a push
+# to `main` touching a platform path, a manual dispatch, a pull request carrying
+# the `ci-full` opt-in label, or a call from another workflow. The daily
+# scheduled Public CI run calls it as a reusable workflow so the suite is bound
+# to that run's exact commit inside the required aggregate, and a release tag
+# calls it from `release.yml` before `validate` so the release never races a
+# detached suite. A red run means the merged commit regressed macOS-only
+# behavior and must be fixed forward; wiring it into branch protection would
+# block every unrelated pull request on a post-merge signal.
 #
 # `docs/operations/continuous_integration.md` owns the model behind this split.
 name: macOS full suite
@@ -50,11 +53,13 @@ on:
       - 'agent/tool/package_windows_launcher.dart'
       - 'agent/tool/stt_native_*.dart'
       - 'release/**'
-    # A release tag always runs the full matrix; path filters do not apply to tags.
-    tags: ['v*']
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   workflow_dispatch:
+  # Called by release.yml for a tag and by Public CI for the daily schedule so
+  # the complete suite runs on that run's exact commit without a detached
+  # dispatch or a race with the release gate.
+  workflow_call:
 
 permissions:
   contents: read
@@ -105,6 +110,10 @@ jobs:
                 exit "$label_status"
                 ;;
             esac
+          elif [[ "$EVENT_NAME" == workflow_call ]]; then
+            # A caller (a release tag or the daily Public CI schedule) owns the
+            # exact commit, so the complete suite must execute, never skip.
+            run=true
           fi
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
