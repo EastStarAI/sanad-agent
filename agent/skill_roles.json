@@ -22,11 +22,6 @@
       "roles": ["study", "writer", "reviewer"]
     },
     {
-      "id": "install-sanad",
-      "source": ".agents/skills/install-sanad",
-      "roles": ["operator/user", "coordinator"]
-    },
-    {
       "id": "jev-dual-brain-automation",
       "source": ".agents/skills/jev-dual-brain-automation",
       "roles": ["tester"]

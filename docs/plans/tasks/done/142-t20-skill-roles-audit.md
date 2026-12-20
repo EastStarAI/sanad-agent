@@ -50,7 +50,17 @@ no dangling references.
   `.agents/skills/delegate-task-supervisor/SKILL.md` (the `check`/bootstrap guidance), and
   `.agents/skills/delegate-task-supervisor/test/bootstrap_test.mjs` (the hint assertions). `delegate-task-supervisor`
   is bundled, so regenerate `agent/lib/capabilities/skills/generated_bundled_skills.dart` and run its focused
-  tests in the same gate. Do not rewrite `install-sanad` itself (separate later task).
+  tests in the same gate. Do not rewrite `install-sanad` itself (G4 owner-approved exit supersedes this hint
+  retarget).
+- New owner-approved scope (2026-12-20): `install-sanad` skill leaves the repository (an owner copy already
+  exists outside it). Move only these two pieces into their owners: safe developer-checkout update (fetch,
+  `pull --ff-only`, stop on dirty work, never `sanad update` on a checkout) → `docs/operations/developer_guide.md`;
+  safety lines (Add-device complete command = single-use token, consent wording; never scan the whole home
+  directory; never reset/clean/stash a dirty repo) → `.agents/skills/sanad-setup/SKILL.md` Boundaries. Do NOT
+  move the Google Cloud free-tier route (owner rejected it) and drop evals/openai.yaml. Retarget every active
+  reference to `sanad-setup` (README.md:60-64, README.ar.md:70-73, supervisor SKILL.md/bootstrap/test, any other
+  hit); delete `.agents/skills/install-sanad/` and its `agent/skill_roles.json` entry; leave `grep -rn
+  install-sanad` outside `docs/plans/**` at zero.
 - Machine roles table (`coordinator/config.md`) and briefs are not repository files: the coordinator syncs them
   on the owner's direct order after G1. Sync the machine roles table naming (`sanad-client-tester` →
   `sanad-tester`, critic row) only where it lives in this repository; the machine roles table itself is
@@ -61,9 +71,10 @@ no dangling references.
   server maintenance, n8n updater); companion-repository symlink cleanup (T15); T19 Graphify refresh (this task
   only records Graphify's owner roles and does not edit the graphify skill folder); `install-sanad` rewrite;
   other skill content changes; installing or updating external skills.
-- A bundled skill changed by this task (`sanad-orchestrator` and `delegate-task-supervisor`) regenerates
-  `agent/lib/capabilities/skills/generated_bundled_skills.dart` with `agent/tool/generate_bundled_skills.dart`
-  and passes `agent/test/tool/generate_bundled_skills_test.dart` in the same gate.
+- A bundled skill changed by this task (`sanad-orchestrator`, `delegate-task-supervisor`, and `sanad-setup` in
+  G4) regenerates `agent/lib/capabilities/skills/generated_bundled_skills.dart` with
+  `agent/tool/generate_bundled_skills.dart` and passes
+  `agent/test/tool/generate_bundled_skills_test.dart` in the same gate.
 
 ## Owner-approved audit table (2026-12-20)
 
@@ -213,6 +224,30 @@ Dangling references a removal would leave:
       `docs/plans/tasks/done/142-t20-skill-roles-audit.md`. Merged the latest `plan/142-agentic-workflow`
       (`94f4e071`, already up to date) and reran the focused checks above; no regeneration was needed.
 
+### G4 — Owner-approved `install-sanad` skill exit (2026-12-20)
+- [x] Owner approval recorded 2026-12-20: `install-sanad` leaves the repository (owner copy already exists
+      outside it); move only the safe developer-checkout update and the Add-device token/consent, inspection-
+      scope, and dirty-repo safety lines into their owning docs/skill; do not move the Google Cloud free-tier
+      route (owner rejected); drop evals/openai.yaml; retarget active references to `sanad-setup`; delete the
+      skill folder and its `agent/skill_roles.json` entry.
+- [x] Developer-checkout update section added to `docs/operations/developer_guide.md`; `sanad-setup` Boundaries
+      gains the Add-device single-use-token/consent, never-scan-whole-home, and never-clean-dirty-repo lines;
+      Google Cloud free-tier route is not moved; `sanad-setup` bundled output regenerated.
+      **Evidence:** `docs/operations/developer_guide.md` "Update a developer checkout" (fetch, `pull --ff-only`,
+      dirty stop, never `sanad update`); `sanad-setup` Boundaries adds the single-use Add-device token/consent
+      wording, inspection-scope rule, and dirty-repository rule; `references/google-cloud-free-tier.md` was
+      deleted with the skill and not moved; generator wrote `generated_bundled_skills.dart` (8 skills, 63 files).
+- [x] README.md and README.ar.md retargeted to `sanad-setup`; `.agents/skills/install-sanad/` deleted and its
+      `agent/skill_roles.json` entry removed; `grep -rn install-sanad` outside `docs/plans/**` returns zero.
+      **Evidence:** README links point to `.agents/skills/sanad-setup/SKILL.md` with equivalent Arabic label;
+      `.agents/skills/install-sanad/` removed with its evals and `agents/openai.yaml`; `agent/skill_roles.json`
+      now has 17 records; whole-tree `grep -rn install-sanad` excluding `docs/plans/` returned no matches.
+- [x] Bounded checks rerun: governance validator, generator `--check` + focused test, supervisor `node --test`,
+      `git diff --check`; committed, merged with latest `plan/142-agentic-workflow`, and pushed to gitlab.
+      **Evidence:** validator `43 labels, 27 YAML files, 3 contribution skills, 1 repository maintainer skill,
+      17 skill role records`; generator `--check` `8 skills, 63 files, f6118fde…`; focused test `+12: All tests
+      passed!`; supervisor `tests 5, pass 5`; `fvm dart analyze` `No issues found!`; `git diff --check` clean.
+
 ## Acceptance Criteria
 
 - [x] Given the owner-approved audit table, when the roles manifest is written, then every kept skill in
@@ -232,8 +267,8 @@ Dangling references a removal would leave:
 
 ## Definition of Done
 
-- [x] G0–G3 gate evidence recorded in the task file (owner approval record, manifest check, removal scan,
-      generator test when applicable), with no duplicate command lists.
+- [x] G0–G4 gate evidence recorded in the task file (owner approval records, manifest check, removal scans,
+      generator tests when applicable), with no duplicate command lists.
 - [x] Every kept skill's roles recorded once in the T10 location; the orchestrator skill loads them from that
       record; the approved unused skill removed with no active dangling reference; bundled skills retained as
       user-facing product features.
@@ -248,4 +283,4 @@ Dangling references a removal would leave:
   `sanad-tester` and the critic row on the owner's machine (outside the repository).
 - Private parent symlink `desktop-agent/.agent/skills/sanad-subagent-developer` becomes dangling after this
   branch reaches the primary checkout — coordinator removes it on the owner's machine (or T15).
-- `install-sanad` rewrite (separate later task, owner 2026-12-20).
+- `install-sanad` skill content now lives only in the owner's external copy outside this repository.

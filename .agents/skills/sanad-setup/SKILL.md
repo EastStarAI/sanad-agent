@@ -25,6 +25,21 @@ its catalog are present in the installed release.
 - Never request, repeat, log, reconstruct, or store any password, token, API
   key, or recovery code. The user types credentials, OTPs, and consent only in
   the real browser or the Client form. Secrets live only in the Agent vault.
+- For an explicitly authorized agent-operated remote install only, accept the
+  user's complete **Add device** command containing its short-lived, single-use
+  creation token. Validate the official bootstrap, transmit the command without
+  echoing, tracing, or persisting it in project artifacts, and never extract or
+  reconstruct its token. Keep SSH transport arguments credential-free. Explain
+  that this consent covers exposure of the creation command and the generated
+  installer command's token arguments in chat/tool history; do not claim zero
+  exposure. If the user does not accept that exposure, have them execute it
+  directly or use interactive Portal sign-in. This exception never covers
+  durable credentials.
+- Never search an entire home directory or disk for a checkout. Inspect only the
+  current directory, a path supplied by the user, and standard installed-command
+  locations, and ask for the project path when it cannot be identified safely.
+- Never overwrite, reset, clean, stash, commit, or discard a dirty repository
+  unless the user explicitly authorizes that exact action.
 - Credentials that must reach the Agent are collected with
   `system_request_secret` or the Client's secret form; never through chat.
 - Never disable operating-system security controls and never overwrite Sanad
