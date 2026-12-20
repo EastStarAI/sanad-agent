@@ -72,28 +72,28 @@ skill points to it, and the governance validator rejects personal data in it.
 - [x] `git diff --check` clean; review the full diff.
 
 ### G5 — Delivery (20 min)
-- [ ] Merge the latest `plan/142-agentic-workflow`, resolve conflicts (SKILL.md §7), rerun G4.
-- [ ] Move this file to `docs/plans/tasks/done/`, update `docs/llms.txt`, commit and push to
+- [x] Merge the latest `plan/142-agentic-workflow`, resolve conflicts (SKILL.md §7), rerun G4.
+- [x] Move this file to `docs/plans/tasks/done/`, update `docs/llms.txt`, commit and push to
   `gitlab`.
 
 ## Acceptance Criteria
 
-- [ ] Given the template file, when read, then it has the source's headings and tables in the same
+- [x] Given the template file, when read, then it has the source's headings and tables in the same
   order, both mode variants, and only symbolic values; every table is marked as the Sanad example
   with a hint.
-- [ ] Given the governance validator, when the fixture with a bad line runs, then it fails naming
+- [x] Given the governance validator, when the fixture with a bad line runs, then it fails naming
   the pattern; when the real template runs, then it passes.
-- [ ] Given `sanad-orchestrator/SKILL.md`, when read, then §7 has exactly one pointer line to the
+- [x] Given `sanad-orchestrator/SKILL.md`, when read, then §7 has exactly one pointer line to the
   template.
-- [ ] Given the bundled skill output, when regenerated, then it matches the committed file and its
+- [x] Given the bundled skill output, when regenerated, then it matches the committed file and its
   test passes.
-- [ ] Given the final branch, when merged into the latest plan branch, then conflicts are resolved
+- [x] Given the final branch, when merged into the latest plan branch, then conflicts are resolved
   with T28's text preserved where it changed §7.
 
 ## Definition of Done
 
-- [ ] Checks above green; `git diff --check` clean.
-- [ ] Documentation: the template and the §7 pointer are the documentation; `docs/llms.txt` updated
+- [x] Checks above green; `git diff --check` clean.
+- [x] Documentation: the template and the §7 pointer are the documentation; `docs/llms.txt` updated
   for the moved task file.
-- [ ] Task file moved to `docs/plans/tasks/done/`.
-- [ ] Branch backed up to `gitlab`.
+- [x] Task file moved to `docs/plans/tasks/done/`.
+- [x] Branch backed up to `gitlab`.
