@@ -1,17 +1,13 @@
-# Orchestrator checklist
-
-```
 mode: local            # local | tracker (D39)
 cards-per-status: 15   # tracker mode only (D40)
-```
 
-> Read `sanad-orchestrator` and this checklist first, then the situation check. Generic rules
-> live in the skills; this file holds configuration, user and machine specifics, live state
-> (rewritten, never appended), decisions and tasks. Archive: `archive/`.
+# Orchestrator checklist
+
+> Generic rules: `sanad-orchestrator` §7. Archive: `archive/`.
 
 ## Configuration tables
 
-_Change ONLY on the owner's direct order._
+_Change rules: `sanad-orchestrator` §4._
 
 ### Roles
 
@@ -26,7 +22,7 @@ _Sanad example — adapt with the user: keep only the roles you actually run; ea
 resolved from the recorded roles manifests (`agent/skill_roles.json`, `agent/external_skills.json`),
 never copied into this table._
 
-Pinned sessions keep their route.
+_Pinned-session routing: `sanad-delegate`._
 
 ### Agents
 
@@ -61,10 +57,8 @@ memory, and each Test Home gets its own port and worktree._
 
 ## User & machine
 
-- **Language & refs:** `<owner's language>` for everything the owner sees (replies, progress,
-  plans, dialogs); briefs and skills may stay English. Never a bare number: a short title in the
-  owner's language, then the identifier.
-- **Status form:** `Running` / `Done since the last report` / `Next` / `Changed from what was agreed` / `Decisions needed`, then its fixed closing line (nothing needed from the owner now, or the decision question when one is needed); `<the owner's language and wording preferences>`.
+- **Language & refs:** `<owner's language; how references are cited>`.
+- **Status form:** `<the owner's language and wording preferences for status reports>` (the form itself: coordinator skill §3).
 - **Agents:** `<which agent each role runs on, and any agent that is forbidden or retired>`.
 - **Attribution:** `<the owner's commit and pull-request attribution preference>`.
 - **Private paths:** `<what is private, what must never be mutated, and which official command may
@@ -140,9 +134,7 @@ commit. The priority line in `Live state` is work state, not a runtime fact.
 force`, `Queue`, `Finished` — and the items folder index, with task detail in the items folder.
 
 `tracker` mode drops those work sections and the items folder (the card is canonical). Its work
-state is not stored in the checklist: one command builds a transient view grouped by status (at
-most `cards-per-status` cards per status) each time the checklist is read (D40), and on refresh
-failure the last good snapshot is shown marked stale with its age (D40).
+state is not stored in the checklist: the tracker view is transient, capped by `cards-per-status`
+(D40). Mode rules: `sanad-orchestrator` §7.
 
-Both modes: update the checklist before compaction; read the coordinator skill and the checklist
-after it.
+Owner commands around compaction: `sanad-orchestrator` §7.
