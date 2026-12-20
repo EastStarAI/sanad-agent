@@ -1,8 +1,8 @@
 ---
 title: "Task 142-T28: Local-mode parity in the Planner and Coordinator skills"
 status: active
-current_gate: G1
-remaining_estimate: 75%
+current_gate: G2
+remaining_estimate: 50%
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 estimate_lines: 70
@@ -64,9 +64,9 @@ machine without a tracker.
 - [x] Commit this task file and back up the branch to `gitlab`.
 
 ### G1 — Planner skill (20m)
-- [ ] Add "Work-state mode" to `.agents/skills/sanad-planner/SKILL.md`: read the mode line before acting, never force a mode, `local` serves one machine, local work-items folder holds detail.
-- [ ] Add the compact mapping table covering every intent the two skills use (read/query, create card, Decision card, rank, status, link, comment, attach, badge/tag, watcher wake-up) with the D42 equivalents; add the mode-switch lines (local → tracker bulk import, tracker → local tracker backup).
-- [ ] Add the local-mode pointer to each tracker section without restating or replacing its rule.
+- [x] Add "Work-state mode" to `.agents/skills/sanad-planner/SKILL.md`: read the mode line before acting, never force a mode, `local` serves one machine, local work-items folder holds detail.
+- [x] Add the compact mapping table covering every intent the two skills use (read/query, create card, Decision card, rank, status, link, comment, attach, badge/tag, watcher wake-up) with the D42 equivalents; add the mode-switch lines (local → tracker bulk import, tracker → local tracker backup).
+- [x] Add the local-mode pointer to each tracker section without restating or replacing its rule.
 
 ### G2 — Coordinator skill (20m)
 - [ ] Rewrite `sanad-orchestrator` §7 for D39: one checklist, first line the mode line, `tracker` mode contents (runtime facts, standing permissions, configuration tables), `local` mode contents (plus active tasks, queue, owner waits, work decisions; work-items folder for detail), the owner's two commands unchanged, no second checklist, no template.
