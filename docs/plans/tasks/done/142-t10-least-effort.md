@@ -225,6 +225,12 @@ never duplicated.
       safety and accessibility are never cut. §8 "On-demand skill inheritance"
       gains the direct tester load pointer as a new line (`sanad-tester` is new
       from T8/T11 and has no `ponytail` pointer today).
+      **Review rework (finding 2):** reopened because the boilerplate repeated the
+      manifest's role list inline; removed the enumeration (kept the `ponytail`
+      name and the `agent/external_skills.json` entry pointer), pointed the recipe
+      link at `docs/agent_engine/capability_runtime.md#external-least-effort-skill-manifest`,
+      regenerated `generated_bundled_skills.dart` (8 skills, 63 files), focused
+      generator test `+12: All tests passed!`, analyzer `No issues found!`.
 - [x] Regenerate the bundled skill in the same commit:
       `cd agent && fvm dart run tool/generate_bundled_skills.dart`; focused
       `fvm dart test test/tool/generate_bundled_skills_test.dart` passes, plus
