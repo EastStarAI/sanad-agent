@@ -137,27 +137,34 @@ Jev's dual-brain automation was inspected, so `jev-dual-brain-automation` stays 
   agent plus coordinator verification; keep forbidden private details absent.
 
 ### G3 — Contribution triage and reference grounding (25 min)
-- [ ] `sanad-contribution-triage`: replace "Epic Issue plus one `docs/plans/tasks/` plan" wording
+- [x] `sanad-contribution-triage`: replace "Epic Issue plus one `docs/plans/tasks/` plan" wording
   with "For accepted team work, hand off to the Planner for a tracker card linked to the Issue;
   when the existing plan threshold is met, use a parent card, subtasks and linked task files." Keep
   thresholds, public routing, mutation and label rules; do not authorize the issue writer to create
   cards or require public tracker links.
-- [ ] `docs/operations/community_governance.md` / `docs/qa_maintenance/community_governance_qa.md`:
-  update only if a statement actually becomes stale.
-- [ ] `sanad-reference-grounding`: replace `Gate R0` and "exhaust" language with the task's named
+- [x] `docs/operations/community_governance.md` / `docs/qa_maintenance/community_governance_qa.md`:
+  no statement became stale — the four skills are kept, the maintainer boundary and the public
+  contributor journey stay accurate — so no community-doc edit was made.
+- [x] `sanad-reference-grounding`: replace `Gate R0` and "exhaust" language with the task's named
   gate and a bounded search only for a concrete evidence question; add the D20 "skip when no
   reference question exists" line; reconcile `references/evidence-packet-authoring.md`.
-- [ ] `sanad-reference-grounding/scripts/resolve_packet.sh`: remove implicit cloning — if the local
+- [x] `sanad-reference-grounding/scripts/resolve_packet.sh`: remove implicit cloning — if the local
   checkout is absent, return an actionable status without network or filesystem creation; the study
   agent checks the tracked list first and acquires an outside source only with coordinator approval.
   Keep the resolver reporting the inspected HEAD (not a required SHA) for existing sources.
-- [ ] Keep the one-week refresh in the SOP: refresh branchlessly, do not overwrite dirty checkouts,
+- [x] Keep the one-week refresh in the SOP: refresh branchlessly, do not overwrite dirty checkouts,
   and report inspected HEAD. Do not build an approval service, automated refresher, or curate the
   list in T21.
-- [ ] Grounding fixtures: missing source yields actionable status and no clone; existing source
-  still reports inspected HEAD; a clean stale fixture refreshed by the documented procedure ends
-  detached with no new local branch.
-- [ ] `jev-dual-brain-automation` reviewed and intentionally unchanged (record in this task file).
+- [x] Grounding fixtures (local temp root outside the repository, deleted after the run): missing
+  source returned exit 12, `status=source_unavailable`, `reason=source_checkout_missing`, an
+  actionable `action=` line, and created no source directory; an existing source returned
+  `status=ready` with `inspected_revision=<actual HEAD>` and `warning=source_revision_differs` for a
+  stale cited revision; a clean stale clone refreshed per the documented branchless procedure
+  (`fetch origin`, `checkout --detach origin/HEAD`) ended detached at the new HEAD with no local
+  branch added, and the resolver reported the new inspected HEAD.
+- [x] `jev-dual-brain-automation` reviewed and intentionally unchanged: its ownership, phase,
+  circuit-breaker, browser-adapter, and Sanad-integration rules align with Plan 142; it carries no
+  Plan 97 or three-role vocabulary; content and scripts (imported by `sanad-tester`) are untouched.
 
 ### G4 — Verification and delivery (20 min)
 - [ ] Run `LANG=en_US.UTF-8 ruby scripts/community/validate_governance.rb` and

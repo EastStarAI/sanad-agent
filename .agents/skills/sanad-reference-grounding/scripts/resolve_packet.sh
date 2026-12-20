@@ -76,7 +76,7 @@ while IFS=$'\t' read -r mapped_task source_id cited_revision; do
     echo "source_id=$source_id"
     exit 10
   }
-  IFS=$'\t' read -r _source_id source_rel remote_url <<< "$catalog_row"
+  IFS=$'\t' read -r _source_id source_rel _remote_url <<< "$catalog_row"
   source_path="$sanad_root/$source_rel"
 
   case "$source_path" in
@@ -96,29 +96,12 @@ while IFS=$'\t' read -r mapped_task source_id cited_revision; do
       echo "source_id=$source_id"
       exit 12
     fi
-    if [[ -z "$remote_url" ]]; then
-      echo "status=source_unavailable"
-      echo "reason=source_remote_missing"
-      echo "source_id=$source_id"
-      exit 12
-    fi
-    if [[ "$remote_url" == *"@"* ]] || {
-      [[ "$remote_url" != https://* ]] &&
-      [[ "$remote_url" != http://* ]] &&
-      [[ "$remote_url" != git://* ]]
-    }; then
-      echo "status=source_unavailable"
-      echo "reason=automatic_clone_requires_public_credential_free_url"
-      echo "source_id=$source_id"
-      exit 12
-    fi
-    mkdir -p "$(dirname "$source_path")"
-    if ! git clone -- "$remote_url" "$source_path" >&2; then
-      echo "status=source_unavailable"
-      echo "reason=source_clone_failed"
-      echo "source_id=$source_id"
-      exit 12
-    fi
+    echo "status=source_unavailable"
+    echo "reason=source_checkout_missing"
+    echo "source_id=$source_id"
+    echo "source_path=$source_rel"
+    echo "action=check_curated_list_then_acquire_source_outside_list_only_with_coordinator_approval"
+    exit 12
   fi
 
   actual_revision="$(git -C "$source_path" rev-parse HEAD 2>/dev/null)" || {

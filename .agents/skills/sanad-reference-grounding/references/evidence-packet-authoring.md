@@ -71,18 +71,21 @@ For a new task:
 2. Search the tracked curated list `docs/operations/reference_projects.md`, existing packets,
    and the local source catalog before discovering a new source.
 3. Select the smallest credible source set that covers implementation, failure modes, and tests.
-4. Make missing sources locally available.
+4. Acquire missing sources as D23 allows: the task's curated-list entry may be cloned locally by the
+   agent; a source outside the curated list needs the coordinator's approval.
 5. Record the inspected commit in `packet-sources.tsv` as the cited revision (evidence cites
    it; work is never pinned to it).
 6. Inspect governing instructions, license, source, and tests.
 7. Create the packet from `assets/evidence-packet-template.md`.
 8. Register it in `packet-index.tsv`.
 9. Run the resolver until it returns `ready`.
-10. Create or update the source-neutral Sanad design contract and task Gate R0.
+10. Create or update the source-neutral Sanad design contract and the task's study/implementation
+    gate.
 
-Do not require a human to repair ordinary missing files that the agent can safely create or
-download. Ask only when source selection changes product intent, private access is required, a
-license decision is material, or multiple incompatible patterns remain equally plausible.
+Do not require a human to repair ordinary missing files that the agent can safely create. Ask only
+when source selection changes product intent, a source outside the curated list needs the
+coordinator's approval, private access is required, a license decision is material, or multiple
+incompatible patterns remain equally plausible.
 
 ## 3. Source discovery and download
 
@@ -101,10 +104,12 @@ platform fit, maintenance quality, and license compatibility. Popularity alone i
 Cloning a project outside the curated list needs the coordinator's approval. An empty curated
 list does not authorize an outside clone.
 
-When a packet cites a cataloged source and its directory is absent, the resolver clones the
-public remote automatically into the cataloged path under `refrence_projects/` at its default
-checkout; it never checks out the cited commit. The resolver records the actual inspected commit
-for each source, and a cited revision that differs neither forces a checkout nor blocks.
+The resolver never clones or fetches. When a packet cites a cataloged source and its local
+checkout is absent, it returns an actionable `status=source_unavailable` with
+`reason=source_checkout_missing` and makes no network call and creates no source directory. The
+study agent checks the tracked curated list first and acquires a source outside the list only with
+the coordinator's approval. For an existing source the resolver records the actual inspected
+commit, and a cited revision that differs neither forces a checkout nor blocks.
 
 Safety rules:
 
@@ -140,8 +145,17 @@ inspection. Do not claim parity from file names or comments alone.
 ## 5. Refreshing stale evidence
 
 When a reference clone has not been refreshed for more than a week, refresh it locally without
-checking out a branch (keep the current checkout and update it), then rerun the resolver. When
-the inspected commit differs from the one cited in the packet:
+checking out a branch, then rerun the resolver:
+
+```bash
+git -C <source-path> status --short   # if dirty, leave it unchanged and record the warning
+git -C <source-path> fetch origin
+git -C <source-path> checkout --detach origin/HEAD
+```
+
+The clean clone ends detached at the inspected HEAD with no new local branch. Never create, rename,
+or leave a local branch, and never overwrite or discard a dirty checkout. Report the inspected HEAD
+and rerun the resolver. When the inspected commit differs from the one cited in the packet:
 
 1. Preserve the existing checkout and inspect its status.
 2. Determine whether the changed revision is intentional and relevant.
@@ -169,7 +183,9 @@ notices when applicable.
 
 ## 7. Blocking criteria
 
-Block Gate R0 only when at least one required condition remains after reasonable recovery:
+Block the task's named gate (the study or implementation gate in the task file) only when one
+bounded search for a concrete evidence question leaves at least one required condition unresolved
+after reasonable recovery:
 
 - no credible source can be found for a decision that explicitly requires external evidence;
 - the source cannot be accessed or verified;
@@ -177,5 +193,5 @@ Block Gate R0 only when at least one required condition remains after reasonable
 - mandatory evidence contradicts the accepted Sanad design;
 - evidence remains ambiguous enough that implementation would encode an unapproved product choice.
 
-Record the attempted recovery and the exact unresolved decision. Missing local setup alone is not
-a blocker.
+Record the attempted lookup and the exact unresolved decision. Missing local setup alone is not a
+blocker.
