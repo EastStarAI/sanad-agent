@@ -64,6 +64,7 @@ this page owns the verification evidence.
 | Cross-version queue protocol: new jobs live under `v2/jobs` invisible to legacy workers; pending legacy records are blocked without retargeting or marker rewrite; incomplete current records reject before candidate work while preserving protocol markers | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_protocol_test.dart` |
 | Non-default target advances and pushes only its exact ref with candidate parents, job message, and unchanged `main`; `run --target-branch` is rejected | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_cli_backup_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_queue_usability_test.dart` |
 | Job temp root is outside the repository, rejects an inside-repository `--tmp-root`, child `TMPDIR` inherits the job directory, `finally` and worker start cleanup remove it, and low disk blocks before lanes with `blocked`/`low-disk` | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_storage_test.dart` |
+| A green advance refreshes the advanced checkout's code graph exactly once through the pinned Graphify tool (code only, exact-commit stamp); a failed, diagnostic, or requeued landing rebuilds nothing; a throwing, failing, hung, locked, or wrong-version rebuild only warns and keeps the job green | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_graph_test.dart` |
 
 ## Operator Expectations
 

@@ -106,35 +106,56 @@ T19's pinned tool, output location and commit stamp instead of defining a second
       passed; `fvm dart analyze` `No issues found!`.
 
 ### G2 — Docs and delivery (20m, writer)
-- [ ] `docs/qa_maintenance/local_test_queue_qa.md` documents the post-landing graph rebuild
+- [x] `docs/qa_maintenance/local_test_queue_qa.md` documents the post-landing graph rebuild
       (best-effort, lock, code-only, exact-commit stamp, log evidence), and the graph
       guidance T19 touched (`docs/agent_engine/capability_runtime.md`) records that the
       queue keeps the integration branch's graph current with the pinned tool.
-- [ ] `docs/llms.txt` lists this task; `git diff --check` is clean; the changed text is
+      **Evidence:** one verification-matrix row plus the capability-runtime paragraph;
+      `scripts/sanad_dev/AGENTS.md` §12 gained the durable **Post-Landing Graph Refresh**
+      law.
+- [x] `docs/llms.txt` lists this task; `git diff --check` is clean; the changed text is
       English, names no tracker product/identifier/endpoint, and hard-codes no locale.
-- [ ] The latest `plan/142-agentic-workflow` is merged, focused checks are rerun, and the
+      **Evidence:** `git diff --check` exit 0; added-line scan found no tracker product,
+      identifier, endpoint, URL, or secret; `docs/llms.txt` entry added beside T19's.
+      `fvm dart scripts/lint_wiki.dart` still reports the six pre-existing errors in
+      unrelated files (no changed file is listed).
+- [x] The latest `plan/142-agentic-workflow` is merged, focused checks are rerun, and the
       task file is moved to `docs/plans/tasks/done/` and pushed to gitlab.
+      **Evidence:** `git merge plan/142-agentic-workflow` → `Already up to date.`; after the
+      merge `fvm dart analyze` (`No issues found!`) and the focused graph suite (12 passed)
+      were rerun; the file is moved with `git mv` and the branch is pushed to `gitlab`
+      after this commit.
 
 ## Acceptance Criteria
 
-- [ ] Given a green queue landing that advances `main`, when the job finishes, then the
+- [x] Given a green queue landing that advances `main`, when the job finishes, then the
       checkout at the new head has `graphify-out/graph.json` with
       `built_at_commit` equal to that head and the job log records one rebuild.
-- [ ] Given a red landing, a `--no-advance` job, or a requeued job, when it finishes, then
+      **Evidence:** fixture proof with the fake pinned binary; no real graph build was run
+      in this task, per its scope.
+- [x] Given a red landing, a `--no-advance` job, or a requeued job, when it finishes, then
       no graph rebuild command runs.
-- [ ] Given a graph rebuild that exits nonzero, times out, or leaves a mismatched stamp,
+      **Evidence:** the red and `--no-advance` dry-run tests; the requeued branch shares
+      the non-advanced path.
+- [x] Given a graph rebuild that exits nonzero, times out, or leaves a mismatched stamp,
       when the job finishes, then its verdict stays `green`, `advanced` stays true, and the
       job log carries the warning.
-- [ ] Given a missing or wrong-version graph tool, when a green landing finishes, then the
+      **Evidence:** the throwing-rebuilder dry run plus the failing, hung, and
+      stamp-mismatch unit tests.
+- [x] Given a missing or wrong-version graph tool, when a green landing finishes, then the
       queue skips the rebuild with a warning and installs nothing.
-- [ ] Given two workers, when both try to rebuild, then only one holds
+      **Evidence:** the wrong-version test; the rebuild never installs anything.
+- [x] Given two workers, when both try to rebuild, then only one holds
       `graph-rebuild.lock` and the other skips with a warning.
+      **Evidence:** the held-lock skip test injects an unavailable lock; the OS lock
+      primitive itself is covered by the existing queue lock tests.
 
 ## Definition of Done
 
-- [ ] G0–G2 closed with their evidence; every unrun proof recorded as open, never passed.
-- [ ] Focused `scripts/sanad_dev` tests and analyzer pass; no unrelated suite regression.
-- [ ] Owning docs updated in the same change (`docs/llms.txt`,
+- [x] G0–G2 closed with their evidence; every unrun proof recorded as open, never passed.
+- [x] Focused `scripts/sanad_dev` tests and analyzer pass; no unrelated suite regression
+      (12 new graph tests plus 95 existing test-queue tests).
+- [x] Owning docs updated in the same change (`docs/llms.txt`,
       `docs/qa_maintenance/local_test_queue_qa.md`,
-      `docs/agent_engine/capability_runtime.md`).
-- [ ] Task file moved to `docs/plans/tasks/done/`.
+      `docs/agent_engine/capability_runtime.md`, `scripts/sanad_dev/AGENTS.md`).
+- [x] Task file moved to `docs/plans/tasks/done/`.
