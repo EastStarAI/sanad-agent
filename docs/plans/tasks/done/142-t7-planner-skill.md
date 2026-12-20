@@ -145,5 +145,6 @@ approval of the next batch never carries over to this one.
 - `cd agent && fvm dart run tool/generate_bundled_skills.dart` — `Generated lib/capabilities/skills/generated_bundled_skills.dart: 8 skills, 63 files.`
 - `cd agent && TMPDIR=/Volumes/Storage/development/.tmp-tests fvm dart test test/tool/generate_bundled_skills_test.dart test/capabilities/skills/bundled_skill_manager_test.dart` — 23 tests passed.
 - `cd agent && fvm dart analyze` — no issues found.
+- Review r2 fixes: badge reference points to the single contract owner (`sanad-orchestrator` §3) with the Planner tag source kept; Decision cards are not Planner-only (owner correction 2026-12-20); card title and summary both use the owner's language; merged latest `plan/142-agentic-workflow` and regenerated; 23 tests passed, analyzer clean.
 
 Out of scope follow-ups: T5 reconciles the legacy local path; T4 aligns badge filtering; T18 runs the live cycle.

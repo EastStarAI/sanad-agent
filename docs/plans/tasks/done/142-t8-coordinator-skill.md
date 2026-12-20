@@ -153,5 +153,6 @@ Execution finishes, so the card enters `Agentic Review`: an independent reviewer
 - `cd agent && fvm dart run tool/generate_bundled_skills.dart` — `Generated lib/capabilities/skills/generated_bundled_skills.dart: 8 skills, 63 files.`; the regenerated diff is the coordinator `SKILL.md` content only (3 insertions, 3 deletions) and `agent/bundled_skills.json` is unchanged by this task.
 - `cd agent && TMPDIR=/Volumes/Storage/development/.tmp-tests fvm dart test test/tool/generate_bundled_skills_test.dart test/capabilities/skills/bundled_skill_manager_test.dart` — 23 tests passed.
 - `cd agent && fvm dart analyze` — no issues found.
+- Review r2 fixes: small-edit/plan-merge allowances restored (§5 item 3, §4 pointer); coordinator waits set `Decision`, create/link the Decision card with the Planner template and badge, and restore status alone (owner correction 2026-12-20); tracker cards keep `Agentic Review` regardless of size; one owner for badge (§3) and linkage/numbering (`sanad-planner`); tag-plus-confirmed-landing cleanup; merged latest `plan/142-agentic-workflow` (T11) and regenerated: `Generated ...: 8 skills, 63 files.`, 23 tests passed, analyzer clean.
 
 Out of scope follow-ups: T4 aligns badge filtering; T5 reconciles onboarding and legacy path; T14 moves machine-local heading content; T18 runs the live cycle.
