@@ -22,7 +22,7 @@ const VERSION_TIMEOUT_MS = 3_000;
 /** Compact rendering of one session route for an event line. */
 export function formatRoute(route) {
   if (!route || typeof route !== 'object') return null;
-  return `provider=${route.providerInstanceId ?? '-'} model=${route.model ?? '-'}`
+  return `provider=${route.providerInstanceId ?? route.provider ?? '-'} model=${route.model ?? '-'}`
     + ` thinking=${route.thinkingMode ?? '-'} rev=${route.revision ?? '-'}`;
 }
 

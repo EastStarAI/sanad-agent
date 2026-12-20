@@ -17,7 +17,7 @@
 import { closeSync, existsSync, openSync, readFileSync } from 'node:fs';
 
 import { TERMINAL_STATUSES } from '../supervisor-events.mjs';
-import { parseIsoMillis, readResultDigest, writeJsonAtomic } from '../supervisor-core.mjs';
+import { parseIsoMillis, readResultDigest, routeChange, routeEnd, writeJsonAtomic } from '../supervisor-core.mjs';
 import { recordIdentity } from '../supervisor-registry.mjs';
 import { planLaunchRetry } from '../supervisor-retry.mjs';
 import { clockNowMs, testClockEnabled } from '../supervisor-test-clock.mjs';
@@ -411,6 +411,35 @@ function lastDiagnosticLine(path) {
           result: digest,
         },
       ];
+      // A pinned continuation resends no route flags, so the session's own route
+      // is the only thing keeping the turn on its provider and model. When the
+      // result names a different route, journal both ends: a silent switch is
+      // exactly what the route-kept attempt promised not to do.
+      const history = [...(finishedState.attempts ?? [])]
+        .filter((entry) => entry.attempt !== attemptNumber && entry.result);
+      history.sort((a, b) => a.attempt - b.attempt);
+      const previousRoute = history.length
+        ? routeEnd(history[history.length - 1].result)
+        : routeEnd(finishedState.route);
+      const expectedRoute = finishedState.routeKept === true
+        ? previousRoute
+        : finishedState.routeFlags;
+      const changedRoute = routeChange(expectedRoute, digest);
+      if (changedRoute) {
+        finishedState.routeChange = {
+          attempt: attemptNumber,
+          routeKept: finishedState.routeKept === true,
+          at: finishedAt,
+          ...changedRoute,
+        };
+        ctx.notice(task, 'route_changed', {
+          attempt: attemptNumber,
+          routeKept: finishedState.routeKept === true,
+          fromRoute: changedRoute.fromRoute,
+          toRoute: changedRoute.toRoute,
+          changed: changedRoute.changed,
+        });
+      }
       ctx.persist();
     }
 
