@@ -141,10 +141,13 @@ and the macOS platform subset (`scripts/ci/list_test_shard.sh --platform-macos`,
 which contains both hard-gated Keychain tests at
 `agent/test/core/agent_secret_store_test.dart:500,527`) on each macOS
 architecture. The complete agent suite on macOS comes from the full-matrix
-`macOS full suite` workflow, which is not a required check. Release verification
-therefore cannot cite "the release was green" as whole-suite macOS evidence: cite
-the full-matrix run for the same commit (or dispatch it on the release tag when
-none exists) instead, and treat a red one as a release blocker.
+`macOS full suite` workflow, which is not a required check for pull requests. A
+tag release runs that suite as a reusable job on the tag commit before
+`validate` and every artifact job; a publishing dispatch requires a same-commit
+run whose actual macOS test jobs succeeded. Release verification therefore
+cannot cite "the release was green" alone as whole-suite macOS evidence: cite
+the release run's complete macOS suite job (or the verified same-commit run for a
+dispatch) instead, and treat a red or gate-only one as a release blocker.
 
 A Linux arm64 Agent is built and published, but the hosted arm64 job proves the
 build, the shipped-binary smoke, and provenance, not a host install. Clean
