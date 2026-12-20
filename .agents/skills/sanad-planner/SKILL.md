@@ -37,15 +37,10 @@ owner's language, not an English UI literal.
 
 ## Comment badge
 
-Every tracker comment you write ends with one final line:
-
-    Planner — <TAG>
-
-The tag is four uppercase machine characters, a hyphen, and four uppercase role characters (for
-example `MSTD-PLNR`); the machine part comes from the machine-local tag registry. Matching is
-case-insensitive, and nothing follows the badge. The badge is what lets the watcher skip badged
-agent comments and wake on the owner's, so apply it to every agent tracker comment you write and
-never to a sub-agent comment.
+Apply the shared badge contract owned in `sanad-orchestrator` §3 — one final line `Role — TAG`,
+case-insensitive match, nothing after it — to every agent tracker comment you write, never to a
+sub-agent comment. Your Planner tag is the four-character machine part from the machine-local tag
+registry, a hyphen, and the four role characters `PLNR` (for example `MSTD-PLNR`).
 
 ## Recording decisions
 

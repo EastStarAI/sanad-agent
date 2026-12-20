@@ -90,6 +90,7 @@ envelope, delegation names, and attachment retention.
   - Review finding 1 (BLOCKER) reopened this item: the 2026-12-19 small-edit allowance was wrongly removed; corrected the edit map and the skill text.
   - Review finding 3 (SHOULD-FIX) reopened this item: the size/risk role rules now say they never bypass the `Agentic Review` independent-review gate on tracker cards.
 - [x] State the single badge contract shared with T4: one final line `Role — TAG` with role name and uppercase tag (four machine chars + hyphen + four role chars, e.g. `MSTD-CRD1` for Coordinator and `MSTD-PLNR` for Planner), case-insensitive match, nothing after it; roles apply it to every agent tracker comment they write, never to a sub-agent comment.
+  - Review finding 4 (SHOULD-FIX) reopened this item: `sanad-orchestrator` §3 is the single owner of the full badge contract; `sanad-planner` references it and keeps only its tag source. The coordinator now references the Planner's Decision-card linkage/numbering and §2 state/closure rule instead of restating them.
 
 ### G1 — State/decision/review paper cases (25m)
 - [x] Rewrite the tracker work cycle: pick own-tag cards whose start condition holds: `To Do` by priority then read-only column rank, or a `bug` card (D3/D4); first execution write is `In Progress`; enter `Agentic Review` before independent review, then coordinator verification; only then route to `Owner Review` if flagged (UI screenshot first) or `Closed` if not flagged; linked `Decision` card for owner waits and `Blocked` with reason for other waits, when encountered.
