@@ -22,8 +22,7 @@ The D47 mapping table stays the single source of the issue-label to tracker-fiel
 - Already done, not redone here: the `Component` (single) and `Platform` (multi) tracker fields and their CLI flags.
 - The D47 table in `docs/plans/142-agentic-workflow.md` is the only copy; each pointer is one line, names no tracker product (D1), and does not restate any row.
 - Issue writer: `.agents/skills/sanad-contribution-triage/SKILL.md` (it classifies Issues) and `.agents/skills/sanad-repository-maintainer/SKILL.md` (it manages ordinary labels, so the brief's condition holds).
-- Bulk import: the brief cites the plan's T26 row, but T26 is the one-command checklist task (D40); the bulk import is D28 and its procedure lives in `.agents/skills/sanad-planner/SKILL.md` §Bulk import. The pointer goes to that procedure, and no pointer is added to the T26 row, because a checklist command has no label mapping to point anywhere.
-- No task file exists for the bulk import in `docs/plans/tasks/`, so there is none to update.
+- Bulk import: the coordinator corrected the brief's T26 citation; the bulk-import tasks are T16 (restoring earlier issues) and T17 (moving local work items), so those two plan rows carry the pointer and T26 (the one-command checklist) is untouched. No task file exists for T16 or T17 in `docs/plans/tasks/`. The Planner's bulk-import procedure (D28) in `.agents/skills/sanad-planner/SKILL.md` also gets one pointer, because it is the procedure those rows implement.
 - Out of scope: the tracker product or its identifiers and endpoints; the mapping table's content; the tracker CLI; runtime or client code; other skills.
 
 ## Gates
@@ -35,6 +34,7 @@ The D47 mapping table stays the single source of the issue-label to tracker-fiel
 - [ ] `sanad-contribution-triage`: one line in §Labels pointing at the D47 table for label-to-field mapping in both directions.
 - [ ] `sanad-repository-maintainer`: one line in §Managed Repository Surfaces pointing at the same table when ordinary labels are created or corrected.
 - [ ] `sanad-planner` §Bulk import: one line pointing imported Issue labels at the same table.
+- [ ] Plan rows T16 and T17: one pointer each to D47; the T26 row is not touched.
 - [ ] No line copies a table row, and no line names a tracker product.
 
 ### G2 — Verification and delivery (10 min)
