@@ -51,7 +51,6 @@ const PROVIDER_CAUSES = new Set([
   'provider_quota',
   'quota',
   'usage_limit',
-  'timeout',
 ]);
 
 const ENVIRONMENT_CAUSES = new Set([
@@ -78,7 +77,8 @@ const TERMINAL_STATES = new Set([
 ]);
 
 const WAIT_STATES = new Set(['retrying', 'waiting', 'blocked', 'needs_input', 'needs_permission']);
-const ACTIVE_STATES = new Set(['running', 'resumed']);
+// `resuming` is a live turn too: a wait ends when the session resumes.
+const ACTIVE_STATES = new Set(['running', 'resumed', 'resuming']);
 
 const ROLE_NAMES = {
   write: 'writer',
@@ -281,7 +281,9 @@ function attemptList(task) {
   }));
 }
 
-// Wait intervals inside one attempt, from the run journal.
+// Wait intervals inside one attempt, from the run journal. Each interval keeps
+// the reason of the event that opened it: a later event never relabels an
+// earlier unknown wait, and a wait ends when the turn resumes.
 function waitIntervals(events, attemptStart, attemptEnd) {
   const intervals = [];
   let open = null;
@@ -292,15 +294,11 @@ function waitIntervals(events, attemptStart, attemptEnd) {
     if (attemptEnd !== null && at > attemptEnd) break;
     const state = event.to;
     if (WAIT_STATES.has(state)) {
-      const reason = mapCause(event.cause, state);
       if (open) {
-        open.end = at;
-        open.reason = open.reason === 'unclassified' && reason !== 'unclassified' ? reason : open.reason;
-        open.cause = event.cause ?? open.cause;
         open.end = at;
         intervals.push(open);
       }
-      open = { start: at, end: null, reason, cause: event.cause ?? null };
+      open = { start: at, end: null, reason: mapCause(event.cause, state), cause: event.cause ?? null };
     } else if (open && (ACTIVE_STATES.has(state) || TERMINAL_STATES.has(state))) {
       open.end = at;
       intervals.push(open);
@@ -314,31 +312,54 @@ function waitIntervals(events, attemptStart, attemptEnd) {
   return intervals.filter((interval) => interval.end !== null && interval.end > interval.start);
 }
 
-function seatWait(events, attempt) {
-  let queuedAt = null;
+// The seat wait is the queued-to-start gap of this attempt only: the queue
+// entry must be the one that led into the attempt (no other state change
+// between them) and must not belong to an earlier attempt.
+function seatWait(events, attempt, previousFinish) {
+  let queued = null;
   for (const event of events) {
     const at = toMs(event.at);
     if (at === null || at > attempt.start) continue;
-    if (event.to === 'queued') queuedAt = at;
+    if (event.to === 'queued') queued = { at, seq: event.seq ?? 0 };
   }
-  if (queuedAt === null) return { ms: 0, from: null };
-  return { ms: Math.max(0, attempt.start - queuedAt), from: queuedAt };
-}
-
-function reworkWait(events, previousFinish, attempt) {
-  if (previousFinish === null || attempt.start === null) return 0;
-  let boundary = previousFinish;
+  if (!queued) return { ms: 0, from: null };
+  if (previousFinish !== null && queued.at < previousFinish) return { ms: 0, from: null };
   for (const event of events) {
     const at = toMs(event.at);
-    if (at === null) continue;
-    if (at < previousFinish) continue;
+    if (at === null || at < queued.at) continue;
     if (at > attempt.start) break;
-    if (event.to === 'continue_requested' || event.to === 'queued') {
-      boundary = at;
-      break;
-    }
+    if ((event.seq ?? 0) <= queued.seq || event.to === 'queued' || event.kind) continue;
+    if (at === attempt.start && ACTIVE_STATES.has(event.to)) continue;
+    return { ms: 0, from: null };
   }
-  return Math.max(0, boundary - previousFinish);
+  return { ms: Math.max(0, attempt.start - queued.at), from: queued.at };
+}
+
+// Waits between two attempts: a continuation marker is a rework round, a fresh
+// queue entry is a seat wait, and every other part of the gap stays
+// unclassified instead of being dropped or guessed.
+function betweenAttemptWaits(events, previousFinish, attempt) {
+  if (previousFinish === null || attempt.start === null) return [];
+  const waits = [];
+  let cursor = previousFinish;
+  let marker = null;
+  for (const event of events) {
+    const at = toMs(event.at);
+    if (at === null || at < previousFinish || at > attempt.start) continue;
+    if (event.to === 'continue_requested' && marker === null) marker = at;
+  }
+  if (marker !== null) {
+    waits.push({ reason: 'rework round', ms: Math.max(0, marker - cursor) });
+    cursor = marker;
+  }
+  const seat = seatWait(events, attempt, previousFinish);
+  if (seat.from !== null && seat.from >= cursor) {
+    if (seat.from > cursor) waits.push({ reason: 'unclassified', ms: seat.from - cursor });
+    waits.push({ reason: 'seat wait', ms: Math.max(0, attempt.start - seat.from) });
+  } else if (attempt.start > cursor) {
+    waits.push({ reason: 'unclassified', ms: attempt.start - cursor });
+  }
+  return waits.filter((wait) => wait.ms > 1000);
 }
 
 function overlap(ms, start, end) {
@@ -346,37 +367,42 @@ function overlap(ms, start, end) {
   return Math.max(0, Math.min(end, ms.end ?? end) - Math.max(start, ms.start));
 }
 
-function routeModel(entry, attempt, spec) {
-  const candidates = [];
-  if (entry.route) {
-    if (typeof entry.route === 'string') candidates.push(entry.route);
-    else if (typeof entry.route === 'object') {
-      const provider = entry.route.provider ?? '';
-      const model = entry.route.model ?? '';
-      if (provider || model) candidates.push([provider, model].filter(Boolean).join('/'));
-    }
+function routeLabel(route) {
+  if (!route) return null;
+  if (typeof route === 'string') return route.trim() || null;
+  const provider = route.provider ?? '';
+  const model = route.model ?? '';
+  if (!provider && !model) return null;
+  return [provider, model].filter(Boolean).join('/');
+}
+
+// Attempt-scoped route evidence only: the route_changed notices recorded inside
+// the attempt window and the attempt's own terminal result. The task-level route
+// snapshot and the task args are mutable requests, never evidence of execution.
+function attemptRoute(events, attempt) {
+  const observed = [];
+  for (const event of events) {
+    if (event.kind !== 'route_changed') continue;
+    const at = toMs(event.at);
+    if (at === null) continue;
+    if (attempt.start !== null && at < attempt.start) continue;
+    if (attempt.finish !== null && at > attempt.finish) continue;
+    const from = routeLabel(event.fromRoute);
+    const to = routeLabel(event.toRoute);
+    if (from) observed.push(from);
+    if (to) observed.push(to);
   }
-  if (entry.model) candidates.push([entry.provider, entry.model].filter(Boolean).join('/'));
-  for (const attemptEntry of [attempt]) {
-    const result = attemptEntry?.result;
-    if (result?.path) {
-      const fromResult = readJson(result.path);
-      if (fromResult?.model) {
-        candidates.push([fromResult.provider, fromResult.model].filter(Boolean).join('/'));
-      }
-    }
+  const terminal = attempt.result?.path ? routeLabel(readJson(attempt.result.path)) : null;
+  const routes = [];
+  for (const route of observed) {
+    if (routes[routes.length - 1] !== route) routes.push(route);
   }
-  const args = spec?.effectiveArgs ?? spec?.args ?? [];
-  const providerIndex = args.indexOf('--provider');
-  const modelIndex = args.indexOf('--model');
-  if (modelIndex !== -1) {
-    const provider = providerIndex !== -1 ? args[providerIndex + 1] : null;
-    candidates.push([provider, args[modelIndex + 1]].filter(Boolean).join('/'));
+  if (routes.length > 0) {
+    if (terminal && terminal !== routes[routes.length - 1]) routes.push(`${terminal} (terminal)`);
+    return { model: routes.join(' → '), evidence: 'observed' };
   }
-  for (const candidate of candidates) {
-    if (candidate && !candidate.includes('null')) return candidate;
-  }
-  return '-';
+  if (terminal) return { model: `${terminal} (terminal)`, evidence: 'terminal' };
+  return { model: 'unknown', evidence: 'unknown' };
 }
 
 function taskRows(run, taskId) {
@@ -386,7 +412,6 @@ function taskRows(run, taskId) {
     return [{ role: roleOf(taskId), model: '-', activeMs: null, waiting: [], note: 'no task record in this run' }];
   }
   const attempts = attemptList(entry);
-  const spec = run.specById.get(taskId);
   const review = isReviewRole(taskId);
   const reviewTaskCount = Object.keys(run.manifest.tasks ?? {}).filter((id) => isReviewRole(id)).length;
   const rows = [];
@@ -398,24 +423,25 @@ function taskRows(run, taskId) {
     const activeMs = Math.max(0, finish - attempt.start - waits.reduce((total, wait) => total + (wait.end - wait.start), 0));
     const waiting = [];
     if (attempt.attempt === 1) {
-      const seat = seatWait(events, attempt);
+      const seat = seatWait(events, attempt, null);
       if (seat.ms > 1000) waiting.push({ reason: 'seat wait', ms: seat.ms });
     } else {
-      const rework = reworkWait(events, previousFinish, attempt);
-      if (rework > 0) waiting.push({ reason: 'rework round', ms: rework });
-      const seat = seatWait(events, attempt);
-      if (seat.ms > 1000) waiting.push({ reason: 'seat wait', ms: seat.ms });
+      waiting.push(...betweenAttemptWaits(events, previousFinish, attempt));
     }
     for (const wait of waits) waiting.push({ reason: wait.reason, ms: wait.end - wait.start, cause: wait.cause });
     const noteParts = [];
     for (const wait of waiting) {
       if (wait.cause && wait.reason === 'unclassified') noteParts.push(`cause ${wait.cause}`);
     }
+    const route = attemptRoute(events, attempt);
+    if (route.evidence === 'terminal') noteParts.push('route terminal-only');
+    if (route.evidence === 'unknown') noteParts.push('route unknown');
     const role = review ? `reviewer r${attempt.attempt}` : roleOf(taskId);
     const label = review && reviewTaskCount > 1 ? `${role} [${taskId}]` : role;
     rows.push({
       role: label,
-      model: routeModel(entry, attempt, spec),
+      model: route.model,
+      attempts: [{ attempt: attempt.attempt, model: route.model, evidence: route.evidence }],
       activeMs,
       waiting,
       note: noteParts.join('; '),
@@ -426,17 +452,19 @@ function taskRows(run, taskId) {
     rows.push({ role: roleOf(taskId), model: '-', activeMs: null, waiting: [], note: 'task did not start' });
   }
   if (!review && rows.length > 1) {
-    // One row per non-review role: the D43 table names the writer once and the
-    // review rounds separately.
+    // One row per non-review role: the D43 table names the writer once, so the
+    // note keeps each attempt's own route and flags a change between attempts.
     const models = [...new Set(rows.map((row) => row.model))];
+    const attemptNotes = rows.map((row) => `attempt ${row.attempts[0].attempt}: ${row.model}`);
     const causes = [...new Set(rows.flatMap((row) => (row.note ? [row.note] : [])))];
     return [
       {
         role: rows[0].role,
-        model: models.join(', '),
+        model: models.join(' → '),
+        attempts: rows.flatMap((row) => row.attempts),
         activeMs: rows.reduce((total, row) => total + (row.activeMs ?? 0), 0),
         waiting: rows.flatMap((row) => row.waiting),
-        note: [`${rows.length} attempts`, ...causes].join('; '),
+        note: [models.length > 1 ? attemptNotes.join('; ') : `${rows.length} attempts`, ...causes].join('; '),
       },
     ];
   }
@@ -486,18 +514,25 @@ function queueRow(run, taskIds, queueDir) {
       windowEnd = windowEnd === null ? finish : Math.max(windowEnd, finish);
     }
   }
+  const branchKnown = branches.size > 0;
   const matched = [];
   for (const job of jobs) {
     const enqueued = toMs(job.enqueued_at);
     const started = toMs(job.started_at);
     const finished = toMs(job.finished_at);
-    if (job.branch && branches.has(job.branch)) {
+    const jobStart = enqueued ?? started;
+    const jobEnd = finished ?? started ?? enqueued;
+    const overlaps =
+      windowStart !== null && jobStart !== null && jobEnd !== null && jobStart <= (windowEnd ?? jobEnd) && jobEnd >= windowStart;
+    if (branchKnown) {
+      // When the task branch is known it is the identity: a concurrent job on
+      // another branch and a stale job of the same branch from an earlier run
+      // are both out of scope. Time keeps the identity honest across runs.
+      if (!job.branch || !branches.has(job.branch)) continue;
+      if (!overlaps && jobStart !== null && jobEnd !== null && windowStart !== null) continue;
       matched.push({ job, basis: 'branch' });
-    } else if (enqueued !== null && started !== null && windowStart !== null) {
-      const jobEnd = finished ?? started;
-      if (enqueued <= (windowEnd ?? started) && jobEnd >= windowStart) {
-        matched.push({ job, basis: 'time overlap' });
-      }
+    } else if (overlaps) {
+      matched.push({ job, basis: 'time overlap (branch unknown)' });
     }
   }
   if (matched.length === 0) {
@@ -714,6 +749,7 @@ function taskReport(options) {
         rows: rows.map((row) => ({
           role: row.role,
           model: row.model,
+          attempts: row.attempts ?? [],
           activeMin: row.activeMs === null ? null : minutes(row.activeMs),
           waitingMin: minutes(row.waiting.reduce((total, wait) => total + wait.ms, 0)),
           waitReasons: [...new Set(row.waiting.map((wait) => wait.reason))].sort((a, b) => reasonRank(a) - reasonRank(b)),
@@ -770,6 +806,14 @@ function normaliseRole(role) {
   return String(role).replace(/\s+r\d+(\s+\[.*\])?$/, '').trim();
 }
 
+// The landing line records the wall result of the task: that, not the sum of the
+// concurrent role rows, is the actual time calibration compares to the estimate.
+function parseWallMinutes(summary) {
+  if (!summary) return null;
+  const match = /time\s+[^;]*?\bvs\s+([0-9.]+)\s*m\s+wall/i.exec(summary);
+  return match ? Number(match[1]) : null;
+}
+
 function calibrateReport(options) {
   const dirs = options.tasksDirs.length ? options.tasksDirs : ['docs/plans/tasks/done'];
   const files = collectTaskFiles(dirs);
@@ -783,20 +827,19 @@ function calibrateReport(options) {
     const weight = fields.weight ? Number(fields.weight) : null;
     const size = fields.size ?? null;
     const estimateMin = parseDurationMinutes(fields.estimate_time ?? fields.reestimate_time);
+    const wallMin = parseWallMinutes(timing.summary);
     const roleMinutes = new Map();
-    let totalMin = 0;
     for (const row of timing.rows) {
       const role = normaliseRole(row.role);
       const minutesTotal = row.activeMin + row.waitingMin;
       roleMinutes.set(role, (roleMinutes.get(role) ?? 0) + minutesTotal);
-      totalMin += minutesTotal;
     }
     samples.push({
       file,
       weight,
       size,
       estimateMin,
-      totalMin: round1(totalMin),
+      wallMin,
       roles: Object.fromEntries([...roleMinutes].map(([role, value]) => [role, round1(value)])),
       reasons: timing.rows.flatMap((row) => String(row.reason).split(',').map((reason) => reason.trim())).filter((reason) => reason && reason !== '-'),
     });
@@ -811,8 +854,13 @@ function calibrateReport(options) {
   const weightGroups = [...byWeight.entries()]
     .sort((a, b) => a[0] - b[0])
     .map(([weight, group]) => {
-      const totals = group.map((sample) => sample.totalMin);
-      const ratios = group.filter((sample) => sample.estimateMin).map((sample) => sample.totalMin / sample.estimateMin);
+      const walls = group.map((sample) => sample.wallMin).filter((value) => value !== null);
+      // Only a task with both a recorded wall result and an estimate is a
+      // comparable pair; two of them are needed before a weight is labelled.
+      const pairs = group.filter(
+        (sample) => sample.wallMin !== null && sample.estimateMin !== null && sample.estimateMin > 0,
+      );
+      const ratio = median(pairs.map((sample) => sample.wallMin / sample.estimateMin));
       const roles = new Map();
       for (const sample of group) {
         for (const [role, value] of Object.entries(sample.roles)) {
@@ -823,9 +871,11 @@ function calibrateReport(options) {
       return {
         weight,
         tasks: group.length,
-        medianTotal: round1(median(totals)),
-        spread: [Math.min(...totals), Math.max(...totals)],
-        medianRatio: round1(median(ratios)),
+        pairs: pairs.length,
+        medianWall: round1(median(walls)),
+        spread: walls.length ? [Math.min(...walls), Math.max(...walls)] : [null, null],
+        medianRatio: round1(ratio),
+        medianRatioRaw: ratio,
         roles: [...roles.entries()]
           .map(([role, values]) => ({
             role,
@@ -836,8 +886,13 @@ function calibrateReport(options) {
       };
     });
 
-  const under = weightGroups.filter((group) => group.tasks >= 2 && group.medianRatio !== null && group.medianRatio > 1.25);
-  const over = weightGroups.filter((group) => group.tasks >= 2 && group.medianRatio !== null && group.medianRatio < 0.8);
+  // Thresholds apply to the unrounded ratio: display rounding never decides a label.
+  const under = weightGroups.filter(
+    (group) => group.pairs >= 2 && group.medianRatioRaw !== null && group.medianRatioRaw > 1.25,
+  );
+  const over = weightGroups.filter(
+    (group) => group.pairs >= 2 && group.medianRatioRaw !== null && group.medianRatioRaw < 0.8,
+  );
   const roleSpread = new Map();
   for (const group of weightGroups) {
     for (const role of group.roles) {
@@ -878,12 +933,12 @@ function calibrateReport(options) {
   }
   lines.push(`${samples.length} task files with timing tables.`);
   lines.push('');
-  lines.push('| Weight | Tasks | Median actual | Spread | Median actual/estimate |');
+  lines.push('| Weight | Tasks | Median wall | Spread | Median wall/estimate |');
   lines.push('|---:|---:|---:|---|---:|');
   for (const group of weightGroups) {
-    lines.push(
-      `| ${group.weight} | ${group.tasks} | ${group.medianTotal}m | ${group.spread[0]}–${group.spread[1]}m | ${group.medianRatio ?? '-'} |`,
-    );
+    const spread = group.spread[0] === null ? '-' : `${group.spread[0]}–${group.spread[1]}m`;
+    const wall = group.medianWall === null ? '-' : `${group.medianWall}m`;
+    lines.push(`| ${group.weight} | ${group.tasks} | ${wall} | ${spread} | ${group.medianRatio ?? '-'} |`);
   }
   lines.push('');
   lines.push('| Weight | Role | Median min | Spread |');

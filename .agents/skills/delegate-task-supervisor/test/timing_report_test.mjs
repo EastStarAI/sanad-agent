@@ -203,7 +203,8 @@ test('task mode maps waits, aggregates the writer and keeps review rounds', () =
     assert.equal(snapshot(root), before, 'the command must not write to its inputs');
     assert.match(output, /^\| Role \| Model \| Active min \| Waiting min \| Wait reason \| Note \|$/m);
     // Writer: 14m + 5m active, 4m seat + 5m rework + 1m provider retry.
-    assert.match(output, /\| writer \| opencode-go\/deepseek-v4\.1-flash \| 19\.0 \| 10\.0 \|/);
+    // The result file is terminal evidence only, and it says so.
+    assert.match(output, /\| writer \| opencode-go\/deepseek-v4\.1-flash \(terminal\) \| 19\.0 \| 10\.0 \|/);
     assert.match(output, /provider limit or slowness/);
     assert.match(output, /seat wait/);
     assert.match(output, /rework round/);
@@ -235,6 +236,137 @@ test('task mode never guesses an unmapped gap', () => {
     assert.match(output, /unclassified/);
     assert.match(output, /cause something_new/);
     assert.doesNotMatch(output, /provider limit or slowness/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('task mode keeps an unknown wait and a later attempt without queue evidence honest', () => {
+  const root = tempRoot();
+  try {
+    const fixture = buildRun(root);
+    const reviewEvents = fs
+      .readFileSync(path.join(fixture.runDir, 'events.jsonl'), 'utf8')
+      .split('\n')
+      .filter((line) => line && !line.includes('write-100-demo'));
+    const writeEvents = [
+      event(1, 'write-100-demo', 'held', 'running', '2026-01-01T10:05:00.000Z'),
+      event(2, 'write-100-demo', 'running', 'blocked', '2026-01-01T10:10:00.000Z', { cause: 'something_new' }),
+      event(3, 'write-100-demo', 'blocked', 'retrying', '2026-01-01T10:12:00.000Z', { cause: 'rate_limit' }),
+      event(4, 'write-100-demo', 'retrying', 'resuming', '2026-01-01T10:15:00.000Z'),
+      event(5, 'write-100-demo', 'resuming', 'running', '2026-01-01T10:16:00.000Z'),
+      event(6, 'write-100-demo', 'running', 'completed', '2026-01-01T10:20:00.000Z'),
+      // Attempt 2 has no fresh queue entry or continuation marker of its own.
+      event(7, 'write-100-demo', 'completed', 'running', '2026-01-01T10:25:00.000Z'),
+      event(8, 'write-100-demo', 'running', 'completed', '2026-01-01T10:30:00.000Z'),
+    ];
+    fs.writeFileSync(path.join(fixture.runDir, 'events.jsonl'), [...reviewEvents, ...writeEvents].join('\n'));
+    const output = run(['task', '--run', fixture.runDir, '--task', 'write-100-demo', '--queue-dir', fixture.queueDir]);
+    // 2m unknown wait (never relabeled by the next event) + 5m unexplained inter-attempt gap.
+    assert.match(output, /unclassified 7m/);
+    // The provider wait ends at `resuming`: 10:12 to 10:15, not to 10:16.
+    assert.match(output, /provider limit or slowness 3m/);
+    // No queue entry precedes either attempt, so no seat wait is invented.
+    assert.doesNotMatch(output, /seat wait/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('task mode attributes the model per attempt from attempt evidence only', () => {
+  const root = tempRoot();
+  try {
+    const fixture = buildRun(root);
+    const writeA1 = path.join(fixture.root, 'out', 'write-a1', 'result.json');
+    const writeA2 = path.join(fixture.root, 'out', 'write-a2', 'result.json');
+    const reviewA1 = path.join(fixture.root, 'out', 'review-a1', 'result.json');
+    writeJson(writeA1, { provider: 'provider-a', model: 'model-a' });
+    writeJson(writeA2, { provider: 'provider-b', model: 'model-b' });
+    writeJson(reviewA1, { provider: 'provider-c', model: 'model-c' });
+    const manifestPath = path.join(fixture.runDir, 'manifest.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    // A conflicting latest task-level snapshot and requested args must not win.
+    manifest.tasks['write-100-demo'].route = { provider: 'latest', model: 'snapshot' };
+    manifest.tasks['write-100-demo'].attempts[0].result.path = writeA1;
+    manifest.tasks['write-100-demo'].attempts[1].result.path = writeA2;
+    manifest.tasks['review-100-demo'].attempts[0].result.path = reviewA1;
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+    const tasksPath = path.join(fixture.runDir, 'tasks.json');
+    const tasks = JSON.parse(fs.readFileSync(tasksPath, 'utf8'));
+    tasks.tasks[0].args = ['run', '--provider', 'requested', '--model', 'requested-model'];
+    fs.writeFileSync(tasksPath, JSON.stringify(tasks, null, 2));
+    fs.appendFileSync(
+      path.join(fixture.runDir, 'events.jsonl'),
+      `\n${event(19, 'review-100-demo', 'running', 'route_changed', '2026-01-01T10:22:00.000Z', {
+        kind: 'route_changed',
+        fromRoute: { provider: 'provider-a', model: 'model-a' },
+        toRoute: { provider: 'provider-c', model: 'model-c' },
+      })}`,
+    );
+    const args = ['task', '--run', fixture.runDir, '--task', 'write-100-demo', '--task', 'review-100-demo', '--queue-dir', fixture.queueDir];
+    const output = run(args);
+    // Two different attempt results are both kept, in attempt order.
+    assert.match(output, /writer \| provider-a\/model-a \(terminal\) → provider-b\/model-b \(terminal\)/);
+    // A recorded in-attempt route transition is the actual sequence.
+    assert.match(output, /reviewer r1 \| provider-a\/model-a → provider-c\/model-c \|/);
+    assert.doesNotMatch(output, /snapshot|requested-model/);
+    const writer = JSON.parse(run([...args, '--json'])).rows.find((row) => row.role === 'writer');
+    assert.deepEqual(
+      writer.attempts.map((attempt) => [attempt.attempt, attempt.model, attempt.evidence]),
+      [
+        [1, 'provider-a/model-a (terminal)', 'terminal'],
+        [2, 'provider-b/model-b (terminal)', 'terminal'],
+      ],
+    );
+    // An attempt with no observation reports unknown instead of borrowing another route.
+    fs.rmSync(writeA2);
+    assert.match(run(args), /provider-a\/model-a \(terminal\) → unknown/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('queue matching keeps branch identity and the task run window', () => {
+  const root = tempRoot();
+  try {
+    const fixture = buildRun(root);
+    const workspace = path.join(fixture.root, 'missing-worktree');
+    fs.mkdirSync(workspace, { recursive: true });
+    execFileSync('git', ['init', '-q', '-b', 'feat/demo'], { cwd: workspace });
+    execFileSync('git', ['-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '--allow-empty', '-m', 'init'], {
+      cwd: workspace,
+    });
+    const jobsDir = path.join(fixture.queueDir, 'v2', 'jobs');
+    // Concurrent job on another known branch: out of scope.
+    writeJson(path.join(jobsDir, '2.json'), {
+      id: 2,
+      branch: 'other/feature',
+      enqueued_at: '2026-01-01T10:05:00.000Z',
+      started_at: '2026-01-01T10:06:00.000Z',
+      finished_at: '2026-01-01T10:20:00.000Z',
+    });
+    // Same branch, but from an earlier run: out of scope.
+    writeJson(path.join(jobsDir, '3.json'), {
+      id: 3,
+      branch: 'feat/demo',
+      enqueued_at: '2025-12-30T10:00:00.000Z',
+      started_at: '2025-12-30T10:01:00.000Z',
+      finished_at: '2025-12-30T10:02:00.000Z',
+    });
+    const output = run([
+      'task',
+      '--run',
+      fixture.runDir,
+      '--task',
+      'write-100-demo',
+      '--task',
+      'review-100-demo',
+      '--queue-dir',
+      fixture.queueDir,
+    ]);
+    assert.match(output, /job #1 \(matched by branch\)/);
+    assert.doesNotMatch(output, /#2/);
+    assert.doesNotMatch(output, /#3/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }
@@ -273,6 +405,7 @@ test('task mode prints a machine-readable record', () => {
     const writer = record.rows.find((row) => row.role === 'writer');
     assert.equal(writer.activeMin, 19);
     assert.deepEqual(writer.waitReasons, ['provider limit or slowness', 'seat wait', 'rework round']);
+    assert.deepEqual(writer.attempts.map((attempt) => attempt.attempt), [1, 2]);
     assert.equal(record.rows.filter((row) => row.role.startsWith('reviewer')).length, 2);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
@@ -281,7 +414,7 @@ test('task mode prints a machine-readable record', () => {
 
 function buildCalibration(root) {
   const dir = path.join(root, 'done');
-  const taskFile = (name, weight, estimate, rows) =>
+  const taskFile = (name, weight, estimate, rows, wall = '-') =>
     write(
       path.join(dir, name),
       [
@@ -297,17 +430,17 @@ function buildCalibration(root) {
         '|---|---|---:|---:|---|---|',
         ...rows,
         '',
-        'Estimate vs actual: time -; lines -; weight -; review rounds -',
+        `Estimate vs actual: time ${estimate} vs ${wall} wall; lines -; weight -; review rounds -`,
       ].join('\n'),
     );
   taskFile('a.md', 3, '60m', [
     '| writer | m | 20.0 | 5.0 | seat wait | - |',
     '| reviewer r1 | m | 5.0 | 1.0 | rework round | - |',
-  ]);
+  ], '31m');
   taskFile('b.md', 3, '30m', [
     '| writer | m | 10.0 | 0.0 | - | - |',
     '| reviewer r1 | m | 2.0 | 0.0 | - | - |',
-  ]);
+  ], '12m');
   taskFile('c.md', 1, '15m', ['| writer | m | 10.0 | 0.0 | - | - |']);
   taskFile('empty.md', 2, '20m', []);
   return dir;
@@ -327,6 +460,79 @@ test('calibrate aggregates per weight and flags a repeated over-estimate', () =>
     assert.match(output, /Under-estimated: none with enough samples/);
     // Weight 1 has a single sample, so it is never flagged.
     assert.doesNotMatch(output, /Over-estimated:.*weight 1/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('calibrate classifies by the recorded wall time, not summed role minutes', () => {
+  const root = tempRoot();
+  try {
+    const dir = path.join(root, 'done');
+    fs.mkdirSync(dir, { recursive: true });
+    // Concurrent roles sum to 40m while the task itself took the estimated 30m.
+    for (const name of ['x.md', 'y.md']) {
+      write(
+        path.join(dir, name),
+        [
+          '---',
+          'weight: 5',
+          'estimate_time: 30m',
+          '---',
+          '',
+          '## Timing',
+          '',
+          '| Role | Model | Active min | Waiting min | Wait reason | Note |',
+          '|---|---|---:|---:|---|---|',
+          '| writer | m | 25.0 | 0.0 | - | - |',
+          '| reviewer r1 | m | 15.0 | 0.0 | - | - |',
+          '',
+          'Estimate vs actual: time 30m vs 30m wall; lines -; weight -; review rounds 1',
+        ].join('\n'),
+      );
+    }
+    const output = run(['calibrate', '--tasks-dir', dir]);
+    assert.match(output, /\| 5 \| 2 \| 30m \| 30–30m \| 1 \|/);
+    assert.match(output, /\| 5 \| writer \| 25m \| 25–25m \|/);
+    assert.match(output, /\| 5 \| reviewer \| 15m \| 15–15m \|/);
+    assert.doesNotMatch(output, /Under-estimated:.*weight 5/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('calibrate applies thresholds before rounding and needs two comparable pairs', () => {
+  const root = tempRoot();
+  try {
+    const dir = path.join(root, 'done');
+    fs.mkdirSync(dir, { recursive: true });
+    const taskFile = (name, weight, estimate, wall, row) =>
+      write(
+        path.join(dir, name),
+        [
+          '---',
+          `weight: ${weight}`,
+          `estimate_time: ${estimate}`,
+          '---',
+          '',
+          '## Timing',
+          '',
+          '| Role | Model | Active min | Waiting min | Wait reason | Note |',
+          '|---|---|---:|---:|---|---|',
+          row,
+          '',
+          `Estimate vs actual: time ${estimate} vs ${wall} wall; lines -; weight -; review rounds 1`,
+        ].join('\n'),
+      );
+    // 39.8/50 = 0.796: over-estimated although it displays as 0.8x.
+    taskFile('p.md', 2, '50m', '39.8m', '| writer | m | 30.0 | 0.0 | - | - |');
+    taskFile('q.md', 2, '50m', '39.8m', '| writer | m | 30.0 | 0.0 | - | - |');
+    // Weight 4 has one wall/estimate pair only: a huge summed total is not a label.
+    taskFile('single.md', 4, '10m', '-', '| writer | m | 100.0 | 0.0 | - | - |');
+    taskFile('single2.md', 4, '10m', '10m', '| writer | m | 100.0 | 0.0 | - | - |');
+    const output = run(['calibrate', '--tasks-dir', dir]);
+    assert.match(output, /Over-estimated: .*weight 2 \(0\.8x\)/);
+    assert.doesNotMatch(output, /Under-estimated:.*weight 4/);
   } finally {
     fs.rmSync(root, { recursive: true, force: true });
   }

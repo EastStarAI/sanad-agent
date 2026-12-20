@@ -68,7 +68,7 @@ loss weigh more), roles needed, and tests. Compare with the anchor tasks first.
 - **Where the values go.** In `tracker` mode the card's `Size` and `Points` fields carry the size
   and weight, and the expected time and rationale go in the card details. In `local` mode they are
   the task file's frontmatter fields (`size`, `weight`, `estimate_time`, `estimate_lines`,
-  `estimate_rationale`), as the mapping below says.
+  `estimate_rationale`), as the mapping above says.
 - **Frozen first estimate.** The first estimate is never edited; a later re-estimate is a separate
   field with its reason (`reestimate_time`, `reestimate_weight`, `reestimate_reason`).
 - **Weight 8 or more** splits the task or makes it a plan; do not schedule it as one task.
