@@ -556,6 +556,12 @@ class SkillInstallService {
             'GitHub returned a path outside "$subPath": "$rawPath".',
           );
         }
+        entryCount += 1;
+        if (entryCount > SkillArchive.maxEntries) {
+          throw SkillInstallException(
+            'Scoped skill content contains too many entries.',
+          );
+        }
         if (type == 'dir') {
           await readDirectory(path);
           continue;
@@ -563,12 +569,6 @@ class SkillInstallService {
         if (type != 'file') {
           throw SkillInstallException(
             'GitHub entry "$path" has unsupported type "$type".',
-          );
-        }
-        entryCount += 1;
-        if (entryCount > SkillArchive.maxEntries) {
-          throw SkillInstallException(
-            'Scoped skill content contains too many entries.',
           );
         }
         final declaredSize = item['size'];

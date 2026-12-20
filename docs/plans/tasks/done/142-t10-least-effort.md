@@ -158,8 +158,13 @@ never duplicated.
       entry-count and extracted-byte bounds). Focused mocked-remote tests added to
       `agent/test/capabilities/skills/skill_install_service_test.dart` (scoped install
       succeeds without the codeload archive and records pin/sub-path/scan provenance;
-      oversized scoped content refused before writing): 24 tests passed, analyzer
-      clean. The one recipe rerun on a fresh throwaway Home with `SANAD_HOME` under
+      oversized scoped content refused before writing; directory-heavy listing past
+      the entry bound refused before further fetch): 25 tests passed, analyzer
+      clean. **Review re-check (r2):** reopened because directory entries bypassed
+      `SkillArchive.maxEntries`; every listing entry now counts toward the bound
+      before branching on type and fails closed, with the focused directory-heavy
+      test asserting no further fetch occurs. The one recipe rerun on a fresh
+      throwaway Home with `SANAD_HOME` under
       external `TMPDIR` (deleted): `Installed ponytail (user)`. Provenance
       `.sanad-skills.json` records source `DietrichGebert/ponytail/skills/ponytail`,
       `ref` `4b36f09c2754e7663f93afe1ee8b79b684e59356`, `subPath` `skills/ponytail`,
