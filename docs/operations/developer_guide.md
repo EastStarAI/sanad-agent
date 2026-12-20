@@ -635,7 +635,8 @@ tested developer tools (no external packages; run through FVM):
   fvm dart run scripts/workflow_guards/bin/pr_checks_watch.dart <pr>
   ```
 
-  It polls `gh pr checks <pr> --json` every 5 seconds, stops on the first
+  It polls `gh pr checks <pr> --json` every 30 seconds (minimum 30; smaller
+  intervals are rejected with exit `2`), stops on the first
   failed/cancelled check (fail-fast), enforces a 7-minute maximum, prints one
   bounded summary line per poll, and preserves its exit status (`0` all reported checks passed, `1` first failure,
   `124` timeout pending, `2` tool error or no checks to prove the gate).
