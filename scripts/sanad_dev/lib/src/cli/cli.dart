@@ -1,6 +1,7 @@
 part of '../../sanad_dev_cli.dart';
 
 void main(List<String> args) async {
+  if (await dispatchSanadDevTestRunnerEntry(args)) return;
   if (args.isEmpty) {
     printUsage();
     exit(1);
