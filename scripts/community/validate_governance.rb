@@ -1,6 +1,7 @@
 #!/usr/bin/env ruby
 # frozen_string_literal: true
 
+require 'json'
 require 'yaml'
 require 'set'
 
@@ -123,6 +124,42 @@ end
 active_skills = Dir.glob(File.join(ROOT, '.agents/skills/**/SKILL.md')).map { |path| File.read(path) }.join("\n")
 fail_validation('ClickUp remains in active public skills') if active_skills.match?(/clickup/i)
 
+roles_manifest_path = File.join(ROOT, 'agent/skill_roles.json')
+fail_validation('missing repository skill roles manifest agent/skill_roles.json') unless File.file?(roles_manifest_path)
+roles_manifest = begin
+  JSON.parse(File.read(roles_manifest_path))
+rescue JSON::ParserError => e
+  fail_validation("invalid JSON in agent/skill_roles.json: #{e.message.lines.first.strip}")
+end
+fail_validation('skill roles manifest schema_version must be 1') unless roles_manifest.is_a?(Hash) && roles_manifest['schema_version'] == 1
+role_rows = roles_manifest['skills']
+fail_validation('skill roles manifest must contain a non-empty skills list') unless role_rows.is_a?(Array) && !role_rows.empty?
+approved_roles = ['study', 'critic', 'writer', 'reviewer', 'tester', 'planner', 'coordinator', 'merge', 'browser', 'issue writer', 'user-facing', 'operator/user']
+skill_dirs = Dir.glob(File.join(ROOT, '.agents/skills/*')).select { |path| File.directory?(path) }.map { |path| File.basename(path) }.sort
+recorded_ids = []
+role_rows.each do |row|
+  fail_validation('each skill roles entry must be an object') unless row.is_a?(Hash)
+  id = row['id']
+  fail_validation("skill roles entry has invalid id: #{id.inspect}") unless id.is_a?(String) && id.match?(/\A[a-z0-9]+(?:-[a-z0-9]+)*\z/)
+  fail_validation("skill roles entry #{id} is duplicated") if recorded_ids.include?(id)
+  recorded_ids << id
+  fail_validation("skill roles entry #{id} has wrong source") unless row['source'] == ".agents/skills/#{id}"
+  roles = row['roles']
+  fail_validation("skill roles entry #{id} must list at least one role") unless roles.is_a?(Array) && !roles.empty?
+  fail_validation("skill roles entry #{id} has duplicate roles") unless roles.uniq.length == roles.length
+  roles.each do |role|
+    fail_validation("skill roles entry #{id} names unapproved role #{role.inspect}") unless approved_roles.include?(role)
+  end
+end
+fail_validation("skill roles manifest does not match .agents/skills folders: #{(skill_dirs - recorded_ids).join(', ')}") unless (skill_dirs - recorded_ids).empty?
+fail_validation("skill roles manifest records missing folders: #{(recorded_ids - skill_dirs).join(', ')}") unless (recorded_ids - skill_dirs).empty?
+
+bundled_path = File.join(ROOT, 'agent/bundled_skills.json')
+if File.file?(bundled_path)
+  bundled_manifest = JSON.parse(File.read(bundled_path))
+  fail_validation('bundled_skills.json must remain product-only without roles') if (bundled_manifest['skills'] || []).any? { |row| row.key?('roles') }
+end
+
 setup_fvm = File.read(File.join(ROOT, '.github/actions/setup-fvm/action.yml'))
 fail_validation('FVM setup must invoke the explicit main entrypoint') unless setup_fvm.include?('dart pub global run fvm:main install')
 fail_validation('FVM setup must not execute a platform-specific PUB_CACHE path') if setup_fvm.include?('"$PUB_CACHE/bin/fvm" install')
@@ -188,4 +225,4 @@ fail_validation('Discord webhook secret must be referenced exactly once') unless
   fail_validation("Discord notifications must not subscribe to #{event}") if discord_workflow.match?(/^  #{Regexp.escape(event)}:/)
 end
 
-puts "Governance artifacts valid: #{labels.length} labels, #{yaml_paths.length} YAML files, #{skills.length} contribution skills, 1 repository maintainer skill."
+puts "Governance artifacts valid: #{labels.length} labels, #{yaml_paths.length} YAML files, #{skills.length} contribution skills, 1 repository maintainer skill, #{role_rows.length} skill role records."
