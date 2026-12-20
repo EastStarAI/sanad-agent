@@ -1,8 +1,8 @@
 ---
 title: "Task 142-T7: Planner role skill"
 status: planned
-current_gate: G1
-remaining_estimate: 83%
+current_gate: G2
+remaining_estimate: 61%
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 estimate_lines: 160
@@ -79,11 +79,19 @@ manifest entry is used.
 - [x] For any source whose protectable text is adapted (not just ideas), verify the exact source file licence and NOTICE first and carry the applicable notice, attribution, and change notice in original wording; otherwise use ideas only. No CC BY-NC-SA text, unverified source text, whole-skill copy, or external skill manifest entry. (The Planner's own repository-owned manifest entry is added under locked O2 in G3.)
 
 ### G1 — Role boundary, owner dialogue, immediate-decision case (20m)
-- [ ] Create `.agents/skills/sanad-planner/SKILL.md`: frontmatter `name: Sanad Planner`, description naming owner dialogue, cards, decisions, rank, and when to load it; state the role boundary (Planner shapes and writes cards/decisions/rank; never executes a task).
-- [ ] Add the dialogue procedure: gather context → clarify → recommend → confirm unresolved owner choices. Do not re-ask for an already-given decision and do not require approval for D4 rank judgment.
-- [ ] State the language rule: the owner preference supplies the language for summaries, decisions, and options; agent-facing detail stays English; no fixed owner-facing language or pretranslated option; the "other answer" option is a meaning rendered in the owner's language, not an English UI literal.
-- [ ] State the comment rule: one shared badge contract (one final line `Role — TAG`; Planner tag four uppercase machine chars + hyphen + four uppercase role chars, e.g. `MSTD-PLNR`; case-insensitive match; nothing after it); the Planner applies it to every agent tracker comment it writes, never to a sub-agent comment.
-- [ ] Add a short paper case in the task file: a decision given in chat is recorded immediately on its canonical linked Decision card with no extra approval.
+- [x] Create `.agents/skills/sanad-planner/SKILL.md`: frontmatter `name: Sanad Planner`, description naming owner dialogue, cards, decisions, rank, and when to load it; state the role boundary (Planner shapes and writes cards/decisions/rank; never executes a task).
+- [x] Add the dialogue procedure: gather context → clarify → recommend → confirm unresolved owner choices. Do not re-ask for an already-given decision and do not require approval for D4 rank judgment.
+- [x] State the language rule: the owner preference supplies the language for summaries, decisions, and options; agent-facing detail stays English; no fixed owner-facing language or pretranslated option; the "other answer" option is a meaning rendered in the owner's language, not an English UI literal.
+- [x] State the comment rule: one shared badge contract (one final line `Role — TAG`; Planner tag four uppercase machine chars + hyphen + four uppercase role chars, e.g. `MSTD-PLNR`; case-insensitive match; nothing after it); the Planner applies it to every agent tracker comment it writes, never to a sub-agent comment.
+- [x] Add a short paper case in the task file: a decision given in chat is recorded immediately on its canonical linked Decision card with no extra approval.
+
+#### Paper case — decision given in chat
+The owner says in chat that the existing local gateway is used and no new connector is added. The
+Planner records the decision at once on its canonical linked Decision card: chosen option marked,
+options list kept, rank updated for the workflow waiting on it. No extra approval is asked (D27).
+While the Decision card was the blocker, the waiting card carried status `Decision`; once the
+decision is recorded the waiting card returns to its prior status. The Planner does not start the
+work — the Coordinator picks the card when its start condition holds.
 
 ### G2 — Card/decision templates and batch-import cases (25m)
 - [ ] Compact card template (D8): focused title of five to seven words, one-to-three-line summary, details agents need, impact (design, user experience, performance, security, developer and agent experience), roles involved (extendable), Owner Review flag, links (issue URL, task file, branch, pull request), UI screenshot rule before `Owner Review`.
