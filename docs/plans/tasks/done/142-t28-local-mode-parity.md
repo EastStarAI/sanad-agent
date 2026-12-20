@@ -1,8 +1,8 @@
 ---
 title: "Task 142-T28: Local-mode parity in the Planner and Coordinator skills"
-status: active
-current_gate: G4
-remaining_estimate: 15%
+status: done
+current_gate: complete
+remaining_estimate: 0%
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 estimate_lines: 70
@@ -88,9 +88,9 @@ machine without a tracker.
 - Diff scan for tracker product names, URLs, absolute or home paths, and emails → none; Arabic-literal scan → none; `git diff --check` → clean.
 
 ### G4 — Delivery (15m)
-- [ ] Merge the latest `plan/142-agentic-workflow` and resolve conflicts, rerunning the G3 checks after.
-- [ ] Move this file with `git mv` to `docs/plans/tasks/done/` and update `docs/llms.txt`.
-- [ ] Commit, push the branch to `gitlab`, and write `REPORT.md` in the out-dir.
+- [x] Merge the latest `plan/142-agentic-workflow` and resolve conflicts, rerunning the G3 checks after.
+- [x] Move this file with `git mv` to `docs/plans/tasks/done/` and update `docs/llms.txt`.
+- [x] Commit, push the branch to `gitlab`, and write `REPORT.md` in the out-dir.
 
 ## Acceptance Criteria
 
