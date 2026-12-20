@@ -32,10 +32,13 @@ The coordinator reports between phases and on every event in one fixed form, so 
 
 ### G1 — Status form in the coordinator skill (15 min)
 - [x] Add the D46 form to `sanad-orchestrator` §3 as one item, merging the existing items 2 and 5 (deferred list and assumptions; separate stages) instead of duplicating them.
+- [x] Owner clarification: the fixed closing line is part of the generic form (nothing needed from the owner now, used only when no decision is needed; a needed decision replaces it, and its absence signals a careful read), applied to the skill and the checklist template.
 - [x] Add the form's section names as one owner-preference line to `references/checklist-template.md` under `User & machine`.
 - [x] Regenerate the bundled skills from `agent/` and run the focused bundle test, the governance validator and `git diff --check`.
 
 Evidence: `fvm dart run tool/generate_bundled_skills.dart` regenerated 8 skills / 64 files; the focused bundle test printed `All tests passed!` (12 tests); `validate_governance.rb` printed `Governance artifacts valid` (43 labels, 27 YAML files, 17 skill role records); `git diff --check` is clean.
+
+Evidence (r2, after the amended D46): the closing line was added to §3 of the skill and the template line names the fixed form; the bundle was regenerated, the focused bundle test printed `All tests passed!` (12 tests), `validate_governance.rb` printed `Governance artifacts valid`, and `git diff --check` is clean.
 
 ### G2 — Delivery (10 min)
 - [x] Merge the latest `plan/142-agentic-workflow`, resolve conflicts, rerun the checks.
