@@ -1,8 +1,8 @@
 ---
 title: "Task 142-T7: Planner role skill"
 status: planned
-current_gate: G0
-remaining_estimate: 100%
+current_gate: G1
+remaining_estimate: 83%
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 estimate_lines: 160
@@ -54,12 +54,29 @@ operation vocabulary mapped by the machine-local onboarding document.
   repository issue triage (`sanad-contribution-triage`), a new connector or question tool,
   decomposition/backlog-sweep features.
 
+## Study evidence (D34)
+
+Accepted from the study in the batch out-dir; no repeated broad search.
+
+| Source | Licence | Use |
+|---|---|---|
+| Community `triage` skill (github.com/mattpocock/skills, `skills/engineering/triage/SKILL.md`) | MIT (LICENSE verified) | Flow pattern only, rewritten: recommend-then-wait before writing, flag unusual transitions and ask. Its label names, disclaimer placement, and knowledge base are ignored. |
+| `doc-coauthoring` skill (`refrence_projects/anthropic-skills/skills/doc-coauthoring/SKILL.md`) | Apache-2.0 | Dialogue pattern only, rewritten: gather context first, refine one section at a time, confirm before writing. Reader-testing stage and paste mechanics ignored. |
+| `Product-Manager-Skills` (github.com/deanpeters/Product-Manager-Skills) | CC BY-NC-SA 4.0 | Rejected: non-commercial and share-alike terms are incompatible with this repository's MIT distribution. No text copied or adapted. |
+| `.agent/skills/sanad-project-manager/SKILL.md` (parent project) | local existing integration | Existing integration / local onboarding only; not copied and never loaded as a competing SOP. T5 reconciles the legacy path. |
+
+Everything else is Plan-derived and written from scratch in original wording: the card and decision
+templates, the status writes, the badge contract, the tracker-neutral operation vocabulary, and the
+bulk-import steps. No protectable text is adapted from any source whose file-level licence and NOTICE
+were not verified; no CC BY-NC-SA text, unverified source text, whole-skill copy, or external skill
+manifest entry is used.
+
 ## Gates
 
 ### G0 — Study/reuse sign-off (15m)
-- [ ] Accept the study evidence already gathered in the batch out-dir; no repeated broad search.
-- [ ] Record in this task file only the sources actually used, their licence, and why the rest is Plan-derived (D34), marking the local candidate above as existing integration only.
-- [ ] For any source whose protectable text is adapted (not just ideas), verify the exact source file licence and NOTICE first and carry the applicable notice, attribution, and change notice in original wording; otherwise use ideas only. No CC BY-NC-SA text, unverified source text, whole-skill copy, or external skill manifest entry. (The Planner's own repository-owned manifest entry is added under locked O2 in G3.)
+- [x] Accept the study evidence already gathered in the batch out-dir; no repeated broad search.
+- [x] Record in this task file only the sources actually used, their licence, and why the rest is Plan-derived (D34), marking the local candidate above as existing integration only.
+- [x] For any source whose protectable text is adapted (not just ideas), verify the exact source file licence and NOTICE first and carry the applicable notice, attribution, and change notice in original wording; otherwise use ideas only. No CC BY-NC-SA text, unverified source text, whole-skill copy, or external skill manifest entry. (The Planner's own repository-owned manifest entry is added under locked O2 in G3.)
 
 ### G1 — Role boundary, owner dialogue, immediate-decision case (20m)
 - [ ] Create `.agents/skills/sanad-planner/SKILL.md`: frontmatter `name: Sanad Planner`, description naming owner dialogue, cards, decisions, rank, and when to load it; state the role boundary (Planner shapes and writes cards/decisions/rank; never executes a task).
