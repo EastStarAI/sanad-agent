@@ -327,7 +327,10 @@ holds cards, decisions and status; each machine holds only its own disposable st
   differ; (c) status reports name deterministic tools by what they are and keep "agent" for AI
   sessions; (d) a task spec derived from another task's spec resets every task-specific path
   (workspace, execution root, out-dir), and the supervisor rejects a spec whose paths point at
-  another task's folder. T30 also compares the coordinator's memory notes with the skills and
+  another task's folder; (e) reuse of derived data (a code graph, a cache, a copy) only from the
+  exact current source, otherwise rebuild — never a nearest or approximate fallback (developer
+  skill); (f) when the owner's language is written right to left, every line of a report begins
+  with a word in that language so the line keeps its direction (status form). T30 also compares the coordinator's memory notes with the skills and
   moves any workflow rule found only in memory into its owning skill. (T34, T30)
 
 ## Tasks
@@ -355,7 +358,7 @@ its short task file as its first step. Machine-local tasks change no repository 
 | T13 | Supervisor single-instance guard | repository (`main`) | one agent | — |
 | T14 | Coordinator checklist per D39: one file with the mode line, fixed headings and tables (D26), condensed under its size cap; no split into several files | machine-local | one agent | T8 |
 | T15 | Companion-repository skills study, symlink every public skill, remove competing copies | companion repository | study → writer | T7–T11 |
-| T16 | Gather and triage earlier work (owner 12-21): the earlier repository issues were deleted, so recover them from the issue reports stored in the Sanad databases (this machine and the hosted server); add every deferred, parked or open item from the coordinator's checklist and its items folder, and every task worktree holding unfinished work. Drop every item confirmed implemented and merged (with its evidence). Write the remaining list to one review file in the owner's format — a short title in the owner's language, a focused description and a number per item — so the owner reviews it all at once and then orders the upload (T17). Works in either mode | machine-local | study → one agent per source | — |
+| T16 | Gather and triage earlier work (owner 12-21): the earlier repository issues were deleted, so recover them from the issue reports stored in the Sanad databases (this machine and the hosted server); add every deferred, parked or open item from the coordinator's checklist and its items folder, and every task worktree holding unfinished work. Drop every item confirmed implemented and merged (with its evidence). Write the remaining list to one review file in the owner's format — per item a short title in the owner's language followed by its number, with the focused description on the line below — so the owner reviews it all at once and then orders the upload (T17). Works in either mode | machine-local | study → one agent per source | — |
 | T17 | Upload the items the owner approved in the T16 review file as tracker cards, on the owner's order, with label-to-field mapping through D47 and links back to their source | machine-local | one agent per batch | T16, T3, T25, T32 |
 | T18 | End-to-end trial: one real card from `Backlog` to `Closed` through every role in tracker mode, plus a short local-mode run, with a report | all | coordinator + tester | T1–T15, T30 |
 | T19 | Graphify refresh: update the code-graph tool and skill to the current release, install the skill from the manifest (D20), and fix the repository guidance so agents use the graph before they start, including from linked worktrees | repository (plan branch) | study → writer → reviewer | T10 |
@@ -372,7 +375,7 @@ its short task file as its first step. Machine-local tasks change no repository 
 | T31 | Coordinator status form (D46) in the coordinator skill, generic and language-neutral | repository (plan branch) | one agent → reviewer | T28 |
 | T32 | Labels mapping (D47): add the `Component` and `Platform` list fields to the tracker, CLI flags for them, and point the bulk import and the issue writer to the D47 table | machine-local + repository (plan branch) | one agent (browser) + writer → reviewer | T3, T25 |
 | T33 | Tracker capability reference (D48) as an on-demand file of the coordinator skill, with the yes/no checklist; the onboarding document maps it to the tracker in use | repository (plan branch) | writer → reviewer | T27, T28 |
-| T34 | Workflow gaps from operation (D50 a–d): fix them in `sanad-delegate`, `delegate-task-supervisor` (retry keeps recovery; spec path guard) and the coordinator skill's brief and status rules | repository (plan branch) | writer → reviewer | T29, T31 |
+| T34 | Workflow gaps from operation (D50 a–f): fix them in `sanad-delegate`, `delegate-task-supervisor` (retry keeps recovery; spec path guard), the developer skill (exact-or-rebuild) and the coordinator skill's brief and status rules (tool vs agent wording, right-to-left line start) | repository (plan branch) | writer → reviewer | T29, T31 |
 | T26 | One-command checklist for tracker mode (D40) in the tracker CLI, with caps, timeout, wrapped errors and stale snapshot | machine-local | one agent | T3, T14, T25 |
 
 Deferred to tracker cards: a machine-wide seat ceiling through one shared supervisor; a
