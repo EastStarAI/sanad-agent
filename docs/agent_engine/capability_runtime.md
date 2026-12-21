@@ -174,8 +174,20 @@ workspace in the settings document the Agent Home owns, under the versioned
 `ToolsRegistry` plus `ToolExecutionCoordinator` refuse a blocked name, so a group
 that is off reaches neither the model-facing payload nor execution. Connector
 groups keep their own per-server `enabled` and `disabledTools` state instead of
-appearing in that document. [Workspace Tool Groups](../technical/tool_groups.md)
-owns the design, protocol, and surface rules.
+appearing in that document. A tool whose declared category names no group is
+unproven: it runs while nothing is switched off, and does not run once any group
+is, so a family the build cannot classify is never enabled by omission.
+[Workspace Tool Groups](../technical/tool_groups.md) owns the design, protocol,
+and surface rules.
+
+The two rules compose rather than compete, and only in one direction. A tool
+whose group is switched off is withheld from the payload *and* absent from the
+deferred set, so the deferred path can narrow what the model sees but never
+resurrect what the workspace disabled: `tool_search` does not list it,
+`tool_describe` and `tool_call` refuse it with the same named permission denial
+the executor reports, and a call by its own name is refused by policy instead of
+being wrapped for the bridge. Switching a group off therefore stays effective
+whether the model reaches the tool directly or through discovery.
 
 ## Tool Output Budgets
 

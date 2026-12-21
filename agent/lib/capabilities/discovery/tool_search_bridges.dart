@@ -26,6 +26,27 @@ const Map<String, dynamic> _discoverySource = {
   'id': 'sanad-agent.discovery',
 };
 
+/// The bridge result for a [name] the registry does not serve this turn.
+///
+/// A name a tool group switched off is refused with the group that removed it,
+/// so the model can tell a policy refusal from a mistyped or vanished tool;
+/// every other unserved name stays an ordinary not-found.
+ToolExecutionResult _unavailable(String name, ToolsRegistry registry) {
+  final blockedReason = registry.blockedReason(name);
+  if (blockedReason != null) {
+    return ToolExecutionResult.text(
+      'Error: $blockedReason',
+      isError: true,
+      errorCode: ToolResultErrorCode.permissionDenied,
+    );
+  }
+  return ToolExecutionResult.text(
+    "Error: Tool '$name' is not registered in this turn.",
+    isError: true,
+    errorCode: ToolResultErrorCode.notFound,
+  );
+}
+
 /// Finds deferred tools by keyword.
 final class ToolSearchTool extends SpecBackedTool implements DiscoveryBridge {
   ToolSearchTool({required this.registry});
@@ -161,11 +182,7 @@ final class ToolDescribeTool extends SpecBackedTool
     final name = rawName.trim();
     final spec = registry.getSpec(name);
     if (spec == null) {
-      return ToolExecutionResult.text(
-        "Error: Tool '$name' is not registered in this turn.",
-        isError: true,
-        errorCode: ToolResultErrorCode.notFound,
-      );
+      return _unavailable(name, registry);
     }
     return ToolExecutionResult.text(
       jsonEncode(
@@ -274,11 +291,7 @@ final class ToolCallTool extends SpecBackedTool implements DeferredCallBridge {
     final spec = registry.getSpec(name);
     final target = registry.getTool(name);
     if (spec == null || target == null) {
-      return ToolExecutionResult.text(
-        "Error: Tool '$name' is not registered in this turn.",
-        isError: true,
-        errorCode: ToolResultErrorCode.notFound,
-      );
+      return _unavailable(name, registry);
     }
     if (!ToolsRegistry.isDeferrableSpec(spec)) {
       return ToolExecutionResult.text(
