@@ -286,6 +286,7 @@ Future<TestQueueJob> executeTestQueueJob(
   TestQueueFreeSpaceReader? freeSpaceReader,
   int? minFreeDiskBytes,
   String? systemTempPath,
+  Duration graphRebuildTimeout = testQueueGraphRebuildTimeout,
   void Function(String message) log = _noopTestQueueLog,
 }) async {
   final clock = now ?? DateTime.now;
@@ -479,7 +480,14 @@ Future<TestQueueJob> executeTestQueueJob(
         ..verdict = 'green'
         ..advanced = true;
       await _backupTestQueueTarget(context, job, fileLog);
-      return await _finalizeJob(context, job, clock, log);
+      await _finalizeJob(context, job, clock, log);
+      await rebuildTestQueueGraphAfterAdvance(
+        context: context,
+        job: job,
+        log: fileLog,
+        timeout: graphRebuildTimeout,
+      );
+      return job;
     }
     if (advance.requeuedId != null) {
       job
