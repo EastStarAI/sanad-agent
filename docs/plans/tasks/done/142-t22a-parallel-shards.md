@@ -67,7 +67,7 @@ No one-day baseline wait.
 
 ### G0 — Task files and alignment (15–30 min)
 - [x] Write the three split task files (`142-t22a-parallel-shards.md`,
-  `142-t22b-resource-admission.md`, `142-t22c-integration-evidence.md`) with the critique's
+  `663-t22b-resource-admission.md`, `666-t22c-integration-evidence.md`) with the critique's
   required edits, the eight gates mapped 2/3/3, and D44 size, weight, expected time and
   rationale in each.
 - [x] Commit and back up the branch to the allowed remote.

@@ -65,7 +65,7 @@ value.
 ## Gates
 
 ### G0 — Task file, search record, and alignment (15–30 min)
-- [x] Place this plan at `docs/plans/tasks/142-t12-shared-test-runner.md`; confirm scope,
+- [x] Place this plan at `docs/plans/tasks/662-t12-shared-test-runner.md`; confirm scope,
   command name, the separate settings and test command forms, provisional-off default,
   trial limit 2, and idle-only settings with the coordinator; record a lean lines and
   hands-on-time estimate as a signal, not a cap (report large variance per D22).
