@@ -8,6 +8,7 @@ class TestQueueLaneOutcome {
     this.unverified = const [],
     this.laneDurationsMs = const {},
     this.summary,
+    this.blocked = false,
   });
 
   final bool passed;
@@ -16,6 +17,12 @@ class TestQueueLaneOutcome {
   final List<String> unverified;
   final Map<String, int> laneDurationsMs;
   final String? summary;
+
+  /// True when admission stayed denied up to its documented maximum.
+  ///
+  /// The job records `blocked`, never `failed`: capacity pressure is transient
+  /// and not a test result.
+  final bool blocked;
 }
 
 typedef TestQueueLaneExecutor = Future<TestQueueLaneOutcome> Function({
@@ -427,6 +434,15 @@ Future<TestQueueJob> executeTestQueueJob(
     job.unverified = [...outcome.unverified];
     job.laneDurationsMs = {...outcome.laneDurationsMs};
 
+    // Capacity pressure is transient, not a test result: the job records
+    // `blocked` (like a low disk) and keeps the integration branch untouched.
+    if (outcome.blocked) {
+      fileLog(
+        'Test admission stayed denied up to the documented maximum; '
+        'job blocked, not failed.',
+      );
+      return await fail('blocked', outcome.summary ?? 'capacity-unavailable');
+    }
     if (!outcome.passed) {
       job.failingFiles = [...outcome.failingFiles];
       return await fail('failed', outcome.summary ?? 'tests-failed');

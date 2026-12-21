@@ -7,6 +7,51 @@ class _SharedTestRunnerAdmission {
   final SharedTestRunnerSlot? slot;
 }
 
+/// Reserves one admitted run for a runner workload from the shared ledger.
+///
+/// Each holder runs exactly one test process, so it requests a single run and
+/// the stored limit keeps capping how many holders exist at once (slots). The
+/// lease is the holder's: it is not released while the workload tree lives, and
+/// a dead holder leaves it to reclaim instead of freeing it early.
+Future<TestAdmissionLedgerLease?> admitSharedTestRunnerWorkload({
+  required TestAdmissionLedger ledger,
+  required String runId,
+  required String packageKind,
+  TestAdmissionWaitPolicy policy = const TestAdmissionWaitPolicy(),
+  void Function(String message)? log,
+  Future<void> Function(String reason)? onFirstWait,
+}) async {
+  final kind = sharedTestRunnerAdmissionKind(packageKind);
+  var announced = false;
+  final lease = await waitForTestQueueAdmission<TestAdmissionLedgerLease>(
+    attempt: () async {
+      final outcome = await ledger.admit(
+        runId: runId,
+        kind: kind,
+        proposals: [TestAdmissionProposal(kind: kind, ceiling: 1)],
+        // Keep the pending ticket across samples so the common pending order
+        // gives this run its turn instead of letting peers jump it.
+        retainPending: true,
+      );
+      if (outcome.lease == null && !announced && onFirstWait != null) {
+        announced = true;
+        await onFirstWait(outcome.waitReason ?? 'no-capacity');
+      }
+      return (value: outcome.lease, waitReason: outcome.waitReason);
+    },
+    log: log ?? (_) {},
+    policy: policy,
+  );
+  if (lease == null) {
+    try {
+      await ledger.releasePending(runId);
+    } on Object {
+      // The pending TTL reclaims an abandoned place anyway.
+    }
+  }
+  return lease;
+}
+
 /// Runs the detached slot holder for one run request.
 ///
 /// The holder, not the invoking CLI, owns the slot lock. It stamps every test
@@ -14,7 +59,17 @@ class _SharedTestRunnerAdmission {
 /// including ones that start a new process group or session — and releases the
 /// slot only after a successful liveness probe finds no marked descendant. A
 /// failed probe is never treated as completion.
-Future<int> runSharedTestRunnerHolderCommand(List<String> args) async {
+///
+/// With the queue switch on it also owns one ledger reservation for the
+/// workload's lifetime and one path lock per canonical package root, so two
+/// workloads can never share a writable build root. [admissionLedger] and
+/// [admissionWait] are injectable for tests; production resolves the shared
+/// ledger from the real user home.
+Future<int> runSharedTestRunnerHolderCommand(
+  List<String> args, {
+  TestAdmissionLedger? admissionLedger,
+  TestAdmissionWaitPolicy admissionWait = const TestAdmissionWaitPolicy(),
+}) async {
   if (args.isEmpty) return sharedTestRunnerStateErrorExit;
   final requestPath = args.first;
   SharedTestRunnerRequest request;
@@ -35,6 +90,8 @@ Future<int> runSharedTestRunnerHolderCommand(List<String> args) async {
 
   final startedAt = DateTime.now();
   SharedTestRunnerSlot? slot;
+  TestQueueOsLock? pathLock;
+  TestAdmissionLedgerLease? lease;
   var settings = SharedTestRunnerSettings.defaultOff;
   try {
     while (true) {
@@ -71,11 +128,59 @@ Future<int> runSharedTestRunnerHolderCommand(List<String> args) async {
       await Future<void>.delayed(const Duration(milliseconds: 250));
     }
 
+    // Path safety is separate from resource safety: two workloads that resolve
+    // to the same writable package/build root never overlap, even when the
+    // queue switch is off. A symlinked alias takes the same lock as its target.
+    final canonicalPackagePath = await sharedTestRunnerCanonicalPackagePath(
+      request.packageDirectory,
+    );
+    pathLock = await _acquireSharedTestRunnerPathLock(
+      root: root,
+      request: request,
+      settings: settings,
+      canonicalPackagePath: canonicalPackagePath,
+    );
+
+    if (settings.queueOn) {
+      final ledger =
+          admissionLedger ??
+          TestAdmissionLedger(
+            root: resolveTestAdmissionLedgerRoot(Platform.environment),
+            readCapacity: () => sharedTestRunnerCapacity(Platform.environment),
+            costTable: testAdmissionDefaultCostTable,
+            retry: const TestAdmissionRetry(attempts: 1),
+          );
+      lease = await admitSharedTestRunnerWorkload(
+        ledger: ledger,
+        runId: 'shared-test-runner-${request.runId}',
+        packageKind: request.packageKind,
+        policy: admissionWait,
+        onFirstWait: (_) => writeSharedTestRunnerStatus(
+          root,
+          request.statusPath,
+          SharedTestRunnerStatus(
+            state: 'waiting',
+            busy: settings.limit,
+            limit: settings.limit,
+            queueOn: true,
+            logPath: request.logPath,
+          ),
+        ),
+      );
+      if (lease == null) {
+        throw const SharedTestRunnerException(
+          'Test admission stayed denied up to the documented maximum; '
+          'no test started.',
+          exitStatus: sharedTestRunnerStateErrorExit,
+        );
+      }
+    }
+
     final slotIndex = slot?.index;
     final slotAt = DateTime.now();
     final waitMs = slotAt.difference(startedAt).inMilliseconds;
     final capacityStart = sharedTestRunnerCapacityRecord(
-      readTestQueueSystemCapacity(),
+      sharedTestRunnerCapacity(Platform.environment),
     );
     await writeSharedTestRunnerStatus(
       root,
@@ -103,15 +208,22 @@ Future<int> runSharedTestRunnerHolderCommand(List<String> args) async {
       exit = sharedTestRunnerStateErrorExit;
     }
 
-    // Release the slot only after a successful probe proves no marked
-    // descendant remains; a failed or unprovable probe never completes.
+    // Release the ledger charge and the slot only after a successful probe
+    // proves no marked descendant remains; a failed or unprovable probe never
+    // completes.
     await _waitForSharedTestRunnerTreeGone(marker);
+    if (lease != null) {
+      await lease.release();
+      lease = null;
+    }
+    await pathLock.release();
+    pathLock = null;
     await slot?.release();
     slot = null;
 
     final endedAt = DateTime.now();
     final capacityEnd = sharedTestRunnerCapacityRecord(
-      readTestQueueSystemCapacity(),
+      sharedTestRunnerCapacity(Platform.environment),
     );
     try {
       await appendSharedTestRunnerRecord(root, {
@@ -152,6 +264,10 @@ Future<int> runSharedTestRunnerHolderCommand(List<String> args) async {
       ),
     );
   } on SharedTestRunnerException catch (error) {
+    // Reached only before the workload (or after its tree was proven gone), so
+    // no child can outlive these releases.
+    await lease?.release();
+    await pathLock?.release();
     await slot?.release();
     await _tryWriteSharedTestRunnerStatus(
       root,
@@ -173,6 +289,39 @@ Future<int> runSharedTestRunnerHolderCommand(List<String> args) async {
     // The active-file prune removes a leftover request later.
   }
   return 0;
+}
+
+/// Waits for the exclusive lock of one canonical package root.
+///
+/// The wait is announced once through the status file so the caller can show
+/// that the run is alive but serialized behind another workload.
+Future<TestQueueOsLock> _acquireSharedTestRunnerPathLock({
+  required SharedTestRunnerRoot root,
+  required SharedTestRunnerRequest request,
+  required SharedTestRunnerSettings settings,
+  required String canonicalPackagePath,
+}) async {
+  final lockFile = File(root.pathLockFile(canonicalPackagePath));
+  var announced = false;
+  while (true) {
+    final lock = await TestQueueOsLock.tryAcquire(lockFile);
+    if (lock != null) return lock;
+    if (!announced) {
+      announced = true;
+      await writeSharedTestRunnerStatus(
+        root,
+        request.statusPath,
+        SharedTestRunnerStatus(
+          state: 'waiting',
+          busy: settings.limit,
+          limit: settings.limit,
+          queueOn: settings.queueOn,
+          logPath: request.logPath,
+        ),
+      );
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+  }
 }
 
 Future<void> _tryWriteSharedTestRunnerStatus(

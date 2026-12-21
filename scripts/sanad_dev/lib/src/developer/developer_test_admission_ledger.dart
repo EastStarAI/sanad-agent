@@ -573,6 +573,7 @@ class TestAdmissionLedger {
     String? workMarker,
     String? workMarkerFile,
     int? ceiling,
+    bool retainPending = false,
   }) async {
     if (runId.isEmpty) {
       throw const TestAdmissionLedgerException('run-id-required');
@@ -617,25 +618,45 @@ class TestAdmissionLedger {
         await _sleep(backoff);
       }
     }
-    // Give up the place so a dead request cannot hold the head.
-    try {
-      await _withLock(() async {
-        final document = await _readDocumentLocked();
-        if (document.pending.every((entry) => entry.runId != runId)) return;
-        await _writeDocumentLocked(
-          document.withPending(
-            document.pending.where((entry) => entry.runId != runId).toList(),
-          ),
-        );
-      });
-    } on Object {
-      // The pending TTL reclaims an abandoned place anyway.
+    // Give up the place so a dead request cannot hold the head. A caller that
+    // keeps waiting across samples passes [retainPending] and keeps its ticket
+    // so the common pending order protects it from a stream of small grants;
+    // it removes the ticket with [releasePending] when it finally gives up.
+    if (!retainPending) {
+      try {
+        await _withLock(() async {
+          final document = await _readDocumentLocked();
+          if (document.pending.every((entry) => entry.runId != runId)) return;
+          await _writeDocumentLocked(
+            document.withPending(
+              document.pending.where((entry) => entry.runId != runId).toList(),
+            ),
+          );
+        });
+      } on Object {
+        // The pending TTL reclaims an abandoned place anyway.
+      }
     }
     return TestAdmissionLedgerOutcome(
       attempts: attempts,
       waitReason: waitReason ?? 'no-capacity',
     );
   }
+
+  /// Durably removes [runId]'s pending ticket without touching reservations.
+  ///
+  /// Called when a request that retained its place gives up at its documented
+  /// maximum, so it stops holding the head before the pending TTL expires.
+  Future<bool> releasePending(String runId) => _withLock(() async {
+    final document = await _readDocumentLocked();
+    if (document.pending.every((entry) => entry.runId != runId)) return false;
+    await _writeDocumentLocked(
+      document.withPending(
+        document.pending.where((entry) => entry.runId != runId).toList(),
+      ),
+    );
+    return true;
+  });
 
   /// Durably removes [runId]'s reservation and returns whether one existed.
   ///

@@ -33,6 +33,17 @@ const String sharedTestRunnerRunMarkerVariable = 'SANAD_DEV_TEST_RUNNER_RUN';
 /// Bounded record history length.
 const int sharedTestRunnerRecordRetention = 500;
 
+/// Diagnostic capacity override for holder tests, as
+/// `cores,load,freeBytes,totalBytes,pressureLevel`.
+///
+/// The holder and its tests run in separate processes, so a test cannot inject
+/// a capacity reading the way an in-process admission test does. The override
+/// is never set by the product; a malformed value is refused instead of
+/// silently falling back to the real probe, and it can only over-admit a
+/// machine that could already bypass admission with `--queue off`.
+const String sharedTestRunnerCapacityOverrideVariable =
+    'SANAD_DEV_TEST_RUNNER_CAPACITY';
+
 const String _sharedTestRunnerName = 'test-runner';
 
 class SharedTestRunnerException implements Exception {
@@ -58,12 +69,25 @@ class SharedTestRunnerRoot {
   String get settingsFile => p.join(directory, 'settings.json');
   String get coordinationLockFile => p.join(directory, 'admission.lock');
   String get slotsDirectory => p.join(directory, 'slots');
+  String get pathsDirectory => p.join(directory, 'paths');
   String get logsDirectory => p.join(directory, 'logs');
   String get activeDirectory => p.join(directory, 'active');
   String get recordsFile => p.join(directory, 'runs.jsonl');
   String get recordsLockFile => p.join(directory, 'runs.lock');
 
   String slotLockFile(int slot) => p.join(slotsDirectory, '$slot.lock');
+
+  /// Lock that serializes workloads sharing one canonical package root.
+  String pathLockFile(String canonicalPackagePath) {
+    final digest = sha256.convert(utf8.encode(canonicalPackagePath));
+    final label = p
+        .basename(canonicalPackagePath)
+        .replaceAll(RegExp(r'[^A-Za-z0-9._-]+'), '-');
+    return p.join(
+      pathsDirectory,
+      '${label.isEmpty ? 'package' : label}-${digest.toString().substring(0, 16)}.lock',
+    );
+  }
   String logPathFor(String runId) => p.join(logsDirectory, '$runId.log');
   String requestPathFor(String runId) =>
       p.join(activeDirectory, '$runId.request.json');
@@ -104,12 +128,77 @@ SharedTestRunnerRoot resolveSharedTestRunnerRoot(
   );
 }
 
+/// Canonical identity of a package directory for path serialization.
+///
+/// A symlinked alias and its target resolve to the same lock, so two
+/// invocations that share one writable build root can never overlap.
+Future<String> sharedTestRunnerCanonicalPackagePath(String packageDirectory) async {
+  final absolute = p.normalize(p.absolute(packageDirectory));
+  try {
+    return await Directory(absolute).resolveSymbolicLinks();
+  } on FileSystemException {
+    return absolute;
+  }
+}
+
+/// Cost-table kind charged for one runner workload.
+///
+/// Flutter tests are charged the measured client cost; every Dart package uses
+/// the conservative Agent lower bound.
+String sharedTestRunnerAdmissionKind(String packageKind) =>
+    packageKind == 'flutter' ? 'client' : 'agent';
+
+/// Capacity for one holder admission.
+///
+/// The real probe is used unless a test set
+/// [sharedTestRunnerCapacityOverrideVariable]; a malformed override is refused
+/// rather than silently replaced by the machine reading.
+TestQueueSystemCapacity sharedTestRunnerCapacity(
+  Map<String, String> environment,
+) {
+  final raw = environment[sharedTestRunnerCapacityOverrideVariable]?.trim();
+  if (raw == null || raw.isEmpty) return readTestQueueSystemCapacity();
+  final parts = raw.split(',');
+  int? number(String field) => field.trim().isEmpty
+      ? null
+      : int.tryParse(field.trim());
+  final load = parts.length == 5 ? double.tryParse(parts[1].trim()) : null;
+  final cores = parts.length == 5 ? number(parts[0]) : null;
+  final free = parts.length == 5 ? number(parts[2]) : null;
+  final total = parts.length == 5 ? number(parts[3]) : null;
+  final pressure = parts.length == 5 ? number(parts[4]) : null;
+  if (cores == null ||
+      cores < 1 ||
+      load == null ||
+      load < 0 ||
+      free == null ||
+      free < 0 ||
+      total == null ||
+      total < 1 ||
+      pressure == null) {
+    throw const SharedTestRunnerException(
+      'SANAD_DEV_TEST_RUNNER_CAPACITY must be '
+      '"cores,load,freeBytes,totalBytes,pressureLevel".',
+      exitStatus: sharedTestRunnerStateErrorExit,
+    );
+  }
+  return TestQueueSystemCapacity(
+    cpuCores: cores,
+    loadAverage: load,
+    freeMemoryBytes: free,
+    totalMemoryBytes: total,
+    memorySource: TestQueueMemorySource.unknown,
+    memoryPressureLevel: pressure,
+  );
+}
+
 /// Creates the owner-only runner state directories.
 Future<void> prepareSharedTestRunnerRoot(SharedTestRunnerRoot root) async {
   try {
     for (final path in [
       root.directory,
       root.slotsDirectory,
+      root.pathsDirectory,
       root.logsDirectory,
       root.activeDirectory,
     ]) {

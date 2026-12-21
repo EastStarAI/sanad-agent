@@ -86,6 +86,14 @@ exec /bin/sh "${fakeTestScript.path}" "\$@"
     }
   }
 
+  /// Capacity injected into every CLI run unless a test overrides it.
+  ///
+  /// The holder runs in a subprocess, so it cannot receive an in-process fake
+  /// reading; a fixed eight-core idle machine keeps admission tests independent
+  /// of the load of the machine running them. Tests that exercise denial pass
+  /// their own smaller value.
+  static const String defaultCapacity = '8,0.5,8589934592,17179869184,0';
+
   Map<String, String> environment({String? extraPath}) => {
     ...Platform.environment,
     'HOME': home.path,
@@ -95,6 +103,7 @@ exec /bin/sh "${fakeTestScript.path}" "\$@"
       Platform.environment['PATH'] ?? '',
     ].join(':'),
     'SANAD_DEV_FVM_BIN': fvmPath,
+    'SANAD_DEV_TEST_RUNNER_CAPACITY': defaultCapacity,
   };
 
   Future<ProcessResult> runCli(

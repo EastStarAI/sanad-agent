@@ -139,11 +139,17 @@ this page owns the verification evidence.
   outstanding reservations. Independent lanes run concurrently only when more
   than one run is admitted; concurrent lanes split the budget so the first lane
   keeps the remainder after each secondary lane takes one worker, and a single
-  run keeps lanes sequential. A denial after bounded retry records
-  `capacity-denied` and starts no suite (a waiting admission is T22c). Each
+  run keeps lanes sequential. A denial is transient and never fails the job:
+  the request waits with a periodic notice up to the documented maximum and
+  then records `blocked`/`capacity-unavailable` without starting a suite (see
+  Queue Admission Pressure QA below). Each
   package lane runs its shard listings as separate invocations at the admitted
   concurrency (with isolated files separately), and the supervisor lane uses one
-  `node --test --test-concurrency=<n>` process.
+  `node --test --test-concurrency=<n>` process. A lane that owns the whole
+  admitted budget runs its file shards as parallel processes inside disposable
+  scratch copies, dividing the worker budget across them; shared-budget lanes
+  keep shard fan-out 1. The job's admission is one ledger reservation taken
+  before lane work and released only after every owned lane child drained.
 - Each job gets one inherited `TMPDIR` at `<tmp-root>/job-<id>` outside the
   repository; `--tmp-root` persists as `tmp_root` in queue config and defaults
   to a sibling `.sanad-test-queue-tmp/<repo-name>` directory. A tmp root inside
@@ -184,7 +190,13 @@ wrapper source-run check in `test/cli/sanad_dev_queue_state_bootstrap_test.dart`
   `/proc/<pid>/environ` entries where only ENOENT/ESRCH means gone and any
   other read failure reports alive with a diagnostic, while macOS uses
   `ps -axww -E`; a failed probe reports alive), and releases the lock only
-  after that tree is gone.
+  after that tree is gone. The same holder reserves one entry from the shared
+  admission ledger (`~/.sanad/dev/test-admission/`) for its whole lifetime and
+  releases it only after the tree-gone probe, so the invoking CLI's death
+  never frees the charge; the stored limit remains the cap on concurrent
+  holders. Every holder also takes a `TestQueueOsLock` for its canonical
+  package root, so workloads sharing a writable build root (including a
+  symlink alias) serialize while disjoint roots overlap, even with queue off.
   One coordination `TestQueueOsLock` serializes the settings read plus slot
   admission and settings mutation and is never held for the test's lifetime.
   There is no stale-holder reclaim or lock-file deletion.
@@ -209,10 +221,77 @@ wrapper source-run check in `test/cli/sanad_dev_queue_state_bootstrap_test.dart`
   exit `75`; nested `client/` and `agent/` wrapper smoke from a linked worktree
   proves working directory, FVM product selection, literal arguments after
   `--`, bounded output, and exit code. Tests use a temporary HOME, fake FVM
-  script, and no real test suites or network.
+  script, and no real test suites or network. The G2 ledger probes are listed
+  in Runner and Queue Ledger Cutover QA below.
 - Open milestone: the one-day trial (baseline, queue on at limit 2 fixed for the
   day, report, owner default decision) is run by the coordinator with the owner
   and stays open until then.
+
+## Runner and Queue Ledger Cutover QA (T22c G2)
+
+`scripts/sanad_dev/AGENTS.md` §12 owns the durable laws. This section records
+the runner-side cutover evidence. Owner:
+`scripts/sanad_dev/lib/src/developer/developer_test_runner_holder.dart` and
+`scripts/sanad_dev/lib/src/developer/developer_test_runner_state.dart`; the
+focused suite is
+`scripts/sanad_dev/test/developer/sanad_dev_test_runner_test.dart`.
+
+- A subprocess holder cannot receive an in-process fake reading, so tests
+  inject capacity with `SANAD_DEV_TEST_RUNNER_CAPACITY`
+  (`cores,load,freeBytes,totalBytes,pressureLevel`). A malformed value is
+  refused with exit `74` and no FVM call; it is never replaced by the machine
+  reading. The variable is a test seam and is never set by the product.
+- Budget before limit: `--limit 3` with a one-core budget starts exactly one
+  workload and admits each peer only after the previous one is released.
+  Limit before budget: a four-run budget with `--limit 2` starts exactly two.
+- Path safety: two runs on one canonical package path, and a run through a
+  symlink alias of it, never overlap; two disjoint package roots do overlap.
+  This holds with the queue switch off and leaves the admission ledger
+  untouched.
+- Mutual visibility: a queue-held reservation keeps a runner in `waiting`
+  until released, and a runner-held reservation denies an in-process queue
+  request until the runner ends and is admitted afterward.
+- Lifetime: killing the invoking CLI leaves both the slot and the holder's
+  ledger reservation held while a detached descendant survives; the next run
+  on a disjoint path is admitted only after the tree is gone.
+- The off switch bypasses slots and the ledger but still takes the canonical
+  path lock, and the settings interlock still refuses a change while a
+  workload holds a slot (exit `75`).
+
+## Capacity and Matched-Lane Evidence (T22c G3)
+
+`scripts/sanad_dev/AGENTS.md` §12 owns the durable laws. This section records
+what was measured on the 10-core/16 GiB M4 and what is still unproven.
+
+- Host sample: 10 cores, 16 GiB, 1-minute load about 2.1 to 3.8 across samples,
+  and `kern.memorystatus_vm_pressure_level = 2` (warning). `vm_stat` free plus
+  inactive pages was 3.30 GiB, leaving about 0.10 GiB after the 20% reserve.
+  A live admission would therefore deny for memory and pressure, the same
+  transient-pressure class that failed queue job 38. Focused runner probes
+  inject a reading through `SANAD_DEV_TEST_RUNNER_CAPACITY` instead of
+  depending on the live machine.
+- Injected decision evidence, using the real reserve formula and cost table:
+  at 10 cores, load 2 and 12 GiB free the CPU budget is 8 and the memory
+  budget 9011 MiB; one Agent proposal is granted 1 core/1536 MiB and one
+  Client proposal 4 cores/4096 MiB (tester concurrency 2). At 2 GiB free the
+  memory budget is 0 and the request is denied with `memory-exhausted`. At
+  pressure level 2 it is denied with `capacity-unavailable:
+  memory-pressure-2`. The same 12 GiB reading at pressure 1 is admitted again,
+  which is the denial/re-admission proof.
+- Bounded synthetic foreign load: four `yes` children for 6 s (started and
+  killed by this evidence run). The 1-minute load moved from 2.05 to 2.29, and
+  pressure stayed at 2. The lagging average is the actual reading; this is not
+  proof that four cores were occupied.
+- Queue/runner overlap: the focused runner probes prove a queue-held ledger
+  reservation keeps a runner `waiting` until released, and a runner-held
+  reservation denies an in-process queue request until the runner ends and is
+  then admitted.
+- Matched full client lane: not run in this session. Local mode forbids
+  enqueueing the queue job that owns the admitted lane, and the client
+  checkout had no prepared dependencies. No fan-out, per-shard time,
+  whole-tree peak, or sequential-versus-admitted duration is claimed, so the
+  ~300 s target and the ≤330 s pass bar remain unproven. The coordinator can
+  run the matched pair through the queue at this SHA and fill those fields.
 
 ## Parallel Shard Isolation and Executor QA (T22a)
 
@@ -292,7 +371,10 @@ the isolation evidence behind parallel file shards and the executor seam.
   the executor contract states it drains callback futures, not OS children.
   The fake client lane proves `pub get → gen-l10n → test --no-pub`, no test
   after a failed setup, the same `--no-pub` flag and a fresh JSON path on
-  retry, and the isolated pass at concurrency 1.
+  retry, and the isolated pass at concurrency 1. The fake agent lane also runs
+  with shard isolation enabled: three admitted runs produce four file shards in
+  separate scratch copies (one candidate plus four shard `pub get` calls), each
+  shard process at `--concurrency 1` because the admitted budget is split.
 
 ## Capacity and Cost Admission QA (T22b1)
 
@@ -330,10 +412,10 @@ Owner: `scripts/sanad_dev/lib/src/developer/developer_test_admission.dart`.
   readings, and a pressure veto deny with a reason; mixed proposals fit as a
   sum with per-proposal ceilings; reservations are charged in full; and the
   tested tester concurrency halves the run count when doubled.
-- Queue integration: `chooseTestQueueShardExecution` now maps the decision to
-  the lane execution budget. A denial carries `waitReason` with zero
-  concurrency and `executeTestQueueLanes` records `capacity-denied` without
-  starting a suite. Waiting for capacity to return is T22c; the ledger
+- Queue integration: `chooseTestQueueShardExecution` maps the decision to the
+  lane execution budget. A denial carries `waitReason` with zero concurrency
+  and starts no suite; `executeTestQueueLanes` now waits for capacity to
+  return (Queue Admission Pressure QA, T22c G0). The durable ledger
   transaction is T22b2.
 
 ## Admission Ledger QA (T22b2)
@@ -374,12 +456,13 @@ the evidence for the owner-only ledger and its cutover state. Owner:
   published a group is freed only when it is older than 30 minutes and its
   recorded owner process is gone. Binding a reservation to a verified group and
   proving no escaped work remain T22b3.
-- Cutover: not active. The queue and the shared runner still use slot
-  admission, and T22c wires both entry points to this ledger. When they cut
-  over, old slot holders and workers drain first, and settings mutations
-  coordinate with the ledger. A denial caused by a malformed ledger is
-  diagnosed by inspecting the file; deleting the ledger while runs may be
-  active is not supported.
+- Cutover: active for both local entry points. The queue reserves one entry
+  per job before lane work and releases it after its lanes drain (T22c G1);
+  the shared runner reserves one entry per holder and releases it only after
+  the verified tree-gone probe (T22c G2), so both draw from one budget while
+  the runner's slot limit still caps concurrent holders. A denial caused by a
+  malformed ledger is diagnosed by inspecting the file; deleting the ledger
+  while runs may be active is not supported.
 
 ## Group Lifetime QA (T22b3)
 
@@ -432,3 +515,30 @@ Owner: `scripts/sanad_dev/lib/src/developer/developer_test_admission_group.dart`
   and OS versions, so the escape fixture leaves a real survivor and the test
   asserts the outcome rather than relying on reading another process's
   environment.
+
+## Queue Admission Pressure QA (T22c G0)
+
+`scripts/sanad_dev/AGENTS.md` §12 owns the durable laws. This section records
+the defect and the evidence for the bounded admission wait.
+
+- Defect (2026-12-22, test-queue job 38): with agents running, the whole job
+  failed at admission with `Test admission denied: capacity-unavailable:
+  memory-pressure-2` after three samples. Memory pressure is transient, so a
+  queue job must keep waiting, not fail.
+- Reproducing test first
+  (`scripts/sanad_dev/test/developer/sanad_dev_test_queue_performance_test.dart`):
+  a capacity sequence of three pressure-2 samples followed by an idle machine
+  failed with the exact job-38 line before the fix. After it, the fourth
+  sample admits the lane and the run passes; the first notice records
+  `memory-pressure-2`.
+- Exhaustion is `blocked`, not `failed`: with pressure never clearing, the
+  wait ends at the documented 10-minute maximum (one notice at the first
+  denial, then every 30 s; backoff 2 s doubling to 30 s), the log records the
+  give-up line with the wait reason, and `executeTestQueueJob` records verdict
+  `blocked` with reason `capacity-unavailable` while the integration branch
+  stays untouched (`sanad_dev_test_queue_runner_test.dart`).
+- Bounds and seams are named constants in `developer_test_admission.dart`
+  (`testQueueAdmissionWaitLimit`, `testQueueAdmissionNoticeInterval`,
+  `testQueueAdmissionInitialDelay`, `testQueueAdmissionMaxDelay`).
+  `TestAdmissionWaitPolicy` injects the clock and sleep, so no test sleeps
+  through the production backoff.
