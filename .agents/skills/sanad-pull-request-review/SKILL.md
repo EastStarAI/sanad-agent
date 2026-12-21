@@ -39,7 +39,7 @@ Order findings by severity:
 
 Each finding includes a precise path/location, impact, evidence, and actionable correction. If no finding remains, state the residual risks and exact verification reviewed. Do not claim approval for a security-sensitive change solely because this skill produced no findings.
 
-The findings go to one destination: the review report file `<out-dir>/review.md` in the brief's out-dir. The writer reads it for rework and the Coordinator reads it for dispatch; the critic writes its study review there too. Post them as a pull request review only when a decision in force asks for it.
+The findings go to one destination: the review report file `<out-dir>/review.md` in the brief's out-dir. The writer reads it for rework and the Coordinator reads it for dispatch; the critic writes its study review there too. Post them as a pull request review only when a decision in force asks for it. Your own `workspace`, `spawnCwd` and `--execution-root` are your out-dir, never the writer's worktree; the brief names the writer worktree by absolute path to read and test, and only a D56 `review:` repair commits there.
 
 ## Repair Authority (Delegated Workflow)
 

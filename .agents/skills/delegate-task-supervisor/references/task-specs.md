@@ -1,6 +1,6 @@
 # Task Specifications per Implementer
 
-Read this before writing a task spec for an implementer, or when a Sanad task crosses a daemon restart.
+Read this before writing a task spec for an implementer or a derived review/test spec, or when a Sanad task crosses a daemon restart.
 
 ## Specification examples
 
@@ -111,6 +111,10 @@ Device ids, remote workspace ids, and remote execution roots describe the target
 Remote tasks are streamed rather than file-tailed: the supervisor spawns them with stdin closed (`sanad-client` waits for stdin EOF), mirrors the relayed streams into the run directory, journals lifecycle events live, and captures the terminal `--json` envelope from stdout into `resultPath` (default `<run-dir>/<task-id>.result.json`). The observed timeline is the task's stdout log. Exit codes map to supervisor states instead of the generic success/failure split: `0` completed, `124` timeout, `130` cancelled, `69` blocked (`cause: client_unavailable`), `77` blocked (`cause: client_cli_disabled`), and exit `0` without an envelope `incomplete` (`cause: missing_result_envelope`), so a closed control socket never reads as success. The relay window is the relayed command's `--timeout` plus 30 seconds (300 seconds without one), so set `--timeout` to the expected run length; a run that outlives the window reports `timeout`.
 
 A Sanad task running against a managed custom Home must declare `home: "<absolute-sanad-home>"`. The supervisor validates the path (absolute, existing directory), injects `--home` into the worker invocation, and spawns the worker with `SANAD_HOME` set to that Home and any inherited `SANAD_STATE_HOME` removed, so a detached worker and everything it starts never fall back to the caller's or the default Home (observed standalone/exit 78 and a migrated default Home). Declaring `--home` inside `args` is rejected as ambiguous, and `home` is valid only for Sanad tasks. Secrets and tokens never belong in `home`, briefs, arguments, or specs.
+
+## Derived specs for review and test tasks
+
+A spec derived from the writer's task resets every task-specific path (`workspace`, execution root, out-dir, brief, result): the supervisor refuses a reviewer or tester task whose `workspace`, `spawnCwd` or `--execution-root` is the writer's worktree (`belongs to task <id>`, `--execution-root must match task workspace`). Set the reviewer's or tester's `workspace`, `spawnCwd` and `--execution-root` to its own out-dir, and name the writer worktree in its brief by absolute path to read and test; a D56 `review:` repair commits there.
 
 ## Relay argument validation
 

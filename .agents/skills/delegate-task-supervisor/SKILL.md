@@ -70,7 +70,7 @@ Write one self-contained brief per task according to the owning delegate skill, 
 - A Sanad task targets `--workspace` (registered continuity) or `--execution-root` (temporary filesystem context), or both; at least one is required and every execution root is validated against `workspace`.
 - `home`, `sourceRoot`, and the session pin are Sanad-only fields; another implementer's relay arguments stay opaque.
 
-Specification examples per implementer, their validation details, and the restart exit codes: [references/task-specs.md](references/task-specs.md) (treat `reconnecting`/`reconnected`/`re_attached` as liveness; do not cancel or re-dispatch while they appear).
+Specification examples per implementer, their validation details, the restart exit codes, and the derived reviewer/tester spec pattern: [references/task-specs.md](references/task-specs.md) (treat `reconnecting`/`reconnected`/`re_attached` as liveness; do not cancel or re-dispatch while they appear).
 
 A Sanad task against a managed custom Home must declare `home: "<absolute-sanad-home>"` (absolute, existing directory): the supervisor injects `--home` and spawns the worker with that `SANAD_HOME` and any inherited `SANAD_STATE_HOME` removed, so nothing it starts falls back to the caller's or the default Home. `--home` inside `args` is rejected as ambiguous, and `home` is valid only for Sanad tasks. Secrets and tokens never belong in `home`, briefs, arguments, or specs.
 
