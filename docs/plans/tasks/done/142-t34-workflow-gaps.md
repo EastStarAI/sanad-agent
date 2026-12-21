@@ -1,7 +1,7 @@
 ---
 title: "Task 142 T34 — Workflow Gaps from Operation"
 description: "Fix the six workflow gaps found in operation in their owning skills and supervisor code (D50 a–f)."
-status: active
+status: done
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 size: M
@@ -144,10 +144,14 @@ role records; `fvm dart analyze` on the generated file → no issues; `git diff 
 the neutrality scan found no absolute path, owner name, product name, or Arabic literal.
 
 ### G7 — Delivery (15 min)
-- [ ] Merge the latest `plan/142-agentic-workflow`, resolve conflicts, rerun G6.
-- [ ] Move this file with `git mv` to `docs/plans/tasks/done/`, update `docs/llms.txt`
+- [x] Merge the latest `plan/142-agentic-workflow`, resolve conflicts, rerun G6.
+- [x] Move this file with `git mv` to `docs/plans/tasks/done/`, update `docs/llms.txt`
       if the index needs it, commit, and push the branch to the backup remote.
-- [ ] Write `REPORT.md` in the out-dir.
+- [x] Write `REPORT.md` in the out-dir.
+
+Evidence: merged `plan/142-agentic-workflow` at `37042dd5` with no conflict and no change to
+the touched areas; after the merge the generator `--check` stayed valid, governance passed, and
+`git diff --check` is clean.
 
 ## Acceptance Criteria
 
