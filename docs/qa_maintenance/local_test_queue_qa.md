@@ -265,9 +265,10 @@ what was measured on the 10-core/16 GiB M4 and what is still unproven.
 
 - Host sample: 10 cores, 16 GiB, 1-minute load about 2.1 to 3.8 across samples,
   and `kern.memorystatus_vm_pressure_level = 2` (warning). `vm_stat` free plus
-  inactive pages was 3.30 GiB, leaving about 0.10 GiB after the 20% reserve.
-  A live admission would therefore deny for memory and pressure, the same
-  transient-pressure class that failed queue job 38. Focused runner probes
+  inactive pages was 3.30 GiB, leaving about 0.10 GiB after the 20% reserve
+  under the pre-T22d probe; the T22d macOS available figure (macOS
+  Available-Memory QA) raises that reading to the kernel's level, while the
+  recorded pressure level 2 still vetoes. Focused runner probes
   inject a reading through `SANAD_DEV_TEST_RUNNER_CAPACITY` instead of
   depending on the live machine.
 - Injected decision evidence, using the real reserve formula and cost table:
@@ -401,10 +402,12 @@ Owner: `scripts/sanad_dev/lib/src/developer/developer_test_admission.dart`.
 - Honest probes (`scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart`):
   Linux requires `MemAvailable` and a positive `MemTotal`; macOS requires the
   page size printed by `vm_stat` (never 4096 by default) and both `Pages free`
-  and `Pages inactive`, summing only those two (speculative/purgeable excluded);
-  a malformed load average is unknown, not zero; pressure level 2 or 4 vetoes.
-  Missing or malformed readings become null fields plus problems, so admission
-  denies with `capacity-unavailable` instead of treating them as zero.
+  and `Pages inactive` as a floor, raised to the kernel's
+  `kern.memorystatus_level` available percentage (macOS Available-Memory QA,
+  T22d); a malformed load average is unknown, not zero; pressure level 2 or 4
+  vetoes. Missing or malformed readings become null fields plus problems, so
+  admission denies with `capacity-unavailable` instead of treating them as
+  zero.
 - Decision fixtures: 10 cores/16 GiB with 12 GiB available and an empty ledger
   grants four 2 GiB workers (two runs at tester concurrency 2); a load-bound
   fixture with six occupied cores grants four nominal one-core slots; 4 GiB
@@ -417,6 +420,43 @@ Owner: `scripts/sanad_dev/lib/src/developer/developer_test_admission.dart`.
   and starts no suite; `executeTestQueueLanes` now waits for capacity to
   return (Queue Admission Pressure QA, T22c G0). The durable ledger
   transaction is T22b2.
+
+## macOS Available-Memory QA (T22d)
+
+`scripts/sanad_dev/AGENTS.md` §12 owns the durable laws. This section records
+the cause of the queue job 38/40 refusals and the evidence for the fix.
+Owner: `scripts/sanad_dev/lib/src/developer/developer_test_admission.dart`
+(`parseMacOsVmStatHeadroom` and `macOsAvailableMemoryBytes`).
+
+- Recorded defect (`.git/sanad-test-queue/logs/38.log`, `40.log`, 16 GiB Mac):
+  job 38 `memory=34714419 memory_reserve=3435973837 wait="capacity-unavailable:
+  memory-pressure-2"`; job 40 `memory=792048435 memory_reserve=3435973837
+  wait="no-capacity:agent"`; job 39 was granted one Agent run at
+  `memory=1701933875`.
+- Exact cause: the macOS probe reported only `(Pages free + Pages inactive) ×
+  page size`. That is not "free only" (inactive was already counted), but it
+  discarded active and speculative pages and the kernel's own available
+  figure. On macOS the kernel's available pages are `active + inactive + free
+  + speculative` (`AVAILABLE_NON_COMPRESSED_MEMORY`, XNU `osfmk/vm/vm_page.h`),
+  and `vm_pressure_response` (`osfmk/vm/vm_pageout.c`) turns them into
+  `kern.memorystatus_level`, the percentage `memory_pressure(8)` prints. At
+  job 40's recorded 3.94 GiB free+inactive the budget after reserve was 0.74
+  GiB, below one 1.5 GiB Agent run; the recorded 38-48% level is 6.1-7.7 GiB.
+- Reserve: `memory_reserve=3435973837` is not a fixed 3.4 GB constant. It is
+  `max(2 GiB, ceil(20% of 16 GiB))`; 8 GiB keeps the 2 GiB floor. It is
+  unchanged and documented as proportional.
+- Fix and fixtures: available is the larger of the kernel level percentage of
+  `hw.memsize` and the validated free+inactive floor; a missing level falls
+  back to the floor and a missing vm_stat reading stays unknown. The pressure
+  level remains a separate veto. Tests use a recorded `vm_stat` sample (page
+  size 16384) with `memory_pressure` 45%, and the job 40 reconstruction
+  (free+inactive = `792048435 + 3435973837`, level 38%): the floor alone
+  reproduces `no-capacity:agent`, the kernel figure grants one Agent run, and
+  pressure level 2 still denies with `memory-pressure-2`.
+- Red-before: the new tests failed analysis with eight undefined-function
+errors before the probe existed; after the fix the focused lane file passes
+(41 tests) and `fvm dart analyze` reports no issues. The live pressure-2 veto
+observed while this task ran matches job 38's class and was not bypassed.
 
 ## Admission Ledger QA (T22b2)
 
