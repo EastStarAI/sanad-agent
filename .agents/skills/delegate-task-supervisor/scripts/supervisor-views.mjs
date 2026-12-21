@@ -286,14 +286,30 @@ function resolveSessionDetails(task, manifest) {
   };
 }
 
+function formatRouteEnd(route) {
+  if (!route) return '?';
+  return `provider=${route.providerInstanceId ?? route.provider ?? '-'}`
+    + ` model=${route.model ?? '-'}`;
+}
+
 function formatRouteLine(task) {
   const flags = task.routeFlags;
   const parts = [];
   if (flags?.provider) parts.push(`--provider ${flags.provider}`);
   if (flags?.model) parts.push(`--model ${flags.model}`);
   if (flags?.thinkingMode) parts.push(`--thinking-mode ${flags.thinkingMode}`);
-  if (parts.length) return parts.join(' ');
-  return task.routeKept === true ? 'none — session route kept' : '-';
+  // A settled attempt that reported a different route than the session held is
+  // the one route fact an operator must not have to open the journal for.
+  const change = task.routeChange;
+  const changeLine = change
+    ? `route changed at attempt ${change.attempt ?? '?'}:`
+      + ` ${formatRouteEnd(change.fromRoute)} -> ${formatRouteEnd(change.toRoute)}`
+    : null;
+  if (parts.length) return changeLine ? `${parts.join(' ')} (${changeLine})` : parts.join(' ');
+  if (task.routeKept === true) {
+    return changeLine ? `none — session route kept (${changeLine})` : 'none — session route kept';
+  }
+  return changeLine ?? '-';
 }
 
 function formatSessionFooter(details) {

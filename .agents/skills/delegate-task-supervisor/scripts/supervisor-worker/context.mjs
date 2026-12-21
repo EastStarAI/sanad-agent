@@ -42,6 +42,8 @@ import {
   integerOption,
   publicTask,
   readJson,
+  routeChange,
+  routeEnd,
   runPaths,
   sessionPin,
   withRunPaths,
@@ -255,6 +257,38 @@ export function createWorkerContext(options) {
     return event;
   };
 
+  // One attempt's settled route is compared with the route the same session
+  // held before it. A continued attempt resends no route flags, so a differing
+  // result is the only local evidence of a switch: journal both ends once per
+  // attempt (with routeKept) and keep the change visible in status.
+  const recordRouteChange = (task, { attempt, digest, finishedAt }) => {
+    const state = task ? manifest.tasks[task.id] : null;
+    if (!state || state.routeChange?.attempt === attempt) return null;
+    const history = [...(state.attempts ?? [])]
+      .filter((entry) => entry.attempt !== attempt && entry.result);
+    history.sort((a, b) => a.attempt - b.attempt);
+    const previousRoute = history.length
+      ? routeEnd(history[history.length - 1].result)
+      : routeEnd(state.route);
+    const expectedRoute = state.routeKept === true ? previousRoute : state.routeFlags;
+    const change = routeChange(expectedRoute, digest);
+    if (!change) return null;
+    state.routeChange = {
+      attempt,
+      routeKept: state.routeKept === true,
+      at: finishedAt,
+      ...change,
+    };
+    notice(task, 'route_changed', {
+      attempt,
+      routeKept: state.routeKept === true,
+      fromRoute: change.fromRoute,
+      toRoute: change.toRoute,
+      changed: change.changed,
+    });
+    return change;
+  };
+
   // The four writers are the context's only executable surface: every owner
   // journals through them, and none of them keeps a private copy of the run
   // record or the sequence.
@@ -262,6 +296,7 @@ export function createWorkerContext(options) {
   ctx.persistTasks = persistTasks;
   ctx.transition = transition;
   ctx.notice = notice;
+  ctx.recordRouteChange = recordRouteChange;
 
   return ctx;
 }

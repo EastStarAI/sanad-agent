@@ -411,6 +411,10 @@ function lastDiagnosticLine(path) {
           result: digest,
         },
       ];
+      // A continued attempt resends no route flags, so a result naming another
+      // route is the only local evidence of a switch. The shared owner journals
+      // both ends and keeps the change visible in status.
+      ctx.recordRouteChange(task, { attempt: attemptNumber, digest, finishedAt });
       ctx.persist();
     }
 
