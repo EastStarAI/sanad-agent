@@ -1,9 +1,9 @@
 ---
 title: "Task 142 T22b2 — Admission Ledger"
 description: "One owner-only machine-wide admission ledger shared by the queue and the shared runner: stable lock, atomic durable writes, reservations, bounded backoff and queue progress (T22b subplan slice 2, T22 critique gate 4)."
-status: active
-current_gate: "G1"
-remaining_estimate: "3 gates"
+status: done
+current_gate: "done"
+remaining_estimate: "none"
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 size_class: M
@@ -47,40 +47,47 @@ ones.
 ## Gates
 
 ### G1 — Ledger implementation
-- [ ] Implement the owner-only ledger: stable lock file, atomic durable writes, reservation
+- [x] Implement the owner-only ledger: stable lock file, atomic durable writes, reservation
   fields, bounded backoff, a common pending order, and an in-process mutex where callers can
   overlap.
-- [ ] Serialize reclaim, final sampling, fit and durable reservation as one transaction, and
+- [x] Serialize reclaim, final sampling, fit and durable reservation as one transaction, and
   never wait for a child while holding the lock.
+  - R2 (review warning 2): reopened; an unsafe ledger directory is a denial (`unsafe-ledger-directory`) instead of a leaked `SecureRuntimeFileException`, covered by a symlinked-root test.
+  - R2 (review suggestion 1): an existing but empty ledger file is `ledger-malformed`; only a missing ledger is the empty document.
+  - R2 (review suggestion 3): a proposal whose ceiling is zero or negative never reserves capacity from other requests.
+  - R2 (review suggestion 4): the lock file mode is re-restricted on every acquisition, since a recreated lock starts with the default mode.
 
 ### G2 — Concurrent-process tests
-- [ ] Tests with concurrent distinct processes (and same-process callers if applicable): the
+- [x] Tests with concurrent distinct processes (and same-process callers if applicable): the
   combined memory/core total or a same-build-path reservation can never be exceeded.
-- [ ] A third runner and a queue contender both fit or wait; hold/release works; the queue
+- [x] A third runner and a queue contender both fit or wait; hold/release works; the queue
   makes bounded progress against a stream of small runner grants; writer interruption leaves
   atomic state.
+  - R2 (review warning 3): reopened; the killed-writer test waits for one complete transaction before the kill and asserts the surviving document parses, so it can no longer pass vacuously.
+  - R2 (review suggestion 2): heartbeat refresh of `heartbeat_at` and its `false` result for an unknown run id are covered.
 
 ### G3 — Verification and delivery
-- [ ] Bounded analyzer, focused `scripts/sanad_dev` tests through `sanad-dev test`,
+- [x] Bounded analyzer, focused `scripts/sanad_dev` tests through `sanad-dev test`,
   `git diff --check`.
-- [ ] Update `scripts/sanad_dev/AGENTS.md` §12 and `docs/qa_maintenance/local_test_queue_qa.md`
+- [x] Update `scripts/sanad_dev/AGENTS.md` §12 and `docs/qa_maintenance/local_test_queue_qa.md`
   for the ledger and the cutover.
-- [ ] Merge the latest `plan/142-agentic-workflow`, rerun checks, move this task file to
+- [x] Merge the latest `plan/142-agentic-workflow`, rerun checks, move this task file to
   `docs/plans/tasks/done/`, update `docs/llms.txt`, push the branch to the allowed remote.
+  - R2 (review warning 1): the T22b subplan slice index points at the delivered task and checks its slice box.
 
 ## Acceptance Criteria
 
-- [ ] Given concurrent queue and runner contenders, then the sum of granted costs never
+- [x] Given concurrent queue and runner contenders, then the sum of granted costs never
   exceeds the memory or core budget and a queue job is not starved by small runner grants.
-- [ ] Given a writer interrupted mid-transaction, then the next reader sees either the old or
+- [x] Given a writer interrupted mid-transaction, then the next reader sees either the old or
   the new complete state, never a torn ledger.
-- [ ] Automated tests use throwaway roots, never the live ledger.
+- [x] Automated tests use throwaway roots, never the live ledger.
 
 ## Definition of Done
 
-- [ ] Focused tests through `sanad-dev test`; analyzer clean; `git diff --check` clean.
-- [ ] No live ledger touched and no queue/runner integration started.
-- [ ] Docs updated and the task file moved to `docs/plans/tasks/done/` with `docs/llms.txt`.
+- [x] Focused tests through `sanad-dev test`; analyzer clean; `git diff --check` clean.
+- [x] No live ledger touched and no queue/runner integration started.
+- [x] Docs updated and the task file moved to `docs/plans/tasks/done/` with `docs/llms.txt`.
 
 ## Follow-ups
 
