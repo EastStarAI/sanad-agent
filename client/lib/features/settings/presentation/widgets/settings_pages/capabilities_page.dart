@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/mcp/presentation/screens/connectors_tab_screen.dart';
+import 'package:sanad_client/features/settings/data/tool_groups_client.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 import '../../../domain/capabilities_tab.dart';
@@ -14,8 +15,7 @@ export '../../../domain/capabilities_tab.dart';
 ///
 /// Each tab keeps the state ownership of the surface it renders: the Skills
 /// page, the connectors tab, and the Tools tab own their reads, drafts, and
-/// polling, and the page passes each one the device plus, for the
-/// workspace-scoped Tools tab, the inspected workspace.
+/// polling, and the page passes each one the device plus the scope it writes.
 class CapabilitiesPage extends StatefulWidget {
   const CapabilitiesPage({
     super.key,
@@ -23,16 +23,20 @@ class CapabilitiesPage extends StatefulWidget {
     this.initialTab = CapabilityTab.skills,
     this.workspaceId,
     this.workspaceName,
+    this.scope = ToolControlScope.workspace,
     this.onTabChanged,
   });
 
   final DeviceConfig device;
 
-  /// The workspace whose tool groups the Tools tab reads and writes.
+  /// The workspace whose narrowing this surface reads and writes.
   final String? workspaceId;
 
   /// Display name of [workspaceId], so the Tools tab names its scope.
   final String? workspaceName;
+
+  /// Whether this page edits the device baseline or a workspace's narrowing.
+  final ToolControlScope scope;
 
   /// The tab the page opens on. The selection is not persisted across launches.
   final CapabilityTab initialTab;
@@ -139,13 +143,19 @@ class _CapabilitiesPageState extends State<CapabilitiesPage> with SingleTickerPr
               child: TabBarView(
                 controller: _controller,
                 children: [
-                  SkillsPage(device: widget.device),
+                  SkillsPage(
+                    device: widget.device,
+                    workspaceId: widget.workspaceId,
+                    workspaceName: widget.workspaceName,
+                    scope: widget.scope,
+                  ),
                   ConnectorsTabScreen(device: widget.device),
                   CapabilityToolsTab(
                     device: widget.device,
                     compact: compact,
                     workspaceId: widget.workspaceId,
                     workspaceName: widget.workspaceName,
+                    scope: widget.scope,
                     onOpenConnectors: () => _selectTab(CapabilityTab.connectors),
                   ),
                 ],

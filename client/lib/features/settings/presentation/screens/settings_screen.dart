@@ -12,6 +12,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/workspa
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
+import 'package:sanad_client/features/settings/data/tool_groups_client.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
@@ -404,10 +405,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     DeviceWorkspace? workspace,
     DeviceWorkspace? fallbackWorkspace,
   ) {
-    // Core tool groups are workspace-scoped. The selected workspace owns them;
-    // with none selected the first one is used, so the Tools tab opens on a real
-    // scope instead of an empty one.
-    final toolGroupWorkspace = workspace ?? fallbackWorkspace;
     if (_destination == SettingsDestination.profile) return const ProfilePage();
     if (_destination == SettingsDestination.general) return const GeneralPage();
     if (_destination == SettingsDestination.sessionsDevices) {
@@ -433,8 +430,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         key: ValueKey('capabilities-${selected.id}'),
         device: selected,
         initialTab: _capabilitiesTab,
-        workspaceId: toolGroupWorkspace?.id,
-        workspaceName: toolGroupWorkspace?.name,
+        scope: ToolControlScope.global,
         onTabChanged: (tab) {
           _capabilitiesTab = tab;
           _tabMemory.remember(tab);

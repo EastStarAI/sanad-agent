@@ -290,7 +290,8 @@ void main() {
 
       await tester.tap(find.byKey(const Key('capabilities_tab_tools')));
       await _pumpFrames(tester);
-      expect(groupsClient.listCalls, 1);
+      // One read from Skills (its per-skill controls) and one from Tools.
+      expect(groupsClient.listCalls, 2);
       expect(settingsClient.loadCalls, 1);
       expect(mcpClient.listServersCalls, 2);
 
@@ -300,7 +301,8 @@ void main() {
 
       await tester.tap(find.byKey(const Key('capabilities_tab_tools')));
       await _pumpFrames(tester);
-      expect(groupsClient.listCalls, 1);
+      // Revisiting Tools issues no third read: both tabs stayed alive.
+      expect(groupsClient.listCalls, 2);
       expect(settingsClient.loadCalls, 1);
       expect(mcpClient.listServersCalls, 2);
     });
@@ -391,25 +393,25 @@ void main() {
       );
 
       await tester.pumpWidget(
-        _localized(SkillsPage(device: device, workspace: workspaceA)),
+        _localized(SkillsPage(device: device, workspaceId: workspaceA.id)),
       );
       await _pumpFrames(tester);
       expect(skillsClient.listCalls, 1);
 
       await tester.pumpWidget(
-        _localized(SkillsPage(device: device, workspace: workspaceA)),
+        _localized(SkillsPage(device: device, workspaceId: workspaceA.id)),
       );
       await _pumpFrames(tester);
       expect(skillsClient.listCalls, 1);
 
       await tester.pumpWidget(
-        _localized(SkillsPage(device: device, workspace: workspaceB)),
+        _localized(SkillsPage(device: device, workspaceId: workspaceB.id)),
       );
       await _pumpFrames(tester);
       expect(skillsClient.listCalls, 2);
 
       await tester.pumpWidget(
-        _localized(SkillsPage(device: otherDevice, workspace: workspaceB)),
+        _localized(SkillsPage(device: otherDevice, workspaceId: workspaceB.id)),
       );
       await _pumpFrames(tester);
       expect(skillsClient.listCalls, 3);
@@ -425,7 +427,7 @@ void main() {
       );
 
       final l10n = await AppLocalizations.delegate.load(const Locale('en'));
-      expect(find.text(l10n.capabilitiesToolGroupsCore), findsOneWidget);
+      expect(find.text(l10n.capabilitiesToolGroupsAgent), findsOneWidget);
       expect(find.byKey(const Key('capabilities_tool_group_core:files')), findsOneWidget);
       expect(find.byKey(const Key('capabilities_tool_group_core:shell')), findsOneWidget);
       expect(find.byKey(const Key('capabilities_tool_group_core:web_search')), findsOneWidget);
@@ -549,6 +551,95 @@ void main() {
       // a bulk action cannot race the single-toggle path over one document.
       expect(groupsClient.maxConcurrentWrites, 1);
       expect(tester.widget<SwitchListTile>(switchFinder).onChanged, isNotNull);
+    });
+
+    testWidgets('global scope reads and writes the device baseline', (
+      tester,
+    ) async {
+      await _pumpPage(
+        tester,
+        initialTab: CapabilityTab.tools,
+        size: const Size(1200, 1200),
+        scope: ToolControlScope.global,
+      );
+
+      expect(groupsClient.lastScope, ToolControlScope.global);
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      expect(
+        find.text(l10n.capabilitiesToolGroupsGlobalScope),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.byKey(const Key('capabilities_tool_group_core:shell')),
+      );
+      await _pumpFrames(tester);
+      await tester.tap(
+        find.byKey(const Key('capabilities_tool_group_switch_core:shell')),
+      );
+      await _pumpFrames(tester);
+
+      // The device baseline is the document this surface wrote, not a workspace.
+      expect(groupsClient.lastWriteScope, ToolControlScope.global);
+    });
+
+    testWidgets('a group the baseline switched off is locked in a workspace', (
+      tester,
+    ) async {
+      groupsClient.lockedGroups.add('shell');
+      await _pumpPage(
+        tester,
+        initialTab: CapabilityTab.tools,
+        size: const Size(1200, 1200),
+      );
+
+      await tester.tap(
+        find.byKey(const Key('capabilities_tool_group_core:shell')),
+      );
+      await _pumpFrames(tester);
+
+      final switchFinder = find.byKey(
+        const Key('capabilities_tool_group_switch_core:shell'),
+      );
+      // A workspace can only take capability away: the baseline owns the "on".
+      expect(tester.widget<SwitchListTile>(switchFinder).onChanged, isNull);
+      expect(
+        find.byKey(const Key('capabilities_tool_group_locked_note')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('skills report availability and lock a globally disabled skill', (
+      tester,
+    ) async {
+      skillsClient.entries = const [
+        DeviceSkillEntry(
+          name: 'release-notes',
+          origin: 'device',
+          active: true,
+          available: false,
+        ),
+      ];
+      groupsClient.skillControls = const [
+        ToolGroupSkillEntry(
+          id: 'release-notes',
+          enabled: false,
+          globalEnabled: false,
+          workspaceEnabled: true,
+          locked: true,
+        ),
+      ];
+
+      await tester.pumpWidget(
+        _localized(SkillsPage(device: device, workspaceId: 'ws-1')),
+      );
+      await _pumpFrames(tester);
+
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      // Availability is the effective answer the inventory already reports.
+      expect(find.text(l10n.skillsUnavailable), findsOneWidget);
+      final switchFinder = find.byKey(const Key('skill_switch_release-notes'));
+      expect(tester.widget<Switch>(switchFinder).onChanged, isNull);
     });
   });
 
@@ -724,6 +815,7 @@ Future<void> _pumpPage(
   WidgetTester tester, {
   CapabilityTab initialTab = CapabilityTab.skills,
   Size size = const Size(1200, 1200),
+  ToolControlScope scope = ToolControlScope.workspace,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -749,6 +841,7 @@ Future<void> _pumpPage(
               initialTab: initialTab,
               workspaceId: 'ws-1',
               workspaceName: 'Demo workspace',
+              scope: scope,
             ),
           ),
         ),
@@ -768,6 +861,7 @@ Future<void> _pumpToolsTab(
   WidgetTester tester,
   DeviceConfig device, {
   String? workspaceId = 'ws-1',
+  ToolControlScope scope = ToolControlScope.workspace,
 }) async {
   tester.view.physicalSize = const Size(1200, 1200);
   tester.view.devicePixelRatio = 1;
@@ -786,6 +880,7 @@ Future<void> _pumpToolsTab(
               compact: false,
               workspaceId: workspaceId,
               workspaceName: 'Demo workspace',
+              scope: scope,
             ),
           ),
         ),
@@ -886,7 +981,7 @@ class _StubSkillsClient extends DeviceSkillsClient {
   _StubSkillsClient(DeviceConnectionCoordinator coordinator, this.entries)
     : super(DeviceCommandClient(connectionCoordinator: coordinator));
 
-  final List<DeviceSkillEntry> entries;
+  List<DeviceSkillEntry> entries;
   int listCalls = 0;
 
   @override
@@ -904,10 +999,19 @@ class _StubToolGroupsClient extends ToolGroupsClient {
   int listCalls = 0;
   int writeCalls = 0;
   String? lastWorkspaceId;
+  ToolControlScope? lastScope;
   String? lastWrittenGroupId;
+  ToolControlScope? lastWriteScope;
+  String? lastWrittenSkillId;
   final List<String> writtenGroupIds = [];
   final List<bool> writtenValues = [];
   bool failWrites = false;
+
+  /// Groups the baseline switched off, so a workspace reports them locked.
+  final Set<String> lockedGroups = {};
+
+  /// The per-skill controls the projection reports.
+  List<ToolGroupSkillEntry> skillControls = const [];
 
   /// How many writes are unanswered right now, and the worst overlap seen.
   ///
@@ -941,9 +1045,14 @@ class _StubToolGroupsClient extends ToolGroupsClient {
           id: entry.key,
           toolCount: _counts[entry.key] ?? 0,
           enabled: entry.value,
+          globalEnabled: !lockedGroups.contains(entry.key),
+          workspaceEnabled: entry.value,
+          locked: lockedGroups.contains(entry.key),
         ),
     ],
+    skills: skillControls,
     workspaceId: lastWorkspaceId,
+    scope: lastScope ?? ToolControlScope.workspace,
     canWrite: true,
     failClosed: false,
     unresolvedGroupIds: const {},
@@ -953,9 +1062,14 @@ class _StubToolGroupsClient extends ToolGroupsClient {
   Completer<ToolGroupSnapshot>? pendingRead;
 
   @override
-  Future<ToolGroupSnapshot> list(DeviceConfig device, {String? workspaceId}) {
+  Future<ToolGroupSnapshot> list(
+    DeviceConfig device, {
+    String? workspaceId,
+    ToolControlScope scope = ToolControlScope.workspace,
+  }) {
     listCalls++;
     lastWorkspaceId = workspaceId;
+    lastScope = scope;
     final pending = pendingRead;
     if (pending != null) return pending.future;
     return Future<ToolGroupSnapshot>.value(_projection());
@@ -967,6 +1081,10 @@ class _StubToolGroupsClient extends ToolGroupsClient {
     required String groupId,
     required bool enabled,
     String? workspaceId,
+    ToolControlScope scope = ToolControlScope.workspace,
+    String? toolId,
+    String? skillId,
+    String? connectorId,
   }) async {
     writeCalls++;
     inFlightWrites++;
@@ -975,6 +1093,8 @@ class _StubToolGroupsClient extends ToolGroupsClient {
     }
     lastWrittenGroupId = groupId;
     lastWorkspaceId = workspaceId;
+    lastWriteScope = scope;
+    lastWrittenSkillId = skillId;
     writtenGroupIds.add(groupId);
     writtenValues.add(enabled);
     try {

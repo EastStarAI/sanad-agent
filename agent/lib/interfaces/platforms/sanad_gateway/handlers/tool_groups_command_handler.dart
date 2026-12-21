@@ -6,14 +6,14 @@ import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.d
 
 import 'support/agent_event_envelope.dart';
 
-/// Handles the workspace tool-group surface: the groups and their tool counts,
-/// and the single-group write the Tools tab sends.
+/// Handles the tool-control surface: the group inventory with its effective
+/// state in one scope, and the scoped writes the Capabilities pages send.
 ///
-/// Group membership is derived here from the declared tool category, so the
-/// Client never maintains a second list of tools. The disabled set belongs to
-/// one workspace, and a write is refused for a caller that is not a device
-/// owner, for a group the daemon does not classify, and for a stored document
-/// this build cannot read.
+/// Group membership is derived here from the live tool classification, so the
+/// Client never maintains a second list of tools. Two documents are projected
+/// side by side: the agent-level baseline and the workspace narrowing. A
+/// workspace can only take capability away, so a group the baseline switched
+/// off is reported `locked` there instead of offering an override.
 class ToolGroupsCommandHandler {
   ToolGroupsCommandHandler({
     required LocalWorkspaceRuntimeService runtimeService,
@@ -27,17 +27,23 @@ class ToolGroupsCommandHandler {
   Future<Map<String, dynamic>> buildGroupsEnvelope(CanonicalEvent event) async {
     final requestId = event.payload['request_id'] as String?;
     final authority = _authority(event);
+    final scope = _scope(event.payload);
     final workspace = await _resolveWorkspace(event.payload);
-    final policy = workspace.path == null
-        ? ToolGroupPolicy.empty
-        : await _store.read(workspace.path);
+    final global = await _store.readGlobalPolicy();
+    final local = scope == ToolControlScope.workspace
+        ? await _store.readWorkspacePolicy(workspace.path)
+        : ToolGroupPolicy.empty;
+    final projection = await _project(
+      scope: scope,
+      workspace: workspace,
+      global: global,
+      local: local,
+      canWrite: _canWrite(authority, scope, workspace, global, local),
+    );
     return buildAgentEventEnvelope(
       CanonicalEvent(
         type: CanonicalEventTypes.toolsGroupsResult,
-        payload: {
-          'request_id': requestId,
-          ..._project(policy, workspace, canWrite: _canWrite(authority, workspace, policy)),
-        },
+        payload: {'request_id': requestId, ...projection},
       ),
     );
   }
@@ -61,34 +67,48 @@ class ToolGroupsCommandHandler {
       return _error(
         requestId,
         'forbidden',
-        'Changing tool groups requires a device owner turn.',
+        'Changing tool controls requires a device owner turn.',
       );
     }
+    final scope = _scope(event.payload);
     final workspace = await _resolveWorkspace(event.payload);
-    final path = workspace.path;
-    if (path == null) {
+    if (scope == ToolControlScope.workspace && workspace.path == null) {
       return _error(
         requestId,
         'workspace_required',
-        'Tool groups are stored per workspace, so a workspace is required.',
+        'Tool controls are stored per workspace, so a workspace is required.',
       );
     }
-    try {
-      final policy = await _store.setGroup(
-        path,
-        groupId: groupId,
-        enabled: enabled,
+    final toolId = _optional(event.payload['tool_id']);
+    final skillId = _optional(event.payload['skill_id']);
+    final connectorId = _optional(event.payload['connector_id']);
+    final targets = [
+      if (toolId != null) ToolControlTarget.tool,
+      if (skillId != null) ToolControlTarget.skill,
+      if (connectorId != null) ToolControlTarget.connector,
+    ];
+    if (targets.length > 1) {
+      return _error(
+        requestId,
+        'invalid_request',
+        'Only one of tool_id, skill_id, or connector_id may be set.',
       );
-      return buildAgentEventEnvelope(
-        CanonicalEvent(
-          type: CanonicalEventTypes.toolsSetGroupResult,
-          payload: {
-            'request_id': requestId,
-            'group_id': groupId,
-            'enabled': enabled,
-            ..._project(policy, workspace, canWrite: true),
-          },
-        ),
+    }
+    final target = targets.isEmpty ? ToolControlTarget.group : targets.single;
+    final targetId = switch (target) {
+      ToolControlTarget.group => groupId,
+      ToolControlTarget.tool => toolId!,
+      ToolControlTarget.skill => skillId!,
+      ToolControlTarget.connector => connectorId!,
+    };
+    try {
+      await _store.setControl(
+        target: target,
+        id: targetId,
+        enabled: enabled,
+        scope: scope,
+        workspacePath: workspace.path,
+        groupId: groupId,
       );
     } on UnknownToolGroupException {
       return _error(
@@ -96,52 +116,297 @@ class ToolGroupsCommandHandler {
         'unsupported_group',
         'This Agent does not classify that tool group.',
       );
+    } on ToolGroupNotSplittableException {
+      return _error(
+        requestId,
+        'group_not_splittable',
+        'That group is controlled as one switch; its tools are not editable '
+            'individually.',
+      );
+    } on ToolGroupLockedException {
+      return _error(
+        requestId,
+        'locked_by_global',
+        'That capability is turned off globally, so a workspace cannot turn '
+            'it on.',
+      );
     } on ToolGroupDocumentException {
       return _error(
         requestId,
         'unsupported_document',
-        'The stored tool group settings were written by a newer Agent.',
+        'The stored tool settings were written by a newer Agent.',
+      );
+    } on ArgumentError {
+      return _error(
+        requestId,
+        'invalid_request',
+        'The tool control request is incomplete.',
       );
     } catch (_) {
       return _error(
         requestId,
         'write_failed',
-        'The tool group setting could not be saved.',
+        'The tool setting could not be saved.',
       );
+    }
+
+    final global = await _store.readGlobalPolicy();
+    final local = scope == ToolControlScope.workspace
+        ? await _store.readWorkspacePolicy(workspace.path)
+        : ToolGroupPolicy.empty;
+    final projection = await _project(
+      scope: scope,
+      workspace: workspace,
+      global: global,
+      local: local,
+      canWrite: true,
+    );
+    return buildAgentEventEnvelope(
+      CanonicalEvent(
+        type: CanonicalEventTypes.toolsSetGroupResult,
+        payload: {
+          'request_id': requestId,
+          'group_id': groupId,
+          'target': target.name,
+          'target_id': targetId,
+          'enabled': enabled,
+          ...projection,
+        },
+      ),
+    );
+  }
+
+  /// The readable projection of one scope.
+  ///
+  /// Member counts come from the declared inventory; enforcement itself always
+  /// classifies the live tool specification. Dynamic members (installed skills,
+  /// connectors, platform tools) are counted from the live inventories.
+  Future<Map<String, dynamic>> _project({
+    required ToolControlScope scope,
+    required _WorkspaceTarget workspace,
+    required ToolGroupPolicy global,
+    required ToolGroupPolicy local,
+    required bool canWrite,
+  }) async {
+    final effective = global.narrowedBy(local);
+    final skills = await _skillEntries(workspace.id);
+    final servers = await _connectorEntries(workspace.path);
+    final isWorkspace = scope == ToolControlScope.workspace;
+
+    return {
+      'scope': scope.name,
+      'workspace_id': workspace.id,
+      'version': ToolGroupPolicy.schemaVersion,
+      'fail_closed': isWorkspace ? local.failClosed : global.failClosed,
+      'global_fail_closed': global.failClosed,
+      'unresolved_groups': _unresolved(global, local),
+      'can_write': canWrite,
+      'groups': [
+        for (final group in ToolGroups.catalog)
+          _projectGroup(
+            group: group,
+            global: global,
+            local: local,
+            effective: effective,
+            workspaceScope: isWorkspace,
+            skills: skills,
+          ),
+      ],
+      'connectors': [
+        for (final server in servers)
+          _projectConnector(
+            server: server,
+            global: global,
+            local: local,
+            workspaceScope: isWorkspace,
+          ),
+      ],
+      'skills': [
+        for (final skill in skills)
+          _projectSkill(
+            name: skill.name,
+            global: global,
+            local: local,
+            workspaceScope: isWorkspace,
+          ),
+      ],
+    };
+  }
+
+  Map<String, dynamic> _projectGroup({
+    required ToolGroupDefinition group,
+    required ToolGroupPolicy global,
+    required ToolGroupPolicy local,
+    required ToolGroupPolicy effective,
+    required bool workspaceScope,
+    required List<_SkillEntry> skills,
+  }) {
+    final memberIds = <String>[
+      for (final entry in ToolGroups.declaredTools.entries)
+        if (ToolGroups.groupIdForSpec(
+              ToolGroups.declaredSpec(entry.key, entry.value),
+            ) ==
+            group.id)
+          entry.key,
+      if (group.id == ToolGroups.skills)
+        for (final skill in skills) skill.name,
+    ];
+    final tools = <Map<String, dynamic>>[
+      for (final id in memberIds)
+        _projectTool(
+          group: group,
+          id: id,
+          global: global,
+          local: local,
+          workspaceScope: workspaceScope,
+        ),
+    ];
+    final globalEnabled = global.isGroupEnabled(group.id);
+    final localEnabled = local.isGroupEnabled(group.id);
+    return {
+      'id': group.id,
+      'kind': group.kind.wire,
+      'copy_key': group.copyKey,
+      'title': group.title,
+      'description': group.description,
+      'tool_count': memberIds.length,
+      'enabled': effective.isGroupEnabled(group.id),
+      'global_enabled': globalEnabled,
+      'workspace_enabled': localEnabled,
+      'locked': workspaceScope && !globalEnabled,
+      'tools': tools,
+    };
+  }
+
+  Map<String, dynamic> _projectTool({
+    required ToolGroupDefinition group,
+    required String id,
+    required ToolGroupPolicy global,
+    required ToolGroupPolicy local,
+    required bool workspaceScope,
+  }) {
+    final globalEnabled =
+        global.isGroupEnabled(group.id) &&
+        (group.isAllTogether || global.isToolKeyEnabled(id));
+    final localEnabled =
+        local.isGroupEnabled(group.id) &&
+        (group.isAllTogether || local.isToolKeyEnabled(id));
+    return {
+      'id': id,
+      'enabled': globalEnabled && localEnabled,
+      'global_enabled': globalEnabled,
+      'workspace_enabled': localEnabled,
+      'locked': workspaceScope && !globalEnabled,
+      'editable': !group.isAllTogether,
+    };
+  }
+
+  Map<String, dynamic> _projectConnector({
+    required _ConnectorEntry server,
+    required ToolGroupPolicy global,
+    required ToolGroupPolicy local,
+    required bool workspaceScope,
+  }) {
+    final globalEnabled =
+        server.ownerEnabled && global.isConnectorEnabled(server.name);
+    final localEnabled = local.isConnectorEnabled(server.name);
+    return {
+      'id': ToolGroups.connectorGroupId(server.name),
+      'name': server.name,
+      'enabled': globalEnabled && localEnabled,
+      'global_enabled': globalEnabled,
+      'workspace_enabled': localEnabled,
+      'locked': workspaceScope && !globalEnabled,
+      'owner_enabled': server.ownerEnabled,
+    };
+  }
+
+  Map<String, dynamic> _projectSkill({
+    required String name,
+    required ToolGroupPolicy global,
+    required ToolGroupPolicy local,
+    required bool workspaceScope,
+  }) {
+    final globalEnabled =
+        global.isGroupEnabled(ToolGroups.skills) &&
+        global.isSkillKeyEnabled(name);
+    final localEnabled =
+        local.isGroupEnabled(ToolGroups.skills) && local.isSkillKeyEnabled(name);
+    return {
+      'id': name,
+      'enabled': globalEnabled && localEnabled,
+      'global_enabled': globalEnabled,
+      'workspace_enabled': localEnabled,
+      'locked': workspaceScope && !globalEnabled,
+    };
+  }
+
+  Future<List<_SkillEntry>> _skillEntries(String workspaceId) async {
+    try {
+      final report = await _runtimeService.listSkills(
+        workspaceId: workspaceId.isEmpty ? null : workspaceId,
+      );
+      final raw = report['skills'];
+      if (raw is! List) return const [];
+      return [
+        for (final entry in raw)
+          if (entry is Map && entry['active'] == true)
+            _SkillEntry(name: entry['name']?.toString() ?? '')
+          else if (entry is Map && entry['name'] != null)
+            _SkillEntry(name: entry['name'].toString()),
+      ]..removeWhere((entry) => entry.name.isEmpty);
+    } catch (_) {
+      // A skills inventory that cannot be read is one empty section, not a
+      // reason to fail the whole capability projection.
+      return const [];
     }
   }
 
-  /// The readable projection of one workspace's policy.
-  ///
-  /// Member counts come from the declared core inventory, which the daemon
-  /// keeps current for tools a turn has not assembled yet; enforcement itself
-  /// always classifies the live tool specification.
-  Map<String, dynamic> _project(
-    ToolGroupPolicy policy,
-    _WorkspaceTarget workspace, {
-    required bool canWrite,
-  }) => {
-    'workspace_id': workspace.id,
-    'version': ToolGroupPolicy.schemaVersion,
-    'fail_closed': policy.failClosed,
-    'unresolved_groups': (policy.unresolvedGroupIds.toList()..sort()),
-    'can_write': canWrite,
-    'groups': [
-      for (final id in ToolGroups.coreGroupIds)
-        {
-          'id': id,
-          'kind': 'core',
-          'tool_count': ToolGroups.declaredToolCount(id),
-          'enabled': policy.isGroupEnabled(id),
-        },
-    ],
-  };
+  Future<List<_ConnectorEntry>> _connectorEntries(String? workspacePath) async {
+    try {
+      final servers = await _runtimeService.mcpRuntimeManager.listServers(
+        workspacePath: workspacePath,
+      );
+      return [
+        for (final server in servers)
+          _ConnectorEntry(
+            name: server.name,
+            ownerEnabled: server.enabled,
+          ),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  List<String> _unresolved(ToolGroupPolicy global, ToolGroupPolicy local) {
+    final ids = {
+      ...global.unresolvedGroupIds,
+      ...local.unresolvedGroupIds,
+    }.toList()..sort();
+    return ids;
+  }
 
   bool _canWrite(
     CommandAuthority authority,
+    ToolControlScope scope,
     _WorkspaceTarget workspace,
-    ToolGroupPolicy policy,
-  ) => authority.isOwner && workspace.path != null && !policy.failClosed;
+    ToolGroupPolicy global,
+    ToolGroupPolicy local,
+  ) {
+    if (!authority.isOwner) return false;
+    if (global.failClosed || local.failClosed) return false;
+    if (scope == ToolControlScope.global) return true;
+    return workspace.path != null;
+  }
+
+  ToolControlScope _scope(Map<String, dynamic> payload) =>
+      ToolControlScope.fromWire(payload['scope']);
+
+  String? _optional(Object? value) {
+    final text = value?.toString().trim() ?? '';
+    return text.isEmpty ? null : text;
+  }
 
   CommandAuthority _authority(CanonicalEvent event) =>
       CommandAuthority.fromStamped(event.payload[CommandAuthority.payloadKey]);
@@ -181,11 +446,24 @@ class ToolGroupsCommandHandler {
   );
 }
 
-/// The workspace a tool-group request names, and the folder its settings live
-/// beside.
+/// The workspace a tool-control request names, and the folder its settings
+/// live beside.
 class _WorkspaceTarget {
   const _WorkspaceTarget({required this.id, required this.path});
 
   final String id;
   final String? path;
+}
+
+class _SkillEntry {
+  const _SkillEntry({required this.name});
+
+  final String name;
+}
+
+class _ConnectorEntry {
+  const _ConnectorEntry({required this.name, required this.ownerEnabled});
+
+  final String name;
+  final bool ownerEnabled;
 }

@@ -24,30 +24,87 @@ LocalToolSpec _spec({
 );
 
 void main() {
-  group('core group classification', () {
-    test('derives membership from the declared category', () {
+  group('agent-owned group classification', () {
+    test('derives membership from the live spec, by name then category', () {
       expect(
-        ToolGroups.coreGroupForCategory('workspace_io'),
+        ToolGroups.groupIdForSpec(_spec(name: 'file_read', category: 'workspace_io')),
         ToolGroups.files,
       );
       expect(
-        ToolGroups.coreGroupForCategory('workspace_search'),
+        ToolGroups.groupIdForSpec(
+          _spec(name: 'search_grep', category: 'workspace_search'),
+        ),
         ToolGroups.files,
       );
       expect(
-        ToolGroups.coreGroupForCategory('shell_execution'),
+        ToolGroups.groupIdForSpec(
+          _spec(name: 'shell_execute', category: 'shell_execution'),
+        ),
         ToolGroups.shell,
       );
-      expect(ToolGroups.coreGroupForCategory('web'), ToolGroups.webSearch);
       expect(
-        ToolGroups.coreGroupForCategory('system_control'),
+        ToolGroups.groupIdForSpec(_spec(name: 'web_fetch', category: 'web')),
+        ToolGroups.webSearch,
+      );
+      expect(
+        ToolGroups.groupIdForSpec(
+          _spec(name: 'system_mouse', category: 'system_control'),
+        ),
         ToolGroups.computerUse,
       );
-      // A declared but ungrouped family joins no group.
-      expect(ToolGroups.coreGroupForCategory('system'), isNull);
-      expect(ToolGroups.coreGroupForCategory('skills'), isNull);
-      expect(ToolGroups.coreGroupForCategory('not_a_category'), isNull);
-      expect(ToolGroups.coreGroupForCategory(null), isNull);
+      // A broad declared category is refined by the tool's own name.
+      expect(
+        ToolGroups.groupIdForSpec(_spec(name: 'memory', category: 'core')),
+        ToolGroups.planningMemory,
+      );
+      expect(
+        ToolGroups.groupIdForSpec(
+          _spec(name: 'system_ask_user', category: 'system'),
+        ),
+        ToolGroups.interactionSecrets,
+      );
+      expect(
+        ToolGroups.groupIdForSpec(
+          _spec(name: 'host_capability_discovery', category: 'host_discovery'),
+        ),
+        ToolGroups.hostPlatform,
+      );
+      expect(
+        ToolGroups.groupIdForSpec(
+          _spec(name: 'tool_describe', category: 'tool_discovery'),
+        ),
+        ToolGroups.discovery,
+      );
+      // A platform tool belongs to the host/platform group.
+      expect(
+        ToolGroups.groupIdForSpec(
+          _spec(
+            name: 'client_capture',
+            category: 'platform',
+            source: const {'type': 'platform', 'id': 'client'},
+          ),
+        ),
+        ToolGroups.hostPlatform,
+      );
+    });
+
+    test('every agent tool lands in a group, and nothing disappears', () {
+      for (final entry in ToolGroups.declaredTools.entries) {
+        expect(
+          ToolGroups.groupIdForSpec(
+            ToolGroups.declaredSpec(entry.key, entry.value),
+          ),
+          isNotNull,
+          reason: '${entry.key} must be classified',
+        );
+      }
+      // A category this build has never seen is still controllable.
+      expect(
+        ToolGroups.groupIdForSpec(
+          _spec(name: 'brand_new_tool', category: 'not_a_category'),
+        ),
+        ToolGroups.other,
+      );
     });
 
     test('connector membership comes from the server namespace', () {
@@ -58,60 +115,97 @@ void main() {
         source: const {'type': 'mcp_server', 'id': 'demo'},
       );
       expect(ToolGroups.connectorName(connector), 'demo');
-      expect(ToolGroups.coreGroupForCategory(connector.category), isNull);
+      expect(ToolGroups.groupForSpec(connector), isNull);
       expect(
         ToolGroups.connectorName(_spec(name: 'file_read', category: 'workspace_io')),
         isNull,
       );
     });
 
-    test('every core tool count is declared, and every group has members', () {
-      for (final groupId in ToolGroups.coreGroupIds) {
-        expect(
-          ToolGroups.declaredToolCount(groupId),
-          greaterThan(0),
-          reason: '$groupId must be a group a tool actually declares',
-        );
+    test('group kinds are agent-owned and fixed', () {
+      expect(
+        ToolGroups.byId(ToolGroups.discovery)!.kind,
+        ToolGroupKind.allTogether,
+      );
+      for (final group in ToolGroups.catalog) {
+        if (group.id == ToolGroups.discovery) continue;
+        expect(group.kind, ToolGroupKind.perTool, reason: group.id);
       }
-      // The declared inventory is exactly the core classification, so a count is
-      // never taken from a tool family that belongs to no group.
-      for (final entry in ToolGroups.declaredCoreTools.entries) {
+      expect(ToolGroupKind.fromWire('all_together'), ToolGroupKind.allTogether);
+      expect(ToolGroupKind.fromWire('made_up'), isNull);
+    });
+
+    test('every group has a copy key, an English fallback, and members', () {
+      final copyKeys = <String>{};
+      for (final group in ToolGroups.catalog) {
+        expect(group.copyKey, isNotEmpty);
+        expect(copyKeys.add(group.copyKey), isTrue, reason: 'duplicate key');
+        expect(group.title, isNotEmpty);
+        expect(group.description, isNotEmpty);
+        if (group.id == ToolGroups.other) continue;
         expect(
-          ToolGroups.coreGroupForCategory(entry.value),
-          isNotNull,
-          reason: '${entry.key} declares an ungrouped category',
+          ToolGroups.declaredToolCount(group.id),
+          greaterThan(0),
+          reason: '${group.id} must be a group a tool actually declares',
         );
       }
     });
   });
 
-  group('tool group policy document', () {
-    test('a workspace with no block disables nothing', () {
+  group('tool control document', () {
+    test('a scope with no block disables nothing', () {
       final policy = ToolGroupPolicy.fromDocument(const {});
       expect(policy.isEmpty, isTrue);
       expect(policy.failClosed, isFalse);
       expect(policy.isGroupEnabled(ToolGroups.shell), isTrue);
+      expect(policy.allowsSkill('graphify'), isTrue);
+      expect(policy.allowsConnector('github'), isTrue);
     });
 
-    test('round-trips the switched-off set and keeps other settings', () {
+    test('round-trips every stored set and keeps other settings', () {
       const otherSettings = <String, dynamic>{
         'some_other_setting': {'kept': true},
       };
       final policy = ToolGroupPolicy.empty
           .withGroup(ToolGroups.shell, enabled: false)
-          .withGroup(ToolGroups.computerUse, enabled: false);
+          .withTool('web_fetch', enabled: false)
+          .withSkill('graphify', enabled: false)
+          .withConnector('github', enabled: false);
       final written = policy.writeInto(otherSettings);
 
       expect(written['some_other_setting'], {'kept': true});
-      final stored = Map<String, dynamic>.from(written['tool_groups'] as Map);
+      final stored = Map<String, dynamic>.from(
+        written[ToolGroupPolicy.documentKey] as Map,
+      );
       expect(stored['version'], ToolGroupPolicy.schemaVersion);
-      expect(stored['disabled'], [ToolGroups.computerUse, ToolGroups.shell]);
+      expect(stored['disabled'], [ToolGroups.shell]);
+      expect(stored['disabled_tools'], ['web_fetch']);
+      expect(stored['disabled_skills'], ['graphify']);
+      expect(stored['disabled_connectors'], ['github']);
 
       final reread = ToolGroupPolicy.fromDocument(written);
       expect(reread.failClosed, isFalse);
       expect(reread.isGroupEnabled(ToolGroups.shell), isFalse);
-      expect(reread.isGroupEnabled(ToolGroups.computerUse), isFalse);
+      expect(reread.isToolKeyEnabled('web_fetch'), isFalse);
+      expect(reread.isSkillKeyEnabled('graphify'), isFalse);
+      expect(reread.isConnectorEnabled('github'), isFalse);
       expect(reread.isGroupEnabled(ToolGroups.files), isTrue);
+    });
+
+    test('reads a version-1 document without widening it', () {
+      final policy = ToolGroupPolicy.fromDocument(const {
+        'tool_groups': {
+          'version': ToolGroupPolicy.legacySchemaVersion,
+          'disabled': ['shell'],
+        },
+      });
+      expect(policy.failClosed, isFalse);
+      expect(policy.isGroupEnabled(ToolGroups.shell), isFalse);
+      expect(policy.isGroupEnabled(ToolGroups.files), isTrue);
+      expect(policy.disabledTools, isEmpty);
+      // A workspace that only stored group decisions still narrows exactly
+      // those groups; a rewrite produces the current version.
+      expect(policy.toDocument()['version'], ToolGroupPolicy.schemaVersion);
     });
 
     test('an unversioned block is not guessed at', () {
@@ -119,20 +213,29 @@ void main() {
         'tool_groups': {'disabled': ['shell']},
       });
       expect(policy.failClosed, isTrue);
-      // Failing closed means every group it describes is off, not that the
-      // document is ignored.
-      for (final groupId in ToolGroups.coreGroupIds) {
+      for (final groupId in ToolGroups.groupIds) {
         expect(policy.isGroupEnabled(groupId), isFalse);
       }
+      expect(policy.allowsSkill('graphify'), isFalse);
     });
 
     test('a newer or malformed block never widens access', () {
       for (final block in <Object>[
         {'version': ToolGroupPolicy.schemaVersion + 1, 'disabled': <String>[]},
         {'version': 0, 'disabled': <String>[]},
-        {'version': 'one', 'disabled': <String>[]},
+        {'version': 'two', 'disabled': <String>[]},
         {'version': ToolGroupPolicy.schemaVersion, 'disabled': 'shell'},
         {'version': ToolGroupPolicy.schemaVersion, 'disabled': [1]},
+        {
+          'version': ToolGroupPolicy.schemaVersion,
+          'disabled': <String>[],
+          'disabled_tools': 'web_fetch',
+        },
+        {
+          'version': ToolGroupPolicy.schemaVersion,
+          'disabled': <String>[],
+          'disabled_skills': [null],
+        },
         'not a document',
       ]) {
         final policy = ToolGroupPolicy.fromDocument({'tool_groups': block});
@@ -158,25 +261,23 @@ void main() {
       final policy = ToolGroupPolicy.fromDocument(const {
         'tool_groups': {
           'version': ToolGroupPolicy.schemaVersion,
-          'disabled': ['shell', 'memory'],
+          'disabled': ['shell', 'retired_group'],
         },
       });
       expect(policy.failClosed, isFalse);
       expect(policy.isGroupEnabled(ToolGroups.shell), isFalse);
-      expect(policy.unresolvedGroupIds, {'memory'});
+      expect(policy.unresolvedGroupIds, {'retired_group'});
 
-      // The unclassified id survives the next write, so a newer build's decision
-      // is never dropped by this one.
       final rewritten = policy.withGroup(ToolGroups.files, enabled: false);
       expect(
         (rewritten.toDocument()['disabled'] as List).toSet(),
-        {'shell', 'memory', 'files'},
+        {'shell', 'retired_group', 'files'},
       );
     });
   });
 
   group('policy enforcement over a tool spec', () {
-    test('an untouched workspace offers everything, as before', () {
+    test('an untouched scope offers everything, as before', () {
       const policy = ToolGroupPolicy.empty;
       for (final category in [
         'workspace_io',
@@ -187,7 +288,7 @@ void main() {
         'not_a_category',
       ]) {
         expect(
-          policy.allows(_spec(name: 'tool_$category', category: category)),
+          policy.allowsSpec(_spec(name: 'tool_$category', category: category)),
           isTrue,
         );
       }
@@ -199,46 +300,142 @@ void main() {
         enabled: false,
       );
       expect(
-        policy.allows(_spec(name: 'shell_execute', category: 'shell_execution')),
+        policy.allowsSpec(
+          _spec(name: 'shell_execute', category: 'shell_execution'),
+        ),
         isFalse,
       );
       expect(
-        policy.allows(_spec(name: 'file_read', category: 'workspace_io')),
+        policy.allowsSpec(_spec(name: 'file_read', category: 'workspace_io')),
         isTrue,
       );
       expect(
-        policy.allows(_spec(name: 'web_search', category: 'web')),
+        policy.allowsSpec(_spec(name: 'web_search', category: 'web')),
         isTrue,
       );
     });
 
-    test('an unclassified family is not enabled while a group is off', () {
-      final policy = ToolGroupPolicy.empty.withGroup(
-        ToolGroups.files,
+    test('a per-tool key is remembered while its group is off', () {
+      var policy = ToolGroupPolicy.empty.withTool(
+        'web_fetch',
         enabled: false,
       );
       expect(
-        policy.allows(_spec(name: 'system_ask_user', category: 'system')),
-        isTrue,
-        reason: 'a known ungrouped family stays available',
-      );
-      expect(
-        policy.allows(_spec(name: 'captured_desktop_tool', category: 'desktop')),
+        policy.allowsSpec(_spec(name: 'web_fetch', category: 'web')),
         isFalse,
-        reason: 'a category the build cannot place fails closed',
       );
-      // A connector tool keeps its own owner.
+      // Switching the group off does not rewrite the member key.
+      policy = policy.withGroup(ToolGroups.webSearch, enabled: false);
+      expect(policy.isToolKeyEnabled('web_fetch'), isFalse);
+      // Switching it back on restores the remembered state.
+      policy = policy.withGroup(ToolGroups.webSearch, enabled: true);
       expect(
-        policy.allows(
-          _spec(
-            name: 'mcp__demo__read',
-            category: 'mcp',
-            serverName: 'demo',
-            source: const {'type': 'mcp_server', 'id': 'demo'},
-          ),
+        policy.allowsSpec(_spec(name: 'web_search', category: 'web')),
+        isTrue,
+      );
+      expect(
+        policy.allowsSpec(_spec(name: 'web_fetch', category: 'web')),
+        isFalse,
+      );
+    });
+
+    test('an all-together group is decided by the group alone', () {
+      final policy = ToolGroupPolicy.empty
+          .withTool('tool_call', enabled: false)
+          .withGroup(ToolGroups.discovery, enabled: false);
+      expect(
+        policy.allowsSpec(
+          _spec(name: 'tool_call', category: 'tool_discovery'),
+        ),
+        isFalse,
+      );
+      expect(
+        policy.allowsSpec(
+          _spec(name: 'tool_search', category: 'tool_discovery'),
+        ),
+        isFalse,
+      );
+      expect(
+        policy.withGroup(ToolGroups.discovery, enabled: true).allowsSpec(
+          _spec(name: 'tool_call', category: 'tool_discovery'),
         ),
         isTrue,
       );
+    });
+
+    test('connector tools follow the connector set, not a group', () {
+      final connector = _spec(
+        name: 'mcp__demo__read',
+        category: 'mcp',
+        serverName: 'demo',
+        source: const {'type': 'mcp_server', 'id': 'demo'},
+      );
+      expect(ToolGroupPolicy.empty.allowsSpec(connector), isTrue);
+      expect(
+        ToolGroupPolicy.empty
+            .withConnector('demo', enabled: false)
+            .allowsSpec(connector),
+        isFalse,
+      );
+      // A group switch never claims a connector tool.
+      expect(
+        ToolGroupPolicy.empty
+            .withGroup(ToolGroups.files, enabled: false)
+            .allowsSpec(connector),
+        isTrue,
+      );
+    });
+
+    test('a skill needs both its group and its own key', () {
+      final groupOff = ToolGroupPolicy.empty.withGroup(
+        ToolGroups.skills,
+        enabled: false,
+      );
+      expect(groupOff.allowsSkill('graphify'), isFalse);
+      final keyOff = ToolGroupPolicy.empty.withSkill(
+        'graphify',
+        enabled: false,
+      );
+      expect(keyOff.allowsSkill('graphify'), isFalse);
+      expect(keyOff.allowsSkill('other_skill'), isTrue);
+    });
+  });
+
+  group('workspace narrowing', () {
+    test('a workspace can only add disabled entries', () {
+      final global = ToolGroupPolicy.empty.withGroup(
+        ToolGroups.shell,
+        enabled: false,
+      );
+      final local = ToolGroupPolicy.empty
+          .withGroup(ToolGroups.files, enabled: false)
+          .withConnector('github', enabled: false);
+      final effective = global.narrowedBy(local);
+
+      expect(effective.isGroupEnabled(ToolGroups.shell), isFalse);
+      expect(effective.isGroupEnabled(ToolGroups.files), isFalse);
+      expect(effective.isGroupEnabled(ToolGroups.webSearch), isTrue);
+      expect(effective.isConnectorEnabled('github'), isFalse);
+      // The local document does not contain the global decision: turning the
+      // local switch back on cannot restore the shell.
+      expect(
+        local
+            .withGroup(ToolGroups.shell, enabled: true)
+            .narrowedBy(global)
+            .isGroupEnabled(ToolGroups.shell),
+        isFalse,
+      );
+    });
+
+    test('either document failing closed closes the union', () {
+      final unreadable = ToolGroupPolicy.fromDocument(const {
+        'tool_groups': {'version': 99},
+      });
+      expect(
+        ToolGroupPolicy.empty.narrowedBy(unreadable).failClosed,
+        isTrue,
+      );
+      expect(unreadable.narrowedBy(ToolGroupPolicy.empty).failClosed, isTrue);
     });
   });
 }

@@ -12,85 +12,21 @@ import 'package:sanad_client/features/settings/data/tool_groups_client.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
 
-/// Who contributes a tool group.
-enum CapabilityToolGroupKind { connector, core }
+import 'capability_tool_group_detail.dart';
+import 'capability_tool_group_models.dart';
 
-/// The core groups the Agent classifies, and the labels the Client gives them.
+/// The Tools tab: every agent tool group plus the connectors, in one scope.
 ///
-/// Membership is never declared here: the Agent derives each group from the
-/// category its tools declare and reports the groups and their sizes. This enum
-/// only names the ones the Client has copy for; a group the Client has no label
-/// for still renders, with its id as the label.
-enum CapabilityCoreToolGroup {
-  files('files'),
-  shell('shell'),
-  webSearch('web_search'),
-  computerUse('computer_use');
-
-  const CapabilityCoreToolGroup(this.id);
-
-  /// Stable, locale-independent identity used by keys and automation.
-  final String id;
-
-  String label(AppLocalizations l10n) => switch (this) {
-    CapabilityCoreToolGroup.files => l10n.capabilitiesCoreGroupFiles,
-    CapabilityCoreToolGroup.shell => l10n.capabilitiesCoreGroupShell,
-    CapabilityCoreToolGroup.webSearch => l10n.capabilitiesCoreGroupWebSearch,
-    CapabilityCoreToolGroup.computerUse => l10n.capabilitiesCoreGroupComputerUse,
-  };
-}
-
-/// The localized label of a core group id, falling back to the id itself so a
-/// newer Agent's group is never hidden behind an empty row.
-String coreToolGroupLabel(AppLocalizations l10n, String id) {
-  for (final group in CapabilityCoreToolGroup.values) {
-    if (group.id == id) return group.label(l10n);
-  }
-  return id;
-}
-
-/// One row of the Tools tab: a connector group or a core group.
-@immutable
-class CapabilityToolGroup {
-  const CapabilityToolGroup({
-    required this.id,
-    required this.label,
-    required this.kind,
-    required this.enabled,
-    this.toolCount,
-    this.canWrite = false,
-  });
-
-  /// Locale-independent identity, never derived from a translated label.
-  final String id;
-  final String label;
-  final CapabilityToolGroupKind kind;
-  final bool enabled;
-
-  /// How many tools the group contributes, when the owner reports a count.
-  final int? toolCount;
-
-  /// Whether this surface may switch the group.
-  final bool canWrite;
-
-  bool get isConnector => kind == CapabilityToolGroupKind.connector;
-
-  @override
-  bool operator ==(Object other) =>
-      other is CapabilityToolGroup && other.id == id && other.enabled == enabled;
-
-  @override
-  int get hashCode => Object.hash(id, enabled);
-}
-
-/// The Tools tab: the tool groups this device supports.
+/// Device-level Capabilities edits the global baseline ([scope] global); the
+/// workspace Capabilities tab reads the effective state and writes only the
+/// workspace narrowing ([scope] workspace). A group the baseline switched off is
+/// reported locked in a workspace instead of offering an override, because a
+/// workspace can only take capability away.
 ///
-/// Core groups come from the Agent, which derives them from the declared tool
-/// category, and their switches write the workspace-scoped disabled set. A
-/// connector group mirrors the enable state its connector owns; the single
-/// writable control for it stays in the Connectors tab, so this surface never
-/// duplicates it. Computer use keeps its one writable control — and its
-/// permission state and grant action — inside its own group row.
+/// Connector rows mirror the state their connector owns; the writable control
+/// for a connector's own enablement stays in the Connectors tab. What this
+/// surface adds for a connector is the workspace narrowing, which never touches
+/// connector configuration, credentials, or OAuth.
 class CapabilityToolsTab extends StatefulWidget {
   const CapabilityToolsTab({
     super.key,
@@ -98,6 +34,7 @@ class CapabilityToolsTab extends StatefulWidget {
     required this.compact,
     this.workspaceId,
     this.workspaceName,
+    this.scope = ToolControlScope.workspace,
     this.onOpenConnectors,
   });
 
@@ -106,14 +43,18 @@ class CapabilityToolsTab extends StatefulWidget {
   /// Compact widths push the group detail instead of rendering a side pane.
   final bool compact;
 
-  /// The workspace whose stored group set this surface reads and writes.
+  /// The workspace whose narrowing this surface reads and writes.
   ///
-  /// Tool groups are workspace-scoped, so a device with no workspace open has
-  /// nothing to switch; the tab then states that instead of inventing a scope.
+  /// A workspace-scoped surface with no workspace has nothing to switch; the
+  /// tab states that instead of inventing a scope. In global scope it is only
+  /// listing context for workspace-installed skills.
   final String? workspaceId;
 
   /// Display name of [workspaceId], for the section subtitle.
   final String? workspaceName;
+
+  /// Whether this surface writes the baseline or one workspace's narrowing.
+  final ToolControlScope scope;
 
   /// Switches the hosting capabilities page to the Connectors tab.
   final VoidCallback? onOpenConnectors;
@@ -134,13 +75,15 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
 
   DeviceSettingsSnapshot? _settings;
 
-  String? _selectedGroupId;
+  String? _selectedRowId;
 
   /// Tail of the write queue. Each toggle is a read-modify-write of one
-  /// workspace document, so two of them are never in flight together.
+  /// document, so two of them are never in flight together.
   Future<void> _writeTail = Future<void>.value();
-  final Set<String> _busyGroups = <String>{};
+  final Set<String> _busyRows = <String>{};
   bool _bulkRunning = false;
+
+  bool get _workspaceScope => widget.scope == ToolControlScope.workspace;
 
   @override
   bool get wantKeepAlive => true;
@@ -158,13 +101,14 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
       _snapshot = null;
       _groups = null;
       _settings = null;
-      _selectedGroupId = null;
+      _selectedRowId = null;
       _startForDevice();
       return;
     }
-    if (oldWidget.workspaceId != widget.workspaceId) {
+    if (oldWidget.workspaceId != widget.workspaceId ||
+        oldWidget.scope != widget.scope) {
       _groups = null;
-      _selectedGroupId = null;
+      _selectedRowId = null;
       if (widget.device.isOnline) _retry();
       return;
     }
@@ -196,6 +140,7 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
     unawaited(_fetchConnectors());
     _readGroups();
   }
+
   Future<void> _fetchConnectors() async {
     final client = context.read<McpRuntimeClient>();
     try {
@@ -231,6 +176,7 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
       final snapshot = await getIt<ToolGroupsClient>().list(
         widget.device,
         workspaceId: widget.workspaceId,
+        scope: widget.scope,
       );
       if (!mounted) return;
       setState(() {
@@ -261,91 +207,124 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
     }
   }
 
-  List<CapabilityToolGroup> _connectorGroups(AppLocalizations l10n) {
+  List<CapabilityToolRow> _connectorRows(AppLocalizations l10n) {
     final servers =
         _snapshot?.effective.servers ?? const <McpRuntimeServerEntry>[];
-    return <CapabilityToolGroup>[
+    return <CapabilityToolRow>[
       for (final entry in servers)
-        CapabilityToolGroup(
-          id: 'connector:${entry.name}',
-          label: entry.name,
-          kind: CapabilityToolGroupKind.connector,
-          enabled: entry.config.enabled,
+        CapabilityToolRow.fromConnector(
+          name: entry.name,
+          ownerEnabled: entry.config.enabled,
+          control: _groups?.connectorFor(entry.name),
+          canWrite: (_groups?.canWrite ?? false) && !_bulkRunning,
+          workspaceScope: _workspaceScope,
         ),
     ];
   }
 
-  List<CapabilityToolGroup> _coreGroups(AppLocalizations l10n) {
+  List<CapabilityToolRow> _agentRows(AppLocalizations l10n) {
     final snapshot = _groups;
-    if (snapshot == null) return const <CapabilityToolGroup>[];
-    return <CapabilityToolGroup>[
+    if (snapshot == null) return const <CapabilityToolRow>[];
+    return <CapabilityToolRow>[
       for (final entry in snapshot.groups)
-        CapabilityToolGroup(
-          id: 'core:${entry.id}',
-          label: coreToolGroupLabel(l10n, entry.id),
-          kind: CapabilityToolGroupKind.core,
-          enabled: entry.enabled,
-          toolCount: entry.toolCount,
+        CapabilityToolRow.fromGroup(
+          entry,
+          l10n: l10n,
           canWrite: snapshot.canWrite && !_bulkRunning,
+          workspaceScope: _workspaceScope,
         ),
     ];
   }
-
-  /// The daemon group id behind a surface id (`core:shell` → `shell`).
-  static String _daemonGroupId(CapabilityToolGroup group) =>
-      group.id.startsWith('core:') ? group.id.substring(5) : group.id;
 
   /// The one path every switch and every bulk action takes.
   ///
-  /// The row moves first and reverts to its previous value when the Agent
-  /// rejects the write, so the surface reports one authority: the stored set.
-  /// Writes are serialized because each one reads and rewrites one document.
-  Future<bool> _writeGroup(CapabilityToolGroup group, bool enabled) async {
-    final previous = !enabled;
+  /// The row moves first and reverts to the previous projection when the Agent
+  /// rejects the write, so the surface reports one authority: the stored
+  /// documents. Writes are serialized because each one reads and rewrites one
+  /// document.
+  Future<bool> _write({
+    required CapabilityToolRow row,
+    required bool enabled,
+    String? toolId,
+    String? skillId,
+    String? connectorId,
+    ToolGroupSnapshot? Function(ToolGroupSnapshot current)? optimistic,
+  }) async {
+    final previous = _groups;
     setState(() {
-      _groups = _groups?.withGroupEnabled(_daemonGroupId(group), enabled);
-      _busyGroups.add(group.id);
+      if (optimistic != null && _groups != null) {
+        _groups = optimistic(_groups!);
+      }
+      _busyRows.add(row.id);
     });
     final written = await _serialize(() async {
       try {
         final snapshot = await getIt<ToolGroupsClient>().setGroup(
           widget.device,
-          groupId: _daemonGroupId(group),
+          groupId: row.isConnector ? 'connector:${row.daemonId}' : row.daemonId,
           enabled: enabled,
           workspaceId: widget.workspaceId,
+          scope: widget.scope,
+          toolId: toolId,
+          skillId: skillId,
+          connectorId: connectorId,
         );
         if (mounted) setState(() => _groups = snapshot);
         return true;
       } catch (error) {
         if (mounted) {
-          setState(
-            () => _groups = _groups?.withGroupEnabled(
-              _daemonGroupId(group),
-              previous,
-            ),
-          );
+          setState(() => _groups = previous);
           ToastUtils.showError(context, _writeFailureMessage(error));
         }
         return false;
       } finally {
-        if (mounted) setState(() => _busyGroups.remove(group.id));
+        if (mounted) setState(() => _busyRows.remove(row.id));
       }
     });
     return written;
   }
 
-  /// Serializes one group write behind every write already queued.
+  Future<bool> _writeGroup(CapabilityToolRow row, bool enabled) => _write(
+    row: row,
+    enabled: enabled,
+    optimistic: (current) => current.withGroupEnabled(row.daemonId, enabled),
+  );
+
+  Future<bool> _writeMember(
+    CapabilityToolRow row,
+    ToolGroupMemberEntry member,
+    bool enabled,
+  ) => _write(
+    row: row,
+    enabled: enabled,
+    toolId: member.id,
+  );
+
+  Future<bool> _writeConnector(CapabilityToolRow row, bool enabled) => _write(
+    row: row,
+    enabled: enabled,
+    connectorId: row.daemonId,
+    optimistic: (current) =>
+        current.withConnectorEnabled(row.daemonId, enabled),
+  );
+
+  /// Serializes one write behind every write already queued.
   Future<T> _serialize<T>(Future<T> Function() action) {
     final completer = Completer<T>();
     final previous = _writeTail;
-    _writeTail = completer.future.then<void>((_) {}, onError: (Object _, StackTrace _) {});
-    unawaited(previous.whenComplete(() async {
-      try {
-        completer.complete(await action());
-      } catch (error, stackTrace) {
-        completer.completeError(error, stackTrace);
-      }
-    }));
+    _writeTail = completer.future.then<void>(
+      (_) {},
+      onError: (Object _, StackTrace _) {},
+    );
+    unawaited(
+      previous.whenComplete(() async {
+        try {
+          completer.complete(await action());
+        } catch (error, stackTrace) {
+          completer.completeError(error, stackTrace);
+        }
+      }),
+    );
     return completer.future;
   }
 
@@ -357,19 +336,25 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
         'forbidden' => l10n.capabilitiesToolGroupOwnerRequired,
         'workspace_required' => l10n.capabilitiesToolGroupsNoWorkspace,
         'unsupported_group' => l10n.capabilitiesToolGroupUnsupported,
+        'locked_by_global' => l10n.capabilitiesToolGroupLockedGlobally,
+        'group_not_splittable' => l10n.capabilitiesToolGroupOneSwitch,
         _ => l10n.capabilitiesToolGroupWriteFailed,
       };
     }
     return l10n.capabilitiesToolGroupWriteFailed;
   }
 
-  /// Enables or disables every core group through the single-toggle path.
-  Future<void> _writeAllCoreGroups(List<CapabilityToolGroup> groups, bool enabled) async {
-    final pending = groups.where((group) => group.enabled != enabled).toList();
+  /// Enables or disables every editable agent group through the single path.
+  Future<void> _writeAll(List<CapabilityToolRow> rows, bool enabled) async {
+    final pending = rows
+        .where((row) => !row.isConnector && !row.isAllTogether)
+        .where((row) => !row.locked)
+        .where((row) => row.enabled != enabled)
+        .toList();
     if (pending.isEmpty) return;
     setState(() => _bulkRunning = true);
-    for (final group in pending) {
-      await _writeGroup(group, enabled);
+    for (final row in pending) {
+      await _writeGroup(row, enabled);
     }
     if (mounted) setState(() => _bulkRunning = false);
   }
@@ -407,18 +392,25 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
     return l10n.capabilitiesComputerUseAccessDenied;
   }
 
-  void _openGroup(CapabilityToolGroup group) {
+  void _openRow(CapabilityToolRow row) {
     if (!widget.compact) {
-      setState(() => _selectedGroupId = group.id);
+      setState(() => _selectedRowId = row.id);
       return;
     }
     Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (routeContext) => _CapabilityToolGroupDetailPage(
-          group: group,
-          busy: _busyGroups.contains(group.id),
-          computerUse: _computerUseState,
-          onToggle: (value) => _writeGroup(group, value),
+        builder: (routeContext) => CapabilityToolGroupDetailPage(
+          row: row,
+          busy: _busyRows.contains(row.id),
+          workspaceScope: _workspaceScope,
+          onToggle: (value) => _writeGroup(row, value),
+          onMemberToggle: row.isAllTogether
+              ? null
+              : (member, value) => _writeMember(row, member, value),
+          onConnectorToggle: row.isConnector
+              ? (value) => _writeConnector(row, value)
+              : null,
+          computerUse: row.isConnector ? null : _computerUseState,
           onGrantAccess: _canGrantComputerUse ? _grantComputerUseAccess : null,
           onOpenConnectors: widget.onOpenConnectors == null
               ? null
@@ -447,12 +439,13 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
     );
   }
 
-  String? get _workspaceHint {
-    final snapshot = _groups;
+  String? get _scopeHint {
+    if (!_workspaceScope) return null;
     if (widget.workspaceId == null || widget.workspaceId!.trim().isEmpty) {
       return 'no_workspace';
     }
-    if (snapshot?.failClosed == true) return 'fail_closed';
+    if (_groups?.failClosed == true) return 'fail_closed';
+    if (_groups?.globalFailClosed == true) return 'global_fail_closed';
     return null;
   }
 
@@ -460,8 +453,8 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
   Widget build(BuildContext context) {
     super.build(context);
     final l10n = AppLocalizations.of(context)!;
-    final connectors = _connectorGroups(l10n);
-    final core = _coreGroups(l10n);
+    final connectors = _connectorRows(l10n);
+    final agent = _agentRows(l10n);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -473,17 +466,21 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
             children: [
               Text(
                 l10n.capabilitiesTabTools,
-                style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
+                style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
               ),
               const SizedBox(height: 4),
               Text(
                 l10n.capabilitiesToolsSubtitle(widget.device.name),
-                style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                ),
               ),
             ],
           ),
         ),
-        Expanded(child: _buildBody(context, l10n, connectors, core)),
+        Expanded(child: _buildBody(context, l10n, connectors, agent)),
       ],
     );
   }
@@ -491,8 +488,8 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
   Widget _buildBody(
     BuildContext context,
     AppLocalizations l10n,
-    List<CapabilityToolGroup> connectors,
-    List<CapabilityToolGroup> core,
+    List<CapabilityToolRow> connectors,
+    List<CapabilityToolRow> agent,
   ) {
     if (!widget.device.isOnline) {
       return _message(context, l10n.capabilitiesToolsOffline);
@@ -526,12 +523,14 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
       );
     }
 
-    final list = _buildGroupList(context, l10n, connectors, core);
+    final list = _buildRowList(context, l10n, connectors, agent);
     if (widget.compact) return list;
 
-    final selected = _selectedGroupId == null
+    final selected = _selectedRowId == null
         ? null
-        : [...connectors, ...core].where((group) => group.id == _selectedGroupId).firstOrNull;
+        : [...connectors, ...agent]
+            .where((row) => row.id == _selectedRowId)
+            .firstOrNull;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -544,15 +543,26 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
             child: selected == null
                 ? Text(
                     l10n.capabilitiesToolGroupSelectHint,
-                    style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
                   )
                 : CapabilityToolGroupDetail(
-                    group: selected,
-                    busy: _busyGroups.contains(selected.id),
-                    computerUse: selected.isConnector ? null : _computerUseState,
+                    row: selected,
+                    busy: _busyRows.contains(selected.id),
+                    workspaceScope: _workspaceScope,
                     onToggle: (value) => _writeGroup(selected, value),
-                    onGrantAccess:
-                        !selected.isConnector && _canGrantComputerUse
+                    onMemberToggle: selected.isAllTogether
+                        ? null
+                        : (member, value) =>
+                            _writeMember(selected, member, value),
+                    onConnectorToggle: selected.isConnector
+                        ? (value) => _writeConnector(selected, value)
+                        : null,
+                    computerUse: selected.isConnector
+                        ? null
+                        : _computerUseState,
+                    onGrantAccess: !selected.isConnector && _canGrantComputerUse
                         ? _grantComputerUseAccess
                         : null,
                     onOpenConnectors: widget.onOpenConnectors,
@@ -563,14 +573,14 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
     );
   }
 
-  Widget _buildGroupList(
+  Widget _buildRowList(
     BuildContext context,
     AppLocalizations l10n,
-    List<CapabilityToolGroup> connectors,
-    List<CapabilityToolGroup> core,
+    List<CapabilityToolRow> connectors,
+    List<CapabilityToolRow> agent,
   ) {
-    final hint = _workspaceHint;
-    final writable = core.any((group) => group.canWrite);
+    final hint = _scopeHint;
+    final writable = agent.any((row) => row.canWrite && !row.locked);
     return ListView(
       key: const Key('capabilities_tool_groups'),
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
@@ -581,18 +591,24 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             child: Text(
               l10n.capabilitiesToolGroupsEmptyConnectors,
-              style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
           ),
-        for (final group in connectors) _buildGroupRow(l10n, group),
-        _SectionLabel(l10n.capabilitiesToolGroupsCore),
+        for (final row in connectors) _buildRow(l10n, row),
+        _SectionLabel(l10n.capabilitiesToolGroupsAgent),
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
           child: Text(
             switch (hint) {
               'no_workspace' => l10n.capabilitiesToolGroupsNoWorkspace,
               'fail_closed' => l10n.capabilitiesToolGroupNewerAgent,
-              _ => l10n.capabilitiesToolGroupsWorkspace(widget.workspaceName ?? ''),
+              'global_fail_closed' => l10n.capabilitiesToolGroupNewerAgent,
+              _ when _workspaceScope => l10n.capabilitiesToolGroupsWorkspace(
+                widget.workspaceName ?? '',
+              ),
+              _ => l10n.capabilitiesToolGroupsGlobalScope,
             },
             key: const Key('capabilities_tool_groups_scope'),
             style: TextStyle(
@@ -601,12 +617,14 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
             ),
           ),
         ),
-        if (core.isEmpty)
+        if (agent.isEmpty)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
             child: Text(
-              l10n.capabilitiesToolGroupsEmptyCore,
-              style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
+              l10n.capabilitiesToolGroupsEmptyAgent,
+              style: TextStyle(
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
             ),
           )
         else
@@ -618,45 +636,43 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
                 TextButton(
                   key: const Key('capabilities_tool_groups_enable_all'),
                   onPressed: writable && !_bulkRunning
-                      ? () => unawaited(_writeAllCoreGroups(core, true))
+                      ? () => unawaited(_writeAll(agent, true))
                       : null,
                   child: Text(l10n.capabilitiesToolGroupsEnableAll),
                 ),
                 TextButton(
                   key: const Key('capabilities_tool_groups_disable_all'),
                   onPressed: writable && !_bulkRunning
-                      ? () => unawaited(_writeAllCoreGroups(core, false))
+                      ? () => unawaited(_writeAll(agent, false))
                       : null,
                   child: Text(l10n.capabilitiesToolGroupsDisableAll),
                 ),
               ],
             ),
           ),
-        for (final group in core) _buildGroupRow(l10n, group),
+        for (final row in agent) _buildRow(l10n, row),
       ],
     );
   }
 
-  Widget _buildGroupRow(AppLocalizations l10n, CapabilityToolGroup group) {
-    final busy = _busyGroups.contains(group.id);
+  Widget _buildRow(AppLocalizations l10n, CapabilityToolRow row) {
+    final busy = _busyRows.contains(row.id);
     return ListTile(
-      key: Key('capabilities_tool_group_${group.id}'),
+      key: Key('capabilities_tool_group_${row.id}'),
       dense: true,
-      selected: !widget.compact && _selectedGroupId == group.id,
+      selected: !widget.compact && _selectedRowId == row.id,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       leading: Icon(
-        group.isConnector
-            ? Icons.extension_outlined
-            : _coreGroupIcon(group.id),
+        toolGroupIcon(row.daemonId, connector: row.isConnector),
         size: 20,
       ),
-      title: Text(group.label, maxLines: 1, overflow: TextOverflow.ellipsis),
+      title: Text(row.label, maxLines: 1, overflow: TextOverflow.ellipsis),
       subtitle: Text(
-        group.isConnector
+        row.isConnector
             ? l10n.capabilitiesToolGroupConnector
-            : group.toolCount == null
-            ? l10n.capabilitiesToolGroupCore
-            : l10n.capabilitiesToolGroupToolCount(group.toolCount!),
+            : row.isAllTogether
+            ? l10n.capabilitiesToolGroupOneSwitch
+            : l10n.capabilitiesToolGroupToolCount(row.toolCount ?? 0),
       ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
@@ -670,26 +686,23 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
                 child: CircularProgressIndicator(strokeWidth: 2),
               ),
             ),
+          if (row.locked)
+            const Padding(
+              padding: EdgeInsets.only(right: 6),
+              child: Icon(Icons.lock_outline, size: 16),
+            ),
           Chip(
             label: Text(
-              group.enabled
+              row.enabled
                   ? l10n.capabilitiesToolGroupEnabled
                   : l10n.capabilitiesToolGroupDisabled,
             ),
           ),
         ],
       ),
-      onTap: () => _openGroup(group),
+      onTap: () => _openRow(row),
     );
   }
-
-  static IconData _coreGroupIcon(String id) => switch (id) {
-    'core:files' => Icons.folder_outlined,
-    'core:shell' => Icons.terminal_outlined,
-    'core:web_search' => Icons.travel_explore_outlined,
-    'core:computer_use' => Icons.desktop_windows_outlined,
-    _ => Icons.widgets_outlined,
-  };
 
   Widget _message(BuildContext context, String message) => Center(
     child: Padding(
@@ -701,275 +714,6 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
       ),
     ),
   );
-}
-
-/// The device state the computer-use group row reports beside its switch.
-@immutable
-class CapabilityComputerUseState {
-  const CapabilityComputerUseState({
-    required this.capabilityEnabled,
-    required this.permissionsGranted,
-    required this.managedExternally,
-  });
-
-  final bool capabilityEnabled;
-  final bool permissionsGranted;
-  final bool managedExternally;
-
-  /// The group can actually contribute computer-use tools on this device.
-  bool get available => capabilityEnabled && permissionsGranted;
-}
-
-/// The detail surface for one tool group.
-///
-/// It owns the group's switch: the list row states the value and this surface
-/// changes it, so one setting never has two writable controls. For computer use
-/// the same surface carries the permission state and the single grant action.
-class CapabilityToolGroupDetail extends StatelessWidget {
-  const CapabilityToolGroupDetail({
-    super.key,
-    required this.group,
-    required this.busy,
-    required this.onToggle,
-    this.computerUse,
-    this.onGrantAccess,
-    this.onOpenConnectors,
-  });
-
-  final CapabilityToolGroup group;
-  final bool busy;
-
-  /// Writes the group's new value and reports whether the Agent accepted it.
-  final Future<bool> Function(bool enabled) onToggle;
-  final CapabilityComputerUseState? computerUse;
-  final Future<void> Function()? onGrantAccess;
-  final VoidCallback? onOpenConnectors;
-
-  bool get _isComputerUse => group.id == 'core:computer_use';
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    final theme = Theme.of(context);
-    final state = _isComputerUse ? computerUse : null;
-    return Column(
-      key: const Key('capabilities_tool_group_detail'),
-      crossAxisAlignment: CrossAxisAlignment.start,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Text(
-          group.label,
-          style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 10),
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
-          children: [
-            Chip(
-              label: Text(
-                group.isConnector ? l10n.capabilitiesToolGroupConnector : l10n.capabilitiesToolGroupCore,
-              ),
-            ),
-            Chip(
-              label: Text(
-                group.enabled
-                    ? l10n.capabilitiesToolGroupEnabled
-                    : l10n.capabilitiesToolGroupDisabled,
-              ),
-            ),
-            if (group.toolCount != null)
-              Chip(label: Text(l10n.capabilitiesToolGroupToolCount(group.toolCount!))),
-          ],
-        ),
-        if (!group.isConnector) ...[
-          const SizedBox(height: 12),
-          SwitchListTile(
-            key: Key('capabilities_tool_group_switch_${group.id}'),
-            contentPadding: EdgeInsets.zero,
-            title: Text(l10n.capabilitiesToolGroupSwitchTitle),
-            subtitle: Text(l10n.capabilitiesToolGroupCoreNote),
-            value: group.enabled,
-            onChanged: group.canWrite && !busy
-                ? (value) => unawaited(onToggle(value))
-                : null,
-          ),
-        ],
-        if (state != null) ...[
-          const SizedBox(height: 8),
-          _ComputerUseAccess(
-            state: state,
-            busy: busy,
-            onGrantAccess: onGrantAccess,
-          ),
-        ],
-        const SizedBox(height: 12),
-        Text(
-          group.isConnector
-              ? l10n.capabilitiesToolGroupConnectorNote
-              : l10n.capabilitiesToolGroupCoreNote,
-          style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant),
-        ),
-        if (group.isConnector && onOpenConnectors != null) ...[
-          const SizedBox(height: 16),
-          FilledButton.tonalIcon(
-            key: const Key('capabilities_open_connectors_btn'),
-            onPressed: onOpenConnectors,
-            icon: const Icon(Icons.extension_outlined, size: 18),
-            label: Text(l10n.capabilitiesOpenConnectors),
-          ),
-        ],
-      ],
-    );
-  }
-}
-
-/// The computer-use permission state and its single grant action.
-class _ComputerUseAccess extends StatelessWidget {
-  const _ComputerUseAccess({
-    required this.state,
-    required this.busy,
-    this.onGrantAccess,
-  });
-
-  final CapabilityComputerUseState state;
-  final bool busy;
-  final Future<void> Function()? onGrantAccess;
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    final granted = state.permissionsGranted;
-    return Column(
-      key: const Key('capabilities_computer_use_access'),
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
-          children: [
-            Icon(
-              granted ? Icons.verified_user_outlined : Icons.lock_outline,
-              size: 18,
-            ),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                granted
-                    ? l10n.capabilitiesComputerUseAccessGranted
-                    : l10n.capabilitiesComputerUseAccessRequired,
-              ),
-            ),
-          ],
-        ),
-        if (!state.available) ...[
-          const SizedBox(height: 4),
-          Text(
-            state.managedExternally
-                ? l10n.capabilitiesComputerUseManagedExternally
-                : l10n.capabilitiesComputerUseCapabilityOff,
-            style: TextStyle(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-              fontSize: 12,
-            ),
-          ),
-        ],
-        const SizedBox(height: 8),
-        FilledButton.tonalIcon(
-          key: const Key('capabilities_computer_use_grant'),
-          onPressed: onGrantAccess == null || busy ? null : () => unawaited(onGrantAccess!()),
-          icon: const Icon(Icons.key_outlined, size: 18),
-          label: Text(l10n.capabilitiesComputerUseGrantAccess),
-        ),
-      ],
-    );
-  }
-}
-
-/// Pushed detail page used by compact capabilities layouts.
-///
-/// It keeps the group's value locally so a switch taken here is reflected
-/// without a second copy of the optimistic write: [CapabilityToolGroupDetail]
-/// reports the Agent's answer through [onToggle].
-class _CapabilityToolGroupDetailPage extends StatefulWidget {
-  const _CapabilityToolGroupDetailPage({
-    required this.group,
-    required this.busy,
-    required this.onToggle,
-    this.computerUse,
-    this.onGrantAccess,
-    this.onOpenConnectors,
-  });
-
-  final CapabilityToolGroup group;
-  final bool busy;
-  final Future<bool> Function(bool enabled) onToggle;
-  final CapabilityComputerUseState? computerUse;
-  final Future<void> Function()? onGrantAccess;
-  final VoidCallback? onOpenConnectors;
-
-  @override
-  State<_CapabilityToolGroupDetailPage> createState() =>
-      _CapabilityToolGroupDetailPageState();
-}
-
-class _CapabilityToolGroupDetailPageState
-    extends State<_CapabilityToolGroupDetailPage> {
-  late bool _enabled = widget.group.enabled;
-  bool _busy = false;
-
-  @override
-  void didUpdateWidget(_CapabilityToolGroupDetailPage oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.group.enabled != widget.group.enabled) {
-      _enabled = widget.group.enabled;
-    }
-  }
-
-  Future<bool> _toggle(bool value) async {
-    final previous = _enabled;
-    setState(() {
-      _enabled = value;
-      _busy = true;
-    });
-    final accepted = await widget.onToggle(value);
-    if (!mounted) return accepted;
-    setState(() {
-      _enabled = accepted ? value : previous;
-      _busy = false;
-    });
-    return accepted;
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-    return Scaffold(
-      backgroundColor: Colors.transparent,
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        title: Text(l10n.capabilitiesToolGroupDetails),
-      ),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(20, 16, 20, 24),
-          child: CapabilityToolGroupDetail(
-            group: CapabilityToolGroup(
-              id: widget.group.id,
-              label: widget.group.label,
-              kind: widget.group.kind,
-              enabled: _enabled,
-              toolCount: widget.group.toolCount,
-              canWrite: widget.group.canWrite,
-            ),
-            busy: _busy || widget.busy,
-            onToggle: _toggle,
-            computerUse: widget.computerUse,
-            onGrantAccess: widget.onGrantAccess,
-            onOpenConnectors: widget.onOpenConnectors,
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 class _SectionLabel extends StatelessWidget {

@@ -166,16 +166,23 @@ wrapped tool is, which the executor takes from the model-emitted target name.
 
 ## Tool Groups
 
-A workspace can switch a whole tool family off. Core groups are derived from the
-category each tool declares (`files`, `shell`, `web_search`, `computer_use`) and
-connector groups from the MCP server namespace; the disabled set is stored per
-workspace in the settings document the Agent Home owns, under the versioned
-`tool_groups` block. `LocalRuntimeCatalog` returns only allowed tools, and
-`ToolsRegistry` plus `ToolExecutionCoordinator` refuse a blocked name, so a group
-that is off reaches neither the model-facing payload nor execution. Connector
-groups keep their own per-server `enabled` and `disabledTools` state instead of
-appearing in that document. [Workspace Tool Groups](../technical/tool_groups.md)
-owns the design, protocol, and surface rules.
+A device and each of its workspaces can switch a whole tool family off. The Agent
+declares ten agent-owned groups (`files`, `shell`, `web_search`, `computer_use`,
+`planning_memory`, `skills`, `interaction_secrets`, `host_platform`, `discovery`,
+`other`) and derives membership from the live tool specification, never from a
+Client-side list. The same versioned `tool_groups` block is stored twice: the
+global baseline in the Agent Home's settings, and one workspace's narrowing in
+its settings document. Effective state is the baseline narrowed by the
+workspace, so a workspace can only take capability away.
+
+`LocalRuntimeCatalog` returns only allowed tools, and `ToolsRegistry` plus
+`ToolExecutionCoordinator` refuse a blocked name, so a group that is off reaches
+neither the model-facing payload nor execution. Skill loading and connector
+execution are enforced at their own owners as well. Connectors keep their own
+per-server `enabled` and `disabledTools` state; the tool documents only add a
+narrowing and never rewrite connector configuration. [Workspace Tool
+Control](../technical/tool_groups.md) owns the design, protocol, and surface
+rules.
 
 ## Tool Output Budgets
 

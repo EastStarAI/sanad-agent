@@ -7,6 +7,8 @@ import 'package:sanad_agent/capabilities/permissions/workspace_security_policy_r
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_oauth_service.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
+import 'package:sanad_agent/capabilities/registry/tool_group_store.dart';
+import 'package:sanad_agent/capabilities/registry/tool_groups.dart';
 import 'package:sanad_agent/capabilities/skills/skill_load_service.dart';
 import 'package:sanad_agent/capabilities/skills/skill_registry.dart';
 import 'package:sanad_agent/core/constants.dart';
@@ -40,9 +42,15 @@ class LocalWorkspaceRuntimeService {
     SkillLoadService? skillLoadService,
     McpRuntimeManager? mcpRuntimeManager,
     McpOAuthService? mcpOAuthService,
+    ToolGroupStore? toolGroupStore,
     SessionDB? sessionDb,
   }) : _sanadHomePath = sanadHomePath,
        _currentWorkingDirectory = currentWorkingDirectory,
+       _toolGroupStore =
+           toolGroupStore ??
+           ToolGroupStore(
+             settings: SanadSettingsStore(homeDirectoryPath: sanadHomePath),
+           ),
        _skillRegistry = skillRegistry ?? const SkillRegistry(),
        _skillLoadService =
            skillLoadService ??
@@ -106,6 +114,7 @@ class LocalWorkspaceRuntimeService {
   final SkillRegistry _skillRegistry;
   final SkillLoadService _skillLoadService;
   final McpRuntimeManager _mcpRuntimeManager;
+  final ToolGroupStore _toolGroupStore;
   final McpOAuthService _mcpOAuthService;
   final bool _ownsMcpRuntimeManager;
   final bool _ownsMcpOAuthService;
@@ -579,11 +588,60 @@ class LocalWorkspaceRuntimeService {
     final workspacePath = workspaceId == null
         ? null
         : await _resolveWorkspacePath(workspaceId);
+    final global = await _toolGroupStore.readGlobalPolicy();
+    final local = await _toolGroupStore.readWorkspacePolicy(workspacePath);
+    final policy = global.narrowedBy(local);
     final report = await _skillRegistry.list(
       workspacePath: workspacePath,
       includeShadowed: includeShadowed,
+      skillsEnabled: policy.isGroupEnabled(ToolGroups.skills),
+      disabledSkills: policy.disabledSkills,
     );
-    return report.toJson();
+    final json = report.toJson();
+    final skills = json['skills'];
+    if (skills is List) {
+      json['skills'] = [
+        for (final entry in skills)
+          if (entry is Map)
+            _withSkillScope(
+              Map<String, dynamic>.from(entry),
+              global: global,
+              local: local,
+            )
+          else
+            entry,
+      ];
+    }
+    json['tool_policy'] = {
+      'global_fail_closed': global.failClosed,
+      'workspace_fail_closed': local.failClosed,
+    };
+    return json;
+  }
+
+  /// Adds the two scope answers the Skills page needs beside one skill.
+  ///
+  /// The stored keys are reported separately from the effective availability
+  /// the report already carries, so a globally disabled skill is shown as
+  /// locked instead of as an off switch a workspace could turn on.
+  Map<String, dynamic> _withSkillScope(
+    Map<String, dynamic> entry, {
+    required ToolGroupPolicy global,
+    required ToolGroupPolicy local,
+  }) {
+    final name = entry['name']?.toString() ?? '';
+    final globalEnabled =
+        global.isGroupEnabled(ToolGroups.skills) &&
+        global.isSkillKeyEnabled(name);
+    final localEnabled =
+        local.isGroupEnabled(ToolGroups.skills) &&
+        local.isSkillKeyEnabled(name);
+    return {
+      ...entry,
+      'global_enabled': globalEnabled,
+      'workspace_enabled': localEnabled,
+      'locked': !globalEnabled,
+    };
   }
 
   Future<String> loadSkill({
@@ -594,9 +652,15 @@ class LocalWorkspaceRuntimeService {
     final resolvedWorkspacePath =
         workspacePath ??
         (workspaceId == null ? null : await _resolveWorkspacePath(workspaceId));
+    final policy = await _toolGroupStore.read(resolvedWorkspacePath);
+    if (!policy.allowsSkill(skill)) {
+      throw StateError("Skill '${skill.trim()}' is turned off.");
+    }
     return _skillLoadService.load(
       skill: skill,
       workspacePath: resolvedWorkspacePath,
+      skillsEnabled: policy.isGroupEnabled(ToolGroups.skills),
+      disabledSkills: policy.disabledSkills,
     );
   }
 

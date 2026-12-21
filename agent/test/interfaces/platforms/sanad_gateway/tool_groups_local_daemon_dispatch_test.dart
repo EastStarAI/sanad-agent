@@ -106,7 +106,7 @@ void main() {
       (payload['groups'] as List).cast<Map<String, dynamic>>().map(
         (group) => group['id'],
       ),
-      containsAll(ToolGroups.coreGroupIds),
+      containsAll(ToolGroups.groupIds),
     );
   });
 

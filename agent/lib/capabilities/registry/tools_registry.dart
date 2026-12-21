@@ -162,11 +162,24 @@ class ToolsRegistry {
   String? blockedReason(String name) {
     final spec = _specs[name];
     if (spec == null) return null;
-    if (_toolGroupPolicy.allows(spec)) return null;
-    final group = ToolGroups.coreGroupForCategory(spec.category) ?? 'unknown';
+    if (_toolGroupPolicy.allowsSpec(spec)) return null;
+    final connector = ToolGroups.connectorName(spec);
+    if (connector != null) {
+      return 'Tool $name belongs to the $connector connector, which is turned '
+          'off for this workspace.';
+    }
+    final group =
+        ToolGroups.groupForSpec(spec)?.id ?? ToolGroups.other;
     return 'Tool $name belongs to the $group tool group, which is turned off '
         'for this workspace.';
   }
+
+  /// Whether the deferred-tool discovery bridges are enabled.
+  ///
+  /// The bridges are ordinary members of the discovery group, so switching it
+  /// off withholds them from the payload and blocks deferred execution.
+  bool get isDiscoveryEnabled =>
+      _toolGroupPolicy.isGroupEnabled(ToolGroups.discovery);
 
   BaseTool? getTool(String name) {
     final canonicalName = _aliases[name] ?? name;
@@ -329,6 +342,10 @@ class ToolsRegistry {
     if (tool == null) return null;
     final spec = _specs[canonicalName];
     if (spec != null && isDeferrableSpec(spec)) {
+      // A deferred name is only routable while the discovery group that owns
+      // the call bridge is on. Otherwise the bridge itself is blocked and the
+      // name must fail closed like any other switched-off tool.
+      if (isToolBlocked(ReservedToolNames.call)) return null;
       final candidate = _tools[ReservedToolNames.call];
       if (candidate is DeferredCallBridge) {
         return ToolResolution(

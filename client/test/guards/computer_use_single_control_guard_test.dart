@@ -42,8 +42,10 @@ void main() {
 
     expect(
       switchSources,
-      ['lib/features/settings/presentation/widgets/settings_pages/capabilities_tools_tab.dart'],
-      reason: 'the group row owns the single computer-use switch',
+      [
+        'lib/features/settings/presentation/widgets/settings_pages/capability_tool_group_detail.dart',
+      ],
+      reason: 'the group detail owns the single computer-use switch',
     );
   });
 
@@ -59,18 +61,18 @@ void main() {
     expect(overview.contains('onOpenToolGroups'), isTrue);
   });
 
-  test('the Tools tab carries exactly one switch key template and one grant action', () {
-    final toolsTab = File(
-      'lib/features/settings/presentation/widgets/settings_pages/capabilities_tools_tab.dart',
+  test('the group detail carries exactly one switch key template and one grant action', () {
+    final detail = File(
+      'lib/features/settings/presentation/widgets/settings_pages/capability_tool_group_detail.dart',
     ).readAsStringSync();
 
     expect(
-      'capabilities_tool_group_switch_'.allMatches(toolsTab).length,
+      'capabilities_tool_group_switch_'.allMatches(detail).length,
       1,
       reason: 'one keyed switch per group, never a second writable control',
     );
     expect(
-      "Key('capabilities_computer_use_grant')".allMatches(toolsTab).length,
+      "Key('capabilities_computer_use_grant')".allMatches(detail).length,
       1,
     );
   });

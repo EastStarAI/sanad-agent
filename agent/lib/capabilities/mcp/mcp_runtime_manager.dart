@@ -14,6 +14,7 @@ import '../models/local_tool_spec.dart';
 import '../permissions/workspace_policy.dart';
 import '../permissions/workspace_policy_scope.dart';
 import '../permissions/workspace_policy_store.dart';
+import '../registry/tool_group_store.dart';
 import '../tools/base_tool.dart';
 import 'mcp_call_timeout.dart';
 import 'mcp_elicitation.dart';
@@ -47,6 +48,7 @@ class McpRuntimeManager {
     McpElicitationCanceller? onElicitationCancelled,
     Duration? elicitationTimeout,
     WorkspacePolicyStore? workspacePolicyStore,
+    ToolGroupStore? toolGroupStore,
     Duration? eraProbeTimeout,
     Duration? toolCallTimeout,
   }) : _settingsStore = settingsStore ?? const SanadSettingsStore(),
@@ -58,6 +60,7 @@ class McpRuntimeManager {
        _onElicitationCancelled = onElicitationCancelled,
        _elicitationTimeout = elicitationTimeout,
        _workspacePolicyStore = workspacePolicyStore ?? WorkspacePolicyStore(),
+       _toolGroupStore = toolGroupStore ?? ToolGroupStore(),
        _eraProbeTimeout = eraProbeTimeout ?? managedEraProbeTimeout,
        _toolCallTimeout = toolCallTimeout ?? managedToolCallTimeout;
 
@@ -102,6 +105,7 @@ class McpRuntimeManager {
   final McpElicitationCanceller? _onElicitationCancelled;
   final Duration? _elicitationTimeout;
   final WorkspacePolicyStore _workspacePolicyStore;
+  final ToolGroupStore _toolGroupStore;
   final Duration _eraProbeTimeout;
   final Duration _toolCallTimeout;
   final Map<String, DateTime> _refreshedOAuthExpiry = {};
@@ -179,6 +183,12 @@ class McpRuntimeManager {
     }
     if (!server.enabled) {
       throw StateError("MCP server '$serverName' is disabled.");
+    }
+    final toolPolicy = await _toolGroupStore.read(workspacePath);
+    if (!toolPolicy.allowsConnector(serverName)) {
+      throw StateError(
+        "MCP server '$serverName' is disabled in this workspace.",
+      );
     }
     if (!server.isToolSelected(toolName)) {
       // The two owners are named separately: an exact-name disable is a user

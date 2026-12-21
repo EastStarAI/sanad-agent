@@ -26,6 +26,20 @@ const Map<String, dynamic> _discoverySource = {
   'id': 'sanad-agent.discovery',
 };
 
+/// The refusal a discovery bridge reports when its own group is switched off.
+///
+/// The executor already rejects the bridge by name; this makes a replay or an
+/// internal caller that reaches the bridge directly fail closed too, instead of
+/// serving deferred tools through a group the workspace disabled.
+ToolExecutionResult? _discoveryDisabled(ToolsRegistry registry) {
+  if (registry.isDiscoveryEnabled) return null;
+  return ToolExecutionResult.text(
+    'Error: the discovery tool group is turned off for this workspace.',
+    isError: true,
+    errorCode: ToolResultErrorCode.permissionDenied,
+  );
+}
+
 /// Finds deferred tools by keyword.
 final class ToolSearchTool extends SpecBackedTool implements DiscoveryBridge {
   ToolSearchTool({required this.registry});
@@ -85,6 +99,8 @@ final class ToolSearchTool extends SpecBackedTool implements DiscoveryBridge {
     Map<String, dynamic> args, {
     ToolContext? context,
   }) async {
+    final refused = _discoveryDisabled(registry);
+    if (refused != null) return refused;
     final query = args['query']?.toString().trim() ?? '';
     if (query.isEmpty) {
       return ToolExecutionResult.text(
@@ -150,6 +166,8 @@ final class ToolDescribeTool extends SpecBackedTool
     Map<String, dynamic> args, {
     ToolContext? context,
   }) async {
+    final refused = _discoveryDisabled(registry);
+    if (refused != null) return refused;
     final rawName = args['name'];
     if (rawName is! String || rawName.trim().isEmpty) {
       return ToolExecutionResult.text(
@@ -233,6 +251,8 @@ final class ToolCallTool extends SpecBackedTool implements DeferredCallBridge {
     Map<String, dynamic> args, {
     ToolContext? context,
   }) async {
+    final refused = _discoveryDisabled(registry);
+    if (refused != null) return refused;
     final rawName = args['name'];
     if (rawName is! String || rawName.trim().isEmpty) {
       return ToolExecutionResult.text(
@@ -264,6 +284,8 @@ final class ToolCallTool extends SpecBackedTool implements DeferredCallBridge {
     Map<String, dynamic> arguments, {
     ToolContext? context,
   }) async {
+    final refused = _discoveryDisabled(registry);
+    if (refused != null) return refused;
     if (ReservedToolNames.isReserved(name)) {
       return ToolExecutionResult.text(
         "Error: Tool '$name' is a discovery bridge and cannot be wrapped.",

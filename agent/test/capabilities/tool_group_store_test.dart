@@ -168,7 +168,8 @@ void main() {
     test('an unknown group is refused instead of stored', () async {
       final store = storeAt(homeDir.path);
       expect(
-        () => store.setGroup(workspaceA.path, groupId: 'memory', enabled: false),
+        () =>
+            store.setGroup(workspaceA.path, groupId: 'retired_group', enabled: false),
         throwsA(isA<UnknownToolGroupException>()),
       );
       expect(await (await documentFor(workspaceA.path)).exists(), isFalse);
@@ -229,6 +230,141 @@ void main() {
         ToolGroupPolicy.fromDocument(document).isGroupEnabled(ToolGroups.files),
         isFalse,
       );
+    });
+
+    test('the global baseline is the agent-level settings document', () async {
+      final store = storeAt(homeDir.path);
+      await store.setGlobalGroup(ToolGroups.shell, enabled: false);
+
+      final file = File(p.join(homeDir.path, 'settings.json'));
+      expect(await file.exists(), isTrue);
+      final document = Map<String, dynamic>.from(
+        jsonDecode(await file.readAsString()) as Map,
+      );
+      final block = Map<String, dynamic>.from(
+        document[ToolGroupPolicy.documentKey] as Map,
+      );
+      expect(block['version'], ToolGroupPolicy.schemaVersion);
+      expect(block['disabled'], [ToolGroups.shell]);
+
+      // No workspace document was written by a global switch.
+      expect(await (await documentFor(workspaceA.path)).exists(), isFalse);
+    });
+
+    test('a workspace can only narrow the global baseline', () async {
+      final store = storeAt(homeDir.path);
+      await store.setGroup(
+        workspaceA.path,
+        groupId: ToolGroups.files,
+        enabled: false,
+      );
+
+      expect(
+        (await store.read(workspaceA.path)).isGroupEnabled(ToolGroups.files),
+        isFalse,
+      );
+      expect(
+        (await store.readGlobalPolicy()).isGroupEnabled(ToolGroups.files),
+        isTrue,
+      );
+
+      // A global switch reaches every workspace.
+      await store.setGlobalGroup(ToolGroups.shell, enabled: false);
+      expect(
+        (await store.read(workspaceB.path)).isGroupEnabled(ToolGroups.shell),
+        isFalse,
+      );
+
+      // A workspace cannot turn on what the baseline turned off.
+      await expectLater(
+        store.setGroup(
+          workspaceA.path,
+          groupId: ToolGroups.shell,
+          enabled: true,
+        ),
+        throwsA(isA<ToolGroupLockedException>()),
+      );
+      expect(
+        (await store.read(workspaceA.path)).isGroupEnabled(ToolGroups.shell),
+        isFalse,
+      );
+    });
+
+    test('a per-tool key is remembered across a group switch', () async {
+      final store = storeAt(homeDir.path);
+      await store.setControl(
+        target: ToolControlTarget.tool,
+        id: 'web_fetch',
+        groupId: ToolGroups.webSearch,
+        enabled: false,
+        scope: ToolControlScope.workspace,
+        workspacePath: workspaceA.path,
+      );
+      await store.setGroup(
+        workspaceA.path,
+        groupId: ToolGroups.webSearch,
+        enabled: false,
+      );
+      await store.setGroup(
+        workspaceA.path,
+        groupId: ToolGroups.webSearch,
+        enabled: true,
+      );
+
+      final policy = await store.readWorkspacePolicy(workspaceA.path);
+      expect(policy.isToolKeyEnabled('web_fetch'), isFalse);
+      expect(policy.isToolKeyEnabled('web_search'), isTrue);
+    });
+
+    test('an all-together group refuses per-tool writes', () async {
+      final store = storeAt(homeDir.path);
+      expect(
+        () => store.setControl(
+          target: ToolControlTarget.tool,
+          id: 'tool_call',
+          groupId: ToolGroups.discovery,
+          enabled: false,
+          scope: ToolControlScope.workspace,
+          workspacePath: workspaceA.path,
+        ),
+        throwsA(isA<ToolGroupNotSplittableException>()),
+      );
+      expect(await (await documentFor(workspaceA.path)).exists(), isFalse);
+    });
+
+    test('a version-1 workspace document keeps its decisions', () async {
+      final file = await documentFor(workspaceA.path);
+      await file.parent.create(recursive: true);
+      await file.writeAsString(
+        jsonEncode({
+          ToolGroupPolicy.documentKey: {
+            'version': ToolGroupPolicy.legacySchemaVersion,
+            'disabled': [ToolGroups.shell],
+          },
+        }),
+      );
+
+      final store = storeAt(homeDir.path);
+      expect(
+        (await store.read(workspaceA.path)).isGroupEnabled(ToolGroups.shell),
+        isFalse,
+      );
+      await store.setGroup(
+        workspaceA.path,
+        groupId: ToolGroups.files,
+        enabled: false,
+      );
+      final rewritten = Map<String, dynamic>.from(
+        jsonDecode(await file.readAsString()) as Map,
+      );
+      final block = Map<String, dynamic>.from(
+        rewritten[ToolGroupPolicy.documentKey] as Map,
+      );
+      expect(block['version'], ToolGroupPolicy.schemaVersion);
+      expect((block['disabled'] as List).toSet(), {
+        ToolGroups.shell,
+        ToolGroups.files,
+      });
     });
   });
 }

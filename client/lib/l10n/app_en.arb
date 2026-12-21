@@ -176,13 +176,11 @@
     }
   },
   "capabilitiesToolGroupsConnectors": "Connector groups",
-  "capabilitiesToolGroupsCore": "Core groups",
   "capabilitiesToolGroupConnector": "Connector",
-  "capabilitiesToolGroupCore": "Core",
+  "capabilitiesToolGroupAgent": "Agent",
   "capabilitiesToolGroupEnabled": "Enabled",
   "capabilitiesToolGroupDisabled": "Disabled",
   "capabilitiesToolGroupConnectorNote": "This group follows its connector. Connector enablement is managed in the Connectors tab.",
-  "capabilitiesToolGroupCoreNote": "Switching this group off removes its tools from the model and blocks calls to them in this workspace.",
   "capabilitiesOpenConnectors": "Open Connectors",
   "capabilitiesToolGroupSelectHint": "Select a group to see its details.",
   "capabilitiesToolGroupDetails": "Tool group",
@@ -211,9 +209,37 @@
     }
   },
   "capabilitiesToolGroupsNoWorkspace": "Open a workspace to switch its tool groups. Each workspace keeps its own set.",
-  "capabilitiesToolGroupsEmptyCore": "This Agent reports no core tool groups.",
   "capabilitiesToolGroupsEnableAll": "Enable all",
   "capabilitiesToolGroupsDisableAll": "Disable all",
+  "capabilitiesToolGroupsAgent": "Agent tool groups",
+  "capabilitiesToolGroupsEmptyAgent": "This Agent reports no tool groups.",
+  "capabilitiesToolGroupsGlobalScope": "Applies to every workspace on this device.",
+  "capabilitiesToolGroupOneSwitch": "One switch",
+  "capabilitiesToolGroupLockedGlobally": "Turned off globally. Turn it on for the device before a workspace can use it.",
+  "capabilitiesToolGroupAgentNote": "Switching this off removes its tools from the model and blocks calls to them.",
+  "capabilitiesToolGroupAllTogetherNote": "This family is controlled as one switch; its tools cannot be switched individually.",
+  "capabilitiesToolGroupConnectorGlobalNote": "This sets the device-wide default for the connector's tools. Connector setup stays in the Connectors tab.",
+  "capabilitiesToolGroupConnectorNarrowNote": "A workspace can only turn connector tools off; turning them back on happens in the Connectors tab.",
+  "capabilitiesToolGroupGlobalSwitchNote": "This is the device-wide default. Each workspace can narrow it further, never widen it.",
+  "capabilitiesToolGroupWorkspaceSwitchNote": "This applies to this workspace only. A group turned off for the device cannot be turned on here.",
+  "capabilitiesToolGroupMembers": "Tools in this group",
+  "capabilitiesToolGroupMembersMirrored": "Tools in this group (mirroring the switch)",
+  "capabilitiesGroupPlanningMemory": "Planning and memory",
+  "capabilitiesGroupSkills": "Skills",
+  "capabilitiesGroupInteractionSecrets": "Interaction and secrets",
+  "capabilitiesGroupHostPlatform": "Host and platform",
+  "capabilitiesGroupDiscovery": "Tool discovery",
+  "capabilitiesGroupOther": "Other tools",
+  "capabilitiesGroupFilesDescription": "Read, write, and search files, including viewing images.",
+  "capabilitiesGroupShellDescription": "Run shell commands on this device.",
+  "capabilitiesGroupWebSearchDescription": "Search the web and fetch pages.",
+  "capabilitiesGroupComputerUseDescription": "Screen capture, mouse, and keyboard control.",
+  "capabilitiesGroupPlanningMemoryDescription": "Task plans and durable notes.",
+  "capabilitiesGroupSkillsDescription": "Load installed skills and run their scripts.",
+  "capabilitiesGroupInteractionSecretsDescription": "Ask the user and manage stored secrets.",
+  "capabilitiesGroupHostPlatformDescription": "Tools tied to the device's operating system.",
+  "capabilitiesGroupDiscoveryDescription": "Search and call deferred tools.",
+  "capabilitiesGroupOtherDescription": "Tools that belong to no known group.",
   "capabilitiesToolGroupWriteFailed": "The tool group setting could not be saved.",
   "capabilitiesToolGroupNewerAgent": "These settings were written by a newer Agent. Update this Agent to change them.",
   "capabilitiesToolGroupOwnerRequired": "Changing tool groups requires the device owner.",
@@ -2657,6 +2683,24 @@
   "skillsNoneFound": "No skills found.",
   "skillsNoDescription": "No description",
   "skillsShadowedBy": "Shadowed by {name}",
+  "skillsForWorkspace": "{workspace} Skills",
+  "@skillsForWorkspace": {
+    "placeholders": {
+      "workspace": {
+        "type": "String"
+      }
+    }
+  },
+  "skillsWorkspaceSubtitle": "Workspace and inherited device skills. Workspace skills take precedence when names match.",
+  "skillsGlobalSubtitle": "User-level skills available on {device}.",
+  "@skillsGlobalSubtitle": {
+    "placeholders": {
+      "device": {
+        "type": "String"
+      }
+    }
+  },
+  "skillsUnavailable": "Unavailable",
   "@skillsShadowedBy": {
     "placeholders": {
       "name": {
@@ -2665,8 +2709,6 @@
     }
   },
   "workspaceTabOverview": "Overview",
-  "workspaceTabMcpServers": "MCP Servers",
-  "workspaceTabSkills": "Skills",
   "workspaceOverview": "Workspace Overview",
   "workspaceScope": "Configuration scope on {name}.",
   "@workspaceScope": {

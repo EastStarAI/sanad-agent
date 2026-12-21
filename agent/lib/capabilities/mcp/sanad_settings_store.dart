@@ -81,6 +81,16 @@ class SanadSettingsStore {
     WorkspaceSettingsHome.connectorDocumentName,
   ).write(document);
 
+  /// The agent-level settings document at the root of the Agent Home.
+  ///
+  /// It is the companion of each workspace's `settings.json`: global decisions
+  /// (the tool baseline) live here, workspace documents only narrow them.
+  Future<Map<String, dynamic>> readAgentSettingsDocument() =>
+      _agentSettingsDocument().read();
+
+  Future<void> saveAgentSettingsDocument(Map<String, dynamic> settings) =>
+      _agentSettingsDocument().write(settings);
+
   Future<Map<String, dynamic>> readWorkspaceSettingsDocument(
     String workspacePath,
   ) => _workspaceDocument(
@@ -476,6 +486,29 @@ class SanadSettingsStore {
       ..['mcpServers'] = migrated;
     await document.write(next);
     return next;
+  }
+
+  /// The agent-level settings document at the root of the Agent Home.
+  ///
+  /// Same owner, same boundary, and same permissions as the workspace
+  /// documents: only the scope differs.
+  _SettingsDocument _agentSettingsDocument() {
+    const name = WorkspaceSettingsHome.settingsDocumentName;
+    final boundary = SanadHomeBootstrap.atRoot(
+      _resolveSanadHomeDirectory(),
+      scope: SanadHomeScope.identity,
+    );
+    return _SettingsDocument(
+      read: () async => boundary.fileExists(name)
+          ? WorkspaceSettingsHome.decodeDocument(
+              utf8.decode(boundary.readSecretBytes(name)),
+            )
+          : <String, dynamic>{},
+      write: (document) => boundary.writeConfigText(
+        name,
+        WorkspaceSettingsHome.encodeDocument(document),
+      ),
+    );
   }
 
   /// The user-scope connector document at the root of the Agent Home.

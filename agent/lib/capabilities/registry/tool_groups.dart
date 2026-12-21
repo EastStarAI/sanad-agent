@@ -1,13 +1,88 @@
+import 'package:meta/meta.dart';
+
 import '../models/local_tool_spec.dart';
 
-/// The core tool groups a workspace can switch off, and the classification that
-/// derives their membership.
+export 'tool_group_policy.dart';
+
+/// How a group's members are controlled.
 ///
-/// Membership is derived, never hand-maintained: a tool joins a core group only
-/// through the category it declares on its [LocalToolSpec]. A category that
-/// names no group leaves the tool ungrouped, so no group switch can claim it.
-/// Connector tools are grouped by their server namespace instead, and their
-/// state stays with the connector that owns them.
+/// The kind is owned by the Agent and fixed for the build: the Client renders
+/// the control the kind describes and never decides it.
+enum ToolGroupKind {
+  /// One group switch plus one editable key per member. Switching the group
+  /// off leaves each member's own stored state untouched, so switching it back
+  /// on restores exactly the members that were on before.
+  perTool('per_tool'),
+
+  /// One switch for the whole group. Member keys mirror it and are not
+  /// separately editable.
+  allTogether('all_together');
+
+  const ToolGroupKind(this.wire);
+
+  /// Stable, locale-independent value on the protocol.
+  final String wire;
+
+  static ToolGroupKind? fromWire(Object? value) {
+    for (final kind in values) {
+      if (kind.wire == value) return kind;
+    }
+    return null;
+  }
+}
+
+/// One agent-owned tool group: a stable identity, its presentation, and the
+/// classification that derives its members.
+///
+/// Membership is derived from the live [LocalToolSpec] of each tool, never
+/// hand-maintained by the Client. [toolNames] and [categories] are the Agent's
+/// own classification rules; the Client only renders what the Agent reports.
+@immutable
+class ToolGroupDefinition {
+  const ToolGroupDefinition({
+    required this.id,
+    required this.copyKey,
+    required this.title,
+    required this.description,
+    required this.kind,
+    this.categories = const <String>{},
+    this.toolNames = const <String>{},
+  });
+
+  /// Stable group identity used by the protocol and the stored documents.
+  final String id;
+
+  /// Stable localization key. The Client resolves it through its own catalog
+  /// and falls back to [title] for a key it does not know yet.
+  final String copyKey;
+
+  /// English fallback title, always present.
+  final String title;
+
+  /// English fallback description, always present.
+  final String description;
+
+  /// Whether members are individually editable.
+  final ToolGroupKind kind;
+
+  /// Declared categories this group owns.
+  final Set<String> categories;
+
+  /// Tool names this group owns regardless of their declared category.
+  ///
+  /// Used for tools whose category is a broad family (`core`, `system`) but
+  /// whose capability belongs to one group.
+  final Set<String> toolNames;
+
+  bool get isAllTogether => kind == ToolGroupKind.allTogether;
+}
+
+/// The complete agent-owned tool inventory, grouped.
+///
+/// Every built-in, platform, plugin, and discovery tool lands in exactly one
+/// group (or in a connector group, which the connector owns). The `other` group
+/// is the catch-all: a tool family this build cannot place is still visible and
+/// controllable instead of disappearing from the surface.
 class ToolGroups {
   const ToolGroups._();
 
@@ -15,56 +90,188 @@ class ToolGroups {
   static const String shell = 'shell';
   static const String webSearch = 'web_search';
   static const String computerUse = 'computer_use';
-
-  /// Every core group, in the order the Tools tab renders them.
-  static const List<String> coreGroupIds = <String>[
-    files,
-    shell,
-    webSearch,
-    computerUse,
-  ];
+  static const String planningMemory = 'planning_memory';
+  static const String skills = 'skills';
+  static const String interactionSecrets = 'interaction_secrets';
+  static const String hostPlatform = 'host_platform';
+  static const String discovery = 'discovery';
+  static const String other = 'other';
 
   /// Namespace prefix that identifies a connector group.
   static const String connectorPrefix = 'connector:';
 
-  /// Declared category → core group.
-  ///
-  /// One group may own several categories (Files owns reads and searches), and
-  /// a category appears here only when a group genuinely owns the whole family.
-  static const Map<String, String> categoryGroups = <String, String>{
-    'workspace_io': files,
-    'workspace_search': files,
-    'shell_execution': shell,
-    'web': webSearch,
-    'system_control': computerUse,
-  };
+  /// Every agent-owned group, in the order the Tools tab renders them.
+  static const List<ToolGroupDefinition> catalog = <ToolGroupDefinition>[
+    ToolGroupDefinition(
+      id: files,
+      copyKey: 'tool_group.files',
+      title: 'Files',
+      description:
+          'Read, write, edit, and search files in the workspace, and inspect '
+          'images.',
+      kind: ToolGroupKind.perTool,
+      categories: {'workspace_io', 'workspace_search'},
+      toolNames: {
+        'file_read',
+        'file_write',
+        'file_edit',
+        'view_image',
+        'search_glob',
+        'search_grep',
+      },
+    ),
+    ToolGroupDefinition(
+      id: shell,
+      copyKey: 'tool_group.shell',
+      title: 'Shell',
+      description: 'Run commands in the workspace shell.',
+      kind: ToolGroupKind.perTool,
+      categories: {'shell_execution'},
+      toolNames: {'shell_execute'},
+    ),
+    ToolGroupDefinition(
+      id: webSearch,
+      copyKey: 'tool_group.web_search',
+      title: 'Web search',
+      description: 'Search the web and fetch pages.',
+      kind: ToolGroupKind.perTool,
+      categories: {'web'},
+      toolNames: {'web_search', 'web_fetch'},
+    ),
+    ToolGroupDefinition(
+      id: computerUse,
+      copyKey: 'tool_group.computer_use',
+      title: 'Computer use',
+      description: 'See the screen and control the mouse and keyboard.',
+      kind: ToolGroupKind.perTool,
+      categories: {'system_control'},
+      toolNames: {'system_screenshot', 'system_mouse', 'system_keyboard'},
+    ),
+    ToolGroupDefinition(
+      id: planningMemory,
+      copyKey: 'tool_group.planning_memory',
+      title: 'Planning and memory',
+      description: 'Persistent memory and scheduled tasks.',
+      kind: ToolGroupKind.perTool,
+      toolNames: {'memory', 'schedule_task'},
+    ),
+    ToolGroupDefinition(
+      id: skills,
+      copyKey: 'tool_group.skills',
+      title: 'Skills',
+      description: 'Load an installed skill, and each skill individually.',
+      kind: ToolGroupKind.perTool,
+      categories: {'skills'},
+      toolNames: {'skill_load'},
+    ),
+    ToolGroupDefinition(
+      id: interactionSecrets,
+      copyKey: 'tool_group.interaction_secrets',
+      title: 'Interaction and secrets',
+      description:
+          'Ask the user a question and manage the secrets stored in the vault.',
+      kind: ToolGroupKind.perTool,
+      categories: {'system'},
+      toolNames: {
+        'system_ask_user',
+        'system_request_secret',
+        'system_list_secrets',
+        'system_delete_secret',
+      },
+    ),
+    ToolGroupDefinition(
+      id: hostPlatform,
+      copyKey: 'tool_group.host_platform',
+      title: 'Host and platform',
+      description:
+          'Discover host capabilities and use tools the connected client '
+          'provides.',
+      kind: ToolGroupKind.perTool,
+      categories: {'host_discovery', 'platform'},
+      toolNames: {'host_capability_discovery'},
+    ),
+    ToolGroupDefinition(
+      id: discovery,
+      copyKey: 'tool_group.discovery',
+      title: 'Tool discovery',
+      description:
+          'Search, describe, and call deferred connector and plugin tools. '
+          'Switching this off withholds the discovery bridges and blocks '
+          'deferred tool execution.',
+      kind: ToolGroupKind.allTogether,
+      categories: {'tool_discovery'},
+      toolNames: {'tool_search', 'tool_describe', 'tool_call'},
+    ),
+    ToolGroupDefinition(
+      id: other,
+      copyKey: 'tool_group.other',
+      title: 'Other tools',
+      description:
+          'Tools this Agent could not place in a named group. They stay '
+          'visible and controllable here.',
+      kind: ToolGroupKind.perTool,
+    ),
+  ];
 
-  /// Categories the daemon classifies today and that belong to no core group.
-  ///
-  /// A category outside both this set and [categoryGroups] is unproven: while
-  /// any group is switched off, such a tool is not trusted and does not run, so
-  /// a tool family the build cannot place is never silently enabled by a group
-  /// switch it does not appear under.
-  static const Set<String> ungroupedCategories = <String>{
-    'core',
-    'system',
-    'skills',
-    'platform',
-    'mcp',
-    'host_discovery',
-    'tool_discovery',
-    'unknown',
-  };
+  /// Ids of every agent-owned group, in catalog order.
+  static List<String> get groupIds =>
+      catalog.map((group) => group.id).toList(growable: false);
 
-  /// The core tool inventory, by declared category.
+  /// The group [id] names, or `null` when this build does not classify it.
+  static ToolGroupDefinition? byId(String id) {
+    final trimmed = id.trim();
+    for (final group in catalog) {
+      if (group.id == trimmed) return group;
+    }
+    return null;
+  }
+
+  static bool isKnownGroup(String id) => byId(id) != null;
+
+  /// Connector group id for [serverName].
+  static String connectorGroupId(String serverName) =>
+      '$connectorPrefix${serverName.trim()}';
+
+  /// The connector namespace [spec] belongs to, or `null` for an agent tool.
+  static String? connectorName(LocalToolSpec spec) {
+    final name = spec.serverName?.trim() ?? '';
+    if (name.isEmpty) return null;
+    if (spec.source['type']?.toString() != 'mcp_server' &&
+        spec.category.trim().toLowerCase() != 'mcp') {
+      return null;
+    }
+    return name;
+  }
+
+  /// The agent-owned group [spec] belongs to, or `null` for a connector tool.
   ///
-  /// This is the only hand-written list in the group surface, and it exists for
-  /// one purpose: the size of a group in a device that has not assembled a turn
-  /// yet. Enforcement never reads it — it classifies the live [LocalToolSpec] —
-  /// and `tool_group_policy_test.dart` asserts every entry's category belongs
-  /// to a core group and every group has at least one entry, so a reported
-  /// count is never taken from a family that belongs to no group.
-  static const Map<String, String> declaredCoreTools = <String, String>{
+  /// A name the Agent recognizes wins over its broad category; otherwise the
+  /// declared category decides; anything left over joins [other] so no tool is
+  /// ever invisible to the surface.
+  static ToolGroupDefinition? groupForSpec(LocalToolSpec spec) {
+    if (connectorName(spec) != null) return null;
+    final name = spec.name.trim();
+    for (final group in catalog) {
+      if (group.toolNames.contains(name)) return group;
+    }
+    final category = spec.category.trim().toLowerCase();
+    for (final group in catalog) {
+      if (group.id == other) continue;
+      if (group.categories.contains(category)) return group;
+    }
+    return byId(other);
+  }
+
+  /// The group id [spec] belongs to, or `null` for a connector tool.
+  static String? groupIdForSpec(LocalToolSpec spec) =>
+      groupForSpec(spec)?.id;
+
+  /// The declared inventory, by tool name.
+  ///
+  /// This is the only hand-written list of built-in members, and it exists for
+  /// one purpose: the size of a group before a turn has assembled its tools.
+  /// Enforcement never reads it; it classifies the live [LocalToolSpec].
+  static const Map<String, String> declaredTools = <String, String>{
     'file_read': 'workspace_io',
     'file_write': 'workspace_io',
     'file_edit': 'workspace_io',
@@ -77,174 +284,38 @@ class ToolGroups {
     'system_screenshot': 'system_control',
     'system_mouse': 'system_control',
     'system_keyboard': 'system_control',
+    'memory': 'core',
+    'schedule_task': 'core',
+    'skill_load': 'skills',
+    'system_ask_user': 'system',
+    'system_request_secret': 'system',
+    'system_list_secrets': 'system',
+    'system_delete_secret': 'system',
+    'host_capability_discovery': 'host_discovery',
+    'tool_search': 'tool_discovery',
+    'tool_describe': 'tool_discovery',
+    'tool_call': 'tool_discovery',
   };
 
-  /// The core group [category] declares, or `null` when it declares none.
-  static String? coreGroupForCategory(String? category) =>
-      categoryGroups[category?.trim().toLowerCase() ?? ''];
-
-  /// The connector namespace [spec] belongs to, or `null` for a core tool.
-  static String? connectorName(LocalToolSpec spec) {
-    final name = spec.serverName?.trim() ?? '';
-    if (name.isEmpty) return null;
-    if (spec.source['type']?.toString() != 'mcp_server' &&
-        spec.category.trim().toLowerCase() != 'mcp') {
-      return null;
-    }
-    return name;
-  }
-
-  /// How many tools the daemon declares for [groupId].
-  static int declaredToolCount(String groupId) => declaredCoreTools.values
-      .where((category) => coreGroupForCategory(category) == groupId)
-      .length;
-}
-
-/// The workspace-scoped decision about which core tool groups run.
-///
-/// The document is versioned so an older daemon reading a newer document never
-/// widens access: an unversioned or newer block is not guessed at, and every
-/// core group it describes is treated as switched off until the stored document
-/// can be read by the build that wrote it.
-class ToolGroupPolicy {
-  const ToolGroupPolicy._({
-    required this.disabledGroups,
-    required this.failClosed,
-  });
-
-  /// Version of the persisted document this build writes and honours.
-  static const int schemaVersion = 1;
-
-  /// Key of the block this owner reads and writes in the workspace settings
-  /// document. There is no second document: the disabled set lives beside the
-  /// other workspace settings under the Agent Home.
-  static const String documentKey = 'tool_groups';
-
-  /// The largest stored set this owner accepts before treating the document as
-  /// unreadable, so a malformed file cannot turn into unbounded work.
-  static const int maxStoredGroups = 64;
-
-  /// Nothing is switched off. The default posture of every workspace.
-  static const ToolGroupPolicy empty = ToolGroupPolicy._(
-    disabledGroups: <String>{},
-    failClosed: false,
-  );
-
-  /// The stored ids, verbatim. An id this build cannot name is kept so a write
-  /// never drops a decision a newer build made.
-  final Set<String> disabledGroups;
-
-  /// True when the stored document cannot be honoured: an unversioned block, a
-  /// newer version, or a shape this build does not understand.
-  final bool failClosed;
-
-  bool get isEmpty => disabledGroups.isEmpty && !failClosed;
-
-  /// Whether [groupId] may run.
-  bool isGroupEnabled(String groupId) =>
-      !failClosed && !disabledGroups.contains(groupId);
-
-  /// Stored ids that name no core group this build knows.
-  Set<String> get unresolvedGroupIds => disabledGroups
-      .where((id) => !ToolGroups.coreGroupIds.contains(id))
-      .toSet();
-
-  /// Whether a tool with [spec] may run in this workspace.
-  ///
-  /// A group decides only the tools it classifies. An ungrouped tool is left
-  /// alone while nothing is switched off — the behaviour of a workspace that
-  /// never used this surface — and once a group is off, a category the build
-  /// cannot place does not run, so an unknown family is never enabled by
-  /// omission.
-  bool allows(LocalToolSpec spec) {
-    if (isEmpty) return true;
-    final group = ToolGroups.coreGroupForCategory(spec.category);
-    if (group != null) return isGroupEnabled(group);
-    if (ToolGroups.connectorName(spec) != null) return true;
-    return ToolGroups.ungroupedCategories.contains(
-      spec.category.trim().toLowerCase(),
-    );
-  }
-
-  /// The same policy with [groupId] switched on or off.
-  ToolGroupPolicy withGroup(String groupId, {required bool enabled}) {
-    final next = <String>{...disabledGroups};
-    if (enabled) {
-      next.remove(groupId);
-    } else {
-      next.add(groupId);
-    }
-    return ToolGroupPolicy._(disabledGroups: next, failClosed: failClosed);
-  }
-
-  /// The block this owner stores.
-  Map<String, dynamic> toDocument() => <String, dynamic>{
-    'version': schemaVersion,
-    'disabled': (disabledGroups.toList()..sort()),
-  };
-
-  /// [settings] with this block replaced, keeping every other workspace setting.
-  ///
-  /// Refused for a document this build could not read: writing an empty set over
-  /// a newer document would widen access instead of preserving its decision.
-  Map<String, dynamic> writeInto(Map<String, dynamic> settings) {
-    if (failClosed) {
-      throw const ToolGroupDocumentException(
-        'The stored tool group settings were written by a newer Agent.',
+  /// One declared member's spec, for count and classification purposes.
+  static LocalToolSpec declaredSpec(String name, String category) =>
+      LocalToolSpec(
+        name: name,
+        displayName: name,
+        description: 'Declared ${name.isEmpty ? 'tool' : name}.',
+        inputSchema: const {'type': 'object'},
+        source: const {'type': 'builtin_local', 'id': 'sanad-agent'},
+        category: category,
+        workspaceRequired: false,
+        approval: const {'mode': 'default', 'sensitive': false},
+        execution: const {'target': 'local_runtime'},
       );
-    }
-    return <String, dynamic>{...settings, documentKey: toDocument()};
-  }
 
-  /// Reads the block of one workspace settings document.
-  static ToolGroupPolicy fromDocument(Map<String, dynamic> settings) {
-    final raw = settings[documentKey];
-    if (raw == null) return empty;
-    if (raw is! Map) return _unreadable;
-    final version = raw['version'];
-    if (version is! int || version != schemaVersion) return _unreadable;
-    final disabled = raw['disabled'];
-    if (disabled == null) return empty;
-    if (disabled is! List || disabled.length > maxStoredGroups) {
-      return _unreadable;
-    }
-    final ids = <String>{};
-    for (final entry in disabled) {
-      if (entry is! String) return _unreadable;
-      final trimmed = entry.trim();
-      if (trimmed.isEmpty) return _unreadable;
-      ids.add(trimmed);
-    }
-    return ToolGroupPolicy._(disabledGroups: ids, failClosed: false);
-  }
-
-  static const ToolGroupPolicy _unreadable = ToolGroupPolicy._(
-    disabledGroups: <String>{},
-    failClosed: true,
-  );
-
-  @override
-  String toString() =>
-      'ToolGroupPolicy(disabled: ${disabledGroups.toList()..sort()}, '
-      'failClosed: $failClosed)';
-}
-
-/// A stored tool group document this build refuses to read or overwrite.
-class ToolGroupDocumentException implements Exception {
-  const ToolGroupDocumentException(this.message);
-
-  final String message;
-
-  @override
-  String toString() => 'ToolGroupDocumentException: $message';
-}
-
-/// A tool group id the daemon does not classify.
-class UnknownToolGroupException implements Exception {
-  const UnknownToolGroupException(this.groupId);
-
-  final String groupId;
-
-  @override
-  String toString() => 'UnknownToolGroupException: $groupId';
+  /// How many declared built-in tools belong to [groupId].
+  static int declaredToolCount(String groupId) => declaredTools.entries
+      .where(
+        (entry) =>
+            groupIdForSpec(declaredSpec(entry.key, entry.value)) == groupId,
+      )
+      .length;
 }
