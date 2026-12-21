@@ -89,6 +89,10 @@ Use an isolated Git worktree for parallel work, broad or risky changes, PR-bound
   git worktree remove .agent/worktrees/<plan_id>-<branch_name>
   ```
 
+### C. Derived Data Comes Only From the Exact Source
+
+A derived artifact — a code graph, a cache, a copied checkout or output folder — is reused only when it was built from the exact current source (the same checkout at the same commit); otherwise rebuild it. Never fall back to a nearest, older, or another branch's copy.
+
 ## 2. Task Plan Contract
 
 Before implementation, align the task in `docs/plans/tasks/` when the repository contract or task scope requires a tracked plan. Keep the plan machine-checkable and useful during execution rather than writing a narrative progress log.
