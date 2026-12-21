@@ -152,7 +152,7 @@ For CLI-only delegation, the managed runtime needs the Agent daemon only. Do not
 When `--out-dir <dir>` is provided, the following artifacts are generated:
 
 ### 5.1. `result.json`
-Published from a complete temporary file at startup and updated through serialized lifecycle transitions:
+Published from a complete temporary file at startup and updated through serialized lifecycle transitions. `provider` is the adapter label; `provider_instance_id` is additive and omitted when the dispatched instance is unknown:
 
 ```json
 {
@@ -165,6 +165,7 @@ Published from a complete temporary file at startup and updated through serializ
   "exit_code": 0,
   "error": null,
   "provider": "<provider>",
+  "provider_instance_id": "<provider-instance-id>",
   "model": "<model>",
   "started_at": "2026-09-22T04:30:00.000Z",
   "ended_at": "2026-09-22T04:30:45.000Z",
@@ -175,7 +176,8 @@ Published from a complete temporary file at startup and updated through serializ
     "status": "completed",
     "exit_code": 0,
     "model": "<model>",
-    "provider": "<provider>"
+    "provider": "<provider>",
+    "provider_instance_id": "<provider-instance-id>"
   }
 }
 ```

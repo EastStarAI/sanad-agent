@@ -102,7 +102,7 @@ When `--out-dir <dir>` is supplied, artifacts are managed by `RunArtifactCoordin
 
 ### 4.1. `result.json` Schema (v1.0.0)
 
-A result records the effective target only: `workspace_id` for workspace mode or `execution_root` for temporary mode, never both.
+A result records the effective target only: `workspace_id` for workspace mode or `execution_root` for temporary mode, never both. `provider` is the adapter label and `provider_instance_id` is the dispatched provider instance; the instance id is additive and omitted when unknown, never written as an empty or null field.
 
 Published from a complete temporary file (`result.json.tmp`) through serialized replacement; readers never observe partial JSON, although replacement may briefly remove the target on platforms that cannot rename over it:
 
@@ -116,6 +116,7 @@ Published from a complete temporary file (`result.json.tmp`) through serialized 
   "exit_code": 0,
   "error": null,
   "provider": "<provider>",
+  "provider_instance_id": "<provider-instance-id>",
   "model": "<model>",
   "started_at": "2026-09-22T04:00:00.000Z",
   "ended_at": "2026-09-22T04:02:15.120Z",
@@ -126,7 +127,8 @@ Published from a complete temporary file (`result.json.tmp`) through serialized 
     "status": "completed",
     "exit_code": 0,
     "model": "<model>",
-    "provider": "<provider>"
+    "provider": "<provider>",
+    "provider_instance_id": "<provider-instance-id>"
   }
 }
 ```
