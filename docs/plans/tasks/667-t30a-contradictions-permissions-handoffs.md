@@ -59,9 +59,9 @@ Documentation-only changes to `.agents/skills/`; no product code.
 - [x] Every role in `agent/skill_roles.json` has a permission entry; list it in this file's evidence. Roles: study, writer, reviewer, merge, planner, coordinator, critic, tester, browser, issue writer; `user-facing` is not a role (O-6), so all 10 have a row.
 
 ### G5 — Handoffs (25 min)
-- [ ] F-09: add "the writer writes its short task file as its first gate" to `sanad-orchestrator` §4.
-- [ ] F-10: name the study draft path (`<out-dir>/<id>-task.draft.md`) and pass it in the critic brief.
-- [ ] F-11: name one findings destination and its reader in `sanad-pull-request-review`.
+- [x] F-09: add "the writer writes its short task file as its first gate" to `sanad-orchestrator` §4.
+- [x] F-10: name the study draft path (`<out-dir>/<id>-task.draft.md`) and pass it in the critic brief.
+- [x] F-11: name one findings destination and its reader in `sanad-pull-request-review`.
 
 ### G6 — Verify and close (15 min)
 - [ ] `git diff` read line by line; no unrelated edit.
