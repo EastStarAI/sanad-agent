@@ -1,9 +1,9 @@
 ---
 title: "Task 142 T22b3 — Group Lifecycle"
 description: "A verified dedicated test process group owns each reservation's lifetime: start permit after the durable reservation, normal release only after the owned tree completes, fail-closed stale reclaim (T22b subplan slice 3, T22 critique gate 5)."
-status: active
-current_gate: "G3"
-remaining_estimate: "1 gate"
+status: done
+current_gate: "done"
+remaining_estimate: "none"
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 size_class: M
@@ -60,26 +60,26 @@ lifetime ones.
   or purge of unrelated processes.
 
 ### G3 — Verification and delivery
-- [ ] Bounded analyzer, focused `scripts/sanad_dev` tests through `sanad-dev test`,
+- [x] Bounded analyzer, focused `scripts/sanad_dev` tests through `sanad-dev test`,
   `git diff --check`.
-- [ ] Update `scripts/sanad_dev/AGENTS.md` §12 and `docs/qa_maintenance/local_test_queue_qa.md`
+- [x] Update `scripts/sanad_dev/AGENTS.md` §12 and `docs/qa_maintenance/local_test_queue_qa.md`
   for the group lifetime and reclaim rules.
-- [ ] Merge the latest `plan/142-agentic-workflow`, rerun checks, move this task file to
+- [x] Merge the latest `plan/142-agentic-workflow`, rerun checks, move this task file to
   `docs/plans/tasks/done/`, update `docs/llms.txt`, push the branch to the allowed remote.
 
 ## Acceptance Criteria
 
-- [ ] Given a killed holder with a surviving child, then the reservation stays charged; given
-  a confirmed absent group and no escaped work, then it is reclaimed without signaling it;
+- [x] Given a killed holder with a surviving child, then the reservation stays charged; given a
+  confirmed absent group and no escaped work, then it is reclaimed without signaling it;
   given `EPERM`, timeout or ambiguous identity, then it stays charged.
-- [ ] Given a reserved group waiting for its start permit, then no child has started yet.
-- [ ] Automated tests use throwaway roots/groups, never the live ledger or foreign processes.
+- [x] Given a reserved group waiting for its start permit, then no child has started yet.
+- [x] Automated tests use throwaway roots/groups, never the live ledger or foreign processes.
 
 ## Definition of Done
 
-- [ ] Focused tests through `sanad-dev test`; analyzer clean; `git diff --check` clean.
-- [ ] No live ledger or foreign process touched and no queue/runner integration started.
-- [ ] Docs updated and the task file moved to `docs/plans/tasks/done/` with `docs/llms.txt`.
+- [x] Focused tests through `sanad-dev test`; analyzer clean; `git diff --check` clean.
+- [x] No live ledger or foreign process touched and no queue/runner integration started.
+- [x] Docs updated and the task file moved to `docs/plans/tasks/done/` with `docs/llms.txt`.
 
 ## Follow-ups
 
