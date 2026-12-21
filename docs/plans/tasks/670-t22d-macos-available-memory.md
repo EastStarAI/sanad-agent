@@ -55,16 +55,16 @@ stays a separate veto, and the reserve keeps its proportional formula.
 - [x] Write and commit this task file.
 
 ### G1 — Cause, fix and tests
-- [ ] `developer_test_admission.dart` documents the macOS source of the available figure with file:line and combines the kernel level with the validated floor.
-- [ ] `readTestQueueSystemCapacity` reads `kern.memorystatus_level`; a missing level is not a capacity problem because the floor remains a valid reading.
-- [ ] Focused tests reproduce job 40 (free+inactive refused, kernel figure admits an Agent run) and job 38 (pressure veto remains the only reason at the recorded level), with the recorded vm_stat/memory_pressure values documented in the fixture.
-- [ ] A test pins the proportional reserve: 16 GiB → 3,435,973,837 bytes, 8 GiB → the 2 GiB floor.
-- [ ] Red-before evidence is recorded for the new tests.
+- [x] `developer_test_admission.dart` documents the macOS source of the available figure with file:line and combines the kernel level with the validated floor: `macOsAvailableMemoryBytes` cites XNU `osfmk/vm/vm_page.h` `AVAILABLE_NON_COMPRESSED_MEMORY` and `osfmk/vm/vm_pageout.c` `vm_pressure_response`.
+- [x] `readTestQueueSystemCapacity` reads `kern.memorystatus_level`; a missing level is not a capacity problem because the floor remains a valid reading.
+- [x] Focused tests reproduce job 40 (free+inactive refused, kernel figure admits an Agent run) and job 38 (pressure veto remains the only reason at the recorded level), with the recorded vm_stat/memory_pressure values documented in the fixture.
+- [x] A test pins the proportional reserve: 16 GiB → 3,435,973,837 bytes, 8 GiB → the 2 GiB floor.
+- [x] Red-before evidence: the new tests failed analysis with eight undefined-function errors before the probe existed; the recorded floor-only assertion also reproduces `no-capacity:agent`.
 
 ### G2 — Documentation and verification
-- [ ] `scripts/sanad_dev/AGENTS.md` capacity law states the new macOS figure and its source.
-- [ ] `docs/qa_maintenance/local_test_queue_qa.md` records the cause, the fixtures and the reserve arithmetic.
-- [ ] Focused tests pass through `sanad-dev test`; `fvm dart analyze` is clean; `ruby scripts/ci/check_plan_numbers.rb` and `git diff --check` pass.
+- [x] `scripts/sanad_dev/AGENTS.md` capacity law states the new macOS figure and its source.
+- [x] `docs/qa_maintenance/local_test_queue_qa.md` records the cause, the fixtures and the reserve arithmetic.
+- [x] Focused tests pass through `sanad-dev test` (41 tests); `fvm dart analyze` is clean; `ruby scripts/ci/check_plan_numbers.rb` and `git diff --check` pass.
 - [ ] Merge the latest `plan/142-agentic-workflow`, move this file to `docs/plans/tasks/done/`, update `docs/llms.txt`, and back up the branch to `gitlab`.
 
 ## Acceptance Criteria

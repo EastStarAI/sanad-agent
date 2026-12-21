@@ -327,6 +327,135 @@ Pages purgeable:                          5000.
       );
     });
 
+    // Recorded on the 10-core/16 GiB M4 host that refused queue jobs 38/40:
+    // `vm_stat` above and `memory_pressure`'s "System-wide memory free
+    // percentage: 45%" (kern.memorystatus_level = 45).
+    const recordedMacOsVmStat = '''
+Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                                     7004.
+Pages active:                                 279494.
+Pages inactive:                               279612.
+Pages speculative:                               502.
+Pages throttled:                                   0.
+Pages wired down:                             173575.
+Pages purgeable:                               11038.
+"Translation faults":                     1114286086.
+Pages copy-on-write:                        67356076.
+Pages zero filled:                         476564330.
+Pages reactivated:                          78225847.
+Pages purged:                               18818757.
+File-backed pages:                            148457.
+Anonymous pages:                              411151.
+Pages stored in compressor:                   524141.
+Pages occupied by compressor:                 274935.
+''';
+
+    test('macos available memory is the kernel figure over the floor', () {
+      final floor = parseMacOsVmStatHeadroom(recordedMacOsVmStat);
+      expect(floor, (7004 + 279612) * 16384);
+      expect(
+        macOsAvailableMemoryBytes(
+          vmStatHeadroomBytes: floor,
+          memoryStatusLevel: 45,
+          totalMemoryBytes: 16 * _gib,
+        ),
+        16 * _gib * 45 ~/ 100,
+      );
+      // A stale-low or missing level never drops below the validated floor.
+      expect(
+        macOsAvailableMemoryBytes(
+          vmStatHeadroomBytes: floor,
+          memoryStatusLevel: 1,
+          totalMemoryBytes: 16 * _gib,
+        ),
+        floor,
+      );
+      expect(
+        macOsAvailableMemoryBytes(
+          vmStatHeadroomBytes: floor,
+          memoryStatusLevel: null,
+          totalMemoryBytes: 16 * _gib,
+        ),
+        floor,
+      );
+      // Without a validated vm_stat reading the sample stays unknown; the
+      // level alone is not accepted.
+      expect(
+        macOsAvailableMemoryBytes(
+          vmStatHeadroomBytes: null,
+          memoryStatusLevel: 45,
+          totalMemoryBytes: 16 * _gib,
+        ),
+        isNull,
+      );
+      expect(parseMacOsMemoryStatusLevel('45'), 45);
+      expect(parseMacOsMemoryStatusLevel('101'), isNull);
+      expect(parseMacOsMemoryStatusLevel('bogus'), isNull);
+    });
+
+    test('jobs 38/40: the kernel figure admits what free+inactive refused', () {
+      // Recorded refusal of queue job 40:
+      //   admission waiting cpu=6 memory=792048435 memory_reserve=3435973837
+      //   wait="no-capacity:agent"
+      // The old probe reported free+inactive = 4228022272 bytes (258058 pages
+      // at 16384); the split was not logged, so the recorded sum sits in
+      // `Pages free`. memory_pressure recorded 38% at the low end of the
+      // observed 38-48% range.
+      const recordedAvailable = 792048435 + 3435973837;
+      final pages = recordedAvailable ~/ 16384;
+      final job40VmStat =
+          '''
+Mach Virtual Memory Statistics: (page size of 16384 bytes)
+Pages free:                               $pages.
+Pages inactive:                                 0.
+''';
+      final floor = parseMacOsVmStatHeadroom(job40VmStat);
+      expect(floor, recordedAvailable);
+      final available = macOsAvailableMemoryBytes(
+        vmStatHeadroomBytes: floor,
+        memoryStatusLevel: 38,
+        totalMemoryBytes: 16 * _gib,
+      );
+      expect(available, 16 * _gib * 38 ~/ 100);
+
+      TestQueueSystemCapacity capacity(int? bytes, {int? pressure}) =>
+          TestQueueSystemCapacity(
+            cpuCores: 10,
+            loadAverage: 6,
+            freeMemoryBytes: bytes,
+            totalMemoryBytes: 16 * _gib,
+            memoryPressureLevel: pressure,
+          );
+      const agent = [TestAdmissionProposal(kind: 'agent')];
+
+      // Before: the recorded floor alone reproduces `no-capacity:agent`.
+      final refused = decideTestAdmission(
+        capacity: capacity(recordedAvailable),
+        costTable: testAdmissionDefaultCostTable,
+        proposals: agent,
+      );
+      expect(refused.admitted, isFalse);
+      expect(refused.waitReason, contains('no-capacity:agent'));
+
+      // After: the same recorded reading grants one Agent run.
+      final granted = decideTestAdmission(
+        capacity: capacity(available),
+        costTable: testAdmissionDefaultCostTable,
+        proposals: agent,
+      );
+      expect(granted.admitted, isTrue);
+      expect(granted.runs, 1);
+
+      // Job 38 recorded pressure level 2: the guard still vetoes on its own.
+      final pressured = decideTestAdmission(
+        capacity: capacity(available, pressure: 2),
+        costTable: testAdmissionDefaultCostTable,
+        proposals: agent,
+      );
+      expect(pressured.admitted, isFalse);
+      expect(pressured.waitReason, 'capacity-unavailable: memory-pressure-2');
+    });
+
     test('load average and memory pressure parse honestly', () {
       expect(parseLoadAverage('2.50 1.00 0.50 2/100 123'), 2.5);
       // Real macOS `sysctl -n vm.loadavg` shape.
@@ -409,6 +538,23 @@ Pages purgeable:                          5000.
       );
       expect(decision.memoryBudget, 4 * _gib);
       expect(decision.workers, 2);
+    });
+
+    test('memory reserve is proportional with a 2 GiB floor', () {
+      // 20% of 16 GiB is the 3435973837 bytes recorded in queue jobs 38/40;
+      // a small machine keeps the 2 GiB floor instead of 20% of its memory.
+      final sixteen = decideTestAdmission(
+        capacity: capacity(available: 12 * _gib, total: 16 * _gib),
+        costTable: testAdmissionDefaultCostTable,
+        proposals: const [],
+      );
+      expect(sixteen.memoryReserveBytes, 3435973837);
+      final eight = decideTestAdmission(
+        capacity: capacity(available: 6 * _gib, total: 8 * _gib),
+        costTable: testAdmissionDefaultCostTable,
+        proposals: const [],
+      );
+      expect(eight.memoryReserveBytes, 2 * _gib);
     });
 
     test('below reserve, malformed or unknown readings deny with a reason', () {

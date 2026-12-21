@@ -1,7 +1,7 @@
 part of '../../sanad_dev_cli.dart';
 
 /// Where a memory-headroom sample came from.
-enum TestQueueMemorySource { unknown, linuxMemAvailable, macosFreeInactive }
+enum TestQueueMemorySource { unknown, linuxMemAvailable, macosReclaimable }
 
 /// One pre-start capacity sample.
 ///
@@ -75,11 +75,12 @@ double? parseLoadAverage(String text) {
   return (total: read('MemTotal'), available: read('MemAvailable'));
 }
 
-/// Conservative macOS headroom: validated free + inactive pages at the page
-/// size `vm_stat` reports.
+/// Conservative macOS headroom floor: validated free + inactive pages at the
+/// page size `vm_stat` reports.
 ///
-/// The page size is required (never guessed), both page counts must exist, and
-/// speculative or purgeable pages are not added because they may overlap.
+/// The page size is required (never guessed) and both page counts must exist.
+/// This is only the floor of [macOsAvailableMemoryBytes]: purgeable pages are
+/// not added because they may overlap the inactive queue.
 int? parseMacOsVmStatHeadroom(String text) {
   final pageSizeMatch = RegExp(r'page size of (\d+) bytes').firstMatch(text);
   final pageSize = int.tryParse(pageSizeMatch?.group(1) ?? '');
@@ -102,12 +103,53 @@ int? parseMacOsMemoryPressureLevel(String text) {
   return value;
 }
 
+/// Parses `kern.memorystatus_level`: the kernel's available-memory
+/// percentage, printed by `memory_pressure(8)` as
+/// "System-wide memory free percentage". Malformed or out-of-range input is
+/// unknown.
+int? parseMacOsMemoryStatusLevel(String text) {
+  final value = int.tryParse(text.trim());
+  if (value == null || value < 0 || value > 100) return null;
+  return value;
+}
+
+/// macOS available memory for admission: the kernel's reclaimable-aware
+/// figure, never below the validated `vm_stat` floor.
+///
+/// The kernel computes `kern.memorystatus_level` as
+/// `memorystatus_available_pages * 100 / total_pages`, where on macOS the
+/// available pages are `active + inactive + free + speculative`
+/// (`AVAILABLE_NON_COMPRESSED_MEMORY` in `osfmk/vm/vm_page.h`, applied by
+/// `vm_pressure_response` in `osfmk/vm/vm_pageout.c`); `memory_pressure(8)`
+/// prints that level. The level is an integer percentage refreshed by pageout
+/// activity, so the byte-precise free + inactive sum from `vm_stat` stays as a
+/// floor: a stale-low level can only fall back to it, and a missing level uses
+/// it entirely. A missing `vm_stat` reading stays unknown; the level alone is
+/// never accepted as a validated sample.
+int? macOsAvailableMemoryBytes({
+  required int? vmStatHeadroomBytes,
+  required int? memoryStatusLevel,
+  required int? totalMemoryBytes,
+}) {
+  if (vmStatHeadroomBytes == null) return null;
+  final level = memoryStatusLevel;
+  final total = totalMemoryBytes;
+  if (level == null || level < 0 || total == null || total <= 0) {
+    return vmStatHeadroomBytes;
+  }
+  final levelBytes = total * level ~/ 100;
+  return max(vmStatHeadroomBytes, levelBytes);
+}
+
 /// Samples machine capacity for admission decisions.
 ///
 /// Linux uses `/proc/loadavg` and `MemAvailable`; macOS uses `vm.loadavg`,
-/// `hw.memsize`, validated free + inactive pages and the memory-pressure level.
-/// A failed, missing or malformed probe records a problem and leaves the value
-/// null so admission fails closed with a clear reason and bounded retry.
+/// `hw.memsize`, [macOsAvailableMemoryBytes] (the kernel's available-memory
+/// level over the validated free + inactive floor) and the memory-pressure
+/// level as a separate veto. A failed, missing or malformed required probe
+/// records a problem and leaves the value null so admission fails closed with
+/// a clear reason and bounded retry; a missing optional level only falls back
+/// to the floor.
 TestQueueSystemCapacity readTestQueueSystemCapacity() {
   final cores = Platform.numberOfProcessors < 1
       ? 1
@@ -151,11 +193,28 @@ TestQueueSystemCapacity readTestQueueSystemCapacity() {
       if (totalMemory == null) problems.add('total-memory-unavailable');
 
       final vmStat = Process.runSync('vm_stat', const []);
-      if (vmStat.exitCode == 0) {
-        freeMemory = parseMacOsVmStatHeadroom(vmStat.stdout.toString());
-        if (freeMemory != null) {
-          memorySource = TestQueueMemorySource.macosFreeInactive;
-        }
+      final vmStatHeadroom = vmStat.exitCode == 0
+          ? parseMacOsVmStatHeadroom(vmStat.stdout.toString())
+          : null;
+      // The kernel's own available-memory percentage. It is optional: the
+      // validated vm_stat floor remains a usable reading without it.
+      int? memoryLevel;
+      final levelResult = Process.runSync('sysctl', [
+        '-n',
+        'kern.memorystatus_level',
+      ]);
+      if (levelResult.exitCode == 0) {
+        memoryLevel = parseMacOsMemoryStatusLevel(
+          levelResult.stdout.toString(),
+        );
+      }
+      freeMemory = macOsAvailableMemoryBytes(
+        vmStatHeadroomBytes: vmStatHeadroom,
+        memoryStatusLevel: memoryLevel,
+        totalMemoryBytes: totalMemory,
+      );
+      if (freeMemory != null) {
+        memorySource = TestQueueMemorySource.macosReclaimable;
       }
       if (freeMemory == null) problems.add('free-memory-unavailable');
 
@@ -191,6 +250,11 @@ TestQueueSystemCapacity readTestQueueSystemCapacity() {
 const int testAdmissionMinimumReserveBytes = 2 * 1024 * 1024 * 1024;
 
 /// Share of physical memory kept in reserve for the OS and other work.
+///
+/// The reserve is proportional, not fixed: 20% of 16 GiB is 3,435,973,837
+/// bytes (the `memory_reserve` recorded in queue jobs 38/40), and 20% of
+/// 8 GiB would be below [testAdmissionMinimumReserveBytes], so small machines
+/// keep the 2 GiB floor instead.
 const double testAdmissionReserveFraction = 0.20;
 
 /// Provisional lower-bound cost of one client test process.
