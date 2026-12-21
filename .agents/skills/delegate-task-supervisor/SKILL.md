@@ -60,7 +60,7 @@ The supervisor records project/session/conversation identifiers from completed r
 
 A task is one conversation across its attempts. When an attempt starts without a `--session` pin, the session id the run reports — from a lifecycle event or from the terminal `result.json` — is pinned back into that task's own arguments and persisted, so every later `continue` resumes the conversation the attempt opened instead of starting another one. `continue --new-session` drops the pin for the next attempt and that attempt's own session is pinned the same way; an attempt that never reports an id pins nothing, and a task that already pins a session is never rewritten. `status` and `inspect` name the pin (`Pinned Session` / `pinnedSessionId`) and the journal records it once as `session_pinned`. The pin belongs to Sanad tasks, whose invocation contract the supervisor validates; another implementer's relay arguments stay opaque.
 
-A `continue` that resumes a pinned session does not resend `--provider`, `--model`, or `--thinking-mode`, so the daemon keeps the route the session already holds; pass those flags explicitly to switch the route for that attempt, and `--new-session` keeps the task's stored route for a fresh conversation. The journal and task status name the route flags that were sent, or that the session route was kept. When an attempt starts without a `--session` pin, the session id the run reports — from a lifecycle event or from the terminal `result.json` — is pinned back into that task's own arguments and persisted, so every later `continue` resumes the conversation the attempt opened instead of starting another one. `continue --new-session` drops the pin for the next attempt and that attempt's own session is pinned the same way; an attempt that never reports an id pins nothing, and a task that already pins a session is never rewritten. `status` and `inspect` name the pin (`Pinned Session` / `pinnedSessionId`) and the journal records it once as `session_pinned`. The pin belongs to Sanad tasks, whose invocation contract the supervisor validates; another implementer's relay arguments stay opaque.
+A `continue` that resumes a pinned session does not resend `--provider`, `--model`, or `--thinking-mode`, so the daemon keeps the route the session already holds; pass those flags explicitly to switch the route for that attempt, and `--new-session` keeps the task's stored route for a fresh conversation. The journal and task status name the route flags that were sent, or that the session route was kept.
 
 ## 3. Prepare tasks
 
@@ -208,7 +208,7 @@ node "<skill-dir>/scripts/supervisor.mjs" add \
   --spec <additional-tasks.json>
 ```
 
-### 4.3. Queue tasks dynamically (`enqueue`)
+### 4.2. Queue tasks dynamically (`enqueue`)
 
 Move previously held tasks into the execution queue:
 
@@ -226,7 +226,7 @@ node "<skill-dir>/scripts/supervisor.mjs" enqueue \
   --spec <additional-tasks.json>
 ```
 
-### 4.4. Explicit close (`close`)
+### 4.3. Explicit close (`close`)
 
 When all implementation and review tasks are finished, explicitly close the run. Closing stops accepting new tasks and drains running/queued tasks before the worker completes:
 
@@ -236,7 +236,7 @@ node "<skill-dir>/scripts/supervisor.mjs" close \
   [--wait]
 ```
 
-### 4.5. One session per task, and recovery after an outage
+### 4.4. One session per task, and recovery after an outage
 
 - A task is one conversation across its attempts. A re-dispatch after an attempt stopped ends the old daemon session first (`sanad session stop <id>`) and confirms it is idle; never run two turns in one session.
 - Continue the same task with `continue --task <id> --brief-file <short delta>`. Never resend a brief into a session that already holds it.
@@ -284,7 +284,7 @@ The poll journals the same events an attached worker produces: `needs_input` and
 
 **An attached task reports a block when it happens, not when its transport leaves.** `sanad run` appends one `blocked` timeline record the moment the daemon states it will not continue the turn — the same record shape it already publishes for `retrying`, carrying the daemon's `code`, `cause`, `message`, and `retry_after_ms` — and only then exits. The worker journals that record as an actionable `blocked` transition, so the alert no longer waits for the exit plus the first follow probe, and a probe that fails during a daemon restart can no longer report the block as `failed` or unreadable. When the follow then mirrors the same durable block it repeats the same cause: one parked turn, one claim. The entry `following` transition already carries that durable cause — never the transport's own terminal `blocked` — so the exit means the transport left, not that a second cause appeared. A notice that still promises an automatic attempt never becomes that record — it stays `retrying (n/N)` progress.
 
-**A retry in progress is not a failure.** The daemon owns recovery, and it tells observers what it is doing: a retryable failure it schedules is a `waiting` notice carrying `retry_attempt`/`retry_budget`, and the runtime notice stays on the projection while it retries. The supervisor reports such a task as `retrying (n/N)` — live, non-actionable progress — and only reports `blocked` when the daemon will not continue on its own: a non-retryable reason, a spent budget, or a cancelled resume. The same rule applies to `sanad run`, which prints `retrying (n/N)` and keeps following instead of exiting, including when a re-attached turn reads the wait from its durable projection rather than from a live broadcast. Evidence for the reading lives in `session show <id> --json`: `execution_state`, `runtime_notice`, and the derived `retry` object (`pending`, `stopped`, `attempt`, `budget`, `label`). The daemon's structured reason is recorded with the retry (`daemonRetryReason`) and is the task `cause` when the worker's own artifact named none, so a retry that never produced an artifact still reports `upstream_rate_limit` instead of an unnamed cause; `status --brief` prints it as `daemon-retry n/N <reason>`. `retry --task` still accepts a `retrying` task, because a manual retry shortens the scheduled wait; a route-changing retry (`--provider`/`--model`) is refused there, because it would cancel the daemon's recovery, so the caller waits for it to end: a finished task then continues with the fallback route and a one-word brief, while a task still parked `blocked` takes the route switch directly or is cancelled and continued (procedures in `sanad-delegate` §7.4); an unknown session id is a `session_not_found` error from the CLI, never an `idle` session. A durable `idle` snapshot ends the turn, so a notice it left behind never reads as `retrying`: the follow settles instead of waiting for a retry that will never arrive.
+**A retry in progress is not a failure.** The daemon owns recovery, and it tells observers what it is doing: a retryable failure it schedules is a `waiting` notice carrying `retry_attempt`/`retry_budget`, and the runtime notice stays on the projection while it retries. The supervisor reports such a task as `retrying (n/N)` — live, non-actionable progress — and only reports `blocked` when the daemon will not continue on its own: a non-retryable reason, a spent budget, or a cancelled resume. The same rule applies to `sanad run`, which prints `retrying (n/N)` and keeps following instead of exiting, including when a re-attached turn reads the wait from its durable projection rather than from a live broadcast. Evidence for the reading lives in `session show <id> --json`: `execution_state`, `runtime_notice`, and the derived `retry` object (`pending`, `stopped`, `attempt`, `budget`, `label`). The daemon's structured reason is recorded with the retry (`daemonRetryReason`) and is the task `cause` when the worker's own artifact named none, so a retry that never produced an artifact still reports `upstream_rate_limit` instead of an unnamed cause; `status --brief` prints it as `daemon-retry n/N <reason>`. `retry --task` still accepts a `retrying` task, because a manual retry shortens the scheduled wait; a route-changing retry (`--provider`/`--model`) is refused there, because it would cancel the daemon's recovery (`sanad-delegate` §7.4 owns the recovery procedure); an unknown session id is a `session_not_found` error from the CLI, never an `idle` session. A durable `idle` snapshot ends the turn, so a notice it left behind never reads as `retrying`: the follow settles instead of waiting for a retry that will never arrive.
 
 | Control | Default | Meaning |
 |---|---|---|
@@ -323,7 +323,7 @@ sanad session answer <session-id> -r <request-id> --answer "<answer>" --home <ta
 sanad session permission <session-id> -r <request-id> --allow --home <task-Home>
 ```
 
-Report the request to the user first and let them decide; the supervisor never answers on an operator's behalf, and it never journals the answer. A followed task is still cancelled with `cancel --run <dir> --task <id>`: the daemon session is stopped and the task settles `cancelled` without waiting for a process that no longer exists. `continue` needs a terminal task, so it applies after the follow ends, never during it.
+Report the request to the user first and let them decide; the supervisor never answers on an operator's behalf, and it never journals the answer. An unanswered question is repeated in the next status report after 10 minutes, and the task stays parked until the owner answers it or cancels the task. A followed task is still cancelled with `cancel --run <dir> --task <id>`: the daemon session is stopped and the task settles `cancelled` without waiting for a process that no longer exists. `continue` needs a terminal task, so it applies after the follow ends, never during it.
 
 ## 6. Inspect progress and let the user watch
 

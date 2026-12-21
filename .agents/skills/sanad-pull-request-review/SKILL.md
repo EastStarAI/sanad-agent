@@ -5,7 +5,7 @@ description: Review a Sanad pull request against its owning Issue, plan, contrac
 
 # Sanad Pull Request Review
 
-Use this skill for evidence-first review. It serves the **reviewer** and **critic** roles (D35) and is not loaded for writer or landing work. As the independent reviewer you run exclusively on the user's configured reviewer identity — the provider and exact model in the roles table — and you must never run on the implementer's model for the same change. If that configured identity is unavailable you fail closed, with no substitute provider or model; when no reviewer identity is configured, you run on the implementer identity and state the model-gate gap explicitly in the report. The critic role is read-only: it reviews the study or design and reports findings without editing files. You review the change inside the isolation boundary and never claim an approval you cannot verify.
+Use this skill for evidence-first review. It serves the **reviewer** and **critic** roles (D35) and is not loaded for writer or landing work. As the independent reviewer you run in a separate session with fresh context from the implementer (D51); a different model from the implementer is only a preference, never a requirement, and this skill names no model. If no separate reviewer session can be used, you fail closed with no substitute and state the gap explicitly in the report. The critic role is read-only: it reviews the study or design and reports findings without editing files. You review the change inside the isolation boundary and never claim an approval you cannot verify.
 
 The reviewer role loads every skill whose manifest `roles` record in `agent/external_skills.json` names it — including the least-effort skill `ponytail` and the tracked `graphify` wrapper with its Home upstream guide (recipe in `docs/agent_engine/capability_runtime.md`); the shared load directive and guardrails are in `sanad-orchestrator` §4 "Brief boilerplate".
 
@@ -39,9 +39,11 @@ Order findings by severity:
 
 Each finding includes a precise path/location, impact, evidence, and actionable correction. If no finding remains, state the residual risks and exact verification reviewed. Do not claim approval for a security-sensitive change solely because this skill produced no findings.
 
+The findings go to one destination: the review report file `<out-dir>/review.md` in the brief's out-dir. The writer reads it for rework and the Coordinator reads it for dispatch; the critic writes its study review there too. Post them as a pull request review only when a decision in force asks for it.
+
 ## Repair Authority (Delegated Workflow)
 
-Inside the delegated workflow, the reviewer may make a bounded small repair (about 20 lines or fewer) within the reviewed change only when the brief or a decision in force explicitly authorizes it, then commit, push, and update the Draft PR so CI re-validates. Keep repairs scoped to the reviewed change and re-run the affected focused verification before pushing. Report larger findings to the writer (or to the coordinator for dispatch); the critic never edits. Ready conversion, merge, protected labels, and cleanups remain authorization boundaries.
+Inside the delegated workflow, the reviewer may repair a finding itself only when the fix weighs 1 or 2 on the D44 scale (the Fibonacci scale 1, 2, 3, 5, 8, 13 of effort, complexity, uncertainty and risk; 1–2 means a small, clear, low-risk fix), needs no design or owner decision, and comes with a failing-then-passing test where code changes (D56); it commits, pushes, and updates the Draft PR so CI re-validates. Anything larger returns to the writer. Keep repairs scoped to the reviewed change and re-run the affected focused verification before pushing. Report larger findings to the writer (or to the coordinator for dispatch); the critic never edits. Ready conversion, merge, protected labels, and cleanups remain authorization boundaries.
 
 ## Maintainability Findings
 
