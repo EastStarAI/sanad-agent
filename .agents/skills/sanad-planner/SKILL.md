@@ -20,8 +20,8 @@ Read `.agents/skills/sanad-orchestrator/references/tracker-capabilities.md` on d
 
 The first line of the coordinator's machine-local checklist is the mode line, `local` or `tracker`;
 read it before acting, and never force one mode. The rules below hold in both modes; in `local`
-mode no tracker is involved, one machine serves the whole workflow, the local work-items folder
-holds task detail, and only the tracker operations change, through this mapping:
+mode no tracker is involved, the local work-items folder on this machine holds the work state,
+and only the tracker operations change, through this mapping:
 
 | Tracker intent | `local` equivalent |
 |---|---|

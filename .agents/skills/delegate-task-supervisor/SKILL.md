@@ -323,7 +323,7 @@ sanad session answer <session-id> -r <request-id> --answer "<answer>" --home <ta
 sanad session permission <session-id> -r <request-id> --allow --home <task-Home>
 ```
 
-Report the request to the user first and let them decide; the supervisor never answers on an operator's behalf, and it never journals the answer. A followed task is still cancelled with `cancel --run <dir> --task <id>`: the daemon session is stopped and the task settles `cancelled` without waiting for a process that no longer exists. `continue` needs a terminal task, so it applies after the follow ends, never during it.
+Report the request to the user first and let them decide; the supervisor never answers on an operator's behalf, and it never journals the answer. An unanswered question is repeated in the next status report after 10 minutes, and the task stays parked until the owner answers it or cancels the task. A followed task is still cancelled with `cancel --run <dir> --task <id>`: the daemon session is stopped and the task settles `cancelled` without waiting for a process that no longer exists. `continue` needs a terminal task, so it applies after the follow ends, never during it.
 
 ## 6. Inspect progress and let the user watch
 

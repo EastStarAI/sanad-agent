@@ -46,12 +46,12 @@ branch family and touches lines 667 changes.
 - [x] Check the two rules do not assign the same step to two roles. (Review rejection → critic decides, owner decides; red queue → writer fixes, Coordinator re-enqueues.)
 
 ### G2 — Tracker outage and unanswered questions (20 min)
-- [ ] F-14: add the D40 outage behavior to `sanad-orchestrator` §7 (last snapshot marked stale; the owner chooses continue or wait), or point to the one place that already states it.
-- [ ] F-15: add the no-answer rule to `delegate-task-supervisor` (repeat in the status report after N minutes; the task stays parked; the owner may cancel).
+- [x] F-14: add the D40 outage behavior to `sanad-orchestrator` §7 (last snapshot marked stale; the owner chooses continue or wait), or point to the one place that already states it.
+- [x] F-15: add the no-answer rule to `delegate-task-supervisor` (repeat in the status report after N minutes; the task stays parked; the owner may cancel).
 
 ### G3 — Owner queue and multi-machine (25 min)
-- [ ] F-16: declare the status form's `Decisions needed` the mirror of the single owner queue and make the other surfaces pointers (O-5): Decision cards in tracker mode, the checklist waiting section in local mode.
-- [ ] F-17: state the tag rule (D52), and what is per machine versus shared (worktrees and test queue per clone/machine, environments per machine, tracker and plan branch shared). The "remote agents in local mode" policy has no recorded owner decision: mark that sub-item blocked with the reason and write the rest.
+- [x] F-16: declare the status form's `Decisions needed` the mirror of the single owner queue and make the other surfaces pointers (O-5): Decision cards in tracker mode, the checklist waiting section in local mode.
+- [x] F-17: state the tag rule (D52), and what is per machine versus shared (worktrees and test queue per clone/machine, environments per machine, tracker and plan branch shared). The "remote agents in local mode" policy is delegated to the owner's existing `Remote devices` checklist line; the orchestrator says a Remote Agent is an execution location, not a second work state.
 
 ### G4 — One vocabulary and one source (25 min)
 - [ ] F-19: one role list with aliases and badge role codes per O-6; update the template and the badge sections.

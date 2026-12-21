@@ -102,6 +102,8 @@ _One line each; details in the PR / Issue / item file._
 
 ## Waiting on the owner
 
+_The status form's `Decisions needed` mirrors this section; keep the detail here._
+
 - `<question>` → `<what the owner must decide, and the proposed answer>`.
 - `<deferred item>`: `<why it waits and what would restart it>`.
 
