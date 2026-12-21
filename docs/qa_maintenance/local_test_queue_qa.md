@@ -145,7 +145,11 @@ this page owns the verification evidence.
   Queue Admission Pressure QA below). Each
   package lane runs its shard listings as separate invocations at the admitted
   concurrency (with isolated files separately), and the supervisor lane uses one
-  `node --test --test-concurrency=<n>` process.
+  `node --test --test-concurrency=<n>` process. A lane that owns the whole
+  admitted budget runs its file shards as parallel processes inside disposable
+  scratch copies, dividing the worker budget across them; shared-budget lanes
+  keep shard fan-out 1. The job's admission is one ledger reservation taken
+  before lane work and released only after every owned lane child drained.
 - Each job gets one inherited `TMPDIR` at `<tmp-root>/job-<id>` outside the
   repository; `--tmp-root` persists as `tmp_root` in queue config and defaults
   to a sibling `.sanad-test-queue-tmp/<repo-name>` directory. A tmp root inside
@@ -294,7 +298,10 @@ the isolation evidence behind parallel file shards and the executor seam.
   the executor contract states it drains callback futures, not OS children.
   The fake client lane proves `pub get → gen-l10n → test --no-pub`, no test
   after a failed setup, the same `--no-pub` flag and a fresh JSON path on
-  retry, and the isolated pass at concurrency 1.
+  retry, and the isolated pass at concurrency 1. The fake agent lane also runs
+  with shard isolation enabled: three admitted runs produce four file shards in
+  separate scratch copies (one candidate plus four shard `pub get` calls), each
+  shard process at `--concurrency 1` because the admitted budget is split.
 
 ## Capacity and Cost Admission QA (T22b1)
 

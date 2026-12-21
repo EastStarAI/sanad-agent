@@ -27,6 +27,25 @@ const _grantingCapacity = TestQueueSystemCapacity(
   totalMemoryBytes: 16 * 1024 * 1024 * 1024,
 );
 
+/// Throwaway admission ledger for in-process lane tests.
+///
+/// The live ledger under the real user home is never touched: each ledger is
+/// rooted in a fresh temp directory that the test removes afterwards.
+Future<TestAdmissionLedger> _throwawayLedger({
+  TestQueueSystemCapacity Function()? capacity,
+  DateTime Function()? now,
+}) async {
+  final root = await Directory.systemTemp.createTemp('sanad-admission-');
+  addTearDown(() => root.delete(recursive: true));
+  return TestAdmissionLedger(
+    root: TestAdmissionLedgerRoot(root.path),
+    readCapacity: capacity ?? () => _idleCapacity,
+    retry: const TestAdmissionRetry(attempts: 1),
+    sleep: (_) async {},
+    now: now,
+  );
+}
+
 Future<String> _createSupervisorCandidate({required bool flaky}) async {
   final root = await Directory.systemTemp.createTemp('sanad-queue-supervisor-');
   final testDir = Directory(
@@ -186,6 +205,9 @@ exit 0
   if (chmod.exitCode != 0) {
     throw StateError('chmod fake fvm failed: ${chmod.stderr}');
   }
+  // A real worktree source: shard isolation reads the tracked inventory, and
+  // the queue state directory under `.git` must not read as a bare marker.
+  await _initAgentLaneGitRepository(root.path);
   return _AgentLaneFixture(
     root: root.path,
     tmpRoot: tmpRoot.path,
@@ -193,6 +215,27 @@ exit 0
     logPath: p.join(fakeBin.path, 'fvm.log'),
     resultPath: p.join(fakeBin.path, 'result.json'),
   );
+}
+
+Future<void> _initAgentLaneGitRepository(String root) async {
+  for (final command in const [
+    ['init', '-q'],
+    ['add', '-A'],
+    [
+      '-c',
+      'user.name=sanad-test',
+      '-c',
+      'user.email=sanad-test@example.invalid',
+      'commit',
+      '-qm',
+      'fixture',
+    ],
+  ]) {
+    final result = await Process.run('git', command, workingDirectory: root);
+    if (result.exitCode != 0) {
+      throw StateError('git ${command.first} failed: ${result.stderr}');
+    }
+  }
 }
 
 Future<void> _deleteAgentLaneFixture(_AgentLaneFixture fixture) async {
@@ -204,6 +247,7 @@ Future<void> _deleteAgentLaneFixture(_AgentLaneFixture fixture) async {
 Future<Map<String, dynamic>> _runAgentLaneProbe(
   _AgentLaneFixture fixture, {
   required bool flaky,
+  bool isolateShards = false,
 }) async {
   final probe = p.join(
     Directory.current.path,
@@ -213,7 +257,14 @@ Future<Map<String, dynamic>> _runAgentLaneProbe(
   );
   final result = await Process.run(
     Platform.resolvedExecutable,
-    [probe, fixture.root, fixture.resultPath, fixture.logPath, fixture.tmpRoot],
+    [
+      probe,
+      fixture.root,
+      fixture.resultPath,
+      fixture.logPath,
+      fixture.tmpRoot,
+      if (isolateShards) 'isolate',
+    ],
     workingDirectory: Directory.current.path,
     environment: {
       'PATH': '${fixture.fakeBin}:${Platform.environment['PATH']}',
@@ -500,6 +551,20 @@ void main() {
     final wide = const TestQueueShardExecution(concurrency: 8, nice: 0);
     final wideBudgets = testQueueLaneGroupExecutions(groups, wide);
     expect(wideBudgets.map((budget) => budget.concurrency), [5, 1, 1, 1]);
+    // A shared budget never also fans out shards; a lane that owns the whole
+    // budget keeps its admitted shard fan-out.
+    const fanOut = TestQueueShardExecution(
+      concurrency: 8,
+      nice: 0,
+      shardConcurrency: 4,
+    );
+    final fanOutBudgets = testQueueLaneGroupExecutions(groups, fanOut);
+    expect(fanOutBudgets.map((budget) => budget.shardConcurrency), [1, 1, 1, 1]);
+    final solo = testQueueLaneGroupExecutions(const [
+      ['agent'],
+    ], fanOut);
+    expect(solo.single.concurrency, 8);
+    expect(solo.single.shardConcurrency, 4);
     final moderate = chooseTestQueueShardExecution(
       cpuCores: 10,
       loadAverage: 2.8,
@@ -581,10 +646,12 @@ void main() {
         candidateSha: '',
         lanes: const ['supervisor'],
         log: logs.add,
-        capacityReader: () {
-          capacityReads++;
-          return _idleCapacity;
-        },
+        admissionLedger: await _throwawayLedger(
+          capacity: () {
+            capacityReads++;
+            return _idleCapacity;
+          },
+        ),
       );
       expect(outcome.passed, isTrue);
       expect(capacityReads, 1);
@@ -621,7 +688,7 @@ void main() {
       candidateSha: '',
       lanes: const ['supervisor'],
       log: logs.add,
-      capacityReader: () => _idleCapacity,
+      admissionLedger: await _throwawayLedger(),
     );
     expect(outcome.passed, isTrue);
     expect(outcome.flakes.map((flake) => flake.file), [
@@ -670,11 +737,14 @@ void main() {
         candidateSha: '',
         lanes: const ['supervisor'],
         log: logs.add,
-        capacityReader: () {
-          reads++;
-          // Three pressure samples, then pressure clears.
-          return reads <= 3 ? pressureCapacity : _idleCapacity;
-        },
+        admissionLedger: await _throwawayLedger(
+          capacity: () {
+            reads++;
+            // Three pressure samples, then pressure clears.
+            return reads <= 3 ? pressureCapacity : _idleCapacity;
+          },
+          now: () => clock,
+        ),
         admissionWait: TestAdmissionWaitPolicy(
           sleep: (duration) async => clock = clock.add(duration),
           now: () => clock,
@@ -717,7 +787,10 @@ void main() {
         candidateSha: '',
         lanes: const ['supervisor'],
         log: logs.add,
-        capacityReader: () => pressureCapacity,
+        admissionLedger: await _throwawayLedger(
+          capacity: () => pressureCapacity,
+          now: () => clock,
+        ),
         admissionWait: TestAdmissionWaitPolicy(
           limit: const Duration(minutes: 1),
           noticeInterval: const Duration(seconds: 15),
@@ -802,6 +875,43 @@ void main() {
         return line.substring(line.indexOf(marker) + marker.length).trim();
       }).toList();
       expect(jsonPaths.toSet(), hasLength(jsonPaths.length));
+    },
+  );
+
+  test(
+    'agent lane isolates parallel shards and splits the admitted budget',
+    () async {
+      final fixture = await _createAgentLaneFixture();
+      addTearDown(() => _deleteAgentLaneFixture(fixture));
+      final result = await _runAgentLaneProbe(
+        fixture,
+        flaky: false,
+        isolateShards: true,
+      );
+      expect(
+        result['passed'],
+        isTrue,
+        reason: (result['logs'] as List).join('\n'),
+      );
+      final invocations = (result['invocations'] as List)
+          .map((line) => line.toString())
+          .toList();
+      // Three runs are admitted, so four file shards start in disposable
+      // scratch copies: one pub get for the candidate plus one per shard.
+      final pubGets = invocations.where((line) => line == 'dart pub get');
+      expect(pubGets, hasLength(5));
+      final shardInvocations = _agentTestInvocations(result).where(
+        (line) => !line.contains('isolated_test.dart'),
+      );
+      expect(shardInvocations, hasLength(4));
+      for (final line in shardInvocations) {
+        // The admitted worker budget is split across the shard processes.
+        expect(line, contains('--concurrency 1'));
+      }
+      final isolated = _agentTestInvocations(result).where(
+        (line) => line.contains('isolated_test.dart'),
+      );
+      expect(isolated, hasLength(1));
     },
   );
 

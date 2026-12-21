@@ -73,8 +73,8 @@ requeue itself, and never fail for transient pressure.
 - [x] Map the exhausted wait to a non-failing job outcome (`blocked`/`capacity-unavailable`, like `low-disk`) instead of `failed`.
 
 ### G1 — Queue integration (15–30 min)
-- [ ] Reserve from the ledger before resource-heavy work and pass one budget to the shard executor; enable parallel file shards only with the T22a isolation; keep the isolated serial pass and the agent/native-stt ordering.
-- [ ] Verify mixed lane budgeting, failure and cancellation drain, the disk guard, and unchanged promotion; record agent timing measured here or in the evidence gate, never inferred from one shard.
+- [x] Reserve from the ledger before resource-heavy work and pass one budget to the shard executor; enable parallel file shards only with the T22a isolation; keep the isolated serial pass and the agent/native-stt ordering.
+- [x] Verify mixed lane budgeting, failure and cancellation drain, the disk guard, and unchanged promotion; record agent timing measured here or in the evidence gate, never inferred from one shard.
 
 ### G2 — Runner integration (15–30 min)
 - [ ] Add the ledger reservation at runner admission with the holder-owned slot lifetime and release after the verified tree-gone probe; `--limit` is the cap; same canonical Flutter path cannot overlap while disjoint paths can.
