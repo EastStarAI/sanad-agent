@@ -2,7 +2,7 @@
 title: "Task 142 T23 — Supervisor External Event Source"
 description: "One generic `watch --external` source in the delegate-task-supervisor: read one-line events from a command or file, merge them with local agent events under the D49 three-level priority order, and keep local events flowing when the source fails or exits."
 status: active
-current_gate: G4
+current_gate: G5
 remaining_estimate: "G4 skill docs; G5 verification and delivery"
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
@@ -94,7 +94,7 @@ exits, or restarts.
   named contract and none is a tautology.
 
 ### G4 — Skill documentation in one place (15–30 min)
-- [ ] Document the option, the running-card file, the D49 levels, the local-mode exclusion,
+- [x] Document the option, the running-card file, the D49 levels, the local-mode exclusion,
   and the failure behavior once, in `.agents/skills/delegate-task-supervisor/SKILL.md` §5;
   update the `supervisor.mjs` watch help text beside it and do not duplicate the rules in
   another document.
