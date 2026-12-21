@@ -362,6 +362,11 @@ holds cards, decisions and status; each machine holds only its own disposable st
   2 on the D44 scale (Fibonacci points 1, 2, 3, 5, 8, 13 for relative effort, complexity, uncertainty
   and risk; 1–2 means a small, clear, low-risk fix), needs no design or owner decision, and comes with a failing-then-passing test
   where code changes; anything larger returns to the writer. (T30 fixes)
+- **D57 — Split tasks that share a contract test it jointly.** When one piece of work is split
+  into tasks that share an interface (a wire protocol, a file format, an API), the task files name
+  one contract owner, and a joint contract test runs one side against the real other side before
+  either task is accepted. Found at go-live of T4 (watcher versus inbox, 2026-12-22). Lands with the
+  T30 fixes, or with T35 if T30 has already merged. (T30 fixes / T35)
 - **T4d verification (owner, 2026-12-22):** the owner's phone app check before and after each live
   change is done by creating one test card and asking the owner whether its notification arrived.
 
