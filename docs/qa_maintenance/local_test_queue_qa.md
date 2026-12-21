@@ -35,7 +35,7 @@ this page owns the verification evidence.
 | Lane selection matches CI classification (agent, client, docs, sanad-dev, native-stt, `all` trigger, unmatched fallback, release-only selects docs governance); missing manifest fails closed to every lane | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
 | Declared test entries exclude provisioning tools; client web predicate is scoped; docs governance includes offline release/fork checks | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
 | Changed files come from a temp Git repository diff | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
-| Idle machine uses full concurrency; high load or low memory uses concurrency 1 with `nice 10` | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
+| Admission applies the reserve formula and cost table: idle 10-core/16 GiB with 12 GiB available grants four 2 GiB workers, 4 GiB after reserve grants two, and below reserve or unknown readings deny with a wait reason | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
 | JSON reporter maps failures and requires the `done` event plus every planned suite; retry pass is a flake; persistent failure stays failing; truncated report is `infra-failed` with no selective retry | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
 | Shared state directory across linked worktrees, FIFO ids, `status --json`, worker record liveness | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_state_test.dart` |
 | OS advisory lock: one of two simultaneous processes acquires, process death releases it, release allows reacquire | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_state_test.dart`, `scripts/sanad_dev/test/support/test_queue_lock_probe.dart` |
@@ -64,6 +64,7 @@ this page owns the verification evidence.
 | Cross-version queue protocol: new jobs live under `v2/jobs` invisible to legacy workers; pending legacy records are blocked without retargeting or marker rewrite; incomplete current records reject before candidate work while preserving protocol markers | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_protocol_test.dart` |
 | Non-default target advances and pushes only its exact ref with candidate parents, job message, and unchanged `main`; `run --target-branch` is rejected | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_cli_backup_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_queue_usability_test.dart` |
 | Job temp root is outside the repository, rejects an inside-repository `--tmp-root`, child `TMPDIR` inherits the job directory, `finally` and worker start cleanup remove it, and low disk blocks before lanes with `blocked`/`low-disk` | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_storage_test.dart` |
+| The green result is persisted before and independently of the graph refresh; a green advance refreshes only the checkout its successful fast-forward advanced (a linked target distinct from primary and candidate), while a ref-only advance, a failed landing, a diagnostic `--no-advance` job, and a requeued job rebuild nothing; under the lock the checkout is revalidated (repository, target branch, `HEAD == landed SHA`) and the complete `graphify-out/` tree is checked without following links (symlinked directory/artifacts, redirected `.graphify_root`, redirected cache entry, non-regular file, partial bootstrap destination, missing manifest all refuse with no external write), and both are rechecked after the version probe immediately before invoking; every child phase (resolver, version probe, rebuild) and the checkout/certification git calls share one deadline, use the minimal environment allowlist and an isolated HOME/TMPDIR/cache, and the rebuild child runs in a group led by the wrapper, whose pid is recorded before the tool starts; the rebuild runs from the checkout root with code-only `update .` or `extract . --code-only`, writes `built_at_commit` equal to the landed commit (or certifies a parent-stamped graph only for an empty code-only diff, refusing a non-parent stamp or a pending tracked code edit, and patching the hash on bytes so a non-ASCII graph stays valid JSON), and kills and reaps the child and its descendants on timeout; a holding process blocks the lock and a later rebuild runs after it exits; a recorded abandoned child group is terminated before its record is reused and at worker start; a failing, hung, or locked rebuild at the job level, and a wrong-version or stamp-mismatched rebuild, only log bounded safe warnings and keep `verdict=green` and `advanced=true` | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_graph_test.dart` |
 
 ## Operator Expectations
 
@@ -125,14 +126,16 @@ this page owns the verification evidence.
   `--no-advance`
   runs the full candidate and records verdict/timings but never moves the
   target, fast-forwards a worktree, or pushes a backup.
-- Capacity is sampled once before the job starts. Idle admission runs
-  independent lanes concurrently, moderate load runs lanes sequentially at full
-  per-lane concurrency to avoid cross-lane timing flakes, and high load or low
-  memory falls back to concurrency 1 under nice 10. Concurrent lanes split the
-  admitted budget so the first lane keeps the remainder after each secondary
-  lane takes one worker. Each package lane runs its shard listings as separate
-  invocations at the admitted concurrency (with isolated files separately), and
-  the supervisor lane uses one `node --test --test-concurrency=<n>` process.
+- Capacity is sampled once before the job starts and the admission decision
+  derives the worker budget from the reserve formula, the cost table and
+  outstanding reservations. Independent lanes run concurrently only when more
+  than one run is admitted; concurrent lanes split the budget so the first lane
+  keeps the remainder after each secondary lane takes one worker, and a single
+  run keeps lanes sequential. A denial after bounded retry records
+  `capacity-denied` and starts no suite (a waiting admission is T22c). Each
+  package lane runs its shard listings as separate invocations at the admitted
+  concurrency (with isolated files separately), and the supervisor lane uses one
+  `node --test --test-concurrency=<n>` process.
 - Each job gets one inherited `TMPDIR` at `<tmp-root>/job-<id>` outside the
   repository; `--tmp-root` persists as `tmp_root` in queue config and defaults
   to a sibling `.sanad-test-queue-tmp/<repo-name>` directory. A tmp root inside
@@ -202,3 +205,125 @@ wrapper source-run check in `test/cli/sanad_dev_queue_state_bootstrap_test.dart`
 - Open milestone: the one-day trial (baseline, queue on at limit 2 fixed for the
   day, report, owner default decision) is run by the coordinator with the owner
   and stays open until then.
+
+## Parallel Shard Isolation and Executor QA (T22a)
+
+`scripts/sanad_dev/AGENTS.md` §12 owns the durable laws. This section records
+the isolation evidence behind parallel file shards and the executor seam.
+
+- Redirection proof for the pinned Flutter 3.47.0: the build directory is a
+  shared global Flutter config (`flutter config --build-dir`, read by
+  `getBuildDirectory()`), `flutter test` hardcodes `build/unit_test_assets`,
+  native assets are written under that build output, and `.dart_tool` is fixed
+  at the package root. No per-invocation setting redirects all shard-writable
+  outputs without changing shared Flutter config or cache, so shard isolation
+  uses an APFS copy-on-write snapshot of the exact inputs instead.
+- Scratch ownership is established before mutation: `TestShardScratch`
+  allocates an exclusive private `mkdtemp` root under a canonicalized base
+  that is refused when it is inside the source checkout or any Git worktree.
+  The marker records a random nonce, and cleanup requires that nonce at the
+  recorded canonical path, so a pre-existing or substituted directory is
+  never adopted or removed. `scripts/sanad_dev/test/developer/sanad_dev_test_shard_scratch_test.dart`
+  proves a foreign forged-marker directory survives both a failed preparation
+  and a disposal, a replaced root is refused, absolute/parent/duplicate/nested
+  inputs are rejected, and a Git source copies only its tracked inventory.
+- Candidate inventory and limits: when the source is a Git work tree the
+  inventory is `git ls-files` below each named directory (an explicitly named
+  file is always copied), so untracked runtime state, secrets and stale builds
+  are filtered before the first write; otherwise a walk skips the excluded
+  names. An unreadable inventory of a known work tree fails closed instead of
+  falling back to the walk. An excluded entry marks its parent partially
+  included, so such a subtree is copied child by child and the excluded bytes
+  can never ride a whole-subtree clone past the inventory or the byte limit.
+  Logical bytes are checked against `defaultMaxBytes` (4 GiB) and the scratch
+  volume's free space before copying.
+- Source containment: a named input is rejected when any ancestor below the
+  source root is a symlink, because an intermediate link would import
+  out-of-source files as ordinary scratch files before the post-copy check
+  could see them. Every copied link is judged by its real resolution in the
+  copied tree (not a lexical normalization) and fails closed when that
+  resolution cannot be read.
+- Copy-on-write is measured, not assumed: macOS `cp -c` can silently fall back
+  to `copyfile(2)`, so after the copies an 8 MB sentinel is written into the
+  root, cloned through the same command and removed again; `usedCopyOnWrite`
+  is true only when every copy used the clone command and the sentinel clone
+  left the volume's free space essentially unchanged. A runner that really
+  copies reports false. On Linux `--reflink=always` fails instead of copying,
+  so a success there is clone evidence without a probe. The fallback test runs
+  a real copy and proves content plus independence from the source.
+- Real two-subset client smoke, rerun with the tracked inventory, the measured
+  clone proof and the owned-group drain: two disjoint client subsets (two files
+  each), `--no-pub --concurrency 2`, each in its own scratch root on the
+  10-core/16 GiB M4 with other agent sessions active: both exited 0 with
+  complete JSON reports and no native-assets error, `copyOnWrite: true` and
+  `drainProven: true`. Setup per root was 3.9 s (scratch copy 0.69 s plus `pub
+  get` and `gen-l10n`), the copied inputs were 26.5 MB logical per root, and
+  the two concurrent subsets took 50.6 s wall in total (320 MB allocated with
+  both built roots live). Cleanup removed both owned roots with no leftovers.
+- Cleanup after descendants drain: `scripts/sanad_dev/test/support/t22a_scratch_smoke.dart`
+  records each command's process-group ownership before it waits for the exit
+  status, keeps a failed command status separate from an unknown drain, and
+  disposes a shard's scratch only after the group is proven gone (`ps` reports
+  no member; a nonzero probe alone is never absence). When the drain cannot be
+  proven the smoke fails and preserves the root for recovery instead of
+  deleting under a live descendant. Its bounded `--fixture` mode starts a
+  parent that exits immediately while a stream-closed descendant writes one
+  second later (`descendantFinishedBeforeDispose: true`, `cleanupSucceeded:
+  true`, no leftover); `--fixture-failure` outlives a 500 ms drain timeout and
+  recorded `drained: false`, `preservedBeforeRecovery: true`, then recovered.
+- The exact input set matters: a first attempt that omitted `docs/` failed one
+  brand-asset test that reads `../docs/assets/...` from `client/`. The tested
+  input set includes every path a subset reads outside its package.
+- Executor seam: `scripts/sanad_dev/test/developer/sanad_dev_test_queue_performance_test.dart`
+  proves overlap up to the cap, a hard fan-out cap, plan-order aggregation after
+  out-of-order completion, full drain after a failure, empty-partition
+  skipping with exact coverage, deterministic failure/flake aggregation, and
+  unique JSON reporter paths per invocation and retry.
+  `stopStartingAfterFailure` starts no further shard after a failure, and a
+  thrown callback still drains its live sibling before the error is rethrown;
+  the executor contract states it drains callback futures, not OS children.
+  The fake client lane proves `pub get → gen-l10n → test --no-pub`, no test
+  after a failed setup, the same `--no-pub` flag and a fresh JSON path on
+  retry, and the isolated pass at concurrency 1.
+
+## Capacity and Cost Admission QA (T22b1)
+
+`scripts/sanad_dev/AGENTS.md` §12 owns the durable laws. This section records
+the evidence for the pure admission decision and the corrected probes.
+Owner: `scripts/sanad_dev/lib/src/developer/developer_test_admission.dart`.
+
+- Reserve math: `cpu = max(0, cores - ceil(load1m) - reservedCores)` and
+  `memory = max(0, available - max(2 GiB, ceil(20% of total)) - reserved)`.
+  On a 16 GiB machine the reserve is 3.2 GiB, so 12 GiB available leaves
+  8.8 GiB before ledger charges: four 2 GiB workers at best, not ten. A
+  machine with ~4.3 GiB available (measured live during this task) leaves
+  ~1.1 GiB and admits nothing at the 1.5 GiB Agent lower bound; that miss is
+  reported, never bypassed by shrinking the reserve.
+- Costs are provisional lower bounds: 2.0 GiB client and 1.5 GiB Agent. The
+  measured tester setting is charged per run (client 2 for the first
+  experiment), so a client run at the default setting charges two 2 GiB
+  workers. Unsupported, unbounded or unknown kinds get no grant.
+- Conservative accounting: reservations are subtracted in full from observed
+  headroom even when the OS already counts their processes, and the decision's
+  `describe()` line logs the charged reservation. A waiting request may
+  resample (a denial is not cached); an admitted grant is cached and never
+  resized. The queue's bounded retry is three samples two seconds apart.
+- Honest probes (`scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart`):
+  Linux requires `MemAvailable` and a positive `MemTotal`; macOS requires the
+  page size printed by `vm_stat` (never 4096 by default) and both `Pages free`
+  and `Pages inactive`, summing only those two (speculative/purgeable excluded);
+  a malformed load average is unknown, not zero; pressure level 2 or 4 vetoes.
+  Missing or malformed readings become null fields plus problems, so admission
+  denies with `capacity-unavailable` instead of treating them as zero.
+- Decision fixtures: 10 cores/16 GiB with 12 GiB available and an empty ledger
+  grants four 2 GiB workers (two runs at tester concurrency 2); a load-bound
+  fixture with six occupied cores grants four nominal one-core slots; 4 GiB
+  after reserve grants two 2 GiB workers; below reserve, malformed or unknown
+  readings, and a pressure veto deny with a reason; mixed proposals fit as a
+  sum with per-proposal ceilings; reservations are charged in full; and the
+  tested tester concurrency halves the run count when doubled.
+- Queue integration: `chooseTestQueueShardExecution` now maps the decision to
+  the lane execution budget. A denial carries `waitReason` with zero
+  concurrency and `executeTestQueueLanes` records `capacity-denied` without
+  starting a suite. Waiting for capacity to return is T22c; the ledger
+  transaction is T22b2.
