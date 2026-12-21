@@ -15,7 +15,7 @@ _Change rules: `sanad-orchestrator` §4._
 |---|---|---|---|---|---|
 | Study | recorded roles manifest → role `study` | read-only in the repository: no tracked file, commit or pull request; may write only its out-dir, the ignored evidence store and the tools root (D53) | `sanad` | `<provider-id>` / `<model>` | max |
 | Writer | recorded roles manifest → role `writer` | own worktree; commit; open a pull request; no merge | `sanad` | `<provider-id>` / `<model>` | max |
-| Reviewer | recorded roles manifest → role `reviewer` | read; a `review:` repair commit only for a weight-1/2 finding under `sanad-pull-request-review` (D56) | `sanad` | `<provider-id>` / `<model>` | medium |
+| Reviewer | recorded roles manifest → role `reviewer` | read; a `review:` repair commit only for a weight-1/2 finding (small, clear, low-risk) under `sanad-pull-request-review` (D56) | `sanad` | `<provider-id>` / `<model>` | medium |
 | Merge | recorded roles manifest → role `merge` | update the branch, resolve conflicts, run the landing sequence (`sanad-pull-request-lifecycle`), which removes the plan worktree | `sanad` | `<provider-id>` / `<model>` | max |
 | Planner | recorded roles manifest → role `planner` | shape cards and decisions on the tracker (in `local` mode the local work items); set rank; comment and badge; never execute, touch a branch, or run an agent | `sanad` | `<provider-id>` / `<model>` | max |
 | Coordinator | recorded roles manifest → role `coordinator` | small simple edits; clean task→plan merges; task worktree cleanup; delegate the rest; never do task work | `sanad` | `<provider-id>` / `<model>` | max |

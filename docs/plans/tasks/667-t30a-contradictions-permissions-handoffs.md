@@ -2,8 +2,8 @@
 title: "Task 142 T30a — Cross-role skills fixes: contradictions, permissions and handoffs"
 description: "Close audit findings F-01 to F-11 in the owning skills under owner decisions D51, D53, D54 and D56, with one owner per rule and no rule left in two places."
 status: active
-remaining_estimate: "G0 to G6"
-current_gate: "G0"
+remaining_estimate: "delivery: move to done/, update docs/llms.txt, back up to gitlab"
+current_gate: "delivery"
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 size: M
@@ -64,22 +64,22 @@ Documentation-only changes to `.agents/skills/`; no product code.
 - [x] F-11: name one findings destination and its reader in `sanad-pull-request-review`.
 
 ### G6 — Verify and close (15 min)
-- [ ] `git diff` read line by line; no unrelated edit.
-- [ ] No removed rule was the only copy; every moved rule has a pointer at the old place.
-- [ ] Task file gates ticked and committed after each gate; estimate vs actual noted if it deviated.
+- [x] `git diff` read line by line; no unrelated edit.
+- [x] No removed rule was the only copy; every moved rule has a pointer at the old place. (Repair authority → `sanad-pull-request-review`; plan merge method → `sanad-pull-request-lifecycle`; worktree cleanup → the §5.6 ownership table.)
+- [x] Task file gates ticked and committed after each gate; estimate vs actual noted if it deviated. Actual ~50 changed lines against the 120 estimate; the change was smaller because each rule had one owning skill.
 
 ## Acceptance Criteria
 
-- [ ] Given F-01, when both skills are read, then exactly one role restores a `Decision` card's status for each wait type.
-- [ ] Given F-02, when no separate reviewer session is configured, then the review fails closed and names the gap; no text forbids or requires a model, and independence is stated as a separate session (D51).
-- [ ] Given F-03, when the plan PR landing is described, then the merge method is stated once with its default and the checklist override (D54).
-- [ ] Given F-05/F-07, when the roles table is read, then every role has a permission matching its skill and no role must break its row; the Study row matches D53.
-- [ ] Given F-09/F-10/F-11, when a card runs Study → Critic → Writer → Reviewer, then each handoff has a named input, output, location and reader.
+- [x] Given F-01, when both skills are read, then exactly one role restores a `Decision` card's status for each wait type.
+- [x] Given F-02, when no separate reviewer session is configured, then the review fails closed and names the gap; no text forbids or requires a model, and independence is stated as a separate session (D51).
+- [x] Given F-03, when the plan PR landing is described, then the merge method is stated once with its default and the checklist override (D54).
+- [x] Given F-05/F-07, when the roles table is read, then every role has a permission matching its skill and no role must break its row; the Study row matches D53.
+- [x] Given F-09/F-10/F-11, when a card runs Study → Critic → Writer → Reviewer, then each handoff has a named input, output, location and reader.
 
 ## Definition of Done
 
 - [ ] Analyzer/tests: not applicable (documentation-only); the repository markdown/doc checks that exist on the plan branch were run or their absence stated.
-- [ ] No duplicated rule introduced; `AUDIT.md` finding IDs F-01..F-11 each closed or explicitly blocked with a reason.
+- [x] No duplicated rule introduced; `AUDIT.md` finding IDs F-01..F-11 each closed or explicitly blocked with a reason.
 - [ ] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
 
 ## Timing

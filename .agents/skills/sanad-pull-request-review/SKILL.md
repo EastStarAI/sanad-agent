@@ -43,7 +43,7 @@ The findings go to one destination: the review report file `<out-dir>/review.md`
 
 ## Repair Authority (Delegated Workflow)
 
-Inside the delegated workflow, the reviewer may repair a finding itself only when the fix weighs 1 or 2 on the D44 scale, needs no design or owner decision, and comes with a failing-then-passing test where code changes (D56); it commits, pushes, and updates the Draft PR so CI re-validates. Anything larger returns to the writer. Keep repairs scoped to the reviewed change and re-run the affected focused verification before pushing. Report larger findings to the writer (or to the coordinator for dispatch); the critic never edits. Ready conversion, merge, protected labels, and cleanups remain authorization boundaries.
+Inside the delegated workflow, the reviewer may repair a finding itself only when the fix weighs 1 or 2 on the D44 scale (the Fibonacci scale 1, 2, 3, 5, 8, 13 of effort, complexity, uncertainty and risk; 1–2 means a small, clear, low-risk fix), needs no design or owner decision, and comes with a failing-then-passing test where code changes (D56); it commits, pushes, and updates the Draft PR so CI re-validates. Anything larger returns to the writer. Keep repairs scoped to the reviewed change and re-run the affected focused verification before pushing. Report larger findings to the writer (or to the coordinator for dispatch); the critic never edits. Ready conversion, merge, protected labels, and cleanups remain authorization boundaries.
 
 ## Maintainability Findings
 
