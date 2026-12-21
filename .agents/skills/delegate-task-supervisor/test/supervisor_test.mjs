@@ -50,6 +50,7 @@ const { isActionableEvent, TERMINAL_STATUSES } = await import(join(SKILL, 'scrip
 // guard below fails loudly when one is not.
 const FIXTURE_PREFIXES = [
   'delegate-add-enqueue-test-',
+  'delegate-add-path-guard-test-',
   'delegate-config-supervisor-test-',
   'delegate-auto-retry-auth-test-',
   'delegate-auto-retry-spec-test-',
