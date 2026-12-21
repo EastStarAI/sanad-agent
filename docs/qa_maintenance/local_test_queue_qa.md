@@ -190,7 +190,13 @@ wrapper source-run check in `test/cli/sanad_dev_queue_state_bootstrap_test.dart`
   `/proc/<pid>/environ` entries where only ENOENT/ESRCH means gone and any
   other read failure reports alive with a diagnostic, while macOS uses
   `ps -axww -E`; a failed probe reports alive), and releases the lock only
-  after that tree is gone.
+  after that tree is gone. The same holder reserves one entry from the shared
+  admission ledger (`~/.sanad/dev/test-admission/`) for its whole lifetime and
+  releases it only after the tree-gone probe, so the invoking CLI's death
+  never frees the charge; the stored limit remains the cap on concurrent
+  holders. Every holder also takes a `TestQueueOsLock` for its canonical
+  package root, so workloads sharing a writable build root (including a
+  symlink alias) serialize while disjoint roots overlap, even with queue off.
   One coordination `TestQueueOsLock` serializes the settings read plus slot
   admission and settings mutation and is never held for the test's lifetime.
   There is no stale-holder reclaim or lock-file deletion.
@@ -215,10 +221,42 @@ wrapper source-run check in `test/cli/sanad_dev_queue_state_bootstrap_test.dart`
   exit `75`; nested `client/` and `agent/` wrapper smoke from a linked worktree
   proves working directory, FVM product selection, literal arguments after
   `--`, bounded output, and exit code. Tests use a temporary HOME, fake FVM
-  script, and no real test suites or network.
+  script, and no real test suites or network. The G2 ledger probes are listed
+  in Runner and Queue Ledger Cutover QA below.
 - Open milestone: the one-day trial (baseline, queue on at limit 2 fixed for the
   day, report, owner default decision) is run by the coordinator with the owner
   and stays open until then.
+
+## Runner and Queue Ledger Cutover QA (T22c G2)
+
+`scripts/sanad_dev/AGENTS.md` §12 owns the durable laws. This section records
+the runner-side cutover evidence. Owner:
+`scripts/sanad_dev/lib/src/developer/developer_test_runner_holder.dart` and
+`scripts/sanad_dev/lib/src/developer/developer_test_runner_state.dart`; the
+focused suite is
+`scripts/sanad_dev/test/developer/sanad_dev_test_runner_test.dart`.
+
+- A subprocess holder cannot receive an in-process fake reading, so tests
+  inject capacity with `SANAD_DEV_TEST_RUNNER_CAPACITY`
+  (`cores,load,freeBytes,totalBytes,pressureLevel`). A malformed value is
+  refused with exit `74` and no FVM call; it is never replaced by the machine
+  reading. The variable is a test seam and is never set by the product.
+- Budget before limit: `--limit 3` with a one-core budget starts exactly one
+  workload and admits each peer only after the previous one is released.
+  Limit before budget: a four-run budget with `--limit 2` starts exactly two.
+- Path safety: two runs on one canonical package path, and a run through a
+  symlink alias of it, never overlap; two disjoint package roots do overlap.
+  This holds with the queue switch off and leaves the admission ledger
+  untouched.
+- Mutual visibility: a queue-held reservation keeps a runner in `waiting`
+  until released, and a runner-held reservation denies an in-process queue
+  request until the runner ends and is admitted afterward.
+- Lifetime: killing the invoking CLI leaves both the slot and the holder's
+  ledger reservation held while a detached descendant survives; the next run
+  on a disjoint path is admitted only after the tree is gone.
+- The off switch bypasses slots and the ledger but still takes the canonical
+  path lock, and the settings interlock still refuses a change while a
+  workload holds a slot (exit `75`).
 
 ## Parallel Shard Isolation and Executor QA (T22a)
 
@@ -383,12 +421,13 @@ the evidence for the owner-only ledger and its cutover state. Owner:
   published a group is freed only when it is older than 30 minutes and its
   recorded owner process is gone. Binding a reservation to a verified group and
   proving no escaped work remain T22b3.
-- Cutover: not active. The queue and the shared runner still use slot
-  admission, and T22c wires both entry points to this ledger. When they cut
-  over, old slot holders and workers drain first, and settings mutations
-  coordinate with the ledger. A denial caused by a malformed ledger is
-  diagnosed by inspecting the file; deleting the ledger while runs may be
-  active is not supported.
+- Cutover: active for both local entry points. The queue reserves one entry
+  per job before lane work and releases it after its lanes drain (T22c G1);
+  the shared runner reserves one entry per holder and releases it only after
+  the verified tree-gone probe (T22c G2), so both draw from one budget while
+  the runner's slot limit still caps concurrent holders. A denial caused by a
+  malformed ledger is diagnosed by inspecting the file; deleting the ledger
+  while runs may be active is not supported.
 
 ## Group Lifetime QA (T22b3)
 

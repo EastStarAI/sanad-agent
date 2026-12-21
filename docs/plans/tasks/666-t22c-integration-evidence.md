@@ -77,8 +77,8 @@ requeue itself, and never fail for transient pressure.
 - [x] Verify mixed lane budgeting, failure and cancellation drain, the disk guard, and unchanged promotion; record agent timing measured here or in the evidence gate, never inferred from one shard.
 
 ### G2 — Runner integration (15–30 min)
-- [ ] Add the ledger reservation at runner admission with the holder-owned slot lifetime and release after the verified tree-gone probe; `--limit` is the cap; same canonical Flutter path cannot overlap while disjoint paths can.
-- [ ] Tests: limit 3 with a resource budget for one → one runs and peers wait; budget for four with limit 2 → two; queue and runner see each other both ways; CLI death does not release; the off switch and settings interlock are tested; argv and the result/log contract are preserved.
+- [x] Add the ledger reservation at runner admission with the holder-owned slot lifetime and release after the verified tree-gone probe; `--limit` is the cap; same canonical Flutter path cannot overlap while disjoint paths can.
+- [x] Tests: limit 3 with a resource budget for one → one runs and peers wait; budget for four with limit 2 → two; queue and runner see each other both ways; CLI death does not release; the off switch and settings interlock are tested; argv and the result/log contract are preserved.
 
 ### G3 — Comparable Mac evidence and docs (15–30 min plus runs)
 - [ ] In disposable scratch on the 10-core/16 GiB M4, run matched sequential and admitted client lanes at the same SHA, inventory and cache condition; record capacity, ledger debits, fan-out, queue wait, setup/copy, retries, per-shard time, whole-tree peak/pressure, and both lane durations.
