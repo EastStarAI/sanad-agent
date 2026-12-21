@@ -10,7 +10,7 @@
 // the argument surface each implementer owns.
 
 import { existsSync, statSync } from 'node:fs';
-import { basename, isAbsolute, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
 
 import { effectiveTaskArgs, fail, getArgValue } from './supervisor-core.mjs';
 import { canonicalWorkspace, identityFor } from './supervisor-registry.mjs';
@@ -54,6 +54,9 @@ function validateTask(item, existingIds = new Set()) {
     return resolve(value);
   };
   let spawnCwd = workspace;
+  // The brief the task reads, recorded so a later `add` can prove that a
+  // derived spec no longer points at another task's brief.
+  let briefPath = null;
 
   // Per-task opt-in/opt-out of the run's automatic retry policy. A task that
   // says nothing inherits the run default; `null` is what records that.
@@ -225,6 +228,7 @@ function validateTask(item, existingIds = new Set()) {
       if (!isAbsolute(remoteBriefFile) || !existsSync(remoteBriefFile) || !statSync(remoteBriefFile).isFile()) {
         fail(`task ${item.id} --brief-file must be an existing absolute file path`);
       }
+      briefPath = resolve(remoteBriefFile);
       if (!getArgValue(item.args, item.id, '--session', '-s')) {
         fail(`task ${item.id} sanad-client task requires --session`);
       }
@@ -271,6 +275,7 @@ function validateTask(item, existingIds = new Set()) {
       if (!isAbsolute(briefFile) || !existsSync(briefFile) || !statSync(briefFile).isFile()) {
         fail(`task ${item.id} --brief-file must be an existing absolute file path`);
       }
+      briefPath = resolve(briefFile);
 
       const outDir = getArgValue(item.args, item.id, '--out-dir', '-o');
       if (!outDir) {
@@ -307,6 +312,7 @@ function validateTask(item, existingIds = new Set()) {
     if (!isAbsolute(briefFile) || !existsSync(briefFile) || !statSync(briefFile).isFile()) {
       fail(`task ${item.id} --brief must be an existing absolute file path`);
     }
+    briefPath = resolve(briefFile);
 
     // `--cd` is the tree the separate Claude session edits. Allowing it to
     // diverge from the declared workspace would let one task mutate a checkout
@@ -357,6 +363,7 @@ function validateTask(item, existingIds = new Set()) {
     // worker always attaches to the managed custom Home. Nothing else may
     // pass --home (duplicates fail closed during validation).
     effectiveArgs: effectiveTaskArgs(item.args, customHome != null ? resolve(customHome) : null),
+    briefPath,
     resultPath,
     timelinePath,
     timelineFormat,
@@ -375,14 +382,68 @@ function validateTask(item, existingIds = new Set()) {
   };
 }
 
-export function validateSpec(raw, existingIds = new Set()) {
+export function validateSpec(raw, existingTasks = null) {
   if (!raw || !Array.isArray(raw.tasks)) {
     fail('spec must contain a tasks array');
   }
-  const ids = new Set(existingIds);
+  const owners = new Map(Object.entries(existingTasks ?? {}));
+  const ids = new Set(owners.keys());
   return raw.tasks.map((item) => {
     const task = validateTask(item, ids);
+    // A delta added to a run is where a copied spec bites: every task-specific
+    // path must be reset. A whole `start` spec is composed deliberately (and
+    // may share one checkout), so the guard applies only when a run already
+    // has tasks.
+    if (existingTasks) {
+      assertNoForeignPaths(task, owners);
+      owners.set(task.id, task);
+    }
     ids.add(task.id);
     return task;
   });
+}
+
+// A task owns its workspace/execution root and its artifact folder. The guard
+// compares every task-specific path of a new task with every path of the tasks
+// already in the run (and of earlier tasks of the same batch): equality always
+// fails, and a path inside another task's out-dir fails too. Workspace
+// containment is deliberately not checked, because one checkout may hold
+// several tasks of a single deliberate run.
+const OWNED_PATH_FIELDS = [
+  ['workspace', (task) => task.workspace],
+  ['execution root', (task) => task.spawnCwd ?? task.workspace],
+  ['out-dir', (task) => (task.resultPath ? dirname(task.resultPath) : null)],
+  ['brief', (task) => task.briefPath ?? null],
+  ['result', (task) => task.resultPath ?? null],
+];
+
+function ownedPaths(task) {
+  return OWNED_PATH_FIELDS
+    .map(([field, value]) => [field, value(task)])
+    .filter(([, path]) => typeof path === 'string' && path.length > 0)
+    .map(([field, path]) => [field, resolve(path)]);
+}
+
+function isInside(parent, child) {
+  const rel = relative(parent, child);
+  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
+}
+
+function assertNoForeignPaths(task, owners) {
+  const own = ownedPaths(task);
+  for (const [otherId, other] of owners) {
+    if (otherId === task.id) continue;
+    for (const [field, path] of own) {
+      for (const [otherField, otherPath] of ownedPaths(other)) {
+        const same = path === otherPath;
+        const insideForeignOutDir = otherField === 'out-dir' && isInside(otherPath, path);
+        const ownsForeignPath = field === 'out-dir' && isInside(path, otherPath);
+        if (!same && !insideForeignOutDir && !ownsForeignPath) continue;
+        fail(
+          `task ${task.id} ${field} ${path} belongs to task ${otherId} (${otherField} ${otherPath});`
+          + ' reset every task-specific path of a derived spec',
+        );
+      }
+    }
+  }
 }

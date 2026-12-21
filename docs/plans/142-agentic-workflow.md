@@ -333,6 +333,43 @@ holds cards, decisions and status; each machine holds only its own disposable st
   with a word in that language so the line keeps its direction (status form). T30 also compares the coordinator's memory notes with the skills and
   moves any workflow rule found only in memory into its owning skill. (T34, T30)
 
+### Audit decisions (owner, 2026-12-22)
+- **D51 — Review independence comes from sessions, not models.** Any role may run on the same
+  model as another; a different reviewer model is only a preference. Independence comes from a
+  separate session with fresh context, following the new-session versus same-session rules. A role
+  skill never names which model another role uses. (T30 fixes)
+- **D52 — The coordinator tag names the coordinator.** It identifies the coordinator first and the
+  machine second; every coordinator always applies its own tag, on a local or a remote machine and
+  in both modes. (T30 fixes)
+- **D53 — Study write scope lives in the roles table.** The Study role writes no tracked file,
+  commit or pull request, and may write the ignored evidence store and the tools root; the roles
+  table records this. (T30 fixes)
+- Agreed with the audit's proposals: owner touchpoints queue (Decision cards in tracker mode, the
+  checklist's waiting section in local mode, the status form mirrors them); role list (Ops is the
+  existing Ops row; browser and issue writer stay roles; "user-facing" is not a role); timing rows
+  for every role that takes a seat, others stated out of scope.
+- **D54 — The user's local decisions come first.** Rules in the coordinator skill that can
+  legitimately differ between users (for example the plan merge method) are written as defaults or
+  proposals; the machine-local checklist's decisions and user section override them, and the skill
+  says so once. Safety and data-protection rules are never overridden. The standard resume command
+  already reads the checklist in full, so it needs no change. (T30 fixes)
+- **D55 — Skills are short and role-focused.** A skill tells its role what it needs and how to use
+  its tools; it never explains how a tool works inside. Details move to reference files inside the
+  skill or to project documents it points to, read only when needed. First targets:
+  `delegate-task-supervisor` (48 KB) and `sanad-delegate` (27 KB), each to about 10–15 KB in its
+  main file. (T35)
+- **D56 — Reviewer repair by weight.** A reviewer may fix a finding itself when the fix weighs 1 or
+  2 on the D44 scale (Fibonacci points 1, 2, 3, 5, 8, 13 for relative effort, complexity, uncertainty
+  and risk; 1–2 means a small, clear, low-risk fix), needs no design or owner decision, and comes with a failing-then-passing test
+  where code changes; anything larger returns to the writer. (T30 fixes)
+- **D57 — Split tasks that share a contract test it jointly.** When one piece of work is split
+  into tasks that share an interface (a wire protocol, a file format, an API), the task files name
+  one contract owner, and a joint contract test runs one side against the real other side before
+  either task is accepted. Found at go-live of T4 (watcher versus inbox, 2026-12-22). Lands with the
+  T30 fixes, or with T35 if T30 has already merged. (T30 fixes / T35)
+- **T4d verification (owner, 2026-12-22):** the owner's phone app check before and after each live
+  change is done by creating one test card and asking the owner whether its notification arrived.
+
 ## Tasks
 
 Every task is done by sub-agents; the coordinator only dispatches, verifies and lands. Roles
@@ -376,6 +413,7 @@ its short task file as its first step. Machine-local tasks change no repository 
 | T32 | Labels mapping (D47): add the `Component` and `Platform` list fields to the tracker, CLI flags for them, and point the bulk import and the issue writer to the D47 table | machine-local + repository (plan branch) | one agent (browser) + writer → reviewer | T3, T25 |
 | T33 | Tracker capability reference (D48) as an on-demand file of the coordinator skill, with the yes/no checklist; the onboarding document maps it to the tracker in use | repository (plan branch) | writer → reviewer | T27, T28 |
 | T34 | Workflow gaps from operation (D50 a–f): fix them in `sanad-delegate`, `delegate-task-supervisor` (retry keeps recovery; spec path guard), the developer skill (exact-or-rebuild) and the coordinator skill's brief and status rules (tool vs agent wording, right-to-left line start) | repository (plan branch) | writer → reviewer | T29, T31 |
+| T35 | Trim `delegate-task-supervisor` and `sanad-delegate` per D55: keep the role's rules and tool usage in the main file, move internals and detailed command reference into skill references or project docs; no rule lost | repository (plan branch) | writer → reviewer | T30 fixes |
 | T26 | One-command checklist for tracker mode (D40) in the tracker CLI, with caps, timeout, wrapped errors and stale snapshot | machine-local | one agent | T3, T14, T25 |
 
 Deferred to tracker cards: a machine-wide seat ceiling through one shared supervisor; a
@@ -400,7 +438,7 @@ portability report for other projects.
 
 ## Definition of Done
 
-- [ ] T1–T34 closed with their own evidence; deferred items exist as tracker cards.
+- [ ] T1–T35 closed with their own evidence; deferred items exist as tracker cards.
 - [ ] Skills updated in the same change as each rule; no rule duplicated across skills.
 - [ ] Focused tests and analyzers pass for repository tasks; hosted CI usage follows D14–D15.
 - [ ] This plan moved to `docs/plans/done/` and `docs/llms.txt` updated.

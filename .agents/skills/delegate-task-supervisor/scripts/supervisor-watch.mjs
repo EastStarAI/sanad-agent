@@ -28,10 +28,10 @@ import {
   taskResultForView,
   writeJsonAtomic,
 } from './supervisor-core.mjs';
-import { TERMINAL_STATUSES, isActionableEvent } from './supervisor-events.mjs';
+import { TERMINAL_STATUSES, WATCH_EVENT_VERSION, isActionableEvent } from './supervisor-events.mjs';
 import { buildWatchSummaries, formatRoute, parseSizeCaps } from './supervisor-summary.mjs';
+import { createExternalEvents, parseExternalSpec } from './supervisor-external.mjs';
 
-const WATCH_EVENT_VERSION = 'delegate-watch-event.v1';
 const CURSOR_VERSION = 'delegate-watch-cursor.v1';
 // Reading the whole journal is deliberate: run journals are small (one record
 // per state change), and a single read gives the watcher a consistent snapshot
@@ -104,6 +104,22 @@ function runIsFinished(runDir) {
     if (tasks.every((task) => TERMINAL_STATUSES.has(task?.status))) return true;
   }
   return false;
+}
+
+/**
+ * D49 level 3 waits for a free seat: true when every watched run is below its
+ * concurrency limit. An unknown limit is not a promise of a free seat, so a run
+ * with active work and no recorded maximum counts as full.
+ */
+function runsHaveFreeSeat(runDirs) {
+  if (!runDirs.length) return true;
+  for (const runDir of runDirs) {
+    const manifest = readManifestQuiet(runDir);
+    const active = Number.isInteger(manifest?.active) ? manifest.active : 0;
+    const max = Number.isInteger(manifest?.maxConcurrency) ? manifest.maxConcurrency : null;
+    if (max == null ? active > 0 : active >= max) return false;
+  }
+  return true;
 }
 
 /**
@@ -415,7 +431,15 @@ function enrichWatchEvent(runDir, event) {
  */
 export async function watchCommand(options) {
   const runDirs = [...new Set(options.runs.map((entry) => resolve(entry)))];
-  if (!runDirs.length) fail('watch requires at least one --run');
+  let externalSpec = null;
+  if (options.external != null) {
+    try {
+      externalSpec = parseExternalSpec(options.external);
+    } catch (error) {
+      fail(error.message);
+    }
+  }
+  if (!runDirs.length && !externalSpec) fail('watch requires at least one --run or --external');
   for (const runDir of runDirs) {
     if (!existsSync(runDir)) fail(`run directory does not exist: ${runDir}`);
   }
@@ -445,10 +469,30 @@ export async function watchCommand(options) {
     handled: cursorSeq(cursor, runDir),
   }));
 
+  // Wake-up plumbing exists before the external source: its stdout and restart
+  // timer announce into this same wait.
+  let wake = null;
+  const announce = () => {
+    const resolver = wake;
+    wake = null;
+    resolver?.();
+  };
+  const waitForWake = () => new Promise((resolvePromise) => { wake = resolvePromise; });
+
+  const events = externalSpec ? createExternalEvents({
+    spec: externalSpec,
+    runningCardsPath: options['running-cards'] ? resolve(options['running-cards']) : null,
+    startOffset: externalSpec.kind === 'file'
+      && cursor.external?.path === externalSpec.path
+      && Number.isInteger(cursor.external.offset)
+      ? cursor.external.offset
+      : 0,
+    announce,
+  }) : null;
+
   const pendingCursor = new Map();
   let inFlight = 0;
   let drained = null;
-  let wake = null;
   let stopped = false;
   const watchers = [];
 
@@ -461,6 +505,7 @@ export async function watchCommand(options) {
       }
     }
     pendingCursor.clear();
+    if (events?.commit(cursor)) changed = true;
     if (changed) saveCursor(cursorPath, cursor);
   };
 
@@ -509,9 +554,26 @@ export async function watchCommand(options) {
     return batch;
   };
 
-  const cycle = async () => {
+  const cycle = async ({ forceExternal = false } = {}) => {
     for (const runDir of runDirs) reconcileRun(runDir);
-    const batch = scan();
+    const localBatch = scan();
+    let batch;
+    if (!events) {
+      batch = localBatch;
+    } else {
+      const external = events.poll();
+      const actionableLocal = localBatch.filter((entry) => entry.actionable);
+      const otherLocal = includeAll ? localBatch.filter((entry) => !entry.actionable) : [];
+      const level3 = forceExternal
+        ? events.flushAll()
+        : events.flushDecision({
+          localActions: actionableLocal.length,
+          seatFree: runsHaveFreeSeat(runDirs),
+        });
+      // D49 order inside one cycle: source notices, level 1 (local work first,
+      // then external events touching it), level 2, the batched level 3.
+      batch = [...external.notices, ...actionableLocal, ...external.level1, ...otherLocal, ...level3];
+    }
     if (batch.length > 0) {
       const manifests = runDirs.map((runDir) => readManifestQuiet(runDir));
       const summaries = buildWatchSummaries({
@@ -526,6 +588,9 @@ export async function watchCommand(options) {
       });
     }
     for (const entry of batch) emit(entry);
+    // An external entry is settled only after it is printed: the durable file
+    // offset then advances over it.
+    if (events && batch.length > 0) events.settle(batch);
     for (const run of runs) {
       run.handled = Math.max(run.handled, pendingCursor.get(run.runDir) ?? 0);
     }
@@ -533,13 +598,6 @@ export async function watchCommand(options) {
     flushCursor();
     return batch.length;
   };
-
-  const announce = () => {
-    const resolver = wake;
-    wake = null;
-    resolver?.();
-  };
-  const waitForWake = () => new Promise((resolvePromise) => { wake = resolvePromise; });
 
   for (const dir of new Set(runs.map((run) => dirname(run.journal)))) {
     try {
@@ -569,6 +627,7 @@ export async function watchCommand(options) {
     for (const watcher of watchers) {
       try { watcher.close(); } catch {}
     }
+    events?.stop();
   };
 
   const deadline = { handle: null };
@@ -576,29 +635,34 @@ export async function watchCommand(options) {
     if (deadline.handle) clearTimeout(deadline.handle);
     deadline.handle = null;
   };
+  let timedOut = false;
   // The timeout means "no new actionable event for n seconds". A lingering
   // watcher re-arms it after every printed batch so it keeps that meaning, and a
-  // one-shot watcher keeps its single absolute deadline.
+  // one-shot watcher keeps its single absolute deadline. The timer only asks for
+  // one last cycle: exiting inside it would drop a held external batch and any
+  // queued stdout write.
   const armDeadline = () => {
     stopDeadline();
     if (timeoutMs <= 0) return;
     deadline.handle = setTimeout(() => {
-      stop();
-      process.stderr.write(`supervisor: watch timed out after ${timeoutMs}ms with no new actionable event\n`);
-      process.exit(4);
+      timedOut = true;
+      announce();
     }, timeoutMs);
     if (typeof deadline.handle.unref === 'function') deadline.handle.unref();
   };
   armDeadline();
 
-  const finishIfAllRunsEnded = () => {
-    if (!runDirs.every((runDir) => runIsFinished(runDir))) return false;
-    stop();
-    return true;
-  };
+  const allRunsEnded = () => runDirs.length > 0 && runDirs.every((runDir) => runIsFinished(runDir));
 
   try {
     while (!stopped) {
+      if (timedOut) {
+        await cycle({ forceExternal: true });
+        process.stderr.write(`supervisor: watch timed out after ${timeoutMs}ms with no new actionable event\n`);
+        process.exitCode = 4;
+        stop();
+        return;
+      }
       const printed = await cycle();
       if (once && printed > 0) {
         // A lingering watcher has already reported its first batch; it now keeps
@@ -608,12 +672,17 @@ export async function watchCommand(options) {
           if (lingerDeadline == null) lingerDeadline = Date.now() + lingerMs;
           armDeadline();
         } else {
+          await cycle({ forceExternal: true });
           stop();
           return;
         }
       }
-      if (finishIfAllRunsEnded()) return;
+      if (allRunsEnded()) {
+        await cycle({ forceExternal: true });
+        return;
+      }
       if (lingerDeadline != null && Date.now() >= lingerDeadline) {
+        await cycle({ forceExternal: true });
         stop();
         return;
       }

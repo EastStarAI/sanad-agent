@@ -60,7 +60,7 @@ The supervisor records project/session/conversation identifiers from completed r
 
 A task is one conversation across its attempts. When an attempt starts without a `--session` pin, the session id the run reports — from a lifecycle event or from the terminal `result.json` — is pinned back into that task's own arguments and persisted, so every later `continue` resumes the conversation the attempt opened instead of starting another one. `continue --new-session` drops the pin for the next attempt and that attempt's own session is pinned the same way; an attempt that never reports an id pins nothing, and a task that already pins a session is never rewritten. `status` and `inspect` name the pin (`Pinned Session` / `pinnedSessionId`) and the journal records it once as `session_pinned`. The pin belongs to Sanad tasks, whose invocation contract the supervisor validates; another implementer's relay arguments stay opaque.
 
-A `continue` that resumes a pinned session does not resend `--provider`, `--model`, or `--thinking-mode`, so the daemon keeps the route the session already holds; pass those flags explicitly to switch the route for that attempt, and `--new-session` keeps the task's stored route for a fresh conversation. The journal and task status name the route flags that were sent, or that the session route was kept. When an attempt starts without a `--session` pin, the session id the run reports — from a lifecycle event or from the terminal `result.json` — is pinned back into that task's own arguments and persisted, so every later `continue` resumes the conversation the attempt opened instead of starting another one. `continue --new-session` drops the pin for the next attempt and that attempt's own session is pinned the same way; an attempt that never reports an id pins nothing, and a task that already pins a session is never rewritten. `status` and `inspect` name the pin (`Pinned Session` / `pinnedSessionId`) and the journal records it once as `session_pinned`. The pin belongs to Sanad tasks, whose invocation contract the supervisor validates; another implementer's relay arguments stay opaque.
+A `continue` that resumes a pinned session does not resend `--provider`, `--model`, or `--thinking-mode`, so the daemon keeps the route the session already holds; pass those flags explicitly to switch the route for that attempt, and `--new-session` keeps the task's stored route for a fresh conversation. The journal and task status name the route flags that were sent, or that the session route was kept.
 
 ## 3. Prepare tasks
 
@@ -208,7 +208,7 @@ node "<skill-dir>/scripts/supervisor.mjs" add \
   --spec <additional-tasks.json>
 ```
 
-### 4.3. Queue tasks dynamically (`enqueue`)
+### 4.2. Queue tasks dynamically (`enqueue`)
 
 Move previously held tasks into the execution queue:
 
@@ -226,7 +226,7 @@ node "<skill-dir>/scripts/supervisor.mjs" enqueue \
   --spec <additional-tasks.json>
 ```
 
-### 4.4. Explicit close (`close`)
+### 4.3. Explicit close (`close`)
 
 When all implementation and review tasks are finished, explicitly close the run. Closing stops accepting new tasks and drains running/queued tasks before the worker completes:
 
@@ -236,7 +236,7 @@ node "<skill-dir>/scripts/supervisor.mjs" close \
   [--wait]
 ```
 
-### 4.5. One session per task, and recovery after an outage
+### 4.4. One session per task, and recovery after an outage
 
 - A task is one conversation across its attempts. A re-dispatch after an attempt stopped ends the old daemon session first (`sanad session stop <id>`) and confirms it is idle; never run two turns in one session.
 - Continue the same task with `continue --task <id> --brief-file <short delta>`. Never resend a brief into a session that already holds it.
@@ -257,6 +257,8 @@ This command is event-driven. By default, it blocks until a task enters an inter
 A watcher can be interrupted and restarted without stopping workers or losing already-journaled events.
 
 **Watcher discipline.** Launch the watcher in the background (never a shell `&`), keep exactly one watcher per run, and never add a parallel polling loop beside it. Read every event as it arrives, act on `blocked`, `follow_lost`, `failed`, and `needs_input` at once, and re-arm in the SAME turn. When no task is active, pause the watcher and re-arm on the next enqueue. A session that left supervisor tracking (after a follow deadline or a manual session retry) is stopped and re-entered with `continue`, or as a new task id pinned to the same session when the provider must change — never watched by an extra poller. After any outage or daemon restart, run `status --brief` and `session show` for every running task before acting.
+
+**External event source.** `watch --external <command|file:path>` adds one generic source to the same stream (D38: the supervisor holds no tracker code). Each physical line is one event and its first `#<number>` is its card number; `file:<path>` reads an appended file instead of running a command. The coordinator writes the cards that are running work, one per line (`123` or `#123`), to the file given by `--running-cards`, and D49 orders the merge: level 1 at once (local action-needed events first, then external lines touching a running card), level 2 the other local events (`--all`), level 3 the remaining external lines, batched until a seat is free or local events are quiet and never held past ten minutes. A source that fails or exits prints one clear notice and is restarted with bounded exponential backoff; after the bound it stops and local events keep flowing. A file source resumes from the offset recorded in the cursor. In local mode no external source is configured (D42).
 
 **A one-shot watcher is not a daemon.** `supervisor.mjs watch --once` prints the current batch and returns by design: everything journaled after it exits stays unread until it is invoked again. On 2026-11-09 (run13) that cost three `blocked` transitions and four `follow_lost` records, which sat unread for 17 minutes after the run had already stopped. For a coordinator that wants to be told, keep the watcher running with an additive linger window instead of re-invoking it by hand:
 
@@ -282,7 +284,7 @@ The poll journals the same events an attached worker produces: `needs_input` and
 
 **An attached task reports a block when it happens, not when its transport leaves.** `sanad run` appends one `blocked` timeline record the moment the daemon states it will not continue the turn — the same record shape it already publishes for `retrying`, carrying the daemon's `code`, `cause`, `message`, and `retry_after_ms` — and only then exits. The worker journals that record as an actionable `blocked` transition, so the alert no longer waits for the exit plus the first follow probe, and a probe that fails during a daemon restart can no longer report the block as `failed` or unreadable. When the follow then mirrors the same durable block it repeats the same cause: one parked turn, one claim. The entry `following` transition already carries that durable cause — never the transport's own terminal `blocked` — so the exit means the transport left, not that a second cause appeared. A notice that still promises an automatic attempt never becomes that record — it stays `retrying (n/N)` progress.
 
-**A retry in progress is not a failure.** The daemon owns recovery, and it tells observers what it is doing: a retryable failure it schedules is a `waiting` notice carrying `retry_attempt`/`retry_budget`, and the runtime notice stays on the projection while it retries. The supervisor reports such a task as `retrying (n/N)` — live, non-actionable progress — and only reports `blocked` when the daemon will not continue on its own: a non-retryable reason, a spent budget, or a cancelled resume. The same rule applies to `sanad run`, which prints `retrying (n/N)` and keeps following instead of exiting, including when a re-attached turn reads the wait from its durable projection rather than from a live broadcast. Evidence for the reading lives in `session show <id> --json`: `execution_state`, `runtime_notice`, and the derived `retry` object (`pending`, `stopped`, `attempt`, `budget`, `label`). The daemon's structured reason is recorded with the retry (`daemonRetryReason`) and is the task `cause` when the worker's own artifact named none, so a retry that never produced an artifact still reports `upstream_rate_limit` instead of an unnamed cause; `status --brief` prints it as `daemon-retry n/N <reason>`. `retry --task` still accepts a `retrying` task, because a manual retry shortens the scheduled wait; an unknown session id is a `session_not_found` error from the CLI, never an `idle` session. A durable `idle` snapshot ends the turn, so a notice it left behind never reads as `retrying`: the follow settles instead of waiting for a retry that will never arrive.
+**A retry in progress is not a failure.** The daemon owns recovery, and it tells observers what it is doing: a retryable failure it schedules is a `waiting` notice carrying `retry_attempt`/`retry_budget`, and the runtime notice stays on the projection while it retries. The supervisor reports such a task as `retrying (n/N)` — live, non-actionable progress — and only reports `blocked` when the daemon will not continue on its own: a non-retryable reason, a spent budget, or a cancelled resume. The same rule applies to `sanad run`, which prints `retrying (n/N)` and keeps following instead of exiting, including when a re-attached turn reads the wait from its durable projection rather than from a live broadcast. Evidence for the reading lives in `session show <id> --json`: `execution_state`, `runtime_notice`, and the derived `retry` object (`pending`, `stopped`, `attempt`, `budget`, `label`). The daemon's structured reason is recorded with the retry (`daemonRetryReason`) and is the task `cause` when the worker's own artifact named none, so a retry that never produced an artifact still reports `upstream_rate_limit` instead of an unnamed cause; `status --brief` prints it as `daemon-retry n/N <reason>`. `retry --task` still accepts a `retrying` task, because a manual retry shortens the scheduled wait; a route-changing retry (`--provider`/`--model`) is refused there, because it would cancel the daemon's recovery (`sanad-delegate` §7.4 owns the recovery procedure); an unknown session id is a `session_not_found` error from the CLI, never an `idle` session. A durable `idle` snapshot ends the turn, so a notice it left behind never reads as `retrying`: the follow settles instead of waiting for a retry that will never arrive.
 
 | Control | Default | Meaning |
 |---|---|---|
@@ -321,7 +323,7 @@ sanad session answer <session-id> -r <request-id> --answer "<answer>" --home <ta
 sanad session permission <session-id> -r <request-id> --allow --home <task-Home>
 ```
 
-Report the request to the user first and let them decide; the supervisor never answers on an operator's behalf, and it never journals the answer. A followed task is still cancelled with `cancel --run <dir> --task <id>`: the daemon session is stopped and the task settles `cancelled` without waiting for a process that no longer exists. `continue` needs a terminal task, so it applies after the follow ends, never during it.
+Report the request to the user first and let them decide; the supervisor never answers on an operator's behalf, and it never journals the answer. An unanswered question is repeated in the next status report after 10 minutes, and the task stays parked until the owner answers it or cancels the task. A followed task is still cancelled with `cancel --run <dir> --task <id>`: the daemon session is stopped and the task settles `cancelled` without waiting for a process that no longer exists. `continue` needs a terminal task, so it applies after the follow ends, never during it.
 
 ## 6. Inspect progress and let the user watch
 
@@ -374,6 +376,7 @@ A terminal status means the relay exited; it does not prove correctness. Follow 
 - `scripts/supervisor-control.mjs` — `sendControlRequest` and the commands that change a live run: `add`, `enqueue`, `continue`, `steer`, `retry`, `cancel`, `set-concurrency`, `close`, plus the launch verification they report.
 - `scripts/supervisor-views.mjs` — the read-only surfaces (`status` verbose/`--brief`/`--json`, `inspect`, `timeline`, `logs`, `view`) and the queue/progress formatting they quote.
 - `scripts/supervisor-watch.mjs` — the durable `watch` loop with its cursor, the actionable-event enrichment every wake-up goes through (including the compact route on each line and the `route_changed` event), and `reconcileRun`, which turns a dead worker or a settled session into manifest state (`status` imports it too, so both surfaces repair the same way).
+- `scripts/supervisor-external.mjs` — the generic external event source of `watch` and the D49 policy it applies: line intake from a command or appended file, card extraction, running-card levels, the ten-minute batch decision, bounded restart, and the durable file offset.
 - `scripts/supervisor-summary.mjs` — the compact per-event summary: route formatting, `--summary-command` output condensation, seats/queued counts, offline `origin/main` staleness for the CLI, per-event Home/endpoint daemon resolution, and supervisor code, one-statfs disk free, and `--size-cap` checks.
 - `scripts/supervisor-provenance.mjs` — the code a run executes (`git rev-parse` of the skill's own checkout at `start`) and the offline comparison with `origin/main` that `status` reports as its `CODE` line.
 - `scripts/supervisor-seat.mjs` — the per-user single-instance seat: `start` refuses a live supervisor pid and silently replaces a dead one.
