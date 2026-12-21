@@ -2,8 +2,6 @@
 title: "Task 142 T35 — Trim the delegation skills to role-focused main files"
 description: "Trim delegate-task-supervisor and sanad-delegate per D55 so each main file is about 10–15 KB of role rules and tool usage with details moved into on-demand skill references, no rule lost, and land D57 once in the owning task-plan rules."
 status: active
-current_gate: delivery
-remaining_estimate: "merge the latest plan branch, rerun checks, move to done/, update docs/llms.txt, back up to gitlab"
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 size: M
@@ -66,23 +64,23 @@ Each delegation skill's main file is a short, role-focused contract: what the ro
 - [x] `git diff --check` is clean.
 
 ### G6 — Delivery
-- [ ] Merge the latest `plan/142-agentic-workflow`, rerun the checks, move this file to `docs/plans/tasks/done/`, update `docs/llms.txt` when needed, commit, and push the branch to `gitlab`.
-- [ ] `REPORT.md` is written in the run output directory.
+- [x] Merge the latest `plan/142-agentic-workflow`, rerun the checks, move this file to `docs/plans/tasks/done/`, update `docs/llms.txt` when needed, commit, and push the branch to `gitlab`.
+- [x] `REPORT.md` is written in the run output directory.
 
 ## Acceptance Criteria
 
-- [ ] Given a trimmed skill, when the role reads its main file, then it finds its boundaries, the commands it uses, and where to read details, and the file is 10–15 KB.
-- [ ] Given the original skills, when `RULES-MAP.md` is read, then every MUST/never/always line has an after location and none is dropped.
-- [ ] Given a split task sharing an interface, when its task plan is written, then it names one contract owner and one joint contract test before either task is accepted (D57), stated once.
-- [ ] The bundled generator `--check` and its test, governance, plan numbers, supervisor tests, and `git diff --check` all pass.
+- [x] Given a trimmed skill, when the role reads its main file, then it finds its boundaries, the commands it uses, and where to read details, and the file is 10–15 KB.
+- [x] Given the original skills, when `RULES-MAP.md` is read, then every MUST/never/always line has an after location and none is dropped.
+- [x] Given a split task sharing an interface, when its task plan is written, then it names one contract owner and one joint contract test before either task is accepted (D57), stated once.
+- [x] The bundled generator `--check` and its test, governance, plan numbers, supervisor tests, and `git diff --check` all pass.
 
 ## Definition of Done
 
-- [ ] Analyzer and focused tests pass at the touched boundary (bundled skills generator and its test).
-- [ ] Owning documentation updated in the same change.
-- [ ] Task file moved to `done/` and `docs/llms.txt` updated.
-- [ ] Branch merged with the latest plan branch and backed up to `gitlab`.
-- [ ] No attribution lines.
+- [x] Analyzer and focused tests pass at the touched boundary (bundled skills generator and its test).
+- [x] Owning documentation updated in the same change.
+- [x] Task file moved to `done/` and `docs/llms.txt` updated.
+- [x] Branch merged with the latest plan branch and backed up to `gitlab`.
+- [x] No attribution lines.
 
 ## Timing
 
