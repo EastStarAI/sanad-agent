@@ -57,62 +57,101 @@ T19's pinned tool, output location and commit stamp instead of defining a second
 ## Gates
 
 ### G0 — Task file (15m, writer)
-- [ ] Branch `feat/142-t24-graph-rebuild` is cut from `plan/142-agentic-workflow` with T19
+- [x] Branch `feat/142-t24-graph-rebuild` is cut from `plan/142-agentic-workflow` with T19
       landed, the task number is free, and this task file is committed at
       `docs/plans/tasks/142-t24-main-graph-rebuild.md` in the §2 format with the locked
       decisions above, then backed up with `git push gitlab feat/142-t24-graph-rebuild`.
+      **Evidence:** `fb82689c` committed the file and the branch was pushed to `gitlab`.
 
 ### G1 — Queue rebuild after a green advance (25m, writer)
 - [x] A green advance in `executeTestQueueJob` triggers exactly one graph rebuild attempt
       after the backup push; a failed lane run, a diagnostic no-advance job, and a
       requeued job trigger none.
-      **Evidence:** `rebuildTestQueueGraphAfterAdvance` is called only inside the
-      `advance.advanced` branch; the dry-run tests prove green → one attempt (even when the
-      rebuild throws), failed → zero, `--no-advance` → zero.
+      **Reopened (review R1 finding 1):** the green result must be persisted before and
+      independently of the refresh; the current ordering persists it after the rebuild.
+      **Evidence (round 2):** `executeTestQueueJob` calls `_finalizeJob` and returns the
+      finalized job before `rebuildTestQueueGraphAfterAdvance`, which is still called only
+      inside the `advance.advanced` branch. Tests prove green → one attempt (even when the
+      rebuild throws), failed → zero, `--no-advance` → zero, requeued (moved target) →
+      zero, and durable-result-before-refresh ordering with a 1 s slow fake that reads the
+      persisted green job while the refresh is still running.
 - [x] The rebuild resolves the advanced checkout (fast-forwarded target worktree),
       refuses symlinked graph artifacts, skips without error when the graph is already
       stamped at the landed commit, and takes the rebuild lock or skips when it is held.
-      **Evidence:** `testQueueGraphTargetWorktree` prefers `targetFastForwardWorktree` and
-      otherwise accepts exactly one target checkout;
-      `testQueueGraphArtifactsAreSafe` rejects a symlinked `graphify-out`/artifact or a
-      realpath outside the checkout; `readGraphBuiltAtCommit` short-circuits a current
-      stamp; `TestQueueOsLock.tryAcquire` on
-      `<git-common-dir>/sanad-test-queue/graph-rebuild.lock` skips when held.
+      **Reopened (review R1 findings 2–3):** path discovery after a ref-only advance, missing
+      checkout revalidation, and incomplete output-tree checks must be corrected.
+      **Evidence (round 2):** only `job.targetFastForwardWorktree` is used; a ref-only
+      advance logs `advance was ref-only` and never discovers a checkout afterwards.
+      `revalidateTestQueueGraphCheckout` runs under the lock and checks toplevel,
+      `git-common-dir == context.commonDir`, the target branch, and `HEAD == landed SHA`.
+      `inspectTestQueueGraphOutputTree` walks the whole tree without following links and
+      refuses symlinked directories/artifacts, a redirected `.graphify_root` or nested
+      cache entry, non-regular files, a partial bootstrap destination, a missing
+      `manifest.json`, and metadata resolving outside the checkout.
+      `readGraphBuiltAtCommit` short-circuits a current stamp; `TestQueueOsLock.tryAcquire`
+      on `<git-common-dir>/sanad-test-queue/graph-rebuild.lock` skips when held, and a real
+      cross-process holder (`test/support/test_queue_lock_probe.dart`) blocks it until exit.
 - [x] The rebuild uses the verified pinned executable through the shared resolver and runs
       the code-only `update .` (or the no-graph `extract . --code-only` bootstrap) with
       `GRAPHIFY_NO_BACKUP=1`, `GRAPHIFY_NO_AUTO_REFRESH=1`, and an unset `GRAPHIFY_OUT`,
       under a bounded timeout that kills the child.
-      **Evidence:** `resolveTestQueueGraphifyToolsRoot` runs T19's shared
+      **Reopened (review R1 findings 1, 4):** every child phase needs the shared deadline,
+      its own process group with kill+reap, and a minimal environment allowlist.
+      **Evidence (round 2):** `resolveTestQueueGraphifyToolsRoot` runs T19's shared
       `resolve_sanad_root.sh`; `resolveTestQueueGraphifyBinary` requires the exact
-      `graphify 0.9.131` version line; `_runBoundedGraphify` sets the T19 environment (with
-      `GRAPHIFY_OUT` removed and `includeParentEnvironment: false`) and kills on the
-      5-minute default bound. Fake-binary tests assert `update .` once, the code-only
-      bootstrap when no graph exists, both environment flags, the exact stamp, a
-      300 ms timeout kill, and a wrong version/no tool skip.
+      `graphify 0.9.131` version line. One `_GraphRefreshDeadline` bounds the resolver, the
+      version probe, and the rebuild. Each child runs through
+      `developer_test_queue_graph_process.dart` in its own process group (`bash set -m`),
+      is killed and reaped before the lock is released, and gets a minimal allowlist
+      (locale/TZ/SystemRoot, fixed `PATH`, private `HOME`/`TMPDIR`/`XDG_CACHE_HOME`, `PWD`,
+      `PYTHONNOUSERSITE=1`, `GRAPHIFY_NO_BACKUP=1`, `GRAPHIFY_NO_AUTO_REFRESH=1`; no
+      `SANAD_HOME`, no `GRAPHIFY_OUT`, no secrets). Its pgid is recorded at
+      `graphRebuildPgidFile` and `cleanupAbandonedTestQueueGraphGroup` sweeps it at worker
+      start. Tests assert `update .` once from the checkout root, the code-only bootstrap,
+      both flags, the exact stamp, a timeout that leaves a grandchild dead, sentinel
+      environment exclusion, and a wrong version/no tool skip.
 - [x] Every failure path (no checkout, no tool, wrong version, busy lock, nonzero exit,
       timeout, stamp mismatch) only logs a warning and leaves the job green and advanced.
-      **Evidence:** the default rebuild catches its own errors and the hook catches a
-      throwing injected rebuilder; the dry-run test keeps `verdict=green`,
-      `advanced=true`, and the job log holds `Graph rebuild warning: Bad state: rebuild
-      exploded`.
+      **Reopened (review R1 findings 4–5):** diagnostics must stay bounded/safe, and the
+      unchanged-code parent-stamp case must be handled after verification.
+      **Evidence (round 2):** the default rebuild catches its own errors and the hook
+      catches a throwing injected rebuilder; the dry-run test keeps `verdict=green` and
+      `advanced=true`. `testQueueGraphSafeDiagnostic` collapses control characters and
+      bounds each warning to ~300 characters. `_certifyUnchangedCodeGraph` accepts a graph
+      still stamped at the landed commit's first parent only when every changed path is
+      non-code and tracked state is clean, patching only the 40-char hash bytes in
+      `graph.json`; a non-parent stamp or a tracked edit refuses and warns.
 - [x] Focused tests in `scripts/sanad_dev/test/developer/` cover the stamp reader, the
       success path with a fake pinned binary, the failure paths, and the dry-run proof
       (green landing → exactly one rebuild; a throwing rebuild → still green; failed
       landing → zero rebuilds), all run with
       `TMPDIR=/Volumes/Storage/development/.tmp-tests`; `fvm dart analyze` in
       `scripts/sanad_dev/` is clean.
-      **Evidence:** `sanad_dev_test_queue_graph_test.dart` 12 passed (including the
-      busy-lock skip and the stamp-mismatch warning); the 9 existing test-queue suites 95
-      passed; `fvm dart analyze` `No issues found!`.
+      **Reopened (review R1 findings 2–6):** tests must cover linked/ref-only checkouts,
+      redirected marker/cache, sentinel environments, cross-process lock contention and
+      crash reacquisition, descendant death on timeout, durable result ordering, exact
+      checkout, and requeue.
+      **Evidence (round 2):** `sanad_dev_test_queue_graph_test.dart` 23 passed (exact
+      linked checkout distinct from primary and candidate, ref-only skip, redirected
+      marker/cache with no external write, partial bootstrap and non-regular refusal,
+      sentinel environment, cross-process lock contention, crash cleanup and worker-start
+      sweep of a real group leader, descendant death on timeout, durable ordering,
+      requeue, unchanged-code certification and its refusal); the 9 existing test-queue
+      suites 95 passed; `fvm dart analyze` `No issues found!`.
 
 ### G2 — Docs and delivery (20m, writer)
 - [x] `docs/qa_maintenance/local_test_queue_qa.md` documents the post-landing graph rebuild
       (best-effort, lock, code-only, exact-commit stamp, log evidence), and the graph
       guidance T19 touched (`docs/agent_engine/capability_runtime.md`) records that the
       queue keeps the integration branch's graph current with the pinned tool.
-      **Evidence:** one verification-matrix row plus the capability-runtime paragraph;
-      `scripts/sanad_dev/AGENTS.md` §12 gained the durable **Post-Landing Graph Refresh**
-      law.
+      **Reopened (review R1 finding 6):** the QA row must match the new fixture coverage and
+      `scripts/sanad_dev/AGENTS.md` §12 must say the command runs from the target checkout
+      root and writes into `graphify-out/`.
+      **Evidence (round 2):** the QA matrix row now names the round-2 coverage (persisted
+      result, exact checkout, revalidation, link-free tree validation, env isolation,
+      shared deadline, kill/reap, cross-process lock, worker sweep, certification), and
+      AGENTS.md §12 states the command runs from the target checkout root and writes into
+      `graphify-out/`.
 - [x] `docs/llms.txt` lists this task; `git diff --check` is clean; the changed text is
       English, names no tracker product/identifier/endpoint, and hard-codes no locale.
       **Evidence:** `git diff --check` exit 0; added-line scan found no tracker product,
@@ -121,10 +160,55 @@ T19's pinned tool, output location and commit stamp instead of defining a second
       unrelated files (no changed file is listed).
 - [x] The latest `plan/142-agentic-workflow` is merged, focused checks are rerun, and the
       task file is moved to `docs/plans/tasks/done/` and pushed to gitlab.
-      **Evidence:** `git merge plan/142-agentic-workflow` → `Already up to date.`; after the
-      merge `fvm dart analyze` (`No issues found!`) and the focused graph suite (12 passed)
-      were rerun; the file is moved with `git mv` and the branch is pushed to `gitlab`
-      after this commit.
+      **Evidence:** `git merge plan/142-agentic-workflow` merged to `b89b99b8`; after the
+      merge `fvm dart analyze` (`No issues found!`) and the focused graph and runner suites
+      (28 passed) were rerun; the file was moved with `git mv` in round 1 and the branch is
+      pushed to `gitlab` after this commit.
+
+### G3 — Review round 2 fixes (30m, writer)
+- [x] Persist the green job result before and independently of the refresh; one shared
+      deadline over all child phases; each child runs in its own process group killed and
+      reaped before lock release; crash cleanup for a recorded group.
+      **Evidence:** `_finalizeJob` precedes the refresh in `executeTestQueueJob`;
+      `_GraphRefreshDeadline` bounds resolver, version probe, and rebuild; the
+      `bash set -m` process-group runner kills and reaps before lock release and records
+      the pgid; `cleanupAbandonedTestQueueGraphGroup` sweeps it at worker start. Tests
+      cover durable ordering, descendant death on timeout, crash cleanup, and the worker
+      sweep of a real group leader.
+- [x] Rebuild only the checkout recorded by the successful fast-forward; skip a ref-only
+      advance; under the lock and right before invoking, revalidate repository identity,
+      target branch and `HEAD == landed SHA`.
+      **Evidence:** only `job.targetFastForwardWorktree` is read; the ref-only test logs
+      `advance was ref-only`; `revalidateTestQueueGraphCheckout` checks toplevel,
+      common dir, branch, and HEAD under the lock, and the exact-checkout test proves the
+      linked target runs instead of primary or candidate.
+- [x] Validate the complete `graphify-out/` tree without following links under the lock
+      before invoking (including `.graphify_root` and nested cache entries), refuse partial
+      bootstrap destinations and non-regular artifacts.
+      **Evidence:** `inspectTestQueueGraphOutputTree` plus the redirected marker/cache
+      (no external write), partial bootstrap, non-regular artifact, and missing manifest
+      tests.
+- [x] Give every child phase a minimal environment allowlist and an isolated writable
+      Home/cache; keep job-log diagnostics bounded and safe.
+      **Evidence:** `testQueueGraphChildEnvironment` in
+      `developer_test_queue_graph_process.dart`; the run dir is
+      `<stateDir>/graph-run/{home,tmp,cache}`; the sentinel-environment test proves parent
+      values do not leak; `testQueueGraphSafeDiagnostic` collapses control characters and
+      bounds length.
+- [x] Certify a parent-stamped graph at the landed HEAD only when the code-only diff
+      between parent and HEAD is empty, updating T19's single `built_at_commit` field.
+      **Evidence:** `_certifyUnchangedCodeGraph` (first-parent check, mirrored 0.9.131
+      code extensions/manifests, docs/assets allowlist, clean tracked state) patches only
+      the 40-char hash in place; tests cover acceptance and refusal for a non-parent stamp
+      and for tracked edits.
+- [x] Tests: linked target distinct from primary and candidate; ref-only advance followed
+      by a checkout; redirected marker/cache paths with no external write; partial
+      bootstrap and non-regular artifact refusal; synthetic sentinel environment;
+      cross-process lock contention and crash reacquisition; timeout asserting child and
+      descendant death; durable result before refresh and exact checkout assertion;
+      requeued job rebuilds nothing; unchanged-code certification and its refusal.
+      **Evidence:** all covered in `sanad_dev_test_queue_graph_test.dart` (23 passed), with
+      the cross-process lock holder in `test/support/test_queue_lock_probe.dart`.
 
 ## Acceptance Criteria
 
@@ -135,8 +219,9 @@ T19's pinned tool, output location and commit stamp instead of defining a second
       in this task, per its scope.
 - [x] Given a red landing, a `--no-advance` job, or a requeued job, when it finishes, then
       no graph rebuild command runs.
-      **Evidence:** the red and `--no-advance` dry-run tests; the requeued branch shares
-      the non-advanced path.
+      **Evidence:** the red and `--no-advance` dry-run tests plus a requeued-job test that
+      moves the target branch mid-run (`verdict=requeued`, `reason=target-moved`, zero
+      rebuild calls).
 - [x] Given a graph rebuild that exits nonzero, times out, or leaves a mismatched stamp,
       when the job finishes, then its verdict stays `green`, `advanced` stays true, and the
       job log carries the warning.
@@ -147,14 +232,16 @@ T19's pinned tool, output location and commit stamp instead of defining a second
       **Evidence:** the wrong-version test; the rebuild never installs anything.
 - [x] Given two workers, when both try to rebuild, then only one holds
       `graph-rebuild.lock` and the other skips with a warning.
-      **Evidence:** the held-lock skip test injects an unavailable lock; the OS lock
-      primitive itself is covered by the existing queue lock tests.
+      **Evidence:** a real cross-process holder (`test/support/test_queue_lock_probe.dart`)
+      keeps the lock until it exits and the rebuild then runs; the held-lock skip test also
+      injects an unavailable lock, and the OS lock primitive is covered by the existing
+      queue lock tests.
 
 ## Definition of Done
 
-- [x] G0–G2 closed with their evidence; every unrun proof recorded as open, never passed.
+- [x] G0–G3 closed with their evidence; every unrun proof recorded as open, never passed.
 - [x] Focused `scripts/sanad_dev` tests and analyzer pass; no unrelated suite regression
-      (12 new graph tests plus 95 existing test-queue tests).
+      (23 graph tests plus 95 existing test-queue tests).
 - [x] Owning docs updated in the same change (`docs/llms.txt`,
       `docs/qa_maintenance/local_test_queue_qa.md`,
       `docs/agent_engine/capability_runtime.md`, `scripts/sanad_dev/AGENTS.md`).

@@ -313,9 +313,12 @@ The upstream skill is never edited or copied into the repository.
 
 The local test queue keeps the integration branch's code graph current with
 that same pinned tool: after a green landing advances its target checkout, it
-refreshes `graphify-out/` there (code only, one rebuild at a time, bounded and
-best-effort) so task worktrees cut from the head reuse an exact-commit graph.
-The queue never installs the tool; a missing prerequisite is a warning.
+persists the green result first and refreshes `graphify-out/` in the checkout
+the successful fast-forward advanced (code only, one rebuild at a time, bounded
+and best-effort, verifying the checkout identity and artifact tree under the
+lock and the exact-commit `built_at_commit` stamp after) so task worktrees cut
+from the head reuse an exact-commit graph. The queue never installs the tool; a
+missing prerequisite is a warning.
 [docs/qa_maintenance/local_test_queue_qa.md](../qa_maintenance/local_test_queue_qa.md)
 owns the verification matrix.
 
