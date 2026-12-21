@@ -1,7 +1,7 @@
 ---
 title: "Coordinator onboarding: create the machine document and propose the tag"
 description: "Make the coordinator skill self-sufficient on a new machine: a rule that creates the missing machine-local onboarding document with the owner from a new on-demand reference, a tag-proposal rule under D52, one situation-check step for the watcher, and matching sections 0-2 of the published onboarding document."
-status: active
+status: done
 base_branch: main
 merge_into: main
 size: S
@@ -60,5 +60,7 @@ A coordinator on a new machine finds every step in the skill itself: it can crea
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---|---|---|---|
+| writer | subq-savant-1.4-free | 8.2 | 0 | - | one attempt |
+| reviewer | deepseek-v4.1-flash | 5.1 | 0 | - | APPROVE, no findings |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 45m vs 13m; lines 150 vs 152; weight 3 vs 3; review rounds 1
