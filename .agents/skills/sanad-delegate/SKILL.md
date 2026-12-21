@@ -432,7 +432,10 @@ Generic auto-compaction runs near 90 % of the window and drops skill detail from
 sanad session retry <session-id> --provider <provider-instance> --model <model>
 ```
 
-This switches the route of the same session with no new message, only while the session is blocked or waiting. A healthy running turn cannot be switched silently: `sanad session stop <session-id>` ends it, and a retry then refuses. To move a healthy turn to another route, stop the session and re-add the task pinned to the same `--session` with a one-word continue brief and the new route.
+This switches the route of the same session with no new message, only while the session is blocked or waiting. The daemon owns recovery while it retries a turn: a route-changing retry in that window is refused because it cancels the daemon's scheduled attempt and fails the turn, so wait for the recovery to end.
+
+- After a provider usage-limit block, resume the SAME session with a one-word continue brief and the role's fallback route passed explicitly (supervised: `continue --task <id> --brief-file <one-word> --provider <fallback> --model <fallback>`); a plain `sanad session retry <session-id>` without route flags resumes the scheduled work instead.
+- A healthy running turn cannot be switched silently: `sanad session stop <session-id>` ends it, and a retry then refuses. To move a healthy turn to another route, stop the session and re-add the task pinned to the same `--session` with a one-word continue brief and the new route.
 
 - After a provider usage-limit reset, a plain `sanad session retry <session-id>` resumes the scheduled work; a turn that timed out or was force-stopped reads idle, so a one-line `continue` brief is enough.
 - If the session blocks again after a retry, wait 30 minutes before retrying; after four failures, pause and ask the user.

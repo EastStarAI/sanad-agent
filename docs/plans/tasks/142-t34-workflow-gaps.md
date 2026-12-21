@@ -72,53 +72,76 @@ of the supervisor.
 - [ ] Commit it on the task branch and back the branch up to the backup remote.
 
 ### G1 — Route-changing retry keeps the daemon's recovery (25 min)
-- [ ] Add one pure decision (in the supervisor retry policy module) that refuses a
+- [x] Add one pure decision (in the supervisor retry policy module) that refuses a
       route-changing retry while the task is `retrying`, with one shared refusal message
       naming the same-session `continue` with the fallback route and a one-word brief.
-- [ ] Apply it in the `retry` CLI pre-flight and in the worker's retry handler; a plain
+- [x] Apply it in the `retry` CLI pre-flight and in the worker's retry handler; a plain
       retry and a route change on a `blocked` task are unchanged.
-- [ ] Regression tests: the pure decision (refused while retrying, allowed when blocked,
+- [x] Regression tests: the pure decision (refused while retrying, allowed when blocked,
       plain retry always allowed) and the CLI refusal with a fabricated manifest.
 
+Evidence: `planManualRetry`/`manualRetryRefusal` in `supervisor-retry.mjs`, used by `retryCommand`
+and the worker's `retryTask`; `node --test test/retry_policy_test.mjs` → 13 passed; the new CLI test
+in `supervisor_test.mjs` → passed.
+
 ### G2 — A spec may not point at another task's paths (30 min)
-- [ ] Record the brief path on the validated task and in the manifest entry.
-- [ ] In spec validation, when a delta is added to a run, reject a task whose workspace,
+- [x] Record the brief path on the validated task and in the manifest entry.
+- [x] In spec validation, when a delta is added to a run, reject a task whose workspace,
       execution root, out-dir, brief or result path equals another task's path or lies
       inside another task's out-dir (existing tasks and earlier tasks of the same batch).
-- [ ] Pass the run's tasks from `add` and `enqueue --spec`; `start` keeps its current
+- [x] Pass the run's tasks from `add` and `enqueue --spec`; `start` keeps its current
       behavior.
-- [ ] Test: copied workspace, out-dir, brief and result paths are rejected; a spec with
+- [x] Test: copied workspace, out-dir, brief and result paths are rejected; a spec with
       its own paths validates; update the existing add/enqueue fixtures that shared one
       workspace.
 
+Evidence: `validateSpec` takes the run's task map (from `add` and `enqueue --spec`) and compares
+workspace, execution root, out-dir, brief and result; the new `supervisor_test.mjs` case covers
+each copied path, a clean spec, a same-batch collision, and the unchanged `start` freedom.
+`node --test` for the four impacted tests → 4 passed.
+
 ### G3 — Recovery policy and brief first line (25 min)
-- [ ] `sanad-delegate` §7.4: a usage-limit block resumes the same session with a
+- [x] `sanad-delegate` §7.4: a usage-limit block resumes the same session with a
       one-word `continue` brief and the fallback route passed explicitly; a route-changing
       `retry` while the daemon retries cancels its recovery, so it is refused.
-- [ ] The coordinator skill's recovery policy says the same in one line and points to
+- [x] The coordinator skill's recovery policy says the same in one line and points to
       `sanad-delegate` for commands, replacing any conflicting wording.
-- [ ] The coordinator skill's brief boilerplate starts with the `TASK <id> — <role> —
+- [x] The coordinator skill's brief boilerplate starts with the `TASK <id> — <role> —
       <short name>` first line.
 
+Evidence: `sanad-delegate` §7.4 now states the same-session resume and the refused route
+change; the coordinator's recovery policy was rewritten to match and still ends with
+"Commands and limits in `sanad-delegate`"; the brief boilerplate opens with the first-line rule.
+
 ### G4 — Status form wording (15 min)
-- [ ] Add to the status form: name a deterministic tool by what it is and keep "agent"
+- [x] Add to the status form: name a deterministic tool by what it is and keep "agent"
       for an AI session.
-- [ ] Add to the status form: for a right-to-left owner language every line begins with a
+- [x] Add to the status form: for a right-to-left owner language every line begins with a
       word in that language.
 
+Evidence: both rules are two sentences in the status-form item of the coordinator skill's §3.
+
 ### G5 — Derived data from the exact source only (15 min)
-- [ ] Add one line to the developer skill: a code graph, cache or copy is reused only
+- [x] Add one line to the developer skill: a code graph, cache or copy is reused only
       from the exact current source, otherwise rebuilt, never from a nearest or
       approximate fallback.
 
+Evidence: the developer skill's §1.C states the rule; the graph wrapper keeps the concrete
+graph procedure.
+
 ### G6 — Regeneration and bounded verification (25 min)
-- [ ] From `agent/`: regenerate the bundled skills (`--check` first when the sources are
+- [x] From `agent/`: regenerate the bundled skills (`--check` first when the sources are
       settled) and run the generator test with bounded output.
-- [ ] From the supervisor skill directory: `node --test` for the touched tests with
+- [x] From the supervisor skill directory: `node --test` for the touched tests with
       `TMPDIR` outside any repository.
-- [ ] `LANG=en_US.UTF-8 ruby scripts/community/validate_governance.rb` and
+- [x] `LANG=en_US.UTF-8 ruby scripts/community/validate_governance.rb` and
       `git diff --check`; scan the diff for absolute paths, owner names, product names,
       and fixed language.
+
+Evidence: generator → 8 skills, 66 files; `--check` → valid (hash `4e50c3fb`); generator test →
+12 passed; full supervisor suite → 194 passed; governance → 43 labels, 27 YAML files, 17 skill
+role records; `fvm dart analyze` on the generated file → no issues; `git diff --check` clean;
+the neutrality scan found no absolute path, owner name, product name, or Arabic literal.
 
 ### G7 — Delivery (15 min)
 - [ ] Merge the latest `plan/142-agentic-workflow`, resolve conflicts, rerun G6.
