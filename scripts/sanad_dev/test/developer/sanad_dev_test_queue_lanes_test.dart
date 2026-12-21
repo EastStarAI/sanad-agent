@@ -329,6 +329,9 @@ Pages purgeable:                          5000.
 
     test('load average and memory pressure parse honestly', () {
       expect(parseLoadAverage('2.50 1.00 0.50 2/100 123'), 2.5);
+      // Real macOS `sysctl -n vm.loadavg` shape.
+      expect(parseLoadAverage('{ 3.97 4.20 3.44 }'), 3.97);
+      expect(parseLoadAverage('{ nope 1 2 }'), isNull);
       expect(parseLoadAverage('not-a-load'), isNull);
       expect(parseLoadAverage('-1.0'), isNull);
       expect(parseMacOsMemoryPressureLevel('1'), 1);
@@ -416,6 +419,10 @@ Pages purgeable:                          5000.
       );
       expect(below.admitted, isFalse);
       expect(below.waitReason, contains('memory-exhausted'));
+      // A denial still reports the real budgets it measured.
+      expect(below.cpuBudget, 10);
+      expect(below.memoryBudget, 0);
+      expect(below.memoryReserveBytes, 3435973837);
 
       final unknown = decideTestAdmission(
         capacity: const TestQueueSystemCapacity(

@@ -40,10 +40,17 @@ class TestQueueSystemCapacity {
       totalMemoryBytes! > 0;
 }
 
-/// Parses the first field of a load-average line (`/proc/loadavg` or
-/// `sysctl -n vm.loadavg`). Malformed or negative input is unknown, not zero.
+/// Parses the first field of a load-average line.
+///
+/// Accepts Linux `/proc/loadavg` (`2.50 1.00 0.50 ...`) and the braced macOS
+/// `sysctl -n vm.loadavg` form (`{ 3.97 4.20 3.44 }`). Malformed or negative
+/// input is unknown, not zero.
 double? parseLoadAverage(String text) {
-  final first = text.trim().split(RegExp(r'\s+')).first;
+  var body = text.trim();
+  if (body.startsWith('{')) body = body.substring(1).trim();
+  if (body.endsWith('}')) body = body.substring(0, body.length - 1).trim();
+  if (body.isEmpty) return null;
+  final first = body.split(RegExp(r'\s+')).first;
   final value = double.tryParse(first);
   if (value == null || value.isNaN || value.isInfinite || value < 0) {
     return null;
@@ -161,6 +168,7 @@ TestQueueSystemCapacity readTestQueueSystemCapacity() {
           pressureResult.stdout.toString(),
         );
       }
+      if (pressure == null) problems.add('memory-pressure-unavailable');
     } else {
       problems.add('unsupported-platform');
     }
@@ -345,7 +353,20 @@ class TestAdmissionDecision {
         grant.testerConcurrency > highest ? grant.testerConcurrency : highest,
   );
 
-  /// One bounded diagnostic line, including the full reservation charge.
+  /// Cores charged to admitted grants.
+  int get grantedCores => grants.fold(0, (sum, grant) => sum + grant.cores);
+
+  /// Memory bytes charged to admitted grants.
+  int get grantedMemoryBytes =>
+      grants.fold(0, (sum, grant) => sum + grant.memoryBytes);
+
+  /// Budget left after the grants; logged as the conservative underfill.
+  int get underfillCores => cpuBudget - grantedCores;
+
+  int get underfillMemoryBytes => memoryBudget - grantedMemoryBytes;
+
+  /// One bounded diagnostic line, including the full reservation charge and
+  /// the granted/underfilled budget.
   String describe() {
     final parts = <String>[
       admitted ? 'granted' : 'waiting',
@@ -354,6 +375,10 @@ class TestAdmissionDecision {
       'memory_reserve=$memoryReserveBytes',
       'reserved_cpu=$reservedCores',
       'reserved_memory=$reservedBytes',
+      'granted_cpu=$grantedCores',
+      'granted_memory=$grantedMemoryBytes',
+      'underfill_cpu=$underfillCores',
+      'underfill_memory=$underfillMemoryBytes',
       'runs=$runs',
       'workers=$workers',
       'tester_concurrency=$testerConcurrency',
@@ -377,16 +402,6 @@ TestAdmissionDecision decideTestAdmission({
   required List<TestAdmissionProposal> proposals,
   int? ceiling,
 }) {
-  TestAdmissionDecision denied(String reason) => TestAdmissionDecision(
-    grants: const [],
-    cpuBudget: 0,
-    memoryBudget: 0,
-    reservedCores: reservations.cores,
-    reservedBytes: reservations.memoryBytes,
-    memoryReserveBytes: 0,
-    waitReason: reason,
-  );
-
   final problems = <String>{...capacity.problems};
   if (capacity.loadAverage == null) problems.add('load-average-unavailable');
   if (capacity.freeMemoryBytes == null) {
@@ -400,23 +415,39 @@ TestAdmissionDecision decideTestAdmission({
   if (capacity.memoryPressureVeto) {
     problems.add('memory-pressure-${capacity.memoryPressureLevel}');
   }
+
+  // Report the real budgets even on a denial: an unknown reading contributes
+  // zero, never a fabricated value.
+  final cores = capacity.cpuCores < 1 ? 1 : capacity.cpuCores;
+  final load = capacity.loadAverage;
+  final available = capacity.freeMemoryBytes;
+  final total = capacity.totalMemoryBytes;
+  final memoryReserve = total == null || total <= 0
+      ? 0
+      : max(
+          testAdmissionMinimumReserveBytes,
+          (total * testAdmissionReserveFraction).ceil(),
+        );
+  final cpuBudget = load == null
+      ? 0
+      : max(0, cores - load.ceil() - reservations.cores);
+  final memoryBudget = available == null || total == null || total <= 0
+      ? 0
+      : max(0, available - memoryReserve - reservations.memoryBytes);
+
+  TestAdmissionDecision denied(String reason) => TestAdmissionDecision(
+    grants: const [],
+    cpuBudget: cpuBudget,
+    memoryBudget: memoryBudget,
+    reservedCores: reservations.cores,
+    reservedBytes: reservations.memoryBytes,
+    memoryReserveBytes: memoryReserve,
+    waitReason: reason,
+  );
+
   if (problems.isNotEmpty) {
     return denied('capacity-unavailable: ${problems.join(', ')}');
   }
-
-  final cores = capacity.cpuCores < 1 ? 1 : capacity.cpuCores;
-  final cpuBudget = max(
-    0,
-    cores - capacity.loadAverage!.ceil() - reservations.cores,
-  );
-  final memoryReserve = max(
-    testAdmissionMinimumReserveBytes,
-    (capacity.totalMemoryBytes! * testAdmissionReserveFraction).ceil(),
-  );
-  final memoryBudget = max(
-    0,
-    capacity.freeMemoryBytes! - memoryReserve - reservations.memoryBytes,
-  );
   if (cpuBudget == 0) {
     return denied('cpu-exhausted: no core left after load and reservations');
   }
@@ -442,29 +473,27 @@ TestAdmissionDecision decideTestAdmission({
       continue;
     }
     final desired = proposal.testerConcurrency ?? cost.testerConcurrency;
+    if (desired <= 0) {
+      deniedKinds.add('unsupported-cost:${proposal.kind}');
+      continue;
+    }
     int? cap = runsRemaining;
     final proposalCeiling = proposal.ceiling;
     if (proposalCeiling != null) {
       cap = cap == null ? proposalCeiling : min(cap, proposalCeiling);
     }
-    var workersThatFit = min(
-      cpuRemaining ~/ cost.cores,
-      memoryRemaining ~/ cost.memoryBytes,
-    );
-    if (cap != null) workersThatFit = min(workersThatFit, cap * desired);
-    if (workersThatFit <= 0) {
-      deniedKinds.add('no-capacity:${proposal.kind}');
-      continue;
-    }
-    final charged = min(desired < 1 ? 1 : desired, workersThatFit);
-    var runs = workersThatFit ~/ charged;
+    // The measured tester concurrency is charged before admission: one run
+    // costs [desired] workers and is never silently downgraded to fit.
+    final runCores = cost.cores * desired;
+    final runBytes = cost.memoryBytes * desired;
+    var runs = min(cpuRemaining ~/ runCores, memoryRemaining ~/ runBytes);
     if (cap != null) runs = min(runs, cap);
     if (runs <= 0) {
       deniedKinds.add('no-capacity:${proposal.kind}');
       continue;
     }
-    final grantCores = runs * charged * cost.cores;
-    final grantBytes = runs * charged * cost.memoryBytes;
+    final grantCores = runs * runCores;
+    final grantBytes = runs * runBytes;
     cpuRemaining -= grantCores;
     memoryRemaining -= grantBytes;
     if (runsRemaining != null) runsRemaining -= runs;
@@ -472,7 +501,7 @@ TestAdmissionDecision decideTestAdmission({
       TestAdmissionGrant(
         kind: proposal.kind,
         runs: runs,
-        testerConcurrency: charged,
+        testerConcurrency: desired,
         cores: grantCores,
         memoryBytes: grantBytes,
       ),

@@ -20,6 +20,13 @@ const _loadedCapacity = TestQueueSystemCapacity(
   totalMemoryBytes: 16 * 1024 * 1024 * 1024,
 );
 
+const _grantingCapacity = TestQueueSystemCapacity(
+  cpuCores: 10,
+  loadAverage: 0.1,
+  freeMemoryBytes: 12 * 1024 * 1024 * 1024,
+  totalMemoryBytes: 16 * 1024 * 1024 * 1024,
+);
+
 Future<String> _createSupervisorCandidate({required bool flaky}) async {
   final root = await Directory.systemTemp.createTemp('sanad-queue-supervisor-');
   final testDir = Directory(
@@ -433,20 +440,33 @@ List<String> _testFilesOf(String invocation) {
 }
 
 void main() {
-  test('admission samples capacity once for the whole job', () {
+  test('admission samples capacity once for a granted job', () {
     var reads = 0;
     final admission = TestQueueExecutionAdmission(
       readCapacity: () {
         reads++;
-        return reads == 1 ? _idleCapacity : _loadedCapacity;
+        return reads == 1 ? _grantingCapacity : _loadedCapacity;
       },
     );
     final first = admission.resolve();
     final second = admission.resolve();
     expect(reads, 1);
     expect(identical(first, second), isTrue);
-    expect(first.workers, 1);
+    expect(first.workers, greaterThan(0));
     expect(testQueueShardExecutionFromAdmission(first).useNice, isFalse);
+  });
+
+  test('a denied client run is not cached and resamples', () {
+    var reads = 0;
+    final admission = TestQueueExecutionAdmission(
+      readCapacity: () {
+        reads++;
+        return _idleCapacity;
+      },
+    );
+    expect(admission.resolve().admitted, isFalse);
+    expect(admission.resolve().admitted, isFalse);
+    expect(reads, 2);
   });
 
   test('idle admission runs independent lane groups concurrently', () {
