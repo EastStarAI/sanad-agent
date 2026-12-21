@@ -14,6 +14,35 @@ Tracker operations in this skill are intents only: read card, create card, set s
 link, comment, attach, query by tag. The machine-local onboarding document maps each intent to the
 concrete operation and field names for this machine's tracker. Never write tracker product names,
 identifiers, endpoints, or commands into repository text.
+Read `.agents/skills/sanad-orchestrator/references/tracker-capabilities.md` on demand when a tracker is chosen or onboarded.
+
+## Work-state mode
+
+The first line of the coordinator's machine-local checklist is the mode line, `local` or `tracker`;
+read it before acting, and never force one mode. The rules below hold in both modes; in `local`
+mode no tracker is involved, one machine serves the whole workflow, the local work-items folder
+holds task detail, and only the tracker operations change, through this mapping:
+
+| Tracker intent | `local` equivalent |
+|---|---|
+| Read a card, query by tag | Read the matching task entry in the local work-items folder; on one machine no tag filter is needed. |
+| Create a card | A file in the local work-items folder. |
+| Create a Decision card | An entry under the owner's waits, identified as `W<n>`. |
+| Record an owner decision | Resolve its owner-waits entry and record the chosen option there at once, with no extra approval; the entry is canonical. |
+| Set rank | Queue order. |
+| Set Size and Points | The task file frontmatter (`size`, `weight`, `estimate_time`, `estimate_rationale`), see "Estimation". |
+| Set status | A field on the task line. |
+| Link a card to its task file, branch, or pull request | The same links on the task line or in the task entry. |
+| Link a parent card and its subtasks | A `parent: T<n>` field on the subtask's task line; the parent needs no child list, and a subtask never carries children. |
+| Waiting-on / blocking | The waiting task line carries `blocked-by: W<n>` for an owner wait or `blocked-by: T<n>` for a task wait; an owner-wait entry names the task numbers it blocks, and a blocker with no work item records only its reason in the same field. |
+| Task number without an Issue | The local number `T<n>`, from one counter in the work-items folder: allocated in creation order and never reused. Once the task has an Issue, its Issue number is the task number and the local number stays as an alias. |
+| Comment | A note in the task entry; no badge. |
+| Attach a file | Keep the file beside the task entry and name its path there. |
+| Badge, tag | Not needed. |
+| Watcher wake-up | The owner's messages and supervisor events; the supervisor's external event source stays off. |
+
+Switching modes: `local` → `tracker` uses the bulk import below; `tracker` → `local` restores from
+the tracker backup. The Coordinator reads the same mode line, and `sanad-orchestrator` points here.
 
 ## Dialogue with the owner
 
@@ -27,6 +56,33 @@ identifiers, endpoints, or commands into repository text.
 
 Your own scheduling judgment and recording a decision the owner just gave need no approval. Ask
 only for unresolved choices and for each bulk-import batch (see "Bulk import").
+
+## Estimation
+
+Before work starts, when you shape or schedule a card, set its size class (`S`, `M`, `L`), its
+weight (1, 2, 3, 5, 8, 13), the expected time and a short rationale. Judge by the criteria, not by
+a feeling: areas and files touched, unknowns, risk areas (concurrency, security, install, data
+loss weigh more), roles needed, and tests. Compare with the anchor tasks first.
+
+- **Anchors.** Three or four finished tasks, for example weight 1, 3 and 8, each with its
+  rationale and actual time, are the fixed comparison for every new estimate. They live in the
+  machine-local reference `<delegate-root>/estimation-anchors.md`, named by symbolic path. Read
+  it before estimating; replace an anchor only when the owner agrees (a Decision card in
+  `tracker` mode, an owner-waits entry in `local` mode).
+- **Where the values go.** In `tracker` mode the card's `Size` and `Points` fields carry the size
+  and weight, and the expected time and rationale go in the card details. In `local` mode they are
+  the task file's frontmatter fields (`size`, `weight`, `estimate_time`, `estimate_lines`,
+  `estimate_rationale`), as the mapping above says.
+- **Frozen first estimate.** The first estimate is never edited; a later re-estimate is a separate
+  field with its reason (`reestimate_time`, `reestimate_weight`, `reestimate_reason`).
+- **Weight 8 or more** splits the task or makes it a plan; do not schedule it as one task.
+- **Weight is not priority or rank.** Weight is effort, complexity, uncertainty and risk; rank is
+  how much of the workflow waits on a card, and priority is the order the Coordinator picks in.
+
+At landing the Coordinator fills the task file's timing table. The calibration report
+(`timing-report.mjs calibrate` in `delegate-task-supervisor`) gives, per weight, the median actual
+time per role with its spread and the areas repeatedly under- or over-estimated; use it to keep the
+anchors honest, never as a promise.
 
 ## Language
 
@@ -42,12 +98,16 @@ case-insensitive match, nothing after it — to every agent tracker comment you 
 sub-agent comment. Your Planner tag is the four-character machine part from the machine-local tag
 registry, a hyphen, and the four role characters `PLNR` (for example `MSTD-PLNR`).
 
+In `local` mode see "Work-state mode".
+
 ## Recording decisions
 
 A decision the owner gives outside the tracker (in chat, in a call, in a review note) is recorded at
 once on its canonical linked Decision card, with no extra approval: the card is canonical. Record the
 chosen option, keep the full option list, and update the rank if the amount of waiting workflow
 changed. Do not leave a given decision only in the conversation.
+
+In `local` mode see "Work-state mode".
 
 ## Card template
 
@@ -64,6 +124,8 @@ sub-agents need to start.
 - **Links** — issue URL, task file, branch, pull request; add each as it exists.
 - **Screenshot** — a card that affects the UI gets a screenshot attached before `Owner Review`.
 
+In `local` mode see "Work-state mode".
+
 ## Decision template
 
 A decision is its own card of type Decision, linked to the card it belongs to — never nested.
@@ -75,6 +137,8 @@ A decision is its own card of type Decision, linked to the card it belongs to �
   option is "other answer" for a new option or a question that reframes the decision.
 - **Rank** — how much of the workflow waits on it; the decision view shows the most blocking first.
 
+In `local` mode see "Work-state mode".
+
 ## Links and numbering
 
 - Plans and dependencies: a plan is a parent card whose tasks are subtasks, and subtasks never
@@ -85,6 +149,8 @@ A decision is its own card of type Decision, linked to the card it belongs to �
   the gates and the detail. No content is duplicated; each links to the other. When the work has a
   task file, follow the existing task-plan contract in `sanad-agentic-developer` §2 rather than
   repeating its fields.
+
+In `local` mode see "Work-state mode".
 
 ## Status writes
 
@@ -105,6 +171,8 @@ execution, using the template and linkage contract in this skill.
 Leave execution (`In Progress`, `Agentic Review`) and closure (`Owner Review`, `Closed`) to the
 Coordinator.
 
+In `local` mode see "Work-state mode".
+
 ## Bulk import
 
 Moving existing work (old issues, local work items) into the tracker:
@@ -115,3 +183,7 @@ Moving existing work (old issues, local work items) into the tracker:
 3. On approval, create or move exactly the ten items shown — no additions, drops, reordering, or
    rewording.
 4. Confirm fresh for the next batch; approval of one batch never carries to the next.
+
+Map imported Issue labels to card fields through the D47 table in `docs/plans/142-agentic-workflow.md`; do not restate it.
+
+For a mode switch, follow "Work-state mode".

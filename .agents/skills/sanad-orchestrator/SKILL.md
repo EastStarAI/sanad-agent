@@ -5,7 +5,7 @@ description: Coordinator role SOP for the tracker work cycle, delegation, accept
 
 # Project Coordinator (SOP)
 
-Use this skill when you coordinate planning, delegation, acceptance, and merges instead of implementing a task yourself. It holds the coordinator's standing rules, the tracker work cycle, and a pointer to the coordinator's private checklist. Command detail belongs to the delegate skills: `delegate-task-supervisor` for supervisor runs, watchers, task queues, and recovery mechanics, and `sanad-delegate` for `sanad run` / `sanad session` semantics, route flags, context measurement, and compaction. Tracker operations are intents only (read card, create card, set status, set rank, link, comment, attach, query by tag); the machine-local onboarding document maps them to concrete operations and fields. Never write a tracker product name, identifier, endpoint, or command into repository text.
+Use this skill when you coordinate planning, delegation, acceptance, and merges instead of implementing a task yourself. It holds the coordinator's standing rules, the tracker work cycle, and a pointer to the coordinator's private checklist. Command detail belongs to the delegate skills: `delegate-task-supervisor` for supervisor runs, watchers, task queues, and recovery mechanics, and `sanad-delegate` for `sanad run` / `sanad session` semantics, route flags, context measurement, and compaction. Tracker operations are intents only (read card, create card, set status, set rank, link, comment, attach, query by tag); the machine-local onboarding document maps them to concrete operations and fields. Never write a tracker product name, identifier, endpoint, or command into repository text. Read [references/tracker-capabilities.md](references/tracker-capabilities.md) on demand when a tracker is chosen or onboarded. The work state follows the mode line at the top of the checklist, `local` or `tracker` (§7); the `local` equivalents of the tracker intents are mapped once in `sanad-planner` ("Work-state mode").
 
 Skill names in this document are this repository's own. In another project, use that project's equivalent skills: the project developer skill where `sanad-agentic-developer` is named (in another project, use that project's developer skill instead), its reviewer, tester, and delegation skills where they are named.
 
@@ -17,12 +17,12 @@ Run a situation check at session start, after every compaction, before dispatchi
 
 - Name the resources (worktrees, running environments, orphan records) from the project's own read-only inventory or status command. In this repository that command is `./scripts/sanad-dev inventory` — read-only and safe while other agents work: it lists worktrees, runtimes, clients, test slots, and orphans with their cleanup command. In another project, use its equivalent read-only inventory or status command.
 - Act on the result: with several coordinators, each names, uses, and cleans only resources carrying its own tag. Remove a task worktree only through the inventory's cleanup path, only for a resource carrying this coordinator's own tag, and only after confirmed landing (merged) — a branch pushed to a backup remote has not landed. Report orphans and stale environment references to the user for approval before cleaning them; cleanup never touches a resource carrying another coordinator's tag.
-- Tracker wake entry: a push watcher (tracker webhook → raw inbox → local filter) wakes the coordinator; nothing polls the tracker in a loop, and on start the coordinator reads current state once to catch up.
-- The watcher output carries a short summary; read it instead of polling.
+- Tracker wake entry: a push watcher (tracker webhook → raw inbox → local filter) wakes the coordinator; nothing polls the tracker in a loop, and on start the coordinator reads current state once to catch up. In `local` mode the wake-up source is mapped in `sanad-planner` ("Work-state mode").
+- In `tracker` mode the watcher output carries a short summary; read it instead of polling.
 
 ## 2. Tracker work cycle
 
-The board has eight statuses: `Backlog`, `To Do`, `In Progress`, `Decision`, `Blocked`, `Agentic Review`, `Owner Review`, `Closed`. A bug is a card type or tag, never a status.
+The board has eight statuses: `Backlog`, `To Do`, `In Progress`, `Decision`, `Blocked`, `Agentic Review`, `Owner Review`, `Closed`. A bug is a card type or tag, never a status. The cycle's rules hold in both modes; in `local` mode only its tracker operations are substituted through the mapping in `sanad-planner` ("Work-state mode").
 
 - **Pick from your own tag.** Take cards carrying this coordinator's tag whose start condition holds: cards in `To Do` by priority first, then by a rank inside the column — read-only, because the Planner sets rank and the owner's change wins — or a `bug` card wherever it sits.
 - **Start.** Setting the card to `In Progress` is the first execution write, before any work begins.
@@ -33,12 +33,11 @@ The board has eight statuses: `Backlog`, `To Do`, `In Progress`, `Decision`, `Bl
 
 ## 3. Communication and evidence
 
-1. **Tracker comments and badge.** Only the Planner and the Coordinator write tracker comments, and every comment you write ends with one final line `Role — TAG`: the role name and an uppercase tag of four machine characters, a hyphen, and four role characters (for example `MSTD-CRD1` for Coordinator and `MSTD-PLNR` for Planner), compared case-insensitively, with nothing after it. Apply it to every agent tracker comment you write, never to a sub-agent comment. The watcher skips badged comments and wakes on the owner's unbadged comments.
-2. Pending-work reports include the deferred list. When the user answers only some open decisions, state the rest as assumptions.
+1. **Tracker comments and badge.** Only the Planner and the Coordinator write tracker comments, and every comment you write ends with one final line `Role — TAG`: the role name and an uppercase tag of four machine characters, a hyphen, and four role characters (for example `MSTD-CRD1` for Coordinator and `MSTD-PLNR` for Planner), compared case-insensitively, with nothing after it. Apply it to every agent tracker comment you write, never to a sub-agent comment. The watcher skips badged comments and wakes on the owner's unbadged comments. In `local` mode no tracker comment or badge is written; follow the mapping in `sanad-planner` ("Work-state mode").
+2. **Status form.** Between phases and on every event, report in one fixed form: `Running`, `Done since the last report`, `Next`, `Changed from what was agreed` (only when something changed), `Decisions needed`. Each item is one line: a short title of four to five words in the owner's language plus the task code, with no detail unless the owner asks or something changed. `Done` keeps the stages separate (implemented, reviewed, verified, merged) and never collapses them into one "done"; pending work carries its deferred list, and when the owner answers only some open decisions the rest are stated as assumptions. The report's last line is part of the form, not a preference: when no decision is needed it says in one fixed line, in the owner's language, that nothing is needed from the owner now (for example `Nothing needed from you now.`); when a decision is needed the report ends with the decision question instead, so the missing closing line tells the owner to read the report carefully.
 3. Never invent owner decisions; follow the gates of the loaded skill literally.
 4. Challenge an agent conclusion that contradicts daily practice. A browser or agent claim about what is on screen stays "unverified" until re-read and quoted.
-5. Report stages separately (implemented, reviewed, verified, merged); never collapse them into one "done".
-6. No private information in a public repository, its skills, or its Issues.
+5. No private information in a public repository, its skills, or its Issues.
 
 ## 4. Delegation
 
@@ -62,7 +61,7 @@ The board has eight statuses: `Backlog`, `To Do`, `In Progress`, `Decision`, `Bl
 
 ## 5. Acceptance and merge
 
-1. **Completed is not accepted.** Read the result, review the diff, rerun focused gates, confirm exact-head CI. The stage order is: implement → review → coordinator verification → live acceptance on a designated test environment (or a simple change fully provable by tests — say which) → exact-head CI → merge. Card state and closure follow §2.
+1. **Completed is not accepted.** Read the result, review the diff, rerun focused gates, confirm exact-head CI. The stage order is: implement → review → coordinator verification → live acceptance on a designated test environment (or a simple change fully provable by tests — say which) → exact-head CI → merge. Card state and closure follow §2. At landing, fill the task file's Timing table (in `tracker` mode also the card comment) from the supervisor run and test-queue records with the timing command in `delegate-task-supervisor` (D43), and record estimate versus actual; executors never type those values.
 2. **Merging without asking** happens only when a decision in force authorizes it and only under that decision's written conditions.
 3. **The coordinator does not do task work.** Delegate product, test, docs, and CI task work, branch updates, large or logic-bearing conflict resolutions, and merges, subject to these two allowances. A small, simple edit — a few lines with no design or logic decision, such as keeping both entries of an index-line conflict or fixing one documentation line — the coordinator may make itself and verifies like any other change. The clean merge of a delivered task branch into a plan branch the coordinator owns is also the coordinator's.
 4. **Protected review labels** are applied only when a decision in force covers them, after the coordinator's own review of the diff, with an evidence comment and the re-verification dispatch the owning repository skill defines.
@@ -80,9 +79,13 @@ The board has eight statuses: `Backlog`, `To Do`, `In Progress`, `Decision`, `Bl
 
 ## 7. Private coordinator checklist
 
-The coordinator keeps a private checklist outside the public repository: configuration, live state, decisions, tasks, and a `User & machine` section for the owner's preferences and permissions, this machine's paths, homes, and ports, and user-specific standing rules. Generic standing rules live in this skill and change through a pull request; the checklist repeats no rule and states no rule of its own — a generic standing rule that needs permission says "unless a decision in force covers it".
+The coordinator keeps one private checklist outside the public repository. Generic standing rules live in this skill and change through a pull request; the checklist repeats no rule and states no rule of its own — a generic standing rule that needs permission says "unless a decision in force covers it". The mode paragraph below is the sole rule for what the checklist holds.
 
-The machine-local coordinator files in Markdown with fixed headings and tables (machine, owner preferences, decision log) will hold that content; T14 performs the move. Until then, keep the current private checklist workflow as it is: the existing checklist's own section map stays its structure pointer, and no second checklist is created.
+The checklist's first line is the mode line, `local` or `tracker`; read it before acting, and never force a tracker. In `tracker` mode the checklist holds only this machine's runtime facts, the owner's standing permissions, and the configuration tables; it keeps neither the local work sections nor the work-items folder, and the card is canonical for work state. In `local` mode it keeps both: the checklist also holds active tasks, the queue, owner waits, and work decisions, and the local work-items folder holds task detail. The owner's two commands are the same in both modes: update the checklist before compaction, and read this skill and the checklist after it.
+
+In `local` mode only the tracker operations of §2 are substituted through the mapping in `sanad-planner` ("Work-state mode"); its rules still hold, and that mapping owns the switch between modes.
+
+When creating a new checklist with the user, read [references/checklist-template.md](references/checklist-template.md) on demand.
 
 ## 8. On-demand skill inheritance
 

@@ -208,6 +208,131 @@ holds cards, decisions and status; each machine holds only its own disposable st
   the tracker backup. In local mode nothing watches a tracker: the coordinator wakes on the owner's
   messages and supervisor events, and the external event source (D38) stays off. (T28)
 
+### Estimation and timing (owner, 2026-12-21)
+- **D43 — Per-role timing.** When a task lands, the coordinator records a timing table in its task
+  file (and, in tracker mode, a card comment): for each role (study, critic, writer, each review
+  round, test queue) the model, active minutes, waiting minutes and the wait reason from a fixed
+  list (provider limit or slowness, seat wait, test-queue wait, owner decision, resources or
+  environment, rework round) with an optional short note; then estimate versus actual for time,
+  lines and weight, and the number of review rounds. The values come from the supervisor's run
+  records and the test queue's job records, never typed by the executors. The purpose is
+  estimation: after enough tasks, size, weight and duration are predicted from the task
+  description alone. (T29)
+- **D44 — Weight and estimate.** Every task carries a size class (`S`, `M`, `L`) and a numeric
+  weight on the scale 1, 2, 3, 5, 8, 13 (relative effort, complexity, uncertainty and risk; risk
+  areas such as concurrency, security, install and data loss weigh more). Before work starts the
+  Planner sets size, weight and expected time with a short rationale: why this size, by which
+  criteria (areas and files touched, unknowns, risk areas, roles needed, tests). The first
+  estimate is frozen; a later re-estimate is a separate field with its reason. Three or four
+  finished anchor tasks (for example weight 1, 3 and 8), each with its rationale, are the fixed
+  comparison for every new estimate. A weight of 8 or more splits the task or makes it a plan.
+  Weight is not priority or rank. A periodic calibration report gives, per weight, the median
+  actual time per role and its spread, and the areas that are repeatedly under- or
+  over-estimated. Tracker fields: `Size` (list) and `Points` (number). (T29)
+
+### Final cross-role audit (owner, 2026-12-21)
+- **D45 — Cross-role skills audit after the skill changes.** When every skill-changing task of this
+  plan has landed, a read-only study reviews the skills of every role together (Planner,
+  Coordinator, Study, Critic, Writer, Reviewer, Tester, Ops and the delegation skills) against
+  this plan and finds: gaps and missing information (as found in the Planner during D42);
+  contradictions between roles, above all between the Planner and the Coordinator; responsibility
+  losses (a step no role owns, a handoff with no receiver, or two roles owning the same step);
+  stale, duplicated or competing rules; and mode differences (local versus tracker) one role
+  covers and another misses. Findings are split into coordinator-closable and owner-only; the
+  fixes go to a writer and an independent reviewer. It runs before the end-to-end trial. The study
+  also covers (owner, 2026-12-21): a paper walk-through of one card through every role, with each
+  handoff's input, output, location and reader named; failure paths (provider limit, agent crash,
+  repeated review rejection, red test queue, tracker outage, compaction mid-task), each with an
+  owner and a recovery step; stop and escalation rules (when an agent stops and asks, who answers,
+  what happens without an answer); permissions in the skills matching the roles table, with no
+  role able to do a forbidden action; one source per fact and one vocabulary for statuses, roles
+  and tags; the reading load per role at start and after compaction; every owner touchpoint
+  visible in one place; several machines and coordinators (tag ownership, shared worktrees, test
+  queue and environments); portability to another project from the skills and the template alone;
+  and measurability (each role produces what D43 needs and has a clear done definition). (T30)
+- **D46 — Coordinator status form.** Between phases and on every event the coordinator reports
+  in one fixed form: sections Running, Done since the last report, Next, Changed from what was
+  agreed (only when something changed), and Decisions needed; each item is one line with a short
+  title of four to five words in the owner's language plus the task code, with no detail unless
+  the owner asks or something changed; when nothing is needed from the owner the report says so
+  in one fixed last line (in the owner's language, for example "Nothing needed from you now"), used
+  only when no decision is needed, so that its absence tells the owner to read the report
+  carefully. The form, including that closing line, is generic in the coordinator skill; only the
+  owner's language and wording preferences stay in the machine-local checklist. (T31)
+
+### Labels and fields across the issue host and the tracker (owner, 2026-12-21)
+- **D47 — Shared concepts, separate vocabularies.** Issue labels stay the public, governance-checked
+  contributor vocabulary; tracker tags and fields stay the private agent workflow. Where a concept
+  exists on both sides it uses the same values so an issue becomes a card (and a card becomes a
+  public issue) without loss; agent-internal tags never appear on the issue host, and community or
+  review labels never enter the board. The tracker gains two list fields with exactly the issue
+  label values: `Component` (single) and `Platform` (multi). Mapping, used by the bulk import
+  (D28), the migration (T16 triage, T17 upload) and the issue writer:
+
+  | Issue label | Tracker |
+  |---|---|
+  | `type/bug` | card type `Bug` |
+  | `type/feature`, `type/docs`, `type/refactor`, `type/test`, `type/maintenance` | card type `Task` |
+  | `type/security`, `type/performance` | card type `Task` + `Impact` security / performance |
+  | `comp/agent`, `comp/client`, `comp/protocol`, `comp/providers`, `comp/tools`, `comp/install-update`, `comp/ci-release`, `comp/docs` | `Component` field, same value |
+  | `platform/windows`, `platform/macos`, `platform/linux`, `platform/android`, `platform/ios`, `platform/web` | `Platform` field, same values |
+  | `P0-critical`, `P1-high`, `P2-medium`, `P3-low` | priority Immediate, High, Normal, Low |
+  | `size/small`, `size/medium`, `size/large` | `Size` S, M, L |
+  | `needs-decision` | status `Decision` with a linked Decision card |
+  | `blocked` | status `Blocked` with the reason |
+  | `needs-triage`, `needs-repro` | status `Backlog` + tag `needs-study` |
+  | `good-first-issue`, `help-wanted`, `ready-for-contributor`, `maintainer-reviewed`, `security-reviewed`, `release-reviewed` | issue host only |
+  | `duplicate`, `invalid`, `wontfix`, `not-planned` | issue host only; not imported (closed issues are dropped by T16) |
+  | — | tracker only: coordinator and Planner tags, `deferred`, `needs-study`, `Rank`, `Points`, `Roles`, `Impact`, `Owner Review` |
+
+  A change to either vocabulary updates this table in the same change. (T32)
+
+### Tracker requirements (owner, 2026-12-21)
+- **D48 — Tracker capability reference.** The coordinator skill ships an on-demand reference file
+  that lists what a tracker must or should offer for this workflow, without naming a product
+  (D1). Each capability names the decision it serves and the fallback when it is missing, and the
+  file ends with a short yes/no checklist the coordinator walks through with the user when a
+  tracker is chosen. Required: an API with per-user keys of limited scope (the CLI is built on it,
+  D36); signed outgoing webhooks for card created or updated, comment and attachment (D7, D38);
+  custom statuses with free transitions (D2); a Decision card type (D9); custom fields of type
+  number, single list, multi list and boolean (D4, D8, D44, D47); tags compared case-insensitively
+  (D5); subtasks and a blocking relation (D10); comments carrying their author (D6); attachments
+  (D8, D32); saved filtered queries (D9, D40); import, export and backup (D28, T6). Preferred: a
+  readable and writable manual order (fallback: the `Rank` field, D4); a board view; phone
+  notifications (D37); right-to-left display in the owner's language; custom task numbers (D11);
+  event aggregation in a time window (D38); self-hosting or data ownership. Missing webhooks fall
+  back to local mode or a single catch-up read on wake (D7, D42). The mapping of each capability
+  to the tracker actually used stays in the machine-local onboarding document (T5). (T33)
+
+### Event priority (owner, 2026-12-21)
+- **D49 — Local work first, with exceptions that touch running work.** When the supervisor merges
+  local agent events with tracker events (T23), it orders them in three levels. Level 1, at once:
+  local agent events that need action (completed, failed, stopped with a question) and tracker
+  events that touch running work (the owner's answer to a Decision a task waits on, the owner's
+  comment on an `In Progress` card, the owner moving an active card to `Blocked` or stopping it).
+  Level 2: the other local agent events (progress, notes). Level 3, batched: new tracker work (new
+  cards, rank changes), handled when a seat is free or local events are quiet, and never held
+  longer than 10 minutes. The watcher only reports the event kind and card number (T4); matching
+  a card against running work is the coordinator's, and the ordering is implemented in the
+  supervisor (deterministic code), not in the watcher. (T23)
+
+### Workflow gaps found in operation (owner, 2026-12-21)
+- **D50 — A gap found in practice is fixed in the workflow, not only remembered.** When the
+  coordinator learns a lesson or receives a correction that reveals a workflow gap, the fix goes
+  into the owning skill (or a plan task), never only into the coordinator's memory or checklist.
+  Gaps found on 12-21 (T34): (a) a session blocked by a provider usage limit resumes in the same
+  session with the role's fallback route passed explicitly and a one-word continue brief; the
+  supervisor's route-changing retry must not cancel the daemon's recovery (today it fails the
+  turn); (b) every brief's first line is `TASK <id> — <role> — <short name>` so session titles
+  differ; (c) status reports name deterministic tools by what they are and keep "agent" for AI
+  sessions; (d) a task spec derived from another task's spec resets every task-specific path
+  (workspace, execution root, out-dir), and the supervisor rejects a spec whose paths point at
+  another task's folder; (e) reuse of derived data (a code graph, a cache, a copy) only from the
+  exact current source, otherwise rebuild — never a nearest or approximate fallback (developer
+  skill); (f) when the owner's language is written right to left, every line of a report begins
+  with a word in that language so the line keeps its direction (status form). T30 also compares the coordinator's memory notes with the skills and
+  moves any workflow rule found only in memory into its owning skill. (T34, T30)
+
 ## Tasks
 
 Every task is done by sub-agents; the coordinator only dispatches, verifies and lands. Roles
@@ -233,18 +358,24 @@ its short task file as its first step. Machine-local tasks change no repository 
 | T13 | Supervisor single-instance guard | repository (`main`) | one agent | — |
 | T14 | Coordinator checklist per D39: one file with the mode line, fixed headings and tables (D26), condensed under its size cap; no split into several files | machine-local | one agent | T8 |
 | T15 | Companion-repository skills study, symlink every public skill, remove competing copies | companion repository | study → writer | T7–T11 |
-| T16 | Tracker mode only (merged with T17): restore earlier issues into the tracker: drop every item confirmed implemented and merged, then show the rest to the owner in priority-ranked batches of ten, moved after approval | machine-local | one agent per batch | T3 |
-| T17 | Move deferred and undone local work items (including reports extracted from the Sanad databases on each machine) the same way, after the same done-and-merged check | machine-local | one agent per batch | T3 |
-| T18 | End-to-end trial: one real card from `Backlog` to `Closed` through every role in tracker mode, plus a short local-mode run, with a report | all | coordinator + tester | T1–T15 |
+| T16 | Gather and triage earlier work (owner 12-21): the earlier repository issues were deleted, so recover them from the issue reports stored in the Sanad databases (this machine and the hosted server); add every deferred, parked or open item from the coordinator's checklist and its items folder, and every task worktree holding unfinished work. Drop every item confirmed implemented and merged (with its evidence). Write the remaining list to one review file in the owner's format — per item a short title in the owner's language followed by its number, with the focused description on the line below — so the owner reviews it all at once and then orders the upload (T17). Works in either mode | machine-local | study → one agent per source | — |
+| T17 | Upload the items the owner approved in the T16 review file as tracker cards, on the owner's order, with label-to-field mapping through D47 and links back to their source | machine-local | one agent per batch | T16, T3, T25, T32 |
+| T18 | End-to-end trial: one real card from `Backlog` to `Closed` through every role in tracker mode, plus a short local-mode run, with a report | all | coordinator + tester | T1–T15, T30 |
 | T19 | Graphify refresh: update the code-graph tool and skill to the current release, install the skill from the manifest (D20), and fix the repository guidance so agents use the graph before they start, including from linked worktrees | repository (plan branch) | study → writer → reviewer | T10 |
 | T20 | Skill roles audit: list every repository skill with its proposed roles, agree them with the owner, record them (D35), remove skills no role loads | repository (plan branch) | study → writer | T10 |
 | T21 | Skill content review: check every kept development skill against this plan's workflow and current facts, search for better similar skills (D34), and re-evaluate merging the pull-request and repository skills into fewer skills | repository (plan branch) | study → writer → reviewer | T20 |
 | T22 | Smart test runner: admit runs by the resources currently free (load, free memory, other runs) instead of a fixed limit; compare with the fixed-limit baseline day | repository | study → writer → reviewer | T12 |
-| T23 | Supervisor external event source (D38): one generic watch option, no tracker code, survives a failing source | repository | writer → reviewer | T4 |
+| T23 | Supervisor external event source (D38): one generic watch option, no tracker code, survives a failing source; event priority levels per D49 | repository | writer → reviewer | T4 |
 | T24 | Keep the main branch's code graph current: the test queue rebuilds it (code only) after each green landing; no routine document indexing | repository | one agent | T19 |
 | T25 | Tracker CLI (D36): generated with the CLI-Anything skill, gates from a machine-local task file | machine-local | one agent | — |
 | T27 | Real checklist template (D41) as a reference file of the coordinator skill, plus the governance scan | repository (plan branch) | writer → reviewer | T14 |
 | T28 | Local-mode equivalents of every tracker intent (D42) in the Planner and Coordinator skills | repository (plan branch) | writer → reviewer | T7, T8 |
+| T29 | Estimation and timing (D43, D44): a command that reads the supervisor run and test-queue job records of a task and prints the timing table; task-file template fields (size class, weight, expected time, rationale, re-estimate, timing table); the Planner's estimation step with the anchor tasks; the calibration report | repository (plan branch) | writer → reviewer | T9, T28 |
+| T30 | Cross-role skills audit (D45; memory-vs-skills check per D50): read-only study of all role skills for gaps, contradictions (Planner versus Coordinator first), responsibility losses and stale or duplicated rules; then writer → reviewer for the fixes | repository (plan branch) | study → writer → reviewer | every skill-changing task of this plan |
+| T31 | Coordinator status form (D46) in the coordinator skill, generic and language-neutral | repository (plan branch) | one agent → reviewer | T28 |
+| T32 | Labels mapping (D47): add the `Component` and `Platform` list fields to the tracker, CLI flags for them, and point the bulk import and the issue writer to the D47 table | machine-local + repository (plan branch) | one agent (browser) + writer → reviewer | T3, T25 |
+| T33 | Tracker capability reference (D48) as an on-demand file of the coordinator skill, with the yes/no checklist; the onboarding document maps it to the tracker in use | repository (plan branch) | writer → reviewer | T27, T28 |
+| T34 | Workflow gaps from operation (D50 a–f): fix them in `sanad-delegate`, `delegate-task-supervisor` (retry keeps recovery; spec path guard), the developer skill (exact-or-rebuild) and the coordinator skill's brief and status rules (tool vs agent wording, right-to-left line start) | repository (plan branch) | writer → reviewer | T29, T31 |
 | T26 | One-command checklist for tracker mode (D40) in the tracker CLI, with caps, timeout, wrapped errors and stale snapshot | machine-local | one agent | T3, T14, T25 |
 
 Deferred to tracker cards: a machine-wide seat ceiling through one shared supervisor; a
@@ -269,7 +400,7 @@ portability report for other projects.
 
 ## Definition of Done
 
-- [ ] T1–T28 closed with their own evidence; deferred items exist as tracker cards.
+- [ ] T1–T34 closed with their own evidence; deferred items exist as tracker cards.
 - [ ] Skills updated in the same change as each rule; no rule duplicated across skills.
 - [ ] Focused tests and analyzers pass for repository tasks; hosted CI usage follows D14–D15.
 - [ ] This plan moved to `docs/plans/done/` and `docs/llms.txt` updated.
