@@ -31,30 +31,30 @@ A coordinator on a new machine finds every step in the skill itself: it can crea
 - [x] Write and commit this task file.
 
 ### G1 - Onboarding reference
-- [ ] `references/onboarding-template.md` states what the document contains, where each value comes from, what the agent does itself, and what it asks the owner for: the intent-to-command mapping, the dedicated account per machine, credential location but never values, inbox read key, tunnel host, watcher start command, checklist creation, first board read.
-- [ ] `SKILL.md` points to it only when the document is missing.
+- [x] `references/onboarding-template.md` states what the document contains, where each value comes from, what the agent does itself, and what it asks the owner for: the intent-to-command mapping, the dedicated account per machine, credential location but never values, inbox read key, tunnel host, watcher start command, checklist creation, first board read.
+- [x] `SKILL.md` points to it only when the document is missing.
 
 ### G2 - Tag proposal
-- [ ] `SKILL.md` §3 (D52) says: propose a tag in the existing format when none is registered; the owner approves it or gives another value; never create or adopt one alone.
+- [x] `SKILL.md` §3 (D52) says: propose a tag in the existing format when none is registered; the owner approves it or gives another value; never create or adopt one alone.
 
 ### G3 - Situation check
-- [ ] `SKILL.md` §1 names one step: reading the checklist through its one command also ensures the watcher is running; no separate polling and no login-time autostart.
+- [x] `SKILL.md` §1 names one step: reading the checklist through its one command also ensures the watcher is running; no separate polling and no login-time autostart.
 
 ### G4 - Published document
-- [ ] Replacement text for sections 0-2 of the published onboarding document is written to the run output directory, matching G2 and the dedicated account per machine; the coordinator applies it.
+- [x] Replacement text for sections 0-2 of the published onboarding document is written to the run output directory, matching G2 and the dedicated account per machine; the coordinator applies it.
 
 ## Acceptance Criteria
 
-- [ ] Given a new machine with no onboarding document, when a coordinator reads the skill, then it finds how to create the document and where each value comes from.
-- [ ] Given no registered tag, when the coordinator needs a tag, then it proposes one and waits for the owner, and never creates or adopts one itself.
-- [ ] Given the situation check, when the coordinator reads the checklist, then the watcher is ensured without a second polling step or a login-time autostart.
-- [ ] Repository checks and focused tests pass; no tracker name, address, account name, command, or secret appears in repository text.
+- [x] Given a new machine with no onboarding document, when a coordinator reads the skill, then it finds how to create the document and where each value comes from.
+- [x] Given no registered tag, when the coordinator needs a tag, then it proposes one and waits for the owner, and never creates or adopts one itself.
+- [x] Given the situation check, when the coordinator reads the checklist, then the watcher is ensured without a second polling step or a login-time autostart.
+- [x] Repository checks and focused tests pass; no tracker name, address, account name, command, or secret appears in repository text.
 
 ## Definition of Done
 
-- [ ] Analyzer and focused tests pass at the touched boundary (bundled skills generator and its test, governance, plan numbers).
-- [ ] Owning documentation updated in the same change.
-- [ ] Branch backed up to `gitlab`; no attribution lines.
+- [x] Analyzer and focused tests pass at the touched boundary (bundled skills generator and its test, governance, plan numbers).
+- [x] Owning documentation updated in the same change.
+- [x] Branch backed up to `gitlab`; no attribution lines.
 
 ## Timing
 
