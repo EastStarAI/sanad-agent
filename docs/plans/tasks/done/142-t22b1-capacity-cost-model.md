@@ -24,7 +24,7 @@ probes; it does not write the ledger or supervise process groups.
 
 ## Locked Decisions and Scope
 
-First slice of the T22b subplan (`docs/plans/tasks/142-t22b-resource-admission.md`), owning
+First slice of the T22b subplan (`docs/plans/tasks/663-t22b-resource-admission.md`), owning
 T22 critique gate 3. The subplan carries the shared decisions; this slice executes the
 capacity and cost ones.
 
