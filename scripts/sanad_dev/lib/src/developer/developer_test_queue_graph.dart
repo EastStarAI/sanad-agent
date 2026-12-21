@@ -452,19 +452,44 @@ class _GraphGitResult {
 Future<_GraphGitResult> _runGraphGit(
   String directory,
   List<String> arguments,
-  Map<String, String> environment,
-) async {
+  Map<String, String> environment, {
+  Duration? timeout,
+}) async {
+  if (timeout != null && timeout == Duration.zero) {
+    return const _GraphGitResult(-1, 'refresh deadline expired');
+  }
+  final Process process;
   try {
-    final result = await Process.run(
+    process = await Process.start(
       '/usr/bin/git',
       ['-C', directory, ...arguments],
       environment: environment,
       includeParentEnvironment: false,
     );
-    return _GraphGitResult(result.exitCode, result.stdout.toString().trim());
   } on ProcessException catch (error) {
     return _GraphGitResult(-1, error.message);
   }
+  final stdoutText = StringBuffer();
+  final drained = Future.wait([
+    process.stdout.transform(utf8.decoder).forEach(stdoutText.write),
+    process.stderr.transform(utf8.decoder).drain<void>(),
+  ]);
+  final exit = timeout == null
+      ? process.exitCode
+      : process.exitCode.timeout(
+          timeout,
+          onTimeout: () async {
+            process.kill(ProcessSignal.sigkill);
+            return process.exitCode;
+          },
+        );
+  final exitCode = await exit;
+  try {
+    await drained.timeout(const Duration(seconds: 2));
+  } on TimeoutException {
+    // A descendant may still hold the pipes; the exit status is already known.
+  }
+  return _GraphGitResult(exitCode, stdoutText.toString().trim());
 }
 
 /// Revalidates, under the rebuild lock and immediately before invoking the
@@ -476,34 +501,29 @@ Future<String?> revalidateTestQueueGraphCheckout({
   required String targetBranch,
   required String targetSha,
   required Map<String, String> environment,
+  Duration? timeout,
 }) async {
-  final toplevel = await _runGraphGit(worktree, [
-    'rev-parse',
-    '--show-toplevel',
-  ], environment);
+  Future<_GraphGitResult> git(List<String> arguments) =>
+      _runGraphGit(worktree, arguments, environment, timeout: timeout);
+  final toplevel = await git(['rev-parse', '--show-toplevel']);
   if (toplevel.exitCode != 0 ||
       !p.equals(p.normalize(toplevel.stdout), p.normalize(worktree))) {
     return 'worktree is no longer the repository root';
   }
-  final common = await _runGraphGit(worktree, [
+  final common = await git([
     'rev-parse',
     '--path-format=absolute',
     '--git-common-dir',
-  ], environment);
+  ]);
   if (common.exitCode != 0 ||
       !p.equals(p.normalize(common.stdout), p.normalize(context.commonDir))) {
     return 'checkout does not belong to this queue repository';
   }
-  final branch = await _runGraphGit(worktree, [
-    'symbolic-ref',
-    '-q',
-    '--short',
-    'HEAD',
-  ], environment);
+  final branch = await git(['symbolic-ref', '-q', '--short', 'HEAD']);
   if (branch.exitCode != 0 || branch.stdout != targetBranch) {
     return 'checkout is not on target branch $targetBranch';
   }
-  final head = await _runGraphGit(worktree, ['rev-parse', 'HEAD'], environment);
+  final head = await git(['rev-parse', 'HEAD']);
   if (head.exitCode != 0 || head.stdout != targetSha) {
     return 'checkout HEAD is not the landed commit $targetSha';
   }
@@ -585,6 +605,7 @@ Future<void> rebuildTestQueueGraph({
       targetBranch: job.targetBranch,
       targetSha: targetSha,
       environment: environment,
+      timeout: deadline.remaining,
     );
     if (refusal != null) {
       log('Graph rebuild skipped: ${context.shortPath(worktree)} $refusal.');
@@ -657,6 +678,7 @@ Future<void> rebuildTestQueueGraph({
       targetBranch: job.targetBranch,
       targetSha: targetSha,
       environment: environment,
+      timeout: deadline.remaining,
     );
     if (lateRefusal != null) {
       log(
@@ -715,6 +737,7 @@ Future<void> rebuildTestQueueGraph({
           targetSha: targetSha,
           graphPath: graphPath,
           environment: environment,
+          timeout: deadline.remaining,
         )) {
       log(
         'Code graph unchanged for the landed code-only diff; certified '
@@ -759,40 +782,34 @@ Future<bool> _certifyUnchangedCodeGraph({
   required String targetSha,
   required String graphPath,
   required Map<String, String> environment,
+  Duration? timeout,
 }) async {
-  final ancestor = await _runGraphGit(worktree, [
+  Future<_GraphGitResult> git(List<String> arguments) =>
+      _runGraphGit(worktree, arguments, environment, timeout: timeout);
+  final ancestor = await git([
     'merge-base',
     '--is-ancestor',
     previousStamp,
     targetSha,
-  ], environment);
+  ]);
   if (ancestor.exitCode != 0) return false;
-  final firstParent = await _runGraphGit(worktree, [
+  final firstParent = await git([
     'rev-parse',
     '--verify',
     '--quiet',
     '$targetSha^1',
-  ], environment);
+  ]);
   if (firstParent.exitCode != 0 || firstParent.stdout != previousStamp) {
     return false;
   }
-  final diff = await _runGraphGit(worktree, [
-    'diff',
-    '--name-only',
-    previousStamp,
-    targetSha,
-  ], environment);
+  final diff = await git(['diff', '--name-only', previousStamp, targetSha]);
   if (diff.exitCode != 0) return false;
   for (final path in diff.stdout.split('\n')) {
     final trimmed = path.trim();
     if (trimmed.isEmpty) continue;
     if (testQueueGraphPathAffectsCodeGraph(trimmed)) return false;
   }
-  final status = await _runGraphGit(worktree, [
-    'status',
-    '--porcelain',
-    '--untracked-files=no',
-  ], environment);
+  final status = await git(['status', '--porcelain', '--untracked-files=no']);
   if (status.exitCode != 0) return false;
   for (final line in status.stdout.split('\n')) {
     if (line.length < 4) continue;
