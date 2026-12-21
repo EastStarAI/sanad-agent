@@ -54,9 +54,9 @@ branch family and touches lines 667 changes.
 - [x] F-17: state the tag rule (D52), and what is per machine versus shared (worktrees and test queue per clone/machine, environments per machine, tracker and plan branch shared). The "remote agents in local mode" policy is delegated to the owner's existing `Remote devices` checklist line; the orchestrator says a Remote Agent is an execution location, not a second work state.
 
 ### G4 — One vocabulary and one source (25 min)
-- [ ] F-19: one role list with aliases and badge role codes per O-6; update the template and the badge sections.
-- [ ] F-20: keep the recovery policy in `sanad-delegate` §7.4 and replace the other two copies with pointers.
-- [ ] F-25: delete the duplicated session-pin paragraph in `delegate-task-supervisor` and renumber §4 (4.1, 4.2, 4.3, 4.4).
+- [x] F-19: one role list with aliases and badge role codes per O-6; update the template and the badge sections.
+- [x] F-20: keep the recovery policy in `sanad-delegate` §7.4 and replace the other two copies with pointers.
+- [x] F-25: delete the duplicated session-pin paragraph in `delegate-task-supervisor` and renumber §4 (4.1, 4.2, 4.3, 4.4).
 
 ### G5 — Memory-only workflow rules (20 min)
 - [ ] F-21: worktree/branch removal only after the task's merge is confirmed and the plan-branch push is green.

@@ -65,6 +65,7 @@ memory, and each Test Home gets its own port and worktree._
 
 ## User & machine
 
+- **Coordinator tag:** `<four machine characters>` (D52: the tag names the coordinator first, the machine second). Registry of machine tags in use: `<tag>` → `<machine or owner>`, one line each.
 - **Language & refs:** `<owner's language; how references are cited>`.
 - **Status form:** `<the owner's language and wording preferences for status reports>` (the form itself: coordinator skill §3).
 - **Agents:** `<which agent each role runs on, and any agent that is forbidden or retired>`.
