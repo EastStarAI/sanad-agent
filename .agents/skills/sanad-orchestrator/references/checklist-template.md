@@ -13,10 +13,18 @@ _Change rules: `sanad-orchestrator` §4._
 
 | Role | Skills to load | Permission | Agent | Provider / model | Thinking |
 |---|---|---|---|---|---|
-| Study | recorded roles manifest → role `study` | read-only; no edits, commits or pull requests | `sanad` | `<provider-id>` / `<model>` | max |
+| Study | recorded roles manifest → role `study` | read-only in the repository: no tracked file, commit or pull request; may write only its out-dir, the ignored evidence store and the tools root (D53) | `sanad` | `<provider-id>` / `<model>` | max |
 | Writer | recorded roles manifest → role `writer` | own worktree; commit; open a pull request; no merge | `sanad` | `<provider-id>` / `<model>` | max |
-| Reviewer | recorded roles manifest → role `reviewer` | read; small `review:` commit only | `sanad` | `<provider-id>` / `<model>` | medium |
-| Merge | recorded roles manifest → role `merge` | update the branch, resolve conflicts, merge, remove the worktree | `sanad` | `<provider-id>` / `<model>` | max |
+| Reviewer | recorded roles manifest → role `reviewer` | read; a `review:` repair commit only for a weight-1/2 finding (small, clear, low-risk) under `sanad-pull-request-review` (D56) | `sanad` | `<provider-id>` / `<model>` | medium |
+| Merge | recorded roles manifest → role `merge` | update the branch, resolve conflicts, run the landing sequence (`sanad-pull-request-lifecycle`), which removes the plan worktree | `sanad` | `<provider-id>` / `<model>` | max |
+| Planner | recorded roles manifest → role `planner` | shape cards and decisions on the tracker (in `local` mode the local work items); set rank; comment and badge; never execute, touch a branch, or run an agent | `sanad` | `<provider-id>` / `<model>` | max |
+| Coordinator | recorded roles manifest → role `coordinator` | small simple edits; clean task→plan merges; task worktree cleanup; delegate the rest; never do task work | `sanad` | `<provider-id>` / `<model>` | max |
+| Critic | recorded roles manifest → role `critic` | read-only review of the study or design; reports findings, never edits | `sanad` | `<provider-id>` / `<model>` | max |
+| Tester | recorded roles manifest → role `tester` | run tests and live environments it owns; start or stop only a runtime it started or one carrying its tag; no product edits | `sanad` | `<provider-id>` / `<model>` | max |
+| Browser | recorded roles manifest → role `browser` | its own browser profile; check for an existing signed-in session; the owner signs in; stop before Send or Submit; never type a password | `sanad` | `<provider-id>` / `<model>` | max |
+| Issue writer | recorded roles manifest → role `issue writer` | draft Issues and comments; mutate nothing on the tracker without authorization | `sanad` | `<provider-id>` / `<model>` | max |
+
+_A role not listed here keeps only the permission its own skill states; add it to this table with its permission before it runs._
 
 _Sanad example — adapt with the user: keep only the roles you actually run; each role's skills are
 resolved from the recorded roles manifests (`agent/skill_roles.json`, `agent/external_skills.json`),
@@ -57,6 +65,7 @@ memory, and each Test Home gets its own port and worktree._
 
 ## User & machine
 
+- **Coordinator tag:** `<tag>` (D52: the tag names the coordinator first, the machine second). Registry of coordinator tags in use: `<tag>` → `<coordinator> / <machine>`, one line each.
 - **Language & refs:** `<owner's language; how references are cited>`.
 - **Status form:** `<the owner's language and wording preferences for status reports>` (the form itself: coordinator skill §3).
 - **Agents:** `<which agent each role runs on, and any agent that is forbidden or retired>`.
@@ -94,6 +103,8 @@ _One line each; details in the PR / Issue / item file._
 
 ## Waiting on the owner
 
+_The status form's `Decisions needed` mirrors this section; keep the detail here._
+
 - `<question>` → `<what the owner must decide, and the proposed answer>`.
 - `<deferred item>`: `<why it waits and what would restart it>`.
 
@@ -101,11 +112,12 @@ _One line each; details in the PR / Issue / item file._
 
 | Date | Scope | Decision | Status |
 |---|---|---|---|
-| `<date>` | `<scope>` | `<decision, with its written conditions>` | in force |
+| `<date>` | `<scope>` | `<one-line decision>`, conditions in the pointer | in force |
 | `<date>` | `<scope>` | `<decision>` | pending (`<what it waits on>`) |
 
 _Sanad example — adapt with the user: keep only decisions still in force, and move finished ones
-to the archive._
+to the archive. One line per decision plus a pointer to where its conditions live (card, item file,
+or task file); never the full text._
 
 ## Queue (owner order)
 

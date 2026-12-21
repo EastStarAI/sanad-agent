@@ -111,7 +111,7 @@ Every task file must include:
 10. **Size, weight and estimate (D44):** `size` (`S`, `M`, `L`), `weight` (1, 2, 3, 5, 8, 13), `estimate_time`, `estimate_lines`, and a short `estimate_rationale`. The first estimate is frozen; a later change is a separate `reestimate_time` and `reestimate_weight` with `reestimate_reason`, never an edit of the first values. A weight of 8 or more splits the task or makes it a plan, and weight is never priority or rank. `sanad-planner` owns how to estimate with the rubric and the anchors; every estimate is a signal, never a cap (D22): the writer continues past it and reports a large deviation.
 11. **OS testing flag:** optional `needs_testing_on` (an OS name) requests the full CI run for that OS.
 12. **UI screenshot:** a task that affects the UI attaches a screenshot to the tracker card before owner review.
-13. **Timing table (D43):** every task file ends with an empty `## Timing` section holding the table `Role | Model | Active min | Waiting min | Wait reason | Note` and one `Estimate vs actual:` line. The coordinator fills it at landing, in tracker mode also as a card comment; executors never type these values. They come from the supervisor run records and the test-queue job records through the timing command in `delegate-task-supervisor` (`scripts/timing-report.mjs`). One row per role (study, critic, writer, each review round, test queue), the model, active and waiting minutes, and a wait reason only from the fixed list: provider limit or slowness, seat wait, test-queue wait, owner decision, resources or environment, rework round; an unmapped gap is `unclassified`, never guessed. The line compares estimate and actual for time, lines and weight, and gives the review-round count.
+13. **Timing table (D43):** every task file ends with an empty `## Timing` section holding the table `Role | Model | Active min | Waiting min | Wait reason | Note` and one `Estimate vs actual:` line. The coordinator fills it at landing, in tracker mode also as a card comment; executors never type these values. They come from the supervisor run records and the test-queue job records through the timing command in `delegate-task-supervisor` (`scripts/timing-report.mjs`). One row per role that takes a seat (planner, coordinator, study, critic, writer, each review round, tester, merge, browser, issue writer) and the test queue, with the model, active and waiting minutes, and a wait reason only from the fixed list: provider limit or slowness, seat wait, test-queue wait, owner decision, resources or environment, rework round; an unmapped gap is `unclassified`, never guessed. A role with no seat in the task is stated out of scope, never silently omitted. The line compares estimate and actual for time, lines and weight, and gives the review-round count.
 
 Use this minimal shape:
 
@@ -311,6 +311,11 @@ advances the target branch (`main` by default).
 - State and logs live under `<git-common-dir>/sanad-test-queue/`, shared by all
   worktrees. Do not run full component suites directly from an agent turn when
   the queue can run them.
+- A non-green job comes back to the branch owner: read the failing lane and
+  `test-queue log <id>`, fix, and hand the branch to the Coordinator, who
+  re-enqueues it after the fix. A `conflict` rejection is resolved by merging
+  the target branch into the branch; a `diagnostic` result never advances the
+  target.
 
 ## 4.2 Test-Writing Rules
 
