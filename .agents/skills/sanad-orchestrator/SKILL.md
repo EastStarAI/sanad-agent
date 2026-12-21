@@ -97,7 +97,7 @@ In `local` mode only the tracker operations of §2 are substituted through the m
 
 When the tracker is unreachable, the one-command checklist returns the last snapshot marked stale; report that and ask the owner whether to continue or wait (D40).
 
-When creating a new checklist with the user, read [references/checklist-template.md](references/checklist-template.md) on demand.
+When creating a new checklist or onboarding a machine with the user, read the matching template on demand: [references/checklist-template.md](references/checklist-template.md) for the checklist, and [references/onboarding-template.md](references/onboarding-template.md) for the machine-local onboarding document when it is missing.
 
 ## 8. On-demand skill inheritance
 
