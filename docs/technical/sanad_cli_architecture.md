@@ -445,6 +445,7 @@ Ownership: `agent/lib/cli/runner/commands/session_command.dart` owns the `sessio
    - Permissions are never auto-denied, enabling external supervisors and developers to inspect via `session show` and resolve via `session permission`.
    - The `--allow-all-tools` option automatically approves ordinary tool execution only. Clarification questions (`system_ask_user`) always remain pending and require explicit user input.
    - Secret requests (`system_request_secret`) are never approved or answered by a terminal: `sanad run` records `needs_input` and prints a notice, the REPL prints the same notice and leaves the request pending for the Sanad Client, and the in-process terminal platform skips it. A manual `sanad session permission --allow` carries no values and is refused by the Agent.
+   - A pinned session keeps its route: `sanad run --session <id>` without `--provider`/`--model` resolves from the session's stored route and leaves thinking mode to the daemon, so a same-session turn cannot silently fall back to the Home default. Explicit flags win per dimension. A stored route that cannot be honored (model no longer available, provider no longer configured) fails with a message naming it and a `--provider`/`--model` hint instead of switching. `result.json` records the adapter `provider` label and the dispatched `provider_instance_id`. The resolver reads `state.db` from the state home, which owns it.
 
 ### 9.3. Stop Confirmation Contract (`sanad session stop`, Task 134)
 

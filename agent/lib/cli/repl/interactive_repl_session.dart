@@ -466,7 +466,6 @@ class InteractiveReplSession {
         activeTurnCompleter = Completer<int>();
 
         final resolver = ModelProviderResolver(
-          sanadHomeOverride: sanadHome,
           allowFallback: clientOverride != null,
         );
         final resolution = resolver.resolve(

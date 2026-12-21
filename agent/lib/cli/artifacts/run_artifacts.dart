@@ -54,6 +54,7 @@ class RunResultArtifact {
   final String? workspaceId;
   final String? executionRoot;
   final String? provider;
+  final String? providerInstanceId;
   final String? model;
   final String status;
   final int exitCode;
@@ -75,6 +76,7 @@ class RunResultArtifact {
     this.workspaceId,
     this.executionRoot,
     this.provider,
+    this.providerInstanceId,
     this.model,
     required this.status,
     this.exitCode = 0,
@@ -187,6 +189,7 @@ class RunResultArtifact {
     String? text,
     String? error,
     String? provider,
+    String? providerInstanceId,
     String? model,
     String? cause,
     String? stateSince,
@@ -203,6 +206,7 @@ class RunResultArtifact {
       workspaceId: workspaceId,
       executionRoot: executionRoot,
       provider: provider ?? this.provider,
+      providerInstanceId: providerInstanceId ?? this.providerInstanceId,
       model: model ?? this.model,
       status: status ?? this.status,
       exitCode: exitCode ?? this.exitCode,
@@ -228,6 +232,7 @@ class RunResultArtifact {
     if (workspaceId != null) 'workspace_id': workspaceId,
     if (executionRoot != null) 'execution_root': executionRoot,
     if (provider != null) 'provider': provider,
+    if (providerInstanceId != null) 'provider_instance_id': providerInstanceId,
     if (model != null) 'model': model,
     'status': status,
     'exit_code': exitCode,
@@ -254,6 +259,7 @@ class RunResultArtifact {
       workspaceId: json['workspace_id'] as String?,
       executionRoot: json['execution_root'] as String?,
       provider: json['provider'] as String?,
+      providerInstanceId: json['provider_instance_id'] as String?,
       model: json['model'] as String?,
       status: json['status'] as String? ?? 'unknown',
       exitCode: json['exit_code'] as int? ?? 0,
@@ -594,6 +600,7 @@ class RunArtifactCoordinator {
     String? cause,
     String? finalModel,
     String? finalProvider,
+    String? finalProviderInstanceId,
     Map<String, dynamic>? usage,
   }) {
     return _enqueue(() async {
@@ -632,6 +639,7 @@ class RunArtifactCoordinator {
         'cause': ?effectiveCause,
         'model': ?effectiveModel,
         'provider': ?effectiveProvider,
+        'provider_instance_id': ?finalProviderInstanceId,
         if (usage != null && usage.isNotEmpty) 'usage': usage,
       };
 
@@ -645,6 +653,7 @@ class RunArtifactCoordinator {
         cause: effectiveCause,
         model: effectiveModel,
         provider: effectiveProvider,
+        providerInstanceId: finalProviderInstanceId,
         clearPendingIntervention: true,
         terminalOutput: safeTerminalEnvelope,
       );
