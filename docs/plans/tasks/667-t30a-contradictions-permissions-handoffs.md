@@ -54,9 +54,9 @@ Documentation-only changes to `.agents/skills/`; no product code.
 - [x] Grep for `merge commit`, `squash`, `remove the worktree` and confirm one authoritative statement each.
 
 ### G4 — Permission rows (25 min)
-- [ ] F-05: correct the Study permission in the roles table: repository read-only (no tracked file, commit or PR); may write its out-dir, the ignored evidence store and the tools root (D53), with the `sanad-reference-grounding` and `graphify` lines as evidence.
-- [ ] F-07: add permission rows (or one default line) for Planner, Coordinator, Critic, Tester, Browser and Issue writer, matching what each skill already does.
-- [ ] Every role in `agent/skill_roles.json` has a permission entry; list it in this file's evidence.
+- [x] F-05: correct the Study permission in the roles table: repository read-only (no tracked file, commit or PR); may write its out-dir, the ignored evidence store and the tools root (D53), with the `sanad-reference-grounding` and `graphify` lines as evidence.
+- [x] F-07: add permission rows (or one default line) for Planner, Coordinator, Critic, Tester, Browser and Issue writer, matching what each skill already does.
+- [x] Every role in `agent/skill_roles.json` has a permission entry; list it in this file's evidence. Roles: study, writer, reviewer, merge, planner, coordinator, critic, tester, browser, issue writer; `user-facing` is not a role (O-6), so all 10 have a row.
 
 ### G5 — Handoffs (25 min)
 - [ ] F-09: add "the writer writes its short task file as its first gate" to `sanad-orchestrator` §4.
