@@ -2,6 +2,8 @@
 title: "Task 142 T35 — Trim the delegation skills to role-focused main files"
 description: "Trim delegate-task-supervisor and sanad-delegate per D55 so each main file is about 10–15 KB of role rules and tool usage with details moved into on-demand skill references, no rule lost, and land D57 once in the owning task-plan rules."
 status: active
+current_gate: delivery
+remaining_estimate: "merge the latest plan branch, rerun checks, move to done/, update docs/llms.txt, back up to gitlab"
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 size: M
@@ -32,36 +34,36 @@ Each delegation skill's main file is a short, role-focused contract: what the ro
 ## Gates
 
 ### G0 — Task record
-- [ ] Confirm `docs/plans/tasks/669-t35-skill-trim.md` is free with `ruby scripts/ci/check_plan_numbers.rb`.
-- [ ] Write and commit this task file; back up to `gitlab`.
+- [x] Confirm `docs/plans/tasks/669-t35-skill-trim.md` is free with `ruby scripts/ci/check_plan_numbers.rb`.
+- [x] Write and commit this task file; back up to `gitlab`.
 
 ### G1 — Sanad Delegate trim
-- [ ] `sanad-delegate/SKILL.md` is 10–15 KB: the role, the invocation contract, the targeting rules, the safety rules it must obey, session continuity, and a pointer index.
-- [ ] `references/cli-reference.md` owns the full parameter table, the artifact formats, the operational-guarantee internals, and the source-development fallback.
-- [ ] `references/remote-delegation.md` owns the `sanad-client` topology, channel resolution, device/workspace discovery, execution, permissions, Home resolution, and the supervised remote form.
-- [ ] Cross-references from other skills still resolve.
+- [x] `sanad-delegate/SKILL.md` is 10–15 KB: the role, the invocation contract, the targeting rules, the safety rules it must obey, session continuity, and a pointer index.
+- [x] `references/cli-reference.md` owns the full parameter table, the artifact formats, the operational-guarantee internals, and the source-development fallback.
+- [x] `references/remote-delegation.md` owns the `sanad-client` topology, channel resolution, device/workspace discovery, execution, permissions, Home resolution, and the supervised remote form.
+- [x] Cross-references from other skills still resolve.
 
 ### G2 — Delegate Task Supervisor trim
-- [ ] `delegate-task-supervisor/SKILL.md` is 10–15 KB: boundaries, bootstrap, workspace choice, task-preparation rules, run topology, waiting, inspection, review, and a pointer index.
-- [ ] `references/task-specs.md` owns the per-implementer specification examples and their validation details, plus the restart exit and reason codes.
-- [ ] `references/follow-and-observability.md` owns the followed-turn details, retry and restart classification, completion evidence, process-group rules, and the observability/stall detail.
-- [ ] `references/watch-and-events.md` owns the external event source, the linger window, the one-shot watcher rule, and the compact event summary.
-- [ ] `references/scripts.md` owns the included-scripts list and the test-suite note.
+- [x] `delegate-task-supervisor/SKILL.md` is 10–15 KB: boundaries, bootstrap, workspace choice, task-preparation rules, run topology, waiting, inspection, review, and a pointer index.
+- [x] `references/task-specs.md` owns the per-implementer specification examples and their validation details, plus the restart exit and reason codes.
+- [x] `references/follow-and-observability.md` owns the followed-turn details, retry and restart classification, completion evidence, process-group rules, and the observability/stall detail.
+- [x] `references/watch-and-events.md` owns the external event source, the linger window, the one-shot watcher rule, and the compact event summary.
+- [x] `references/scripts.md` owns the included-scripts list and the test-suite note.
 
 ### G3 — D57 in the owning skill
-- [ ] `sanad-agentic-developer` §2 states the split-task rule once: one named contract owner and one joint contract test running one side against the real other side before either task is accepted.
-- [ ] No duplicate statement in `sanad-planner` or another skill.
+- [x] `sanad-agentic-developer` §2 states the split-task rule once: one named contract owner and one joint contract test running one side against the real other side before either task is accepted.
+- [x] No duplicate statement in `sanad-planner` or another skill.
 
 ### G4 — Rule inventory
-- [ ] `RULES-MAP.md` in the run output directory lists every MUST/never/always line from both originals with its location after the trim.
-- [ ] The same file records KB before/after for both skills.
+- [x] `RULES-MAP.md` in the run output directory lists every MUST/never/always line from both originals with its location after the trim.
+- [x] The same file records KB before/after for both skills.
 
 ### G5 — Verification
-- [ ] From `agent/`: `fvm dart run tool/generate_bundled_skills.dart --check` and `test/tool/generate_bundled_skills_test.dart` pass after regeneration.
-- [ ] `LANG=en_US.UTF-8 ruby scripts/community/validate_governance.rb` passes.
-- [ ] `ruby scripts/ci/check_plan_numbers.rb` passes.
-- [ ] `TMPDIR=/Volumes/Storage/development/.tmp-tests node --test .agents/skills/delegate-task-supervisor/test/*.mjs` passes.
-- [ ] `git diff --check` is clean.
+- [x] From `agent/`: `fvm dart run tool/generate_bundled_skills.dart --check` and `test/tool/generate_bundled_skills_test.dart` pass after regeneration.
+- [x] `LANG=en_US.UTF-8 ruby scripts/community/validate_governance.rb` passes.
+- [x] `ruby scripts/ci/check_plan_numbers.rb` passes.
+- [x] `TMPDIR=/Volumes/Storage/development/.tmp-tests node --test .agents/skills/delegate-task-supervisor/test/*.mjs` passes.
+- [x] `git diff --check` is clean.
 
 ### G6 — Delivery
 - [ ] Merge the latest `plan/142-agentic-workflow`, rerun the checks, move this file to `docs/plans/tasks/done/`, update `docs/llms.txt` when needed, commit, and push the branch to `gitlab`.
