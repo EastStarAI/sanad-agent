@@ -112,11 +112,12 @@ _The status form's `Decisions needed` mirrors this section; keep the detail here
 
 | Date | Scope | Decision | Status |
 |---|---|---|---|
-| `<date>` | `<scope>` | `<decision, with its written conditions>` | in force |
+| `<date>` | `<scope>` | `<one-line decision>`, conditions in the pointer | in force |
 | `<date>` | `<scope>` | `<decision>` | pending (`<what it waits on>`) |
 
 _Sanad example — adapt with the user: keep only decisions still in force, and move finished ones
-to the archive._
+to the archive. One line per decision plus a pointer to where its conditions live (card, item file,
+or task file); never the full text._
 
 ## Queue (owner order)
 

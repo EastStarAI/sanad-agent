@@ -59,10 +59,10 @@ branch family and touches lines 667 changes.
 - [x] F-25: delete the duplicated session-pin paragraph in `delegate-task-supervisor` and renumber §4 (4.1, 4.2, 4.3, 4.4).
 
 ### G5 — Memory-only workflow rules (20 min)
-- [ ] F-21: worktree/branch removal only after the task's merge is confirmed and the plan-branch push is green.
-- [ ] F-22: add the plan-branch rules (no per-task PRs, no plan ruleset or CI trigger, CI never gates task starts, one task per push, a red run goes back to the same executor) to §5.6.
-- [ ] F-23: add the Arabic-title-first reference rule to §3.2 (title first, then the number, never a bare number).
-- [ ] F-24: add the owner-choices sentence to §7 (changeable operating choices live in Decisions in force; permanent generic rules in the skill) and cap the Decisions table cell at one line plus a pointer.
+- [x] F-21: worktree/branch removal only after the task's merge is confirmed and the plan-branch push is green.
+- [x] F-22: add the plan-branch rules (no per-task PRs, no plan ruleset or CI trigger, CI never gates task starts, one task per push, a red run goes back to the same executor) to §5.6.
+- [x] F-23: add the Arabic-title-first reference rule to §3.2 (title first, then the number, never a bare number). The memory note's stale §1.1 pointer lives outside this repository and is history after D50; it was not edited.
+- [x] F-24: add the owner-choices sentence to §7 (changeable operating choices live in Decisions in force; permanent generic rules in the skill) and cap the Decisions table cell at one line plus a pointer.
 
 ### G6 — Reading load, measurability, portability (25 min)
 - [ ] F-26: define the minimum re-read set after compaction (`sanad-orchestrator` §1–§7 + the checklist + the task file) and record the recomputed Coordinator load. Do not split a skill (D55 assigns trimming to T35).
