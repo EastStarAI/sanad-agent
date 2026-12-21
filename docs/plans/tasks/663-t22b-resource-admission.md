@@ -23,13 +23,13 @@ each with its own task file, gates, evidence and delivery:
 
 | Slice | File | T22 critique gate | Weight |
 | --- | --- | --- | --- |
-| T22b1 Capacity and cost model | `docs/plans/tasks/142-t22b1-capacity-cost-model.md` | gate 3 | 5 |
+| T22b1 Capacity and cost model | `docs/plans/tasks/done/142-t22b1-capacity-cost-model.md` | gate 3 | 5 |
 | T22b2 Admission ledger | `docs/plans/tasks/142-t22b2-admission-ledger.md` | gate 4 | 5 |
-| T22b3 Group lifecycle | `docs/plans/tasks/142-t22b3-group-lifecycle.md` | gate 5 | 5 |
+| T22b3 Group lifecycle | `docs/plans/tasks/665-t22b3-group-lifecycle.md` | gate 5 | 5 |
 
 The eight T22 critique gates stay mapped 2/3/3: T22a (`docs/plans/tasks/done/142-t22a-parallel-shards.md`)
 owns gates 1–2, the three slices above own gates 3–5, and T22c
-(`docs/plans/tasks/142-t22c-integration-evidence.md`) owns gates 6–8. Slices land in order
+(`docs/plans/tasks/666-t22c-integration-evidence.md`) owns gates 6–8. Slices land in order
 b1 → b2 → b3; T22c starts when all three are done.
 
 ## Locked Decisions and Scope
@@ -99,11 +99,11 @@ shared by the three slices; each slice file restates the ones it executes.
 
 ## Slices
 
-- [ ] `142-t22b1-capacity-cost-model.md` — pure injectable admission decision, capacity probe
+- [x] `142-t22b1-capacity-cost-model.md` — pure injectable admission decision, capacity probe
   correction, cost table and tester-concurrency charge.
 - [ ] `142-t22b2-admission-ledger.md` — owner-only ledger, stable lock, atomic durable writes,
   reservations, bounded backoff and queue progress.
-- [ ] `142-t22b3-group-lifecycle.md` — verified dedicated PGID and start permit, normal release
+- [ ] `665-t22b3-group-lifecycle.md` — verified dedicated PGID and start permit, normal release
   after tree completion, fail-closed stale reclaim.
 
 ## Definition of Done

@@ -23,7 +23,7 @@ after the owned tree is verified complete, and a crash never frees the charge ea
 
 ## Locked Decisions and Scope
 
-Third slice of the T22b subplan (`docs/plans/tasks/142-t22b-resource-admission.md`), owning
+Third slice of the T22b subplan (`docs/plans/tasks/663-t22b-resource-admission.md`), owning
 T22 critique gate 5. The subplan carries the shared decisions; this slice executes the group
 lifetime ones.
 

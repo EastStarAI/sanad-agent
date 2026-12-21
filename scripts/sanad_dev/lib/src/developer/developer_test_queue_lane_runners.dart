@@ -47,11 +47,7 @@ Future<bool> _runShardedPackageLane({
       return false;
     }
   }
-  final testCommand = [
-    ...baseCommand,
-    'test',
-    if (noPubOnShards) '--no-pub',
-  ];
+  final testCommand = [...baseCommand, 'test', if (noPubOnShards) '--no-pub'];
   final partitions = <List<String>>[];
   for (var index = 0; index < totalShards; index++) {
     final listed = await _listTestQueueShardFiles(
@@ -99,7 +95,9 @@ Future<bool> _runShardedPackageLane({
   final shardOutcomes = await executor.run(plans);
   final aggregate = aggregateTestShardOutcomes(shardOutcomes);
   recorder.flakes.addAll(
-    aggregate.flakes.map((file) => TestQueueFlake(lane: shard.lane, file: file)),
+    aggregate.flakes.map(
+      (file) => TestQueueFlake(lane: shard.lane, file: file),
+    ),
   );
   if (!aggregate.passed) {
     recorder.failingFiles.addAll(aggregate.failingFiles);
@@ -400,10 +398,7 @@ Future<bool> _runClientChromeCheck(
   return false;
 }
 
-Future<bool> _runDocsLane(
-  _ShardContext shard,
-  _LaneRecorder recorder,
-) async {
+Future<bool> _runDocsLane(_ShardContext shard, _LaneRecorder recorder) async {
   final candidateRoot = shard.context.candidateWorktreePath;
   final steps = testQueueDocsGovernanceCommands();
   for (var index = 0; index < steps.length; index++) {
@@ -439,12 +434,7 @@ Future<bool> _runDocsLane(
 
 Future<String?> _candidateLaneInputsText(TestQueueContext context) async {
   final file = File(
-    p.join(
-      context.candidateWorktreePath,
-      'scripts',
-      'ci',
-      'lane_inputs.txt',
-    ),
+    p.join(context.candidateWorktreePath, 'scripts', 'ci', 'lane_inputs.txt'),
   );
   if (!await file.exists()) return null;
   return file.readAsString();
@@ -570,12 +560,32 @@ Future<TestQueueLaneOutcome> executeTestQueueLanes({
 }) async {
   final laneInputsText = await _candidateLaneInputsText(context);
   final nativeTestFiles = testQueueNativeTestEntries(laneInputsText).toSet();
-  final excludeFromAgent =
-      lanes.contains('native-stt') ? nativeTestFiles : const <String>{};
+  final excludeFromAgent = lanes.contains('native-stt')
+      ? nativeTestFiles
+      : const <String>{};
   final admission = TestQueueExecutionAdmission(
     readCapacity: capacityReader ?? readTestQueueSystemCapacity,
+    costTable: testAdmissionQueueCostTable,
+    proposals: [
+      TestAdmissionProposal(
+        kind: lanes.contains('client') ? 'client' : 'agent',
+      ),
+    ],
+    log: log,
   );
-  final execution = admission.resolve();
+  final decision = await waitForTestAdmission(sample: admission.resolve);
+  final execution = testQueueShardExecutionFromAdmission(decision);
+  if (execution.denied) {
+    log('Test admission denied: ${execution.waitReason}');
+    return TestQueueLaneOutcome(
+      passed: false,
+      flakes: const [],
+      failingFiles: const [],
+      unverified: const [],
+      laneDurationsMs: const {},
+      summary: 'capacity-denied',
+    );
+  }
   final results = <String, _LaneRunResult>{};
   if (testQueueLanesRunConcurrently(execution)) {
     final groups = testQueueLaneConcurrencyGroups(lanes);

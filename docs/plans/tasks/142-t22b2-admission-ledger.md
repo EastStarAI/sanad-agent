@@ -24,7 +24,7 @@ queue job.
 
 ## Locked Decisions and Scope
 
-Second slice of the T22b subplan (`docs/plans/tasks/142-t22b-resource-admission.md`), owning
+Second slice of the T22b subplan (`docs/plans/tasks/663-t22b-resource-admission.md`), owning
 T22 critique gate 4. The subplan carries the shared decisions; this slice executes the ledger
 ones.
 

@@ -5,9 +5,9 @@ import 'package:path/path.dart' as p;
 import 'package:sanad_dev/sanad_dev_cli.dart';
 
 const _idleCapacity = TestQueueSystemCapacity(
-  cpuCores: 4,
+  cpuCores: 10,
   loadAverage: 0.1,
-  freeMemoryBytes: 8 * 1024 * 1024 * 1024,
+  freeMemoryBytes: 12 * 1024 * 1024 * 1024,
   totalMemoryBytes: 16 * 1024 * 1024 * 1024,
 );
 
