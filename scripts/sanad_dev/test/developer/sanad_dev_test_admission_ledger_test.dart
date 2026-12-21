@@ -44,6 +44,7 @@ void main() {
     Future<void> Function(Duration duration)? sleep,
     DateTime Function()? now,
     TestAdmissionProcessProbe? probe,
+    TestAdmissionEscapedWorkProbe? escapedWorkProbe,
   }) => TestAdmissionLedger(
     root: TestAdmissionLedgerRoot(root.path),
     readCapacity: () => TestQueueSystemCapacity(
@@ -67,6 +68,8 @@ void main() {
     now: now,
     probe:
         probe ?? (target, {group = false}) => TestAdmissionProcessState.alive,
+    escapedWorkProbe:
+        escapedWorkProbe ?? (_) async => TestAdmissionProcessState.gone,
   );
 
   Future<List<String>> reservationIds(TestAdmissionLedger admission) async =>
@@ -361,6 +364,88 @@ void main() {
     expect(afterGone, contains('next-3'));
   });
 
+  test('a marker-bearing reservation is reclaimed only when the marked work is gone', () async {
+    var escaped = TestAdmissionProcessState.alive;
+    final admission = ledger(
+      probe: (target, {group = false}) => group
+          ? TestAdmissionProcessState.gone
+          : TestAdmissionProcessState.alive,
+      escapedWorkProbe: (entry) async {
+        expect(entry.workMarker, 'marker-1');
+        return escaped;
+      },
+    );
+    final held = await admission.admit(
+      runId: 'held',
+      kind: 'runner',
+      proposals: const [_proposal],
+      processGroupId: 4242,
+      workMarker: 'marker-1',
+    );
+    expect(held.admitted, isTrue);
+    expect(
+      (await admission.snapshot()).reservations.single.workMarker,
+      'marker-1',
+    );
+
+    Future<List<String>> attempt(String runId) async {
+      final outcome = await admission.admit(
+        runId: runId,
+        kind: 'runner',
+        proposals: const [_proposal],
+      );
+      final ids = await reservationIds(admission);
+      if (outcome.lease != null) await outcome.lease!.release();
+      return ids;
+    }
+
+    expect(await attempt('next-1'), contains('held'));
+    escaped = TestAdmissionProcessState.ambiguous;
+    expect(await attempt('next-2'), contains('held'));
+    escaped = TestAdmissionProcessState.gone;
+    expect(await attempt('next-3'), isNot(contains('held')));
+  });
+
+  test('a throwing probe or marker scan never frees a reservation', () async {
+    var groupThrows = true;
+    var escapedThrows = true;
+    final admission = ledger(
+      probe: (target, {group = false}) {
+        if (group && groupThrows) throw StateError('group probe failed');
+        return TestAdmissionProcessState.gone;
+      },
+      escapedWorkProbe: (_) async {
+        if (escapedThrows) throw StateError('marker scan failed');
+        return TestAdmissionProcessState.gone;
+      },
+    );
+    final held = await admission.admit(
+      runId: 'held',
+      kind: 'runner',
+      proposals: const [_proposal],
+      processGroupId: 4242,
+      workMarker: 'marker-1',
+    );
+    expect(held.admitted, isTrue);
+
+    Future<List<String>> attempt(String runId) async {
+      final outcome = await admission.admit(
+        runId: runId,
+        kind: 'runner',
+        proposals: const [_proposal],
+      );
+      final ids = await reservationIds(admission);
+      if (outcome.lease != null) await outcome.lease!.release();
+      return ids;
+    }
+
+    expect(await attempt('next-1'), contains('held'));
+    groupThrows = false;
+    expect(await attempt('next-2'), contains('held'));
+    escapedThrows = false;
+    expect(await attempt('next-3'), isNot(contains('held')));
+  });
+
   test(
     'a group-less reservation is reclaimed only when stale and orphaned',
     () async {
@@ -481,9 +566,8 @@ void main() {
         ],
       ).toJsonString(),
     );
-    final outcome = await ledger(
-      costCores: 9,
-    ).admit(runId: 'runner', kind: 'runner', proposals: const [_proposal]);
+    final outcome = await ledger(costCores: 9)
+        .admit(runId: 'runner', kind: 'runner', proposals: const [_proposal]);
     expect(outcome.admitted, isTrue);
   });
 
@@ -518,56 +602,53 @@ void main() {
     expect((await admission.snapshot()).pending, isEmpty);
   });
 
-  test(
-    'a malformed or unknown-version ledger is a denial, never empty',
-    () async {
-      final ledgerRoot = TestAdmissionLedgerRoot(root.path);
-      await Directory(root.path).create(recursive: true);
-      final file = File(ledgerRoot.ledgerFile);
-      const malformed =
-          '{"version":1,"next_ticket":1,"reservations":['
-          '{"run_id":"x"}],"pending":[]}';
-      await file.writeAsString(malformed);
-      final admission = ledger();
-      final outcome = await admission.admit(
-        runId: 'runner',
-        kind: 'runner',
-        proposals: const [_proposal],
-      );
-      expect(outcome.admitted, isFalse);
-      expect(outcome.waitReason, contains('ledger-unavailable'));
-      expect(outcome.waitReason, contains('ledger-malformed'));
-      expect(await file.readAsString(), malformed);
-      await expectLater(
-        admission.release('runner'),
-        throwsA(isA<TestAdmissionLedgerException>()),
-      );
+  test('a malformed or unknown-version ledger is a denial, never empty', () async {
+    final ledgerRoot = TestAdmissionLedgerRoot(root.path);
+    await Directory(root.path).create(recursive: true);
+    final file = File(ledgerRoot.ledgerFile);
+    const malformed =
+        '{"version":1,"next_ticket":1,"reservations":['
+        '{"run_id":"x"}],"pending":[]}';
+    await file.writeAsString(malformed);
+    final admission = ledger();
+    final outcome = await admission.admit(
+      runId: 'runner',
+      kind: 'runner',
+      proposals: const [_proposal],
+    );
+    expect(outcome.admitted, isFalse);
+    expect(outcome.waitReason, contains('ledger-unavailable'));
+    expect(outcome.waitReason, contains('ledger-malformed'));
+    expect(await file.readAsString(), malformed);
+    await expectLater(
+      admission.release('runner'),
+      throwsA(isA<TestAdmissionLedgerException>()),
+    );
 
-      // An existing but empty file is malformed too: only a missing ledger is the
-      // empty document.
-      await file.writeAsString('');
-      final empty = await admission.admit(
-        runId: 'runner',
-        kind: 'runner',
-        proposals: const [_proposal],
-      );
-      expect(empty.admitted, isFalse);
-      expect(empty.waitReason, contains('ledger-malformed'));
-      expect(await file.readAsString(), '');
+    // An existing but empty file is malformed too: only a missing ledger is the
+    // empty document.
+    await file.writeAsString('');
+    final empty = await admission.admit(
+      runId: 'runner',
+      kind: 'runner',
+      proposals: const [_proposal],
+    );
+    expect(empty.admitted, isFalse);
+    expect(empty.waitReason, contains('ledger-malformed'));
+    expect(await file.readAsString(), '');
 
-      const futureVersion =
-          '{"version":99,"next_ticket":1,'
-          '"reservations":[],"pending":[]}';
-      await file.writeAsString(futureVersion);
-      final unknown = await admission.admit(
-        runId: 'runner',
-        kind: 'runner',
-        proposals: const [_proposal],
-      );
-      expect(unknown.admitted, isFalse);
-      expect(await file.readAsString(), futureVersion);
-    },
-  );
+    const futureVersion =
+        '{"version":99,"next_ticket":1,'
+        '"reservations":[],"pending":[]}';
+    await file.writeAsString(futureVersion);
+    final unknown = await admission.admit(
+      runId: 'runner',
+      kind: 'runner',
+      proposals: const [_proposal],
+    );
+    expect(unknown.admitted, isFalse);
+    expect(await file.readAsString(), futureVersion);
+  });
 
   test('concurrent processes never hold more than the budget', () async {
     final ledgerRoot = TestAdmissionLedgerRoot(root.path);
