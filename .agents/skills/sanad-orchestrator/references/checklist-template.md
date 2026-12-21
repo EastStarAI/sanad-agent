@@ -16,7 +16,7 @@ _Change rules: `sanad-orchestrator` §4._
 | Study | recorded roles manifest → role `study` | read-only; no edits, commits or pull requests | `sanad` | `<provider-id>` / `<model>` | max |
 | Writer | recorded roles manifest → role `writer` | own worktree; commit; open a pull request; no merge | `sanad` | `<provider-id>` / `<model>` | max |
 | Reviewer | recorded roles manifest → role `reviewer` | read; a `review:` repair commit only for a weight-1/2 finding under `sanad-pull-request-review` (D56) | `sanad` | `<provider-id>` / `<model>` | medium |
-| Merge | recorded roles manifest → role `merge` | update the branch, resolve conflicts, merge, remove the worktree | `sanad` | `<provider-id>` / `<model>` | max |
+| Merge | recorded roles manifest → role `merge` | update the branch, resolve conflicts, run the landing sequence (`sanad-pull-request-lifecycle`), which removes the plan worktree | `sanad` | `<provider-id>` / `<model>` | max |
 
 _Sanad example — adapt with the user: keep only the roles you actually run; each role's skills are
 resolved from the recorded roles manifests (`agent/skill_roles.json`, `agent/external_skills.json`),

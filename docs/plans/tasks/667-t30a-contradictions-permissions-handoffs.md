@@ -49,9 +49,9 @@ Documentation-only changes to `.agents/skills/`; no product code.
 - [x] Confirm the review skill no longer contains both a model ban and a sentence that runs on that model, and names no model.
 
 ### G3 — Plan PR merge and merge ownership (25 min)
-- [ ] F-03: one merge method stated once (in `sanad-pull-request-lifecycle`, the delivery owner) as "one pull request, squash-merged" as the default; `sanad-orchestrator` §5.6 points to it and states that a checklist decision overrides the default (D54).
-- [ ] F-06: one short table naming each merge (task→plan = Coordinator; plan→main = Merge/landing) and one worktree remover; update the template Merge row and §5.6/§5.7.
-- [ ] Grep for `merge commit`, `squash`, `remove the worktree` and confirm one authoritative statement each.
+- [x] F-03: one merge method stated once (in `sanad-pull-request-lifecycle`, the delivery owner) as "one pull request, squash-merged" as the default; `sanad-orchestrator` §5.6 points to it and states that a checklist decision overrides the default (D54).
+- [x] F-06: one short table naming each merge (task→plan = Coordinator; plan→main = Merge/landing) and one worktree remover; update the template Merge row and §5.6/§5.7.
+- [x] Grep for `merge commit`, `squash`, `remove the worktree` and confirm one authoritative statement each.
 
 ### G4 — Permission rows (25 min)
 - [ ] F-05: correct the Study permission in the roles table: repository read-only (no tracked file, commit or PR); may write its out-dir, the ignored evidence store and the tools root (D53), with the `sanad-reference-grounding` and `graphify` lines as evidence.
