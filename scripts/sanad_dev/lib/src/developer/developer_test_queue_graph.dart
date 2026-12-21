@@ -35,11 +35,14 @@ Future<String?> readGraphBuiltAtCommit(String graphPath) async {
   }
 }
 
-/// Rewrites T19's single `built_at_commit` value in place.
+/// Rewrites T19's single `built_at_commit` value.
 ///
-/// Both commits are full 40-character hashes, so the field length does not
-/// change and only those bytes are touched. Returns false when the patch could
-/// not be applied or verified.
+/// The patch is byte-accurate: the tail is searched as bytes for the ASCII
+/// field name, the existing value must equal [from] byte for byte, and the
+/// bytes after the closing quote must keep the JSON structure intact. Both
+/// commits are full hashes, so only those bytes change; the patched file is
+/// written beside the original and renamed over it. Returns false when the
+/// patch could not be applied or verified.
 Future<bool> updateGraphBuiltAtCommit({
   required String graphPath,
   required String from,
@@ -48,31 +51,80 @@ Future<bool> updateGraphBuiltAtCommit({
   if (from.length != to.length || from.isEmpty) return false;
   final file = File(graphPath);
   if (!await file.exists()) return false;
-  const window = 64 * 1024;
-  final length = await file.length();
-  if (length == 0) return false;
-  final start = length > window ? length - window : 0;
-  final handle = await file.open(mode: FileMode.append);
+  final bytes = await file.readAsBytes();
+  if (bytes.isEmpty) return false;
+  final needle = ascii.encode('"built_at_commit"');
+  final field = _lastIndexOfBytes(bytes, needle);
+  if (field < 0) return false;
+  var index = field + needle.length;
+  bool skipSpace() {
+    while (index < bytes.length && _isJsonSpace(bytes[index])) {
+      index++;
+    }
+    return index < bytes.length;
+  }
+
+  if (!skipSpace() || bytes[index] != _jsonColon) return false;
+  index++;
+  if (!skipSpace() || bytes[index] != _jsonQuote) return false;
+  final valueStart = index + 1;
+  final valueEnd = valueStart + from.length;
+  if (valueEnd >= bytes.length || bytes[valueEnd] != _jsonQuote) return false;
+  if (!_bytesEqual(bytes, valueStart, ascii.encode(from))) return false;
+  var after = valueEnd + 1;
+  while (after < bytes.length && _isJsonSpace(bytes[after])) {
+    after++;
+  }
+  if (after < bytes.length &&
+      bytes[after] != _jsonComma &&
+      bytes[after] != _jsonCloseBrace) {
+    return false;
+  }
+  final patched = Uint8List.fromList(bytes);
+  patched.setRange(valueStart, valueEnd, ascii.encode(to));
+  final temp = File('$graphPath.patching');
   try {
-    await handle.setPosition(start);
-    final bytes = await handle.read(length - start);
-    final text = utf8.decode(bytes, allowMalformed: true);
-    final needle = '"built_at_commit"';
-    final field = text.lastIndexOf(needle);
-    if (field < 0) return false;
-    final match = RegExp(
-      r'"built_at_commit"\s*:\s*"([^"]*)"',
-    ).firstMatch(text.substring(field));
-    if (match == null || match.group(1) != from) return false;
-    final valueStartInMatch = match.start + match.group(0)!.indexOf(from);
-    final valueOffset = start + field + valueStartInMatch;
-    if (valueOffset + from.length > length) return false;
-    await handle.setPosition(valueOffset);
-    await handle.writeFrom(utf8.encode(to));
-  } finally {
-    await handle.close();
+    await temp.writeAsBytes(patched, flush: true);
+    await temp.rename(graphPath);
+  } on FileSystemException {
+    try {
+      await temp.delete();
+    } on FileSystemException {
+      // Scratch copy already gone.
+    }
+    return false;
   }
   return await readGraphBuiltAtCommit(graphPath) == to;
+}
+
+const _jsonColon = 0x3a;
+const _jsonComma = 0x2c;
+const _jsonQuote = 0x22;
+const _jsonCloseBrace = 0x7d;
+
+bool _isJsonSpace(int byte) =>
+    byte == 0x20 || byte == 0x09 || byte == 0x0a || byte == 0x0d;
+
+int _lastIndexOfBytes(List<int> haystack, List<int> needle) {
+  for (var start = haystack.length - needle.length; start >= 0; start--) {
+    var matched = true;
+    for (var offset = 0; offset < needle.length; offset++) {
+      if (haystack[start + offset] != needle[offset]) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return start;
+  }
+  return -1;
+}
+
+bool _bytesEqual(List<int> bytes, int start, List<int> expected) {
+  if (start + expected.length > bytes.length) return false;
+  for (var offset = 0; offset < expected.length; offset++) {
+    if (bytes[start + offset] != expected[offset]) return false;
+  }
+  return true;
 }
 
 /// True when [relativePath] can change the code-only graph Graphify builds.

@@ -162,6 +162,33 @@ void main() {
       );
       expect(await readGraphBuiltAtCommit(p.join(dir.path, 'm.json')), isNull);
     });
+
+    test('patches a graph with non-ASCII text without corrupting it', () async {
+      final dir = await Directory.systemTemp.createTemp('graph-stamp-');
+      addTearDown(() => dir.delete(recursive: true));
+      final graph = File(p.join(dir.path, 'graph.json'));
+      const from = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+      const to = 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb';
+      const head = '{"nodes":[{"id":"café","label":"日本語"}],"links":[],';
+      final original = utf8.encode('$head"built_at_commit":"$from"}\n');
+      await graph.writeAsBytes(original);
+      expect(
+        await updateGraphBuiltAtCommit(
+          graphPath: graph.path,
+          from: from,
+          to: to,
+        ),
+        isTrue,
+      );
+      final patched = await graph.readAsBytes();
+      expect(patched, utf8.encode('$head"built_at_commit":"$to"}\n'));
+      expect(patched.length, original.length);
+      final decoded =
+          jsonDecode(await graph.readAsString()) as Map<String, dynamic>;
+      expect(decoded['built_at_commit'], to);
+      expect((decoded['nodes'] as List<dynamic>), hasLength(1));
+      expect(await File('${graph.path}.patching').exists(), isFalse);
+    });
   });
 
   group('code-only path classification', () {
