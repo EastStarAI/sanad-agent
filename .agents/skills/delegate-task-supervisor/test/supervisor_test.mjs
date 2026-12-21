@@ -50,6 +50,7 @@ const { isActionableEvent, TERMINAL_STATUSES } = await import(join(SKILL, 'scrip
 // guard below fails loudly when one is not.
 const FIXTURE_PREFIXES = [
   'delegate-add-enqueue-test-',
+  'delegate-add-path-guard-test-',
   'delegate-config-supervisor-test-',
   'delegate-auto-retry-auth-test-',
   'delegate-auto-retry-spec-test-',
@@ -93,6 +94,7 @@ const FIXTURE_PREFIXES = [
   'delegate-launch-cancel-test-',
   'delegate-launch-retry-test-',
   'delegate-longlived-test-',
+  'delegate-path-owner-test-',
   'delegate-progress-resume-test-',
   'delegate-progress-signal-test-',
   'delegate-progress-stall-test-',
@@ -102,6 +104,7 @@ const FIXTURE_PREFIXES = [
   'delegate-remote-run-test-',
   'delegate-remote-val-test-',
   'delegate-retry-manual-test-',
+  'delegate-retry-recovery-test-',
   'delegate-retry-refused-by-daemon-test-',
   'delegate-retry-refused-test-',
   'delegate-rootonly-test-',
@@ -424,14 +427,18 @@ test('one open run stays alive after initial tasks settle and later enqueue laun
     process.exit(0);
   `, 'utf8');
 
-  const task = (id) => ({
-    id,
-    implementer: 'opencode',
-    workspace,
-    command: process.execPath,
-    args: [fixture, join(results, id, 'result.json')],
-    resultPath: join(results, id, 'result.json'),
-  });
+  const task = (id) => {
+    const taskRoot = join(workspace, id);
+    mkdirSync(taskRoot, { recursive: true });
+    return {
+      id,
+      implementer: 'opencode',
+      workspace: taskRoot,
+      command: process.execPath,
+      args: [fixture, join(results, id, 'result.json')],
+      resultPath: join(results, id, 'result.json'),
+    };
+  };
 
   const spec1 = join(root, 'spec1.json');
   writeFileSync(spec1, JSON.stringify({ tasks: [task('initial-1')] }), 'utf8');
@@ -500,14 +507,18 @@ test('add, enqueue, and close semantics, duplicate ID rejection, and post-close 
     process.exit(0);
   `, 'utf8');
 
-  const task = (id) => ({
-    id,
-    implementer: 'opencode',
-    workspace,
-    command: process.execPath,
-    args: [fixture, join(results, id, 'result.json')],
-    resultPath: join(results, id, 'result.json'),
-  });
+  const task = (id) => {
+    const taskRoot = join(workspace, id);
+    mkdirSync(taskRoot, { recursive: true });
+    return {
+      id,
+      implementer: 'opencode',
+      workspace: taskRoot,
+      command: process.execPath,
+      args: [fixture, join(results, id, 'result.json')],
+      resultPath: join(results, id, 'result.json'),
+    };
+  };
 
   // Start with empty spec
   const emptySpec = join(root, 'empty.json');
@@ -867,6 +878,173 @@ test('isolated workspaces do not collide across concurrent Sanad tasks', async (
   assert.equal(resolve(resA.spawned_cwd), resolve(worktreeA));
 
   runNode(SUPERVISOR, ['close', '--run', runDir]);
+});
+
+test('an added spec may not keep another task\'s paths', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-path-owner-test-')));
+  const worktreeA = join(root, 'worktree-a');
+  const worktreeB = join(root, 'worktree-b');
+  const sourceRoot = join(root, 'source-root');
+  const outA = join(root, 'out-a');
+  const outB = join(root, 'out-b');
+  for (const dir of [worktreeA, worktreeB, sourceRoot, outA, outB]) mkdirSync(dir, { recursive: true });
+  const briefA = join(root, 'brief-a.md');
+  const briefB = join(outB, 'brief.md');
+  const deltaA = join(outA, 'delta.md');
+  writeFileSync(briefA, 'Brief A', 'utf8');
+  writeFileSync(briefB, 'Brief B', 'utf8');
+  writeFileSync(deltaA, 'Delta A', 'utf8');
+
+  // Validation exits the process on the first violation, so every case runs in
+  // a child process: an accepted spec is proven by its printed task ids and a
+  // rejected one by the message it wrote.
+  const probe = join(root, 'validate.mjs');
+  writeFileSync(probe, `
+    const { validateSpec } = await import(${JSON.stringify(join(SKILL, 'scripts', 'supervisor-spec.mjs'))});
+    const tasks = validateSpec(JSON.parse(process.env.SPEC), JSON.parse(process.env.EXISTING));
+    process.stdout.write(JSON.stringify(tasks.map((task) => task.id)));
+  `, 'utf8');
+  const runProbe = (spec, existing = null) => ({ ...process.env, SPEC: JSON.stringify(spec), EXISTING: JSON.stringify(existing) });
+  const validate = (spec, existing = null) => runNode(probe, [], runProbe(spec, existing));
+
+  // task-a already owns its checkout, its spawn root and its artifact folder.
+  const existingTasks = {
+    'task-a': {
+      id: 'task-a',
+      workspace: worktreeA,
+      spawnCwd: sourceRoot,
+      briefPath: briefA,
+      resultPath: join(outA, 'result.json'),
+      timelinePath: join(outA, 'events.jsonl'),
+    },
+  };
+  const derived = (overrides = {}) => {
+    const workspace = overrides.workspace ?? worktreeB;
+    return {
+      id: overrides.id ?? 'task-b',
+      implementer: 'claude',
+      workspace,
+      command: 'claude',
+      args: [
+        '--brief', overrides.brief ?? briefB,
+        '--cd', workspace,
+        '--out-dir', overrides.outDir ?? outB,
+      ],
+    };
+  };
+  const rejectsSpec = (spec, pattern) => assert.match(
+    runNodeThrows(probe, [], runProbe(spec, existingTasks)),
+    pattern,
+  );
+  const rejects = (task, pattern) => rejectsSpec({ tasks: [task] }, pattern);
+
+  // Every task-specific path of a copied spec is refused.
+  rejects(derived({ workspace: worktreeA }), /task-b workspace .* belongs to task task-a \(workspace/);
+  rejects(derived({ workspace: sourceRoot }), /belongs to task task-a \(execution root/);
+  rejects(derived({ outDir: outA }), /belongs to task task-a/);
+  rejects(derived({ brief: briefA }), /task-b brief .* belongs to task task-a \(brief/);
+  rejects(derived({ brief: deltaA }), /task-b brief .* belongs to task task-a \(out-dir/);
+
+  // A task that resets every path validates, and a second task of the same
+  // submitted batch may not reuse the first one's paths either.
+  assert.equal(validate({ tasks: [derived()] }, existingTasks), '["task-b"]');
+  rejectsSpec({ tasks: [derived(), derived({ id: 'task-c' })] }, /task-c .* belongs to task task-b/);
+  // A whole start spec is composed deliberately and keeps its current freedom.
+  assert.equal(validate({ tasks: [derived({ workspace: worktreeA })] }), '["task-b"]');
+});
+
+test('add on a live run rejects another task\'s paths, including a continued task\'s current brief', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-add-path-guard-test-')));
+  const config = join(root, 'config');
+  mkdirSync(config, { recursive: true });
+  const env = { ...process.env, XDG_CONFIG_HOME: config };
+
+  const worktreeA = join(root, 'worktree-a');
+  const worktreeB = join(root, 'worktree-b');
+  const outA = join(root, 'out-a');
+  const outB = join(root, 'out-b');
+  for (const dir of [worktreeA, worktreeB, outA, outB]) mkdirSync(dir, { recursive: true });
+  const briefA = join(root, 'brief-a.md');
+  const briefB = join(root, 'brief-b.md');
+  const deltaBrief = join(root, 'delta-brief.md');
+  for (const [path, text] of [[briefA, 'Brief A'], [briefB, 'Brief B'], [deltaBrief, 'Delta']]) {
+    writeFileSync(path, text, 'utf8');
+  }
+
+  // The mock writes the artifacts its out-dir declares, so task-a reaches a
+  // terminal status and `continue` becomes legal.
+  const mockSanad = join(root, 'mock-sanad.mjs');
+  writeFileSync(mockSanad, `
+    import {mkdirSync, writeFileSync, appendFileSync} from 'node:fs';
+    import {dirname, resolve} from 'node:path';
+    const args = process.argv.slice(2);
+    let outDir = '';
+    for (let i = 0; i < args.length; i++) if (args[i] === '--out-dir') outDir = args[i + 1];
+    const resPath = resolve(outDir, 'result.json');
+    mkdirSync(dirname(resPath), {recursive:true});
+    writeFileSync(resPath, JSON.stringify({status:'completed', exit_code:0}));
+    appendFileSync(resolve(outDir, 'events.jsonl'), JSON.stringify({type:'completed', status:'completed'}) + '\\\\n');
+    process.exit(0);
+  `, 'utf8');
+  const sanadBin = createSanadWrapper(root, mockSanad);
+
+  const runDir = join(root, 'run');
+  const startSpec = join(root, 'start.json');
+  writeFileSync(startSpec, JSON.stringify({ tasks: [{
+    id: 'task-a',
+    implementer: 'sanad',
+    workspace: worktreeA,
+    command: sanadBin,
+    args: ['run', '--brief-file', briefA, '--workspace', 'ws-a', '--execution-root', worktreeA, '--out-dir', outA],
+  }] }), 'utf8');
+  runNode(SUPERVISOR, ['start', '--spec', startSpec, '--run-dir', runDir], env);
+  await waitForFileChange(runDir, () => {
+    const manifest = JSON.parse(readFileSync(join(runDir, 'manifest.json'), 'utf8'));
+    return manifest.tasks['task-a']?.status === 'completed' ? manifest : null;
+  }, 15_000);
+
+  const derived = (overrides = {}) => {
+    const workspace = overrides.workspace ?? worktreeB;
+    return {
+      id: 'task-b',
+      implementer: 'sanad',
+      workspace,
+      command: sanadBin,
+      args: [
+        'run',
+        '--brief-file', overrides.brief ?? briefB,
+        '--workspace', 'ws-b',
+        '--execution-root', workspace,
+        '--out-dir', overrides.outDir ?? outB,
+      ],
+    };
+  };
+  const addSpec = join(root, 'add.json');
+  const add = (task) => {
+    writeFileSync(addSpec, JSON.stringify({ tasks: [task] }), 'utf8');
+    return runNodeThrows(SUPERVISOR, ['add', '--run', runDir, '--spec', addSpec], env);
+  };
+
+  // The CLI wiring, not just validateSpec: a live manifest rejects a copied
+  // workspace and names both tasks.
+  assert.match(add(derived({ workspace: worktreeA })), /task-b workspace .* belongs to task task-a \(workspace/);
+
+  // `continue` replaces task-a's brief, and the manifest records the new
+  // owner: the delta brief is now task-a's, so a derived spec may not keep it.
+  runNode(SUPERVISOR, ['continue', '--run', runDir, '--task', 'task-a', '--brief-file', deltaBrief], env);
+  await waitForFileChange(runDir, () => {
+    const manifest = JSON.parse(readFileSync(join(runDir, 'manifest.json'), 'utf8'));
+    return manifest.tasks['task-a']?.attempt === 2 && manifest.tasks['task-a']?.status === 'completed'
+      ? manifest
+      : null;
+  }, 20_000);
+  assert.match(add(derived({ brief: deltaBrief })), /task-b brief .* belongs to task task-a \(brief/);
+  assert.equal(
+    JSON.parse(readFileSync(join(runDir, 'manifest.json'), 'utf8')).tasks['task-a'].briefPath,
+    deltaBrief,
+  );
+
+  runNode(SUPERVISOR, ['close', '--run', runDir], env);
 });
 
 test('validation rejects malformed Sanad specs without confusing workspace IDs for commands', () => {
@@ -2077,11 +2255,19 @@ function pacedTask(fixture, workspace, results, id, delay) {
   return {
     id,
     implementer: 'opencode',
-    workspace,
+    workspace: taskWorkspace(workspace, id),
     command: process.execPath,
     args: [fixture, String(delay), join(out, 'result.json'), taskMarker(results, id)],
     resultPath: join(out, 'result.json'),
   };
+}
+
+// One checkout per task keeps an added spec from inheriting the paths of the
+// task it was derived from; the supervisor requires it for a delta.
+function taskWorkspace(workspace, id) {
+  const dir = join(workspace, id);
+  mkdirSync(dir, { recursive: true });
+  return dir;
 }
 
 function taskMarker(results, id) {
@@ -2118,7 +2304,7 @@ function streamingTask(fixture, workspace, results, id, { runMs, quietMs = 0, ti
   return {
     id,
     implementer: 'opencode',
-    workspace,
+    workspace: taskWorkspace(workspace, id),
     command: process.execPath,
     args: [fixture, String(runMs), String(quietMs), String(tickMs), join(out, 'result.json')],
     resultPath: join(out, 'result.json'),
@@ -2786,17 +2972,18 @@ function writeSanadMock(root) {
 }
 
 function sanadTask(root, id, overrides = {}) {
+  const workspace = overrides.workspace || root;
   const outDir = join(root, `out-${id}`);
   return {
     id,
     implementer: 'sanad',
-    workspace: root,
+    workspace,
     command: overrides.command || writeSanadMock(root),
     args: [
       'run',
       '--brief-file', overrides.briefFile || join(root, 'brief.md'),
       '--workspace', 'ws-brief',
-      '--execution-root', root,
+      '--execution-root', workspace,
       '--out-dir', outDir,
       '--events',
     ],
@@ -3358,8 +3545,13 @@ test('start and enqueue verify the observed launch and fail on a spawn error', a
   assert.equal(started.verification.timedOut, false);
 
   // `enqueue` verifies too: the observation follows the acknowledgement.
+  const laterWorkspace = join(root, 'workspace-later');
+  mkdirSync(laterWorkspace, { recursive: true });
   const heldSpec = writeSpec(root, [
-    sanadTask(root, 'later', { briefFile: writeBrief(root, 'brief-later.md', 'later') }),
+    sanadTask(root, 'later', {
+      workspace: laterWorkspace,
+      briefFile: writeBrief(root, 'brief-later.md', 'later'),
+    }),
   ], 'tasks-later.json');
   runNode(SUPERVISOR, ['add', '--run', queuedRun, '--spec', heldSpec], queuedEnv);
   const enqueued = JSON.parse(runNode(SUPERVISOR, [
@@ -3862,6 +4054,45 @@ test('retry resumes a blocked task through the CLI contract and journals only it
   runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env);
   const finishedManifest = readJsonFile(manifestPath);
   assert.equal(finishedManifest.tasks['blocked-task'].status, 'completed');
+});
+
+test('a route-changing retry is refused while the daemon is recovering the turn', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-retry-recovery-test-')));
+  const runDir = join(root, 'run');
+  mkdirSync(runDir, { recursive: true });
+  // A retrying task is mid-recovery: the daemon owns a scheduled attempt, so a
+  // route change would cancel it. The run is stale, so a plain retry reaches the
+  // control path and fails only on the dead supervisor, never on the guard.
+  writeFileSync(join(runDir, 'manifest.json'), JSON.stringify({
+    version: 1,
+    status: 'stale',
+    supervisorPid: null,
+    tasks: {
+      'recovering-task': {
+        id: 'recovering-task',
+        status: 'retrying',
+        sessionId: 'ses_recovering',
+        retryEpisode: 0,
+        retryAttempts: [],
+      },
+    },
+  }), 'utf8');
+
+  const refused = runNodeThrows(SUPERVISOR, [
+    'retry', '--run', runDir, '--task', 'recovering-task', '--provider', 'inst-2', '--model', 'model-2',
+  ]);
+  assert.match(refused, /daemon is recovering the turn/);
+  assert.match(refused, /a finished task continues/);
+  assert.match(refused, /still parked blocked/);
+  // Either route flag refuses on its own.
+  assert.match(
+    runNodeThrows(SUPERVISOR, ['retry', '--run', runDir, '--task', 'recovering-task', '--model', 'model-2']),
+    /daemon is recovering the turn/,
+  );
+
+  // A plain retry is never refused by this guard: it shortens the daemon's wait.
+  const plain = runNodeThrows(SUPERVISOR, ['retry', '--run', runDir, '--task', 'recovering-task']);
+  assert.doesNotMatch(plain, /daemon is recovering the turn/);
 });
 
 test('the spec field opts one task in and another out without a run flag', async () => {

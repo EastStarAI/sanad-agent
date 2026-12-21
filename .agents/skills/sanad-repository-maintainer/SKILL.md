@@ -42,6 +42,7 @@ Use short status queries. Do not leave indefinite watch or follow commands runni
 ## Managed Repository Surfaces
 
 - Treat `.github/labels.yml`, `.github/discussion-categories.yml`, and `.github/branch-protection.yml` as desired-state manifests.
+- When creating or correcting ordinary Issue labels, keep them consistent with the tracker field mapping in the project's label-mapping table (in this repository the D47 table, `docs/plans/142-agentic-workflow.md`), which stays the only copy.
 - Dry-run or compare first, apply only the intended drift correction, then verify idempotency.
 - Preserve the stable aggregate check, current protected-review model, resolved-conversation requirement, force-push and deletion blocks, and documented merge policy unless an approved governance change explicitly replaces them.
 - Keep Issue Forms, Discussion categories, support routes, CODEOWNERS, and public documentation consistent with their tracked sources.

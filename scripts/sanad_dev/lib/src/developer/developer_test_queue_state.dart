@@ -31,6 +31,12 @@ class TestQueueContext {
   String get configFile => p.join(stateDir, 'config.json');
   String get nextIdFile => p.join(stateDir, 'next_id');
 
+  /// Process-group record for an in-flight post-landing graph refresh.
+  String get graphRebuildPgidFile => p.join(stateDir, 'graph-rebuild.pgid');
+
+  /// Isolated writable Home/cache root used only by the graph refresh child.
+  String get graphRebuildRunDir => p.join(stateDir, 'graph-run');
+
   /// Dedicated candidate merge worktree shared by every queue job.
   String get candidateWorktreePath =>
       p.join(primaryRoot, '.agent', 'worktrees', 'test-queue');

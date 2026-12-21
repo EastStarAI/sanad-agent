@@ -6,6 +6,9 @@ Future<bool> dispatchSanadDevTestRunnerEntry(List<String> args) async {
   if (args.first == sharedTestRunnerHolderArgument) {
     exit(await runSharedTestRunnerHolderCommand(args.sublist(1)));
   }
+  if (args.first == testAdmissionGroupLeaderArgument) {
+    exit(await runTestAdmissionGroupLeaderCommand(args.sublist(1)));
+  }
   if (args.first != 'test') return false;
   await handleSanadDevTestRunnerCommand(args.sublist(1));
   return true;
@@ -105,10 +108,10 @@ Future<void> _handleSharedTestRunnerRun(
   SharedTestRunnerArguments parsed,
 ) async {
   await prepareSharedTestRunnerRoot(root);
-  final workspaceResult = await _sharedTestRunnerGit(
-    _callerDirectory,
-    ['rev-parse', '--show-toplevel'],
-  );
+  final workspaceResult = await _sharedTestRunnerGit(_callerDirectory, [
+    'rev-parse',
+    '--show-toplevel',
+  ]);
   if (workspaceResult.exitCode != 0) {
     throw const SharedTestRunnerException(
       'sanad-dev test must run inside a Git repository.',

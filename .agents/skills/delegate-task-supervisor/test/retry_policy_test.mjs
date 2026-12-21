@@ -16,8 +16,10 @@ import {
   LAUNCH_RETRY_WINDOW_MS,
   attemptsForEpisode,
   backoffDelay,
+  manualRetryRefusal,
   planAutoRetry,
   planLaunchRetry,
+  planManualRetry,
   retryAfterMs,
   retryPolicy,
 } from '../scripts/supervisor-retry.mjs';
@@ -282,6 +284,33 @@ test('retry attempts are counted per block, so recovery restores the budget', ()
   assert.equal(attemptsForEpisode(state, 2).length, 1);
   assert.equal(attemptsForEpisode(state, 3).length, 0);
   assert.equal(attemptsForEpisode({}, 1).length, 0);
+});
+
+test('a route-changing retry never cancels the daemon recovery', () => {
+  // While the daemon retries, only a plain retry (which shortens its wait) is
+  // sent; a route change is refused because it would cancel the scheduled
+  // attempt and fail the turn.
+  const refused = planManualRetry({ status: 'retrying', provider: 'inst-2' });
+  assert.equal(refused.action, 'refuse');
+  assert.equal(refused.reason, 'daemon_recovering');
+  assert.equal(planManualRetry({ status: 'retrying', model: 'model-2' }).action, 'refuse');
+  assert.equal(planManualRetry({ status: 'retrying' }).action, 'send');
+  assert.equal(planManualRetry({ status: 'retrying', provider: null, model: null }).action, 'send');
+  // A blocked task has no pending recovery to cancel: the route switch stays
+  // the documented manual recovery.
+  assert.equal(planManualRetry({ status: 'blocked', provider: 'inst-2' }).action, 'send');
+  assert.equal(planManualRetry({ status: 'blocked', provider: 'inst-2' }).routeChange, true);
+  assert.equal(planManualRetry({ status: 'waiting', model: 'model-2' }).action, 'send');
+  // The one message names the next step, so the caller does not retry blindly.
+  const message = manualRetryRefusal('task-7', 'retrying');
+  assert.match(message, /task-7 is retrying/);
+  assert.match(message, /recovering/);
+  assert.match(message, /a finished task continues/);
+  assert.match(message, /--provider\/--model/);
+  assert.match(message, /one-word brief/);
+  // A recovery that ends blocked is not a finished task: the message must not
+  // send the caller to a continuation the supervisor refuses.
+  assert.match(message, /still parked blocked/);
 });
 
 test('the policy object records every effective value', () => {

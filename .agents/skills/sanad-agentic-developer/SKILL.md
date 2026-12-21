@@ -89,6 +89,10 @@ Use an isolated Git worktree for parallel work, broad or risky changes, PR-bound
   git worktree remove .agent/worktrees/<plan_id>-<branch_name>
   ```
 
+### C. Derived Data Comes Only From the Exact Source
+
+A derived artifact — a code graph, a cache, a copied checkout or output folder — is reused only when it was built from the exact current source (the same checkout at the same commit); otherwise rebuild it. Never fall back to a nearest, older, or another branch's copy.
+
 ## 2. Task Plan Contract
 
 Before implementation, align the task in `docs/plans/tasks/` when the repository contract or task scope requires a tracked plan. Keep the plan machine-checkable and useful during execution rather than writing a narrative progress log.
@@ -97,16 +101,18 @@ Every task file must include:
 
 1. **Goal:** one bounded statement of the user-visible or system outcome.
 2. **Locked decisions and scope:** confirmed behavior, boundaries, and exclusions needed to prevent ambiguity.
-3. **Execution gates:** ordered Markdown sections containing `- [ ]` checklist items. Each gate groups work that can be completed and reviewed together.
-4. **Acceptance criteria:** explicit `- [ ]` checks describing observable, testable outcomes. Criteria may be global or attached to a gate, but they must be more precise than implementation activities.
-5. **Definition of Done:** analyzer/tests, documentation, graph maintenance, live verification when requested, and delivery constraints relevant to the task.
-6. **Current status:** frontmatter or a compact status section with the current gate and remaining-work estimate when the user requests progress tracking.
-7. **Last delivery item:** the final gate must end with moving the completed plan and recording it: `git mv` the task file from `docs/plans/tasks/<name>.md` to `docs/plans/tasks/done/<name>.md` (or a roadmap/major plan from `docs/plans/<name>.md` to `docs/plans/done/<name>.md`) and update `docs/llms.txt`. A completed task plan left in the active folder is not delivered.
-8. **Scope discipline:** never add compatibility or migration work for a feature that has never shipped.
-9. **Frontmatter keys:** required `base_branch` (the branch the work starts from) and `merge_into` (where the work lands: usually `main`, or a plan branch for plan tasks). Optional `sync_to` names a plan branch that pulls the change after it lands on `main` — the case of a task found inside a plan but owned by `main`.
-10. **Size estimate:** optional `estimate_lines` and `estimate_time` are a signal, never a cap. The writer continues past it and reports a large deviation.
-11. **OS testing flag:** optional `needs_testing_on` (an OS name) requests the full CI run for that OS.
-12. **UI screenshot:** a task that affects the UI attaches a screenshot to the tracker card before owner review.
+3. **Split tasks that share a contract (D57):** when one piece of work is split into tasks that share an interface (a wire protocol, a file format, an API), the task files name one contract owner, and one joint contract test runs one side against the real other side before either task is accepted.
+4. **Execution gates:** ordered Markdown sections containing `- [ ]` checklist items. Each gate groups work that can be completed and reviewed together.
+5. **Acceptance criteria:** explicit `- [ ]` checks describing observable, testable outcomes. Criteria may be global or attached to a gate, but they must be more precise than implementation activities.
+6. **Definition of Done:** analyzer/tests, documentation, graph maintenance, live verification when requested, and delivery constraints relevant to the task.
+7. **Current status:** frontmatter or a compact status section with the current gate and remaining-work estimate when the user requests progress tracking.
+8. **Last delivery item:** the final gate must end with moving the completed plan and recording it: `git mv` the task file from `docs/plans/tasks/<name>.md` to `docs/plans/tasks/done/<name>.md` (or a roadmap/major plan from `docs/plans/<name>.md` to `docs/plans/done/<name>.md`) and update `docs/llms.txt`. A completed task plan left in the active folder is not delivered.
+9. **Scope discipline:** never add compatibility or migration work for a feature that has never shipped.
+10. **Frontmatter keys:** required `base_branch` (the branch the work starts from) and `merge_into` (where the work lands: usually `main`, or a plan branch for plan tasks). Optional `sync_to` names a plan branch that pulls the change after it lands on `main` — the case of a task found inside a plan but owned by `main`.
+11. **Size, weight and estimate (D44):** `size` (`S`, `M`, `L`), `weight` (1, 2, 3, 5, 8, 13), `estimate_time`, `estimate_lines`, and a short `estimate_rationale`. The first estimate is frozen; a later change is a separate `reestimate_time` and `reestimate_weight` with `reestimate_reason`, never an edit of the first values. A weight of 8 or more splits the task or makes it a plan, and weight is never priority or rank. `sanad-planner` owns how to estimate with the rubric and the anchors; every estimate is a signal, never a cap (D22): the writer continues past it and reports a large deviation.
+12. **OS testing flag:** optional `needs_testing_on` (an OS name) requests the full CI run for that OS.
+13. **UI screenshot:** a task that affects the UI attaches a screenshot to the tracker card before owner review.
+14. **Timing table (D43):** every task file ends with an empty `## Timing` section holding the table `Role | Model | Active min | Waiting min | Wait reason | Note` and one `Estimate vs actual:` line. The coordinator fills it at landing, in tracker mode also as a card comment; executors never type these values. They come from the supervisor run records and the test-queue job records through the timing command in `delegate-task-supervisor` (`scripts/timing-report.mjs`). One row per role that takes a seat (planner, coordinator, study, critic, writer, each review round, tester, merge, browser, issue writer) and the test queue, with the model, active and waiting minutes, and a wait reason only from the fixed list: provider limit or slowness, seat wait, test-queue wait, owner decision, resources or environment, rework round; an unmapped gap is `unclassified`, never guessed. A role with no seat in the task is stated out of scope, never silently omitted. The line compares estimate and actual for time, lines and weight, and gives the review-round count.
 
 Use this minimal shape:
 
@@ -114,8 +120,11 @@ Use this minimal shape:
 ---
 base_branch: main
 merge_into: main
+size: M
+weight: 3
 estimate_lines: 80
 estimate_time: 45m
+estimate_rationale: "M by files touched and one unknown; weight 3 by tests and one role."
 ---
 
 ## Goal
@@ -136,6 +145,13 @@ estimate_time: 45m
 ## Definition of Done
 - [ ] ...
 - [ ] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---|---|---|---|
+
+Estimate vs actual: time -; lines -; weight -; review rounds -
 ```
 
 Update the current gate, completed checkboxes, and remaining estimate whenever a gate closes. A gate closes only when its acceptance evidence exists; writing code alone is not completion.
@@ -296,6 +312,11 @@ advances the target branch (`main` by default).
 - State and logs live under `<git-common-dir>/sanad-test-queue/`, shared by all
   worktrees. Do not run full component suites directly from an agent turn when
   the queue can run them.
+- A non-green job comes back to the branch owner: read the failing lane and
+  `test-queue log <id>`, fix, and hand the branch to the Coordinator, who
+  re-enqueues it after the fix. A `conflict` rejection is resolved by merging
+  the target branch into the branch; a `diagnostic` result never advances the
+  target.
 
 ## 4.2 Test-Writing Rules
 

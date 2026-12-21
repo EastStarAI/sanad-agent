@@ -26,20 +26,6 @@ class TestQueueReporterReport {
   final List<String> failures;
 }
 
-class TestQueueSystemCapacity {
-  const TestQueueSystemCapacity({
-    required this.cpuCores,
-    required this.loadAverage,
-    required this.freeMemoryBytes,
-    required this.totalMemoryBytes,
-  });
-
-  final int cpuCores;
-  final double loadAverage;
-  final int freeMemoryBytes;
-  final int totalMemoryBytes;
-}
-
 String _normalizeTestQueueSuitePath(String path, String workingDirectory) {
   final normalized = p.normalize(path);
   if (p.isAbsolute(normalized)) {
@@ -109,9 +95,7 @@ Future<TestQueueReporterReport> readTestQueueJsonReporterReport(
       doneSeen = true;
     }
   }
-  final planned = plannedFiles
-      .map((file) => p.normalize(file))
-      .toSet();
+  final planned = plannedFiles.map((file) => p.normalize(file)).toSet();
   final covered = planned.every(reportedSuites.contains);
   return TestQueueReporterReport(
     complete: doneSeen && covered,
@@ -172,7 +156,9 @@ Future<TestQueueShardRetryOutcome> runTestQueueShardWithRetry({
     final retryJson = nextJsonPath();
     final retryExit = await run([file], retryJson);
     final retryReport = await readReport(retryJson, [file]);
-    if (retryExit == 0 && retryReport.complete && retryReport.failures.isEmpty) {
+    if (retryExit == 0 &&
+        retryReport.complete &&
+        retryReport.failures.isEmpty) {
       flakes.add(display(file));
       log('Flake: ${display(file)} passed on retry.');
     } else {
@@ -188,99 +174,22 @@ Future<TestQueueShardRetryOutcome> runTestQueueShardWithRetry({
   );
 }
 
-TestQueueSystemCapacity readTestQueueSystemCapacity() {
-  var cores = Platform.numberOfProcessors;
-  if (cores < 1) cores = 1;
-  var load = 0.0;
-  var freeMemory = 0;
-  var totalMemory = 0;
-  try {
-    if (Platform.isLinux) {
-      final loadFile = File('/proc/loadavg');
-      if (loadFile.existsSync()) {
-        final first = loadFile.readAsStringSync().trim().split(RegExp(r'\s+'));
-        if (first.isNotEmpty) load = double.tryParse(first.first) ?? 0.0;
-      }
-      final memFile = File('/proc/meminfo');
-      if (memFile.existsSync()) {
-        for (final line in memFile.readAsLinesSync()) {
-          if (line.startsWith('MemTotal:')) {
-            totalMemory = _parseKbLine(line);
-          } else if (line.startsWith('MemAvailable:')) {
-            freeMemory = _parseKbLine(line);
-          }
-        }
-      }
-    } else if (Platform.isMacOS) {
-      final loadResult = Process.runSync('sysctl', ['-n', 'vm.loadavg']);
-      if (loadResult.exitCode == 0) {
-        final match = RegExp(
-          r'\d+(?:\.\d+)?',
-        ).firstMatch(loadResult.stdout.toString());
-        load = double.tryParse(match?.group(0) ?? '') ?? 0.0;
-      }
-      final totalResult = Process.runSync('sysctl', ['-n', 'hw.memsize']);
-      if (totalResult.exitCode == 0) {
-        totalMemory = int.tryParse(totalResult.stdout.toString().trim()) ?? 0;
-      }
-      final vmStat = Process.runSync('vm_stat', const []);
-      if (vmStat.exitCode == 0) {
-        final text = vmStat.stdout.toString();
-        final pageSizeMatch = RegExp(
-          r'page size of (\d+) bytes',
-        ).firstMatch(text);
-        final pageSize = int.tryParse(pageSizeMatch?.group(1) ?? '') ?? 4096;
-        int pages(String label) {
-          final match = RegExp('$label:\\s+(\\d+)').firstMatch(text);
-          return int.tryParse(match?.group(1) ?? '') ?? 0;
-        }
-
-        freeMemory =
-            (pages('Pages free') +
-                    pages('Pages inactive') +
-                    pages('Pages speculative') +
-                    pages('Pages purgeable')) *
-                pageSize;
-      }
-    }
-  } on Object {
-    // Capacity probing is best-effort; unknown values keep full concurrency.
-  }
-  return TestQueueSystemCapacity(
-    cpuCores: cores,
-    loadAverage: load,
-    freeMemoryBytes: freeMemory,
-    totalMemoryBytes: totalMemory,
-  );
-}
-
-int _parseKbLine(String line) {
-  final match = RegExp(r'(\d+)').firstMatch(line);
-  final kb = int.tryParse(match?.group(1) ?? '') ?? 0;
-  return kb * 1024;
-}
-
 Future<List<String>?> _listTestQueueShardFiles({
   required String candidateRoot,
   required String packageDir,
   required List<String> args,
   required void Function(String message) log,
 }) async {
-  final script = p.join(
-    candidateRoot,
-    'scripts',
-    'ci',
-    'list_test_shard.sh',
-  );
+  final script = p.join(candidateRoot, 'scripts', 'ci', 'list_test_shard.sh');
   final scriptArgs = [...args];
   log('\$ list_test_shard.sh ${scriptArgs.join(' ')}');
   ProcessResult result;
   try {
-    result = await Process.run(
-      'bash',
-      [script, '.', ...scriptArgs],
-      workingDirectory: packageDir,
-    );
+    result = await Process.run('bash', [
+      script,
+      '.',
+      ...scriptArgs,
+    ], workingDirectory: packageDir);
   } on ProcessException catch (error) {
     log('Failed to run list_test_shard.sh: ${error.message}');
     return null;
@@ -299,10 +208,9 @@ Future<List<String>?> _listTestQueueShardFiles({
 
 bool _commandAvailable(String name) {
   try {
-    final which = Process.runSync(
-      Platform.isWindows ? 'where' : 'which',
-      [name],
-    );
+    final which = Process.runSync(Platform.isWindows ? 'where' : 'which', [
+      name,
+    ]);
     return which.exitCode == 0;
   } on Object {
     return false;
