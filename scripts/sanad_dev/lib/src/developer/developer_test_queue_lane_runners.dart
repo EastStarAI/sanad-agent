@@ -18,7 +18,9 @@ Future<bool> _runShardedPackageLane({
   required List<String> baseCommand,
   required bool genL10nFirst,
   required _LaneRecorder recorder,
-  int totalShards = 4,
+  required int totalShards,
+  required int maxConcurrentShards,
+  bool noPubOnShards = false,
   Set<String> excludeFiles = const {},
 }) async {
   final candidateRoot = shard.context.candidateWorktreePath;
@@ -45,7 +47,12 @@ Future<bool> _runShardedPackageLane({
       return false;
     }
   }
-  final testCommand = [...baseCommand, 'test'];
+  final testCommand = [
+    ...baseCommand,
+    'test',
+    if (noPubOnShards) '--no-pub',
+  ];
+  final partitions = <List<String>>[];
   for (var index = 0; index < totalShards; index++) {
     final listed = await _listTestQueueShardFiles(
       candidateRoot: candidateRoot,
@@ -58,38 +65,46 @@ Future<bool> _runShardedPackageLane({
       recorder.summary = 'shard-listing-failed';
       return false;
     }
-    final files = listed
-        .where((file) => !excludeFiles.contains(file))
-        .toList();
-    if (files.isEmpty) continue;
-    final execution = shard.execution;
-    final label = totalShards == 1
-        ? packageRelativePath
-        : '$packageRelativePath shard ${index + 1}/$totalShards';
-    shard.log(
-      '== $label: ${files.length} file(s), '
-      'concurrency ${execution.concurrency}'
-      '${execution.useNice ? ' nice ${execution.nice}' : ''} ==',
+    partitions.add(
+      listed.where((file) => !excludeFiles.contains(file)).toList(),
     );
-    final outcome = await shard.runFiles(
-      label: label,
-      files: files,
-      workingDirectory: packageDir,
-      commandPrefix: testCommand,
-      concurrency: execution.concurrency,
-      nice: execution.nice,
-      displayFile: (file) => '$packageRelativePath/$file',
-    );
-    recorder.flakes.addAll(
-      outcome.flakes.map(
-        (file) => TestQueueFlake(lane: shard.lane, file: file),
-      ),
-    );
-    if (!outcome.passed) {
-      recorder.failingFiles.addAll(outcome.failingFiles);
-      recorder.summary = outcome.summary ?? 'tests-failed';
-      return false;
-    }
+  }
+  final plans = buildTestShardPlans(
+    partitions: partitions,
+    labelPrefix: packageRelativePath,
+  );
+  final executor = TestShardExecutor(
+    maxConcurrency: maxConcurrentShards,
+    // Keep the pre-existing serial short circuit: a terminal shard failure
+    // starts no further shard, and started shards still drain.
+    stopStartingAfterFailure: true,
+    runShard: (plan) {
+      final execution = shard.execution;
+      shard.log(
+        '== ${plan.label}: ${plan.files.length} file(s), '
+        'concurrency ${execution.concurrency}'
+        '${execution.useNice ? ' nice ${execution.nice}' : ''} ==',
+      );
+      return shard.runFiles(
+        label: plan.label,
+        files: plan.files,
+        workingDirectory: packageDir,
+        commandPrefix: testCommand,
+        concurrency: execution.concurrency,
+        nice: execution.nice,
+        displayFile: (file) => '$packageRelativePath/$file',
+      );
+    },
+  );
+  final shardOutcomes = await executor.run(plans);
+  final aggregate = aggregateTestShardOutcomes(shardOutcomes);
+  recorder.flakes.addAll(
+    aggregate.flakes.map((file) => TestQueueFlake(lane: shard.lane, file: file)),
+  );
+  if (!aggregate.passed) {
+    recorder.failingFiles.addAll(aggregate.failingFiles);
+    recorder.summary = aggregate.summary ?? 'tests-failed';
+    return false;
   }
   final isolatedList = await _listTestQueueShardFiles(
     candidateRoot: candidateRoot,
@@ -211,6 +226,7 @@ Future<bool> _runSanadDevLane(
     genL10nFirst: false,
     recorder: recorder,
     totalShards: 1,
+    maxConcurrentShards: 1,
   )) {
     return false;
   }
@@ -477,6 +493,8 @@ Future<_LaneRunResult> _runTestQueueLane({
         baseCommand: const ['fvm', 'dart'],
         genL10nFirst: false,
         recorder: recorder,
+        totalShards: 4,
+        maxConcurrentShards: 1,
         excludeFiles: excludeFromAgent,
       );
     case 'client':
@@ -486,6 +504,9 @@ Future<_LaneRunResult> _runTestQueueLane({
         baseCommand: const ['fvm', 'flutter'],
         genL10nFirst: true,
         recorder: recorder,
+        totalShards: 4,
+        maxConcurrentShards: 1,
+        noPubOnShards: true,
       );
       if (passed) {
         passed = await _runClientChromeCheck(laneShard, recorder);
