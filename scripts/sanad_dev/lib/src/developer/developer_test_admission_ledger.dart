@@ -3,6 +3,12 @@ part of '../../sanad_dev_cli.dart';
 /// Directory name of the one machine-wide admission ledger.
 const String testAdmissionLedgerDirectoryName = 'test-admission';
 
+/// Environment marker inherited by every descendant of one admitted workload.
+///
+/// Distinct from the shared runner's marker so an admitted group never erases
+/// the runner's own marked-descendant protection.
+const String testAdmissionWorkMarkerVariable = 'SANAD_DEV_TEST_ADMISSION_RUN';
+
 /// Schema version written to the ledger document.
 ///
 /// A ledger written by an unknown version is refused instead of guessed,
@@ -51,6 +57,95 @@ enum TestAdmissionProcessState { alive, gone, ambiguous }
 /// [TestAdmissionProcessState.ambiguous] and keeps the reservation.
 typedef TestAdmissionProcessProbe =
     TestAdmissionProcessState Function(int target, {bool group});
+
+/// Probes a reservation for test work that escaped its recorded group.
+///
+/// A descendant may start a new session, so an absent group alone never proves
+/// the work is gone. Only a confirmed absence may report
+/// [TestAdmissionProcessState.gone]; a live or unverifiable scan keeps the
+/// reservation.
+typedef TestAdmissionEscapedWorkProbe =
+    Future<TestAdmissionProcessState> Function(TestAdmissionLedgerEntry entry);
+
+/// System `lsof` used to list the holders of the workload marker file.
+const String testAdmissionLsofPath = '/usr/sbin/lsof';
+
+/// Probes the workload marker file for surviving holders.
+///
+/// Every descendant inherits the open descriptor unless it explicitly closes
+/// it, and `lsof` reports holders for every binary class - including macOS
+/// platform binaries whose environment the kernel hides. Absence is proof only
+/// when the file still exists and `lsof` reports no holder without errors.
+Future<TestAdmissionProcessState> probeTestAdmissionMarkerFile(
+  String path,
+) async {
+  if (!Platform.isMacOS) return TestAdmissionProcessState.ambiguous;
+  if (!await File(path).exists()) {
+    // An unlinked descriptor cannot be found by path, so absence is unproven.
+    return TestAdmissionProcessState.ambiguous;
+  }
+  final ProcessResult result;
+  try {
+    result = await Process.run(testAdmissionLsofPath, ['-t', '--', path]);
+  } on Object {
+    return TestAdmissionProcessState.ambiguous;
+  }
+  if (result.exitCode == 0) return TestAdmissionProcessState.alive;
+  // lsof exits 1 both for "no holder" and for scan errors; only a silent
+  // failure is proof that nobody holds the file.
+  if (result.exitCode == 1 && '${result.stderr}'.trim().isEmpty) {
+    return TestAdmissionProcessState.gone;
+  }
+  return TestAdmissionProcessState.ambiguous;
+}
+
+/// Default escaped-work probe.
+///
+/// A descendant may start a new session, so an absent group alone never proves
+/// the work is gone. Two channels are consulted:
+///
+/// * The workload marker file, held open by every descendant that did not
+///   explicitly close it. On macOS `lsof` reports holders for every binary
+///   class, including platform binaries whose environment is hidden.
+/// * The workload environment marker. On Linux `/proc` exposes environments,
+///   so absence there is proof; on macOS the environment scan is trusted only
+///   when it finds the marker.
+///
+/// Only a channel that can actually observe absence may report
+/// [TestAdmissionProcessState.gone]; otherwise the result is
+/// [TestAdmissionProcessState.ambiguous] and the reservation is kept. A group
+/// reservation without any marker is ambiguous too: group absence alone is
+/// never safe.
+Future<TestAdmissionProcessState> probeTestAdmissionEscapedWork(
+  TestAdmissionLedgerEntry entry,
+) async {
+  final marker = entry.workMarker;
+  final markerFile = entry.workMarkerFile;
+  if (marker == null && markerFile == null) {
+    return entry.processGroupId == null
+        ? TestAdmissionProcessState.gone
+        : TestAdmissionProcessState.ambiguous;
+  }
+  final fileState = markerFile == null
+      ? null
+      : await probeTestAdmissionMarkerFile(markerFile);
+  final environmentAlive =
+      marker != null &&
+      await sharedTestRunnerMarkerProcessAlive(
+        marker,
+        variable: testAdmissionWorkMarkerVariable,
+      );
+  if (environmentAlive || fileState == TestAdmissionProcessState.alive) {
+    return TestAdmissionProcessState.alive;
+  }
+  // The descriptor channel is sound on macOS; `/proc` makes the environment
+  // channel sound on Linux. Any other combination is unproven.
+  if (fileState == TestAdmissionProcessState.gone ||
+      (marker != null && Platform.isLinux)) {
+    return TestAdmissionProcessState.gone;
+  }
+  return TestAdmissionProcessState.ambiguous;
+}
 
 /// Default probe: `kill -0` on the pid or the negated process-group id.
 TestAdmissionProcessState probeTestAdmissionProcess(
@@ -114,6 +209,8 @@ class TestAdmissionLedgerEntry {
     required this.heartbeatAt,
     this.processGroupId,
     this.ownerPid,
+    this.workMarker,
+    this.workMarkerFile,
   });
 
   final String runId;
@@ -128,6 +225,18 @@ class TestAdmissionLedgerEntry {
   final int? processGroupId;
   final int? ownerPid;
 
+  /// Environment marker inherited by every descendant of the workload.
+  ///
+  /// It is the evidence reclaim uses when the recorded group is absent: a
+  /// surviving marked process proves work escaped the group.
+  final String? workMarker;
+
+  /// Descriptor marker held open by the workload and every descendant.
+  ///
+  /// The environment channel cannot observe platform binaries on macOS, while
+  /// an inherited open file descriptor can be listed for every binary class.
+  final String? workMarkerFile;
+
   TestAdmissionLedgerEntry withHeartbeat(DateTime at) =>
       TestAdmissionLedgerEntry(
         runId: runId,
@@ -139,6 +248,8 @@ class TestAdmissionLedgerEntry {
         heartbeatAt: at,
         processGroupId: processGroupId,
         ownerPid: ownerPid,
+        workMarker: workMarker,
+        workMarkerFile: workMarkerFile,
       );
 
   Map<String, Object?> toJson() => {
@@ -151,6 +262,8 @@ class TestAdmissionLedgerEntry {
     'heartbeat_at': heartbeatAt.toUtc().toIso8601String(),
     if (processGroupId != null) 'pgid': processGroupId,
     if (ownerPid != null) 'pid': ownerPid,
+    if (workMarker != null) 'marker': workMarker,
+    if (workMarkerFile != null) 'marker_file': workMarkerFile,
   };
 
   static TestAdmissionLedgerEntry? fromJson(Object? raw) {
@@ -170,6 +283,8 @@ class TestAdmissionLedgerEntry {
     if (reservedAt == null || heartbeatAt == null) return null;
     final pgid = raw['pgid'];
     final pid = raw['pid'];
+    final marker = raw['marker'];
+    final markerFile = raw['marker_file'];
     return TestAdmissionLedgerEntry(
       runId: runId,
       kind: kind,
@@ -180,6 +295,10 @@ class TestAdmissionLedgerEntry {
       heartbeatAt: heartbeatAt,
       processGroupId: pgid is int && pgid > 0 ? pgid : null,
       ownerPid: pid is int && pid > 0 ? pid : null,
+      workMarker: marker is String && marker.isNotEmpty ? marker : null,
+      workMarkerFile: markerFile is String && markerFile.isNotEmpty
+          ? markerFile
+          : null,
     );
   }
 }
@@ -418,13 +537,16 @@ class TestAdmissionLedger {
     DateTime Function()? now,
     void Function(String message)? log,
     TestAdmissionProcessProbe probe = probeTestAdmissionProcess,
+    TestAdmissionEscapedWorkProbe escapedWorkProbe =
+        probeTestAdmissionEscapedWork,
   }) : _readCapacity = readCapacity,
        _costTable = costTable,
        _retry = retry,
        _sleep = sleep ?? Future<void>.delayed,
        _now = now ?? DateTime.now,
        _log = log,
-       _probe = probe;
+       _probe = probe,
+       _escapedWorkProbe = escapedWorkProbe;
 
   final TestAdmissionLedgerRoot root;
   final TestQueueSystemCapacity Function() _readCapacity;
@@ -434,6 +556,7 @@ class TestAdmissionLedger {
   final DateTime Function() _now;
   final void Function(String message)? _log;
   final TestAdmissionProcessProbe _probe;
+  final TestAdmissionEscapedWorkProbe _escapedWorkProbe;
   bool _temporaryFilesSwept = false;
 
   /// Requests one reservation with bounded retry.
@@ -447,10 +570,20 @@ class TestAdmissionLedger {
     required String kind,
     List<TestAdmissionProposal> proposals = const [],
     int? processGroupId,
+    String? workMarker,
+    String? workMarkerFile,
     int? ceiling,
+    bool retainPending = false,
   }) async {
     if (runId.isEmpty) {
       throw const TestAdmissionLedgerException('run-id-required');
+    }
+    // Group absence is never safe on its own, so a group reservation must
+    // carry at least one marker channel that reclaim can verify.
+    if (processGroupId != null &&
+        workMarker == null &&
+        workMarkerFile == null) {
+      throw const TestAdmissionLedgerException('work-marker-required');
     }
     final attempts = _retry.attempts < 1 ? 1 : _retry.attempts;
     String? waitReason;
@@ -461,6 +594,8 @@ class TestAdmissionLedger {
           kind: kind,
           proposals: proposals,
           processGroupId: processGroupId,
+          workMarker: workMarker,
+          workMarkerFile: workMarkerFile,
           ceiling: ceiling,
         );
         final lease = result.lease;
@@ -483,25 +618,45 @@ class TestAdmissionLedger {
         await _sleep(backoff);
       }
     }
-    // Give up the place so a dead request cannot hold the head.
-    try {
-      await _withLock(() async {
-        final document = await _readDocumentLocked();
-        if (document.pending.every((entry) => entry.runId != runId)) return;
-        await _writeDocumentLocked(
-          document.withPending(
-            document.pending.where((entry) => entry.runId != runId).toList(),
-          ),
-        );
-      });
-    } on Object {
-      // The pending TTL reclaims an abandoned place anyway.
+    // Give up the place so a dead request cannot hold the head. A caller that
+    // keeps waiting across samples passes [retainPending] and keeps its ticket
+    // so the common pending order protects it from a stream of small grants;
+    // it removes the ticket with [releasePending] when it finally gives up.
+    if (!retainPending) {
+      try {
+        await _withLock(() async {
+          final document = await _readDocumentLocked();
+          if (document.pending.every((entry) => entry.runId != runId)) return;
+          await _writeDocumentLocked(
+            document.withPending(
+              document.pending.where((entry) => entry.runId != runId).toList(),
+            ),
+          );
+        });
+      } on Object {
+        // The pending TTL reclaims an abandoned place anyway.
+      }
     }
     return TestAdmissionLedgerOutcome(
       attempts: attempts,
       waitReason: waitReason ?? 'no-capacity',
     );
   }
+
+  /// Durably removes [runId]'s pending ticket without touching reservations.
+  ///
+  /// Called when a request that retained its place gives up at its documented
+  /// maximum, so it stops holding the head before the pending TTL expires.
+  Future<bool> releasePending(String runId) => _withLock(() async {
+    final document = await _readDocumentLocked();
+    if (document.pending.every((entry) => entry.runId != runId)) return false;
+    await _writeDocumentLocked(
+      document.withPending(
+        document.pending.where((entry) => entry.runId != runId).toList(),
+      ),
+    );
+    return true;
+  });
 
   /// Durably removes [runId]'s reservation and returns whether one existed.
   ///
@@ -547,6 +702,8 @@ class TestAdmissionLedger {
     required String kind,
     required List<TestAdmissionProposal> proposals,
     required int? processGroupId,
+    required String? workMarker,
+    required String? workMarkerFile,
     required int? ceiling,
   }) => _withLock(() async {
     var document = await _readDocumentLocked();
@@ -554,7 +711,7 @@ class TestAdmissionLedger {
       return _AdmissionLedgerAttempt(waitReason: 'duplicate-run: $runId');
     }
     final at = _now();
-    final reclaim = _reclaim(document, at);
+    final reclaim = await _reclaim(document, at);
     document = reclaim.document;
     var changed = reclaim.changed;
 
@@ -637,6 +794,8 @@ class TestAdmissionLedger {
       heartbeatAt: at,
       processGroupId: processGroupId,
       ownerPid: pid,
+      workMarker: workMarker,
+      workMarkerFile: workMarkerFile,
     );
     document = document
         .withReservations([...document.reservations, entry])
@@ -670,10 +829,10 @@ class TestAdmissionLedger {
     return const TestAdmissionReservation();
   }
 
-  _AdmissionLedgerReclaim _reclaim(
+  Future<_AdmissionLedgerReclaim> _reclaim(
     TestAdmissionLedgerDocument document,
     DateTime at,
-  ) {
+  ) async {
     var changed = false;
     final reservations = <TestAdmissionLedgerEntry>[];
     for (final entry in document.reservations) {
@@ -682,7 +841,14 @@ class TestAdmissionLedger {
         // Only a confirmed ESRCH for the recorded group frees it. Live,
         // reused or ambiguous identity, EPERM, or a failed probe keeps it,
         // and reclaim never signals the group.
-        if (_probe(pgid, group: true) == TestAdmissionProcessState.gone) {
+        final groupState = _safeProbe(pgid, group: true);
+        // Group absence alone is not proof: a descendant may have escaped into
+        // a new session. The recorded workload marker must also be absent.
+        final escapedState = groupState == TestAdmissionProcessState.gone
+            ? await _safeEscapedWorkProbe(entry)
+            : TestAdmissionProcessState.alive;
+        if (groupState == TestAdmissionProcessState.gone &&
+            escapedState == TestAdmissionProcessState.gone) {
           changed = true;
           continue;
         }
@@ -694,7 +860,7 @@ class TestAdmissionLedger {
           at.difference(entry.heartbeatAt) >= testAdmissionLedgerStaleTtl;
       if (stale &&
           owner != null &&
-          _probe(owner, group: false) == TestAdmissionProcessState.gone) {
+          _safeProbe(owner, group: false) == TestAdmissionProcessState.gone) {
         changed = true;
         continue;
       }
@@ -713,6 +879,26 @@ class TestAdmissionLedger {
       document.withReservations(reservations).withPending(pending),
       true,
     );
+  }
+
+  /// A probe that throws is unverifiable, never absent.
+  TestAdmissionProcessState _safeProbe(int target, {required bool group}) {
+    try {
+      return _probe(target, group: group);
+    } on Object {
+      return TestAdmissionProcessState.ambiguous;
+    }
+  }
+
+  /// A marker scan that throws is unverifiable, never absent.
+  Future<TestAdmissionProcessState> _safeEscapedWorkProbe(
+    TestAdmissionLedgerEntry entry,
+  ) async {
+    try {
+      return await _escapedWorkProbe(entry);
+    } on Object {
+      return TestAdmissionProcessState.ambiguous;
+    }
   }
 
   Duration _backoff(int attempt) {

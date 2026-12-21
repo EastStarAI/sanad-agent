@@ -250,9 +250,13 @@ void main() {
       final candidate = await Directory.systemTemp.createTemp(
         'sanad-queue-cand-',
       );
+      final admissionRoot = await Directory.systemTemp.createTemp(
+        'sanad-admission-',
+      );
       addTearDown(() async {
         await repo.delete(recursive: true);
         await candidate.delete(recursive: true);
+        await admissionRoot.delete(recursive: true);
       });
       await queueTestGit(repo.path, ['checkout', '-b', 'feat']);
       await commitTestQueueChange(
@@ -303,7 +307,12 @@ void main() {
         candidateSha: '',
         lanes: const ['native-stt'],
         log: logs.add,
-        capacityReader: () => _idleCapacity,
+        admissionLedger: TestAdmissionLedger(
+          root: TestAdmissionLedgerRoot(admissionRoot.path),
+          readCapacity: () => _idleCapacity,
+          retry: const TestAdmissionRetry(attempts: 1),
+          sleep: (_) async {},
+        ),
       );
       expect(testQueueNativeTestEntries(null), isNotEmpty);
       expect(outcome.passed, isTrue);

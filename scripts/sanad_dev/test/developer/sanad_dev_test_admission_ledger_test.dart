@@ -44,6 +44,7 @@ void main() {
     Future<void> Function(Duration duration)? sleep,
     DateTime Function()? now,
     TestAdmissionProcessProbe? probe,
+    TestAdmissionEscapedWorkProbe? escapedWorkProbe,
   }) => TestAdmissionLedger(
     root: TestAdmissionLedgerRoot(root.path),
     readCapacity: () => TestQueueSystemCapacity(
@@ -67,6 +68,8 @@ void main() {
     now: now,
     probe:
         probe ?? (target, {group = false}) => TestAdmissionProcessState.alive,
+    escapedWorkProbe:
+        escapedWorkProbe ?? (_) async => TestAdmissionProcessState.gone,
   );
 
   Future<List<String>> reservationIds(TestAdmissionLedger admission) async =>
@@ -93,6 +96,7 @@ void main() {
         kind: 'runner',
         proposals: const [_proposal],
         processGroupId: 4242,
+        workMarker: 'marker-1',
       );
       expect(outcome.admitted, isTrue);
       expect(outcome.lease!.cores, 2);
@@ -145,6 +149,20 @@ void main() {
       expect((await admission.snapshot()).reservations, hasLength(1));
     },
   );
+
+  test('a group reservation without marker evidence is refused', () async {
+    final admission = ledger();
+    await expectLater(
+      admission.admit(
+        runId: 'unmarked',
+        kind: 'runner',
+        proposals: const [_proposal],
+        processGroupId: 4242,
+      ),
+      throwsA(isA<TestAdmissionLedgerException>()),
+    );
+    expect((await admission.snapshot()).reservations, isEmpty);
+  });
 
   test(
     'overlapping in-process callers serialize and never over-grant',
@@ -249,6 +267,69 @@ void main() {
     expect(small.admitted, isTrue);
   });
 
+  test(
+    'a retained pending place protects a waiting request until it gives up',
+    () async {
+      // One workload holds 6 of 10 cores; the waiter needs 6 and is denied.
+      final busy = ledger(costCores: 6, costMemory: 2 * _gib);
+      final held = (await busy.admit(
+        runId: 'busy',
+        kind: 'runner',
+        proposals: const [_proposal],
+      )).lease;
+      expect(held, isNotNull);
+      addTearDown(() async {
+        await held!.release();
+      });
+      final waiting = ledger(costCores: 6, costMemory: 2 * _gib);
+      final denied = await waiting.admit(
+        runId: 'queue-waiter',
+        kind: 'queue',
+        proposals: const [_proposal],
+        retainPending: true,
+      );
+      expect(denied.admitted, isFalse);
+      expect(
+        (await waiting.snapshot()).pending.map((entry) => entry.runId),
+        ['queue-waiter'],
+      );
+      // Capacity now leaves room for the head and a 3-core request, but not
+      // both: the head's place is still held after the denied sample.
+      TestAdmissionLedger roomyLedger(int costCores, int costMemory) =>
+          ledger(cores: 14, costCores: costCores, costMemory: costMemory);
+      final jumper = roomyLedger(3, _gib);
+      final jumped = await jumper.admit(
+        runId: 'small-runner',
+        kind: 'runner',
+        proposals: const [_proposal],
+      );
+      expect(jumped.admitted, isFalse);
+      expect(jumped.waitReason, contains('pending-order'));
+      // A request that does not retain its place leaves none behind.
+      expect(
+        (await waiting.admit(
+          runId: 'leaving',
+          kind: 'queue',
+          proposals: const [_proposal],
+        )).admitted,
+        isFalse,
+      );
+      expect(
+        (await waiting.snapshot()).pending.map((entry) => entry.runId),
+        ['queue-waiter'],
+      );
+      expect(await waiting.releasePending('queue-waiter'), isTrue);
+      expect((await waiting.snapshot()).pending, isEmpty);
+      final admitted = await jumper.admit(
+        runId: 'small-runner',
+        kind: 'runner',
+        proposals: const [_proposal],
+      );
+      expect(admitted.admitted, isTrue);
+      await admitted.lease!.release();
+    },
+  );
+
   test('a queue contender and a third runner both fit or wait', () async {
     final admission = ledger(costCores: 3);
     final first = await admission.admit(
@@ -338,6 +419,7 @@ void main() {
       kind: 'runner',
       proposals: const [_proposal],
       processGroupId: 4242,
+      workMarker: 'marker-1',
     );
     expect(held.admitted, isTrue);
 
@@ -359,6 +441,91 @@ void main() {
     final afterGone = await attempt('next-3');
     expect(afterGone, isNot(contains('held')));
     expect(afterGone, contains('next-3'));
+  });
+
+  test(
+    'a marker-bearing reservation is reclaimed only when the marked work is gone',
+    () async {
+      var escaped = TestAdmissionProcessState.alive;
+      final admission = ledger(
+        probe: (target, {group = false}) => group
+            ? TestAdmissionProcessState.gone
+            : TestAdmissionProcessState.alive,
+        escapedWorkProbe: (entry) async {
+          expect(entry.workMarker, 'marker-1');
+          return escaped;
+        },
+      );
+      final held = await admission.admit(
+        runId: 'held',
+        kind: 'runner',
+        proposals: const [_proposal],
+        processGroupId: 4242,
+        workMarker: 'marker-1',
+      );
+      expect(held.admitted, isTrue);
+      expect(
+        (await admission.snapshot()).reservations.single.workMarker,
+        'marker-1',
+      );
+
+      Future<List<String>> attempt(String runId) async {
+        final outcome = await admission.admit(
+          runId: runId,
+          kind: 'runner',
+          proposals: const [_proposal],
+        );
+        final ids = await reservationIds(admission);
+        if (outcome.lease != null) await outcome.lease!.release();
+        return ids;
+      }
+
+      expect(await attempt('next-1'), contains('held'));
+      escaped = TestAdmissionProcessState.ambiguous;
+      expect(await attempt('next-2'), contains('held'));
+      escaped = TestAdmissionProcessState.gone;
+      expect(await attempt('next-3'), isNot(contains('held')));
+    },
+  );
+
+  test('a throwing probe or marker scan never frees a reservation', () async {
+    var groupThrows = true;
+    var escapedThrows = true;
+    final admission = ledger(
+      probe: (target, {group = false}) {
+        if (group && groupThrows) throw StateError('group probe failed');
+        return TestAdmissionProcessState.gone;
+      },
+      escapedWorkProbe: (_) async {
+        if (escapedThrows) throw StateError('marker scan failed');
+        return TestAdmissionProcessState.gone;
+      },
+    );
+    final held = await admission.admit(
+      runId: 'held',
+      kind: 'runner',
+      proposals: const [_proposal],
+      processGroupId: 4242,
+      workMarker: 'marker-1',
+    );
+    expect(held.admitted, isTrue);
+
+    Future<List<String>> attempt(String runId) async {
+      final outcome = await admission.admit(
+        runId: runId,
+        kind: 'runner',
+        proposals: const [_proposal],
+      );
+      final ids = await reservationIds(admission);
+      if (outcome.lease != null) await outcome.lease!.release();
+      return ids;
+    }
+
+    expect(await attempt('next-1'), contains('held'));
+    groupThrows = false;
+    expect(await attempt('next-2'), contains('held'));
+    escapedThrows = false;
+    expect(await attempt('next-3'), isNot(contains('held')));
   });
 
   test(

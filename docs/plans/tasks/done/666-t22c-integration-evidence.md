@@ -60,17 +60,29 @@ Split of T22, applying the T22 critique. No one-day baseline wait.
 
 ## Gates
 
+### G0 — Queue admission under memory pressure (added by the coordinator)
+
+Defect (2026-12-22): test-queue job 38 failed the whole job at admission
+(`Test admission denied: capacity-unavailable: memory-pressure-2`) after about
+three waits while agents were running. Pressure is transient: a queue job must
+keep waiting with a clear periodic notice (bounded by a documented maximum) or
+requeue itself, and never fail for transient pressure.
+
+- [x] Reproducing test first: a transient-pressure sample sequence must end in the lane running (not `capacity-denied`), and a permanent-pressure sequence must end `blocked` after the documented maximum with periodic notices.
+- [x] Implement the bounded wait with periodic notice; expose the maximum and the notice interval as named constants; keep the test seams injectable (sleep/now) so no test sleeps through production backoff.
+- [x] Map the exhausted wait to a non-failing job outcome (`blocked`/`capacity-unavailable`, like `low-disk`) instead of `failed`.
+
 ### G1 — Queue integration (15–30 min)
-- [ ] Reserve from the ledger before resource-heavy work and pass one budget to the shard executor; enable parallel file shards only with the T22a isolation; keep the isolated serial pass and the agent/native-stt ordering.
-- [ ] Verify mixed lane budgeting, failure and cancellation drain, the disk guard, and unchanged promotion; record agent timing measured here or in the evidence gate, never inferred from one shard.
+- [x] Reserve from the ledger before resource-heavy work and pass one budget to the shard executor; enable parallel file shards only with the T22a isolation; keep the isolated serial pass and the agent/native-stt ordering.
+- [x] Verify mixed lane budgeting, failure and cancellation drain, the disk guard, and unchanged promotion; record agent timing measured here or in the evidence gate, never inferred from one shard.
 
 ### G2 — Runner integration (15–30 min)
-- [ ] Add the ledger reservation at runner admission with the holder-owned slot lifetime and release after the verified tree-gone probe; `--limit` is the cap; same canonical Flutter path cannot overlap while disjoint paths can.
-- [ ] Tests: limit 3 with a resource budget for one → one runs and peers wait; budget for four with limit 2 → two; queue and runner see each other both ways; CLI death does not release; the off switch and settings interlock are tested; argv and the result/log contract are preserved.
+- [x] Add the ledger reservation at runner admission with the holder-owned slot lifetime and release after the verified tree-gone probe; `--limit` is the cap; same canonical Flutter path cannot overlap while disjoint paths can.
+- [x] Tests: limit 3 with a resource budget for one → one runs and peers wait; budget for four with limit 2 → two; queue and runner see each other both ways; CLI death does not release; the off switch and settings interlock are tested; argv and the result/log contract are preserved.
 
 ### G3 — Comparable Mac evidence and docs (15–30 min plus runs)
 - [ ] In disposable scratch on the 10-core/16 GiB M4, run matched sequential and admitted client lanes at the same SHA, inventory and cache condition; record capacity, ledger debits, fan-out, queue wait, setup/copy, retries, per-shard time, whole-tree peak/pressure, and both lane durations.
-- [ ] Run the bounded synthetic-foreign-load plus queue/runner overlap comparison and the injected low-memory denial/re-admission proof; record the actual load.
+- [x] Run the bounded synthetic-foreign-load plus queue/runner overlap comparison and the injected low-memory denial/re-admission proof; record the actual load.
 - [ ] Update `scripts/sanad_dev/AGENTS.md` §12 and `docs/qa_maintenance/local_test_queue_qa.md` with the evidence and the final numbers.
 
 ### G4 — Verification and delivery (15–30 min)

@@ -12,19 +12,18 @@ Future<bool> _ensureTestQueueDeps({
   return code == 0;
 }
 
-Future<bool> _runShardedPackageLane({
+/// Resolves dependencies and (for the client) generates localizations below
+/// [root]; [root] is the candidate checkout for a serial lane or one shard's
+/// disposable scratch for a parallel one.
+Future<bool> _prepareShardedPackageWorkspace({
   required _ShardContext shard,
+  required String root,
   required String packageRelativePath,
   required List<String> baseCommand,
   required bool genL10nFirst,
   required _LaneRecorder recorder,
-  required int totalShards,
-  required int maxConcurrentShards,
-  bool noPubOnShards = false,
-  Set<String> excludeFiles = const {},
 }) async {
-  final candidateRoot = shard.context.candidateWorktreePath;
-  final packageDir = p.join(candidateRoot, packageRelativePath);
+  final packageDir = p.join(root, packageRelativePath);
   shard.log('== $packageRelativePath: dependency resolution ==');
   if (!await _ensureTestQueueDeps(
     shard: shard,
@@ -46,6 +45,127 @@ Future<bool> _runShardedPackageLane({
       recorder.summary = 'test-setup-failed';
       return false;
     }
+  }
+  return true;
+}
+
+/// Runs one file-shard plan in [packageDir] and logs its bounded budget.
+Future<TestQueueShardRetryOutcome> _runShardPlan({
+  required _ShardContext shard,
+  required TestShardPlan plan,
+  required String packageDir,
+  required String packageRelativePath,
+  required List<String> testCommand,
+  required int concurrency,
+}) {
+  final execution = shard.execution;
+  shard.log(
+    '== ${plan.label}: ${plan.files.length} file(s), '
+    'concurrency $concurrency'
+    '${execution.useNice ? ' nice ${execution.nice}' : ''} ==',
+  );
+  return shard.runFiles(
+    label: plan.label,
+    files: plan.files,
+    workingDirectory: packageDir,
+    commandPrefix: testCommand,
+    concurrency: concurrency,
+    nice: execution.nice,
+    displayFile: (file) => '$packageRelativePath/$file',
+  );
+}
+
+/// Inputs a sharded package lane reads from the candidate checkout.
+///
+/// A scratch shard must carry the package, its path dependencies, the FVM pin
+/// and every non-package path its tests read (the client brand assets live
+/// under `docs/`). Untracked runtime state, secrets and stale builds stay out
+/// through the tracked inventory.
+/// Inputs from [testQueueShardScratchInputs] that exist in [root].
+///
+/// A fixture or a narrower checkout may lack a path dependency; the missing
+/// input is then skipped instead of failing the copy before `pub get` can
+/// report the real resolution error.
+Future<List<String>> _existingShardScratchInputs(
+  String root,
+  String packageRelativePath,
+) async {
+  final inputs = <String>[];
+  for (final input in testQueueShardScratchInputs(packageRelativePath)) {
+    final type = await FileSystemEntity.type(
+      p.join(root, input),
+      followLinks: false,
+    );
+    if (type != FileSystemEntityType.notFound) inputs.add(input);
+  }
+  return inputs;
+}
+
+List<String> testQueueShardScratchInputs(String packageRelativePath) {
+  switch (packageRelativePath) {
+    case 'client':
+      return const [
+        '.fvmrc',
+        'client',
+        'docs',
+        'release/contract',
+        'shared/auth_lock',
+        'shared/client_identity',
+        'shared/public_service_endpoints',
+      ];
+    case 'agent':
+      return const [
+        '.fvmrc',
+        'agent',
+        'release/contract',
+        'shared/auth_lock',
+        'shared/client_identity',
+        'shared/windows_path',
+      ];
+    case 'scripts/sanad_dev':
+      return const [
+        '.fvmrc',
+        'scripts/sanad_dev',
+        'shared/public_service_endpoints',
+        'shared/windows_path',
+      ];
+    default:
+      return ['.fvmrc', packageRelativePath];
+  }
+}
+
+Future<bool> _runShardedPackageLane({
+  required _ShardContext shard,
+  required String packageRelativePath,
+  required List<String> baseCommand,
+  required bool genL10nFirst,
+  required _LaneRecorder recorder,
+  required int totalShards,
+  required int maxConcurrentShards,
+  required bool isolateShards,
+  bool noPubOnShards = false,
+  Set<String> excludeFiles = const {},
+}) async {
+  final candidateRoot = shard.context.candidateWorktreePath;
+  final packageDir = p.join(candidateRoot, packageRelativePath);
+  final shardProcesses = maxConcurrentShards < 1 ? 1 : maxConcurrentShards;
+  // Parallel shards are legal only because each one runs in its own
+  // disposable scratch copy; without that isolation the lane stays serial.
+  final parallelShards = isolateShards && shardProcesses > 1;
+  final perShardConcurrency = parallelShards
+      ? max(1, shard.execution.concurrency ~/ shardProcesses)
+      : shard.execution.concurrency;
+  // The candidate checkout is always prepared: the isolated serial pass runs
+  // there after the shards. A parallel shard prepares its own scratch on top.
+  if (!await _prepareShardedPackageWorkspace(
+    shard: shard,
+    root: candidateRoot,
+    packageRelativePath: packageRelativePath,
+    baseCommand: baseCommand,
+    genL10nFirst: genL10nFirst,
+    recorder: recorder,
+  )) {
+    return false;
   }
   final testCommand = [...baseCommand, 'test', if (noPubOnShards) '--no-pub'];
   final partitions = <List<String>>[];
@@ -69,27 +189,74 @@ Future<bool> _runShardedPackageLane({
     partitions: partitions,
     labelPrefix: packageRelativePath,
   );
+  final scratchBase = parallelShards
+      ? p.join(testQueueJobTempDir(shard.tmpRoot, shard.job.id), 'shards')
+      : null;
   final executor = TestShardExecutor(
-    maxConcurrency: maxConcurrentShards,
+    maxConcurrency: shardProcesses,
     // Keep the pre-existing serial short circuit: a terminal shard failure
     // starts no further shard, and started shards still drain.
     stopStartingAfterFailure: true,
-    runShard: (plan) {
-      final execution = shard.execution;
-      shard.log(
-        '== ${plan.label}: ${plan.files.length} file(s), '
-        'concurrency ${execution.concurrency}'
-        '${execution.useNice ? ' nice ${execution.nice}' : ''} ==',
-      );
-      return shard.runFiles(
-        label: plan.label,
-        files: plan.files,
-        workingDirectory: packageDir,
-        commandPrefix: testCommand,
-        concurrency: execution.concurrency,
-        nice: execution.nice,
-        displayFile: (file) => '$packageRelativePath/$file',
-      );
+    runShard: (plan) async {
+      if (!parallelShards) {
+        return _runShardPlan(
+          shard: shard,
+          plan: plan,
+          packageDir: packageDir,
+          packageRelativePath: packageRelativePath,
+          testCommand: testCommand,
+          concurrency: perShardConcurrency,
+        );
+      }
+      final TestShardScratch scratch;
+      try {
+        scratch = await TestShardScratch.prepare(
+          sourceRoot: candidateRoot,
+          scratchBase: scratchBase!,
+          label:
+              '${packageRelativePath.replaceAll('/', '-')}-'
+              'shard-${plan.index + 1}',
+          relativeInputs: await _existingShardScratchInputs(
+            candidateRoot,
+            packageRelativePath,
+          ),
+        );
+      } on Object catch (error) {
+        shard.log('Shard isolation failed for ${plan.label}: $error');
+        return TestQueueShardRetryOutcome(
+          passed: false,
+          failingFiles: [plan.label],
+          summary: 'shard-isolation-failed',
+        );
+      }
+      try {
+        final scratchRecorder = _LaneRecorder();
+        if (!await _prepareShardedPackageWorkspace(
+          shard: shard,
+          root: scratch.root,
+          packageRelativePath: packageRelativePath,
+          baseCommand: baseCommand,
+          genL10nFirst: genL10nFirst,
+          recorder: scratchRecorder,
+        )) {
+          return TestQueueShardRetryOutcome(
+            passed: false,
+            failingFiles: [...scratchRecorder.failingFiles],
+            summary: scratchRecorder.summary,
+          );
+        }
+        return await _runShardPlan(
+          shard: shard,
+          plan: plan,
+          packageDir: p.join(scratch.root, packageRelativePath),
+          packageRelativePath: packageRelativePath,
+          testCommand: testCommand,
+          concurrency: perShardConcurrency,
+        );
+      } finally {
+        // The shard owns this root; dispose only after its run drained.
+        await scratch.dispose();
+      }
     },
   );
   final shardOutcomes = await executor.run(plans);
@@ -225,6 +392,7 @@ Future<bool> _runSanadDevLane(
     recorder: recorder,
     totalShards: 1,
     maxConcurrentShards: 1,
+    isolateShards: false,
   )) {
     return false;
   }
@@ -461,6 +629,7 @@ Future<_LaneRunResult> _runTestQueueLane({
   required TestQueueShardExecution execution,
   required Set<String> excludeFromAgent,
   required void Function(String message) log,
+  required bool isolateShards,
 }) async {
   final recorder = _LaneRecorder();
   final laneStarted = DateTime.now();
@@ -484,7 +653,8 @@ Future<_LaneRunResult> _runTestQueueLane({
         genL10nFirst: false,
         recorder: recorder,
         totalShards: 4,
-        maxConcurrentShards: 1,
+        maxConcurrentShards: laneShard.execution.shardConcurrency,
+        isolateShards: isolateShards,
         excludeFiles: excludeFromAgent,
       );
     case 'client':
@@ -495,7 +665,8 @@ Future<_LaneRunResult> _runTestQueueLane({
         genL10nFirst: true,
         recorder: recorder,
         totalShards: 4,
-        maxConcurrentShards: 1,
+        maxConcurrentShards: laneShard.execution.shardConcurrency,
+        isolateShards: isolateShards,
         noPubOnShards: true,
       );
       if (passed) {
@@ -531,6 +702,7 @@ Future<List<_LaneRunResult>> _runTestQueueLaneGroup({
   required TestQueueShardExecution execution,
   required Set<String> excludeFromAgent,
   required void Function(String message) log,
+  required bool isolateShards,
 }) async {
   final results = <_LaneRunResult>[];
   for (final lane in group) {
@@ -541,6 +713,7 @@ Future<List<_LaneRunResult>> _runTestQueueLaneGroup({
       execution: execution,
       excludeFromAgent: excludeFromAgent,
       log: log,
+      isolateShards: isolateShards,
     );
     results.add(result);
     if (!result.passed) break;
@@ -557,35 +730,98 @@ Future<TestQueueLaneOutcome> executeTestQueueLanes({
   required List<String> lanes,
   required void Function(String message) log,
   TestQueueSystemCapacity Function()? capacityReader,
+  TestAdmissionWaitPolicy admissionWait = const TestAdmissionWaitPolicy(),
+  TestAdmissionLedger? admissionLedger,
+  DateTime Function()? now,
+  bool isolateShards = false,
 }) async {
   final laneInputsText = await _candidateLaneInputsText(context);
   final nativeTestFiles = testQueueNativeTestEntries(laneInputsText).toSet();
   final excludeFromAgent = lanes.contains('native-stt')
       ? nativeTestFiles
       : const <String>{};
-  final admission = TestQueueExecutionAdmission(
-    readCapacity: capacityReader ?? readTestQueueSystemCapacity,
-    costTable: testAdmissionQueueCostTable,
-    proposals: [
-      TestAdmissionProposal(
-        kind: lanes.contains('client') ? 'client' : 'agent',
-      ),
-    ],
+  final capacity = capacityReader ?? readTestQueueSystemCapacity;
+  // One owner-only ledger for this OS user, shared by the queue and the shared
+  // runner. Tests inject a throwaway root; production resolves the real home.
+  final ledger =
+      admissionLedger ??
+      TestAdmissionLedger(
+        root: resolveTestAdmissionLedgerRoot(Platform.environment),
+        readCapacity: capacity,
+        costTable: testAdmissionQueueCostTable,
+        // One transaction per outer sample: the outer wait owns the backoff.
+        retry: const TestAdmissionRetry(attempts: 1),
+        sleep: admissionWait.sleep,
+        now: now,
+        log: log,
+      );
+  final kind = lanes.contains('client') ? 'client' : 'agent';
+  final runId =
+      'test-queue-${job.id}-$pid-'
+      '${(now ?? DateTime.now)().microsecondsSinceEpoch}';
+  // Pressure, load and outstanding reservations are transient: keep the
+  // request's place and wait with a periodic notice up to the documented
+  // maximum instead of failing the job after a few samples.
+  final lease = await waitForTestQueueAdmission<TestAdmissionLedgerLease>(
+    attempt: () async {
+      final outcome = await ledger.admit(
+        runId: runId,
+        kind: kind,
+        proposals: [TestAdmissionProposal(kind: kind)],
+        // Keep the pending ticket across samples so the common pending order
+        // gives this request its turn instead of letting small grants jump it.
+        retainPending: true,
+      );
+      return (value: outcome.lease, waitReason: outcome.waitReason);
+    },
     log: log,
+    policy: admissionWait,
   );
-  final decision = await waitForTestAdmission(sample: admission.resolve);
-  final execution = testQueueShardExecutionFromAdmission(decision);
-  if (execution.denied) {
-    log('Test admission denied: ${execution.waitReason}');
+  if (lease == null) {
+    try {
+      await ledger.releasePending(runId);
+    } on Object {
+      // The pending TTL reclaims an abandoned place anyway.
+    }
+    log(
+      'Test admission stayed denied up to the documented maximum; '
+      'blocking the job instead of failing it.',
+    );
     return TestQueueLaneOutcome(
       passed: false,
+      blocked: true,
       flakes: const [],
       failingFiles: const [],
       unverified: const [],
       laneDurationsMs: const {},
-      summary: 'capacity-denied',
+      summary: 'capacity-unavailable',
     );
   }
+  final outcome = await _runAdmittedTestQueueLanes(
+    context: context,
+    job: job,
+    lanes: lanes,
+    execution: testQueueShardExecutionFromAdmission(lease.grant),
+    excludeFromAgent: excludeFromAgent,
+    log: log,
+    isolateShards: isolateShards,
+  );
+  // The lane executor drained every owned child before returning, so the
+  // durable charge is released only on that verified completion. A thrown or
+  // killed job keeps its reservation for owner-gone reclaim or the stale TTL.
+  await lease.release();
+  return outcome;
+}
+
+Future<TestQueueLaneOutcome> _runAdmittedTestQueueLanes({
+  required TestQueueContext context,
+  required TestQueueJob job,
+  required List<String> lanes,
+  required TestQueueShardExecution execution,
+  required Set<String> excludeFromAgent,
+  required void Function(String message) log,
+  required bool isolateShards,
+}) async {
   final results = <String, _LaneRunResult>{};
   if (testQueueLanesRunConcurrently(execution)) {
     final groups = testQueueLaneConcurrencyGroups(lanes);
@@ -599,6 +835,7 @@ Future<TestQueueLaneOutcome> executeTestQueueLanes({
           execution: budgets[index],
           excludeFromAgent: excludeFromAgent,
           log: log,
+          isolateShards: isolateShards,
         ),
     ]);
     for (final group in groupResults) {
@@ -615,6 +852,7 @@ Future<TestQueueLaneOutcome> executeTestQueueLanes({
         execution: execution,
         excludeFromAgent: excludeFromAgent,
         log: log,
+        isolateShards: isolateShards,
       );
       results[lane] = result;
       if (!result.passed) break;

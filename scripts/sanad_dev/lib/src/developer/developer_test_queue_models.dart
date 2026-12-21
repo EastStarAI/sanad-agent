@@ -301,6 +301,7 @@ class TestQueueShardExecution {
     required this.nice,
     this.runLanesSequentially = false,
     this.waitReason,
+    this.shardConcurrency = 1,
   });
 
   final int concurrency;
@@ -310,6 +311,13 @@ class TestQueueShardExecution {
   /// Set when admission denied the work: [concurrency] is zero and no test may
   /// start until a later sample admits.
   final String? waitReason;
+
+  /// Concurrent shard processes allowed inside one lane.
+  ///
+  /// More than one is legal only because every shard runs in its own disposable
+  /// scratch copy (T22a isolation); the per-shard tester concurrency is
+  /// [concurrency] divided by this cap, so the lane never exceeds its budget.
+  final int shardConcurrency;
 
   bool get useNice => nice > 0;
 
@@ -336,6 +344,7 @@ TestQueueShardExecution testQueueShardExecutionFromAdmission(
     concurrency: decision.workers,
     nice: 0,
     runLanesSequentially: decision.runs < 2,
+    shardConcurrency: decision.runs < 1 ? 1 : decision.runs,
   );
 }
 
@@ -420,7 +429,9 @@ List<List<String>> testQueueLaneConcurrencyGroups(List<String> lanes) {
 ///
 /// The first group (normally the heavy agent/client lane) keeps every worker
 /// left after each secondary group gets one, so total active test processes
-/// never exceed the admission budget.
+/// never exceed the admission budget. Shard fan-out stays 1 for every group
+/// here: with lanes running side by side the budget is already shared, so a
+/// lane only parallelizes its shards when it owns the whole budget alone.
 List<TestQueueShardExecution> testQueueLaneGroupExecutions(
   List<List<String>> groups,
   TestQueueShardExecution execution,

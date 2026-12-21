@@ -1,7 +1,7 @@
 part of '../../sanad_dev_cli.dart';
 
 /// Where a memory-headroom sample came from.
-enum TestQueueMemorySource { unknown, linuxMemAvailable, macosFreeInactive }
+enum TestQueueMemorySource { unknown, linuxMemAvailable, macosReclaimable }
 
 /// One pre-start capacity sample.
 ///
@@ -75,11 +75,12 @@ double? parseLoadAverage(String text) {
   return (total: read('MemTotal'), available: read('MemAvailable'));
 }
 
-/// Conservative macOS headroom: validated free + inactive pages at the page
-/// size `vm_stat` reports.
+/// Conservative macOS headroom floor: validated free + inactive pages at the
+/// page size `vm_stat` reports.
 ///
-/// The page size is required (never guessed), both page counts must exist, and
-/// speculative or purgeable pages are not added because they may overlap.
+/// The page size is required (never guessed) and both page counts must exist.
+/// This is only the floor of [macOsAvailableMemoryBytes]: purgeable pages are
+/// not added because they may overlap the inactive queue.
 int? parseMacOsVmStatHeadroom(String text) {
   final pageSizeMatch = RegExp(r'page size of (\d+) bytes').firstMatch(text);
   final pageSize = int.tryParse(pageSizeMatch?.group(1) ?? '');
@@ -102,12 +103,53 @@ int? parseMacOsMemoryPressureLevel(String text) {
   return value;
 }
 
+/// Parses `kern.memorystatus_level`: the kernel's available-memory
+/// percentage, printed by `memory_pressure(8)` as
+/// "System-wide memory free percentage". Malformed or out-of-range input is
+/// unknown.
+int? parseMacOsMemoryStatusLevel(String text) {
+  final value = int.tryParse(text.trim());
+  if (value == null || value < 0 || value > 100) return null;
+  return value;
+}
+
+/// macOS available memory for admission: the kernel's reclaimable-aware
+/// figure, never below the validated `vm_stat` floor.
+///
+/// The kernel computes `kern.memorystatus_level` as
+/// `memorystatus_available_pages * 100 / total_pages`, where on macOS the
+/// available pages are `active + inactive + free + speculative`
+/// (`AVAILABLE_NON_COMPRESSED_MEMORY` in `osfmk/vm/vm_page.h`, applied by
+/// `vm_pressure_response` in `osfmk/vm/vm_pageout.c`); `memory_pressure(8)`
+/// prints that level. The level is an integer percentage refreshed by pageout
+/// activity, so the byte-precise free + inactive sum from `vm_stat` stays as a
+/// floor: a stale-low level can only fall back to it, and a missing level uses
+/// it entirely. A missing `vm_stat` reading stays unknown; the level alone is
+/// never accepted as a validated sample.
+int? macOsAvailableMemoryBytes({
+  required int? vmStatHeadroomBytes,
+  required int? memoryStatusLevel,
+  required int? totalMemoryBytes,
+}) {
+  if (vmStatHeadroomBytes == null) return null;
+  final level = memoryStatusLevel;
+  final total = totalMemoryBytes;
+  if (level == null || level < 0 || total == null || total <= 0) {
+    return vmStatHeadroomBytes;
+  }
+  final levelBytes = total * level ~/ 100;
+  return max(vmStatHeadroomBytes, levelBytes);
+}
+
 /// Samples machine capacity for admission decisions.
 ///
 /// Linux uses `/proc/loadavg` and `MemAvailable`; macOS uses `vm.loadavg`,
-/// `hw.memsize`, validated free + inactive pages and the memory-pressure level.
-/// A failed, missing or malformed probe records a problem and leaves the value
-/// null so admission fails closed with a clear reason and bounded retry.
+/// `hw.memsize`, [macOsAvailableMemoryBytes] (the kernel's available-memory
+/// level over the validated free + inactive floor) and the memory-pressure
+/// level as a separate veto. A failed, missing or malformed required probe
+/// records a problem and leaves the value null so admission fails closed with
+/// a clear reason and bounded retry; a missing optional level only falls back
+/// to the floor.
 TestQueueSystemCapacity readTestQueueSystemCapacity() {
   final cores = Platform.numberOfProcessors < 1
       ? 1
@@ -151,11 +193,28 @@ TestQueueSystemCapacity readTestQueueSystemCapacity() {
       if (totalMemory == null) problems.add('total-memory-unavailable');
 
       final vmStat = Process.runSync('vm_stat', const []);
-      if (vmStat.exitCode == 0) {
-        freeMemory = parseMacOsVmStatHeadroom(vmStat.stdout.toString());
-        if (freeMemory != null) {
-          memorySource = TestQueueMemorySource.macosFreeInactive;
-        }
+      final vmStatHeadroom = vmStat.exitCode == 0
+          ? parseMacOsVmStatHeadroom(vmStat.stdout.toString())
+          : null;
+      // The kernel's own available-memory percentage. It is optional: the
+      // validated vm_stat floor remains a usable reading without it.
+      int? memoryLevel;
+      final levelResult = Process.runSync('sysctl', [
+        '-n',
+        'kern.memorystatus_level',
+      ]);
+      if (levelResult.exitCode == 0) {
+        memoryLevel = parseMacOsMemoryStatusLevel(
+          levelResult.stdout.toString(),
+        );
+      }
+      freeMemory = macOsAvailableMemoryBytes(
+        vmStatHeadroomBytes: vmStatHeadroom,
+        memoryStatusLevel: memoryLevel,
+        totalMemoryBytes: totalMemory,
+      );
+      if (freeMemory != null) {
+        memorySource = TestQueueMemorySource.macosReclaimable;
       }
       if (freeMemory == null) problems.add('free-memory-unavailable');
 
@@ -191,6 +250,11 @@ TestQueueSystemCapacity readTestQueueSystemCapacity() {
 const int testAdmissionMinimumReserveBytes = 2 * 1024 * 1024 * 1024;
 
 /// Share of physical memory kept in reserve for the OS and other work.
+///
+/// The reserve is proportional, not fixed: 20% of 16 GiB is 3,435,973,837
+/// bytes (the `memory_reserve` recorded in queue jobs 38/40), and 20% of
+/// 8 GiB would be below [testAdmissionMinimumReserveBytes], so small machines
+/// keep the 2 GiB floor instead.
 const double testAdmissionReserveFraction = 0.20;
 
 /// Provisional lower-bound cost of one client test process.
@@ -528,6 +592,99 @@ class TestAdmissionRetry {
 
   final int attempts;
   final Duration delay;
+}
+
+/// Documented maximum one waiting admission request may hold the queue.
+///
+/// Every reason to wait here (memory pressure, load, outstanding reservations,
+/// an unreadable probe) is transient, so a request keeps its place and waits
+/// instead of failing the job. Past this bound the caller records a `blocked`
+/// outcome, never a test failure.
+const Duration testQueueAdmissionWaitLimit = Duration(minutes: 10);
+
+/// How often a still-waiting request repeats its notice after the first one.
+const Duration testQueueAdmissionNoticeInterval = Duration(seconds: 30);
+
+/// First backoff between admission samples.
+const Duration testQueueAdmissionInitialDelay = Duration(seconds: 2);
+
+/// Cap of the exponential admission backoff.
+const Duration testQueueAdmissionMaxDelay = Duration(seconds: 30);
+
+/// Injectable seams and bounds for one waiting admission.
+///
+/// Tests pass a fake [now] and a [sleep] that advances it, so no test sleeps
+/// through the production backoff. A [sleep] that does not advance [now] would
+/// spin forever; the two seams always travel together.
+class TestAdmissionWaitPolicy {
+  const TestAdmissionWaitPolicy({
+    this.limit = testQueueAdmissionWaitLimit,
+    this.noticeInterval = testQueueAdmissionNoticeInterval,
+    this.initialDelay = testQueueAdmissionInitialDelay,
+    this.maxDelay = testQueueAdmissionMaxDelay,
+    this.sleep,
+    this.now,
+  });
+
+  final Duration limit;
+  final Duration noticeInterval;
+  final Duration initialDelay;
+  final Duration maxDelay;
+  final Future<void> Function(Duration duration)? sleep;
+  final DateTime Function()? now;
+
+  Future<void> wait(Duration duration) =>
+      (sleep ?? Future<void>.delayed)(duration);
+
+  DateTime clock() => (now ?? DateTime.now)();
+}
+
+String _formatAdmissionElapsed(Duration duration) {
+  final seconds = duration.inSeconds < 0 ? 0 : duration.inSeconds;
+  final minutes = seconds ~/ 60;
+  final rest = (seconds % 60).toString().padLeft(2, '0');
+  return '${minutes}m${rest}s';
+}
+
+/// Waits for admission with a first notice and then periodic ones, up to
+/// [TestAdmissionWaitPolicy.limit].
+///
+/// Returns the admitted value, or null when the documented maximum expired.
+/// The null result means `blocked`: the caller must never turn a transient
+/// capacity wait into a failed job. [attempt] returns the value when admitted
+/// and the current wait reason otherwise.
+Future<T?> waitForTestQueueAdmission<T>({
+  required FutureOr<({T? value, String? waitReason})> Function() attempt,
+  required void Function(String message) log,
+  TestAdmissionWaitPolicy policy = const TestAdmissionWaitPolicy(),
+}) async {
+  final started = policy.clock();
+  var delay = policy.initialDelay;
+  var nextNotice = Duration.zero;
+  while (true) {
+    final result = await attempt();
+    final value = result.value;
+    if (value != null) return value;
+    final reason = result.waitReason ?? 'no-capacity';
+    final elapsed = policy.clock().difference(started);
+    if (elapsed >= policy.limit) {
+      log(
+        'test admission gave up after ${_formatAdmissionElapsed(elapsed)} '
+        '(limit ${_formatAdmissionElapsed(policy.limit)}): $reason',
+      );
+      return null;
+    }
+    if (elapsed >= nextNotice) {
+      log(
+        'test admission waiting ${_formatAdmissionElapsed(elapsed)} of '
+        '${_formatAdmissionElapsed(policy.limit)}: $reason',
+      );
+      nextNotice = elapsed + policy.noticeInterval;
+    }
+    final remaining = policy.limit - elapsed;
+    await policy.wait(delay < remaining ? delay : remaining);
+    delay = delay * 2 > policy.maxDelay ? policy.maxDelay : delay * 2;
+  }
 }
 
 /// Samples until admitted or the bounded attempt count is spent.

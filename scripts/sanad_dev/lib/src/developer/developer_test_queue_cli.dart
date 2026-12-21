@@ -174,7 +174,27 @@ Future<void> _handleTestQueueRun(
   await readTestQueueTmpRoot(context);
   final status = await runTestQueueWorker(
     context,
-    laneExecutor: executeTestQueueLanes,
+    // The queue owns a disposable candidate checkout, so file shards may run
+    // in parallel behind per-shard scratch isolation.
+    laneExecutor:
+        ({
+          required context,
+          required job,
+          required candidateWorktree,
+          required baseSha,
+          required candidateSha,
+          required lanes,
+          required log,
+        }) => executeTestQueueLanes(
+          context: context,
+          job: job,
+          candidateWorktree: candidateWorktree,
+          baseSha: baseSha,
+          candidateSha: candidateSha,
+          lanes: lanes,
+          log: log,
+          isolateShards: true,
+        ),
     log: print,
     logError: stderr.writeln,
   );
