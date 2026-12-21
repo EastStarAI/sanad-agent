@@ -1,9 +1,9 @@
 ---
 title: "Task 142 T23 — Supervisor External Event Source"
 description: "One generic `watch --external` source in the delegate-task-supervisor: read one-line events from a command or file, merge them with local agent events under the D49 three-level priority order, and keep local events flowing when the source fails or exits."
-status: active
-current_gate: G5
-remaining_estimate: "G4 skill docs; G5 verification and delivery"
+status: done
+current_gate: "G5 complete"
+remaining_estimate: "none"
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 size: M
@@ -100,41 +100,41 @@ exits, or restarts.
   another document.
 
 ### G5 — Verification and delivery (15–30 min)
-- [ ] `node --test test/*_test.mjs` in `.agents/skills/delegate-task-supervisor/` (green; the
+- [x] `node --test test/*_test.mjs` in `.agents/skills/delegate-task-supervisor/` (green; the
   known pre-existing full-suite flake is rerun alone and reported if it reappears).
-- [ ] `fvm dart run tool/generate_bundled_skills.dart --check` and its focused test from
+- [x] `fvm dart run tool/generate_bundled_skills.dart --check` and its focused test from
   `agent/` (regenerate in the same change because this skill is bundled).
-- [ ] `LANG=en_US.UTF-8 ruby scripts/community/validate_governance.rb` and
+- [x] `LANG=en_US.UTF-8 ruby scripts/community/validate_governance.rb` and
   `git diff --check`.
-- [ ] Merge the latest `plan/142-agentic-workflow`, move this file to
+- [x] Merge the latest `plan/142-agentic-workflow`, move this file to
   `docs/plans/tasks/done/`, update `docs/llms.txt` if its entry exists, write `REPORT.md`,
   and push the branch to `gitlab`.
 
 ## Acceptance Criteria
 
-- [ ] Given a command source printing `op: #7 ...` and `op: #9 ...` while card 7 is marked
+- [x] Given a command source printing `op: #7 ...` and `op: #9 ...` while card 7 is marked
   running, when watch merges them, then #7 prints at once as level 1 and #9 is held as new
   external work (level 3), never dropped.
-- [ ] Given a local action-needed journal event and external lines in one cycle, when watch
+- [x] Given a local action-needed journal event and external lines in one cycle, when watch
   prints, then the local event and running-work external line come before the level-3 batch.
-- [ ] Given level-3 lines held while local work is busy, when a seat is free, the local cycle
+- [x] Given level-3 lines held while local work is busy, when a seat is free, the local cycle
   is quiet, or 10 minutes pass, then the batch prints; a watcher that exits first flushes it.
-- [ ] Given an external source that exits or cannot start, when watch keeps running, then
+- [x] Given an external source that exits or cannot start, when watch keeps running, then
   each failure prints one clear notice, restarts are bounded with backoff, and local agent
   events still print unaffected.
-- [ ] Given a file source, when the watcher restarts, then it resumes at the persisted
+- [x] Given a file source, when the watcher restarts, then it resumes at the persisted
   offset instead of replaying settled lines.
-- [ ] Given no `--external`, then watch output, cursor, and exit behavior are unchanged.
-- [ ] The supervisor contains no tracker-specific code, product name, identifier, or
+- [x] Given no `--external`, then watch output, cursor, and exit behavior are unchanged.
+- [x] The supervisor contains no tracker-specific code, product name, identifier, or
   endpoint.
 
 ## Definition of Done
 
-- [ ] Supervisor tests, bundled-skills generator `--check` plus its test, governance
+- [x] Supervisor tests, bundled-skills generator `--check` plus its test, governance
   validation, and `git diff --check` pass; no absolute path in code or docs.
-- [ ] The bundled generated skills output is regenerated in the same change.
-- [ ] Skill documentation updated in one place; no tracker product or identifier named.
-- [ ] Task file moved to `docs/plans/tasks/done/` and the branch backed up to `gitlab`.
+- [x] The bundled generated skills output is regenerated in the same change.
+- [x] Skill documentation updated in one place; no tracker product or identifier named.
+- [x] Task file moved to `docs/plans/tasks/done/` and the branch backed up to `gitlab`.
 
 ## Timing
 
