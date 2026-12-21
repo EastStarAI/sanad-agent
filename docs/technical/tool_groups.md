@@ -62,7 +62,7 @@ Version 2 stores four sets under the same block:
 {
   "tool_groups": {
     "version": 2,
-    "disabled_groups": ["shell"],
+    "disabled": ["shell"],
     "disabled_tools": ["view_image"],
     "disabled_skills": ["release-notes"],
     "disabled_connectors": ["github"]
@@ -96,6 +96,8 @@ tool is ever invisible to the surface.
 | `host_platform` | per tool | host discovery and client-provided platform tools |
 | `discovery` | all together | `tool_search`, `tool_describe`, `tool_call` |
 | `other` | per tool | tools no named group placed |
+
+Every group, including the `other` catch-all, starts enabled: the document stores only what was switched off, so an empty policy is the default-on posture and a group appears disabled only because a scope recorded it.
 
 Connectors are not agent-owned groups. A connector's row is the MCP server
 namespace, and its own `enabled` flag and `disabledTools` list stay with the

@@ -79,9 +79,9 @@ class CapabilityToolGroupDetail extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     final state = _isComputerUse ? computerUse : null;
-    final memberOn = row.isConnector
+    final memberOn = row.isConnector && workspaceScope
         ? row.workspaceEnabled
-        : (workspaceScope ? row.workspaceEnabled : row.globalEnabled);
+        : (workspaceScope ? row.enabled : row.globalEnabled);
     return Column(
       key: const Key('capabilities_tool_group_detail'),
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -153,7 +153,9 @@ class CapabilityToolGroupDetail extends StatelessWidget {
                       ? l10n.capabilitiesToolGroupWorkspaceSwitchNote
                       : l10n.capabilitiesToolGroupGlobalSwitchNote),
           ),
-          value: row.isConnector ? memberOn : _switchValue,
+          value: row.isConnector && workspaceScope
+              ? row.workspaceEnabled
+              : _switchValue,
           onChanged: _canToggleRow
               ? (value) => unawaited(
                   row.isConnector ? onConnectorToggle!(value) : onToggle(value),

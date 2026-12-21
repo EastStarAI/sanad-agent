@@ -315,7 +315,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     selected,
                     activeDevice,
                     selectedWorkspace,
-                    workspaces.isEmpty ? null : workspaces.first,
                   );
 
                   if (compact) {
@@ -403,7 +402,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     DeviceConfig? selected,
     DeviceConfig? activeDevice,
     DeviceWorkspace? workspace,
-    DeviceWorkspace? fallbackWorkspace,
   ) {
     if (_destination == SettingsDestination.profile) return const ProfilePage();
     if (_destination == SettingsDestination.general) return const GeneralPage();

@@ -28,6 +28,15 @@ enum ToolGroupControlKind {
       value == 'all_together' ? allTogether : perTool;
 }
 
+/// What one member key addresses: an ordinary tool, or an installed skill.
+enum ToolGroupMemberKind {
+  tool,
+  skill;
+
+  static ToolGroupMemberKind fromWire(Object? value) =>
+      value == 'skill' ? skill : tool;
+}
+
 /// One member key of a group: a tool, or an installed skill under `skills`.
 class ToolGroupMemberEntry {
   const ToolGroupMemberEntry({
@@ -37,9 +46,13 @@ class ToolGroupMemberEntry {
     required this.workspaceEnabled,
     required this.locked,
     required this.editable,
+    this.kind = ToolGroupMemberKind.tool,
   });
 
   final String id;
+
+  /// Whether this key is written as a tool or as a skill.
+  final ToolGroupMemberKind kind;
 
   /// Effective state in the inspected scope.
   final bool enabled;
@@ -59,6 +72,7 @@ class ToolGroupMemberEntry {
   factory ToolGroupMemberEntry.fromJson(Map<String, dynamic> json) =>
       ToolGroupMemberEntry(
         id: json['id']?.toString() ?? '',
+        kind: ToolGroupMemberKind.fromWire(json['kind']),
         enabled: json['enabled'] == true,
         globalEnabled: json['global_enabled'] == true,
         workspaceEnabled: json['workspace_enabled'] != false,

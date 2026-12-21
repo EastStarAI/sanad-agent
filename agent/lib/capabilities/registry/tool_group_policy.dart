@@ -101,13 +101,13 @@ class ToolGroupPolicy {
       !failClosed && !disabledSkills.contains(skillName.trim());
 
   /// Whether [serverName]'s connector is enabled in this scope.
+  ///
+  /// A document this build cannot honour (a newer version or a malformed
+  /// shape) reports every connector off, exactly as it reports every group and
+  /// member off. Connector configuration is untouched; only offering and
+  /// execution are narrowed.
   bool isConnectorEnabled(String serverName) =>
-      !disabledConnectors.contains(serverName.trim());
-
-  /// Whether the tool family [groupId] is globally enabled, ignoring this
-  /// document's fail-closed state. Used by the projection to explain a scope.
-  bool isGroupStoredEnabled(String groupId) =>
-      !disabledGroups.contains(groupId.trim());
+      !failClosed && !disabledConnectors.contains(serverName.trim());
 
   /// Whether a tool with [spec] may run.
   ///
@@ -116,9 +116,9 @@ class ToolGroupPolicy {
   /// per-tool group also honours the member's own key, while an all-together
   /// group is decided by the group alone.
   bool allowsSpec(LocalToolSpec spec) {
+    if (failClosed) return false;
     final connector = ToolGroups.connectorName(spec);
     if (connector != null) return isConnectorEnabled(connector);
-    if (failClosed) return false;
     final group = ToolGroups.groupForSpec(spec);
     if (group == null) return true;
     if (!isGroupEnabled(group.id)) return false;

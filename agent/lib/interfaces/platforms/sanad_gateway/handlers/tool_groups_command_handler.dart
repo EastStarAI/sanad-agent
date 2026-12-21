@@ -39,6 +39,7 @@ class ToolGroupsCommandHandler {
       global: global,
       local: local,
       canWrite: _canWrite(authority, scope, workspace, global, local),
+      owner: authority.isOwner,
     );
     return buildAgentEventEnvelope(
       CanonicalEvent(
@@ -160,6 +161,7 @@ class ToolGroupsCommandHandler {
       global: global,
       local: local,
       canWrite: true,
+      owner: authority.isOwner,
     );
     return buildAgentEventEnvelope(
       CanonicalEvent(
@@ -178,20 +180,38 @@ class ToolGroupsCommandHandler {
 
   /// The readable projection of one scope.
   ///
-  /// Member counts come from the declared inventory; enforcement itself always
-  /// classifies the live tool specification. Dynamic members (installed skills,
-  /// connectors, platform tools) are counted from the live inventories.
+  /// Membership starts from the declared built-in inventory and then follows
+  /// the live sources this gateway holds without a turn: installed skills, MCP
+  /// tool specifications, and the connector configurations. `other` is a
+  /// catch-all, so a live specification this build cannot place is counted
+  /// there instead of disappearing. `host_capability_discovery` is counted only
+  /// where the catalog can actually offer it: a resolved workspace turn by a
+  /// device owner. The remaining policy gate stays in the catalog, which owns
+  /// the turn request.
   Future<Map<String, dynamic>> _project({
     required ToolControlScope scope,
     required _WorkspaceTarget workspace,
     required ToolGroupPolicy global,
     required ToolGroupPolicy local,
     required bool canWrite,
+    required bool owner,
   }) async {
     final effective = global.narrowedBy(local);
     final skills = await _skillEntries(workspace.id);
     final servers = await _connectorEntries(workspace.path);
     final isWorkspace = scope == ToolControlScope.workspace;
+    final liveNamesByGroup = <String, Set<String>>{};
+    if (workspace.path != null) {
+      final specs = await _runtimeService.mcpRuntimeManager.listToolSpecs(
+        workspacePath: workspace.path,
+      );
+      for (final spec in specs) {
+        final groupId = ToolGroups.groupIdForSpec(spec);
+        if (groupId == null) continue;
+        (liveNamesByGroup[groupId] ??= <String>{}).add(spec.name);
+      }
+    }
+    final hostDiscoveryAvailable = workspace.path != null && owner;
 
     return {
       'scope': scope.name,
@@ -210,6 +230,8 @@ class ToolGroupsCommandHandler {
             effective: effective,
             workspaceScope: isWorkspace,
             skills: skills,
+            liveNames: liveNamesByGroup[group.id] ?? const <String>{},
+            hostDiscoveryAvailable: hostDiscoveryAvailable,
           ),
       ],
       'connectors': [
@@ -240,8 +262,10 @@ class ToolGroupsCommandHandler {
     required ToolGroupPolicy effective,
     required bool workspaceScope,
     required List<_SkillEntry> skills,
+    required Set<String> liveNames,
+    required bool hostDiscoveryAvailable,
   }) {
-    final memberIds = <String>[
+    final memberIds = <String>{
       for (final entry in ToolGroups.declaredTools.entries)
         if (ToolGroups.groupIdForSpec(
               ToolGroups.declaredSpec(entry.key, entry.value),
@@ -250,12 +274,24 @@ class ToolGroupsCommandHandler {
           entry.key,
       if (group.id == ToolGroups.skills)
         for (final skill in skills) skill.name,
-    ];
+      ...liveNames,
+    };
+    if (group.id == ToolGroups.hostPlatform && !hostDiscoveryAvailable) {
+      memberIds.remove('host_capability_discovery');
+    }
+    final skillMembers = group.id == ToolGroups.skills
+        ? skills.map((skill) => skill.name).toSet()
+        : const <String>{};
     final tools = <Map<String, dynamic>>[
       for (final id in memberIds)
         _projectTool(
           group: group,
           id: id,
+          // A member of the skills group is either the skill-load tool or one
+          // installed skill, and the write target differs between them.
+          kind: skillMembers.contains(id)
+              ? ToolControlTarget.skill
+              : ToolControlTarget.tool,
           global: global,
           local: local,
           workspaceScope: workspaceScope,
@@ -281,18 +317,26 @@ class ToolGroupsCommandHandler {
   Map<String, dynamic> _projectTool({
     required ToolGroupDefinition group,
     required String id,
+    required ToolControlTarget kind,
     required ToolGroupPolicy global,
     required ToolGroupPolicy local,
     required bool workspaceScope,
   }) {
     final globalEnabled =
         global.isGroupEnabled(group.id) &&
-        (group.isAllTogether || global.isToolKeyEnabled(id));
+        (group.isAllTogether ||
+            (kind == ToolControlTarget.skill
+                ? global.isSkillKeyEnabled(id)
+                : global.isToolKeyEnabled(id)));
     final localEnabled =
         local.isGroupEnabled(group.id) &&
-        (group.isAllTogether || local.isToolKeyEnabled(id));
+        (group.isAllTogether ||
+            (kind == ToolControlTarget.skill
+                ? local.isSkillKeyEnabled(id)
+                : local.isToolKeyEnabled(id)));
     return {
       'id': id,
+      'kind': kind.name,
       'enabled': globalEnabled && localEnabled,
       'global_enabled': globalEnabled,
       'workspace_enabled': localEnabled,

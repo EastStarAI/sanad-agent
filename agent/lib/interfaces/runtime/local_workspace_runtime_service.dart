@@ -545,12 +545,15 @@ class LocalWorkspaceRuntimeService {
     final workspacePath = workspaceId == null
         ? null
         : await _resolveWorkspacePath(workspaceId);
+    final policy = await _toolGroupStore.read(workspacePath);
     final skillsReport = await _skillRegistry.list(
       workspacePath: workspacePath,
       includeShadowed: false,
+      skillsEnabled: policy.isGroupEnabled(ToolGroups.skills),
+      disabledSkills: policy.disabledSkills,
     );
     final skillCommands = skillsReport.skills
-        .where((entry) => entry.active)
+        .where((entry) => entry.active && entry.available)
         .map(
           (entry) => <String, dynamic>{
             'command': entry.name,
@@ -629,7 +632,9 @@ class LocalWorkspaceRuntimeService {
     required ToolGroupPolicy global,
     required ToolGroupPolicy local,
   }) {
-    final name = entry['name']?.toString() ?? '';
+    final name = SkillRegistry.canonicalSkillName(
+      entry['name']?.toString() ?? '',
+    );
     final globalEnabled =
         global.isGroupEnabled(ToolGroups.skills) &&
         global.isSkillKeyEnabled(name);
@@ -653,7 +658,11 @@ class LocalWorkspaceRuntimeService {
         workspacePath ??
         (workspaceId == null ? null : await _resolveWorkspacePath(workspaceId));
     final policy = await _toolGroupStore.read(resolvedWorkspacePath);
-    if (!policy.allowsSkill(skill)) {
+    // A skill is resolved as a path, so `graphify/` and `graphify/.` are the
+    // same skill as `graphify`. The policy is asked about the canonical
+    // identity, never the raw alias.
+    final canonical = SkillRegistry.canonicalSkillName(skill);
+    if (!policy.allowsSkill(canonical)) {
       throw StateError("Skill '${skill.trim()}' is turned off.");
     }
     return _skillLoadService.load(

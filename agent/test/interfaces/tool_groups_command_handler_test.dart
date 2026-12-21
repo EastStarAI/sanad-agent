@@ -142,11 +142,23 @@ void main() {
             .map((tool) => tool['id']),
         containsAll(<String>['system_ask_user', 'system_request_secret']),
       );
+      // Host discovery is offered only on a workspace turn by a device
+      // owner, so a read that names no workspace does not count it.
+      expect(groupOf(payload, ToolGroups.hostPlatform)['tools'], isEmpty);
+    });
+
+    test('counts host discovery only for an owner workspace turn', () async {
+      final owned = await read(workspacePath: tempDir.path);
       expect(
-        groupOf(payload, ToolGroups.hostPlatform)['tools']
+        groupOf(owned, ToolGroups.hostPlatform)['tools']
             .map((tool) => tool['id']),
         contains('host_capability_discovery'),
       );
+      final unverified = await read(
+        workspacePath: tempDir.path,
+        owner: false,
+      );
+      expect(groupOf(unverified, ToolGroups.hostPlatform)['tools'], isEmpty);
     });
 
     test('an unverified caller sees state it cannot widen', () async {
@@ -287,6 +299,58 @@ void main() {
       expect(skill['enabled'], isFalse);
       expect(skill['global_enabled'], isTrue);
       expect(skill['workspace_enabled'], isFalse);
+      // A member of the skills group is either the skill-load tool or one
+      // installed skill, and the client needs that distinction to write the
+      // right key back.
+      final members = (groupOf(payload, ToolGroups.skills)['tools'] as List)
+          .cast<Map<String, dynamic>>();
+      expect(
+        members.firstWhere((member) => member['id'] == 'graphify')['kind'],
+        'skill',
+      );
+      expect(
+        members.firstWhere((member) => member['id'] == 'skill_load')['kind'],
+        'tool',
+      );
+    });
+
+    test('a connector switch reads the scope it writes', () async {
+      final workspaceDir = Directory('${tempDir.path}/ws-j')
+        ..createSync(recursive: true);
+      final settings = SanadSettingsStore(homeDirectoryPath: homeDir.path);
+      await settings.saveWorkspaceMcpConfigDocument(workspaceDir.path, {
+        'mcpServers': {
+          'demo': {'command': 'demo-server', 'enabled': true},
+        },
+      });
+
+      Map<String, dynamic> connectorOf(Map<String, dynamic> payload) =>
+          (payload['connectors'] as List)
+              .cast<Map<String, dynamic>>()
+              .firstWhere((entry) => entry['name'] == 'demo');
+
+      // A workspace switch reports the workspace's own state beside the
+      // untouched baseline.
+      final workspaceWrite = await write(
+        groupId: 'connector:demo',
+        connectorId: 'demo',
+        enabled: false,
+        workspacePath: workspaceDir.path,
+      );
+      expect(connectorOf(workspaceWrite)['global_enabled'], isTrue);
+      expect(connectorOf(workspaceWrite)['workspace_enabled'], isFalse);
+
+      // A global switch answers from the baseline, not from the workspace
+      // narrowing it happens to be shown beside.
+      final globalWrite = await write(
+        groupId: 'connector:demo',
+        connectorId: 'demo',
+        enabled: false,
+        scope: 'global',
+        workspacePath: workspaceDir.path,
+      );
+      expect(connectorOf(globalWrite)['global_enabled'], isFalse);
+      expect(connectorOf(globalWrite)['workspace_enabled'], isTrue);
     });
 
     test('a connector narrowing write never touches connector config', () async {

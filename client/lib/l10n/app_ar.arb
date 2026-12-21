@@ -337,6 +337,8 @@
   "mcpDisabled": "معطّل",
   "mcpEnable": "تفعيل",
   "mcpDisable": "تعطيل",
+  "mcpToggleServerSemantics": "{action} {name}",
+  "mcpServerStateSemantics": "{name}، {state}",
   "mcpExpand": "توسيع",
   "mcpCollapse": "طي",
   "mcpEdit": "تعديل",

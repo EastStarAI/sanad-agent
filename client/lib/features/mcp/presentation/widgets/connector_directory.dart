@@ -281,7 +281,7 @@ class ConnectorRowCard extends StatelessWidget {
     return Semantics(
       container: true,
       explicitChildNodes: true,
-      label: '${item.name}, $stateLabel',
+      label: l10n.mcpServerStateSemantics(item.name, stateLabel),
       child: Container(
         decoration: BoxDecoration(
           color: theme.colorScheme.surface,
@@ -477,9 +477,10 @@ class ConnectorRowCard extends StatelessWidget {
             children: [
               Semantics(
                 excludeSemantics: true,
-                label: item.enabled
-                    ? '${l10n.mcpDisable} ${item.name}'
-                    : '${l10n.mcpEnable} ${item.name}',
+                label: l10n.mcpToggleServerSemantics(
+                  item.enabled ? l10n.mcpDisable : l10n.mcpEnable,
+                  item.name,
+                ),
                 toggled: item.enabled,
                 child: Switch(
                   key: Key('connectors_enabled_${item.id}'),

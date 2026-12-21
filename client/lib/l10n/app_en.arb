@@ -387,6 +387,22 @@
   "mcpDisabled": "Disabled",
   "mcpEnable": "Enable",
   "mcpDisable": "Disable",
+  "mcpToggleServerSemantics": "{action} {name}",
+  "@mcpToggleServerSemantics": {
+    "description": "Accessibility label of the switch that enables or disables one connector, composed from the already-localized action and the server name.",
+    "placeholders": {
+      "action": {"type": "String"},
+      "name": {"type": "String"}
+    }
+  },
+  "mcpServerStateSemantics": "{name}, {state}",
+  "@mcpServerStateSemantics": {
+    "description": "Accessibility label of one connector row: its name followed by its connection state.",
+    "placeholders": {
+      "name": {"type": "String"},
+      "state": {"type": "String"}
+    }
+  },
   "mcpExpand": "Expand",
   "mcpCollapse": "Collapse",
   "mcpEdit": "Edit",

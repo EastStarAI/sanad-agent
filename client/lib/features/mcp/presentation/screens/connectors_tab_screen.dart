@@ -12,6 +12,7 @@ import 'package:sanad_client/features/mcp/domain/models/mcp_runtime_models.dart'
 import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
 import 'package:sanad_client/features/mcp/presentation/screens/add_mcp_server_screen.dart';
 import 'package:sanad_client/features/mcp/presentation/screens/mcp_server_management_screen.dart';
+import 'package:sanad_client/features/mcp/presentation/widgets/connector_authorization_flow.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_authorization_section.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_detail_dialog.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_directory.dart';
@@ -36,10 +37,22 @@ class ConnectorsTabScreen extends StatefulWidget {
   const ConnectorsTabScreen({
     super.key,
     required this.device,
+    this.workspaceId,
+    this.workspaceName,
     this.authorizationLauncher,
   });
 
   final DeviceConfig device;
+
+  /// The workspace whose connector configuration this surface manages.
+  ///
+  /// When null the surface manages the device-wide configuration. When set,
+  /// reads resolve the workspace overlay and new writes land in that workspace,
+  /// while a server already owned by the device keeps its device scope.
+  final String? workspaceId;
+
+  /// Display name of [workspaceId], used as the scope label of new servers.
+  final String? workspaceName;
 
   /// How this surface opens an authorization address.
   ///
@@ -53,15 +66,8 @@ class ConnectorsTabScreen extends StatefulWidget {
 }
 
 class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
-    with AutomaticKeepAliveClientMixin {
-  /// The daemon reports approval through a loopback callback, so the Client
-  /// polls the opaque flow instead of receiving a redirect itself.
-  static const Duration _oauthPollInterval = Duration(seconds: 2);
-
-  /// A bounded wait: ninety polls is three minutes, after which the user is
-  /// asked to retry rather than leaving a spinner on screen forever.
-  static const int _maxAuthorizationPolls = 90;
-
+    with AutomaticKeepAliveClientMixin
+    implements ConnectorAuthorizationHost {
   final TextEditingController _searchController = TextEditingController();
   final Map<String, ConnectorEntryState> _states = {};
   final Set<String> _cancelledAuthorizations = {};
@@ -87,6 +93,45 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
   @override
   bool get wantKeepAlive => true;
 
+  /// The workspace this surface reads, or null for the device-wide scope.
+  String? get _workspaceId {
+    final id = widget.workspaceId?.trim();
+    return id == null || id.isEmpty ? null : id;
+  }
+
+  /// The scope a new server write belongs to on this surface.
+  McpConfigScope get _defaultWriteScope =>
+      _workspaceId == null ? McpConfigScope.global : McpConfigScope.workspace;
+
+  /// The scope label shown when adding a server.
+  String _scopeLabel(BuildContext context) => _workspaceId == null
+      ? AppLocalizations.of(context)!.mcpScopeDevice
+      : (widget.workspaceName ?? AppLocalizations.of(context)!.workspaceLabel);
+
+  /// Where a write for [serverName] belongs.
+  ///
+  /// A server already configured device-wide is edited there even from a
+  /// workspace surface, so a toggle never copies the device configuration into
+  /// the workspace as an override. Everything else, including a new server,
+  /// belongs to the workspace when this surface is workspace-scoped.
+  ({McpConfigScope scope, String? workspaceId}) _writeTargetFor(
+    String serverName,
+  ) {
+    final workspaceId = _workspaceId;
+    if (workspaceId == null) {
+      return (scope: McpConfigScope.global, workspaceId: null);
+    }
+    final snapshot = _snapshot;
+    bool hasServer(McpRuntimeSection section) =>
+        section.servers.any((server) => server.name == serverName);
+    if (snapshot != null &&
+        !hasServer(snapshot.workspace) &&
+        hasServer(snapshot.global)) {
+      return (scope: McpConfigScope.global, workspaceId: null);
+    }
+    return (scope: McpConfigScope.workspace, workspaceId: workspaceId);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -96,6 +141,15 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
   @override
   void didUpdateWidget(ConnectorsTabScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.workspaceId != widget.workspaceId) {
+      _entries = const [];
+      _configs = const {};
+      _snapshot = null;
+      _reloadGate.reset();
+      _states.clear();
+      _startForDevice();
+      return;
+    }
     if (oldWidget.device.id != widget.device.id) {
       _entries = const [];
       _configs = const {};
@@ -139,8 +193,8 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
     final device = widget.device;
     try {
       final results = await Future.wait<Object>([
-        client.listConnectorCatalog(device: device),
-        client.listServers(device: device),
+        client.listConnectorCatalog(device: device, workspaceId: _workspaceId),
+        client.listServers(device: device, workspaceId: _workspaceId),
       ]);
       if (!mounted || widget.device.id != device.id) return;
       setState(() {
@@ -250,6 +304,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
     try {
       final result = await context.read<McpRuntimeClient>().listServers(
         device: widget.device,
+        workspaceId: _workspaceId,
       );
       if (!mounted) return;
       setState(() => _applyServerSnapshot(result));
@@ -295,9 +350,12 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
       (state) => state.copyWith(connecting: true, clearFailure: true),
     );
     try {
+      final target = _writeTargetFor(entry.id);
       final result = await context.read<McpRuntimeClient>().connectConnector(
         device: widget.device,
         entryId: entry.id,
+        scope: target.scope,
+        workspaceId: target.workspaceId,
         clientId: clientId,
         clientSecret: clientSecret,
       );
@@ -323,33 +381,12 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
   Future<void> _authorize(
     ConnectorListItem item,
     ConnectorConnectResult result,
-  ) async {
-    final flow = McpOAuthFlow.fromJson(result.oauth ?? const {});
-    _updateState(
-      item.key,
-      (state) => state.copyWith(
-        connecting: false,
-        authorizing: true,
-        clearFailure: true,
-      ),
-    );
-
-    final authorizationUrl = flow.authorizationUrl;
-    if (authorizationUrl != null &&
-        !await _openAuthorizationUrl(authorizationUrl)) {
-      // The host has no browser handler for the address. Aborting here would
-      // make a connectable connector unreachable on that host, so the address
-      // is handed to the user instead and the daemon flow stays pending for
-      // its own timeout.
-      if (!mounted) return;
-      await _authorizeFromAddress(item, result, flow, authorizationUrl);
-      return;
-    }
-
-    final current = await _pollAuthorization(item, flow);
-    if (!mounted || _cancelledAuthorizations.remove(item.key)) return;
-    await _resolveAuthorization(item, result, current);
-  }
+  ) => ConnectorAuthorizationFlow(
+    host: this,
+    item: item,
+    result: result,
+    cancelled: _cancelledAuthorizations,
+  ).run(context);
 
   /// Opens the authorization address in the host's browser.
   ///
@@ -368,120 +405,49 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
   static Future<bool> _launchInBrowser(Uri url) =>
       launchUrl(url, mode: LaunchMode.externalApplication);
 
-  /// Runs the sign-in when the browser could not be started.
-  ///
-  /// The flow is never re-started: the daemon keeps the pending flow this
-  /// connect already began, the address is shown, and every check re-reads
-  /// that same flow. Cancelling ends the daemon flow, so no pending
-  /// authorization outlives the prompt.
-  Future<void> _authorizeFromAddress(
-    ConnectorListItem item,
-    ConnectorConnectResult result,
-    McpOAuthFlow flow,
-    Uri authorizationUrl,
-  ) async {
-    final entry = item.catalogEntry!;
-    final client = context.read<McpRuntimeClient>();
-    final settled = await showDialog<McpOAuthFlow>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => ConnectorAuthorizationUrlDialog(
-        entryId: entry.id,
-        authorizationUrl: authorizationUrl,
-        onCheck: () => client.oauthStatus(
-          device: widget.device,
-          flowId: flow.flowId,
-        ),
-      ),
-    );
-    if (!mounted) return;
-    if (settled == null) {
-      await _abandonAuthorization(item, flow);
-      return;
-    }
-    await _resolveAuthorization(item, result, settled);
-  }
-
-  /// Ends an authorization the user closed from the address prompt.
-  ///
-  /// The prompt's address is the only handle the user had on a host without a
-  /// browser handler, so cancelling it also cancels the daemon flow instead of
-  /// leaving a listener and a pending state nothing here can resolve.
-  Future<void> _abandonAuthorization(
-    ConnectorListItem item,
-    McpOAuthFlow flow,
-  ) async {
-    _updateState(item.key, (state) => state.copyWith(authorizing: false));
-    try {
-      await context.read<McpRuntimeClient>().cancelOAuth(
-        device: widget.device,
-        flowId: flow.flowId,
-      );
-    } catch (_) {
-      // The daemon already dropped the flow (expired or cancelled elsewhere);
-      // this surface has stopped waiting, and there is nothing left to end.
-    }
-  }
-
-  /// Reads the daemon flow until it settles, the user cancels, or the bounded
-  /// wait ends. The caller consumes the cancellation marker.
-  Future<McpOAuthFlow> _pollAuthorization(
-    ConnectorListItem item,
-    McpOAuthFlow flow,
-  ) async {
-    final client = context.read<McpRuntimeClient>();
-    var current = flow;
-    var polls = 0;
-    while (mounted &&
-        !current.isTerminal &&
-        !_cancelledAuthorizations.contains(item.key) &&
-        polls < _maxAuthorizationPolls) {
-      polls++;
-      await Future<void>.delayed(_oauthPollInterval);
-      if (!mounted || _cancelledAuthorizations.contains(item.key)) break;
-      current = await client.oauthStatus(
-        device: widget.device,
-        flowId: current.flowId,
-      );
-    }
-    return current;
-  }
-
-  /// Completes a settled flow, or reports its bounded failure.
-  Future<void> _resolveAuthorization(
-    ConnectorListItem item,
-    ConnectorConnectResult result,
-    McpOAuthFlow flow,
-  ) async {
-    final entry = item.catalogEntry!;
-    if (flow.status != McpOAuthStatus.approved) {
-      _failConnect(item, _l10n.authorizationFailureMessage(flow.errorCode));
-      return;
-    }
-    try {
-      await context.read<McpRuntimeClient>().completeOAuth(
-        device: widget.device,
-        flowId: flow.flowId,
-        config: McpServerConfig.fromJson({
-          ...result.config,
-          'name': entry.id,
-        }),
-        scope: McpConfigScope.global,
-        // The completion writes the configuration the daemon then stores, so it
-        // returns the selection the daemon resolved: a completed entry keeps the
-        // tools it was allowed before consent instead of widening to all of them.
-        toolSelection: result.toolSelection.isAll ? null : result.toolSelection,
-      );
-      await _afterConnect(item);
-    } catch (_) {
-      _failConnect(item, _l10n.connectorsConnectFailed);
-    }
-  }
-
   Future<void> _cancelAuthorization(ConnectorListItem item) async {
     _cancelledAuthorizations.add(item.key);
     _updateState(item.key, (state) => state.copyWith(authorizing: false));
   }
+
+  // ------------------------------------------------------ authorization host
+
+  @override
+  bool get isMounted => mounted;
+
+  @override
+  McpRuntimeClient get mcpClient => context.read<McpRuntimeClient>();
+
+  @override
+  DeviceConfig get device => widget.device;
+
+  @override
+  Future<bool> openAuthorizationUrl(Uri url) => _openAuthorizationUrl(url);
+
+  @override
+  ({McpConfigScope scope, String? workspaceId}) writeTargetFor(
+    String serverName,
+  ) => _writeTargetFor(serverName);
+
+  @override
+  void updateEntryState(
+    String key,
+    ConnectorEntryState Function(ConnectorEntryState) change,
+  ) => _updateState(key, change);
+
+  @override
+  void failConnect(ConnectorListItem item, String message) =>
+      _failConnect(item, message);
+
+  @override
+  Future<void> afterConnect(ConnectorListItem item) => _afterConnect(item);
+
+  @override
+  String authorizationFailureMessage(String? errorCode) =>
+      _l10n.authorizationFailureMessage(errorCode);
+
+  @override
+  String get connectFailedMessage => _l10n.connectorsConnectFailed;
 
   Future<void> _afterConnect(ConnectorListItem item) async {
     await _load();
@@ -543,9 +509,12 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
     if (!confirmed || !mounted) return false;
     _writingEntries.add(item.key);
     try {
+      final target = _writeTargetFor(entry.id);
       await context.read<McpRuntimeClient>().revokeConnectorAuthorization(
         device: widget.device,
         entryId: entry.id,
+        scope: target.scope,
+        workspaceId: target.workspaceId,
       );
       if (!mounted) return false;
       final l10n = AppLocalizations.of(context)!;
@@ -598,6 +567,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
         device: widget.device,
         serverName: item.serverName,
         scope: McpConfigScope.effective,
+        workspaceId: _workspaceId,
       );
       if (!mounted) return;
       _updateState(
@@ -653,16 +623,19 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
     );
 
     final client = context.read<McpRuntimeClient>();
+    final target = _writeTargetFor(item.serverName);
     _writingEntries.add(item.key);
     try {
       final snapshot = await client.saveServer(
         device: widget.device,
-        scope: McpConfigScope.global,
+        scope: target.scope,
+        workspaceId: target.workspaceId,
         config: config.copyWith(disabledTools: disabledTools),
         toolSelection: selection,
       );
       final catalog = await client.listConnectorCatalog(
         device: widget.device,
+        workspaceId: _workspaceId,
       );
       if (!mounted) return;
       setState(() {
@@ -682,7 +655,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
   Future<void> _reloadCatalog() async {
     try {
       final catalog = await context.read<McpRuntimeClient>()
-          .listConnectorCatalog(device: widget.device);
+          .listConnectorCatalog(device: widget.device, workspaceId: _workspaceId);
       if (!mounted) return;
       setState(() => _applyCatalog(catalog));
     } catch (_) {
@@ -698,11 +671,13 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
     if (_writingEntries.contains(item.key)) return;
     final config = _configs[item.key] ?? item.config;
     if (config == null) return;
+    final target = _writeTargetFor(item.serverName);
     _writingEntries.add(item.key);
     try {
       final snapshot = await context.read<McpRuntimeClient>().saveServer(
         device: widget.device,
-        scope: McpConfigScope.global,
+        scope: target.scope,
+        workspaceId: target.workspaceId,
         config: config.copyWith(enabled: enabled),
       );
       if (!mounted) return;
@@ -742,10 +717,12 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
       ),
     );
     if (confirmed != true || !mounted) return false;
+    final target = _writeTargetFor(item.serverName);
     try {
       final snapshot = await context.read<McpRuntimeClient>().deleteServer(
         device: widget.device,
-        scope: McpConfigScope.global,
+        scope: target.scope,
+        workspaceId: target.workspaceId,
         serverName: item.serverName,
       );
       if (!mounted) return false;
@@ -848,8 +825,9 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
       MaterialPageRoute<dynamic>(
         builder: (_) => AddMcpServerScreen(
           device: widget.device,
-          scopeLabel: 'Device',
-          scope: McpConfigScope.global,
+          scopeLabel: _scopeLabel(context),
+          scope: _defaultWriteScope,
+          workspaceId: _workspaceId,
         ),
       ),
     );
@@ -862,6 +840,8 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
       MaterialPageRoute<bool>(
         builder: (_) => McpServerManagementScreen(
           device: widget.device,
+          workspaceId: _workspaceId,
+          workspaceName: widget.workspaceName,
           hiddenServerNames: {for (final entry in _entries) entry.id},
           initialSnapshot: _snapshot,
         ),
@@ -877,7 +857,10 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
     final client = context.read<McpRuntimeClient>();
     final device = widget.device;
     try {
-      final snapshot = await client.listServers(device: device);
+      final snapshot = await client.listServers(
+        device: device,
+        workspaceId: _workspaceId,
+      );
       if (!mounted || widget.device.id != device.id) return;
       final catalogAffected = prepareConnectorStatesForMutation(
         previousConfigs: _configs,
@@ -896,12 +879,14 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
   Future<void> _editCustomServer(ConnectorListItem item) async {
     final config = item.config;
     if (config == null) return;
+    final target = _writeTargetFor(item.serverName);
     final result = await Navigator.of(context).push<dynamic>(
       MaterialPageRoute<dynamic>(
         builder: (_) => AddMcpServerScreen(
           device: widget.device,
-          scopeLabel: 'Device',
-          scope: McpConfigScope.global,
+          scopeLabel: _scopeLabel(context),
+          scope: target.scope,
+          workspaceId: target.workspaceId,
           initialConfig: config,
         ),
       ),

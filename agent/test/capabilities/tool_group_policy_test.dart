@@ -294,6 +294,20 @@ void main() {
       }
     });
 
+    test('the other catch-all group starts enabled', () {
+      // A tool this build cannot place must stay visible and controllable, so
+      // the catch-all group follows the same default-on posture as every named
+      // group: an empty document disables nothing.
+      const policy = ToolGroupPolicy.empty;
+      final unplaced = _spec(name: 'unplaced_tool', category: 'not_a_category');
+      expect(policy.isGroupEnabled(ToolGroups.other), isTrue);
+      expect(policy.allowsSpec(unplaced), isTrue);
+      expect(
+        policy.withGroup(ToolGroups.other, enabled: false).allowsSpec(unplaced),
+        isFalse,
+      );
+    });
+
     test('a switched-off group removes exactly its own tools', () {
       final policy = ToolGroupPolicy.empty.withGroup(
         ToolGroups.shell,
@@ -384,6 +398,14 @@ void main() {
             .allowsSpec(connector),
         isTrue,
       );
+      // A document this build cannot read closes connectors too: an
+      // unreadable policy must not leave a connector switched on by default.
+      final failClosed = ToolGroupPolicy.fromDocument(const {
+        'tool_groups': {'version': 99},
+      });
+      expect(failClosed.failClosed, isTrue);
+      expect(failClosed.isConnectorEnabled('demo'), isFalse);
+      expect(failClosed.allowsSpec(connector), isFalse);
     });
 
     test('a skill needs both its group and its own key', () {

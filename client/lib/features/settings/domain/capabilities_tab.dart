@@ -1,7 +1,8 @@
-/// The three tabs hosted by the single capabilities destination.
+/// The three tabs hosted by the single capabilities destination, in the order
+/// the page presents them.
 enum CapabilityTab {
-  skills('skills'),
   connectors('connectors'),
+  skills('skills'),
   tools('tools');
 
   const CapabilityTab(this.wireValue);

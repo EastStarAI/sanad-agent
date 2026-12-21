@@ -15,6 +15,24 @@ import 'package:sanad_client/utils/toast_utils.dart';
 import 'capability_tool_group_detail.dart';
 import 'capability_tool_group_models.dart';
 
+/// Why a workspace-scoped Tools tab cannot switch a group, if it cannot.
+///
+/// The hint is a closed set rather than free text: each case owns exactly one
+/// localized sentence, and no case can invent a new English literal.
+enum _ToolGroupScopeHint {
+  /// Nothing blocks switching; the scope subtitle explains the surface.
+  none,
+
+  /// The surface is workspace-scoped but no workspace is selected.
+  noWorkspace,
+
+  /// The effective policy is fail-closed for this workspace.
+  failClosed,
+
+  /// The device baseline itself is fail-closed.
+  globalFailClosed,
+}
+
 /// The Tools tab: every agent tool group plus the connectors, in one scope.
 ///
 /// Device-level Capabilities edits the global baseline ([scope] global); the
@@ -297,7 +315,10 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
   ) => _write(
     row: row,
     enabled: enabled,
-    toolId: member.id,
+    // A member of the skills group is a skill key, not a tool key: writing the
+    // wrong set would show a switch that the loader never reads.
+    toolId: member.kind == ToolGroupMemberKind.skill ? null : member.id,
+    skillId: member.kind == ToolGroupMemberKind.skill ? member.id : null,
   );
 
   Future<bool> _writeConnector(CapabilityToolRow row, bool enabled) => _write(
@@ -439,14 +460,16 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
     );
   }
 
-  String? get _scopeHint {
-    if (!_workspaceScope) return null;
+  _ToolGroupScopeHint get _scopeHint {
+    if (!_workspaceScope) return _ToolGroupScopeHint.none;
     if (widget.workspaceId == null || widget.workspaceId!.trim().isEmpty) {
-      return 'no_workspace';
+      return _ToolGroupScopeHint.noWorkspace;
     }
-    if (_groups?.failClosed == true) return 'fail_closed';
-    if (_groups?.globalFailClosed == true) return 'global_fail_closed';
-    return null;
+    if (_groups?.failClosed == true) return _ToolGroupScopeHint.failClosed;
+    if (_groups?.globalFailClosed == true) {
+      return _ToolGroupScopeHint.globalFailClosed;
+    }
+    return _ToolGroupScopeHint.none;
   }
 
   @override
@@ -602,12 +625,15 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
           child: Text(
             switch (hint) {
-              'no_workspace' => l10n.capabilitiesToolGroupsNoWorkspace,
-              'fail_closed' => l10n.capabilitiesToolGroupNewerAgent,
-              'global_fail_closed' => l10n.capabilitiesToolGroupNewerAgent,
-              _ when _workspaceScope => l10n.capabilitiesToolGroupsWorkspace(
-                widget.workspaceName ?? '',
-              ),
+              _ToolGroupScopeHint.noWorkspace =>
+                l10n.capabilitiesToolGroupsNoWorkspace,
+              _ToolGroupScopeHint.failClosed ||
+              _ToolGroupScopeHint.globalFailClosed =>
+                l10n.capabilitiesToolGroupNewerAgent,
+              _ToolGroupScopeHint.none when _workspaceScope =>
+                l10n.capabilitiesToolGroupsWorkspace(
+                  widget.workspaceName ?? '',
+                ),
               _ => l10n.capabilitiesToolGroupsGlobalScope,
             },
             key: const Key('capabilities_tool_groups_scope'),

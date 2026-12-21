@@ -11,7 +11,7 @@ import 'skills_page.dart';
 
 export '../../../domain/capabilities_tab.dart';
 
-/// One capabilities page hosting Skills, Connectors, and Tools.
+/// One capabilities page hosting Connectors, Skills, and Tools.
 ///
 /// Each tab keeps the state ownership of the surface it renders: the Skills
 /// page, the connectors tab, and the Tools tab own their reads, drafts, and
@@ -128,11 +128,11 @@ class _CapabilitiesPageState extends State<CapabilitiesPage> with SingleTickerPr
                     isScrollable: compact,
                     tabAlignment: compact ? TabAlignment.start : TabAlignment.fill,
                     tabs: [
-                      Tab(key: const Key('capabilities_tab_skills'), text: l10n.skills),
                       Tab(
                         key: const Key('capabilities_tab_connectors'),
                         text: l10n.capabilitiesTabConnectors,
                       ),
+                      Tab(key: const Key('capabilities_tab_skills'), text: l10n.skills),
                       Tab(key: const Key('capabilities_tab_tools'), text: l10n.capabilitiesTabTools),
                     ],
                   ),
@@ -143,13 +143,17 @@ class _CapabilitiesPageState extends State<CapabilitiesPage> with SingleTickerPr
               child: TabBarView(
                 controller: _controller,
                 children: [
+                  ConnectorsTabScreen(
+                    device: widget.device,
+                    workspaceId: widget.workspaceId,
+                    workspaceName: widget.workspaceName,
+                  ),
                   SkillsPage(
                     device: widget.device,
                     workspaceId: widget.workspaceId,
                     workspaceName: widget.workspaceName,
                     scope: widget.scope,
                   ),
-                  ConnectorsTabScreen(device: widget.device),
                   CapabilityToolsTab(
                     device: widget.device,
                     compact: compact,
