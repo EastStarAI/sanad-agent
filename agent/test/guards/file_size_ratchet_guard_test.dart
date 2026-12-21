@@ -19,7 +19,7 @@ const int productionLineLimit = 1000;
 /// loses its entry.
 const Map<String, int> allowlistedFiles = <String, int>{
   'lib/cli/client/local_gateway_cli_client.dart': 1187,
-  'lib/cli/oneshot/oneshot_runner.dart': 1486,
+  'lib/cli/oneshot/oneshot_runner.dart': 1450,
   'lib/engine/adapters/base_anthropic_adapter.dart': 1260,
   'lib/engine/adapters/base_openai_adapter.dart': 1509,
   'lib/engine/agent_runner.dart': 1872,

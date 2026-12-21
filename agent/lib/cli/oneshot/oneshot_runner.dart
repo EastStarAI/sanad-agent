@@ -25,6 +25,7 @@ import '../ui/cli_tool_formatter.dart';
 import '../workspace/cli_workspace_state.dart';
 import '../workspace/workspace_locator.dart';
 import 'oneshot_elicitation.dart';
+import 'oneshot_pending_interventions.dart';
 
 /// Signature for reading piped input from standard input.
 typedef StdinReader = Future<String?> Function();
@@ -896,55 +897,15 @@ class OneshotRunner {
               }
               // A secret request is never auto-approved or answered here: it
               // stays pending until a Sanad Client submits the values.
-              if (event.isSecretRequest) {
-                coordinator.recordPendingIntervention(
-                  kind: 'needs_input',
-                  requestId: event.requestId,
-                  toolName: event.toolName,
-                );
-                if (!json && !quiet) {
-                  err.writeln(event.secretRequestNotice(effectiveSessionId));
-                }
-                return;
-              }
-              if (event.isUserQuestion) {
-                coordinator.recordPendingIntervention(
-                  kind: 'needs_input',
-                  requestId: event.requestId,
-                  questions: event.questions,
-                );
-
-                // User clarification questions (system_ask_user) must NEVER be
-                // auto-resolved by --allow-all-tools or given an empty answer.
-                // They remain pending until an explicit matching answer arrives.
-                if (!json && !quiet) {
-                  final questionText = event.questions.isNotEmpty
-                      ? event.questions
-                            .map((q) => q['question']?.toString() ?? '')
-                            .where((q) => q.isNotEmpty)
-                            .join('; ')
-                      : 'Clarification required';
-                  err.writeln(
-                    'Notice: Clarification question pending for session $effectiveSessionId (request ${event.requestId}): $questionText',
-                  );
-                }
-                return;
-              }
-
-              if (!automaticallyApproveTools) {
-                coordinator.recordPendingIntervention(
-                  kind: 'needs_permission',
-                  requestId: event.requestId,
-                  toolName: event.toolName,
-                );
-
-                // Unresolved ordinary permissions remain fail-closed and pending for explicit
-                // session permission/permit intervention.
-                if (!json && !quiet) {
-                  err.writeln(
-                    'Notice: Gated tool "${event.toolName}" requires permission for session $effectiveSessionId (request ${event.requestId}). Intervene via: sanad session permission $effectiveSessionId -r ${event.requestId} --allow / --deny',
-                  );
-                }
+              if (recordPendingHeadlessIntervention(
+                event,
+                coordinator: coordinator,
+                sessionId: effectiveSessionId,
+                allowAllTools: automaticallyApproveTools,
+                json: json,
+                quiet: quiet,
+                output: err,
+              )) {
                 return;
               }
 

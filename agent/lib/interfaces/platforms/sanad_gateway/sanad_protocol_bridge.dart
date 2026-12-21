@@ -69,6 +69,7 @@ import 'handlers/computer_use_command_handler.dart';
 import 'handlers/mcp_command_handler.dart';
 import 'handlers/remote_cli_command_handler.dart';
 import 'handlers/support/agent_event_envelope.dart' as canonical_envelope;
+import 'handlers/capability_command_handler.dart';
 import 'handlers/tool_groups_command_handler.dart';
 import 'handlers/workspace_command_handler.dart';
 import 'protocol/canonical_command_translator.dart';
@@ -89,7 +90,7 @@ class SanadProtocolBridge {
   McpCommandHandler? __mcpHandler;
   CapabilityDiscoveryCommandHandler? __capabilityDiscoveryHandler;
   ComputerUseCommandHandler? __computerUseHandler;
-  ToolGroupsCommandHandler? __toolGroupsHandler;
+  CapabilityCommandHandler? __capabilityCommandHandler;
   SessionRecoveryCommandHandler? __recoveryHandler;
   SessionTurnReplayCommandHandler? __turnReplayHandler;
   AttachmentAdmissionCommandHandler? __attachmentAdmissionHandler;
@@ -225,9 +226,12 @@ class SanadProtocolBridge {
         runtimeService: getIt<LocalWorkspaceRuntimeService>(),
       );
 
-  ToolGroupsCommandHandler get _toolGroupsHandler =>
-      __toolGroupsHandler ??= ToolGroupsCommandHandler(
-        runtimeService: getIt<LocalWorkspaceRuntimeService>(),
+  CapabilityCommandHandler get _capabilityCommandHandler =>
+      __capabilityCommandHandler ??= CapabilityCommandHandler(
+        mcpHandler: () => _mcpHandler,
+        toolGroupsHandler: () => ToolGroupsCommandHandler(
+          runtimeService: getIt<LocalWorkspaceRuntimeService>(),
+        ),
       );
 
   ComputerUseCommandHandler get _computerUseHandler =>
@@ -480,6 +484,13 @@ class SanadProtocolBridge {
     CanonicalEvent event,
     Future<void> Function(Map<String, dynamic> envelope) emitEnvelope,
   ) async {
+    final capabilityEnvelope = await _capabilityCommandHandler.buildEnvelope(
+      event,
+    );
+    if (capabilityEnvelope != null) {
+      await emitEnvelope(capabilityEnvelope);
+      return;
+    }
     switch (event.type) {
       case 'attachment.admit':
         final handler = _attachmentAdmissionHandler;
@@ -659,21 +670,6 @@ class SanadProtocolBridge {
           await _mcpHandler.buildCompleteMcpOAuthEnvelope(event),
         );
         return;
-      case CanonicalEventTypes.listConnectorCatalog:
-        await emitEnvelope(
-          await _mcpHandler.buildConnectorCatalogEnvelope(event),
-        );
-        return;
-      case CanonicalEventTypes.connectConnector:
-        await emitEnvelope(
-          await _mcpHandler.buildConnectConnectorEnvelope(event),
-        );
-        return;
-      case CanonicalEventTypes.revokeConnectorAuthorization:
-        await emitEnvelope(
-          await _mcpHandler.buildRevokeConnectorAuthorizationEnvelope(event),
-        );
-        return;
       case CanonicalEventTypes.searchSlashCommands:
         await emitEnvelope(
           await _capabilityDiscoveryHandler.buildSlashCommandsEnvelope(event),
@@ -807,16 +803,6 @@ class SanadProtocolBridge {
         );
         await emitEnvelope(
           await _providerHandler.buildCapabilitiesChangedEnvelope(event),
-        );
-        return;
-      case CanonicalEventTypes.toolsGroups:
-        await emitEnvelope(
-          await _toolGroupsHandler.buildGroupsEnvelope(event),
-        );
-        return;
-      case CanonicalEventTypes.toolsSetGroup:
-        await emitEnvelope(
-          await _toolGroupsHandler.buildSetGroupEnvelope(event),
         );
         return;
       case CanonicalEventTypes.workspaceGetPolicy:

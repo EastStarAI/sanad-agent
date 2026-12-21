@@ -424,7 +424,6 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
                       onPressed: widget.onOpenToolGroups,
                       child: Text(l10n.capabilitiesComputerUseOpenTools),
                     ),
-                    ),
                   ),
                 ],
               ),

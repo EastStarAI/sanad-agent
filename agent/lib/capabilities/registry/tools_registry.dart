@@ -268,11 +268,6 @@ class ToolsRegistry {
       .map((entry) => entry.value)
       .toList(growable: false);
 
-  bool _isDeferrable(String name) {
-    final spec = getSpec(name);
-    return spec != null && isDeferrableSpec(spec);
-  }
-
   /// Whether the registered entry [name] belongs in the payload: present in the
   /// workspace's enabled set and not deferred to the discovery bridges.
   bool _isPayloadEntry(String name) {
