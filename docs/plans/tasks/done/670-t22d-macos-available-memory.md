@@ -1,7 +1,7 @@
 ---
 title: "Task 142 T22d — macOS available memory for test admission"
 description: "Make the T22b1 capacity model use the macOS kernel's reclaimable-aware available-memory figure instead of a free+inactive-only probe, keep the pressure level as a separate veto, document the proportional reserve, and reproduce queue jobs 38/40 with recorded fixtures."
-status: active
+status: done
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 size: M
@@ -65,7 +65,7 @@ stays a separate veto, and the reserve keeps its proportional formula.
 - [x] `scripts/sanad_dev/AGENTS.md` capacity law states the new macOS figure and its source.
 - [x] `docs/qa_maintenance/local_test_queue_qa.md` records the cause, the fixtures and the reserve arithmetic.
 - [x] Focused tests pass through `sanad-dev test` (41 tests); `fvm dart analyze` is clean; `ruby scripts/ci/check_plan_numbers.rb` and `git diff --check` pass.
-- [ ] Merge the latest `plan/142-agentic-workflow`, move this file to `docs/plans/tasks/done/`, update `docs/llms.txt`, and back up the branch to `gitlab`.
+- [x] Merge the latest `plan/142-agentic-workflow`, move this file to `docs/plans/tasks/done/`, update `docs/llms.txt`, and back up the branch to `gitlab`.
 
 ## Acceptance Criteria
 - [ ] Given the recorded job 40 reading (`memory=792048435`, `memory_reserve=3435973837`, `memory_pressure` 38 %), when admission samples, then one Agent run is granted.
@@ -74,9 +74,9 @@ stays a separate veto, and the reserve keeps its proportional formula.
 - [ ] Given 16 GiB total, when the reserve is computed, then it is 3,435,973,837 bytes (the log's 3.4 GB), and 8 GiB total keeps the 2 GiB floor.
 
 ## Definition of Done
-- [ ] Analyzer and focused tests pass; no new warning.
-- [ ] Owning contracts updated in the same change.
-- [ ] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+- [x] Analyzer and focused tests pass; no new warning.
+- [x] Owning contracts updated in the same change.
+- [x] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
 
 ## Timing
 
