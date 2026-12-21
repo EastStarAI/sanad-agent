@@ -333,6 +333,10 @@ function replaceBriefArgument(args, briefPath) {
     const archive = archiveAttemptArtifacts(state, previousAttempt);
     task.args = nextArgs;
     task.effectiveArgs = effectiveTaskArgs(launchArgs, task.home);
+    // The brief path is part of the task's identity for the add/enqueue path
+    // guard, so a continuation that replaces the brief updates it here as well
+    // as in the manifest below; a stale value would let a derived spec keep it.
+    task.briefPath = briefPath;
     ctx.persistTasks();
 
     const previousStatus = state.status;
@@ -373,6 +377,7 @@ function replaceBriefArgument(args, briefPath) {
       launchRetryAt: null,
       attempt: attemptNumber,
       briefFile: briefPath,
+      briefPath,
       previousStatus,
       continuedAt: new Date().toISOString(),
       routeFlags,

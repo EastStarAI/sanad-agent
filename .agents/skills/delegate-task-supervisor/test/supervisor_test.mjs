@@ -952,6 +952,100 @@ test('an added spec may not keep another task\'s paths', () => {
   assert.equal(validate({ tasks: [derived({ workspace: worktreeA })] }), '["task-b"]');
 });
 
+test('add on a live run rejects another task\'s paths, including a continued task\'s current brief', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-add-path-guard-test-')));
+  const config = join(root, 'config');
+  mkdirSync(config, { recursive: true });
+  const env = { ...process.env, XDG_CONFIG_HOME: config };
+
+  const worktreeA = join(root, 'worktree-a');
+  const worktreeB = join(root, 'worktree-b');
+  const outA = join(root, 'out-a');
+  const outB = join(root, 'out-b');
+  for (const dir of [worktreeA, worktreeB, outA, outB]) mkdirSync(dir, { recursive: true });
+  const briefA = join(root, 'brief-a.md');
+  const briefB = join(root, 'brief-b.md');
+  const deltaBrief = join(root, 'delta-brief.md');
+  for (const [path, text] of [[briefA, 'Brief A'], [briefB, 'Brief B'], [deltaBrief, 'Delta']]) {
+    writeFileSync(path, text, 'utf8');
+  }
+
+  // The mock writes the artifacts its out-dir declares, so task-a reaches a
+  // terminal status and `continue` becomes legal.
+  const mockSanad = join(root, 'mock-sanad.mjs');
+  writeFileSync(mockSanad, `
+    import {mkdirSync, writeFileSync, appendFileSync} from 'node:fs';
+    import {dirname, resolve} from 'node:path';
+    const args = process.argv.slice(2);
+    let outDir = '';
+    for (let i = 0; i < args.length; i++) if (args[i] === '--out-dir') outDir = args[i + 1];
+    const resPath = resolve(outDir, 'result.json');
+    mkdirSync(dirname(resPath), {recursive:true});
+    writeFileSync(resPath, JSON.stringify({status:'completed', exit_code:0}));
+    appendFileSync(resolve(outDir, 'events.jsonl'), JSON.stringify({type:'completed', status:'completed'}) + '\\\\n');
+    process.exit(0);
+  `, 'utf8');
+  const sanadBin = createSanadWrapper(root, mockSanad);
+
+  const runDir = join(root, 'run');
+  const startSpec = join(root, 'start.json');
+  writeFileSync(startSpec, JSON.stringify({ tasks: [{
+    id: 'task-a',
+    implementer: 'sanad',
+    workspace: worktreeA,
+    command: sanadBin,
+    args: ['run', '--brief-file', briefA, '--workspace', 'ws-a', '--execution-root', worktreeA, '--out-dir', outA],
+  }] }), 'utf8');
+  runNode(SUPERVISOR, ['start', '--spec', startSpec, '--run-dir', runDir], env);
+  await waitForFileChange(runDir, () => {
+    const manifest = JSON.parse(readFileSync(join(runDir, 'manifest.json'), 'utf8'));
+    return manifest.tasks['task-a']?.status === 'completed' ? manifest : null;
+  }, 15_000);
+
+  const derived = (overrides = {}) => {
+    const workspace = overrides.workspace ?? worktreeB;
+    return {
+      id: 'task-b',
+      implementer: 'sanad',
+      workspace,
+      command: sanadBin,
+      args: [
+        'run',
+        '--brief-file', overrides.brief ?? briefB,
+        '--workspace', 'ws-b',
+        '--execution-root', workspace,
+        '--out-dir', overrides.outDir ?? outB,
+      ],
+    };
+  };
+  const addSpec = join(root, 'add.json');
+  const add = (task) => {
+    writeFileSync(addSpec, JSON.stringify({ tasks: [task] }), 'utf8');
+    return runNodeThrows(SUPERVISOR, ['add', '--run', runDir, '--spec', addSpec], env);
+  };
+
+  // The CLI wiring, not just validateSpec: a live manifest rejects a copied
+  // workspace and names both tasks.
+  assert.match(add(derived({ workspace: worktreeA })), /task-b workspace .* belongs to task task-a \(workspace/);
+
+  // `continue` replaces task-a's brief, and the manifest records the new
+  // owner: the delta brief is now task-a's, so a derived spec may not keep it.
+  runNode(SUPERVISOR, ['continue', '--run', runDir, '--task', 'task-a', '--brief-file', deltaBrief], env);
+  await waitForFileChange(runDir, () => {
+    const manifest = JSON.parse(readFileSync(join(runDir, 'manifest.json'), 'utf8'));
+    return manifest.tasks['task-a']?.attempt === 2 && manifest.tasks['task-a']?.status === 'completed'
+      ? manifest
+      : null;
+  }, 20_000);
+  assert.match(add(derived({ brief: deltaBrief })), /task-b brief .* belongs to task task-a \(brief/);
+  assert.equal(
+    JSON.parse(readFileSync(join(runDir, 'manifest.json'), 'utf8')).tasks['task-a'].briefPath,
+    deltaBrief,
+  );
+
+  runNode(SUPERVISOR, ['close', '--run', runDir], env);
+});
+
 test('validation rejects malformed Sanad specs without confusing workspace IDs for commands', () => {
   const root = mkdtempSync(join(tmpdir(), 'delegate-val-test-'));
   const workspace = join(root, 'workspace');

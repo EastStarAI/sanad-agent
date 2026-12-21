@@ -153,6 +153,21 @@ Evidence: merged `plan/142-agentic-workflow` at `37042dd5` with no conflict and 
 the touched areas; after the merge the generator `--check` stayed valid, governance passed, and
 `git diff --check` is clean.
 
+### G8 — Review round 2 (25 min)
+- [x] W1/S2: a continued task's brief path is updated on the task and in the manifest, and
+      the path guard is proven through `add` on a live run, including the continue case.
+- [ ] W2/S1: `sanad-delegate` §7.4 is one state machine (block versus reset; daemon
+      `retrying`, recovery ended finished, still parked `blocked`), with no duplicated
+      plain-retry clause; the supervisor pointer and the refusal message say what to do
+      when recovery ends `blocked`.
+- [ ] W3: the coordinator's route-flag rule names the intended-switch exception so it no
+      longer contradicts the adjacent recovery bullet.
+  Evidence: `continueTask` sets `task.briefPath` and passes `briefPath` to the
+  transition; the new `add --run` test rejects a copied workspace, then continues task A
+  with a delta brief, rejects a derived spec keeping that brief, and asserts the manifest
+  brief path. It fails without the fix (manifest kept `brief-a.md`) and passes with it;
+  `node --test` for both path-guard tests → 2 passed.
+
 ## Acceptance Criteria
 
 - [ ] Given a task in `retrying`, when `retry --task <id> --provider <p>` runs, then it is
