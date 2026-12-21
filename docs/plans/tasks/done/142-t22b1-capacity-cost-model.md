@@ -54,9 +54,13 @@ capacity and cost ones.
 - [x] Replace the threshold logic with the locked formula as a pure, injectable decision that
   takes capacity readings, the cost table and outstanding reservations, and returns runs,
   tester concurrency and a wait reason.
+  - R2 (review suggestion 2): reopened; denials now report the measured CPU/memory budgets and reserve instead of zeros.
 - [x] Correct the capacity probes: no unknown-to-zero default, no guessed page size, and the
   documented macOS/Linux headroom sources.
+  - R2 (review blocker): reopened; `parseLoadAverage` accepts the braced macOS `vm.loadavg` shape (`{ 3.97 4.20 3.44 }`) and a malformed braced value stays unknown, covered by a test on the real shape.
+  - R2 (review warning 3): a failed or malformed macOS memory-pressure probe records `memory-pressure-unavailable` instead of failing open; Unix platforms without a probe keep the normal default.
 - [x] Log conservative underfill; never add reservation estimates back to observed headroom.
+  - R2 (review suggestion 1): reopened; the decision exposes granted cores/bytes and the underfill remainder, and logs both.
 
 ### G2 — Tests
 - [x] Injected readings: idle 10 cores/16 GiB with 12 GiB available and an empty ledger →
@@ -65,10 +69,12 @@ capacity and cost ones.
   below reserve, malformed or unknown readings → zero admission with a reason.
 - [x] Mixed costs, the tested tester-concurrency cost, and a capacity change while waiting
   versus an immutable grant after start.
+  - R2 (review warning 2): reopened; one run is charged at the full measured tester concurrency (cores and memory multiplied) and is never silently downgraded to fit; a zero or negative proposal concurrency is unsupported cost, and the 4-core fixture now expects a client denial until T22c waiting exists.
 
 ### G3 — Verification and delivery
 - [x] Bounded analyzer, focused `scripts/sanad_dev` tests through `sanad-dev test`,
   `git diff --check`.
+  - R2 (review): reopened; `fvm dart analyze` clean, 63 focused tests passed through `sanad-dev test`, `git diff --check` clean, and a live macOS probe parsed load 2.22, free+inactive headroom and pressure level 2, denying with a clear reason.
 - [x] Update `scripts/sanad_dev/AGENTS.md` §12 and `docs/qa_maintenance/local_test_queue_qa.md`
   where the durable behavior or evidence changes.
 - [x] Merge the latest `plan/142-agentic-workflow`, rerun checks, move this task file to
