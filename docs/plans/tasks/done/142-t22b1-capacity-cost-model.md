@@ -1,9 +1,9 @@
 ---
 title: "Task 142 T22b1 — Capacity and Cost Model"
 description: "Replace the fixed test limit with the locked pre-start capacity and cost decision as a pure injectable unit, with corrected probes and a charged tester concurrency (T22b subplan slice 1, T22 critique gate 3)."
-status: active
-current_gate: "G3"
-remaining_estimate: "1 gate"
+status: done
+current_gate: "done"
+remaining_estimate: "none"
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 size_class: M
@@ -67,27 +67,27 @@ capacity and cost ones.
   versus an immutable grant after start.
 
 ### G3 — Verification and delivery
-- [ ] Bounded analyzer, focused `scripts/sanad_dev` tests through `sanad-dev test`,
+- [x] Bounded analyzer, focused `scripts/sanad_dev` tests through `sanad-dev test`,
   `git diff --check`.
-- [ ] Update `scripts/sanad_dev/AGENTS.md` §12 and `docs/qa_maintenance/local_test_queue_qa.md`
+- [x] Update `scripts/sanad_dev/AGENTS.md` §12 and `docs/qa_maintenance/local_test_queue_qa.md`
   where the durable behavior or evidence changes.
-- [ ] Merge the latest `plan/142-agentic-workflow`, rerun checks, move this task file to
+- [x] Merge the latest `plan/142-agentic-workflow`, rerun checks, move this task file to
   `docs/plans/tasks/done/`, update `docs/llms.txt`, push the branch to the allowed remote.
 
 ## Acceptance Criteria
 
-- [ ] Given an idle 10-core/16 GiB machine with 12 GiB available and no reservations, when a
+- [x] Given an idle 10-core/16 GiB machine with 12 GiB available and no reservations, when a
   client workload is admitted, then four 2 GiB slots are granted; given four GiB after
   reserve, then two; below reserve or with malformed readings, then zero with a wait reason.
-- [ ] Given capacity changes while a request waits, then the next sample may change the
+- [x] Given capacity changes while a request waits, then the next sample may change the
   decision; given a grant, then a later sample never resizes it.
-- [ ] Automated tests use injected readings, never the live machine state.
+- [x] Automated tests use injected readings, never the live machine state.
 
 ## Definition of Done
 
-- [ ] Focused tests through `sanad-dev test`; analyzer clean; `git diff --check` clean.
-- [ ] No ledger, process-group supervision or queue/runner integration started.
-- [ ] Docs updated and the task file moved to `docs/plans/tasks/done/` with `docs/llms.txt`.
+- [x] Focused tests through `sanad-dev test`; analyzer clean; `git diff --check` clean.
+- [x] No ledger, process-group supervision or queue/runner integration started.
+- [x] Docs updated and the task file moved to `docs/plans/tasks/done/` with `docs/llms.txt`.
 
 ## Follow-ups
 
