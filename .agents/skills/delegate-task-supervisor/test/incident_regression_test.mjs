@@ -1461,7 +1461,20 @@ test('2026-12-18/route-changes-reach-the-watcher: a followed session failing ove
   const routeEvent = jsonEvents.find((entry) => entry.kind === 'route_changed');
   assert.equal(routeEvent.route.revision, 2);
   assert.equal(routeEvent.fromRoute.revision, 1);
+  assert.equal(routeEvent.attempt, 1);
+  assert.equal(routeEvent.routeKept, false);
   assert.match(routeEvent.summary, /seats \d+\/\d+/);
+
+  // The same change is readable from the task state and from status, so a
+  // coordinator does not need the journal to see it.
+  const routeChangeState = readJsonFile(manifestPath).tasks.routed.routeChange;
+  assert.equal(routeChangeState.attempt, 1);
+  assert.equal(routeChangeState.toRoute.providerInstanceId, 'provider-2');
+  const routeStatus = runNode(SUPERVISOR, ['status', '--run', runDir, '--task', 'routed'], env);
+  assert.match(
+    routeStatus,
+    /route changed at attempt 1: provider=provider-1 model=model-1 -> provider=provider-2 model=model-2/,
+  );
 
   runNode(SUPERVISOR, ['cancel', '--run', runDir, '--task', 'routed', '--json'], env);
   await waitForCondition(

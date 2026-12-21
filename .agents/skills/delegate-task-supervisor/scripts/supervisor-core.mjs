@@ -361,7 +361,9 @@ export function readResultDigest(resultPath) {
 
 // The route a result, manifest state, or daemon projection names, normalized to
 // the fields that identify it. The provider instance id is the precise
-// identity; the adapter label is display only.
+// identity; the adapter label is display only. Unknown dimensions are omitted,
+// never present as null, so merging an end into a digest cannot erase a known
+// field.
 export function routeEnd(source) {
   if (!source || typeof source !== 'object') return null;
   const text = (...values) => {
@@ -370,12 +372,14 @@ export function routeEnd(source) {
     }
     return null;
   };
-  const route = {
-    provider: text(source.provider, source.providerName, source.provider_name),
-    providerInstanceId: text(source.providerInstanceId, source.provider_instance_id),
-    model: text(source.model, source.modelName, source.model_name),
-  };
-  return route.provider || route.providerInstanceId || route.model ? route : null;
+  const route = {};
+  const provider = text(source.provider, source.providerName, source.provider_name);
+  const providerInstanceId = text(source.providerInstanceId, source.provider_instance_id);
+  const model = text(source.model, source.modelName, source.model_name);
+  if (provider) route.provider = provider;
+  if (providerInstanceId) route.providerInstanceId = providerInstanceId;
+  if (model) route.model = model;
+  return Object.keys(route).length ? route : null;
 }
 
 // Two route ends differ when a dimension both ends name disagrees. The provider
