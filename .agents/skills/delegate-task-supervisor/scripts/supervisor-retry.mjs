@@ -165,6 +165,33 @@ export function planLaunchRetry({
 }
 
 /**
+ * Whether a manual retry may carry a route change.
+ *
+ * A `retrying` task has a scheduled attempt that the daemon owns. Sending
+ * `session retry --provider/--model` into it cancels that recovery
+ * (`RuntimeRecoveryCancelled`) and fails the turn, so a route change waits
+ * until the recovery has ended; the same session is then continued with the
+ * fallback route and a one-word brief. A plain retry is always allowed: it
+ * shortens the daemon's wait instead of cancelling it, and a `blocked` task has
+ * no pending recovery to cancel.
+ */
+export function planManualRetry({ status, provider = null, model = null } = {}) {
+  const routeChange = Boolean(provider || model);
+  if (routeChange && status === 'retrying') {
+    return { action: 'refuse', reason: 'daemon_recovering', routeChange };
+  }
+  return { action: 'send', routeChange };
+}
+
+/**
+ * The one refusal message, shared by the CLI pre-flight and the worker so a
+ * caller reads the same next step whichever layer refuses it.
+ */
+export function manualRetryRefusal(taskId, status) {
+  return `task ${taskId} is ${status}: the daemon is recovering the turn, and a route-changing retry would cancel that recovery. Wait for it to end, then continue the finished task with --provider/--model and a one-word brief.`;
+}
+
+/**
  * The run's policy, with every value made explicit so the manifest and the
  * handshake never depend on a hidden default.
  */

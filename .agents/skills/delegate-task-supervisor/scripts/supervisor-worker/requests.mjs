@@ -42,7 +42,7 @@ import {
   RETRYABLE_TASK_STATUSES,
   normalizeRetryRoute,
 } from '../supervisor-control.mjs';
-import { attemptsForEpisode, planAutoRetry, retryAfterMs } from '../supervisor-retry.mjs';
+import { attemptsForEpisode, manualRetryRefusal, planAutoRetry, planManualRetry, retryAfterMs } from '../supervisor-retry.mjs';
 import { queueOutcomes, queueSnapshot } from '../supervisor-views.mjs';
 import { signalTaskProcess } from './child-process.mjs';
 
@@ -602,6 +602,14 @@ function replaceBriefArgument(args, briefPath) {
     }
     if (!state.sessionId) {
       return { ok: false, error: `task ${id} has no recorded session id yet; nothing to retry` };
+    }
+    const routePlan = planManualRetry({
+      status: state.status,
+      provider: normalizeRetryRoute(req.provider),
+      model: normalizeRetryRoute(req.model),
+    });
+    if (routePlan.action === 'refuse') {
+      return { ok: false, error: manualRetryRefusal(id, state.status) };
     }
     if (ctx.retryInFlight.has(id)) {
       return { ok: false, error: `a retry for task ${id} is already in flight` };

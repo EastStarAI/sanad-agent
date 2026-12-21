@@ -25,6 +25,7 @@ import {
   writeJsonAtomic,
 } from './supervisor-core.mjs';
 import { validateSpec } from './supervisor-spec.mjs';
+import { manualRetryRefusal, planManualRetry } from './supervisor-retry.mjs';
 import { describeQueuedTask, formatQueueOutcome, queueSnapshot } from './supervisor-views.mjs';
 import { TERMINAL_STATUSES } from './supervisor-events.mjs';
 
@@ -375,6 +376,8 @@ export async function retryCommand(options) {
   if (!state.sessionId) {
     fail(`task ${options.task} has no recorded session id yet; wait until the session is observable, then retry`);
   }
+  const retryPlan = planManualRetry({ status: state.status, provider, model });
+  if (retryPlan.action === 'refuse') fail(manualRetryRefusal(options.task, state.status));
 
   try {
     const ack = await sendControlRequest(runDir, {

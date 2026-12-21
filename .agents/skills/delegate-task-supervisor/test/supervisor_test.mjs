@@ -102,6 +102,7 @@ const FIXTURE_PREFIXES = [
   'delegate-remote-run-test-',
   'delegate-remote-val-test-',
   'delegate-retry-manual-test-',
+  'delegate-retry-recovery-test-',
   'delegate-retry-refused-by-daemon-test-',
   'delegate-retry-refused-test-',
   'delegate-rootonly-test-',
@@ -3862,6 +3863,44 @@ test('retry resumes a blocked task through the CLI contract and journals only it
   runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env);
   const finishedManifest = readJsonFile(manifestPath);
   assert.equal(finishedManifest.tasks['blocked-task'].status, 'completed');
+});
+
+test('a route-changing retry is refused while the daemon is recovering the turn', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-retry-recovery-test-')));
+  const runDir = join(root, 'run');
+  mkdirSync(runDir, { recursive: true });
+  // A retrying task is mid-recovery: the daemon owns a scheduled attempt, so a
+  // route change would cancel it. The run is stale, so a plain retry reaches the
+  // control path and fails only on the dead supervisor, never on the guard.
+  writeFileSync(join(runDir, 'manifest.json'), JSON.stringify({
+    version: 1,
+    status: 'stale',
+    supervisorPid: null,
+    tasks: {
+      'recovering-task': {
+        id: 'recovering-task',
+        status: 'retrying',
+        sessionId: 'ses_recovering',
+        retryEpisode: 0,
+        retryAttempts: [],
+      },
+    },
+  }), 'utf8');
+
+  const refused = runNodeThrows(SUPERVISOR, [
+    'retry', '--run', runDir, '--task', 'recovering-task', '--provider', 'inst-2', '--model', 'model-2',
+  ]);
+  assert.match(refused, /daemon is recovering the turn/);
+  assert.match(refused, /continue the finished task/);
+  // Either route flag refuses on its own.
+  assert.match(
+    runNodeThrows(SUPERVISOR, ['retry', '--run', runDir, '--task', 'recovering-task', '--model', 'model-2']),
+    /daemon is recovering the turn/,
+  );
+
+  // A plain retry is never refused by this guard: it shortens the daemon's wait.
+  const plain = runNodeThrows(SUPERVISOR, ['retry', '--run', runDir, '--task', 'recovering-task']);
+  assert.doesNotMatch(plain, /daemon is recovering the turn/);
 });
 
 test('the spec field opts one task in and another out without a run flag', async () => {
