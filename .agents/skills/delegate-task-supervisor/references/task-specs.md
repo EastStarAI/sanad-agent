@@ -1,0 +1,127 @@
+# Task Specifications per Implementer
+
+Read this before writing a task spec for an implementer, or when a Sanad task crosses a daemon restart.
+
+## Specification examples
+
+### OpenCode Specification Example:
+
+```json
+{
+  "tasks": [
+    {
+      "id": "task-01",
+      "implementer": "opencode",
+      "workspace": "<target-worktree-path>",
+      "command": "node",
+      "args": ["<path-to-opencode-relay>", "--brief", "<brief-file>", "--model", "provider/model", "--cd", "<target-worktree-path>", "--out-dir", "<task-result-dir>"],
+      "resultPath": "<task-result-dir>/result.json",
+      "timelinePath": "<task-result-dir>/events.jsonl",
+      "timelineFormat": "jsonl"
+    }
+  ]
+}
+```
+
+### Sanad Specification Example:
+
+```json
+{
+  "tasks": [
+    {
+      "id": "task-02",
+      "implementer": "sanad",
+      "workspace": "<target-worktree-path>",
+      "home": "<absolute-custom-sanad-home>",
+      "command": "sanad",
+      "args": [
+        "run",
+        "--brief-file", "<brief-file>",
+        "--workspace", "<logical-workspace-id>",
+        "--out-dir", "<task-result-dir>",
+        "--events"
+      ],
+      "resultPath": "<task-result-dir>/result.json",
+      "timelinePath": "<task-result-dir>/events.jsonl",
+      "timelineFormat": "jsonl"
+    }
+  ]
+}
+```
+
+For a temporary unregistered Sanad context, replace the `--workspace` pair with `"--execution-root", "<target-worktree-path>"`. For an isolated worktree that must retain an existing logical conversation owner, supply both; `--workspace` owns conversation continuity while `--execution-root` owns tools and runtime context. The supervisor requires at least one and validates every supplied execution root against the task's absolute `workspace` field.
+
+For source development, use `command: "fvm"`, `args: ["dart", "run", "agent/bin/sanad_agent.dart", "run", ...]`, and optionally `sourceRoot: "<sanad-source-checkout>"` when that checkout differs from the target `workspace`. `sourceRoot` is accepted only for this FVM form, must contain the requested entry point, and is recorded with the effective spawn directory in the run manifest. Installed `sanad run` tasks and non-Sanad implementers must not declare it.
+
+### Claude Specification Example:
+
+```json
+{
+  "tasks": [
+    {
+      "id": "task-04",
+      "implementer": "claude",
+      "workspace": "<target-worktree-path>",
+      "command": "node",
+      "args": [
+        "<~/.agents/skills/claude-delegate/scripts/relay.mjs>",
+        "--brief", "<absolute-brief-file>",
+        "--cd", "<target-worktree-path>",
+        "--out-dir", "<task-result-dir>",
+        "--timeout", "45m"
+      ],
+      "resultPath": "<task-result-dir>/result.json",
+      "timelinePath": "<task-result-dir>/events.jsonl",
+      "timelineFormat": "jsonl"
+    }
+  ]
+}
+```
+
+The relay path comes from the installed `claude-delegate` skill, whose flags (`--read-only`, `--session`, `--resume-last`, `--max-turns`, `--max-budget-usd`) are forwarded unchanged. The supervisor validates only `--brief`, `--cd`, and `--out-dir`; with `--out-dir` declared, `resultPath` and `timelinePath` default to that directory's `result.json` and `events.jsonl`, so the observed artifacts match what the relay writes. `implementer: "claude"` is never a Sanad task: `home`, `sourceRoot`, the session pin, and the daemon-turn follow stay Sanad-only, and the Claude Code session id is remembered in the workspace registry for a later `--session <id>` continuation. Claude tasks also require the `claude` CLI to be authenticated (`claude auth status`).
+
+### Remote Sanad (`sanad-client`) Specification Example:
+
+```json
+{
+  "tasks": [
+    {
+      "id": "task-03",
+      "implementer": "sanad",
+      "workspace": "<caller-side-orchestration-root>",
+      "command": "sanad-client",
+      "args": [
+        "-d", "<remote-device-id>",
+        "run",
+        "--workspace", "<remote-workspace-id>",
+        "--brief-file", "<absolute-local-brief-file>",
+        "--session", "<preallocated-session-id>",
+        "--events",
+        "--json"
+      ]
+    }
+  ]
+}
+```
+
+A remote task drives the same `run` machine contract on another machine through the loopback Client CLI relay. `command` is `sanad-client` or an explicit absolute path to a built binary. The supervisor requires the canonical prefix `-d|--device <device-id> run` (or `--device=<id> run`), plus `--brief-file`, `--session`, `--events`, and `--json`; it accepts `--workspace <remote-workspace-id>` or `--execution-root <remote-path>` and rejects `--out-dir`, a second device flag, and `timelinePath`.
+
+Device ids, remote workspace ids, and remote execution roots describe the target machine and are never resolved, canonicalized, or compared with the local `workspace` field, which remains the supervisor's identity and spawn directory on the caller machine. `--brief-file` is the one caller-side path and must exist locally, because `sanad-client` reads it and relays only its content. Declaring `home` selects the caller-side Sanad Home whose Client owns the relay endpoint; it is injected as `--home` and exported exactly like a local task.
+
+Remote tasks are streamed rather than file-tailed: the supervisor spawns them with stdin closed (`sanad-client` waits for stdin EOF), mirrors the relayed streams into the run directory, journals lifecycle events live, and captures the terminal `--json` envelope from stdout into `resultPath` (default `<run-dir>/<task-id>.result.json`). The observed timeline is the task's stdout log. Exit codes map to supervisor states instead of the generic success/failure split: `0` completed, `124` timeout, `130` cancelled, `69` blocked (`cause: client_unavailable`), `77` blocked (`cause: client_cli_disabled`), and exit `0` without an envelope `incomplete` (`cause: missing_result_envelope`), so a closed control socket never reads as success. The relay window is the relayed command's `--timeout` plus 30 seconds (300 seconds without one), so set `--timeout` to the expected run length; a run that outlives the window reports `timeout`.
+
+A Sanad task running against a managed custom Home must declare `home: "<absolute-sanad-home>"`. The supervisor validates the path (absolute, existing directory), injects `--home` into the worker invocation, and spawns the worker with `SANAD_HOME` set to that Home and any inherited `SANAD_STATE_HOME` removed, so a detached worker and everything it starts never fall back to the caller's or the default Home (observed standalone/exit 78 and a migrated default Home). Declaring `--home` inside `args` is rejected as ambiguous, and `home` is valid only for Sanad tasks. Secrets and tokens never belong in `home`, briefs, arguments, or specs.
+
+## Relay argument validation
+
+Build relay arguments from the loaded delegate skill. The supervisor treats non-Sanad relay arguments as opaque, with one exception: a `claude` task must declare the isolation boundary it already models — `--brief` (an existing absolute file), `--cd` (absolute, canonical equal to the task workspace), and `--out-dir` (absolute) — so a supervised Claude task cannot edit a checkout the run does not own and always publishes `result.json` and `events.jsonl` inside its artifact root. Every other Claude relay flag stays opaque. For Sanad it validates only the required machine-contract flags and workspace boundary. Commands are spawned directly except that Windows `.cmd`/`.bat` wrappers require Node's shell mode after shell metacharacters have been rejected. Keep secrets out of briefs, arguments, specs, and logs.
+
+## Sanad Runner Exit & Reason Codes across Restarts
+
+When a Sanad task crosses an Agent daemon restart, `sanad run` reconnects within its reconnect window and follows the reclaimed turn. If failure occurs, it emits typed reason and exit codes:
+- **`turn_in_flight` (exit code 3):** The target session is still owned by an active durable turn (`running`, `resuming`, `waiting`, or `stopping`). The supervisor must not immediately re-dispatch the same task or send another prompt to that session; inspect the session status or wait for the active turn to settle. A parked `blocked` turn and a `queued` turn never refuse a dispatch.
+- **`reconnect_window_expired` (exit code 1):** Gateway connection was lost during execution and the daemon did not recover within the configured `--reconnect-timeout` (default 60s). The turn may still be running headless in the daemon; verify daemon health before retrying.
+- **`turn_lost` (exit code 1):** Reconnection succeeded, but the restored session history no longer contains the original turn lineage.
+- **`home_identity_mismatch` (exit code 78):** Reconnection discovered an endpoint belonging to a different Sanad Home. This is a fatal isolation error; do not retry against the same misconfigured endpoint.
+
+While the run crosses the restart it stays alive and emits `reconnecting`, `reconnected`, and `re_attached` lifecycle records on its event stream. Treat those as liveness evidence and do not cancel or re-dispatch the task while they appear; a `blocked` cause still ends the run at once with exit 1.
