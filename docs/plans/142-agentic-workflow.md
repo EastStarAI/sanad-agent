@@ -333,6 +333,22 @@ holds cards, decisions and status; each machine holds only its own disposable st
   with a word in that language so the line keeps its direction (status form). T30 also compares the coordinator's memory notes with the skills and
   moves any workflow rule found only in memory into its owning skill. (T34, T30)
 
+### Audit decisions (owner, 2026-12-22)
+- **D51 — Review independence comes from sessions, not models.** Any role may run on the same
+  model as another; a different reviewer model is only a preference. Independence comes from a
+  separate session with fresh context, following the new-session versus same-session rules. A role
+  skill never names which model another role uses. (T30 fixes)
+- **D52 — The coordinator tag names the coordinator.** It identifies the coordinator first and the
+  machine second; every coordinator always applies its own tag, on a local or a remote machine and
+  in both modes. (T30 fixes)
+- **D53 — Study write scope lives in the roles table.** The Study role writes no tracked file,
+  commit or pull request, and may write the ignored evidence store and the tools root; the roles
+  table records this. (T30 fixes)
+- Agreed with the audit's proposals: owner touchpoints queue (Decision cards in tracker mode, the
+  checklist's waiting section in local mode, the status form mirrors them); role list (Ops is the
+  existing Ops row; browser and issue writer stay roles; "user-facing" is not a role); timing rows
+  for every role that takes a seat, others stated out of scope.
+
 ## Tasks
 
 Every task is done by sub-agents; the coordinator only dispatches, verifies and lands. Roles
