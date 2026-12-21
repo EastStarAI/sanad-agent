@@ -84,9 +84,9 @@ branch family and touches lines 667 changes.
 
 ## Definition of Done
 
-- [ ] Analyzer/tests: not applicable (documentation-only); the repository markdown/doc checks that exist on the plan branch were run or their absence stated.
+- [x] Analyzer/tests: not applicable (documentation-only); the repository markdown/doc checks that exist on the plan branch were run or their absence stated. (Ran: governance validation, plan-number check, `git diff --check`, supervisor tests, bundled-skills generator check and test.)
 - [ ] One source per fact: every duplicated rule removed except the owning copy; no new duplicate.
-- [ ] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+- [x] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
 
 ## Timing
 
