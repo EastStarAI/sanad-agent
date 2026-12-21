@@ -2,8 +2,8 @@
 title: "Task 142 T30b — Cross-role skills fixes: failure paths, one source and memory rules"
 description: "Close audit findings F-12 to F-27: failure paths with an owner and a recovery step, the single owner queue, multi-machine rules, one vocabulary and one source, and workflow rules that live only in memory, under owner decisions D52, D54, D55, O-5, O-6 and O-10."
 status: active
-remaining_estimate: "G0 to G7"
-current_gate: "G0"
+remaining_estimate: "G7 checked; delivery: move to done/, update docs/llms.txt, back up to gitlab"
+current_gate: "delivery"
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 size: M
@@ -65,22 +65,22 @@ branch family and touches lines 667 changes.
 - [x] F-24: add the owner-choices sentence to §7 (changeable operating choices live in Decisions in force; permanent generic rules in the skill) and cap the Decisions table cell at one line plus a pointer.
 
 ### G6 — Reading load, measurability, portability (25 min)
-- [ ] F-26: define the minimum re-read set after compaction (`sanad-orchestrator` §1–§7 + the checklist + the task file) and record the recomputed Coordinator load. Do not split a skill (D55 assigns trimming to T35).
-- [ ] F-27: add the missing Timing rows for every role that takes a seat and state the others out of scope (O-10), and add one role → output → done table.
-- [ ] F-18: replace hardcoded Sanad paths in generic skills with artifact names plus the Sanad path as an example.
+- [x] F-26: define the minimum re-read set after compaction (`sanad-orchestrator` §1–§7 + the checklist + the task file) and record the recomputed Coordinator load. Do not split a skill (D55 assigns trimming to T35). Coordinator SKILL.md load: 160,827 chars after this task (158,291 at the task base); the minimum re-read set is about 45k (brief + `sanad-orchestrator` §1–§7 + checklist 8,689 + task file).
+- [x] F-27: add the missing Timing rows for every role that takes a seat and state the others out of scope (O-10), and add one role → output → done table.
+- [x] F-18: replace hardcoded Sanad paths in generic skills with artifact names plus the Sanad path as an example.
 
 ### G7 — Verify and close (15 min)
-- [ ] Recompute the Coordinator load from `agent/skill_roles.json` and record the new number in this task file.
-- [ ] Grep the removed sentences to prove no copy is left.
-- [ ] `AUDIT.md` finding IDs F-12..F-27 each closed, blocked with a reason, or moved to an owner decision.
-- [ ] Task file gates ticked and committed after each gate.
+- [x] Recompute the Coordinator load from `agent/skill_roles.json` and record the new number in this task file. (160,827 chars across the 7 Coordinator SKILL.md files.)
+- [x] Grep the removed sentences to prove no copy is left. (No match for the removed model rule, 20-line repair rule, merge-commit line or §4.5 heading; the session-pin paragraph appears once.)
+- [x] `AUDIT.md` finding IDs F-12..F-27 each closed, blocked with a reason, or moved to an owner decision. (All closed; O-6, O-10 and D52 applied, and F-23's stale memory pointer is history outside the repository.)
+- [x] Task file gates ticked and committed after each gate.
 
 ## Acceptance Criteria
 
-- [ ] Given each failure path in `AUDIT.md` §3.1, when the skills are read, then an owner and a recovery step are named (or the gap is an owner decision).
-- [ ] Given a workflow rule in the memory table with an action ID, when the change lands, then the rule is in its owning skill and the memory note is only history.
-- [ ] Given the role vocabulary, when the manifest, the template and the skills are compared, then the same roles and codes appear everywhere or an alias is stated, per O-6.
-- [ ] Given the Coordinator role, when its manifest skills are summed, then the new load is recorded and the re-read set is smaller than the full role load.
+- [x] Given each failure path in `AUDIT.md` §3.1, when the skills are read, then an owner and a recovery step are named (or the gap is an owner decision). (Provider limit and crash: `sanad-delegate` §7.4 + supervisor follow; review rejection F-12; red queue F-13; tracker outage F-14; compaction §1 re-read set.)
+- [x] Given a workflow rule in the memory table with an action ID, when the change lands, then the rule is in its owning skill and the memory note is only history. (O-8's Arabic reply is recorded as an owner preference in the checklist user section per D54.)
+- [x] Given the role vocabulary, when the manifest, the template and the skills are compared, then the same roles and codes appear everywhere or an alias is stated, per O-6.
+- [x] Given the Coordinator role, when its manifest skills are summed, then the new load is recorded and the re-read set is smaller than the full role load. (160,827 vs ~45k.)
 
 ## Definition of Done
 

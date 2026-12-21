@@ -19,7 +19,7 @@ Use this skill to classify an incoming question, idea, bug, documentation reques
 
 Read `.github/labels.yml` before classifying. Never invent or apply a label that is absent from the manifest.
 
-Map labels to tracker fields, and fields back to labels, only through the D47 table in `docs/plans/142-agentic-workflow.md`; never copy that table into a skill.
+Map labels to tracker fields, and fields back to labels, only through the project's label-mapping table (in this repository the D47 table in `docs/plans/142-agentic-workflow.md`); never copy that table into a skill.
 
 - Start a new Issue with `needs-triage` and exactly one `type/*` label.
 - Add at least one `comp/*` label and a platform label only when the scope is platform-specific.
