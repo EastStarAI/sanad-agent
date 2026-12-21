@@ -41,6 +41,7 @@ part 'src/cli/cli_runtime_tooling.dart';
 part 'src/cli/runtime_selection.dart';
 part 'src/developer/developer_journal.dart';
 part 'src/developer/developer_test_admission.dart';
+part 'src/developer/developer_test_admission_ledger.dart';
 part 'src/developer/developer_test_runner_arguments.dart';
 part 'src/developer/developer_test_runner_cli.dart';
 part 'src/developer/developer_test_runner_holder.dart';

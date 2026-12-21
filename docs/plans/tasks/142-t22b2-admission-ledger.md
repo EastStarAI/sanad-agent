@@ -2,8 +2,8 @@
 title: "Task 142 T22b2 — Admission Ledger"
 description: "One owner-only machine-wide admission ledger shared by the queue and the shared runner: stable lock, atomic durable writes, reservations, bounded backoff and queue progress (T22b subplan slice 2, T22 critique gate 4)."
 status: active
-current_gate: "G1"
-remaining_estimate: "3 gates"
+current_gate: "G3"
+remaining_estimate: "1 gate"
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 size_class: M
@@ -47,16 +47,16 @@ ones.
 ## Gates
 
 ### G1 — Ledger implementation
-- [ ] Implement the owner-only ledger: stable lock file, atomic durable writes, reservation
+- [x] Implement the owner-only ledger: stable lock file, atomic durable writes, reservation
   fields, bounded backoff, a common pending order, and an in-process mutex where callers can
   overlap.
-- [ ] Serialize reclaim, final sampling, fit and durable reservation as one transaction, and
+- [x] Serialize reclaim, final sampling, fit and durable reservation as one transaction, and
   never wait for a child while holding the lock.
 
 ### G2 — Concurrent-process tests
-- [ ] Tests with concurrent distinct processes (and same-process callers if applicable): the
+- [x] Tests with concurrent distinct processes (and same-process callers if applicable): the
   combined memory/core total or a same-build-path reservation can never be exceeded.
-- [ ] A third runner and a queue contender both fit or wait; hold/release works; the queue
+- [x] A third runner and a queue contender both fit or wait; hold/release works; the queue
   makes bounded progress against a stream of small runner grants; writer interruption leaves
   atomic state.
 
