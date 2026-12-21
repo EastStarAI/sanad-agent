@@ -359,7 +359,8 @@ holds cards, decisions and status; each machine holds only its own disposable st
   `delegate-task-supervisor` (48 KB) and `sanad-delegate` (27 KB), each to about 10–15 KB in its
   main file. (T35)
 - **D56 — Reviewer repair by weight.** A reviewer may fix a finding itself when the fix weighs 1 or
-  2 on the D44 scale, needs no design or owner decision, and comes with a failing-then-passing test
+  2 on the D44 scale (Fibonacci points 1, 2, 3, 5, 8, 13 for relative effort, complexity, uncertainty
+  and risk; 1–2 means a small, clear, low-risk fix), needs no design or owner decision, and comes with a failing-then-passing test
   where code changes; anything larger returns to the writer. (T30 fixes)
 - **T4d verification (owner, 2026-12-22):** the owner's phone app check before and after each live
   change is done by creating one test card and asking the owner whether its notification arrived.
