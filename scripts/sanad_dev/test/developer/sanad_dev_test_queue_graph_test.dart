@@ -761,6 +761,82 @@ void main() {
         expect(log.join('\n'), contains('instead of $codeHead'));
       },
     );
+
+    test(
+      'refuses certification when the stamp is not the first parent',
+      () async {
+        await _fakeTools(
+          tools,
+          body: 'mkdir -p graphify-out\necho "left untouched"',
+        );
+        final grandparent = await queueTestGitOut(repo.path, [
+          'rev-parse',
+          'HEAD',
+        ]);
+        await commitTestQueueChange(repo, 'docs/one.md', '# one\n', 'docs one');
+        final head = await commitTestQueueChange(
+          repo,
+          'docs/two.md',
+          '# two\n',
+          'docs two',
+        );
+        await _seedGraph(repo, grandparent);
+        final log = <String>[];
+        await rebuildTestQueueGraph(
+          context: context,
+          job: _job(),
+          targetWorktree: repo.path,
+          targetSha: head,
+          log: log.add,
+        );
+        expect(
+          await readGraphBuiltAtCommit(
+            p.join(repo.path, 'graphify-out', 'graph.json'),
+          ),
+          grandparent,
+        );
+        expect(log.join('\n'), contains('instead of $head'));
+      },
+    );
+
+    test('refuses certification when a tracked code edit is pending', () async {
+      await commitTestQueueChange(
+        repo,
+        'lib/tracked.dart',
+        'void original() {}\n',
+        'code file',
+      );
+      final parent = await queueTestGitOut(repo.path, ['rev-parse', 'HEAD']);
+      final docsHead = await commitTestQueueChange(
+        repo,
+        'docs/note.md',
+        '# note\n',
+        'docs only',
+      );
+      await _fakeTools(
+        tools,
+        body: 'mkdir -p graphify-out\necho "left untouched"',
+      );
+      await _seedGraph(repo, parent);
+      await File(
+        p.join(repo.path, 'lib', 'tracked.dart'),
+      ).writeAsString('void edited() {}\n');
+      final log = <String>[];
+      await rebuildTestQueueGraph(
+        context: context,
+        job: _job(),
+        targetWorktree: repo.path,
+        targetSha: docsHead,
+        log: log.add,
+      );
+      expect(
+        await readGraphBuiltAtCommit(
+          p.join(repo.path, 'graphify-out', 'graph.json'),
+        ),
+        parent,
+      );
+      expect(log.join('\n'), contains('instead of $docsHead'));
+    });
   });
 
   group('crash cleanup', () {
@@ -900,6 +976,99 @@ void main() {
           ),
           job.candidate,
         );
+      },
+    );
+
+    test(
+      'a failing, hung, or locked rebuild never changes the green verdict',
+      () async {
+        final fixture = await linkedTargetRepo();
+        final repo = fixture.repo;
+        final tools = await Directory.systemTemp.createTemp('graph-tools-');
+        addTearDown(() async {
+          await repo.delete(recursive: true);
+          await tools.delete(recursive: true);
+        });
+        await _installResolver(repo, tools);
+        await _seedGraph(Directory(fixture.linked), 'previous-head');
+        final context = await resolveTestQueueContext(
+          callerDirectory: repo.path,
+        );
+        var round = 0;
+        Future<({TestQueueJob job, String log})> runJob({
+          String body = '',
+          bool holdLock = false,
+          Duration? timeout,
+        }) async {
+          round++;
+          await queueTestGit(repo.path, ['checkout', 'feat']);
+          await commitTestQueueChange(
+            repo,
+            'docs/round-$round.md',
+            '# $round\n',
+            'round $round',
+          );
+          await _fakeTools(tools, body: body);
+          Process? probe;
+          if (holdLock) {
+            probe = await Process.start(Platform.resolvedExecutable, [
+              p.join(
+                Directory.current.path,
+                'test',
+                'support',
+                'test_queue_lock_probe.dart',
+              ),
+              p.join(context.stateDir, testQueueGraphRebuildLockName),
+              '900',
+              '0',
+            ], workingDirectory: Directory.current.path);
+            final line = await probe.stdout
+                .transform(utf8.decoder)
+                .transform(const LineSplitter())
+                .first;
+            expect(line.trim(), 'acquired');
+          }
+          try {
+            await enqueueTestQueueJob(
+              context,
+              branch: 'feat',
+              requestedLanes: const ['docs'],
+            );
+            final claimed = (await claimNextQueuedTestQueueJob(context))!;
+            final job = await executeTestQueueJob(
+              context,
+              claimed,
+              laneExecutor: laneExecutor(passed: true),
+              graphRebuildTimeout: timeout ?? testQueueGraphRebuildTimeout,
+            );
+            final log = await File(context.logPathFor(job.id)).readAsString();
+            return (job: job, log: log);
+          } finally {
+            if (probe != null) {
+              probe.kill();
+              await probe.exitCode;
+            }
+          }
+        }
+
+        final failed = await runJob(body: 'exit 1');
+        expect(failed.job.verdict, 'green');
+        expect(failed.job.advanced, isTrue);
+        expect(failed.log, contains('graphify exited 1'));
+
+        final hung = await runJob(
+          body: 'sleep 60',
+          timeout: const Duration(seconds: 2),
+        );
+        expect(hung.job.verdict, 'green');
+        expect(hung.job.advanced, isTrue);
+        expect(hung.log, contains('timed out'));
+        expect(hung.log, contains('the landing is unaffected'));
+
+        final locked = await runJob(holdLock: true);
+        expect(locked.job.verdict, 'green');
+        expect(locked.job.advanced, isTrue);
+        expect(locked.log, contains('another rebuild holds'));
       },
     );
 
