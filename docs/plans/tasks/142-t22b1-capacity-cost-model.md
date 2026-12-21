@@ -2,8 +2,8 @@
 title: "Task 142 T22b1 — Capacity and Cost Model"
 description: "Replace the fixed test limit with the locked pre-start capacity and cost decision as a pure injectable unit, with corrected probes and a charged tester concurrency (T22b subplan slice 1, T22 critique gate 3)."
 status: active
-current_gate: "G1"
-remaining_estimate: "3 gates"
+current_gate: "G3"
+remaining_estimate: "1 gate"
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 size_class: M
@@ -51,19 +51,19 @@ capacity and cost ones.
 ## Gates
 
 ### G1 — Decision and probes
-- [ ] Replace the threshold logic with the locked formula as a pure, injectable decision that
+- [x] Replace the threshold logic with the locked formula as a pure, injectable decision that
   takes capacity readings, the cost table and outstanding reservations, and returns runs,
   tester concurrency and a wait reason.
-- [ ] Correct the capacity probes: no unknown-to-zero default, no guessed page size, and the
+- [x] Correct the capacity probes: no unknown-to-zero default, no guessed page size, and the
   documented macOS/Linux headroom sources.
-- [ ] Log conservative underfill; never add reservation estimates back to observed headroom.
+- [x] Log conservative underfill; never add reservation estimates back to observed headroom.
 
 ### G2 — Tests
-- [ ] Injected readings: idle 10 cores/16 GiB with 12 GiB available and an empty ledger →
+- [x] Injected readings: idle 10 cores/16 GiB with 12 GiB available and an empty ledger →
   four at nominal 2 GiB; load-bound fixture with six occupied cores and ample memory → four
   nominal one-core slots; 4 GiB after reserve → two nominal 2 GiB slots with sufficient CPU;
   below reserve, malformed or unknown readings → zero admission with a reason.
-- [ ] Mixed costs, the tested tester-concurrency cost, and a capacity change while waiting
+- [x] Mixed costs, the tested tester-concurrency cost, and a capacity change while waiting
   versus an immutable grant after start.
 
 ### G3 — Verification and delivery

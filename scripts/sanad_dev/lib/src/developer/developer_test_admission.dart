@@ -1,0 +1,523 @@
+part of '../../sanad_dev_cli.dart';
+
+/// Where a memory-headroom sample came from.
+enum TestQueueMemorySource { unknown, linuxMemAvailable, macosFreeInactive }
+
+/// One pre-start capacity sample.
+///
+/// Unknown values stay `null` with a recorded problem; they are never
+/// defaulted to zero or to an idle machine. [loadAverage] is lagging demand,
+/// not an exact core meter.
+class TestQueueSystemCapacity {
+  const TestQueueSystemCapacity({
+    required this.cpuCores,
+    required this.loadAverage,
+    required this.freeMemoryBytes,
+    required this.totalMemoryBytes,
+    this.memorySource = TestQueueMemorySource.unknown,
+    this.memoryPressureLevel,
+    this.problems = const <String>[],
+  });
+
+  final int cpuCores;
+  final double? loadAverage;
+  final int? freeMemoryBytes;
+  final int? totalMemoryBytes;
+  final TestQueueMemorySource memorySource;
+
+  /// macOS `kern.memorystatus_vm_pressure_level`: 1 normal, 2 warning,
+  /// 4 critical. Pressure may veto admission even with nominal free pages.
+  final int? memoryPressureLevel;
+  final List<String> problems;
+
+  bool get memoryPressureVeto => (memoryPressureLevel ?? 1) > 1;
+
+  bool get hasUsableReading =>
+      problems.isEmpty &&
+      loadAverage != null &&
+      freeMemoryBytes != null &&
+      totalMemoryBytes != null &&
+      totalMemoryBytes! > 0;
+}
+
+/// Parses the first field of a load-average line (`/proc/loadavg` or
+/// `sysctl -n vm.loadavg`). Malformed or negative input is unknown, not zero.
+double? parseLoadAverage(String text) {
+  final first = text.trim().split(RegExp(r'\s+')).first;
+  final value = double.tryParse(first);
+  if (value == null || value.isNaN || value.isInfinite || value < 0) {
+    return null;
+  }
+  return value;
+}
+
+/// Reads `MemTotal` and `MemAvailable` from `/proc/meminfo`.
+///
+/// A missing or malformed line is `null`; the reader never substitutes zero.
+({int? total, int? available}) parseLinuxMeminfo(String text) {
+  int? read(String key) {
+    final match = RegExp(
+      '^$key:\\s*(\\d+)\\s*kB\\s*\$',
+      multiLine: true,
+    ).firstMatch(text);
+    final kb = int.tryParse(match?.group(1) ?? '');
+    if (kb == null || kb < 0) return null;
+    return kb * 1024;
+  }
+
+  return (total: read('MemTotal'), available: read('MemAvailable'));
+}
+
+/// Conservative macOS headroom: validated free + inactive pages at the page
+/// size `vm_stat` reports.
+///
+/// The page size is required (never guessed), both page counts must exist, and
+/// speculative or purgeable pages are not added because they may overlap.
+int? parseMacOsVmStatHeadroom(String text) {
+  final pageSizeMatch = RegExp(r'page size of (\d+) bytes').firstMatch(text);
+  final pageSize = int.tryParse(pageSizeMatch?.group(1) ?? '');
+  if (pageSize == null || pageSize <= 0) return null;
+  int? pages(String label) {
+    final match = RegExp('$label:\\s+(\\d+)').firstMatch(text);
+    return int.tryParse(match?.group(1) ?? '');
+  }
+
+  final free = pages('Pages free');
+  final inactive = pages('Pages inactive');
+  if (free == null || inactive == null) return null;
+  return (free + inactive) * pageSize;
+}
+
+/// Parses `kern.memorystatus_vm_pressure_level`; malformed input is unknown.
+int? parseMacOsMemoryPressureLevel(String text) {
+  final value = int.tryParse(text.trim());
+  if (value == null || value < 0) return null;
+  return value;
+}
+
+/// Samples machine capacity for admission decisions.
+///
+/// Linux uses `/proc/loadavg` and `MemAvailable`; macOS uses `vm.loadavg`,
+/// `hw.memsize`, validated free + inactive pages and the memory-pressure level.
+/// A failed, missing or malformed probe records a problem and leaves the value
+/// null so admission fails closed with a clear reason and bounded retry.
+TestQueueSystemCapacity readTestQueueSystemCapacity() {
+  final cores = Platform.numberOfProcessors < 1
+      ? 1
+      : Platform.numberOfProcessors;
+  double? load;
+  int? freeMemory;
+  int? totalMemory;
+  var memorySource = TestQueueMemorySource.unknown;
+  int? pressure;
+  final problems = <String>[];
+  try {
+    if (Platform.isLinux) {
+      final loadFile = File('/proc/loadavg');
+      if (loadFile.existsSync()) {
+        load = parseLoadAverage(loadFile.readAsStringSync());
+      }
+      if (load == null) problems.add('load-average-unavailable');
+      final memFile = File('/proc/meminfo');
+      if (memFile.existsSync()) {
+        final meminfo = parseLinuxMeminfo(memFile.readAsStringSync());
+        totalMemory = meminfo.total;
+        freeMemory = meminfo.available;
+        if (freeMemory != null) {
+          memorySource = TestQueueMemorySource.linuxMemAvailable;
+        }
+      }
+      if (totalMemory == null) problems.add('total-memory-unavailable');
+      if (freeMemory == null) problems.add('available-memory-unavailable');
+    } else if (Platform.isMacOS) {
+      final loadResult = Process.runSync('sysctl', ['-n', 'vm.loadavg']);
+      if (loadResult.exitCode == 0) {
+        load = parseLoadAverage(loadResult.stdout.toString());
+      }
+      if (load == null) problems.add('load-average-unavailable');
+
+      final totalResult = Process.runSync('sysctl', ['-n', 'hw.memsize']);
+      if (totalResult.exitCode == 0) {
+        final parsed = int.tryParse(totalResult.stdout.toString().trim());
+        if (parsed != null && parsed > 0) totalMemory = parsed;
+      }
+      if (totalMemory == null) problems.add('total-memory-unavailable');
+
+      final vmStat = Process.runSync('vm_stat', const []);
+      if (vmStat.exitCode == 0) {
+        freeMemory = parseMacOsVmStatHeadroom(vmStat.stdout.toString());
+        if (freeMemory != null) {
+          memorySource = TestQueueMemorySource.macosFreeInactive;
+        }
+      }
+      if (freeMemory == null) problems.add('free-memory-unavailable');
+
+      final pressureResult = Process.runSync('sysctl', [
+        '-n',
+        'kern.memorystatus_vm_pressure_level',
+      ]);
+      if (pressureResult.exitCode == 0) {
+        pressure = parseMacOsMemoryPressureLevel(
+          pressureResult.stdout.toString(),
+        );
+      }
+    } else {
+      problems.add('unsupported-platform');
+    }
+  } on Object {
+    problems.add('probe-failed');
+  }
+  return TestQueueSystemCapacity(
+    cpuCores: cores,
+    loadAverage: load,
+    freeMemoryBytes: freeMemory,
+    totalMemoryBytes: totalMemory,
+    memorySource: memorySource,
+    memoryPressureLevel: pressure,
+    problems: problems,
+  );
+}
+
+/// Minimum memory kept out of admission, whichever is larger with
+/// [testAdmissionReserveFraction] of physical memory.
+const int testAdmissionMinimumReserveBytes = 2 * 1024 * 1024 * 1024;
+
+/// Share of physical memory kept in reserve for the OS and other work.
+const double testAdmissionReserveFraction = 0.20;
+
+/// Provisional lower-bound cost of one client test process.
+///
+/// Calibrate at the chosen tester concurrency; it is not a guaranteed peak.
+const TestAdmissionCost testAdmissionClientCost = TestAdmissionCost(
+  kind: 'client',
+  cores: 2,
+  memoryBytes: 2 * 1024 * 1024 * 1024,
+  testerConcurrency: 2,
+);
+
+/// Provisional lower-bound cost of one Agent test process.
+const TestAdmissionCost testAdmissionAgentCost = TestAdmissionCost(
+  kind: 'agent',
+  cores: 1,
+  memoryBytes: 1536 * 1024 * 1024,
+);
+
+/// Default cost table for the two package kinds exercised so far.
+const TestAdmissionCostTable testAdmissionDefaultCostTable =
+    TestAdmissionCostTable(
+      costs: {
+        'client': testAdmissionClientCost,
+        'agent': testAdmissionAgentCost,
+      },
+    );
+
+/// Cost table for every queue lane.
+///
+/// Only the client lane carries the measured multi-worker tester setting;
+/// every other lane is charged the conservative Agent lower bound.
+final TestAdmissionCostTable testAdmissionQueueCostTable =
+    TestAdmissionCostTable(
+      costs: {
+        for (final lane in testQueueLaneOrder)
+          lane: lane == 'client'
+              ? testAdmissionClientCost
+              : TestAdmissionCost(
+                  kind: lane,
+                  cores: testAdmissionAgentCost.cores,
+                  memoryBytes: testAdmissionAgentCost.memoryBytes,
+                ),
+      },
+    );
+
+/// Cost of one test process of a kind plus the tester concurrency to charge.
+class TestAdmissionCost {
+  const TestAdmissionCost({
+    required this.kind,
+    required this.cores,
+    required this.memoryBytes,
+    this.testerConcurrency = 1,
+    this.bounded = true,
+  });
+
+  final String kind;
+  final int cores;
+  final int memoryBytes;
+
+  /// Measured tester setting: workers one run of this kind would start.
+  final int testerConcurrency;
+
+  /// False when the cost cannot be bounded; such a kind never takes a grant.
+  final bool bounded;
+
+  bool get isUsable =>
+      bounded && cores > 0 && memoryBytes > 0 && testerConcurrency > 0;
+}
+
+/// Per-kind costs available to one admission decision.
+class TestAdmissionCostTable {
+  const TestAdmissionCostTable({required this.costs});
+
+  final Map<String, TestAdmissionCost> costs;
+
+  /// Unknown kinds return null: an absent cost is never assumed cheap.
+  TestAdmissionCost? costFor(String kind) => costs[kind];
+}
+
+/// Resources already promised to outstanding runs, charged in full even when
+/// the OS may already reflect part of their usage.
+class TestAdmissionReservation {
+  const TestAdmissionReservation({this.cores = 0, this.memoryBytes = 0});
+
+  final int cores;
+  final int memoryBytes;
+}
+
+/// One proposed invocation kind; [testerConcurrency] overrides the table and
+/// [ceiling] caps that proposal's admitted runs.
+class TestAdmissionProposal {
+  const TestAdmissionProposal({
+    required this.kind,
+    this.testerConcurrency,
+    this.ceiling,
+  });
+
+  final String kind;
+  final int? testerConcurrency;
+  final int? ceiling;
+}
+
+/// Admitted runs of one kind and the tester concurrency charged to each.
+class TestAdmissionGrant {
+  const TestAdmissionGrant({
+    required this.kind,
+    required this.runs,
+    required this.testerConcurrency,
+    required this.cores,
+    required this.memoryBytes,
+  });
+
+  final String kind;
+  final int runs;
+  final int testerConcurrency;
+  final int cores;
+  final int memoryBytes;
+
+  int get workers => runs * testerConcurrency;
+}
+
+/// Pure admission result over one capacity reading.
+///
+/// A waiting request may sample again; an admitted decision is a grant and is
+/// never resized by a later sample.
+class TestAdmissionDecision {
+  const TestAdmissionDecision({
+    required this.grants,
+    required this.cpuBudget,
+    required this.memoryBudget,
+    required this.reservedCores,
+    required this.reservedBytes,
+    required this.memoryReserveBytes,
+    this.waitReason,
+  });
+
+  final List<TestAdmissionGrant> grants;
+  final int cpuBudget;
+  final int memoryBudget;
+  final int reservedCores;
+  final int reservedBytes;
+  final int memoryReserveBytes;
+
+  /// Why nothing (or one proposal) was admitted; null when every proposal fit.
+  final String? waitReason;
+
+  bool get admitted => runs > 0;
+
+  int get runs => grants.fold(0, (sum, grant) => sum + grant.runs);
+
+  /// Total test workers admitted across grants.
+  int get workers => grants.fold(0, (sum, grant) => sum + grant.workers);
+
+  /// Highest charged tester concurrency; per-grant values are authoritative
+  /// when kinds differ.
+  int get testerConcurrency => grants.fold(
+    0,
+    (highest, grant) =>
+        grant.testerConcurrency > highest ? grant.testerConcurrency : highest,
+  );
+
+  /// One bounded diagnostic line, including the full reservation charge.
+  String describe() {
+    final parts = <String>[
+      admitted ? 'granted' : 'waiting',
+      'cpu=$cpuBudget',
+      'memory=$memoryBudget',
+      'memory_reserve=$memoryReserveBytes',
+      'reserved_cpu=$reservedCores',
+      'reserved_memory=$reservedBytes',
+      'runs=$runs',
+      'workers=$workers',
+      'tester_concurrency=$testerConcurrency',
+      if (waitReason != null) 'wait="$waitReason"',
+    ];
+    return 'admission ${parts.join(' ')}';
+  }
+}
+
+/// Decides how many runs fit under the admission lock.
+///
+/// `cpu = max(0, cores - ceil(load) - reservedCores)` and
+/// `memory = max(0, available - max(2 GiB, ceil(20% of total)) - reservedBytes)`.
+/// Each proposal charges its cost at its tester concurrency; there is no
+/// minimum of one run, and unknown, unbounded or malformed costs never take the
+/// cheap tier. Mixed proposals are fitted as a sum in order.
+TestAdmissionDecision decideTestAdmission({
+  required TestQueueSystemCapacity capacity,
+  required TestAdmissionCostTable costTable,
+  TestAdmissionReservation reservations = const TestAdmissionReservation(),
+  required List<TestAdmissionProposal> proposals,
+  int? ceiling,
+}) {
+  TestAdmissionDecision denied(String reason) => TestAdmissionDecision(
+    grants: const [],
+    cpuBudget: 0,
+    memoryBudget: 0,
+    reservedCores: reservations.cores,
+    reservedBytes: reservations.memoryBytes,
+    memoryReserveBytes: 0,
+    waitReason: reason,
+  );
+
+  final problems = <String>{...capacity.problems};
+  if (capacity.loadAverage == null) problems.add('load-average-unavailable');
+  if (capacity.freeMemoryBytes == null) {
+    problems.add('available-memory-unavailable');
+  }
+  if (capacity.totalMemoryBytes == null) {
+    problems.add('total-memory-unavailable');
+  } else if (capacity.totalMemoryBytes! <= 0) {
+    problems.add('total-memory-invalid');
+  }
+  if (capacity.memoryPressureVeto) {
+    problems.add('memory-pressure-${capacity.memoryPressureLevel}');
+  }
+  if (problems.isNotEmpty) {
+    return denied('capacity-unavailable: ${problems.join(', ')}');
+  }
+
+  final cores = capacity.cpuCores < 1 ? 1 : capacity.cpuCores;
+  final cpuBudget = max(
+    0,
+    cores - capacity.loadAverage!.ceil() - reservations.cores,
+  );
+  final memoryReserve = max(
+    testAdmissionMinimumReserveBytes,
+    (capacity.totalMemoryBytes! * testAdmissionReserveFraction).ceil(),
+  );
+  final memoryBudget = max(
+    0,
+    capacity.freeMemoryBytes! - memoryReserve - reservations.memoryBytes,
+  );
+  if (cpuBudget == 0) {
+    return denied('cpu-exhausted: no core left after load and reservations');
+  }
+  if (memoryBudget == 0) {
+    return denied(
+      'memory-exhausted: no memory left after reserve and reservations',
+    );
+  }
+
+  var cpuRemaining = cpuBudget;
+  var memoryRemaining = memoryBudget;
+  int? runsRemaining = ceiling;
+  final grants = <TestAdmissionGrant>[];
+  final deniedKinds = <String>[];
+  for (final proposal in proposals) {
+    if (runsRemaining != null && runsRemaining <= 0) {
+      deniedKinds.add('ceiling-reached:${proposal.kind}');
+      continue;
+    }
+    final cost = costTable.costFor(proposal.kind);
+    if (cost == null || !cost.isUsable) {
+      deniedKinds.add('unsupported-cost:${proposal.kind}');
+      continue;
+    }
+    final desired = proposal.testerConcurrency ?? cost.testerConcurrency;
+    int? cap = runsRemaining;
+    final proposalCeiling = proposal.ceiling;
+    if (proposalCeiling != null) {
+      cap = cap == null ? proposalCeiling : min(cap, proposalCeiling);
+    }
+    var workersThatFit = min(
+      cpuRemaining ~/ cost.cores,
+      memoryRemaining ~/ cost.memoryBytes,
+    );
+    if (cap != null) workersThatFit = min(workersThatFit, cap * desired);
+    if (workersThatFit <= 0) {
+      deniedKinds.add('no-capacity:${proposal.kind}');
+      continue;
+    }
+    final charged = min(desired < 1 ? 1 : desired, workersThatFit);
+    var runs = workersThatFit ~/ charged;
+    if (cap != null) runs = min(runs, cap);
+    if (runs <= 0) {
+      deniedKinds.add('no-capacity:${proposal.kind}');
+      continue;
+    }
+    final grantCores = runs * charged * cost.cores;
+    final grantBytes = runs * charged * cost.memoryBytes;
+    cpuRemaining -= grantCores;
+    memoryRemaining -= grantBytes;
+    if (runsRemaining != null) runsRemaining -= runs;
+    grants.add(
+      TestAdmissionGrant(
+        kind: proposal.kind,
+        runs: runs,
+        testerConcurrency: charged,
+        cores: grantCores,
+        memoryBytes: grantBytes,
+      ),
+    );
+  }
+
+  return TestAdmissionDecision(
+    grants: grants,
+    cpuBudget: cpuBudget,
+    memoryBudget: memoryBudget,
+    reservedCores: reservations.cores,
+    reservedBytes: reservations.memoryBytes,
+    memoryReserveBytes: memoryReserve,
+    waitReason: deniedKinds.isEmpty ? null : deniedKinds.join(', '),
+  );
+}
+
+/// Bounded retry policy for a waiting admission request.
+class TestAdmissionRetry {
+  const TestAdmissionRetry({
+    this.attempts = 3,
+    this.delay = const Duration(seconds: 2),
+  });
+
+  final int attempts;
+  final Duration delay;
+}
+
+/// Samples until admitted or the bounded attempt count is spent.
+///
+/// Only a waiting request retries; an admitted decision is returned at once and
+/// is never resampled. The caller reports the final wait reason.
+Future<TestAdmissionDecision> waitForTestAdmission({
+  required TestAdmissionDecision Function() sample,
+  TestAdmissionRetry retry = const TestAdmissionRetry(),
+  Future<void> Function(Duration duration)? sleep,
+}) async {
+  var decision = sample();
+  for (
+    var attempt = 1;
+    attempt < retry.attempts && !decision.admitted;
+    attempt++
+  ) {
+    await (sleep ?? Future<void>.delayed)(retry.delay);
+    decision = sample();
+  }
+  return decision;
+}
