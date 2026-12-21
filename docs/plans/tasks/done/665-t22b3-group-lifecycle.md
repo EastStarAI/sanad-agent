@@ -84,3 +84,19 @@ lifetime ones.
 ## Follow-ups
 
 - T22c integrates the three slices into the queue and the shared runner.
+
+## Review Records
+
+### R2 — Group lifetime hardening
+- Blocker 1 fixed: escaped work is now detected through an inherited marker file
+  descriptor (opened without close-on-exec) in addition to the environment marker.
+  A channel is trusted only where it can prove absence: the environment on Linux,
+  the file descriptor on macOS (`lsof`). Unprovable absence keeps the charge, and a
+  group reservation without any marker channel is refused (`work-marker-required`).
+- Blocker 2 fixed: the leader's stdout and stderr are drained from start (with
+  optional sinks), so a verbose workload cannot deadlock on full pipe buffers.
+- Warning 1 fixed: `finish(timeout)` bounds leader exit, drains and the final
+  probes together, returning `kept`/`leader-running` instead of waiting forever.
+- Each finding has a real-process regression test that failed before its fix:
+  the escaped survivor test released early, and the verbose and bounded-finish
+  tests timed out.
