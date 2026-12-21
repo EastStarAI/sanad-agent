@@ -275,6 +275,7 @@ export function publicTask(task, runDir, initialStatus = 'queued') {
     signal: null,
     resultPath: derived.resultPath,
     timelinePath: derived.timelinePath,
+    briefPath: task.briefPath ?? null,
     timelineFormat: task.timelineFormat,
     stdoutPath: derived.stdoutPath,
     stderrPath: derived.stderrPath,

@@ -93,6 +93,7 @@ const FIXTURE_PREFIXES = [
   'delegate-launch-cancel-test-',
   'delegate-launch-retry-test-',
   'delegate-longlived-test-',
+  'delegate-path-owner-test-',
   'delegate-progress-resume-test-',
   'delegate-progress-signal-test-',
   'delegate-progress-stall-test-',
@@ -425,14 +426,18 @@ test('one open run stays alive after initial tasks settle and later enqueue laun
     process.exit(0);
   `, 'utf8');
 
-  const task = (id) => ({
-    id,
-    implementer: 'opencode',
-    workspace,
-    command: process.execPath,
-    args: [fixture, join(results, id, 'result.json')],
-    resultPath: join(results, id, 'result.json'),
-  });
+  const task = (id) => {
+    const taskRoot = join(workspace, id);
+    mkdirSync(taskRoot, { recursive: true });
+    return {
+      id,
+      implementer: 'opencode',
+      workspace: taskRoot,
+      command: process.execPath,
+      args: [fixture, join(results, id, 'result.json')],
+      resultPath: join(results, id, 'result.json'),
+    };
+  };
 
   const spec1 = join(root, 'spec1.json');
   writeFileSync(spec1, JSON.stringify({ tasks: [task('initial-1')] }), 'utf8');
@@ -501,14 +506,18 @@ test('add, enqueue, and close semantics, duplicate ID rejection, and post-close 
     process.exit(0);
   `, 'utf8');
 
-  const task = (id) => ({
-    id,
-    implementer: 'opencode',
-    workspace,
-    command: process.execPath,
-    args: [fixture, join(results, id, 'result.json')],
-    resultPath: join(results, id, 'result.json'),
-  });
+  const task = (id) => {
+    const taskRoot = join(workspace, id);
+    mkdirSync(taskRoot, { recursive: true });
+    return {
+      id,
+      implementer: 'opencode',
+      workspace: taskRoot,
+      command: process.execPath,
+      args: [fixture, join(results, id, 'result.json')],
+      resultPath: join(results, id, 'result.json'),
+    };
+  };
 
   // Start with empty spec
   const emptySpec = join(root, 'empty.json');
@@ -868,6 +877,79 @@ test('isolated workspaces do not collide across concurrent Sanad tasks', async (
   assert.equal(resolve(resA.spawned_cwd), resolve(worktreeA));
 
   runNode(SUPERVISOR, ['close', '--run', runDir]);
+});
+
+test('an added spec may not keep another task\'s paths', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-path-owner-test-')));
+  const worktreeA = join(root, 'worktree-a');
+  const worktreeB = join(root, 'worktree-b');
+  const sourceRoot = join(root, 'source-root');
+  const outA = join(root, 'out-a');
+  const outB = join(root, 'out-b');
+  for (const dir of [worktreeA, worktreeB, sourceRoot, outA, outB]) mkdirSync(dir, { recursive: true });
+  const briefA = join(root, 'brief-a.md');
+  const briefB = join(outB, 'brief.md');
+  const deltaA = join(outA, 'delta.md');
+  writeFileSync(briefA, 'Brief A', 'utf8');
+  writeFileSync(briefB, 'Brief B', 'utf8');
+  writeFileSync(deltaA, 'Delta A', 'utf8');
+
+  // Validation exits the process on the first violation, so every case runs in
+  // a child process: an accepted spec is proven by its printed task ids and a
+  // rejected one by the message it wrote.
+  const probe = join(root, 'validate.mjs');
+  writeFileSync(probe, `
+    const { validateSpec } = await import(${JSON.stringify(join(SKILL, 'scripts', 'supervisor-spec.mjs'))});
+    const tasks = validateSpec(JSON.parse(process.env.SPEC), JSON.parse(process.env.EXISTING));
+    process.stdout.write(JSON.stringify(tasks.map((task) => task.id)));
+  `, 'utf8');
+  const runProbe = (spec, existing = null) => ({ ...process.env, SPEC: JSON.stringify(spec), EXISTING: JSON.stringify(existing) });
+  const validate = (spec, existing = null) => runNode(probe, [], runProbe(spec, existing));
+
+  // task-a already owns its checkout, its spawn root and its artifact folder.
+  const existingTasks = {
+    'task-a': {
+      id: 'task-a',
+      workspace: worktreeA,
+      spawnCwd: sourceRoot,
+      briefPath: briefA,
+      resultPath: join(outA, 'result.json'),
+      timelinePath: join(outA, 'events.jsonl'),
+    },
+  };
+  const derived = (overrides = {}) => {
+    const workspace = overrides.workspace ?? worktreeB;
+    return {
+      id: overrides.id ?? 'task-b',
+      implementer: 'claude',
+      workspace,
+      command: 'claude',
+      args: [
+        '--brief', overrides.brief ?? briefB,
+        '--cd', workspace,
+        '--out-dir', overrides.outDir ?? outB,
+      ],
+    };
+  };
+  const rejectsSpec = (spec, pattern) => assert.match(
+    runNodeThrows(probe, [], runProbe(spec, existingTasks)),
+    pattern,
+  );
+  const rejects = (task, pattern) => rejectsSpec({ tasks: [task] }, pattern);
+
+  // Every task-specific path of a copied spec is refused.
+  rejects(derived({ workspace: worktreeA }), /task-b workspace .* belongs to task task-a \(workspace/);
+  rejects(derived({ workspace: sourceRoot }), /belongs to task task-a \(execution root/);
+  rejects(derived({ outDir: outA }), /belongs to task task-a/);
+  rejects(derived({ brief: briefA }), /task-b brief .* belongs to task task-a \(brief/);
+  rejects(derived({ brief: deltaA }), /task-b brief .* belongs to task task-a \(out-dir/);
+
+  // A task that resets every path validates, and a second task of the same
+  // submitted batch may not reuse the first one's paths either.
+  assert.equal(validate({ tasks: [derived()] }, existingTasks), '["task-b"]');
+  rejectsSpec({ tasks: [derived(), derived({ id: 'task-c' })] }, /task-c .* belongs to task task-b/);
+  // A whole start spec is composed deliberately and keeps its current freedom.
+  assert.equal(validate({ tasks: [derived({ workspace: worktreeA })] }), '["task-b"]');
 });
 
 test('validation rejects malformed Sanad specs without confusing workspace IDs for commands', () => {
@@ -2078,11 +2160,19 @@ function pacedTask(fixture, workspace, results, id, delay) {
   return {
     id,
     implementer: 'opencode',
-    workspace,
+    workspace: taskWorkspace(workspace, id),
     command: process.execPath,
     args: [fixture, String(delay), join(out, 'result.json'), taskMarker(results, id)],
     resultPath: join(out, 'result.json'),
   };
+}
+
+// One checkout per task keeps an added spec from inheriting the paths of the
+// task it was derived from; the supervisor requires it for a delta.
+function taskWorkspace(workspace, id) {
+  const dir = join(workspace, id);
+  mkdirSync(dir, { recursive: true });
+  return dir;
 }
 
 function taskMarker(results, id) {
@@ -2119,7 +2209,7 @@ function streamingTask(fixture, workspace, results, id, { runMs, quietMs = 0, ti
   return {
     id,
     implementer: 'opencode',
-    workspace,
+    workspace: taskWorkspace(workspace, id),
     command: process.execPath,
     args: [fixture, String(runMs), String(quietMs), String(tickMs), join(out, 'result.json')],
     resultPath: join(out, 'result.json'),
@@ -2787,17 +2877,18 @@ function writeSanadMock(root) {
 }
 
 function sanadTask(root, id, overrides = {}) {
+  const workspace = overrides.workspace || root;
   const outDir = join(root, `out-${id}`);
   return {
     id,
     implementer: 'sanad',
-    workspace: root,
+    workspace,
     command: overrides.command || writeSanadMock(root),
     args: [
       'run',
       '--brief-file', overrides.briefFile || join(root, 'brief.md'),
       '--workspace', 'ws-brief',
-      '--execution-root', root,
+      '--execution-root', workspace,
       '--out-dir', outDir,
       '--events',
     ],
@@ -3359,8 +3450,13 @@ test('start and enqueue verify the observed launch and fail on a spawn error', a
   assert.equal(started.verification.timedOut, false);
 
   // `enqueue` verifies too: the observation follows the acknowledgement.
+  const laterWorkspace = join(root, 'workspace-later');
+  mkdirSync(laterWorkspace, { recursive: true });
   const heldSpec = writeSpec(root, [
-    sanadTask(root, 'later', { briefFile: writeBrief(root, 'brief-later.md', 'later') }),
+    sanadTask(root, 'later', {
+      workspace: laterWorkspace,
+      briefFile: writeBrief(root, 'brief-later.md', 'later'),
+    }),
   ], 'tasks-later.json');
   runNode(SUPERVISOR, ['add', '--run', queuedRun, '--spec', heldSpec], queuedEnv);
   const enqueued = JSON.parse(runNode(SUPERVISOR, [
