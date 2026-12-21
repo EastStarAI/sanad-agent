@@ -3,6 +3,12 @@ part of '../../sanad_dev_cli.dart';
 /// Directory name of the one machine-wide admission ledger.
 const String testAdmissionLedgerDirectoryName = 'test-admission';
 
+/// Environment marker inherited by every descendant of one admitted workload.
+///
+/// Distinct from the shared runner's marker so an admitted group never erases
+/// the runner's own marked-descendant protection.
+const String testAdmissionWorkMarkerVariable = 'SANAD_DEV_TEST_ADMISSION_RUN';
+
 /// Schema version written to the ledger document.
 ///
 /// A ledger written by an unknown version is refused instead of guessed,
@@ -49,8 +55,37 @@ enum TestAdmissionProcessState { alive, gone, ambiguous }
 /// Only a confirmed `ESRCH` may report [TestAdmissionProcessState.gone];
 /// `EPERM`, a missing probe, or any other failure is
 /// [TestAdmissionProcessState.ambiguous] and keeps the reservation.
-typedef TestAdmissionProcessProbe =
-    TestAdmissionProcessState Function(int target, {bool group});
+typedef TestAdmissionProcessProbe = TestAdmissionProcessState Function(
+  int target, {
+  bool group,
+});
+
+/// Probes a reservation for test work that escaped its recorded group.
+///
+/// A descendant may start a new session, so an absent group alone never proves
+/// the work is gone. Only a confirmed absence may report
+/// [TestAdmissionProcessState.gone]; a live or unverifiable scan keeps the
+/// reservation.
+typedef TestAdmissionEscapedWorkProbe =
+    Future<TestAdmissionProcessState> Function(TestAdmissionLedgerEntry entry);
+
+/// Default escaped-work probe: scans the process table for the reservation's
+/// recorded workload marker.
+///
+/// A reservation without a marker has nothing to scan. The marker scan itself
+/// fails closed: an unreadable process table reports the work as alive.
+Future<TestAdmissionProcessState> probeTestAdmissionEscapedWork(
+  TestAdmissionLedgerEntry entry,
+) async {
+  final marker = entry.workMarker;
+  if (marker == null) return TestAdmissionProcessState.gone;
+  return await sharedTestRunnerMarkerProcessAlive(
+        marker,
+        variable: testAdmissionWorkMarkerVariable,
+      )
+      ? TestAdmissionProcessState.alive
+      : TestAdmissionProcessState.gone;
+}
 
 /// Default probe: `kill -0` on the pid or the negated process-group id.
 TestAdmissionProcessState probeTestAdmissionProcess(
@@ -114,6 +149,7 @@ class TestAdmissionLedgerEntry {
     required this.heartbeatAt,
     this.processGroupId,
     this.ownerPid,
+    this.workMarker,
   });
 
   final String runId;
@@ -128,6 +164,12 @@ class TestAdmissionLedgerEntry {
   final int? processGroupId;
   final int? ownerPid;
 
+  /// Environment marker inherited by every descendant of the workload.
+  ///
+  /// It is the evidence reclaim uses when the recorded group is absent: a
+  /// surviving marked process proves work escaped the group.
+  final String? workMarker;
+
   TestAdmissionLedgerEntry withHeartbeat(DateTime at) =>
       TestAdmissionLedgerEntry(
         runId: runId,
@@ -139,6 +181,7 @@ class TestAdmissionLedgerEntry {
         heartbeatAt: at,
         processGroupId: processGroupId,
         ownerPid: ownerPid,
+        workMarker: workMarker,
       );
 
   Map<String, Object?> toJson() => {
@@ -151,6 +194,7 @@ class TestAdmissionLedgerEntry {
     'heartbeat_at': heartbeatAt.toUtc().toIso8601String(),
     if (processGroupId != null) 'pgid': processGroupId,
     if (ownerPid != null) 'pid': ownerPid,
+    if (workMarker != null) 'marker': workMarker,
   };
 
   static TestAdmissionLedgerEntry? fromJson(Object? raw) {
@@ -170,6 +214,7 @@ class TestAdmissionLedgerEntry {
     if (reservedAt == null || heartbeatAt == null) return null;
     final pgid = raw['pgid'];
     final pid = raw['pid'];
+    final marker = raw['marker'];
     return TestAdmissionLedgerEntry(
       runId: runId,
       kind: kind,
@@ -180,6 +225,7 @@ class TestAdmissionLedgerEntry {
       heartbeatAt: heartbeatAt,
       processGroupId: pgid is int && pgid > 0 ? pgid : null,
       ownerPid: pid is int && pid > 0 ? pid : null,
+      workMarker: marker is String && marker.isNotEmpty ? marker : null,
     );
   }
 }
@@ -418,13 +464,16 @@ class TestAdmissionLedger {
     DateTime Function()? now,
     void Function(String message)? log,
     TestAdmissionProcessProbe probe = probeTestAdmissionProcess,
+    TestAdmissionEscapedWorkProbe escapedWorkProbe =
+        probeTestAdmissionEscapedWork,
   }) : _readCapacity = readCapacity,
        _costTable = costTable,
        _retry = retry,
        _sleep = sleep ?? Future<void>.delayed,
        _now = now ?? DateTime.now,
        _log = log,
-       _probe = probe;
+       _probe = probe,
+       _escapedWorkProbe = escapedWorkProbe;
 
   final TestAdmissionLedgerRoot root;
   final TestQueueSystemCapacity Function() _readCapacity;
@@ -434,6 +483,7 @@ class TestAdmissionLedger {
   final DateTime Function() _now;
   final void Function(String message)? _log;
   final TestAdmissionProcessProbe _probe;
+  final TestAdmissionEscapedWorkProbe _escapedWorkProbe;
   bool _temporaryFilesSwept = false;
 
   /// Requests one reservation with bounded retry.
@@ -447,6 +497,7 @@ class TestAdmissionLedger {
     required String kind,
     List<TestAdmissionProposal> proposals = const [],
     int? processGroupId,
+    String? workMarker,
     int? ceiling,
   }) async {
     if (runId.isEmpty) {
@@ -461,6 +512,7 @@ class TestAdmissionLedger {
           kind: kind,
           proposals: proposals,
           processGroupId: processGroupId,
+          workMarker: workMarker,
           ceiling: ceiling,
         );
         final lease = result.lease;
@@ -547,6 +599,7 @@ class TestAdmissionLedger {
     required String kind,
     required List<TestAdmissionProposal> proposals,
     required int? processGroupId,
+    required String? workMarker,
     required int? ceiling,
   }) => _withLock(() async {
     var document = await _readDocumentLocked();
@@ -554,7 +607,7 @@ class TestAdmissionLedger {
       return _AdmissionLedgerAttempt(waitReason: 'duplicate-run: $runId');
     }
     final at = _now();
-    final reclaim = _reclaim(document, at);
+    final reclaim = await _reclaim(document, at);
     document = reclaim.document;
     var changed = reclaim.changed;
 
@@ -637,6 +690,7 @@ class TestAdmissionLedger {
       heartbeatAt: at,
       processGroupId: processGroupId,
       ownerPid: pid,
+      workMarker: workMarker,
     );
     document = document
         .withReservations([...document.reservations, entry])
@@ -670,10 +724,10 @@ class TestAdmissionLedger {
     return const TestAdmissionReservation();
   }
 
-  _AdmissionLedgerReclaim _reclaim(
+  Future<_AdmissionLedgerReclaim> _reclaim(
     TestAdmissionLedgerDocument document,
     DateTime at,
-  ) {
+  ) async {
     var changed = false;
     final reservations = <TestAdmissionLedgerEntry>[];
     for (final entry in document.reservations) {
@@ -682,7 +736,14 @@ class TestAdmissionLedger {
         // Only a confirmed ESRCH for the recorded group frees it. Live,
         // reused or ambiguous identity, EPERM, or a failed probe keeps it,
         // and reclaim never signals the group.
-        if (_probe(pgid, group: true) == TestAdmissionProcessState.gone) {
+        final groupState = _safeProbe(pgid, group: true);
+        // Group absence alone is not proof: a descendant may have escaped into
+        // a new session. The recorded workload marker must also be absent.
+        final escapedState = groupState == TestAdmissionProcessState.gone
+            ? await _safeEscapedWorkProbe(entry)
+            : TestAdmissionProcessState.alive;
+        if (groupState == TestAdmissionProcessState.gone &&
+            escapedState == TestAdmissionProcessState.gone) {
           changed = true;
           continue;
         }
@@ -694,7 +755,7 @@ class TestAdmissionLedger {
           at.difference(entry.heartbeatAt) >= testAdmissionLedgerStaleTtl;
       if (stale &&
           owner != null &&
-          _probe(owner, group: false) == TestAdmissionProcessState.gone) {
+          _safeProbe(owner, group: false) == TestAdmissionProcessState.gone) {
         changed = true;
         continue;
       }
@@ -713,6 +774,26 @@ class TestAdmissionLedger {
       document.withReservations(reservations).withPending(pending),
       true,
     );
+  }
+
+  /// A probe that throws is unverifiable, never absent.
+  TestAdmissionProcessState _safeProbe(int target, {required bool group}) {
+    try {
+      return _probe(target, group: group);
+    } on Object {
+      return TestAdmissionProcessState.ambiguous;
+    }
+  }
+
+  /// A marker scan that throws is unverifiable, never absent.
+  Future<TestAdmissionProcessState> _safeEscapedWorkProbe(
+    TestAdmissionLedgerEntry entry,
+  ) async {
+    try {
+      return await _escapedWorkProbe(entry);
+    } on Object {
+      return TestAdmissionProcessState.ambiguous;
+    }
   }
 
   Duration _backoff(int attempt) {

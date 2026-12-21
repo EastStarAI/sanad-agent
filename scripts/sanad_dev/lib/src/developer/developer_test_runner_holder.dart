@@ -208,11 +208,7 @@ Future<int> _runSharedTestRunnerWorkload(
   try {
     process = await Process.start(
       request.fvm,
-      [
-        request.flutter ? 'flutter' : 'dart',
-        'test',
-        ...request.testArguments,
-      ],
+      [request.flutter ? 'flutter' : 'dart', 'test', ...request.testArguments],
       workingDirectory: request.packageDirectory,
       environment: {
         ...Platform.environment,
@@ -327,13 +323,21 @@ Future<void> _waitForSharedTestRunnerTreeGone(String marker) async {
 /// Linux `ps` has no `-E`. Returns `true` (still alive) whenever the probe
 /// itself fails, because an unreadable process table can never prove
 /// containment is gone.
-Future<bool> sharedTestRunnerMarkerProcessAlive(String marker) async {
-  final token = '$sharedTestRunnerRunMarkerVariable=$marker';
+Future<bool> sharedTestRunnerMarkerProcessAlive(
+  String marker, {
+  String variable = sharedTestRunnerRunMarkerVariable,
+}) async {
+  final token = '$variable=$marker';
   try {
     if (Platform.isLinux) {
       return await _linuxMarkerProcessAlive(token);
     }
-    final result = await Process.run('ps', ['-axww', '-E', '-o', 'pid=,command=']);
+    final result = await Process.run('ps', [
+      '-axww',
+      '-E',
+      '-o',
+      'pid=,command=',
+    ]);
     if (result.exitCode != 0) return true;
     final listing = result.stdout.toString();
     if (listing.trim().isEmpty) return true;
@@ -379,8 +383,7 @@ Future<bool> _linuxMarkerProcessAlive(String token) async {
     token: token,
     candidatePids: candidates,
     ownPid: pid,
-    readEnviron: (entryPid) =>
-        File('/proc/$entryPid/environ').readAsBytes(),
+    readEnviron: (entryPid) => File('/proc/$entryPid/environ').readAsBytes(),
     reportDiagnostic: _reportSharedTestRunnerLinuxProbeFailure,
   );
 }
@@ -464,11 +467,7 @@ Future<int> startSharedTestRunnerHolderProcess(String requestPath) async {
   );
   final process = await Process.start(
     Platform.resolvedExecutable,
-    [
-      if (!native) scriptPath,
-      sharedTestRunnerHolderArgument,
-      requestPath,
-    ],
+    [if (!native) scriptPath, sharedTestRunnerHolderArgument, requestPath],
     workingDirectory: Directory.current.path,
     environment: Platform.environment,
     mode: ProcessStartMode.detached,

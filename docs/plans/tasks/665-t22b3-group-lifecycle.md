@@ -2,8 +2,8 @@
 title: "Task 142 T22b3 — Group Lifecycle"
 description: "A verified dedicated test process group owns each reservation's lifetime: start permit after the durable reservation, normal release only after the owned tree completes, fail-closed stale reclaim (T22b subplan slice 3, T22 critique gate 5)."
 status: active
-current_gate: "G1"
-remaining_estimate: "3 gates"
+current_gate: "G2"
+remaining_estimate: "2 gates"
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 size_class: M
@@ -47,10 +47,10 @@ lifetime ones.
 ## Gates
 
 ### G1 — Lifecycle implementation
-- [ ] Publish the dedicated test PGID and start permit before any child starts; normal release
+- [x] Publish the dedicated test PGID and start permit before any child starts; normal release
   waits for verified completion of the owned tree; a crash never releases on lock close or
   parent exit.
-- [ ] Implement stale reclaim that frees only on confirmed group absence with no escaped work.
+- [x] Implement stale reclaim that frees only on confirmed group absence with no escaped work.
 
 ### G2 — Real subprocess fixtures
 - [ ] Real subprocess fixture tests in throwaway roots/groups: no pre-commit child start;
