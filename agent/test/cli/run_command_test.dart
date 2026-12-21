@@ -5,6 +5,9 @@ import 'dart:io';
 import 'package:sanad_agent/cli/cli.dart';
 import 'package:sanad_agent/cli/runner/sanad_command_runner.dart';
 import 'package:sanad_agent/core/constants.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/sanad_home/runtime_ownership.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_identity.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
@@ -503,6 +506,10 @@ void main() {
     });
 
     test('a pinned session without route flags dispatches the session route', () async {
+      final outDir = Directory.systemTemp.createTempSync('sanad-run-out-');
+      addTearDown(() {
+        if (outDir.existsSync()) outDir.deleteSync(recursive: true);
+      });
       final db = AgentStateDatabase.atPath(getSanadStateHome());
       try {
         SessionRepository(db).saveSession(
@@ -531,6 +538,8 @@ void main() {
         'Continue previous topic',
         '--session',
         'custom-sess-777',
+        '--out-dir',
+        outDir.path,
       ]);
 
       await Future<void>.delayed(const Duration(milliseconds: 50));
@@ -556,6 +565,12 @@ void main() {
 
       final exitCode = await runFuture;
       expect(exitCode, 0);
+
+      // The artifact names the dispatched instance beside the adapter label.
+      final result =
+          jsonDecode(File('${outDir.path}/result.json').readAsStringSync())
+              as Map<String, dynamic>;
+      expect(result['provider_instance_id'], 'session-provider');
 
       // An explicit --model wins for that dimension; the provider still comes
       // from the session.
@@ -605,6 +620,56 @@ void main() {
       } finally {
         afterDb.dispose();
       }
+    });
+
+    test('a pinned session with an unavailable stored route fails before dispatch', () async {
+      final db = AgentStateDatabase.atPath(getSanadStateHome());
+      try {
+        ProviderInstanceRepository(db).createInstance(
+          ProviderInstance(
+            id: 'other-provider',
+            templateId: 'openai',
+            displayName: 'Other Provider',
+            protocol: ProviderProtocol.openaiCompatible,
+            authMethod: ProviderAuthMethod.apiKey,
+            defaultModel: 'other-model',
+            status: InstanceStatus.ready,
+            isDefault: true,
+            createdAt: DateTime.now(),
+            updatedAt: DateTime.now(),
+          ),
+        );
+        SessionRepository(db).saveSession(
+          SessionState(
+            sessionId: 'custom-sess-777',
+            model: 'retired-model',
+            providerId: 'retired-provider',
+            createdAt: DateTime.now(),
+            updatedAt: DateTime.now(),
+          ),
+        );
+      } finally {
+        db.dispose();
+      }
+
+      final runner = SanadCommandRunner(
+        stdoutSink: stdoutBuffer,
+        stderrSink: stderrBuffer,
+        client: client,
+        stdinReader: () async => null,
+      );
+
+      final exitCode = await _runTargeted(runner, [
+        'run',
+        'Continue previous topic',
+        '--session',
+        'custom-sess-777',
+      ]);
+
+      expect(exitCode, 1);
+      expect(stderrBuffer.toString(), contains('retired-provider'));
+      expect(stderrBuffer.toString(), contains('--provider'));
+      expect(mockSocket.sentMessages, isEmpty);
     });
   });
 
