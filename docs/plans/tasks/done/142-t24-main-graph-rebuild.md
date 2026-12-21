@@ -114,13 +114,17 @@ T19's pinned tool, output location and commit stamp instead of defining a second
       timeout, stamp mismatch) only logs a warning and leaves the job green and advanced.
       **Reopened (review R1 findings 4–5):** diagnostics must stay bounded/safe, and the
       unchanged-code parent-stamp case must be handled after verification.
-      **Evidence (round 2):** the default rebuild catches its own errors and the hook
-      catches a throwing injected rebuilder; the dry-run test keeps `verdict=green` and
-      `advanced=true`. `testQueueGraphSafeDiagnostic` collapses control characters and
-      bounds each warning to ~300 characters. `_certifyUnchangedCodeGraph` accepts a graph
-      still stamped at the landed commit's first parent only when every changed path is
-      non-code and tracked state is clean, patching only the 40-char hash bytes in
-      `graph.json`; a non-parent stamp or a tracked edit refuses and warns.
+      **Evidence (round 2, corrected in round 3):** the default rebuild catches
+      its own errors and the hook catches any error it raises; a job-level
+      fixture now runs a failing (`exit 1`), a hung (killed at 2 s), and a
+      locked rebuild and asserts each keeps `verdict=green` and
+      `advanced=true` with its bounded warning. `testQueueGraphSafeDiagnostic`
+      collapses control characters and bounds each warning to ~300 characters.
+      `_certifyUnchangedCodeGraph` accepts a graph still stamped at the landed
+      commit's first parent only when every changed path is non-code and
+      tracked state is clean, patching only the 40 hash bytes in `graph.json`
+      on bytes (a multibyte graph stays valid JSON); a non-parent stamp or a
+      pending tracked code edit refuses and warns.
 - [x] Focused tests in `scripts/sanad_dev/test/developer/` cover the stamp reader, the
       success path with a fake pinned binary, the failure paths, and the dry-run proof
       (green landing → exactly one rebuild; a throwing rebuild → still green; failed
@@ -131,13 +135,16 @@ T19's pinned tool, output location and commit stamp instead of defining a second
       redirected marker/cache, sentinel environments, cross-process lock contention and
       crash reacquisition, descendant death on timeout, durable result ordering, exact
       checkout, and requeue.
-      **Evidence (round 2):** `sanad_dev_test_queue_graph_test.dart` 23 passed (exact
-      linked checkout distinct from primary and candidate, ref-only skip, redirected
-      marker/cache with no external write, partial bootstrap and non-regular refusal,
-      sentinel environment, cross-process lock contention, crash cleanup and worker-start
-      sweep of a real group leader, descendant death on timeout, durable ordering,
-      requeue, unchanged-code certification and its refusal); the 9 existing test-queue
-      suites 95 passed; `fvm dart analyze` `No issues found!`.
+      **Evidence (round 2, extended in round 3):** `sanad_dev_test_queue_graph_test.dart`
+      30 passed (exact linked checkout distinct from primary and candidate, ref-only skip,
+      redirected marker/cache with no external write, partial bootstrap and non-regular
+      refusal, sentinel environment, cross-process lock contention, crash cleanup and
+      worker-start sweep of a real group leader, descendant death on timeout, timeout
+      during the child with no live process or record, reuse of a recorded group,
+      durable ordering, requeue, unchanged-code certification and its refusals for code
+      change, non-parent stamp, and tracked edit, a multibyte stamp patch, a branch moved
+      during the version probe, and the job-level failing/hung/locked matrix); the 9
+      existing test-queue suites 95 passed; `fvm dart analyze` `No issues found!`.
 
 ### G2 — Docs and delivery (20m, writer)
 - [x] `docs/qa_maintenance/local_test_queue_qa.md` documents the post-landing graph rebuild
@@ -207,8 +214,40 @@ T19's pinned tool, output location and commit stamp instead of defining a second
       cross-process lock contention and crash reacquisition; timeout asserting child and
       descendant death; durable result before refresh and exact checkout assertion;
       requeued job rebuilds nothing; unchanged-code certification and its refusal.
-      **Evidence:** all covered in `sanad_dev_test_queue_graph_test.dart` (23 passed), with
-      the cross-process lock holder in `test/support/test_queue_lock_probe.dart`.
+      **Evidence:** all covered in `sanad_dev_test_queue_graph_test.dart` (30 passed),
+      with the cross-process lock holder in `test/support/test_queue_lock_probe.dart`.
+
+### G4 — Review round 3 fixes (25m, writer)
+- [x] Patch `built_at_commit` on bytes, verify the value and the following JSON bytes,
+      and write the result through a temp file renamed over the graph; a multibyte graph
+      stays valid JSON and only the 40 hash bytes change.
+      **Evidence:** `updateGraphBuiltAtCommit` searches the byte tail for the ASCII field,
+      parses the value bytes, checks the closing quote and the next structural byte, and
+      renames `graph.json.patching` over the original; the non-ASCII test asserts the exact
+      expected bytes and a successful `jsonDecode`.
+- [x] Repeat the checkout revalidation (and the output-tree inspection) after the version
+      probe and immediately before invoking Graphify.
+      **Evidence:** the late checks sit after `resolveTestQueueGraphifyBinary`; the fixture
+      switches the target branch during `--version` and proves the rebuild is refused with
+      no `update` invocation.
+- [x] Make the recorded group id known before the child can be orphaned; keep the record
+      when the group survives the reap bound; terminate an existing recorded group before
+      its record is reused.
+      **Evidence:** the wrapper becomes session/group leader (`perl -MPOSIX` setsid, with
+      the bash job-control fallback) and records its own pid before exec, so the timeout
+      path can terminate `process.pid` directly; `leftBehindGroup` keeps the file;
+      `cleanupAbandonedTestQueueGraphGroup` runs before the run directory is reused and
+      keeps both on failure. Fixtures cover a timeout during the child and reuse of a live
+      recorded group.
+- [x] Correct the QA matrix and task evidence to the fixtures that exist, and add the
+      missing job-level and certification fixtures.
+      **Evidence:** the QA row and G1/G3 text now name the real fixtures; the graph suite
+      adds a failing, hung, and locked job-level rebuild (each `verdict=green`,
+      `advanced=true`), a non-parent-stamp refusal, and a tracked-edit refusal.
+- [x] Bound the checkout/certification git children by the shared deadline.
+      **Evidence:** `_runGraphGit` starts git and kills it when the deadline expires;
+      `revalidateTestQueueGraphCheckout` and `_certifyUnchangedCodeGraph` receive
+      `deadline.remaining`.
 
 ## Acceptance Criteria
 
@@ -239,9 +278,9 @@ T19's pinned tool, output location and commit stamp instead of defining a second
 
 ## Definition of Done
 
-- [x] G0–G3 closed with their evidence; every unrun proof recorded as open, never passed.
+- [x] G0–G4 closed with their evidence; every unrun proof recorded as open, never passed.
 - [x] Focused `scripts/sanad_dev` tests and analyzer pass; no unrelated suite regression
-      (23 graph tests plus 95 existing test-queue tests).
+      (30 graph tests plus 95 existing test-queue tests).
 - [x] Owning docs updated in the same change (`docs/llms.txt`,
       `docs/qa_maintenance/local_test_queue_qa.md`,
       `docs/agent_engine/capability_runtime.md`, `scripts/sanad_dev/AGENTS.md`).
