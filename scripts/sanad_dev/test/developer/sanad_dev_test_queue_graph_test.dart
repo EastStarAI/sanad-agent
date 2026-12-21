@@ -517,6 +517,63 @@ void main() {
     );
 
     test(
+      'a timeout during the child leaves no live process or record',
+      () async {
+        final pidFile = p.join(tools.path, 'child.pid');
+        await _fakeTools(
+          tools,
+          body:
+              'printf "%s\\n" "\$\$" > "$pidFile"\n'
+              'sleep 60',
+        );
+        await _seedGraph(repo, 'previous-head');
+        final log = <String>[];
+        await rebuildTestQueueGraph(
+          context: context,
+          job: _job(),
+          targetWorktree: repo.path,
+          targetSha: head,
+          log: log.add,
+          timeout: const Duration(milliseconds: 1500),
+        );
+        expect(log.join('\n'), contains('timed out'));
+        expect(File(pidFile).existsSync(), isTrue);
+        final child = int.parse(File(pidFile).readAsStringSync().trim());
+        for (var attempt = 0; attempt < 50 && _processAlive(child); attempt++) {
+          await Future<void>.delayed(const Duration(milliseconds: 40));
+        }
+        expect(_processAlive(child), isFalse);
+        expect(File(context.graphRebuildPgidFile).existsSync(), isFalse);
+      },
+    );
+
+    test('terminates a recorded group before reusing its record', () async {
+      await _fakeTools(tools);
+      await _seedGraph(repo, 'previous-head');
+      final pidFile = File(p.join(repo.path, 'desc.pid'));
+      final process = await _spawnGroupLeader('sleep 60', pidFile);
+      addTearDown(() async {
+        process.kill(ProcessSignal.sigkill);
+        await process.exitCode;
+      });
+      final pgid = int.parse(pidFile.readAsStringSync().trim());
+      expect(_groupAlive(pgid), isTrue);
+      await File(context.graphRebuildPgidFile).parent.create(recursive: true);
+      await File(context.graphRebuildPgidFile).writeAsString('$pgid\n');
+      final log = <String>[];
+      await rebuildTestQueueGraph(
+        context: context,
+        job: _job(),
+        targetWorktree: repo.path,
+        targetSha: head,
+        log: log.add,
+      );
+      expect(_groupAlive(pgid), isFalse);
+      expect(File(context.graphRebuildPgidFile).existsSync(), isFalse);
+      expect(await _callsText(tools), contains('args=update .'));
+    });
+
+    test(
       'skips when another process holds the graph lock, then runs after it exits',
       () async {
         await _fakeTools(tools);

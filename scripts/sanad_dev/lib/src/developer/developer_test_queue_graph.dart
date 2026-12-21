@@ -562,8 +562,10 @@ Future<void> rebuildTestQueueGraph({
   }
   var runDirReady = false;
   try {
+    // A record left by a dead worker owns its group and scratch directory:
+    // terminate that group before the record or the run directory is reused.
+    await cleanupAbandonedTestQueueGraphGroup(context);
     final runDir = Directory(context.graphRebuildRunDir);
-    if (await runDir.exists()) await runDir.delete(recursive: true);
     final home = Directory(p.join(runDir.path, 'home'))
       ..createSync(recursive: true);
     final tmp = Directory(p.join(runDir.path, 'tmp'))
@@ -609,11 +611,6 @@ Future<void> rebuildTestQueueGraph({
       return;
     }
     final pgidFile = context.graphRebuildPgidFile;
-    try {
-      await File(pgidFile).delete();
-    } on FileSystemException {
-      // No stale record.
-    }
     final toolsRoot = await resolveTestQueueGraphifyToolsRoot(
       context.primaryRoot,
       pgidFile: pgidFile,

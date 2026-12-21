@@ -70,9 +70,15 @@ class _TailText {
 }
 
 const _graphProcessWrapper = r'''
-set -m
 pgid_file="$1"
 shift
+if command -v perl >/dev/null 2>&1; then
+  # perl makes this process a session and group leader; its pid, known to the
+  # parent before any child exists, stays the group id across exec.
+  printf '%s\n' "$$" > "$pgid_file"
+  exec perl -MPOSIX -e 'POSIX::setsid() or die "setsid: $!"; exec @ARGV or exit 127;' -- "$@"
+fi
+set -m
 "$@" &
 child=$!
 set +m
@@ -179,6 +185,12 @@ Future<_TestQueueGraphRun> runTestQueueGraphChildGroup({
     timeout,
     onTimeout: () async {
       timedOut = true;
+      // The wrapper becomes the group leader before it starts the tool, so its
+      // pid is the group id even when the record was never written.
+      await terminateTestQueueProcessGroup(
+        process.pid,
+        reapTimeout: reapTimeout,
+      );
       await killRecordedGroup();
       try {
         process.kill(ProcessSignal.sigkill);
@@ -212,10 +224,12 @@ Future<_TestQueueGraphRun> runTestQueueGraphChildGroup({
       if (!gone) leftBehind = recorded;
     }
   }
-  try {
-    await File(pgidFile).delete();
-  } on FileSystemException {
-    // Scratch record already gone.
+  if (leftBehind == null) {
+    try {
+      await File(pgidFile).delete();
+    } on FileSystemException {
+      // Scratch record already gone.
+    }
   }
   return _TestQueueGraphRun(
     exitCode: exitCode,
@@ -248,8 +262,10 @@ Future<void> cleanupAbandonedTestQueueGraphGroup(
   final file = File(context.graphRebuildPgidFile);
   if (await file.exists()) {
     final pgid = await testQueueReadRecordedPgid(file.path);
-    if (pgid != null) {
-      await terminateTestQueueProcessGroup(pgid);
+    if (pgid != null && !await terminateTestQueueProcessGroup(pgid)) {
+      // The group survived the reap bound: keep the record and its scratch
+      // directory so the next sweep can try again.
+      return;
     }
     try {
       await file.delete();
