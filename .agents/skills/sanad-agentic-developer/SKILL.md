@@ -311,6 +311,11 @@ advances the target branch (`main` by default).
 - State and logs live under `<git-common-dir>/sanad-test-queue/`, shared by all
   worktrees. Do not run full component suites directly from an agent turn when
   the queue can run them.
+- A non-green job comes back to the branch owner: read the failing lane and
+  `test-queue log <id>`, fix, and hand the branch to the Coordinator, who
+  re-enqueues it after the fix. A `conflict` rejection is resolved by merging
+  the target branch into the branch; a `diagnostic` result never advances the
+  target.
 
 ## 4.2 Test-Writing Rules
 

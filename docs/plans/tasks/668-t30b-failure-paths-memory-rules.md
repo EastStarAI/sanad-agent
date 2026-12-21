@@ -36,14 +36,14 @@ branch family and touches lines 667 changes.
 ## Gates
 
 ### G0 — Load the audit and the memory table (15 min)
-- [ ] Read `AUDIT.md` §1 (F-12..F-27) and §4 completely.
-- [ ] Read the owning memory notes for the rows with an action; do not act on rows marked none.
-- [ ] Confirm the files in scope: `sanad-orchestrator` (+ `references/`), `sanad-delegate`, `delegate-task-supervisor`, `sanad-agentic-developer`, `sanad-planner`, `sanad-contribution-triage`, `sanad-repository-maintainer`.
+- [x] Read `AUDIT.md` §1 (F-12..F-27) and §4 completely.
+- [x] Read the owning memory notes for the rows with an action; do not act on rows marked none. (The coordinator's separate memory notes are not present in this Home; `~/.sanad/memories/MEMORY.md` was read, and the audit's quoted rule text is the record.)
+- [x] Confirm the files in scope: `sanad-orchestrator` (+ `references/`), `sanad-delegate`, `delegate-task-supervisor`, `sanad-agentic-developer`, `sanad-planner`, `sanad-contribution-triage`, `sanad-repository-maintainer`.
 
 ### G1 — Repeated review rejection and red test queue (25 min)
-- [ ] F-12: add the rework/escalation step and its owner to `sanad-orchestrator` §4 (after two rejected rounds: critic decides re-scope or owner decision; card goes `Decision`).
-- [ ] F-13: add the red-queue owner and next step to `sanad-agentic-developer` §4.1 (return to the writer with the failing lane and log path; the Coordinator re-enqueues after the fix).
-- [ ] Check the two rules do not assign the same step to two roles.
+- [x] F-12: add the rework/escalation step and its owner to `sanad-orchestrator` §4 (after two rejected rounds: critic decides re-scope or owner decision; card goes `Decision`).
+- [x] F-13: add the red-queue owner and next step to `sanad-agentic-developer` §4.1 (return to the writer with the failing lane and log path; the Coordinator re-enqueues after the fix).
+- [x] Check the two rules do not assign the same step to two roles. (Review rejection → critic decides, owner decides; red queue → writer fixes, Coordinator re-enqueues.)
 
 ### G2 — Tracker outage and unanswered questions (20 min)
 - [ ] F-14: add the D40 outage behavior to `sanad-orchestrator` §7 (last snapshot marked stale; the owner chooses continue or wait), or point to the one place that already states it.
