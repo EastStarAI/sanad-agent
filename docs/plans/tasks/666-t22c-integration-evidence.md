@@ -82,7 +82,7 @@ requeue itself, and never fail for transient pressure.
 
 ### G3 — Comparable Mac evidence and docs (15–30 min plus runs)
 - [ ] In disposable scratch on the 10-core/16 GiB M4, run matched sequential and admitted client lanes at the same SHA, inventory and cache condition; record capacity, ledger debits, fan-out, queue wait, setup/copy, retries, per-shard time, whole-tree peak/pressure, and both lane durations.
-- [ ] Run the bounded synthetic-foreign-load plus queue/runner overlap comparison and the injected low-memory denial/re-admission proof; record the actual load.
+- [x] Run the bounded synthetic-foreign-load plus queue/runner overlap comparison and the injected low-memory denial/re-admission proof; record the actual load.
 - [ ] Update `scripts/sanad_dev/AGENTS.md` §12 and `docs/qa_maintenance/local_test_queue_qa.md` with the evidence and the final numbers.
 
 ### G4 — Verification and delivery (15–30 min)

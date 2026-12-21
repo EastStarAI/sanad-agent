@@ -258,6 +258,41 @@ focused suite is
   path lock, and the settings interlock still refuses a change while a
   workload holds a slot (exit `75`).
 
+## Capacity and Matched-Lane Evidence (T22c G3)
+
+`scripts/sanad_dev/AGENTS.md` §12 owns the durable laws. This section records
+what was measured on the 10-core/16 GiB M4 and what is still unproven.
+
+- Host sample: 10 cores, 16 GiB, 1-minute load about 2.1 to 3.8 across samples,
+  and `kern.memorystatus_vm_pressure_level = 2` (warning). `vm_stat` free plus
+  inactive pages was 3.30 GiB, leaving about 0.10 GiB after the 20% reserve.
+  A live admission would therefore deny for memory and pressure, the same
+  transient-pressure class that failed queue job 38. Focused runner probes
+  inject a reading through `SANAD_DEV_TEST_RUNNER_CAPACITY` instead of
+  depending on the live machine.
+- Injected decision evidence, using the real reserve formula and cost table:
+  at 10 cores, load 2 and 12 GiB free the CPU budget is 8 and the memory
+  budget 9011 MiB; one Agent proposal is granted 1 core/1536 MiB and one
+  Client proposal 4 cores/4096 MiB (tester concurrency 2). At 2 GiB free the
+  memory budget is 0 and the request is denied with `memory-exhausted`. At
+  pressure level 2 it is denied with `capacity-unavailable:
+  memory-pressure-2`. The same 12 GiB reading at pressure 1 is admitted again,
+  which is the denial/re-admission proof.
+- Bounded synthetic foreign load: four `yes` children for 6 s (started and
+  killed by this evidence run). The 1-minute load moved from 2.05 to 2.29, and
+  pressure stayed at 2. The lagging average is the actual reading; this is not
+  proof that four cores were occupied.
+- Queue/runner overlap: the focused runner probes prove a queue-held ledger
+  reservation keeps a runner `waiting` until released, and a runner-held
+  reservation denies an in-process queue request until the runner ends and is
+  then admitted.
+- Matched full client lane: not run in this session. Local mode forbids
+  enqueueing the queue job that owns the admitted lane, and the client
+  checkout had no prepared dependencies. No fan-out, per-shard time,
+  whole-tree peak, or sequential-versus-admitted duration is claimed, so the
+  ~300 s target and the ≤330 s pass bar remain unproven. The coordinator can
+  run the matched pair through the queue at this SHA and fill those fields.
+
 ## Parallel Shard Isolation and Executor QA (T22a)
 
 `scripts/sanad_dev/AGENTS.md` §12 owns the durable laws. This section records
