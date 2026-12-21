@@ -44,9 +44,9 @@ Documentation-only changes to `.agents/skills/`; no product code.
 - [x] Re-read both changed sections together and confirm no sentence now contradicts the other skill.
 
 ### G2 — Reviewer identity and repair authority (20 min)
-- [ ] F-02: remove "never run on the implementer's model" and the implementer-identity substitution. State instead that independence is a separate session with fresh context (D51), and that with no separate reviewer session configured the review fails closed and reports the gap, matching `sanad-orchestrator` §4.
-- [ ] F-08: the Reviewer row in the roles table grants a repair commit only for a weight-1/2 finding, with no design or owner decision, and a failing-then-passing test where code changes; larger fixes return to the writer (D56).
-- [ ] Confirm the review skill no longer contains both a model ban and a sentence that runs on that model, and names no model.
+- [x] F-02: remove "never run on the implementer's model" and the implementer-identity substitution. State instead that independence is a separate session with fresh context (D51), and that with no separate reviewer session configured the review fails closed and reports the gap, matching `sanad-orchestrator` §4.
+- [x] F-08: the Reviewer row in the roles table grants a repair commit only for a weight-1/2 finding, with no design or owner decision, and a failing-then-passing test where code changes; larger fixes return to the writer (D56).
+- [x] Confirm the review skill no longer contains both a model ban and a sentence that runs on that model, and names no model.
 
 ### G3 — Plan PR merge and merge ownership (25 min)
 - [ ] F-03: one merge method stated once (in `sanad-pull-request-lifecycle`, the delivery owner) as "one pull request, squash-merged" as the default; `sanad-orchestrator` §5.6 points to it and states that a checklist decision overrides the default (D54).
