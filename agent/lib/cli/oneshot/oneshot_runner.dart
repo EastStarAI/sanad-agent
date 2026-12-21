@@ -85,6 +85,10 @@ class OneshotResult {
   final Map<String, dynamic>? usage;
   final String? model;
   final String? provider;
+
+  /// Configured provider instance that dispatched the turn, beside the
+  /// adapter label in [provider].
+  final String? providerInstanceId;
   final String sessionId;
   final String? error;
 
@@ -104,6 +108,7 @@ class OneshotResult {
     this.usage,
     this.model,
     this.provider,
+    this.providerInstanceId,
     required this.sessionId,
     this.error,
     this.errorCode,
@@ -119,6 +124,7 @@ class OneshotResult {
     if (usage != null) 'usage': usage,
     if (model != null) 'model': model,
     if (provider != null) 'provider': provider,
+    if (providerInstanceId != null) 'provider_instance_id': providerInstanceId,
     if (error != null) 'error': error,
     if (errorCode != null) 'error_code': errorCode,
   };
@@ -1216,12 +1222,12 @@ class OneshotRunner {
 
       // 4. Resolve Model and Provider via ModelProviderResolver
       final resolver = ModelProviderResolver(
-        sanadHomeOverride: sanadHome,
         allowFallback:
             client != null ||
             Platform.environment['SANAD_E2E_TEST_MODE'] == 'true',
       );
-      final resolution = resolver.resolve(
+      final resolution = resolver.resolveForSession(
+        sessionId: session,
         requestedModel: model,
         requestedProvider: provider,
       );
@@ -1413,6 +1419,7 @@ class OneshotRunner {
         usage: usageInfo,
         model: finalModel,
         provider: finalProvider,
+        providerInstanceId: resolvedProviderId,
         sessionId: effectiveSessionId,
         error: hasError ? errorMessage : null,
         errorCode: terminalCause,
@@ -1430,6 +1437,7 @@ class OneshotRunner {
                 : (wasBlocked ? 'blocked' : null)),
         finalModel: finalModel,
         finalProvider: finalProvider,
+        finalProviderInstanceId: resolvedProviderId,
         usage: usageInfo,
       );
 

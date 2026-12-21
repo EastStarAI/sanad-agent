@@ -1,6 +1,10 @@
 import 'package:sanad_agent/cli/models/model_provider_resolver.dart';
+import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
+import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/db/session_repository.dart';
+import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:test/test.dart';
 import '../support/isolated_sanad_test_home.dart';
 
@@ -180,6 +184,86 @@ void main() {
       expect(res.errorMessage, contains('Provider "Anthropic" not found'));
       expect(res.hintMessage, contains('"OpenCode Go"'));
       expect(res.hintMessage, contains('"ChatGPT"'));
+    });
+
+    void storeSessionRoute({
+      required String sessionId,
+      required String providerId,
+      required String model,
+    }) {
+      final db = AgentStateDatabase.atPath(getSanadStateHome());
+      try {
+        SessionRepository(db).saveSession(
+          SessionState(
+            sessionId: sessionId,
+            model: model,
+            providerId: providerId,
+            createdAt: DateTime.now(),
+            updatedAt: DateTime.now(),
+          ),
+        );
+      } finally {
+        db.dispose();
+      }
+    }
+
+    test('uses the stored session route when no route flags are given', () {
+      storeSessionRoute(
+        sessionId: 'sess-1',
+        providerId: 'prov-chatgpt-2',
+        model: 'gpt-5.4',
+      );
+      final resolver = ModelProviderResolver(repositoryOverride: repo);
+      final res = resolver.resolveForSession(sessionId: 'sess-1');
+
+      expect(res.isSuccess, isTrue);
+      expect(res.resolved!.providerId, equals('prov-chatgpt-2'));
+      expect(res.resolved!.modelName, equals('gpt-5.4'));
+    });
+
+    test('an explicit flag wins over the stored session route', () {
+      storeSessionRoute(
+        sessionId: 'sess-1',
+        providerId: 'prov-chatgpt-2',
+        model: 'gpt-5.4',
+      );
+      final resolver = ModelProviderResolver(repositoryOverride: repo);
+      final res = resolver.resolveForSession(
+        sessionId: 'sess-1',
+        requestedModel: 'gpt-5.6-sol',
+      );
+
+      expect(res.isSuccess, isTrue);
+      expect(res.resolved!.providerId, equals('prov-chatgpt-2'));
+      expect(res.resolved!.modelName, equals('gpt-5.6-sol'));
+    });
+
+    test('fails clearly when the stored session model is unavailable', () {
+      storeSessionRoute(
+        sessionId: 'sess-1',
+        providerId: 'prov-chatgpt-2',
+        model: 'gpt-retired',
+      );
+      final resolver = ModelProviderResolver(repositoryOverride: repo);
+      final res = resolver.resolveForSession(sessionId: 'sess-1');
+
+      expect(res.isSuccess, isFalse);
+      expect(res.errorMessage, contains('gpt-retired'));
+      expect(res.hintMessage, contains('--model'));
+    });
+
+    test('fails clearly when the stored session provider is gone', () {
+      storeSessionRoute(
+        sessionId: 'sess-1',
+        providerId: 'prov-retired',
+        model: 'gpt-5.4',
+      );
+      final resolver = ModelProviderResolver(repositoryOverride: repo);
+      final res = resolver.resolveForSession(sessionId: 'sess-1');
+
+      expect(res.isSuccess, isFalse);
+      expect(res.errorMessage, contains('prov-retired'));
+      expect(res.hintMessage, contains('--provider'));
     });
   });
 }
