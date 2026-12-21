@@ -434,7 +434,7 @@ class TestAdmissionLedger {
   final DateTime Function() _now;
   final void Function(String message)? _log;
   final TestAdmissionProcessProbe _probe;
-  bool _lockFilePrepared = false;
+  bool _temporaryFilesSwept = false;
 
   /// Requests one reservation with bounded retry.
   ///
@@ -651,8 +651,13 @@ class TestAdmissionLedger {
   });
 
   /// Smallest one-run cost of the primary proposal; zero when unbounded.
+  ///
+  /// A proposal whose ceiling is zero or negative can never be admitted, so it
+  /// never reserves capacity from other requests either.
   TestAdmissionReservation _minimumCost(List<TestAdmissionProposal> proposals) {
     for (final proposal in proposals) {
+      final ceiling = proposal.ceiling;
+      if (ceiling != null && ceiling <= 0) continue;
       final cost = _costTable.costFor(proposal.kind);
       if (cost == null || !cost.isUsable) continue;
       final concurrency = proposal.testerConcurrency ?? cost.testerConcurrency;
@@ -738,20 +743,31 @@ class TestAdmissionLedger {
   }
 
   Future<void> _prepareLockFile() async {
-    await secureRuntimeDirectory(root.directory, root.directory);
-    if (_lockFilePrepared) return;
-    final type = await FileSystemEntity.type(root.lockFile, followLinks: false);
-    if (type == FileSystemEntityType.link ||
-        (type != FileSystemEntityType.file &&
-            type != FileSystemEntityType.notFound)) {
-      throw const TestAdmissionLedgerException('unsafe-lock-file');
+    try {
+      await secureRuntimeDirectory(root.directory, root.directory);
+      final type = await FileSystemEntity.type(
+        root.lockFile,
+        followLinks: false,
+      );
+      if (type == FileSystemEntityType.link ||
+          (type != FileSystemEntityType.file &&
+              type != FileSystemEntityType.notFound)) {
+        throw const TestAdmissionLedgerException('unsafe-lock-file');
+      }
+      if (type == FileSystemEntityType.notFound) {
+        await File(root.lockFile).create();
+      }
+      // Restricted on every acquisition: a lock file recreated after removal
+      // starts with the default mode and must not stay group-readable.
+      await restrictRuntimePath(root.lockFile);
+    } on SecureRuntimeFileException catch (error) {
+      throw TestAdmissionLedgerException(
+        'unsafe-ledger-directory: ${error.code}',
+      );
     }
-    if (type == FileSystemEntityType.notFound) {
-      await File(root.lockFile).create();
-    }
-    await restrictRuntimePath(root.lockFile);
+    if (_temporaryFilesSwept) return;
     await _sweepTemporaryFiles();
-    _lockFilePrepared = true;
+    _temporaryFilesSwept = true;
   }
 
   /// Removes atomic-write temp files left by an interrupted writer.
@@ -793,7 +809,10 @@ class TestAdmissionLedger {
     } on FileSystemException catch (error) {
       throw TestAdmissionLedgerException('ledger-unreadable: ${error.message}');
     }
-    if (raw.trim().isEmpty) return TestAdmissionLedgerDocument.empty;
+    if (raw.isEmpty) {
+      // Only a missing ledger is empty; an existing empty file is malformed.
+      throw const TestAdmissionLedgerException('ledger-malformed');
+    }
     final document = TestAdmissionLedgerDocument.fromJsonString(raw);
     if (document == null) {
       throw const TestAdmissionLedgerException('ledger-malformed');

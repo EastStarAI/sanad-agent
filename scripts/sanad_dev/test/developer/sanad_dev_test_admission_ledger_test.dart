@@ -418,6 +418,75 @@ void main() {
     },
   );
 
+  test('an unsafe ledger directory is a denial, not a thrown error', () async {
+    final real = Directory(p.join(root.path, 'real'))..createSync();
+    final link = Link(p.join(root.path, 'linked'))..createSync(real.path);
+    final admission = TestAdmissionLedger(
+      root: TestAdmissionLedgerRoot(link.path),
+      readCapacity: () => const TestQueueSystemCapacity(
+        cpuCores: 10,
+        loadAverage: 0,
+        freeMemoryBytes: 12 * _gib,
+        totalMemoryBytes: 16 * _gib,
+      ),
+    );
+    final outcome = await admission.admit(
+      runId: 'runner',
+      kind: 'runner',
+      proposals: const [_proposal],
+    );
+    expect(outcome.admitted, isFalse);
+    expect(outcome.waitReason, contains('ledger-unavailable'));
+    expect(outcome.waitReason, contains('unsafe-ledger-directory'));
+    expect(await File(p.join(real.path, 'ledger.json')).exists(), isFalse);
+  });
+
+  test('heartbeat refreshes only a live reservation', () async {
+    var now = DateTime.now();
+    final admission = ledger(now: () => now);
+    final outcome = await admission.admit(
+      runId: 'beat',
+      kind: 'runner',
+      proposals: const [_proposal],
+    );
+    final first = (await admission.snapshot()).reservations.single;
+    now = now.add(const Duration(minutes: 5));
+    expect(await outcome.lease!.heartbeat(), isTrue);
+    final second = (await admission.snapshot()).reservations.single;
+    expect(second.heartbeatAt, now.toUtc());
+    expect(second.reservedAt, first.reservedAt);
+    expect(second.cores, first.cores);
+    expect(await admission.heartbeat('unknown-run'), isFalse);
+    await outcome.lease!.release();
+    expect(await admission.heartbeat('beat'), isFalse);
+  });
+
+  test('a head that can never be admitted never blocks the machine', () async {
+    final ledgerRoot = TestAdmissionLedgerRoot(root.path);
+    await secureRuntimeAtomicWrite(
+      ledgerRoot.directory,
+      ledgerRoot.ledgerFile,
+      TestAdmissionLedgerDocument(
+        nextTicket: 2,
+        reservations: const [],
+        pending: [
+          TestAdmissionLedgerPending(
+            ticket: 1,
+            runId: 'impossible',
+            kind: 'queue',
+            minCores: 0,
+            minMemoryBytes: 0,
+            requestedAt: DateTime.now(),
+          ),
+        ],
+      ).toJsonString(),
+    );
+    final outcome = await ledger(
+      costCores: 9,
+    ).admit(runId: 'runner', kind: 'runner', proposals: const [_proposal]);
+    expect(outcome.admitted, isTrue);
+  });
+
   test('an expired pending request no longer blocks a later grant', () async {
     final ledgerRoot = TestAdmissionLedgerRoot(root.path);
     final old = DateTime.now().subtract(const Duration(minutes: 30));
@@ -473,6 +542,18 @@ void main() {
         admission.release('runner'),
         throwsA(isA<TestAdmissionLedgerException>()),
       );
+
+      // An existing but empty file is malformed too: only a missing ledger is the
+      // empty document.
+      await file.writeAsString('');
+      final empty = await admission.admit(
+        runId: 'runner',
+        kind: 'runner',
+        proposals: const [_proposal],
+      );
+      expect(empty.admitted, isFalse);
+      expect(empty.waitReason, contains('ledger-malformed'));
+      expect(await file.readAsString(), '');
 
       const futureVersion =
           '{"version":99,"next_ticket":1,'
@@ -578,17 +659,34 @@ void main() {
       '--cost-cores',
       '1',
     ], workingDirectory: Directory.current.path);
-    await Future<void>.delayed(const Duration(milliseconds: 700));
+    // Wait for a completed transaction before killing: a cold Dart start could
+    // otherwise be killed before it ever wrote, leaving the test vacuous.
+    final file = File(ledgerRoot.ledgerFile);
+    final deadline = DateTime.now().add(const Duration(seconds: 90));
+    var completedWrite = false;
+    while (DateTime.now().isBefore(deadline)) {
+      if (await file.exists()) {
+        final parsed = TestAdmissionLedgerDocument.fromJsonString(
+          await file.readAsString(),
+        );
+        if (parsed != null) {
+          completedWrite = true;
+          break;
+        }
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(
+      completedWrite,
+      isTrue,
+      reason: 'the churn writer must complete one transaction before the kill',
+    );
     process.kill(ProcessSignal.sigkill);
     await process.exitCode;
-
-    final file = File(ledgerRoot.ledgerFile);
-    if (await file.exists()) {
-      final parsed = TestAdmissionLedgerDocument.fromJsonString(
-        await file.readAsString(),
-      );
-      expect(parsed, isNotNull);
-    }
+    expect(
+      TestAdmissionLedgerDocument.fromJsonString(await file.readAsString()),
+      isNotNull,
+    );
     final admission = ledger();
     final outcome = await admission.admit(
       runId: 'after-kill',
