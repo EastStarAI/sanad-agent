@@ -17,6 +17,7 @@ Future<String> _fakeTools(
   String versionLine = testQueueGraphifyVersionLine,
   int exitCode = 0,
   String body = '',
+  String versionBody = '',
 }) async {
   final bin = Directory(
     p.join(root.path, 'refrence_projects', '.tools', 'graphify-venv', 'bin'),
@@ -31,6 +32,7 @@ Future<String> _fakeTools(
   await script.writeAsString('''#!/bin/sh
 if [ "\$1" = "--version" ]; then
   echo "$versionLine"
+  $versionBody
   exit 0
 fi
 {
@@ -588,6 +590,27 @@ void main() {
       expect(branchLog.join('\n'), contains('not on target branch main'));
       expect(await _callsText(tools), isEmpty);
     });
+
+    test(
+      'revalidates again after the version probe, before invoking',
+      () async {
+        await _fakeTools(
+          tools,
+          versionBody: 'git -C ${repo.path} checkout -q -b moved',
+        );
+        await _seedGraph(repo, 'previous-head');
+        final log = <String>[];
+        await rebuildTestQueueGraph(
+          context: context,
+          job: _job(),
+          targetWorktree: repo.path,
+          targetSha: head,
+          log: log.add,
+        );
+        expect(log.join('\n'), contains('not on target branch main'));
+        expect(await _callsText(tools), isEmpty);
+      },
+    );
 
     test(
       'refuses redirected marker or cache without any external write',

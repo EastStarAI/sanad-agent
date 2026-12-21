@@ -651,6 +651,32 @@ Future<void> rebuildTestQueueGraph({
       warn('timed out after ${timeout.inSeconds}s before the rebuild.');
       return;
     }
+    // The lock only serializes queue rebuilds; another process can still move
+    // this checkout while the resolver and version probe run. Recheck the
+    // identity and the output tree right before the tool writes.
+    final lateRefusal = await revalidateTestQueueGraphCheckout(
+      context: context,
+      worktree: worktree,
+      targetBranch: job.targetBranch,
+      targetSha: targetSha,
+      environment: environment,
+    );
+    if (lateRefusal != null) {
+      log(
+        'Graph rebuild skipped: ${context.shortPath(worktree)} $lateRefusal.',
+      );
+      return;
+    }
+    final lateTree = await inspectTestQueueGraphOutputTree(worktree);
+    if (!lateTree.safe) {
+      final reason =
+          lateTree.refusal ?? '.graphify_root points outside the checkout';
+      log(
+        'Graph rebuild skipped: ${context.shortPath(worktree)} graph check '
+        'refused ($reason).',
+      );
+      return;
+    }
     final hasGraph = tree.hasGraph;
     final arguments = hasGraph
         ? const ['update', '.']
