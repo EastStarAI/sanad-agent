@@ -1,5 +1,12 @@
 part of '../../sanad_dev_cli.dart';
 
+typedef _TestAdmissionOpenNative = Int32 Function(Pointer<Uint8>, Int32);
+typedef _TestAdmissionOpenDart = int Function(Pointer<Uint8>, int);
+typedef _TestAdmissionMallocNative = Pointer<Uint8> Function(IntPtr);
+typedef _TestAdmissionMallocDart = Pointer<Uint8> Function(int);
+typedef _TestAdmissionFreeNative = Void Function(Pointer<Uint8>);
+typedef _TestAdmissionFreeDart = void Function(Pointer<Uint8>);
+
 /// Internal first argument that runs one dedicated test process-group leader.
 ///
 /// The leader is the only member of a fresh session and group; it publishes
@@ -37,6 +44,33 @@ const Duration testAdmissionGroupDrainTimeout = Duration(seconds: 30);
 /// Bound on terminating and reaping a group this process owns.
 const Duration testAdmissionGroupTerminateTimeout = Duration(seconds: 5);
 
+/// Opens [path] without close-on-exec so every descendant inherits it.
+///
+/// Returns the raw descriptor, or a negative value on failure. The descriptor
+/// is deliberately never closed: it is escape evidence for the whole tree
+/// until the reservation is verifiably complete.
+int openInheritableDescriptor(String path) {
+  final libc = DynamicLibrary.process();
+  final open = libc
+      .lookupFunction<_TestAdmissionOpenNative, _TestAdmissionOpenDart>('open');
+  final malloc = libc
+      .lookupFunction<_TestAdmissionMallocNative, _TestAdmissionMallocDart>(
+        'malloc',
+      );
+  final free = libc
+      .lookupFunction<_TestAdmissionFreeNative, _TestAdmissionFreeDart>('free');
+  final bytes = utf8.encode(path);
+  final pointer = malloc(bytes.length + 1);
+  final view = pointer.asTypedList(bytes.length + 1);
+  view.setRange(0, bytes.length, bytes);
+  view[bytes.length] = 0;
+  try {
+    return open(pointer, 0); // O_RDONLY
+  } finally {
+    free(pointer);
+  }
+}
+
 /// True only when [processGroupId] is a live group led by [leaderPid] and is
 /// not the caller's own group.
 ///
@@ -70,23 +104,42 @@ Future<bool> waitForTestAdmissionGroupPermit(Stream<List<int>> input) async {
   return false;
 }
 
+/// Drains one leader output stream, forwarding every chunk to [sink].
+///
+/// The workload inherits these pipes, so draining must start as soon as the
+/// leader starts: an undrained pipe blocks the workload after one buffer.
+Future<void> collectTestAdmissionGroupOutput(
+  Stream<List<int>> output,
+  void Function(List<int> bytes)? sink,
+) async {
+  try {
+    await for (final chunk in output) {
+      sink?.call(chunk);
+    }
+  } on Object {
+    // A broken pipe after process exit is not a lifecycle failure.
+  }
+}
+
 /// Runs the dedicated group leader for [TestAdmissionGroupSupervisor].
 ///
-/// The leader makes itself a session and group leader, publishes that group id,
-/// and waits for the start permit. It starts the workload only after the
-/// permit, so setup, children and retries all inherit the group, and it returns
-/// the workload's exit status. EOF before the permit means the supervisor is
-/// gone: nothing is started and the group drains.
+/// The leader makes itself a session and group leader, publishes that group id
+/// atomically, opens the workload marker file without close-on-exec, and waits
+/// for the start permit. It starts the workload only after the permit, so
+/// setup, children and retries all inherit the group and the marker, and it
+/// returns the workload's exit status. EOF before the permit means the
+/// supervisor is gone: nothing is started and the group drains.
 Future<int> runTestAdmissionGroupLeaderCommand(List<String> args) async {
-  if (args.length < 2) {
+  if (args.length < 3) {
     stderr.writeln(
-      'usage: $testAdmissionGroupLeaderArgument <pgid-file> <command> '
-      '[args...]',
+      'usage: $testAdmissionGroupLeaderArgument <pgid-file> <marker-file> '
+      '<command> [args...]',
     );
     return testAdmissionGroupUsageExit;
   }
-  final pgidFile = args.first;
-  final command = args.sublist(1);
+  final pgidFile = args[0];
+  final markerFile = args[1];
+  final command = args.sublist(2);
   final int groupId;
   try {
     groupId = ensureTestQueueProcessGroupLeader();
@@ -94,8 +147,18 @@ Future<int> runTestAdmissionGroupLeaderCommand(List<String> args) async {
     stderr.writeln(error.message);
     return testAdmissionGroupStateErrorExit;
   }
+  // Inherited by every descendant; a descriptor that is later closed only
+  // weakens escape evidence, it never changes the group.
+  final markerDescriptor = openInheritableDescriptor(markerFile);
+  if (markerDescriptor < 0) {
+    stderr.writeln('Could not open the workload marker file: $markerFile');
+    return testAdmissionGroupStateErrorExit;
+  }
   try {
-    await File(pgidFile).writeAsString('$groupId\n', flush: true);
+    // Atomic publish: a reader never sees a partial group id.
+    final temporary = File('$pgidFile.tmp');
+    await temporary.writeAsString('$groupId\n', flush: true);
+    await temporary.rename(pgidFile);
   } on FileSystemException catch (error) {
     stderr.writeln(
       'Could not publish the test process group: ${error.message}',
@@ -177,12 +240,17 @@ class TestAdmissionGroupRun {
     required this.lease,
     required this.leader,
     required this.marker,
+    required this.markerFile,
     required this.pgidFile,
+    required Future<void> stdoutDone,
+    required Future<void> stderrDone,
     required TestAdmissionProcessProbe probe,
     required TestAdmissionEscapedWorkProbe escapedWorkProbe,
     required Future<void> Function(Duration duration) sleep,
     required Duration poll,
-  }) : _probe = probe,
+  }) : _stdoutDone = stdoutDone,
+       _stderrDone = stderrDone,
+       _probe = probe,
        _escapedWorkProbe = escapedWorkProbe,
        _sleep = sleep,
        _poll = poll;
@@ -191,7 +259,10 @@ class TestAdmissionGroupRun {
   final TestAdmissionLedgerLease lease;
   final Process leader;
   final String marker;
+  final String markerFile;
   final String pgidFile;
+  final Future<void> _stdoutDone;
+  final Future<void> _stderrDone;
   final TestAdmissionProcessProbe _probe;
   final TestAdmissionEscapedWorkProbe _escapedWorkProbe;
   final Future<void> Function(Duration duration) _sleep;
@@ -203,14 +274,21 @@ class TestAdmissionGroupRun {
 
   /// Waits for the owned tree, then releases only on verified completion.
   ///
-  /// Completion needs both a confirmed absent group and no surviving marked
-  /// descendant, because a child may escape the group. On timeout, or any
-  /// live/ambiguous evidence, the durable charge is kept.
+  /// [timeout] bounds the whole wait, including the leader's own exit and the
+  /// output drains. Completion needs both a confirmed absent group and no
+  /// surviving marked descendant, because a child may escape the group. On
+  /// timeout, or any live/ambiguous evidence, the durable charge is kept.
   Future<TestAdmissionGroupFinish> finish({
     Duration timeout = testAdmissionGroupDrainTimeout,
   }) async {
-    await leader.exitCode;
     final deadline = DateTime.now().add(timeout);
+    if (await _awaitLeaderExit(deadline) == null) {
+      return const TestAdmissionGroupFinish(
+        TestAdmissionGroupFinishState.kept,
+        'leader-running',
+      );
+    }
+    await _awaitOutputs(deadline);
     var reason = 'group-alive';
     while (true) {
       final groupState = _safeProbe(processGroupId, group: true);
@@ -220,7 +298,7 @@ class TestAdmissionGroupRun {
       if (groupState == TestAdmissionProcessState.gone &&
           escapedState == TestAdmissionProcessState.gone) {
         final removed = await lease.release();
-        await _removePgidFile();
+        await _removeFiles();
         return TestAdmissionGroupFinish(
           TestAdmissionGroupFinishState.released,
           removed ? 'verified-complete' : 'already-released',
@@ -237,11 +315,30 @@ class TestAdmissionGroupRun {
     }
   }
 
-  /// Leaves the reservation charged without releasing it.
-  ///
-  /// This is the explicit form of a crash: closing the ledger lock never
-  /// removes a reservation, so only later reclaim can free it.
-  Future<void> abandon() => _removePgidFile();
+  /// The leader's exit status, or null when the deadline expires first.
+  Future<int?> _awaitLeaderExit(DateTime deadline) async {
+    final remaining = deadline.difference(DateTime.now());
+    try {
+      return await leader.exitCode.timeout(
+        remaining.isNegative ? Duration.zero : remaining,
+      );
+    } on TimeoutException {
+      return null;
+    }
+  }
+
+  /// Waits for both output drains within the remaining bound.
+  Future<void> _awaitOutputs(DateTime deadline) async {
+    final remaining = deadline.difference(DateTime.now());
+    final bound = remaining.isNegative ? Duration.zero : remaining;
+    for (final done in [_stdoutDone, _stderrDone]) {
+      try {
+        await done.timeout(bound);
+      } on TimeoutException {
+        // A descendant may still hold the pipe; the group probe decides.
+      }
+    }
+  }
 
   String _describeKeptTree(
     TestAdmissionProcessState group,
@@ -273,11 +370,17 @@ class TestAdmissionGroupRun {
     }
   }
 
-  Future<void> _removePgidFile() async {
-    try {
-      await File(pgidFile).delete();
-    } on FileSystemException {
-      // Diagnostic scratch only.
+  /// Removes the scratch files only after the reservation is released.
+  ///
+  /// A kept charge keeps its marker file: reclaim in another process needs it
+  /// to prove that no escaped work survives.
+  Future<void> _removeFiles() async {
+    for (final path in [pgidFile, markerFile]) {
+      try {
+        await File(path).delete();
+      } on FileSystemException {
+        // Diagnostic scratch only.
+      }
     }
   }
 }
@@ -287,8 +390,9 @@ class TestAdmissionGroupRun {
 /// [start] publishes and verifies the group first, then takes the durable
 /// reservation, and only then sends the start permit: no workload child can
 /// exist before the charge is durable. Setup, children and retries inherit the
-/// group, and the workload carries a unique marker so reclaim can prove that no
-/// descendant escaped it.
+/// group, and the workload carries a unique environment marker and an
+/// inherited marker descriptor so reclaim can prove that no descendant escaped
+/// it.
 class TestAdmissionGroupSupervisor {
   TestAdmissionGroupSupervisor({
     required this.ledger,
@@ -303,6 +407,8 @@ class TestAdmissionGroupSupervisor {
     this.workingDirectory,
     this.leaderScript,
     this.dartExecutable,
+    this.stdoutSink,
+    this.stderrSink,
     this.probe = probeTestAdmissionProcess,
     this.escapedWorkProbe = probeTestAdmissionEscapedWork,
     Future<void> Function(Duration duration)? sleep,
@@ -324,6 +430,11 @@ class TestAdmissionGroupSupervisor {
   /// Path of the CLI library when this process is not a native executable.
   final String? leaderScript;
   final String? dartExecutable;
+
+  /// Receives the workload's stdout/stderr bytes; undrained pipes deadlock a
+  /// verbose workload, so both streams are always consumed.
+  final void Function(List<int> bytes)? stdoutSink;
+  final void Function(List<int> bytes)? stderrSink;
   final TestAdmissionProcessProbe probe;
   final TestAdmissionEscapedWorkProbe escapedWorkProbe;
   final Future<void> Function(Duration duration) _sleep;
@@ -343,16 +454,33 @@ class TestAdmissionGroupSupervisor {
       );
     }
     final pgidFile = p.join(directory.path, 'group-$runId.pgid');
+    final markerFile = p.join(directory.path, 'group-$runId.mark');
     await _removeFile(pgidFile);
+    try {
+      await File(markerFile).writeAsString('', flush: true);
+    } on FileSystemException catch (error) {
+      return TestAdmissionGroupStartOutcome.failed(
+        'could not create the workload marker file: ${error.message}',
+      );
+    }
 
     final Process leader;
     try {
-      leader = await _startLeader(pgidFile, runMarker);
+      leader = await _startLeader(pgidFile, markerFile, runMarker);
     } on ProcessException catch (error) {
       return TestAdmissionGroupStartOutcome.failed(
         'could not start the group leader: ${error.message}',
       );
     }
+    // Drain immediately: the workload inherits these pipes.
+    final stdoutDone = collectTestAdmissionGroupOutput(
+      leader.stdout,
+      stdoutSink,
+    );
+    final stderrDone = collectTestAdmissionGroupOutput(
+      leader.stderr,
+      stderrSink,
+    );
 
     final published = await _awaitPublishedGroup(leader, pgidFile);
     final identity = published.identity;
@@ -360,6 +488,7 @@ class TestAdmissionGroupSupervisor {
       // Never signal a group that was not verified as ours.
       leader.kill(ProcessSignal.sigkill);
       await _awaitExit(leader);
+      await _awaitDrained([stdoutDone, stderrDone]);
       await _removeFile(pgidFile);
       return TestAdmissionGroupStartOutcome.failed(
         'the group leader never published a verified dedicated process group: '
@@ -375,16 +504,19 @@ class TestAdmissionGroupSupervisor {
         proposals: proposals,
         processGroupId: identity.processGroupId,
         workMarker: runMarker,
+        workMarkerFile: markerFile,
         ceiling: ceiling,
       );
     } on Object catch (error) {
       await _discard(identity.processGroupId, leader);
+      await _awaitDrained([stdoutDone, stderrDone]);
       await _removeFile(pgidFile);
       return TestAdmissionGroupStartOutcome.failed('admission failed: $error');
     }
     final lease = admission.lease;
     if (lease == null) {
       await _discard(identity.processGroupId, leader);
+      await _awaitDrained([stdoutDone, stderrDone]);
       await _removeFile(pgidFile);
       return TestAdmissionGroupStartOutcome.denied(
         admission.waitReason ?? 'no-capacity',
@@ -397,9 +529,11 @@ class TestAdmissionGroupSupervisor {
     try {
       leader.stdin.writeln(testAdmissionGroupPermit);
       await leader.stdin.flush();
+      await leader.stdin.close();
     } on Object {
       await _discard(identity.processGroupId, leader);
       await lease.release();
+      await _awaitDrained([stdoutDone, stderrDone]);
       await _removeFile(pgidFile);
       return const TestAdmissionGroupStartOutcome.failed(
         'the group leader refused the start permit',
@@ -412,7 +546,10 @@ class TestAdmissionGroupSupervisor {
         lease: lease,
         leader: leader,
         marker: runMarker,
+        markerFile: markerFile,
         pgidFile: pgidFile,
+        stdoutDone: stdoutDone,
+        stderrDone: stderrDone,
         probe: probe,
         escapedWorkProbe: escapedWorkProbe,
         sleep: _sleep,
@@ -421,7 +558,11 @@ class TestAdmissionGroupSupervisor {
     );
   }
 
-  Future<Process> _startLeader(String pgidFile, String runMarker) {
+  Future<Process> _startLeader(
+    String pgidFile,
+    String markerFile,
+    String runMarker,
+  ) {
     final scriptPath = leaderScript ?? Platform.script.toFilePath();
     final executable = dartExecutable ?? Platform.resolvedExecutable;
     final native = sanadDevUsesNativeRuntimeExecutable(
@@ -434,6 +575,7 @@ class TestAdmissionGroupSupervisor {
         if (!native) scriptPath,
         testAdmissionGroupLeaderArgument,
         pgidFile,
+        markerFile,
         ...command,
       ],
       workingDirectory: workingDirectory ?? Directory.current.path,
@@ -506,6 +648,16 @@ class TestAdmissionGroupSupervisor {
       }
     }
     await _awaitExit(leader);
+  }
+
+  Future<void> _awaitDrained(List<Future<void>> drains) async {
+    for (final done in drains) {
+      try {
+        await done.timeout(testAdmissionGroupTerminateTimeout);
+      } on TimeoutException {
+        // The group was terminated; a lingering holder cannot keep it alive.
+      }
+    }
   }
 
   Future<void> _awaitExit(Process process) async {

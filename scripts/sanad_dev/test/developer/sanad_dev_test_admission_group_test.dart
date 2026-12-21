@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 import 'package:sanad_dev/sanad_dev_cli.dart';
@@ -94,6 +95,8 @@ void main() {
     String? marker,
     TestAdmissionProcessProbe? probe,
     TestAdmissionEscapedWorkProbe? escapedWorkProbe,
+    void Function(List<int>)? stdoutSink,
+    void Function(List<int>)? stderrSink,
   }) => TestAdmissionGroupSupervisor(
     ledger: ledger,
     command: command,
@@ -106,6 +109,8 @@ void main() {
     dartExecutable: Platform.resolvedExecutable,
     probe: probe ?? probeTestAdmissionProcess,
     escapedWorkProbe: escapedWorkProbe ?? probeTestAdmissionEscapedWork,
+    stdoutSink: stdoutSink,
+    stderrSink: stderrSink,
   );
 
   Future<void> waitForFile(
@@ -133,6 +138,11 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 20));
     }
     fail('process group $processGroupId never disappeared');
+  }
+
+  int processGroupOf(int processId) {
+    final result = Process.runSync('ps', ['-o', 'pgid=', '-p', '$processId']);
+    return int.tryParse(result.stdout.toString().trim()) ?? -1;
   }
 
   test('a reservation starts and releases inside its verified group', () async {
@@ -163,11 +173,13 @@ void main() {
     final entry = (await ledger.snapshot()).reservations.single;
     expect(entry.processGroupId, run.processGroupId);
     expect(entry.workMarker, marker);
+    expect(entry.workMarkerFile, run.markerFile);
 
     final finish = await run.finish(timeout: const Duration(seconds: 20));
     expect(finish.released, isTrue, reason: finish.reason);
     expect((await ledger.snapshot()).reservations, isEmpty);
     expect(await File(startedFile).exists(), isTrue);
+    expect(await File(run.markerFile).exists(), isFalse);
     expect(
       await sharedTestRunnerMarkerProcessAlive(
         marker,
@@ -222,8 +234,9 @@ void main() {
     // No reservation has been written while the lock is held elsewhere; the
     // ledger itself cannot be read without waiting on that same lock.
     expect(
-      await File(TestAdmissionLedgerRoot(ledgerDirectory.path).ledgerFile)
-          .exists(),
+      await File(
+        TestAdmissionLedgerRoot(ledgerDirectory.path).ledgerFile,
+      ).exists(),
       isFalse,
     );
 
@@ -328,113 +341,206 @@ void main() {
     );
   });
 
-  test('a surviving child after holder death keeps the charge until the group is gone', () async {
-    final ledgerDirectory = sub('ledger');
-    final scratch = sub('scratch');
-    final ledger = ledgerFor(ledgerDirectory);
-    final childFile = p.join(root.path, 'child');
-    final outcome = await supervisorFor(
-      ledger: ledger,
-      scratch: scratch,
-      runId: 'crash',
-      command: [
-        '/bin/sh',
-        '-c',
-        'sleep 60 & echo \$! > "\$1"; wait',
-        'sh',
-        childFile,
-      ],
-    ).start();
-    expect(outcome.started, isTrue, reason: outcome.reason);
-    final run = outcome.run!;
-    ownedGroups.add(run.processGroupId);
-    await waitForFile(childFile);
-
-    // The holder dies; its workload child survives in the group.
-    run.leader.kill(ProcessSignal.sigkill);
-    await run.leader.exitCode;
-    final kept = await run.finish(timeout: const Duration(milliseconds: 500));
-    expect(kept.released, isFalse);
-    expect(kept.reason, 'group-alive');
-    expect(
-      (await ledger.snapshot()).reservations.map((entry) => entry.runId),
-      contains('crash'),
-    );
-
-    // Capacity is still available, so a new run is granted while the dead
-    // one stays charged.
-    final next = await ledger.admit(
-      runId: 'next',
-      kind: 'probe',
-      proposals: const [_proposal],
-    );
-    expect(next.admitted, isTrue);
-    expect(
-      (await ledger.snapshot()).reservations.map((entry) => entry.runId),
-      containsAll(['crash', 'next']),
-    );
-    await next.lease!.release();
-
-    // Only confirmed group absence permits reclaim.
-    Process.killPid(-run.processGroupId, ProcessSignal.sigkill);
-    await waitForGroupGone(run.processGroupId);
-    final after = await ledger.admit(
-      runId: 'after',
-      kind: 'probe',
-      proposals: const [_proposal],
-    );
-    expect(after.admitted, isTrue);
-    expect(
-      (await ledger.snapshot()).reservations.map((entry) => entry.runId),
-      isNot(contains('crash')),
-    );
-    await after.lease!.release();
-  });
-
   test(
-    'escaped marked work keeps the charge until the marker is gone',
+    'a surviving child after holder death keeps the charge until the group is gone',
     () async {
       final ledgerDirectory = sub('ledger');
       final scratch = sub('scratch');
-      var escaped = TestAdmissionProcessState.alive;
-      final ledger = ledgerFor(
-        ledgerDirectory,
-        escapedWorkProbe: (entry) async => escaped,
-      );
-
+      final ledger = ledgerFor(ledgerDirectory);
+      final childFile = p.join(root.path, 'child');
       final outcome = await supervisorFor(
         ledger: ledger,
         scratch: scratch,
-        runId: 'escaped',
-        escapedWorkProbe: (entry) async => escaped,
-        command: const ['/bin/sh', '-c', 'exit 0'],
+        runId: 'crash',
+        command: [
+          '/bin/sh',
+          '-c',
+          'sleep 60 & echo \$! > "\$1"; wait',
+          'sh',
+          childFile,
+        ],
       ).start();
       expect(outcome.started, isTrue, reason: outcome.reason);
       final run = outcome.run!;
       ownedGroups.add(run.processGroupId);
+      await waitForFile(childFile);
 
-      // The group is gone, but marked work outside it is still owned work.
+      // The holder dies; its workload child survives in the group.
+      run.leader.kill(ProcessSignal.sigkill);
+      await run.leader.exitCode;
       final kept = await run.finish(timeout: const Duration(milliseconds: 500));
       expect(kept.released, isFalse);
-      expect(kept.reason, 'escaped-work-alive');
+      expect(kept.reason, 'group-alive');
       expect(
         (await ledger.snapshot()).reservations.map((entry) => entry.runId),
-        contains('escaped'),
+        contains('crash'),
       );
 
-      escaped = TestAdmissionProcessState.ambiguous;
-      final unverifiable = await run.finish(
-        timeout: const Duration(milliseconds: 300),
+      // Capacity is still available, so a new run is granted while the dead
+      // one stays charged.
+      final next = await ledger.admit(
+        runId: 'next',
+        kind: 'probe',
+        proposals: const [_proposal],
       );
-      expect(unverifiable.released, isFalse);
-      expect(unverifiable.reason, 'escaped-work-unverifiable');
+      expect(next.admitted, isTrue);
+      expect(
+        (await ledger.snapshot()).reservations.map((entry) => entry.runId),
+        containsAll(['crash', 'next']),
+      );
+      await next.lease!.release();
 
-      escaped = TestAdmissionProcessState.gone;
+      // Only confirmed group absence permits reclaim.
+      Process.killPid(-run.processGroupId, ProcessSignal.sigkill);
+      await waitForGroupGone(run.processGroupId);
+      final after = await ledger.admit(
+        runId: 'after',
+        kind: 'probe',
+        proposals: const [_proposal],
+      );
+      expect(after.admitted, isTrue);
+      expect(
+        (await ledger.snapshot()).reservations.map((entry) => entry.runId),
+        isNot(contains('crash')),
+      );
+      await after.lease!.release();
+    },
+  );
+
+  test('escaped real work keeps the charge until the marker is gone', () async {
+    final ledgerDirectory = sub('ledger');
+    final scratch = sub('scratch');
+    final ledger = ledgerFor(ledgerDirectory);
+      final escapeProbe = p.join(
+        Directory.current.path,
+        'test',
+        'support',
+        'test_admission_escape_probe.dart',
+      );
+      final survivorPidFile = p.join(root.path, 'survivor.pid');
+      final outcome = await supervisorFor(
+        ledger: ledger,
+        scratch: scratch,
+        runId: 'escaped',
+        command: [
+          '/bin/sh',
+          '-c',
+          '"\$1" "\$2" "\$3" & wait',
+          'sh',
+          Platform.resolvedExecutable,
+          escapeProbe,
+          survivorPidFile,
+        ],
+      ).start();
+      expect(outcome.started, isTrue, reason: outcome.reason);
+      final run = outcome.run!;
+      ownedGroups.add(run.processGroupId);
+      await waitForFile(survivorPidFile);
+      final survivorPid = int.parse(
+        (await File(survivorPidFile).readAsString()).trim(),
+      );
+
+      // The survivor left the owning group and outlives it.
+      final deadline = DateTime.now().add(const Duration(seconds: 30));
+      while (DateTime.now().isBefore(deadline) &&
+          processGroupOf(survivorPid) == run.processGroupId) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+      expect(processGroupOf(survivorPid), isNot(run.processGroupId));
+      await waitForGroupGone(run.processGroupId);
+      expect(sharedTestRunnerProcessAlive(survivorPid), isTrue);
+
+      // The real scan must see the inherited marker of the survivor even when
+      // its environment is hidden (a platform binary on macOS).
+      final kept = await run.finish(timeout: const Duration(seconds: 2));
+      expect(kept.released, isFalse);
+      expect(kept.reason, 'escaped-work-alive');
+
+      Process.killPid(survivorPid, ProcessSignal.sigkill);
+      final goneDeadline = DateTime.now().add(const Duration(seconds: 20));
+      while (DateTime.now().isBefore(goneDeadline) &&
+          sharedTestRunnerProcessAlive(survivorPid)) {
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
       final released = await run.finish(timeout: const Duration(seconds: 20));
       expect(released.released, isTrue, reason: released.reason);
       expect((await ledger.snapshot()).reservations, isEmpty);
-    },
-  );
+  });
+
+  test('an unverifiable marker keeps the charge', () async {
+    final ledgerDirectory = sub('ledger');
+    final scratch = sub('scratch');
+    final ledger = ledgerFor(ledgerDirectory);
+    final outcome = await supervisorFor(
+      ledger: ledger,
+      scratch: scratch,
+      runId: 'unverifiable',
+      escapedWorkProbe: (_) async => TestAdmissionProcessState.ambiguous,
+      command: const ['/bin/sh', '-c', 'exit 0'],
+    ).start();
+    expect(outcome.started, isTrue, reason: outcome.reason);
+    final run = outcome.run!;
+    ownedGroups.add(run.processGroupId);
+    final kept = await run.finish(timeout: const Duration(milliseconds: 500));
+    expect(kept.released, isFalse);
+    expect(kept.reason, 'escaped-work-unverifiable');
+    expect(
+      (await ledger.snapshot()).reservations.map((entry) => entry.runId),
+      contains('unverifiable'),
+    );
+  });
+
+  test('a verbose workload never deadlocks the leader pipes', () async {
+    final ledgerDirectory = sub('ledger');
+    final scratch = sub('scratch');
+    final ledger = ledgerFor(ledgerDirectory);
+    final out = BytesBuilder();
+    final err = BytesBuilder();
+    const megabytes = 1024 * 1024;
+    final outcome = await supervisorFor(
+      ledger: ledger,
+      scratch: scratch,
+      runId: 'verbose',
+      stdoutSink: out.add,
+      stderrSink: err.add,
+      command: const [
+        '/bin/sh',
+        '-c',
+        'dd if=/dev/zero bs=1024 count=1024 2>/dev/null; '
+            'dd if=/dev/zero bs=1024 count=1024 1>&2 2>/dev/null',
+      ],
+    ).start().timeout(const Duration(seconds: 90));
+    expect(outcome.started, isTrue, reason: outcome.reason);
+    final finish = await outcome.run!.finish(
+      timeout: const Duration(seconds: 90),
+    );
+    expect(finish.released, isTrue, reason: finish.reason);
+    expect(out.length, greaterThanOrEqualTo(megabytes));
+    expect(err.length, greaterThanOrEqualTo(megabytes));
+  });
+
+  test('finish bounds the wait for a leader that never exits', () async {
+    final ledgerDirectory = sub('ledger');
+    final scratch = sub('scratch');
+    final ledger = ledgerFor(ledgerDirectory);
+    final outcome = await supervisorFor(
+      ledger: ledger,
+      scratch: scratch,
+      runId: 'stuck',
+      command: const ['/bin/sh', '-c', 'sleep 60'],
+    ).start();
+    expect(outcome.started, isTrue, reason: outcome.reason);
+    final run = outcome.run!;
+    ownedGroups.add(run.processGroupId);
+    final startedAt = DateTime.now();
+    final kept = await run.finish(timeout: const Duration(milliseconds: 500));
+    expect(kept.released, isFalse);
+    expect(kept.reason, 'leader-running');
+    expect(
+      DateTime.now().difference(startedAt),
+      lessThan(const Duration(seconds: 15)),
+    );
+  });
 
   test('a killed holder never releases on lock close or parent exit', () async {
     final ledgerDirectory = sub('ledger');
@@ -457,6 +563,8 @@ void main() {
       'probe',
       '--pgid',
       '$pid',
+      '--marker',
+      'killed-holder-${pid}',
       '--hold',
       '60000',
     ], workingDirectory: Directory.current.path);
