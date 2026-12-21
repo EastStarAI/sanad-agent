@@ -160,7 +160,7 @@ the touched areas; after the merge the generator `--check` stayed valid, governa
       `retrying`, recovery ended finished, still parked `blocked`), with no duplicated
       plain-retry clause; the supervisor pointer and the refusal message say what to do
       when recovery ends `blocked`.
-- [ ] W3: the coordinator's route-flag rule names the intended-switch exception so it no
+- [x] W3: the coordinator's route-flag rule names the intended-switch exception so it no
       longer contradicts the adjacent recovery bullet.
   Evidence: `continueTask` sets `task.briefPath` and passes `briefPath` to the
   transition; the new `add --run` test rejects a copied workspace, then continues task A
@@ -173,6 +173,9 @@ the touched areas; after the merge the generator `--check` stayed valid, governa
   repeated plain-retry clause is gone, and the supervisor pointer plus
   `manualRetryRefusal` name both endings. `retry_policy_test.mjs` → 13 passed; the CLI
   refusal test → passed; full supervisor suite → 195 passed.
+  W3: the coordinator's route-flag bullet now exempts an intended switch and names the
+  explicit fallback route on a post-block continuation; its recovery bullet separates a
+  finished turn from one still parked `blocked`, both pointing at `sanad-delegate`.
 
 ## Acceptance Criteria
 
