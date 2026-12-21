@@ -66,6 +66,11 @@ exits, or restarts.
 - [x] The source is spawned as a child with line-buffered stdout (partial final line handled at
   exit), or read as an appended file from a persisted offset (missing file and truncation are
   explicit, retried states). Stop kills the source process group and clears restart timers.
+- [x] R2 (review round 2): an existing but unreadable file is a failure like any other. Only a
+  successful open/read resets the restart streak or clears the exhausted state, so a
+  mode-000 file backs off 1s/2s/4s/8s/16s, prints one stop notice, then stays silent while
+  local events keep flowing. Regression: `external_source_test.mjs` (fake clock) plus a
+  watch-level bounded-notice check.
 
 ### G2 — Watch integration and merge ordering (25–30 min)
 - [x] `supervisor.mjs watch` accepts `--external <command|file:path>` and

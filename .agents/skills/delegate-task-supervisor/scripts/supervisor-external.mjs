@@ -14,7 +14,7 @@
 // the held batch, and the durable file offset.
 
 import { spawn } from 'node:child_process';
-import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
+import { closeSync, openSync, readFileSync, readSync, statSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import { WATCH_EVENT_VERSION } from './supervisor-events.mjs';
@@ -198,9 +198,14 @@ export function createExternalEvents({
   }
 
   function fileFailure(reason) {
+    // Once the bound is spent the state stays exhausted and silent until a read
+    // actually succeeds: repeated failures must not stack notices forever.
+    if (exhausted) return;
     attempts += 1;
     if (attempts > EXTERNAL_RESTART_LIMIT) {
       exhausted = true;
+      // Keep probing rarely and quietly; only a successful open/read resumes.
+      nextAttemptAt = now() + EXTERNAL_RESTART_MAX_MS;
       pushNotice(`external file ${spec.path} stopped after ${EXTERNAL_RESTART_LIMIT} attempts (${reason}); local events continue`);
       return;
     }
@@ -209,14 +214,18 @@ export function createExternalEvents({
     pushNotice(`external file ${spec.path} ${reason}; retrying in ${formatDelay(delay)} (attempt ${attempts}/${EXTERNAL_RESTART_LIMIT})`);
   }
 
-  function pollFile() {
+  // A readable file is the only thing that clears a failure streak: a stat that
+  // succeeds proves existence, not readability (a mode-000 file stats fine).
+  function fileSucceeded() {
+    attempts = 0;
+    nextAttemptAt = 0;
     if (exhausted) {
-      if (!existsSync(spec.path)) return;
-      pushNotice(`external file ${spec.path} is available again; resuming`);
       exhausted = false;
-      attempts = 0;
-      nextAttemptAt = 0;
+      pushNotice(`external file ${spec.path} is available again; resuming`);
     }
+  }
+
+  function pollFile() {
     if (now() < nextAttemptAt) return;
     let stat;
     try {
@@ -225,7 +234,13 @@ export function createExternalEvents({
       fileFailure(error?.code === 'ENOENT' ? 'is missing' : `cannot be read (${error?.code ?? error?.message})`);
       return;
     }
-    attempts = 0;
+    let fd;
+    try {
+      fd = openSync(spec.path, 'r');
+    } catch (error) {
+      fileFailure(`cannot be opened (${error?.code ?? error?.message})`);
+      return;
+    }
     if (stat.size < readOffset) {
       pushNotice(`external file ${spec.path} was truncated; reading from the start`);
       readOffset = 0;
@@ -233,12 +248,9 @@ export function createExternalEvents({
       order.length = 0;
       recordByEntry = new WeakMap();
     }
-    if (stat.size === readOffset) return;
-    let fd;
-    try {
-      fd = openSync(spec.path, 'r');
-    } catch (error) {
-      fileFailure(`cannot be opened (${error?.code ?? error?.message})`);
+    if (stat.size === readOffset) {
+      closeSync(fd);
+      fileSucceeded();
       return;
     }
     const length = Math.min(EXTERNAL_READ_CHUNK, stat.size - readOffset);
@@ -247,11 +259,12 @@ export function createExternalEvents({
     try {
       read = readSync(fd, buffer, 0, length, readOffset);
     } catch (error) {
+      closeSync(fd);
       fileFailure(`cannot be read (${error?.code ?? error?.message})`);
       return;
-    } finally {
-      closeSync(fd);
     }
+    closeSync(fd);
+    fileSucceeded();
     if (!read) return;
     const combined = Buffer.concat([remainder, buffer.subarray(0, read)]);
     // Byte position of combined[0] in the file: the remainder was read after
@@ -411,10 +424,6 @@ export function createExternalEvents({
       if (previous === offset) return false;
       cursor.external = { path: spec.path, offset };
       return true;
-    },
-
-    hasPending() {
-      return pending.length > 0;
     },
 
     stop() {

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -205,4 +205,73 @@ test('a file source resumes from the cursor offset instead of replaying settled 
   const secondOutput = runWatch(['--cursor', cursorPath, '--external', `file:${inbox}`, '--once', '--linger-sec', '1']);
   assert.match(secondOutput, /#3 third event/);
   assert.doesNotMatch(secondOutput, /#1 first event/, 'settled lines are not replayed');
+});
+
+// A mode-000 file stats fine but cannot be opened, so existence is not
+// readability: the failure streak must stay bounded and the exhausted state
+// must survive until a read actually succeeds (review r2 finding 1).
+test('an existing but unreadable file source retries boundedly, then stays silent until a read succeeds', {
+  skip: process.platform === 'win32' ? 'file permissions do not deny reads on Windows' : false,
+}, () => {
+  const root = fixtureRoot('delegate-external-unreadable-test-');
+  const inbox = join(root, 'inbox.log');
+  writeFileSync(inbox, 'op: #4 hidden event\n', 'utf8');
+  chmodSync(inbox, 0o000);
+  let now = 0;
+  const notices = [];
+  const events = createExternalEvents({
+    spec: { kind: 'file', path: resolve(inbox) },
+    now: () => now,
+  });
+  // 120 polls, one fake second apart: enough for every backoff step and a long
+  // silent tail after the bound.
+  for (let step = 0; step < 120; step += 1) {
+    now += 1_000;
+    for (const notice of events.poll().notices) notices.push(notice.text);
+  }
+  chmodSync(inbox, 0o644);
+
+  const retries = notices.filter((text) => /retrying in/.test(text));
+  assert.deepEqual(
+    retries.map((text) => /retrying in (\S+) \(attempt (\d+)\/5\)/.exec(text).slice(1)),
+    [['1s', '1'], ['2s', '2'], ['4s', '3'], ['8s', '4'], ['16s', '5']],
+  );
+  assert.equal(notices.length, 6, 'five bounded retries and one stop notice');
+  assert.match(notices[5], /stopped after 5 attempts .*; local events continue/);
+  assert.equal(notices.filter((text) => /available again/.test(text)).length, 0, 'existence alone never clears exhaustion');
+
+  // Only a successful open/read resumes, and the buffered line is delivered.
+  now += 60_000;
+  const recovered = events.poll();
+  assert.equal(recovered.notices.length, 1);
+  assert.match(recovered.notices[0].text, /is available again; resuming/);
+  const flushed = events.flushAll();
+  assert.equal(flushed.length, 1);
+  assert.equal(flushed[0].text, 'op: #4 hidden event');
+  events.stop();
+});
+
+test('watch keeps local events while an unreadable file source stays bounded', {
+  skip: process.platform === 'win32' ? 'file permissions do not deny reads on Windows' : false,
+}, () => {
+  const root = fixtureRoot('delegate-external-unreadable-watch-test-');
+  const runDir = writeRun(root);
+  const inbox = join(root, 'inbox.log');
+  writeFileSync(inbox, 'op: #4 hidden event\n', 'utf8');
+  chmodSync(inbox, 0o000);
+
+  const output = runWatch([
+    '--run', runDir,
+    '--cursor', join(root, 'cursor.json'),
+    '--external', `file:${inbox}`,
+    '--once', '--linger-sec', '2', '--json',
+  ]);
+  chmodSync(inbox, 0o644);
+
+  const entries = output.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  assert.ok(entries.some((entry) => entry.taskId === 'task-a'), 'the local event still prints');
+  const notices = entries.filter((entry) => entry.kind === 'external_notice');
+  // Two seconds hold one retry (at 1s) at most: never one notice per poll.
+  assert.ok(notices.length <= 2, `bounded retry notices, got ${notices.length}: ${notices.map((entry) => entry.text).join(' | ')}`);
+  assert.ok(notices.every((entry) => /retrying in/.test(entry.text)));
 });
