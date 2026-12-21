@@ -17,8 +17,7 @@ Run a situation check at session start, after every compaction, before dispatchi
 
 - Name the resources (worktrees, running environments, orphan records) from the project's own read-only inventory or status command. In this repository that command is `./scripts/sanad-dev inventory` — read-only and safe while other agents work: it lists worktrees, runtimes, clients, test slots, and orphans with their cleanup command. In another project, use its equivalent read-only inventory or status command.
 - Act on the result: with several coordinators, each names, uses, and cleans only resources carrying its own tag. Remove a task worktree only through the inventory's cleanup path, only for a resource carrying this coordinator's own tag, and only after confirmed landing (merged) — a branch pushed to a backup remote has not landed. Report orphans and stale environment references to the user for approval before cleaning them; cleanup never touches a resource carrying another coordinator's tag.
-- Tracker wake entry: a push watcher (tracker webhook → raw inbox → local filter) wakes the coordinator; nothing polls the tracker in a loop, and on start the coordinator reads current state once to catch up. In `local` mode the wake-up source is mapped in `sanad-planner` ("Work-state mode").
-- In `tracker` mode the watcher output carries a short summary; read it instead of polling.
+- Tracker wake entry: a push watcher (tracker webhook → raw inbox → local filter) wakes the coordinator; nothing polls the tracker in a loop, and reading the checklist through its one command also ensures the watcher is running, so there is no separate polling and no login-time autostart. On start the coordinator reads current state once to catch up, and in `tracker` mode reads the watcher's short summary instead of polling. In `local` mode the wake-up source is mapped in `sanad-planner` ("Work-state mode").
 
 ## 2. Tracker work cycle
 
