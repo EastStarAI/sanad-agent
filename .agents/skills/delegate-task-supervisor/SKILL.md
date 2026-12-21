@@ -60,7 +60,9 @@ The supervisor records project/session/conversation identifiers from completed r
 
 A task is one conversation across its attempts. When an attempt starts without a `--session` pin, the session id the run reports — from a lifecycle event or from the terminal `result.json` — is pinned back into that task's own arguments and persisted, so every later `continue` resumes the conversation the attempt opened instead of starting another one. `continue --new-session` drops the pin for the next attempt and that attempt's own session is pinned the same way; an attempt that never reports an id pins nothing, and a task that already pins a session is never rewritten. `status` and `inspect` name the pin (`Pinned Session` / `pinnedSessionId`) and the journal records it once as `session_pinned`. The pin belongs to Sanad tasks, whose invocation contract the supervisor validates; another implementer's relay arguments stay opaque.
 
-A `continue` that resumes a pinned session does not resend `--provider`, `--model`, or `--thinking-mode`, so the daemon keeps the route the session already holds; pass those flags explicitly to switch the route for that attempt, and `--new-session` keeps the task's stored route for a fresh conversation. The journal and task status name the route flags that were sent, or that the session route was kept. ## 3. Prepare tasks
+A `continue` that resumes a pinned session does not resend `--provider`, `--model`, or `--thinking-mode`, so the daemon keeps the route the session already holds; pass those flags explicitly to switch the route for that attempt, and `--new-session` keeps the task's stored route for a fresh conversation. The journal and task status name the route flags that were sent, or that the session route was kept.
+
+## 3. Prepare tasks
 
 Write one self-contained brief per task according to the owning delegate skill. Prepare a JSON specification.
 
