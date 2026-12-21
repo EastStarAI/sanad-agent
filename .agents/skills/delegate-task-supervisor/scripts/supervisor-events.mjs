@@ -5,6 +5,10 @@
 // cursor). They must agree on which records are worth waking an orchestrator,
 // so the sets live here instead of being copied into both scripts.
 
+// Version tag of the JSON entries `supervisor.mjs watch` prints. It lives here
+// because the watch loop and the external event source both build entries.
+export const WATCH_EVENT_VERSION = 'delegate-watch-event.v1';
+
 // Terminal task states. A task in any of these never runs again unless it is
 // explicitly continued as a new attempt.
 //

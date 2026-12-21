@@ -2,8 +2,8 @@
 title: "Task 142 T23 — Supervisor External Event Source"
 description: "One generic `watch --external` source in the delegate-task-supervisor: read one-line events from a command or file, merge them with local agent events under the D49 three-level priority order, and keep local events flowing when the source fails or exits."
 status: active
-current_gate: G0
-remaining_estimate: "G0 task file; G1 source and policy; G2 watch integration; G3 tests; G4 skill docs; G5 verification and delivery"
+current_gate: G4
+remaining_estimate: "G4 skill docs; G5 verification and delivery"
 base_branch: plan/142-agentic-workflow
 merge_into: plan/142-agentic-workflow
 size: M
@@ -55,42 +55,42 @@ exits, or restarts.
 - [x] Commit the task file and back the branch up to the `gitlab` remote.
 
 ### G1 — External source and D49 policy module (25–30 min)
-- [ ] Add `.agents/skills/delegate-task-supervisor/scripts/supervisor-external.mjs` as the
+- [x] Add `.agents/skills/delegate-task-supervisor/scripts/supervisor-external.mjs` as the
   one owner of: source spec parsing (`file:<path>` or a command), one-line intake, first
   `#<digits>` card extraction, running-card file parsing, level classification (1 when the
   card is a running card, 3 otherwise), the level-3 flush decision (seat free, local quiet,
   or the 10-minute maximum wait), and the bounded restart schedule.
-- [ ] Restart policy: exponential backoff with a cap, a bounded number of consecutive
+- [x] Restart policy: exponential backoff with a cap, a bounded number of consecutive
   restarts, a reset after a stable run, one clear notice per failure, and a final notice when
   retries are exhausted. No tracker-specific text anywhere in the module.
-- [ ] The source is spawned as a child with line-buffered stdout (partial final line handled at
+- [x] The source is spawned as a child with line-buffered stdout (partial final line handled at
   exit), or read as an appended file from a persisted offset (missing file and truncation are
   explicit, retried states). Stop kills the source process group and clears restart timers.
 
 ### G2 — Watch integration and merge ordering (25–30 min)
-- [ ] `supervisor.mjs watch` accepts `--external <command|file:path>` and
+- [x] `supervisor.mjs watch` accepts `--external <command|file:path>` and
   `--running-cards <path>`; the source is optional alongside `--run` (at least one of them is
   required), and a watch without `--external` behaves exactly as before.
-- [ ] One cycle merges: external source notices, level-1 local actionable events, level-1
+- [x] One cycle merges: external source notices, level-1 local actionable events, level-1
   external events (card in the running-card file), level-2 local events (only with `--all`),
   then level 3 when the flush decision says so. Within level 1, local comes before external;
   each group keeps its own arrival order.
-- [ ] The running-card file is re-read when it changes. A held level-3 line is flushed on a
+- [x] The running-card file is re-read when it changes. A held level-3 line is flushed on a
   free seat, on a quiet local cycle, at the 10-minute maximum, and before the watcher exits,
   so no line is silently dropped.
-- [ ] For a file source the cursor persists the settled offset, so a restart resumes without
+- [x] For a file source the cursor persists the settled offset, so a restart resumes without
   replaying settled lines; held lines may be replayed (at-least-once, matching the source
   contract). Text output marks external lines (`EXT1`/`EXT3`) and JSON entries carry
   `source`, `kind`, `level`, `card`, `text`, and `actionable`.
 
 ### G3 — Tests with a fake source (25–30 min)
-- [ ] Add `.agents/skills/delegate-task-supervisor/test/external_source_test.mjs`: policy
+- [x] Add `.agents/skills/delegate-task-supervisor/test/external_source_test.mjs`: policy
   units with fake clocks (card extraction, running-card levels, flush on seat/quiet/max-wait,
   restart backoff and exhaustion) and integration through `supervisor.mjs watch` with a fake
   source script: level-1 external line before a batched level-3 line, a failing source
   producing a notice while a local journal event still prints, and a file source resuming
   from the persisted offset.
-- [ ] Run the supervisor suite with `node --test test/*_test.mjs`; every new test protects a
+- [x] Run the supervisor suite with `node --test test/*_test.mjs`; every new test protects a
   named contract and none is a tautology.
 
 ### G4 — Skill documentation in one place (15–30 min)
