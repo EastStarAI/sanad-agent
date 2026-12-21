@@ -768,6 +768,9 @@ Future<TestQueueLaneOutcome> executeTestQueueLanes({
         runId: runId,
         kind: kind,
         proposals: [TestAdmissionProposal(kind: kind)],
+        // Keep the pending ticket across samples so the common pending order
+        // gives this request its turn instead of letting small grants jump it.
+        retainPending: true,
       );
       return (value: outcome.lease, waitReason: outcome.waitReason);
     },
@@ -775,6 +778,11 @@ Future<TestQueueLaneOutcome> executeTestQueueLanes({
     policy: admissionWait,
   );
   if (lease == null) {
+    try {
+      await ledger.releasePending(runId);
+    } on Object {
+      // The pending TTL reclaims an abandoned place anyway.
+    }
     log(
       'Test admission stayed denied up to the documented maximum; '
       'blocking the job instead of failing it.',

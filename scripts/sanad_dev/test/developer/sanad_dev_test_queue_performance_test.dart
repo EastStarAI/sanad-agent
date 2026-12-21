@@ -773,6 +773,10 @@ void main() {
       );
       final logs = <String>[];
       var clock = DateTime.utc(2026, 12, 22);
+      final ledger = await _throwawayLedger(
+        capacity: () => pressureCapacity,
+        now: () => clock,
+      );
       final outcome = await executeTestQueueLanes(
         context: context,
         job: TestQueueJob(
@@ -787,10 +791,7 @@ void main() {
         candidateSha: '',
         lanes: const ['supervisor'],
         log: logs.add,
-        admissionLedger: await _throwawayLedger(
-          capacity: () => pressureCapacity,
-          now: () => clock,
-        ),
+        admissionLedger: ledger,
         admissionWait: TestAdmissionWaitPolicy(
           limit: const Duration(minutes: 1),
           noticeInterval: const Duration(seconds: 15),
@@ -812,6 +813,11 @@ void main() {
       expect(gaveUp, hasLength(1));
       expect(gaveUp.single, contains('memory-pressure-2'));
       expect(logs.last, contains('blocking the job instead of failing it'));
+      expect(
+        (await ledger.snapshot()).pending,
+        isEmpty,
+        reason: 'a request that gives up at its maximum leaves the order',
+      );
     },
   );
 

@@ -267,6 +267,69 @@ void main() {
     expect(small.admitted, isTrue);
   });
 
+  test(
+    'a retained pending place protects a waiting request until it gives up',
+    () async {
+      // One workload holds 6 of 10 cores; the waiter needs 6 and is denied.
+      final busy = ledger(costCores: 6, costMemory: 2 * _gib);
+      final held = (await busy.admit(
+        runId: 'busy',
+        kind: 'runner',
+        proposals: const [_proposal],
+      )).lease;
+      expect(held, isNotNull);
+      addTearDown(() async {
+        await held!.release();
+      });
+      final waiting = ledger(costCores: 6, costMemory: 2 * _gib);
+      final denied = await waiting.admit(
+        runId: 'queue-waiter',
+        kind: 'queue',
+        proposals: const [_proposal],
+        retainPending: true,
+      );
+      expect(denied.admitted, isFalse);
+      expect(
+        (await waiting.snapshot()).pending.map((entry) => entry.runId),
+        ['queue-waiter'],
+      );
+      // Capacity now leaves room for the head and a 3-core request, but not
+      // both: the head's place is still held after the denied sample.
+      TestAdmissionLedger roomyLedger(int costCores, int costMemory) =>
+          ledger(cores: 14, costCores: costCores, costMemory: costMemory);
+      final jumper = roomyLedger(3, _gib);
+      final jumped = await jumper.admit(
+        runId: 'small-runner',
+        kind: 'runner',
+        proposals: const [_proposal],
+      );
+      expect(jumped.admitted, isFalse);
+      expect(jumped.waitReason, contains('pending-order'));
+      // A request that does not retain its place leaves none behind.
+      expect(
+        (await waiting.admit(
+          runId: 'leaving',
+          kind: 'queue',
+          proposals: const [_proposal],
+        )).admitted,
+        isFalse,
+      );
+      expect(
+        (await waiting.snapshot()).pending.map((entry) => entry.runId),
+        ['queue-waiter'],
+      );
+      expect(await waiting.releasePending('queue-waiter'), isTrue);
+      expect((await waiting.snapshot()).pending, isEmpty);
+      final admitted = await jumper.admit(
+        runId: 'small-runner',
+        kind: 'runner',
+        proposals: const [_proposal],
+      );
+      expect(admitted.admitted, isTrue);
+      await admitted.lease!.release();
+    },
+  );
+
   test('a queue contender and a third runner both fit or wait', () async {
     final admission = ledger(costCores: 3);
     final first = await admission.admit(

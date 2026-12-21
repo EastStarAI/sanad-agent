@@ -20,15 +20,18 @@ Future<TestAdmissionLedgerLease?> admitSharedTestRunnerWorkload({
   TestAdmissionWaitPolicy policy = const TestAdmissionWaitPolicy(),
   void Function(String message)? log,
   Future<void> Function(String reason)? onFirstWait,
-}) {
+}) async {
   final kind = sharedTestRunnerAdmissionKind(packageKind);
   var announced = false;
-  return waitForTestQueueAdmission<TestAdmissionLedgerLease>(
+  final lease = await waitForTestQueueAdmission<TestAdmissionLedgerLease>(
     attempt: () async {
       final outcome = await ledger.admit(
         runId: runId,
         kind: kind,
         proposals: [TestAdmissionProposal(kind: kind, ceiling: 1)],
+        // Keep the pending ticket across samples so the common pending order
+        // gives this run its turn instead of letting peers jump it.
+        retainPending: true,
       );
       if (outcome.lease == null && !announced && onFirstWait != null) {
         announced = true;
@@ -39,6 +42,14 @@ Future<TestAdmissionLedgerLease?> admitSharedTestRunnerWorkload({
     log: log ?? (_) {},
     policy: policy,
   );
+  if (lease == null) {
+    try {
+      await ledger.releasePending(runId);
+    } on Object {
+      // The pending TTL reclaims an abandoned place anyway.
+    }
+  }
+  return lease;
 }
 
 /// Runs the detached slot holder for one run request.

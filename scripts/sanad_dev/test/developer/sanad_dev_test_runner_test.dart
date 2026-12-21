@@ -957,7 +957,7 @@ exit 0
       await fixture.fakeTestScript.writeAsString('''
 #!/bin/sh
 printf 'start \$\$\\n' >> "${events.path}"
-perl -MPOSIX=setsid -e 'setsid(); open(STDIN, "</dev/null"); open(STDOUT, ">/dev/null"); open(STDERR, ">/dev/null"); sleep 4'
+perl -MPOSIX=setsid -e 'setsid(); open(STDIN, "</dev/null"); open(STDOUT, ">/dev/null"); open(STDERR, ">/dev/null"); sleep 6' &
 printf 'end \$\$\\n' >> "${events.path}"
 exit 0
 ''');
