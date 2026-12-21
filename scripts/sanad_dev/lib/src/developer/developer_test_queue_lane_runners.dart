@@ -557,6 +557,7 @@ Future<TestQueueLaneOutcome> executeTestQueueLanes({
   required List<String> lanes,
   required void Function(String message) log,
   TestQueueSystemCapacity Function()? capacityReader,
+  TestAdmissionWaitPolicy admissionWait = const TestAdmissionWaitPolicy(),
 }) async {
   final laneInputsText = await _candidateLaneInputsText(context);
   final nativeTestFiles = testQueueNativeTestEntries(laneInputsText).toSet();
@@ -573,19 +574,36 @@ Future<TestQueueLaneOutcome> executeTestQueueLanes({
     ],
     log: log,
   );
-  final decision = await waitForTestAdmission(sample: admission.resolve);
-  final execution = testQueueShardExecutionFromAdmission(decision);
-  if (execution.denied) {
-    log('Test admission denied: ${execution.waitReason}');
+  // Pressure, load and outstanding reservations are transient: keep the
+  // request's place and wait with a periodic notice up to the documented
+  // maximum instead of failing the job after a few samples.
+  final decision = await waitForTestQueueAdmission<TestAdmissionDecision>(
+    attempt: () {
+      final sample = admission.resolve();
+      return (
+        value: sample.admitted ? sample : null,
+        waitReason: sample.waitReason,
+      );
+    },
+    log: log,
+    policy: admissionWait,
+  );
+  if (decision == null) {
+    log(
+      'Test admission stayed denied up to the documented maximum; '
+      'blocking the job instead of failing it.',
+    );
     return TestQueueLaneOutcome(
       passed: false,
+      blocked: true,
       flakes: const [],
       failingFiles: const [],
       unverified: const [],
       laneDurationsMs: const {},
-      summary: 'capacity-denied',
+      summary: 'capacity-unavailable',
     );
   }
+  final execution = testQueueShardExecutionFromAdmission(decision);
   final results = <String, _LaneRunResult>{};
   if (testQueueLanesRunConcurrently(execution)) {
     final groups = testQueueLaneConcurrencyGroups(lanes);

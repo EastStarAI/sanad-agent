@@ -530,6 +530,99 @@ class TestAdmissionRetry {
   final Duration delay;
 }
 
+/// Documented maximum one waiting admission request may hold the queue.
+///
+/// Every reason to wait here (memory pressure, load, outstanding reservations,
+/// an unreadable probe) is transient, so a request keeps its place and waits
+/// instead of failing the job. Past this bound the caller records a `blocked`
+/// outcome, never a test failure.
+const Duration testQueueAdmissionWaitLimit = Duration(minutes: 10);
+
+/// How often a still-waiting request repeats its notice after the first one.
+const Duration testQueueAdmissionNoticeInterval = Duration(seconds: 30);
+
+/// First backoff between admission samples.
+const Duration testQueueAdmissionInitialDelay = Duration(seconds: 2);
+
+/// Cap of the exponential admission backoff.
+const Duration testQueueAdmissionMaxDelay = Duration(seconds: 30);
+
+/// Injectable seams and bounds for one waiting admission.
+///
+/// Tests pass a fake [now] and a [sleep] that advances it, so no test sleeps
+/// through the production backoff. A [sleep] that does not advance [now] would
+/// spin forever; the two seams always travel together.
+class TestAdmissionWaitPolicy {
+  const TestAdmissionWaitPolicy({
+    this.limit = testQueueAdmissionWaitLimit,
+    this.noticeInterval = testQueueAdmissionNoticeInterval,
+    this.initialDelay = testQueueAdmissionInitialDelay,
+    this.maxDelay = testQueueAdmissionMaxDelay,
+    this.sleep,
+    this.now,
+  });
+
+  final Duration limit;
+  final Duration noticeInterval;
+  final Duration initialDelay;
+  final Duration maxDelay;
+  final Future<void> Function(Duration duration)? sleep;
+  final DateTime Function()? now;
+
+  Future<void> wait(Duration duration) =>
+      (sleep ?? Future<void>.delayed)(duration);
+
+  DateTime clock() => (now ?? DateTime.now)();
+}
+
+String _formatAdmissionElapsed(Duration duration) {
+  final seconds = duration.inSeconds < 0 ? 0 : duration.inSeconds;
+  final minutes = seconds ~/ 60;
+  final rest = (seconds % 60).toString().padLeft(2, '0');
+  return '${minutes}m${rest}s';
+}
+
+/// Waits for admission with a first notice and then periodic ones, up to
+/// [TestAdmissionWaitPolicy.limit].
+///
+/// Returns the admitted value, or null when the documented maximum expired.
+/// The null result means `blocked`: the caller must never turn a transient
+/// capacity wait into a failed job. [attempt] returns the value when admitted
+/// and the current wait reason otherwise.
+Future<T?> waitForTestQueueAdmission<T>({
+  required FutureOr<({T? value, String? waitReason})> Function() attempt,
+  required void Function(String message) log,
+  TestAdmissionWaitPolicy policy = const TestAdmissionWaitPolicy(),
+}) async {
+  final started = policy.clock();
+  var delay = policy.initialDelay;
+  var nextNotice = Duration.zero;
+  while (true) {
+    final result = await attempt();
+    final value = result.value;
+    if (value != null) return value;
+    final reason = result.waitReason ?? 'no-capacity';
+    final elapsed = policy.clock().difference(started);
+    if (elapsed >= policy.limit) {
+      log(
+        'test admission gave up after ${_formatAdmissionElapsed(elapsed)} '
+        '(limit ${_formatAdmissionElapsed(policy.limit)}): $reason',
+      );
+      return null;
+    }
+    if (elapsed >= nextNotice) {
+      log(
+        'test admission waiting ${_formatAdmissionElapsed(elapsed)} of '
+        '${_formatAdmissionElapsed(policy.limit)}: $reason',
+      );
+      nextNotice = elapsed + policy.noticeInterval;
+    }
+    final remaining = policy.limit - elapsed;
+    await policy.wait(delay < remaining ? delay : remaining);
+    delay = delay * 2 > policy.maxDelay ? policy.maxDelay : delay * 2;
+  }
+}
+
 /// Samples until admitted or the bounded attempt count is spent.
 ///
 /// Only a waiting request retries; an admitted decision is returned at once and

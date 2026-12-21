@@ -139,8 +139,10 @@ this page owns the verification evidence.
   outstanding reservations. Independent lanes run concurrently only when more
   than one run is admitted; concurrent lanes split the budget so the first lane
   keeps the remainder after each secondary lane takes one worker, and a single
-  run keeps lanes sequential. A denial after bounded retry records
-  `capacity-denied` and starts no suite (a waiting admission is T22c). Each
+  run keeps lanes sequential. A denial is transient and never fails the job:
+  the request waits with a periodic notice up to the documented maximum and
+  then records `blocked`/`capacity-unavailable` without starting a suite (see
+  Queue Admission Pressure QA below). Each
   package lane runs its shard listings as separate invocations at the admitted
   concurrency (with isolated files separately), and the supervisor lane uses one
   `node --test --test-concurrency=<n>` process.
@@ -330,10 +332,10 @@ Owner: `scripts/sanad_dev/lib/src/developer/developer_test_admission.dart`.
   readings, and a pressure veto deny with a reason; mixed proposals fit as a
   sum with per-proposal ceilings; reservations are charged in full; and the
   tested tester concurrency halves the run count when doubled.
-- Queue integration: `chooseTestQueueShardExecution` now maps the decision to
-  the lane execution budget. A denial carries `waitReason` with zero
-  concurrency and `executeTestQueueLanes` records `capacity-denied` without
-  starting a suite. Waiting for capacity to return is T22c; the ledger
+- Queue integration: `chooseTestQueueShardExecution` maps the decision to the
+  lane execution budget. A denial carries `waitReason` with zero concurrency
+  and starts no suite; `executeTestQueueLanes` now waits for capacity to
+  return (Queue Admission Pressure QA, T22c G0). The durable ledger
   transaction is T22b2.
 
 ## Admission Ledger QA (T22b2)
@@ -432,3 +434,30 @@ Owner: `scripts/sanad_dev/lib/src/developer/developer_test_admission_group.dart`
   and OS versions, so the escape fixture leaves a real survivor and the test
   asserts the outcome rather than relying on reading another process's
   environment.
+
+## Queue Admission Pressure QA (T22c G0)
+
+`scripts/sanad_dev/AGENTS.md` §12 owns the durable laws. This section records
+the defect and the evidence for the bounded admission wait.
+
+- Defect (2026-12-22, test-queue job 38): with agents running, the whole job
+  failed at admission with `Test admission denied: capacity-unavailable:
+  memory-pressure-2` after three samples. Memory pressure is transient, so a
+  queue job must keep waiting, not fail.
+- Reproducing test first
+  (`scripts/sanad_dev/test/developer/sanad_dev_test_queue_performance_test.dart`):
+  a capacity sequence of three pressure-2 samples followed by an idle machine
+  failed with the exact job-38 line before the fix. After it, the fourth
+  sample admits the lane and the run passes; the first notice records
+  `memory-pressure-2`.
+- Exhaustion is `blocked`, not `failed`: with pressure never clearing, the
+  wait ends at the documented 10-minute maximum (one notice at the first
+  denial, then every 30 s; backoff 2 s doubling to 30 s), the log records the
+  give-up line with the wait reason, and `executeTestQueueJob` records verdict
+  `blocked` with reason `capacity-unavailable` while the integration branch
+  stays untouched (`sanad_dev_test_queue_runner_test.dart`).
+- Bounds and seams are named constants in `developer_test_admission.dart`
+  (`testQueueAdmissionWaitLimit`, `testQueueAdmissionNoticeInterval`,
+  `testQueueAdmissionInitialDelay`, `testQueueAdmissionMaxDelay`).
+  `TestAdmissionWaitPolicy` injects the clock and sleep, so no test sleeps
+  through the production backoff.

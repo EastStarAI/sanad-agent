@@ -60,6 +60,18 @@ Split of T22, applying the T22 critique. No one-day baseline wait.
 
 ## Gates
 
+### G0 — Queue admission under memory pressure (added by the coordinator)
+
+Defect (2026-12-22): test-queue job 38 failed the whole job at admission
+(`Test admission denied: capacity-unavailable: memory-pressure-2`) after about
+three waits while agents were running. Pressure is transient: a queue job must
+keep waiting with a clear periodic notice (bounded by a documented maximum) or
+requeue itself, and never fail for transient pressure.
+
+- [x] Reproducing test first: a transient-pressure sample sequence must end in the lane running (not `capacity-denied`), and a permanent-pressure sequence must end `blocked` after the documented maximum with periodic notices.
+- [x] Implement the bounded wait with periodic notice; expose the maximum and the notice interval as named constants; keep the test seams injectable (sleep/now) so no test sleeps through production backoff.
+- [x] Map the exhausted wait to a non-failing job outcome (`blocked`/`capacity-unavailable`, like `low-disk`) instead of `failed`.
+
 ### G1 — Queue integration (15–30 min)
 - [ ] Reserve from the ledger before resource-heavy work and pass one budget to the shard executor; enable parallel file shards only with the T22a isolation; keep the isolated serial pass and the agent/native-stt ordering.
 - [ ] Verify mixed lane budgeting, failure and cancellation drain, the disk guard, and unchanged promotion; record agent timing measured here or in the evidence gate, never inferred from one shard.

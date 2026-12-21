@@ -634,6 +634,114 @@ void main() {
     expect(nodeSteps.first, contains('--test-concurrency=3'));
     expect(nodeSteps.last, contains('node --test test/b_test.mjs'));
   });
+
+  const pressureCapacity = TestQueueSystemCapacity(
+    cpuCores: 10,
+    loadAverage: 0.1,
+    freeMemoryBytes: 12 * 1024 * 1024 * 1024,
+    totalMemoryBytes: 16 * 1024 * 1024 * 1024,
+    memoryPressureLevel: 2,
+  );
+
+  test(
+    'transient memory pressure keeps a queue job waiting instead of failing it',
+    () async {
+      final root = await _createSupervisorCandidate(flaky: false);
+      addTearDown(() => Directory(root).delete(recursive: true));
+      final context = TestQueueContext(
+        workspaceRoot: root,
+        primaryRoot: root,
+        commonDir: p.join(root, '.git'),
+      );
+      final logs = <String>[];
+      var clock = DateTime.utc(2026, 12, 22);
+      var reads = 0;
+      final outcome = await executeTestQueueLanes(
+        context: context,
+        job: TestQueueJob(
+          id: 9,
+          branch: 'feat',
+          requestedLanes: const ['supervisor'],
+          status: 'running',
+          enqueuedAt: '',
+        ),
+        candidateWorktree: context.candidateWorktreePath,
+        baseSha: '',
+        candidateSha: '',
+        lanes: const ['supervisor'],
+        log: logs.add,
+        capacityReader: () {
+          reads++;
+          // Three pressure samples, then pressure clears.
+          return reads <= 3 ? pressureCapacity : _idleCapacity;
+        },
+        admissionWait: TestAdmissionWaitPolicy(
+          sleep: (duration) async => clock = clock.add(duration),
+          now: () => clock,
+        ),
+      );
+      expect(outcome.passed, isTrue, reason: logs.join('\n'));
+      expect(outcome.blocked, isFalse);
+      expect(reads, 4);
+      final waits = logs
+          .where((line) => line.contains('test admission waiting'))
+          .toList();
+      expect(waits, isNotEmpty);
+      expect(waits.first, contains('memory-pressure-2'));
+    },
+  );
+
+  test(
+    'permanent memory pressure blocks the job at the documented maximum',
+    () async {
+      final root = await _createSupervisorCandidate(flaky: false);
+      addTearDown(() => Directory(root).delete(recursive: true));
+      final context = TestQueueContext(
+        workspaceRoot: root,
+        primaryRoot: root,
+        commonDir: p.join(root, '.git'),
+      );
+      final logs = <String>[];
+      var clock = DateTime.utc(2026, 12, 22);
+      final outcome = await executeTestQueueLanes(
+        context: context,
+        job: TestQueueJob(
+          id: 10,
+          branch: 'feat',
+          requestedLanes: const ['supervisor'],
+          status: 'running',
+          enqueuedAt: '',
+        ),
+        candidateWorktree: context.candidateWorktreePath,
+        baseSha: '',
+        candidateSha: '',
+        lanes: const ['supervisor'],
+        log: logs.add,
+        capacityReader: () => pressureCapacity,
+        admissionWait: TestAdmissionWaitPolicy(
+          limit: const Duration(minutes: 1),
+          noticeInterval: const Duration(seconds: 15),
+          sleep: (duration) async => clock = clock.add(duration),
+          now: () => clock,
+        ),
+      );
+      expect(outcome.passed, isFalse);
+      expect(outcome.blocked, isTrue);
+      expect(outcome.summary, 'capacity-unavailable');
+      // One notice at the first denial and one per notice interval after it.
+      expect(
+        logs.where((line) => line.contains('test admission waiting')),
+        hasLength(2),
+      );
+      final gaveUp = logs
+          .where((line) => line.contains('gave up'))
+          .toList();
+      expect(gaveUp, hasLength(1));
+      expect(gaveUp.single, contains('memory-pressure-2'));
+      expect(logs.last, contains('blocking the job instead of failing it'));
+    },
+  );
+
   test(
     'agent lane invokes each shard separately, covers isolated files, and retries only failed files',
     () async {
