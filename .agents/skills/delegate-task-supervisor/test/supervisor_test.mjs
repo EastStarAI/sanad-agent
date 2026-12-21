@@ -4082,7 +4082,8 @@ test('a route-changing retry is refused while the daemon is recovering the turn'
     'retry', '--run', runDir, '--task', 'recovering-task', '--provider', 'inst-2', '--model', 'model-2',
   ]);
   assert.match(refused, /daemon is recovering the turn/);
-  assert.match(refused, /continue the finished task/);
+  assert.match(refused, /a finished task continues/);
+  assert.match(refused, /still parked blocked/);
   // Either route flag refuses on its own.
   assert.match(
     runNodeThrows(SUPERVISOR, ['retry', '--run', runDir, '--task', 'recovering-task', '--model', 'model-2']),

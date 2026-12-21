@@ -305,9 +305,12 @@ test('a route-changing retry never cancels the daemon recovery', () => {
   const message = manualRetryRefusal('task-7', 'retrying');
   assert.match(message, /task-7 is retrying/);
   assert.match(message, /recovering/);
-  assert.match(message, /continue the finished task/);
+  assert.match(message, /a finished task continues/);
   assert.match(message, /--provider\/--model/);
   assert.match(message, /one-word brief/);
+  // A recovery that ends blocked is not a finished task: the message must not
+  // send the caller to a continuation the supervisor refuses.
+  assert.match(message, /still parked blocked/);
 });
 
 test('the policy object records every effective value', () => {

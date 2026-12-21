@@ -156,7 +156,7 @@ the touched areas; after the merge the generator `--check` stayed valid, governa
 ### G8 — Review round 2 (25 min)
 - [x] W1/S2: a continued task's brief path is updated on the task and in the manifest, and
       the path guard is proven through `add` on a live run, including the continue case.
-- [ ] W2/S1: `sanad-delegate` §7.4 is one state machine (block versus reset; daemon
+- [x] W2/S1: `sanad-delegate` §7.4 is one state machine (block versus reset; daemon
       `retrying`, recovery ended finished, still parked `blocked`), with no duplicated
       plain-retry clause; the supervisor pointer and the refusal message say what to do
       when recovery ends `blocked`.
@@ -167,6 +167,12 @@ the touched areas; after the merge the generator `--check` stayed valid, governa
   with a delta brief, rejects a derived spec keeping that brief, and asserts the manifest
   brief path. It fails without the fix (manifest kept `brief-a.md`) and passes with it;
   `node --test` for both path-guard tests → 2 passed.
+  §7.4 now defines a block (daemon keeps retrying or stops) versus a reset, and decides
+  by state: `retrying` → plain retry only; finished → `continue` with the fallback route
+  and a one-word brief; `blocked` → direct route switch or cancel-then-continue. The
+  repeated plain-retry clause is gone, and the supervisor pointer plus
+  `manualRetryRefusal` name both endings. `retry_policy_test.mjs` → 13 passed; the CLI
+  refusal test → passed; full supervisor suite → 195 passed.
 
 ## Acceptance Criteria
 

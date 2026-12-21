@@ -170,8 +170,9 @@ export function planLaunchRetry({
  * A `retrying` task has a scheduled attempt that the daemon owns. Sending
  * `session retry --provider/--model` into it cancels that recovery
  * (`RuntimeRecoveryCancelled`) and fails the turn, so a route change waits
- * until the recovery has ended; the same session is then continued with the
- * fallback route and a one-word brief. A plain retry is always allowed: it
+ * until the recovery has ended: a finished task then continues with the
+ * fallback route and a one-word brief, while a task still parked `blocked`
+ * takes the route switch directly. A plain retry is always allowed: it
  * shortens the daemon's wait instead of cancelling it, and a `blocked` task has
  * no pending recovery to cancel.
  */
@@ -188,7 +189,7 @@ export function planManualRetry({ status, provider = null, model = null } = {}) 
  * caller reads the same next step whichever layer refuses it.
  */
 export function manualRetryRefusal(taskId, status) {
-  return `task ${taskId} is ${status}: the daemon is recovering the turn, and a route-changing retry would cancel that recovery. Wait for it to end, then continue the finished task with --provider/--model and a one-word brief.`;
+  return `task ${taskId} is ${status}: the daemon is recovering the turn, and a route-changing retry would cancel that recovery. Wait for it to end: a finished task continues with --provider/--model and a one-word brief; a task still parked blocked switches route directly or is cancelled and continued.`;
 }
 
 /**
