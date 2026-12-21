@@ -103,8 +103,8 @@ shared by the three slices; each slice file restates the ones it executes.
   correction, cost table and tester-concurrency charge.
 - [x] `142-t22b2-admission-ledger.md` — owner-only ledger, stable lock, atomic durable writes,
   reservations, bounded backoff and queue progress.
-- [ ] `665-t22b3-group-lifecycle.md` — verified dedicated PGID and start permit, normal release
-  after tree completion, fail-closed stale reclaim.
+- [x] `665-t22b3-group-lifecycle.md` — verified dedicated PGID and start permit,
+  normal release after tree completion, fail-closed stale reclaim.
 
 ## Definition of Done
 

@@ -24,6 +24,16 @@ int testQueueBecomeProcessGroupLeader({
   return after;
 }
 
+/// The invoking process's own process-group id.
+int currentProcessGroupId() {
+  ensureTestQueuePosixPlatform();
+  final libc = DynamicLibrary.process();
+  final getpgrp = libc.lookupFunction<_TestQueueNoArgNative, int Function()>(
+    'getpgrp',
+  );
+  return getpgrp();
+}
+
 int ensureTestQueueProcessGroupLeader() {
   ensureTestQueuePosixPlatform();
   final libc = DynamicLibrary.process();

@@ -40,6 +40,9 @@ this page owns the verification evidence.
 | Overlapping same-process callers and concurrent distinct processes never exceed the combined core/memory budget; each process's recorded outstanding charge stays within it | `scripts/sanad_dev/test/developer/sanad_dev_test_admission_ledger_test.dart`, `scripts/sanad_dev/test/support/test_admission_ledger_probe.dart` |
 | A non-head grant never consumes the head reserve, and a queue head is served as soon as the budget reaches its cost even while small runner grants arrive | `scripts/sanad_dev/test/developer/sanad_dev_test_admission_ledger_test.dart` |
 | Reclaim frees a reservation only on a confirmed absent group (an ambiguous or EPERM probe keeps it), a group-less reservation only when stale and its owner is gone, and an expired pending request stops blocking | `scripts/sanad_dev/test/developer/sanad_dev_test_admission_ledger_test.dart` |
+| A reservation bound to a verified dedicated group keeps its charge while the group or marked work survives, and is reclaimed only when both are confirmed absent; injected live/ambiguous/throwing probes, a throwing marker scan, and a real survivor holding only the inherited marker never free it early | `scripts/sanad_dev/test/developer/sanad_dev_test_admission_group_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_admission_ledger_test.dart` |
+| The dedicated group is published and verified (leader pid equals PGID, live, not the caller's group) before the reservation, the workload starts only after the start permit that follows the durable reservation, and a group reservation without a marker channel is refused | `scripts/sanad_dev/test/developer/sanad_dev_test_admission_group_test.dart` |
+| A killed holder with a surviving child keeps the charge, a killed holder never releases on lock close or parent exit, a verbose workload never deadlocks the leader pipes, and `finish(timeout)` returns a kept result for a leader that never exits | `scripts/sanad_dev/test/developer/sanad_dev_test_admission_group_test.dart` |
 | A malformed, unknown-version, or empty ledger file is a denial with a reason and is never rewritten, an unsafe ledger directory is a denial rather than a thrown error, and a writer killed mid-transaction leaves the old or the new complete document | `scripts/sanad_dev/test/developer/sanad_dev_test_admission_ledger_test.dart` |
 | JSON reporter maps failures and requires the `done` event plus every planned suite; retry pass is a flake; persistent failure stays failing; truncated report is `infra-failed` with no selective retry | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
 | Shared state directory across linked worktrees, FIFO ids, `status --json`, worker record liveness | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_state_test.dart` |
@@ -377,3 +380,55 @@ the evidence for the owner-only ledger and its cutover state. Owner:
   coordinate with the ledger. A denial caused by a malformed ledger is
   diagnosed by inspecting the file; deleting the ledger while runs may be
   active is not supported.
+
+## Group Lifetime QA (T22b3)
+
+`scripts/sanad_dev/AGENTS.md` §12 owns the durable laws. This section records
+the evidence for the verified dedicated group and its fail-closed reclaim.
+Owner: `scripts/sanad_dev/lib/src/developer/developer_test_admission_group.dart`.
+
+- The group leader is the internal CLI entry `__test-admission-group-leader`.
+  It calls `setsid` only when it is not already a group leader, publishes the
+  PGID, and blocks on the start permit. The supervisor accepts it only when the
+  published PGID equals the leader pid, the group is live, and it differs from
+  the caller's own group; a borrowed shell or worker group is rejected. The
+  identity check is a pure function with its own fixtures
+  (`verifyTestAdmissionGroupIdentity`).
+- The workload (setup, children and retries) inherits the group and starts only
+  after the permit line. In the lock fixture another process holds the ledger's
+  OS lock: the group is published, the workload has not started, and no ledger
+  file exists; after the lock is released the workload starts and the
+  reservation is present. A denied reservation starts no child and the group is
+  terminated.
+- The reservation stores the group id, a marker file path, and the unique
+  `SANAD_DEV_TEST_ADMISSION_RUN` environment marker. The marker file is opened
+  without close-on-exec and inherited by every descendant, so it survives even
+  when a process's environment is hidden from a scan (a platform binary on
+  macOS). A channel is trusted only where it can observe absence: the
+  environment scan on Linux (`/proc`), the marker file on macOS (`lsof`). On
+  any other platform, or when a channel cannot prove absence, the state is
+  ambiguous and the charge is kept. Admitting a group reservation without any
+  marker channel is refused (`work-marker-required`).
+- Normal release is verified completion: the group must be confirmed absent
+  and the trusted marker channels must find no descendant, after which the
+  marker file is removed. A killed holder with a surviving child keeps the
+  charge, an injected live or ambiguous marker keeps it, and a killed holder
+  never releases through lock close or parent exit (the OS lock closes; the
+  durable reservation stays). A group whose leader exited never releases while
+  escaped work still holds the marker: the escape fixture starts a platform
+  survivor outside the group and the real scan keeps the charge until it dies.
+- The leader's stdout and stderr are drained from the moment it starts, so a
+  verbose workload cannot fill the pipe buffer and deadlock before exit. The
+  drains feed optional sinks for callers that capture the output.
+- `finish(timeout)` bounds the whole wait: leader exit, output drains, and the
+  final group and marker probes. An expired bound returns `kept` with reason
+  `leader-running` instead of blocking forever on a leader that never exits.
+- Reclaim uses the same evidence: a confirmed `ESRCH` for the recorded group
+  plus confirmed marker absence. Injected `alive`, `ambiguous` and throwing
+  probes, and a throwing marker scan, never free the reservation.
+- Tests use throwaway ledger roots and groups created by the fixture; the live
+  ledger and foreign processes are never touched, and no group is signalled
+  unless the fixture created it. Environment visibility differs across hosts
+  and OS versions, so the escape fixture leaves a real survivor and the test
+  asserts the outcome rather than relying on reading another process's
+  environment.
