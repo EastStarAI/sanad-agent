@@ -1,7 +1,7 @@
 ---
 title: "Keep a pinned session's route on same-session turns"
 description: "Stop `sanad run --session` from resolving the Home default route and overwriting the session's stored provider/model, fail clearly when the stored route cannot be honored, report the dispatched provider instance in result.json, and report any attempt-to-attempt route change in the supervisor."
-status: done
+status: active
 base_branch: main
 merge_into: main
 size: M
@@ -90,14 +90,16 @@ Scope boundaries:
       field is written when known and omitted when not.
 
 ### G3 — Supervisor reports an attempt-to-attempt route change
-- [x] Read the attempt route (`model`, adapter `provider`, `provider_instance_id`) from
+- [ ] Read the attempt route (`model`, adapter `provider`, `provider_instance_id`) from
       `result.json` into the supervisor's result digest and add one shared settle owner that
       archives the attempt and journals `route_changed` with both route ends, the attempt number
       and `routeKept` when the route differs from the archived previous attempt.
-- [x] Surface the last route change in `status` beside the existing route-kept verdict.
-- [x] Add one named incident scenario to `delegate-task-supervisor/test/incident_regression_test.mjs`:
+- [ ] Surface the last route change in `status` beside the existing route-kept verdict, for
+      attached and daemon-session-followed tasks.
+- [ ] Add one named incident scenario to `delegate-task-supervisor/test/incident_regression_test.mjs`:
       a pinned continue strips the route flags, and a differing result route raises
-      `route_changed`.
+      `route_changed`; the followed projection event carries `attempt`/`routeKept` and reaches
+      `status`.
 
 ### G4 — Documentation
 - [x] Update the owning CLI run/session route page
@@ -108,11 +110,12 @@ Scope boundaries:
 - [x] Update `docs/llms.txt` for the task record when it moves to `done/`.
 
 ### G5 — Delivery
-- [x] Analyze changed Dart files, run the three focused test files and the supervisor suite
-      through `sanad-dev test`, and run `git diff --check`.
-- [x] Merge the latest local `main`, rerun the focused tests, move this task file to
-      `docs/plans/tasks/done/`, and back the branch up to `gitlab`.
-- [x] Do not enqueue the test queue: the coordinator does.
+- [ ] Analyze changed Dart files, run the three focused test files through `sanad-dev test`, run
+      the supervisor suite with `node --test test/*_test.mjs` (its documented command;
+      `sanad-dev test` serves Dart package roots only), and run `git diff --check`.
+- [ ] Merge the latest local `main`, rerun the focused tests on the committed tree, move this task
+      file to `docs/plans/tasks/done/`, and back the branch up to `gitlab`.
+- [ ] Do not enqueue the test queue: the coordinator does.
 
 ## Acceptance Criteria
 
@@ -121,12 +124,13 @@ Scope boundaries:
 - [x] Given a pinned session whose stored provider or model is unavailable, then the turn exits non-zero with a message naming the stored route and how to override it, and no turn is dispatched.
 - [x] Given a turn that dispatched on provider instance P, then `result.json` carries `provider_instance_id: P` beside the adapter `provider` label.
 - [x] Given a pinned continue whose result route differs from the archived previous attempt, then the journal has one `route_changed` event with both routes, the attempt number and `routeKept`, and `status` shows it.
-- [x] Automated coverage proves each bullet above; `fvm dart analyze` on `agent/` and the supervisor node suite are clean.
+- [ ] Automated coverage proves each bullet above; `fvm dart analyze` on `agent/` and the supervisor node suite are clean.
 
 ## Definition of Done
 
-- [x] Focused agent tests and the supervisor incident suite pass through `sanad-dev test`.
-- [x] Analyzer clean on changed Dart files; `git diff --check` clean.
-- [x] Owning documentation updated in the same session.
-- [x] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
-- [x] Branch backed up to `gitlab`; no `gh`, no push to `origin`, no test-queue enqueue.
+- [ ] Focused agent tests through `sanad-dev test` and the supervisor incident suite through
+      `node --test` pass.
+- [ ] Analyzer clean on changed Dart files; `git diff --check` clean.
+- [ ] Owning documentation updated in the same session.
+- [ ] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+- [ ] Branch backed up to `gitlab`; no `gh`, no push to `origin`, no test-queue enqueue.
