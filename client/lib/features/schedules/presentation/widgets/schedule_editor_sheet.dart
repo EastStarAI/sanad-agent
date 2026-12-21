@@ -13,6 +13,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/convers
 import 'package:sanad_client/features/conversations/presentation/widgets/workspace_browser_dialog.dart';
 import 'package:sanad_client/features/devices/domain/device_preferences_repository.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/numbered_label.dart';
 import 'package:sanad_client/features/schedules/domain/models/schedule.dart';
 import 'package:sanad_client/features/schedules/domain/models/schedule_error.dart';
 import 'package:sanad_client/features/schedules/domain/models/schedule_request.dart';
@@ -23,6 +24,7 @@ import 'package:sanad_client/features/schedules/presentation/widgets/schedule_fo
 import 'package:sanad_client/features/schedules/presentation/widgets/schedule_recurrence_fields.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/workspace_picker_helper.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 /// The create and edit form for one schedule (Task 139 C2, S1, S6).
 ///
@@ -446,6 +448,7 @@ class _ScheduleEditorSheetState extends State<ScheduleEditorSheet> {
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         TextField(
+                          cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
                           key: const Key('schedule_editor_name_field'),
                           controller: _nameController,
                           decoration: InputDecoration(
@@ -455,6 +458,7 @@ class _ScheduleEditorSheetState extends State<ScheduleEditorSheet> {
                         ),
                         const SizedBox(height: 12),
                         TextField(
+                          cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
                           key: const Key('schedule_editor_task_field'),
                           controller: _taskController,
                           minLines: 2,
@@ -481,6 +485,7 @@ class _ScheduleEditorSheetState extends State<ScheduleEditorSheet> {
                         ),
                         const SizedBox(height: 16),
                         TextField(
+                          cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
                           key: const Key('schedule_editor_zone_field'),
                           controller: _zoneController,
                           decoration: InputDecoration(
@@ -713,7 +718,7 @@ class _SchedulePreviewView extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '${l10n.scheduleNextRunPreview}: $value',
+                    labelledValue(l10n.scheduleNextRunPreview, value),
                     style: TextStyle(color: colorScheme.onSurface, fontSize: 12),
                   ),
                   if (detail != null)

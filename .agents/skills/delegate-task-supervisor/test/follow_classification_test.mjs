@@ -14,9 +14,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import {
+  DEFAULT_FOLLOW_MAX_POLL_MS,
+  DEFAULT_FOLLOW_POLL_MS,
   autoRetryFacts,
   followOutcome,
+  followPolicy,
   interpretSessionSnapshot,
+  nextFollowPollMs,
 } from '../scripts/supervisor-follow.mjs';
 
 const timeoutNotice = (overrides = {}) => ({
@@ -212,4 +216,110 @@ test('a turn that ended blocked is still a failure with the block cause', () => 
   assert.equal(outcome.status, 'failed');
   assert.equal(outcome.cause, 'timeout');
   assert.equal(outcome.note, 'the durable turn ended while blocked; no recovery resumed it');
+});
+
+test('a blocked snapshot exposes the runtime notice reason without rewriting its cause', () => {
+  const snapshot = interpretSessionSnapshot({
+    session_id: 'sess-1',
+    status: 'blocked',
+    execution_snapshot: { state: 'blocked' },
+    runtime_notice: {
+      session_id: 'sess-1',
+      status: 'blocked',
+      reason: 'invalid_request',
+      message: 'The provider rejected the request.',
+    },
+    summary: summary({ replies: 1 }),
+  });
+  assert.equal(snapshot.kind, 'blocked');
+  assert.equal(snapshot.cause, null, 'the pre-existing cause projection is unchanged');
+  assert.equal(snapshot.noticeReason, 'invalid_request');
+  assert.equal(snapshot.noticeStatus, 'blocked');
+  assert.equal(snapshot.evidence.finalAnswers, 1);
+  assert.equal(snapshot.evidence.userMessages, 1);
+});
+
+test('a turn blocked by a provider request rejection completes when its reply is durable', () => {
+  const outcome = followOutcome({
+    lastLive: 'blocked',
+    cause: 'invalid_request',
+    noticeReason: 'invalid_request',
+    noticeStatus: 'blocked',
+    evidence: { source: 'summary', finalAnswers: 1, userMessages: 1 },
+    baseline: null,
+  });
+  assert.equal(outcome.status, 'completed');
+  assert.equal(outcome.cause, null);
+  assert.equal(outcome.resultSource, 'daemon_session');
+  assert.equal(outcome.error, null);
+  assert.deepEqual(outcome.warning, {
+    kind: 'provider_request_rejection',
+    reason: 'invalid_request',
+    status: 'blocked',
+  });
+  assert.equal(outcome.evidence.finished, true);
+  assert.match(outcome.note, /final answer/);
+});
+
+test('a provider request rejection completed during the follow uses the baseline reply rule', () => {
+  const outcome = followOutcome({
+    lastLive: 'blocked',
+    noticeReason: 'context_overflow',
+    evidence: { source: 'summary', finalAnswers: 2, userMessages: 2 },
+    baseline: { finalAnswers: 1, userMessages: 2 },
+  });
+  assert.equal(outcome.status, 'completed');
+  assert.deepEqual(outcome.warning, {
+    kind: 'provider_request_rejection',
+    reason: 'context_overflow',
+  });
+});
+
+test('a blocked provider request rejection without a final reply still fails', () => {
+  const outcome = followOutcome({
+    lastLive: 'blocked',
+    cause: 'invalid_request',
+    noticeReason: 'invalid_request',
+    noticeStatus: 'blocked',
+    evidence: { source: 'summary', finalAnswers: 0, userMessages: 1 },
+    baseline: { finalAnswers: 0, userMessages: 1 },
+  });
+  assert.equal(outcome.status, 'failed');
+  assert.equal(outcome.cause, 'invalid_request');
+  assert.equal(outcome.warning, undefined);
+});
+
+test('a blocked turn from a transient provider failure never upgrades on a final reply', () => {
+  const outcome = followOutcome({
+    lastLive: 'blocked',
+    cause: 'overloaded',
+    noticeReason: 'overloaded',
+    noticeStatus: 'blocked',
+    evidence: { source: 'summary', finalAnswers: 1, userMessages: 1 },
+    baseline: null,
+  });
+  assert.equal(outcome.status, 'failed');
+  assert.equal(outcome.cause, 'overloaded');
+  assert.equal(outcome.warning, undefined);
+});
+
+test('follow policy reports the capped poll cadence and doubles idle intervals', () => {
+  const policy = followPolicy();
+  assert.equal(policy.pollMs, DEFAULT_FOLLOW_POLL_MS);
+  assert.equal(policy.pollMs, 30_000);
+  assert.equal(policy.maxPollMs, DEFAULT_FOLLOW_MAX_POLL_MS);
+  assert.equal(policy.maxPollMs, 120_000);
+
+  assert.equal(nextFollowPollMs({ idlePolls: 0, pollMs: 30_000, maxPollMs: 120_000 }), 30_000);
+  assert.equal(nextFollowPollMs({ idlePolls: 1, pollMs: 30_000, maxPollMs: 120_000 }), 60_000);
+  assert.equal(nextFollowPollMs({ idlePolls: 2, pollMs: 30_000, maxPollMs: 120_000 }), 120_000);
+  assert.equal(nextFollowPollMs({ idlePolls: 9, pollMs: 30_000, maxPollMs: 120_000 }), 120_000);
+});
+
+test('nextFollowPollMs resets on activity/transition/retry and stays at base while unreadable', () => {
+  const base = { idlePolls: 5, pollMs: 30_000, maxPollMs: 120_000 };
+  assert.equal(nextFollowPollMs({ ...base, unreadable: true }), 30_000);
+  assert.equal(nextFollowPollMs({ ...base, activityChanged: true }), 30_000);
+  assert.equal(nextFollowPollMs({ ...base, transition: true }), 30_000);
+  assert.equal(nextFollowPollMs({ ...base, retry: true }), 30_000);
 });

@@ -517,7 +517,13 @@ void main() {
       ),
     );
     expect(find.byKey(const Key('view_image_loading')), findsOneWidget);
-    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await tester.pumpWidget(
+      const MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: SizedBox(),
+      ),
+    );
     expect(loader.cancelled, isTrue);
   });
 

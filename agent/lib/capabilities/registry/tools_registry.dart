@@ -1,10 +1,9 @@
 import 'package:sanad_agent/capabilities/discovery/discovery_bridges.dart';
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
+import 'package:sanad_agent/capabilities/registry/tool_groups.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/capabilities/tools/runtime/spec_backed_tool.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
-
-import 'tool_groups.dart';
 
 /// One model-emitted tool call resolved to the tool instance that runs it.
 ///
@@ -161,14 +160,12 @@ class ToolsRegistry {
   /// offers is rejected by name with the group that removed it, instead of
   /// running because its handler was still reachable.
   String? blockedReason(String name) {
-    final canonicalName = _aliases[name] ?? name;
-    final spec = _specs[canonicalName];
+    final spec = _specs[name];
     if (spec == null) return null;
     if (_toolGroupPolicy.allows(spec)) return null;
-    final group =
-        ToolGroups.coreGroupForCategory(spec.category) ?? 'unknown';
-    return 'Tool $canonicalName belongs to the $group tool group, which is '
-        'turned off for this workspace.';
+    final group = ToolGroups.coreGroupForCategory(spec.category) ?? 'unknown';
+    return 'Tool $name belongs to the $group tool group, which is turned off '
+        'for this workspace.';
   }
 
   BaseTool? getTool(String name) {
@@ -195,8 +192,8 @@ class ToolsRegistry {
 
   /// The tools this turn transmits to the model, in the payload's own order.
   ///
-  /// This is the only model-facing tool payload. A deferrable connector or
-  /// plugin tool stays out of it and is reachable through the discovery
+  /// This is the only model-facing tool payload: deferrable connector and
+  /// plugin tools stay out of it and are reachable through the discovery
   /// bridges, which is what keeps the per-turn payload bounded as connectors
   /// are added; a tool whose group is switched off is absent from it whether it
   /// is deferred or not, so the two rules compose instead of cancelling.
@@ -295,6 +292,14 @@ class ToolsRegistry {
     return _resolveSpec(tool);
   }
 
+  /// Resolves one model-emitted tool call to the tool that executes it.
+  ///
+  /// The runtime resolves every call through this projection of
+  /// [resolveExecution], so a deferred tool name the model emitted on its own
+  /// crosses the call bridge instead of failing lookup.
+  ToolResolution? resolveCall(ToolCall toolCall) =>
+      resolveExecution(toolCall.name, toolCall.arguments);
+
   /// The spec a registered [tool] carries, resolved the same way registration
   /// resolves it, so a caller can classify a tool before it is registered.
   LocalToolSpec specFor(BaseTool tool) => _resolveSpec(tool);
@@ -304,14 +309,6 @@ class ToolsRegistry {
         .map((tool) => tool.toRegisterPayload())
         .toList(growable: false);
   }
-
-  /// Resolves one model-emitted tool call to the tool that executes it.
-  ///
-  /// The runtime resolves every call through this projection of
-  /// [resolveExecution], so a deferred tool name the model emitted on its own
-  /// crosses the call bridge instead of failing lookup.
-  ToolResolution? resolveCall(ToolCall toolCall) =>
-      resolveExecution(toolCall.name, toolCall.arguments);
 
   /// Resolves one model-emitted call to the tool that executes it.
   ///

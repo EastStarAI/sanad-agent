@@ -13,12 +13,15 @@ import 'package:sanad_client/features/provider_setup/data/models/provider_model_
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_runtime_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
-import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_state.dart';
-import 'package:intl/intl.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 import 'package:go_router/go_router.dart';
 import 'package:sanad_client/core/navigation/app_routes.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/model_picker_expand_toggle.dart';
 import 'model_brand_icon.dart';
+import 'model_picker_header_delegate.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 /// Hierarchical model picker dialog: shows all configured providers as
 /// section headers with their models listed beneath, plus a "Recently Used"
@@ -206,7 +209,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
           insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(16),
-            child: BackdropFilter(
+            child: GlassBackdropFilter(
               filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
               child: Container(
                 decoration: BoxDecoration(
@@ -232,13 +235,19 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
                       builder: (context, state) => Row(
                         children: [
                           Text(
-                            'Select Model',
+                            AppLocalizations.of(context)!.selectModel,
                             style: Theme.of(context).textTheme.titleMedium,
                           ),
                           const Spacer(),
                           IconButton(
                             key: const Key('model_picker_refresh_btn'),
-                            tooltip: state.isRefreshing ? 'Refreshing models...' : 'Refresh models',
+                            tooltip: state.isRefreshing
+                                ? AppLocalizations.of(
+                                    context,
+                                  )!.refreshingModels
+                                : AppLocalizations.of(
+                                    context,
+                                  )!.refreshModels,
                             icon: state.isRefreshing
                                 ? const SizedBox(
                                     width: 18,
@@ -255,7 +264,9 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
                           ),
                           IconButton(
                             key: const Key('model_picker_settings_btn'),
-                            tooltip: 'Configure providers',
+                            tooltip: AppLocalizations.of(
+                              context,
+                            )!.configureProviders,
                             icon: const Icon(Icons.settings, size: 18),
                             onPressed: () {
                               Navigator.of(context).pop();
@@ -312,11 +323,12 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
                       },
                       child: TextField(
                         key: const Key('model_picker_search_input'),
+                        cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
                         controller: _searchController,
                         focusNode: _searchFocusNode,
                         decoration: InputDecoration(
                           isDense: true,
-                          hintText: 'Search models...',
+                          hintText: AppLocalizations.of(context)!.searchModels,
                           prefixIcon: const Icon(Icons.search, size: 18),
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(8),
@@ -405,7 +417,9 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Text(
-            _query.isEmpty ? 'No configured providers' : 'No models match "$_query"',
+            _query.isEmpty
+                ? AppLocalizations.of(context)!.noConfiguredProviders
+                : AppLocalizations.of(context)!.noModelsMatch(_query),
             style: Theme.of(context).textTheme.bodySmall,
           ),
         ),
@@ -472,7 +486,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
           slivers: [
             SliverPersistentHeader(
               pinned: true,
-              delegate: _ProviderHeaderDelegate(
+              delegate: ProviderPickerHeaderDelegate(
                 providerId: group.providerId,
                 displayName: group.displayName,
                 runtimeReady: group.runtimeReady,
@@ -508,81 +522,27 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
   }
 
   Widget _buildShowAllButton(BuildContext context, String providerId, int moreCount) {
-    final theme = Theme.of(context);
-    return Align(
-      alignment: AlignmentDirectional.centerStart,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-        child: InkWell(
-          key: Key('model_picker_load_more_$providerId'),
-          onTap: () {
-            setState(() {
-              _expandedProviderIds.add(providerId);
-            });
-          },
-          borderRadius: BorderRadius.circular(4),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.expand_more,
-                  size: 14,
-                  color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  'Load more ($moreCount more)',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+    return ModelPickerExpandToggle(
+      label: AppLocalizations.of(context)!.loadMoreModels(moreCount),
+      icon: Icons.expand_more,
+      interactionKey: Key('model_picker_load_more_$providerId'),
+      onTap: () {
+        setState(() {
+          _expandedProviderIds.add(providerId);
+        });
+      },
     );
   }
 
   Widget _buildShowLessButton(BuildContext context, String providerId) {
-    final theme = Theme.of(context);
-    return Align(
-      alignment: AlignmentDirectional.centerStart,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
-        child: InkWell(
-          onTap: () {
-            setState(() {
-              _expandedProviderIds.remove(providerId);
-            });
-          },
-          borderRadius: BorderRadius.circular(4),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 8),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  Icons.expand_less,
-                  size: 14,
-                  color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
-                ),
-                const SizedBox(width: 6),
-                Text(
-                  'Show Less',
-                  style: TextStyle(
-                    fontSize: 11,
-                    color: theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.5),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
+    return ModelPickerExpandToggle(
+      label: AppLocalizations.of(context)!.showLess,
+      icon: Icons.expand_less,
+      onTap: () {
+        setState(() {
+          _expandedProviderIds.remove(providerId);
+        });
+      },
     );
   }
 
@@ -600,7 +560,7 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
           ),
           const SizedBox(width: 6),
           Text(
-            'Recently Used',
+            AppLocalizations.of(context)!.recentlyUsed,
             style: theme.textTheme.labelSmall?.copyWith(
               color: theme.colorScheme.onSurfaceVariant,
               fontWeight: FontWeight.w600,
@@ -756,244 +716,8 @@ class _ModelPickerDialogState extends State<ModelPickerDialog> {
   }
 }
 
-class _ProviderHeaderDelegate extends SliverPersistentHeaderDelegate {
-  final String providerId;
-  final String displayName;
-  final bool runtimeReady;
-  final int visibleCount;
-  final int totalCount;
-  final DeviceConfig? agent;
-
-  _ProviderHeaderDelegate({
-    required this.providerId,
-    required this.displayName,
-    required this.runtimeReady,
-    required this.visibleCount,
-    required this.totalCount,
-    required this.agent,
-  });
-
-  @override
-  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
-    final theme = Theme.of(context);
-    return Container(
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        border: overlapsContent
-            ? Border(
-                bottom: BorderSide(
-                  color: theme.colorScheme.outlineVariant.withValues(alpha: 0.5),
-                  width: 1,
-                ),
-              )
-            : null,
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-      alignment: AlignmentDirectional.centerStart,
-      child: Row(
-        children: [
-          ModelBrandIcon(
-            providerId: providerId,
-            displayName: displayName,
-            size: 18,
-          ),
-          const SizedBox(width: 8),
-          Text(
-            displayName,
-            style: theme.textTheme.labelLarge?.copyWith(fontWeight: FontWeight.bold),
-          ),
-          const SizedBox(width: 8),
-          if (runtimeReady)
-            Icon(Icons.check_circle, size: 14, color: theme.colorScheme.primary)
-          else
-            Icon(Icons.error_outline, size: 14, color: theme.colorScheme.error),
-          const SizedBox(width: 8),
-          BlocBuilder<ProviderUsageCubit, ProviderUsageState>(
-            builder: (context, usageState) {
-              final deviceId = agent?.id ?? getIt<ProviderUsageCubit>().localDeviceId;
-              final entry = usageState.entry(deviceId, providerId);
-              final supports = usageState.support.supports(deviceId, providerId);
-
-              if (!supports || entry == null || entry.phase == ProviderUsagePhase.hidden) {
-                return const SizedBox.shrink();
-              }
-
-              final isLoading = entry.phase == ProviderUsagePhase.loading || entry.backgroundRefreshing;
-              final hasSnapshot = entry.hasVisibleSnapshot;
-
-              double? progress;
-              if (hasSnapshot && entry.result?.snapshot?.windows != null) {
-                double maxProgress = 0.0;
-                for (final window in entry.result!.snapshot!.windows) {
-                  final remaining = window.remainingPercent;
-                  final used = window.usedPercent;
-                  final p = (used ?? (remaining != null ? 100.0 - remaining : 0.0)) / 100.0;
-                  if (p > maxProgress) {
-                    maxProgress = p;
-                  }
-                }
-                progress = maxProgress.clamp(0.0, 1.0);
-              }
-
-              // Color for the progress indicator
-              Color getProgressColor(double value) {
-                if (value >= 0.9) return const Color(0xFFE53935);
-                if (value >= 0.7) return const Color(0xFFFB8C00);
-                return theme.colorScheme.primary;
-              }
-
-              // Format helper
-              String formatPercent(double value) {
-                return value == value.roundToDouble() ? value.toInt().toString() : value.toStringAsFixed(1);
-              }
-
-              // Tooltip message containing all available details
-              final List<String> tooltipLines = [];
-              String formatRelativeTime(DateTime at) {
-                final local = at.toLocal();
-                final delta = DateTime.now().difference(local);
-                if (delta.inSeconds < 30) return 'updated just now';
-                if (delta.inMinutes < 1) {
-                  final sec = delta.inSeconds;
-                  return 'updated $sec second${sec == 1 ? '' : 's'} ago';
-                }
-                if (delta.inHours < 1) {
-                  final min = delta.inMinutes;
-                  return 'updated $min minute${min == 1 ? '' : 's'} ago';
-                }
-                if (delta.inHours < 24) {
-                  final hr = delta.inHours;
-                  return 'updated $hr hour${hr == 1 ? '' : 's'} ago';
-                }
-                return 'updated on ${DateFormat('EEE, MMM d, HH:mm').format(local)}';
-              }
-
-              if (entry.fetchedAt != null) {
-                tooltipLines.add(formatRelativeTime(entry.fetchedAt!));
-
-                if (entry.result?.snapshot?.windows != null) {
-                  for (final window in entry.result!.snapshot!.windows) {
-                    final label = window.label;
-                    final remaining = window.remainingPercent;
-                    final used = window.usedPercent;
-                    final double? remainingVal = remaining ?? (used != null ? (100.0 - used).clamp(0.0, 100.0) : null);
-                    if (remainingVal != null) {
-                      var line = '$label: ${formatPercent(remainingVal)}% remaining';
-                      if (window.resetAt != null) {
-                        final resetString = _formatResetRelative(window.resetAt!);
-                        line += ' (resets $resetString)';
-                      }
-                      tooltipLines.add(line);
-                    }
-                  }
-                }
-
-                final resets = entry.result?.snapshot?.availableResets ?? 0;
-                if (resets > 0) {
-                  tooltipLines.add('Resets: $resets available');
-                }
-              } else if (isLoading) {
-                tooltipLines.add('Loading usage...');
-              } else {
-                tooltipLines.add('No usage data fetched yet');
-              }
-              final tooltipMessage = tooltipLines.join('\n');
-
-              return Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Tooltip(
-                    message: tooltipMessage,
-                    triggerMode: TooltipTriggerMode.tap,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
-                      child: SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: AppProgressIndicator(
-                          value: progress,
-                          strokeWidth: 2.0,
-                          backgroundColor: theme.colorScheme.onSurface.withValues(alpha: 0.08),
-                          valueColor: AlwaysStoppedAnimation<Color>(
-                            getProgressColor(progress ?? 0.0).withValues(alpha: 0.90),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  IconButton(
-                    icon: isLoading
-                        ? const SizedBox(
-                            width: 14,
-                            height: 14,
-                            child: AppProgressIndicator(strokeWidth: 1.5),
-                          )
-                        : Icon(
-                            Icons.refresh,
-                            size: 18,
-                            color: theme.colorScheme.primary,
-                          ),
-                    onPressed: isLoading
-                        ? null
-                        : () => context.read<ProviderUsageCubit>().refresh(
-                            instanceId: providerId,
-                            agent: agent,
-                          ),
-                    padding: EdgeInsets.zero,
-                    constraints: const BoxConstraints(),
-                    visualDensity: VisualDensity.compact,
-                    tooltip: 'Refresh usage',
-                  ),
-                ],
-              );
-            },
-          ),
-          const Spacer(),
-          Text(
-            '$totalCount',
-            style: theme.textTheme.bodySmall?.copyWith(
-              color: theme.colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  double get maxExtent => 36.0;
-
-  @override
-  double get minExtent => 36.0;
-
-  @override
-  bool shouldRebuild(covariant _ProviderHeaderDelegate oldDelegate) {
-    return oldDelegate.providerId != providerId ||
-        oldDelegate.displayName != displayName ||
-        oldDelegate.runtimeReady != runtimeReady ||
-        oldDelegate.visibleCount != visibleCount ||
-        oldDelegate.totalCount != totalCount ||
-        oldDelegate.agent?.id != agent?.id;
-  }
-}
-
-String _formatResetRelative(DateTime resetAt) {
-  final local = resetAt.toLocal();
-  final now = DateTime.now();
-  final delta = local.difference(now);
-  if (delta.isNegative) return 'any moment';
-  if (delta.inMinutes < 1) return 'in a moment';
-  if (delta.inHours < 1) return 'in ${delta.inMinutes}m';
-  if (delta.inHours < 24) return 'in ${delta.inHours}h';
-  if (delta.inDays <= 6) return 'in ${delta.inDays}d';
-  return "on ${DateFormat('MMM d, HH:mm').format(local)}";
-}
-
 @visibleForTesting
 int modelPickerVisibleSectionCount({
   required int groupCount,
   required int recentCount,
-}) {
-  return groupCount + (recentCount > 0 ? recentCount + 1 : 0);
-}
+}) => groupCount + (recentCount > 0 ? recentCount + 1 : 0);

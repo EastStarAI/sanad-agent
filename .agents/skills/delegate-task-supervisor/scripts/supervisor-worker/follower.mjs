@@ -12,15 +12,17 @@
 import { existsSync, mkdirSync, renameSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
-import { parseIsoMillis, readResultDigest } from '../supervisor-core.mjs';
+import { parseIsoMillis, readResultDigest, routeChange, routeEnd } from '../supervisor-core.mjs';
 import {
   SESSION_NOT_FOUND_CODE,
   firstText,
+  followActivityFingerprint,
   followDeadlineMsFor,
   followOutcome,
   followPollMsFor,
   followReadFailure,
   interpretSessionSnapshot,
+  nextFollowPollMs,
   parseSessionShowOutput,
 } from '../supervisor-follow.mjs';
 import { formatShortDuration } from '../supervisor-views.mjs';
@@ -42,6 +44,7 @@ function followResultDigest(outcome, state, finishedAt) {
     cause: outcome.cause ?? null,
     error: outcome.error ?? null,
     text: outcome.note ?? null,
+    ...(outcome.warning ? { warning: outcome.warning } : {}),
     endedAt: finishedAt,
   };
 }
@@ -64,7 +67,7 @@ export function createFollower(ctx) {
   const stopFollowTimer = (id) => {
     const timer = ctx.followTimers.get(id);
     if (!timer) return;
-    clearInterval(timer);
+    clearTimeout(timer);
     ctx.followTimers.delete(id);
   };
 
@@ -114,10 +117,12 @@ export function createFollower(ctx) {
       ...(state.follow ?? {}),
       active: false,
       endedAt: finishedAt,
+      nextPollAt: null,
       reason: outcome.followReason ?? state.follow?.reason ?? null,
       resultSource: outcome.resultSource ?? 'daemon_session',
       outcome: outcome.status,
       ...(outcome.evidence ? { evidence: outcome.evidence } : {}),
+      ...(outcome.warning ? { warning: outcome.warning } : {}),
     };
     ctx.transition(task, outcome.status, {
       finishedAt,
@@ -135,6 +140,14 @@ export function createFollower(ctx) {
       error: outcome.error ?? null,
     });
     const attemptNumber = state.attempt ?? 1;
+    // The daemon projection is the route this attempt actually ran on; bind it
+    // to the attempt only when it belongs to the same session, so a replacement
+    // session never inherits the previous route's baseline.
+    const settledRoute = state.route
+      && (!state.route.sessionId || !state.sessionId || state.route.sessionId === state.sessionId)
+      ? routeEnd(state.route)
+      : null;
+    const attemptDigest = settledRoute ? { ...(digest ?? {}), ...settledRoute } : digest;
     state.attempts = [
       ...(state.attempts ?? []).filter((entry) => entry.attempt !== attemptNumber),
       {
@@ -146,11 +159,16 @@ export function createFollower(ctx) {
         signal: state.signal ?? null,
         cause: outcome.cause ?? null,
         sessionId: state.sessionId ?? null,
-        result: digest,
+        result: attemptDigest,
         resultSource: follow.resultSource,
         followed: true,
       },
     ];
+    ctx.recordRouteChange(task, {
+      attempt: attemptNumber,
+      digest: attemptDigest,
+      finishedAt,
+    });
     ctx.persist();
     ctx.checkRunCompletion();
     ctx.launchAvailable();
@@ -165,6 +183,12 @@ export function createFollower(ctx) {
     const follow = state.follow;
     const nowIso = new Date().toISOString();
     const observedAt = snapshot.updatedAt ?? nowIso;
+    // Retain the runtime notice's structured reason/status across polls: the
+    // ended snapshot that settles a blocked turn may carry no notice of its own,
+    // and the outcome rule needs the last reason the daemon published. Only the
+    // structured fields are kept — never a provider message or body.
+    if (snapshot.noticeReason) follow.lastNoticeReason = snapshot.noticeReason;
+    if (snapshot.noticeStatus) follow.lastNoticeStatus = snapshot.noticeStatus;
 
     if (snapshot.kind === 'ended') {
       settleFollow(task, followOutcome({
@@ -175,6 +199,8 @@ export function createFollower(ctx) {
         // decide whether the turn actually finished.
         evidence: snapshot.evidence ?? null,
         baseline: follow.turnBaseline ?? null,
+        noticeReason: follow.lastNoticeReason ?? null,
+        noticeStatus: follow.lastNoticeStatus ?? null,
       }));
       return;
     }
@@ -303,6 +329,28 @@ export function createFollower(ctx) {
     ctx.persist();
   };
 
+  // A readable snapshot advances or idles the backoff. Any attention state,
+  // daemon retry, or changed snapshot fingerprint is activity and restores the
+  // base cadence; an unchanged live projection increments the idle poll count.
+  const recordFollowActivity = (task, snapshot, { reset = false } = {}) => {
+    const state = ctx.manifest.tasks[task.id];
+    if (!state || !state.follow || state.follow.active !== true) return;
+    const follow = state.follow;
+    const fingerprint = followActivityFingerprint(snapshot);
+    const previous = follow.activityFingerprint ?? null;
+    const activeState = snapshot.kind !== 'live'
+      || snapshot.retry?.pending === true
+      || (snapshot.retry?.attempt != null && snapshot.retry?.budget != null && snapshot.retry.budgetLeft !== false);
+    const changed = reset || previous == null || previous !== fingerprint || activeState;
+    follow.activityFingerprint = fingerprint;
+    if (changed) {
+      follow.idlePolls = 0;
+      follow.lastActivityAt = new Date().toISOString();
+    } else {
+      follow.idlePolls = (Number.isInteger(follow.idlePolls) ? follow.idlePolls : 0) + 1;
+    }
+  };
+
   const settleFollowLost = (task, verdict, detail) => {
     settleFollow(task, {
       status: 'follow_lost',
@@ -340,6 +388,10 @@ export function createFollower(ctx) {
     follow.lastError = String(error ?? 'session show failed').slice(0, 400);
     follow.lastErrorCode = errorCode ?? null;
     follow.lastPollAt = new Date(nowMs).toISOString();
+    // An unreadable probe may be a daemon restart: return to the base cadence
+    // so recovery (and the lost-session floor) is observed promptly.
+    follow.idlePolls = 0;
+    follow.activityFingerprint = null;
     const verdict = followReadFailure({
       failures,
       firstFailureAtMs: startedMs,
@@ -427,6 +479,7 @@ export function createFollower(ctx) {
     }
     const probeTimeoutMs = initial.follow.probeTimeoutMs ?? ctx.followPolicyConfig.probeTimeoutMs;
     ctx.followInFlight.add(task.id);
+    let readFailed = false;
     try {
       const probe = await ctx.runAuxiliaryCommand(invocation, task, probeTimeoutMs);
       const current = ctx.manifest.tasks[task.id];
@@ -439,6 +492,7 @@ export function createFollower(ctx) {
       const parsed = probe.ok ? parseSessionShowOutput(probe.stdout) : failingProbe(probe);
       current.follow.lastPollAt = new Date().toISOString();
       if (!parsed.ok) {
+        readFailed = true;
         recordFollowReadFailure(task, { error: parsed.error, errorCode: parsed.errorCode ?? null });
         return;
       }
@@ -450,6 +504,53 @@ export function createFollower(ctx) {
       current.follow.lastErrorCode = null;
       current.follow.polls = (current.follow.polls ?? 0) + 1;
       const snapshot = interpretSessionSnapshot(parsed.payload);
+      // The projection already carries the route: keep it on the task and
+      // journal a route revision increase as its own actionable event, because
+      // that is Sanad failing the session over on its own (2026-12-18). The
+      // route and its revision baseline belong to one session id: a new session
+      // starts a new baseline, never a failover from the previous session's route.
+      const previousRoute = current.route ?? null;
+      const snapshotSessionId = snapshot.route?.sessionId
+        ?? firstText(parsed.payload?.session_id, parsed.payload?.id)
+        ?? current.sessionId
+        ?? null;
+      const nextRoute = snapshot.route
+        ? { ...snapshot.route, sessionId: snapshot.route.sessionId ?? snapshotSessionId }
+        : null;
+      if (nextRoute) {
+        current.route = nextRoute;
+        const sameSession = previousRoute != null
+          && previousRoute.sessionId != null
+          && previousRoute.sessionId === nextRoute.sessionId;
+        const previousRevision = previousRoute?.revision;
+        if (sameSession && Number.isInteger(previousRevision)
+          && Number.isInteger(nextRoute.revision)
+          && nextRoute.revision > previousRevision) {
+          // The settle check must not report the same attempt's failover twice.
+          const projected = routeChange(previousRoute, nextRoute);
+          current.routeChange = {
+            attempt: current.attempt ?? 1,
+            routeKept: current.routeKept === true,
+            at: new Date().toISOString(),
+            fromRoute: projected?.fromRoute ?? routeEnd(previousRoute),
+            toRoute: projected?.toRoute ?? routeEnd(nextRoute),
+            changed: projected?.changed ?? [],
+          };
+          ctx.notice(task, 'route_changed', {
+            sessionId: nextRoute.sessionId,
+            attempt: current.attempt ?? 1,
+            routeKept: current.routeKept === true,
+            fromRoute: previousRoute,
+            toRoute: nextRoute,
+            route: nextRoute,
+          });
+        } else {
+          ctx.persist();
+        }
+      } else if (previousRoute && previousRoute.sessionId !== snapshotSessionId) {
+        current.route = null;
+        ctx.persist();
+      }
       current.follow.lastSnapshot = {
         kind: snapshot.kind,
         state: snapshot.state,
@@ -457,7 +558,11 @@ export function createFollower(ctx) {
         cause: snapshot.cause,
         updatedAt: snapshot.updatedAt,
       };
-      if (current.follow.confirmed !== true) {
+      // Record activity before applying the snapshot so the backoff fields are
+      // already consistent when the transition (or settlement) is persisted.
+      const confirming = current.follow.confirmed !== true;
+      recordFollowActivity(task, snapshot, { reset: confirming });
+      if (confirming) {
         // The first readable answer decides whether there is anything to follow
         // at all: a session that already reports no in-flight turn leaves the
         // worker verdict untouched.
@@ -473,9 +578,14 @@ export function createFollower(ctx) {
       // A thrown probe (spawn failure, a rejected run) is the same fact as an
       // unreadable answer: the read did not happen, so it goes through the same
       // classification and can never end a follow on its own.
+      readFailed = true;
       recordFollowReadFailure(task, { error: String(error?.message ?? error) });
     } finally {
       ctx.followInFlight.delete(task.id);
+      // One-shot chain: the next probe is scheduled only after this one ends,
+      // so a slow CLI can never stack probes. Settled or unconfirmed-terminal
+      // follows are skipped inside the scheduler.
+      scheduleFollowTimer(task, { unreadable: readFailed });
     }
   };
 
@@ -514,7 +624,6 @@ export function createFollower(ctx) {
       intervention: null,
     });
     applyFollowSnapshot(task, snapshot);
-    startFollowTimer(task);
   };
 
   // The turn is not observable at all, so the worker's own terminal verdict is
@@ -545,15 +654,30 @@ export function createFollower(ctx) {
     });
   };
 
-  const startFollowTimer = (task) => {
+  // Schedule exactly one next probe with a one-shot timer and persist the
+  // backoff state readers use (`idlePolls`, `nextPollAt`, `nextPollMs`,
+  // `maxPollMs`). Only an active follow is scheduled; settlement clears the
+  // timer and `nextPollAt`.
+  const scheduleFollowTimer = (task, { unreadable = false } = {}) => {
     const state = ctx.manifest.tasks[task.id];
-    if (!state || !isFollowing(state)) return;
+    if (!state || !isFollowing(state) || ctx.settled.has(task.id)) return;
+    const follow = state.follow;
+    const pollMs = follow.pollMs ?? ctx.followPolicyConfig.pollMs;
+    const maxPollMs = follow.maxPollMs ?? ctx.followPolicyConfig.maxPollMs ?? pollMs;
+    const idlePolls = Number.isInteger(follow.idlePolls) ? follow.idlePolls : 0;
+    const nextPollMs = nextFollowPollMs({ idlePolls, pollMs, maxPollMs, unreadable });
+    follow.pollMs = pollMs;
+    follow.maxPollMs = maxPollMs;
+    follow.nextPollMs = nextPollMs;
+    follow.nextPollAt = new Date(Date.now() + nextPollMs).toISOString();
+    ctx.persist();
     stopFollowTimer(task.id);
-    const timer = setInterval(() => {
+    const timer = setTimeout(() => {
+      ctx.followTimers.delete(task.id);
       pollFollow(task).catch((error) => {
         ctx.notice(task, 'follow_poll_error', { error: String(error?.message ?? error).slice(0, 400) });
       });
-    }, state.follow.pollMs ?? ctx.followPolicyConfig.pollMs);
+    }, nextPollMs);
     ctx.followTimers.set(task.id, timer);
   };
 
@@ -577,6 +701,12 @@ export function createFollower(ctx) {
       deadlineAt: new Date(Date.now() + deadlineMs).toISOString(),
       deadlineMs,
       pollMs,
+      maxPollMs: ctx.followPolicyConfig.maxPollMs,
+      idlePolls: 0,
+      nextPollMs: pollMs,
+      nextPollAt: null,
+      activityFingerprint: null,
+      lastActivityAt: null,
       lostAfterPolls: ctx.followPolicyConfig.lostAfterPolls,
       // The restart window the follow was started with. Persisted with the task
       // so a reader can tell what this follow actually tolerated, and so the
@@ -596,6 +726,8 @@ export function createFollower(ctx) {
       lastSnapshot: null,
       lastLive: null,
       lastCause: null,
+      lastNoticeReason: null,
+      lastNoticeStatus: null,
       archived,
       workerExit: {
         at: since,

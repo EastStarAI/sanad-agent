@@ -1,6 +1,9 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:sanad_client/core/presentation/activity/activity_dots_indicator.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/numbered_label.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_clock_scope.dart';
@@ -24,7 +27,12 @@ import 'package:sanad_client/features/conversations/presentation/widgets/tools/s
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/view_image_tool_card.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_fork_event_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/failed_turn_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/app_markdown_renderer.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_arm.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/streamed_markdown_reveal.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_probe.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
 
 enum ToolWaitingIndicator { none, permission, question }
 
@@ -34,6 +42,9 @@ class EventTile extends StatefulWidget {
   final ValueChanged<bool>? onToggleExpanded;
   final Future<void> Function(String requestId)? onCancelPendingSteer;
   final bool isCancellingPendingSteer;
+  final Future<void> Function(String messageId)? onSendPendingSteerNow;
+  final bool isSendNowInFlight;
+  final bool supportsPendingSteerSendNow;
   final bool canReplay;
   final bool isEditing;
   final bool isReplayPending;
@@ -42,6 +53,8 @@ class EventTile extends StatefulWidget {
   final VoidCallback? onCancelEdit;
   final Future<void> Function()? onSubmitEdit;
   final Future<void> Function()? onRetry;
+  final bool isLatestActiveRoot;
+  final Future<void> Function()? onChangeModelProvider;
   final bool canFork;
   final bool isForkPending;
   final Future<void> Function()? onFork;
@@ -56,6 +69,14 @@ class EventTile extends StatefulWidget {
   final ValueChanged<String>? onRetryEditAttachment;
   final VoidCallback? onDismissEditAttachmentError;
 
+  /// Whether streamed assistant reveal must bypass pacing for this row. The
+  /// default keeps all non-timeline callers on the direct full-text path.
+  final bool streamRevealBypassed;
+
+  /// Post-frame callback after a committed reveal growth, owned by the outer
+  /// timeline follow logic.
+  final VoidCallback? onStreamedRevealLayout;
+
   const EventTile({
     super.key,
     required this.event,
@@ -64,6 +85,9 @@ class EventTile extends StatefulWidget {
     this.onToggleExpanded,
     this.onCancelPendingSteer,
     this.isCancellingPendingSteer = false,
+    this.onSendPendingSteerNow,
+    this.isSendNowInFlight = false,
+    this.supportsPendingSteerSendNow = false,
     this.canReplay = false,
     this.isEditing = false,
     this.isReplayPending = false,
@@ -72,6 +96,8 @@ class EventTile extends StatefulWidget {
     this.onCancelEdit,
     this.onSubmitEdit,
     this.onRetry,
+    this.isLatestActiveRoot = false,
+    this.onChangeModelProvider,
     this.canFork = false,
     this.isForkPending = false,
     this.onFork,
@@ -84,6 +110,8 @@ class EventTile extends StatefulWidget {
     this.onRemoveEditAttachment,
     this.onRetryEditAttachment,
     this.onDismissEditAttachmentError,
+    this.streamRevealBypassed = true,
+    this.onStreamedRevealLayout,
   });
 
   @override
@@ -94,6 +122,9 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
   bool _isExpanded = true;
   late AnimationController _expansionController;
   late Animation<double> _expansionAnimation;
+  final MarkdownMessageBidi _primaryMarkdownBidi = MarkdownMessageBidi();
+  final AssistantMarkdownMaterializationTracker _materializationTracker =
+      AssistantMarkdownMaterializationTracker();
   // ── Lifecycle ─────────────────────────────────────────────────────────────
 
   @override
@@ -192,6 +223,15 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.event.isFailedTurn) {
+      return FailedTurnTile(
+        event: widget.event,
+        isLatestRoot: widget.isLatestActiveRoot,
+        isReplayPending: widget.isReplayPending,
+        onRetry: widget.onRetry,
+        onChangeModelProvider: widget.onChangeModelProvider,
+      );
+    }
     switch (widget.event.kind) {
       case EventKind.finalAnswer:
         return _buildPrimaryResponse(context, showFinalFooter: true);
@@ -212,6 +252,9 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
           sessionId: widget.sessionId ?? widget.event.sessionId,
           onCancelPendingSteer: widget.onCancelPendingSteer,
           isCancellingPendingSteer: widget.isCancellingPendingSteer,
+          onSendPendingSteerNow: widget.onSendPendingSteerNow,
+          isSendNowInFlight: widget.isSendNowInFlight,
+          supportsPendingSteerSendNow: widget.supportsPendingSteerSendNow,
           canReplay: widget.canReplay,
           isEditing: widget.isEditing,
           isReplayPending: widget.isReplayPending,
@@ -250,12 +293,9 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
         trigger: CompactionTriggerKind.fromWire(
           metadata['compaction_trigger'] ?? 'manual',
         ),
-        failureReason: metadata['failure_reason']?.toString() ??
-            metadata['failureReason']?.toString(),
-        failureStage: metadata['failure_stage']?.toString() ??
-            metadata['failureStage']?.toString(),
-        failureCause: metadata['failure_cause']?.toString() ??
-            metadata['failureCause']?.toString(),
+        failureReason: metadata['failure_reason']?.toString() ?? metadata['failureReason']?.toString(),
+        failureStage: metadata['failure_stage']?.toString() ?? metadata['failureStage']?.toString(),
+        failureCause: metadata['failure_cause']?.toString() ?? metadata['failureCause']?.toString(),
         contextWindowTokens: metadata['context_window_tokens'] as int?,
         effectiveInputBudgetTokens: metadata['effective_input_budget_tokens'] as int?,
         autoThresholdTokens: metadata['auto_threshold_tokens'] as int?,
@@ -270,7 +310,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
     }
 
     return Semantics(
-      label: 'Session route changed',
+      label: AppLocalizations.of(context)!.sessionRouteChanged,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
         child: Row(
@@ -285,7 +325,8 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
             Expanded(
               child: Text(
                 widget.event.text,
-                style: AppTypography.text(context,
+                style: AppTypography.text(
+                  context,
                   fontSize: 12,
                   color: Theme.of(context).colorScheme.onSurfaceVariant,
                 ),
@@ -337,7 +378,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
     final preview = _firstWords(widget.event.text, 5);
 
     return Semantics(
-      label: isArabic ? 'تفكير' : 'Thinking',
+      label: AppLocalizations.of(context)!.thinkingLabel,
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 4.0, horizontal: 12.0),
         child: Directionality(
@@ -346,10 +387,9 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
             children: [
               if (isRunning)
                 SizedBox(
-                  width: 14,
-                  height: 14,
-                  child: AppProgressIndicator(
-                    strokeWidth: 2,
+                  width: kActivityDotsInlineSize,
+                  height: kActivityDotsInlineSize,
+                  child: ActivityDotsIndicator(
                     color: Theme.of(context).colorScheme.primary,
                   ),
                 )
@@ -400,21 +440,27 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
   }
 
   Widget _buildPrimaryMarkdown(BuildContext context) {
-    return SelectionArea(
-      child: Directionality(
-        textDirection: TextUtils.getTextDirection(widget.event.text),
-        child: KeyedSubtree(
-          key: Key('assistant_message_body:${widget.event.id}'),
-          child: SizedBox(
-            width: double.infinity,
-            child: AppMarkdownRenderer(
-              data: widget.event.text,
-              isFinal: true,
-              onTapLink: _onTapLink,
-            ),
-          ),
-        ),
-      ),
+    final text = widget.event.text;
+    final view = widget.event.textView;
+    final probe = MarkdownRenderScope.maybeOf(context)?.probe;
+    _materializationTracker.record(text: text, view: view, probe: probe);
+    _primaryMarkdownBidi.update(
+      text,
+      viewIdentity: view,
+      onScan: probe?.recordDirectionScan,
+    );
+    return AssistantMarkdownBody(
+      eventId: widget.event.id,
+      eventStatus: widget.event.status,
+      data: text,
+      textView: view,
+      direction: _primaryMarkdownBidi.direction,
+      containsRtl: _primaryMarkdownBidi.containsRtl,
+      streamRevealBypassed: widget.streamRevealBypassed,
+      blockMode: !useLockedMarkdownArm,
+      assistantProbe: true,
+      onTapLink: _onTapLink,
+      onLayoutChanged: widget.onStreamedRevealLayout,
     );
   }
 
@@ -427,7 +473,8 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       widget.event.timestamp,
       context,
     );
-    final subTextStyle = AppTypography.text(context,
+    final subTextStyle = AppTypography.text(
+      context,
       color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.8),
       fontSize: 11,
     );
@@ -452,7 +499,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
             ),
           for (int i = 0; i < metaParts.length; i++)
             Text(
-              (i == 0 && timestampText.isEmpty) ? metaParts[i] : '•  ${metaParts[i]}',
+              (i == 0 && timestampText.isEmpty) ? metaParts[i] : bulletLabel(metaParts[i]),
               style: subTextStyle,
             ),
           Row(
@@ -460,10 +507,10 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
             children: [
               if (widget.canFork) ...[
                 Semantics(
-                  label: 'Fork',
+                  label: AppLocalizations.of(context)!.fork,
                   child: IconButton(
                     key: const Key('fork_conversation_button'),
-                    tooltip: 'Fork',
+                    tooltip: AppLocalizations.of(context)!.fork,
                     style: ConversationActionStyle.buttonStyle,
                     visualDensity: VisualDensity.compact,
                     constraints: ConversationActionStyle.constraints,
@@ -522,7 +569,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
           textDirection: textDirection,
           child: Row(
             children: [
-              _buildStatusIndicator(),
+              _buildStatusIndicator(context),
               const SizedBox(width: 8),
               Flexible(
                 child: Row(
@@ -576,7 +623,8 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       return const SizedBox.shrink();
     }
 
-    final textStyle = AppTypography.text(context,
+    final textStyle = AppTypography.text(
+      context,
       fontSize: 11.5,
       fontWeight: FontWeight.w500,
       fontFeatures: const [FontFeature.tabularFigures()],
@@ -600,7 +648,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
                 diff.inMilliseconds < 0 ? 0 : diff.inMilliseconds,
               );
               return Text(
-                text.isEmpty ? '0s' : text,
+                text.isEmpty ? AppLocalizations.of(context)!.zeroSeconds : text,
                 key: const Key('tool_header_timer'),
                 style: textStyle,
               );
@@ -615,7 +663,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       return Padding(
         padding: const EdgeInsetsDirectional.only(start: 6),
         child: Text(
-          text.isEmpty ? '0s' : text,
+          text.isEmpty ? AppLocalizations.of(context)!.zeroSeconds : text,
           key: const Key('tool_header_timer'),
           style: textStyle,
         ),
@@ -691,11 +739,13 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
     );
   }
 
-  Widget _buildStatusIndicator() {
+  Widget _buildStatusIndicator(BuildContext context) {
     if (widget.waitingIndicator != ToolWaitingIndicator.none) {
       final isQuestion = widget.waitingIndicator == ToolWaitingIndicator.question;
       return Semantics(
-        label: isQuestion ? 'Waiting for your answer' : 'Waiting for permission',
+        label: isQuestion
+            ? AppLocalizations.of(context)!.waitingForAnswer
+            : AppLocalizations.of(context)!.waitingForPermission,
         child: Icon(
           isQuestion ? Icons.help_outline_rounded : Icons.shield_outlined,
           key: Key(
@@ -710,11 +760,10 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       return Padding(
         padding: const EdgeInsets.all(2),
         child: SizedBox(
-          width: 14,
-          height: 14,
-          child: AppProgressIndicator(
+          width: kActivityDotsInlineSize,
+          height: kActivityDotsInlineSize,
+          child: ActivityDotsIndicator(
             key: const Key('tool_running_progress_indicator'),
-            strokeWidth: 2,
             color: Theme.of(context).colorScheme.primary,
           ),
         ),
@@ -731,8 +780,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
         if (fileName.isNotEmpty) {
           return FileExtensionIcon(fileName: fileName, size: 18);
         }
-      } else if (cleanName == 'Ran' &&
-          !ToolPresentationHelper.wasNotRun(widget.event)) {
+      } else if (cleanName == 'Ran' && !ToolPresentationHelper.wasNotRun(widget.event)) {
         return const FileExtensionIcon(fileName: 'terminal', size: 18);
       } else if (cleanName == 'Search' || cleanName == 'Grep') {
         return const FileExtensionIcon(fileName: 'search', size: 18);
@@ -753,10 +801,11 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       case EventKind.plan:
         return PlanTaskList(plan: widget.event.plan);
       default:
+        final text = widget.event.text;
         return Directionality(
-          textDirection: TextUtils.getTextDirection(widget.event.text),
+          textDirection: TextUtils.getTextDirection(text),
           child: AppMarkdownRenderer(
-            data: widget.event.text,
+            data: text,
             isFinal: false,
             onTapLink: _onTapLink,
           ),
@@ -847,4 +896,3 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
     return Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.7);
   }
 }
-

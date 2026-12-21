@@ -8,6 +8,9 @@ import 'package:sanad_client/features/settings/data/account_lifecycle_repository
 import 'package:sanad_client/features/settings/domain/account_lifecycle.dart';
 import 'package:sanad_client/features/settings/presentation/bloc/account_lifecycle_cubit.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/sessions_devices_page.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/core/presentation/bloc/locale/locale_cubit.dart'
+    show kSupportedLocales;
 
 class _FakeAccountRepository implements AccountLifecycleRepository {
   _FakeAccountRepository(this.result);
@@ -89,6 +92,8 @@ void main() {
     addTearDown(() async => cubit.close());
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: kSupportedLocales,
         home: BlocProvider.value(
           value: cubit,
           child: SessionsDevicesPage(

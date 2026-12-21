@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
 
 /// Shared visual contract for compact conversation action buttons.
@@ -117,9 +118,13 @@ class _CopyButtonState extends State<CopyButton> {
 
     return Semantics(
       button: true,
-      label: _isCopied ? 'Copied' : 'Copy to clipboard',
+      label: _isCopied
+          ? AppLocalizations.of(context)!.copied
+          : AppLocalizations.of(context)!.copyToClipboard,
       child: IconButton(
-        tooltip: _isCopied ? 'Copied' : 'Copy',
+        tooltip: _isCopied
+            ? AppLocalizations.of(context)!.copied
+            : AppLocalizations.of(context)!.copy,
         style: ConversationActionStyle.buttonStyle,
         visualDensity: VisualDensity.compact,
         constraints: ConversationActionStyle.constraints,

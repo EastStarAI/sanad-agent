@@ -10,12 +10,16 @@ import {
   DEFAULT_AUTO_RETRY_BACKOFF_MS,
   DEFAULT_AUTO_RETRY_GRACE_MS,
   DEFAULT_AUTO_RETRY_MAX_ATTEMPTS,
+  DEFAULT_LAUNCH_RETRY_BACKOFF_MS,
   DEFAULT_LAUNCH_RETRY_MAX_ATTEMPTS,
+  LAUNCH_RETRY_BACKOFF_CAP_MS,
   LAUNCH_RETRY_WINDOW_MS,
   attemptsForEpisode,
   backoffDelay,
+  manualRetryRefusal,
   planAutoRetry,
   planLaunchRetry,
+  planManualRetry,
   retryAfterMs,
   retryPolicy,
 } from '../scripts/supervisor-retry.mjs';
@@ -202,10 +206,16 @@ test('a spawn that exits 78 within seconds of launch is relaunched, up to the li
   assert.equal(first.action, 'retry');
   assert.equal(first.attempt, 1);
   assert.equal(first.maxAttempts, DEFAULT_LAUNCH_RETRY_MAX_ATTEMPTS);
+  assert.equal(first.delayMs, DEFAULT_LAUNCH_RETRY_BACKOFF_MS);
 
   const second = planLaunchRetry({ exitCode: 78, startedAtMs: 1_000, endedAtMs: 4_000, attempts: 1 });
   assert.equal(second.attempt, 2);
   assert.ok(second.delayMs > first.delayMs, 'relaunch backoff must grow');
+  assert.equal(second.delayMs, 30_000);
+
+  const third = planLaunchRetry({ exitCode: 78, startedAtMs: 1_000, endedAtMs: 4_000, attempts: 2 });
+  assert.equal(third.attempt, 3);
+  assert.equal(third.delayMs, LAUNCH_RETRY_BACKOFF_CAP_MS);
 
   const exhausted = planLaunchRetry({
     exitCode: 78,
@@ -215,6 +225,39 @@ test('a spawn that exits 78 within seconds of launch is relaunched, up to the li
   });
   assert.equal(exhausted.action, 'none');
   assert.equal(exhausted.reason, 'attempts_exhausted');
+});
+
+test('launch retry defaults lock the 15/30/60 s schedule, cap, and per-spawn window', () => {
+  assert.equal(DEFAULT_LAUNCH_RETRY_MAX_ATTEMPTS, 3);
+  assert.equal(DEFAULT_LAUNCH_RETRY_BACKOFF_MS, 15_000);
+  assert.equal(LAUNCH_RETRY_BACKOFF_CAP_MS, 60_000);
+  assert.equal(LAUNCH_RETRY_WINDOW_MS, 60_000);
+  const delays = [0, 1, 2].map((attempts) => planLaunchRetry({
+    exitCode: 78,
+    startedAtMs: 1_000,
+    endedAtMs: 2_000,
+    attempts,
+  }).delayMs);
+  assert.deepEqual(delays, [15_000, 30_000, 60_000]);
+  assert.equal(
+    backoffDelay(3, DEFAULT_LAUNCH_RETRY_BACKOFF_MS, LAUNCH_RETRY_BACKOFF_CAP_MS),
+    LAUNCH_RETRY_BACKOFF_CAP_MS,
+  );
+  // The window bounds each exited spawn, not the aggregate relaunch time.
+  const acceptance = [0, 1, 2].map((attempts) => planLaunchRetry({
+    exitCode: 78,
+    startedAtMs: 10_000,
+    endedAtMs: 10_000 + LAUNCH_RETRY_WINDOW_MS,
+    attempts,
+  }));
+  assert.ok(acceptance.every((plan) => plan.action === 'retry'));
+  const late = planLaunchRetry({
+    exitCode: 78,
+    startedAtMs: 10_000,
+    endedAtMs: 10_001 + LAUNCH_RETRY_WINDOW_MS,
+  });
+  assert.equal(late.action, 'none');
+  assert.equal(late.reason, 'slow_exit');
 });
 
 test('other exit codes and a late 78 are task failures, not launch races', () => {
@@ -243,12 +286,41 @@ test('retry attempts are counted per block, so recovery restores the budget', ()
   assert.equal(attemptsForEpisode({}, 1).length, 0);
 });
 
+test('a route-changing retry never cancels the daemon recovery', () => {
+  // While the daemon retries, only a plain retry (which shortens its wait) is
+  // sent; a route change is refused because it would cancel the scheduled
+  // attempt and fail the turn.
+  const refused = planManualRetry({ status: 'retrying', provider: 'inst-2' });
+  assert.equal(refused.action, 'refuse');
+  assert.equal(refused.reason, 'daemon_recovering');
+  assert.equal(planManualRetry({ status: 'retrying', model: 'model-2' }).action, 'refuse');
+  assert.equal(planManualRetry({ status: 'retrying' }).action, 'send');
+  assert.equal(planManualRetry({ status: 'retrying', provider: null, model: null }).action, 'send');
+  // A blocked task has no pending recovery to cancel: the route switch stays
+  // the documented manual recovery.
+  assert.equal(planManualRetry({ status: 'blocked', provider: 'inst-2' }).action, 'send');
+  assert.equal(planManualRetry({ status: 'blocked', provider: 'inst-2' }).routeChange, true);
+  assert.equal(planManualRetry({ status: 'waiting', model: 'model-2' }).action, 'send');
+  // The one message names the next step, so the caller does not retry blindly.
+  const message = manualRetryRefusal('task-7', 'retrying');
+  assert.match(message, /task-7 is retrying/);
+  assert.match(message, /recovering/);
+  assert.match(message, /a finished task continues/);
+  assert.match(message, /--provider\/--model/);
+  assert.match(message, /one-word brief/);
+  // A recovery that ends blocked is not a finished task: the message must not
+  // send the caller to a continuation the supervisor refuses.
+  assert.match(message, /still parked blocked/);
+});
+
 test('the policy object records every effective value', () => {
   const defaults = retryPolicy();
   assert.equal(defaults.enabled, false);
   assert.equal(defaults.graceMs, DEFAULT_AUTO_RETRY_GRACE_MS);
   assert.equal(defaults.maxAttempts, DEFAULT_AUTO_RETRY_MAX_ATTEMPTS);
   assert.equal(defaults.backoffMs, DEFAULT_AUTO_RETRY_BACKOFF_MS);
+  assert.equal(defaults.launchMaxAttempts, DEFAULT_LAUNCH_RETRY_MAX_ATTEMPTS);
+  assert.equal(defaults.launchBackoffMs, DEFAULT_LAUNCH_RETRY_BACKOFF_MS);
   const custom = retryPolicy({ enabled: true, graceMs: 10, maxAttempts: 2, backoffMs: 5, launchMaxAttempts: 1, launchBackoffMs: 7 });
   assert.deepEqual(custom, {
     enabled: true,

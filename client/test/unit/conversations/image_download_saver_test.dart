@@ -1,8 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:gal/gal.dart';
 import 'package:sanad_client/features/conversations/data/media/image_download_saver.dart';
 
 final Uint8List _png = base64Decode(
@@ -77,6 +78,57 @@ void main() {
         downloadsDirectory: () async => Directory('${downloads.path}/missing'),
       );
       await expectLater(gone.save(bytes: _png), throwsA(isA<ImageDownloadException>()));
+    });
+  });
+
+  group('GalImageLibrarySaver', () {
+    test('passes the sanitized stem without extension and reports the full name', () async {
+      final calls = <({Uint8List bytes, String name})>[];
+      final saver = GalImageLibrarySaver(
+        putImageBytes: (bytes, name) async => calls.add((bytes: bytes, name: name)),
+        clock: () => _now,
+      );
+
+      final named = await saver.save(bytes: _png, preferredName: 'holiday.png');
+      final wrongExtension = await saver.save(bytes: _png, preferredName: 'holiday.JPEG');
+      final traversal = await saver.save(bytes: _png, preferredName: '../../etc/passwd');
+      final unnamed = await saver.save(bytes: _png);
+
+      expect(
+        [named.fileName, wrongExtension.fileName, traversal.fileName, unnamed.fileName],
+        ['holiday.png', 'holiday.png', 'etcpasswd.png', 'image-20261021-090507.png'],
+      );
+      expect(
+        [named.outcome, wrongExtension.outcome, traversal.outcome, unnamed.outcome],
+        everyElement(ImageDownloadOutcome.savedToLibrary),
+      );
+      expect(calls.map((call) => call.name), ['holiday', 'holiday', 'etcpasswd', 'image-20261021-090507']);
+      expect(calls.every((call) => identical(call.bytes, _png)), isTrue, reason: 'bytes are passed unchanged');
+    });
+
+    test('maps each GalException type to its typed error code', () async {
+      GalImageLibrarySaver failing(GalExceptionType type) => GalImageLibrarySaver(
+        putImageBytes: (bytes, name) async {
+          throw GalException(
+            type: type,
+            platformException: PlatformException(code: type.code),
+            stackTrace: StackTrace.current,
+          );
+        },
+        clock: () => _now,
+      );
+
+      for (final (type, code) in const [
+        (GalExceptionType.permissionDenied, ImageDownloadException.permissionDenied),
+        (GalExceptionType.notEnoughSpace, ImageDownloadException.storageFull),
+        (GalExceptionType.notSupportedFormat, ImageDownloadException.unsupportedFormat),
+        (GalExceptionType.unexpected, 'unexpected'),
+      ]) {
+        await expectLater(
+          failing(type).save(bytes: _png, preferredName: 'holiday.png'),
+          throwsA(isA<ImageDownloadException>().having((error) => error.code, 'code', code)),
+        );
+      }
     });
   });
 }

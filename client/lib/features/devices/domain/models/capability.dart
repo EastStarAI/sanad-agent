@@ -60,6 +60,11 @@ class Capability {
   /// This Agent produces origin-correlated voice output (`voice_origin_v1`).
   final bool supportsVoiceOrigin;
 
+  /// This Agent supports the atomic pending-steer send-now command
+  /// (`pending_steer_send_now_v1`). Absent on older daemons: the Client keeps
+  /// the previous non-interactive pending label and never composes a fallback.
+  final bool supportsPendingSteerSendNow;
+
   /// This Agent stamps assistant stream deltas with a run-owned `stream_seq`
   /// and answers `session.stream_state` (`stream_sequence_v1`).
   ///
@@ -99,6 +104,12 @@ class Capability {
   final List<SlashCommand> slashCommandsList;
   final Map<String, dynamic>? appearance;
 
+  /// Running Agent release version reported by the Agent (`agent_version`).
+  ///
+  /// Absent on older Agents: callers must show a localized unknown state
+  /// instead of substituting any Client-owned version.
+  final String? agentVersion;
+
   const Capability({
     this.supportsModelChange = false,
     this.supportsThinkingModeChange = false,
@@ -112,6 +123,7 @@ class Capability {
     this.dictationRelayMaxSessionSeconds =
         dictationRelayContractMaxSessionSeconds,
     this.supportsVoiceOrigin = false,
+    this.supportsPendingSteerSendNow = false,
     this.supportsStreamSequence = false,
     this.supportsStop = false,
     this.supportsWorkplace = false,
@@ -142,6 +154,7 @@ class Capability {
     this.workplacesList = const [],
     this.slashCommandsList = const [],
     this.appearance,
+    this.agentVersion,
   });
 
   factory Capability.fromJson(Map<String, dynamic> json) {
@@ -190,6 +203,7 @@ class Capability {
         caps['dictation_relay_v1'],
       ),
       supportsVoiceOrigin: caps['voice_origin_v1'] == true,
+      supportsPendingSteerSendNow: caps['pending_steer_send_now_v1'] == true,
       supportsStreamSequence: _parseStreamSequence(caps['stream_sequence_v1']),
       supportsStop: caps['supports_stop'] ?? false,
       supportsWorkplace: caps['supports_workplace'] ?? false,
@@ -225,6 +239,9 @@ class Capability {
           .map((e) => SlashCommand.fromJson(e as Map<String, dynamic>))
           .toList(),
       appearance: appearanceMap,
+      agentVersion: _parseAgentVersion(
+        caps['agent_version'] ?? json['agent_version'],
+      ),
     );
   }
 
@@ -249,6 +266,7 @@ class Capability {
         other.dictationRelayMaxSessionSeconds ==
             dictationRelayMaxSessionSeconds &&
         other.supportsVoiceOrigin == supportsVoiceOrigin &&
+        other.supportsPendingSteerSendNow == supportsPendingSteerSendNow &&
         other.supportsStreamSequence == supportsStreamSequence &&
         other.supportsStop == supportsStop &&
         other.supportsWorkplace == supportsWorkplace &&
@@ -277,7 +295,8 @@ class Capability {
         other.thinkingModeSource == thinkingModeSource &&
         _listEquals(other.thinkingModesList, thinkingModesList) &&
         _listEquals(other.workplacesList, workplacesList) &&
-        _listEquals(other.slashCommandsList, slashCommandsList);
+        _listEquals(other.slashCommandsList, slashCommandsList) &&
+        other.agentVersion == agentVersion;
   }
 
   @override
@@ -293,6 +312,7 @@ class Capability {
     dictationRelayMaxSessionBytes,
     dictationRelayMaxSessionSeconds,
     supportsVoiceOrigin,
+    supportsPendingSteerSendNow,
     supportsStreamSequence,
     supportsStop,
     supportsWorkplace,
@@ -322,6 +342,7 @@ class Capability {
     Object.hashAll(thinkingModesList),
     Object.hashAll(workplacesList),
     Object.hashAll(slashCommandsList),
+    agentVersion,
   ]);
 
   static bool _listEquals<T>(List<T> a, List<T> b) {
@@ -453,6 +474,16 @@ class Capability {
       default:
         return LocalToolRuntimeScope.none;
     }
+  }
+
+  /// Parses the additive `agent_version` capability.
+  ///
+  /// Older Agents omit the key; empty or whitespace values are treated as
+  /// absent so the UI can fall through to its localized unknown state.
+  static String? _parseAgentVersion(dynamic raw) {
+    if (raw == null) return null;
+    final value = raw.toString().trim();
+    return value.isEmpty ? null : value;
   }
 
   /// Reads the `stream_sequence_v1` declaration.

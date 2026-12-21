@@ -78,6 +78,15 @@ description: "Static, managed-runtime, live interaction, and platform compatibil
 | Batch hover | A batch `hover` step accepts `hover_ms` and forwards it as the dwell of the same two-phase call |
 | Tooltip projection | A keyed control whose `Tooltip` is a child (for example `IconButton(tooltip: …)`) exposes that message in `snapshot` and `find`, and a descendant tooltip probe stops at its bound |
 | Tooltip bound | A tooltip longer than 200 characters is cut and reported with `tooltip_truncated: true` instead of inflating the snapshot |
+| Attach driver hook | `sanad-dev ui attach --path <tmp.png>` attaches an image through the composer's picker entry (`DraftAttachmentSource.picker`, `ready`), with tree-change verification and no OS input |
+| Attach validation | Missing (`path_not_found`), directory or symlinked final component (`not_regular_file`), oversize (`too_large` + limit), and `attachments_unsupported` paths fail closed before any draft mutation; a regular file under a symlinked `$TMPDIR` parent is accepted |
+| Attach composer lookup | Zero mounted `composer_add_attachment` keys returns `composer_not_mounted`; two or more return `composer_ambiguous` with no draft mutation |
+| Attach limits and duplicates | Count/total rejections report `admitted: 0` with `too_many`/`total_too_large` and the limit; duplicate content reports `already_present: 1` without adding an attachment; same-machine non-images report `path_tokens: 1` |
+| Attach release absence | The driver-only guard test asserts `lib/driver/attachment_driver_extension.dart` registers `ext.sanad_client.attach` and `driver_main.dart` calls `registerAttachExtension()`, while no non-driver `lib/` file or release `main.dart` imports the driver entry or modules |
+| Attach launcher fidelity | `attach --path --home` keeps `--home` as the path value, launcher `--home` is stripped, and attach never activates the Client window |
+| Attach verification | Default `attach` requires an observable tree change (`verification: tree`); `--no-verify` reports `verification: none` |
+| Attach filename whitespace | A valid filename with leading/trailing spaces is accepted with its exact path un-trimmed; only an empty or whitespace-only path returns `invalid_path` |
+| Attach post-send timeout | An attach RPC that times out after the request was sent reports `data.dispatched: "unknown"` with `rpc_sent: true` and a do-not-retry warning; `dispatched: false` appears only when no request was sent |
 | Generic extension call | `ext --name ext.sanad_client.<name> --args <json>` runs on the isolate that advertises that extension and prints one `{status, extension, result}` document with its arguments flattened to strings |
 | Extension allowlist | Any name outside `ext.sanad_client.` (`ext.flutter.reassemble`), a missing `--name`, and `--args` that is not a flat object of scalars are all refused before a connection is opened |
 | Extension failure | A Client rejection is printed as `{status: error, extension, error}` with exit status `1`, and the failed extension is named |

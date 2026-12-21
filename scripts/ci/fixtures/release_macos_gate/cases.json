@@ -1,0 +1,166 @@
+{
+  "about": [
+    "Fixtures for scripts/ci/test_release_macos_gate.sh, which extracts the",
+    "real `Require a green macOS full suite on this commit` step from release.yml",
+    "and runs it with a fake gh. A tag release checks the current run's actual",
+    "macOS test jobs; a dispatch checks external runs for the same commit and",
+    "never accepts a gate-only run as evidence."
+  ],
+  "cases": [
+    {
+      "name": "tag-current-run-green",
+      "description": "a tag release passes when the current run executed both macOS test job families",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "success",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "actions/runs/900/jobs",
+          "body": {
+            "jobs": [
+              {"name": "Decide whether the full macOS suite runs", "conclusion": "success"},
+              {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "success"},
+              {"name": "Test agent macOS (macos-15-intel 4/4)", "conclusion": "success"},
+              {"name": "Test CWD-sensitive suites macOS (macos-26)", "conclusion": "success"},
+              {"name": "Test CWD-sensitive suites macOS (macos-15-intel)", "conclusion": "success"},
+              {"name": "Require a green macOS full suite on this commit", "conclusion": null}
+            ]
+          }
+        }
+      ],
+      "expect": {"status": 0, "stdout_contains": ["ran and passed in this run"]}
+    },
+    {
+      "name": "tag-gate-only",
+      "description": "a tag release is refused when the called workflow only ran its gate",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "success",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "actions/runs/900/jobs",
+          "body": {
+            "jobs": [
+              {"name": "Decide whether the full macOS suite runs", "conclusion": "success"}
+            ]
+          }
+        }
+      ],
+      "expect": {
+        "status": 1,
+        "stderr_contains": ["::error::", "did not execute and succeed in this run"]
+      }
+    },
+    {
+      "name": "tag-suite-failed",
+      "description": "a tag release is refused when the reusable macOS suite job did not succeed",
+      "event": "push",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "failure",
+      "validation_only": "false",
+      "routes": [],
+      "expect": {
+        "status": 1,
+        "stderr_contains": ["::error::", "did not succeed in this run"]
+      }
+    },
+    {
+      "name": "dispatch-publication-green",
+      "description": "a publishing dispatch accepts a same-commit run that executed the macOS jobs",
+      "event": "workflow_dispatch",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "skipped",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "workflows/macos-full-suite[.]yml/runs",
+          "body": {
+            "workflow_runs": [
+              {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "workflow_dispatch", "created_at": "2026-11-10T10:00:00Z"}
+            ]
+          }
+        },
+        {
+          "match": "actions/runs/700/jobs",
+          "body": {
+            "jobs": [
+              {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "success"},
+              {"name": "Test CWD-sensitive suites macOS (macos-26)", "conclusion": "success"}
+            ]
+          }
+        }
+      ],
+      "expect": {"status": 0, "stdout_contains": ["is green on"]}
+    },
+    {
+      "name": "dispatch-gate-only",
+      "description": "a publishing dispatch rejects a successful run that only ran the gate",
+      "event": "workflow_dispatch",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "skipped",
+      "validation_only": "false",
+      "routes": [
+        {
+          "match": "workflows/macos-full-suite[.]yml/runs",
+          "body": {
+            "workflow_runs": [
+              {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "pull_request", "created_at": "2026-11-10T10:00:00Z"}
+            ]
+          }
+        },
+        {
+          "match": "actions/runs/700/jobs",
+          "body": {
+            "jobs": [
+              {"name": "Decide whether the full macOS suite runs", "conclusion": "success"},
+              {"name": "Test agent macOS (macos-26 1/4)", "conclusion": "skipped"},
+              {"name": "Test CWD-sensitive suites macOS (macos-26)", "conclusion": "skipped"}
+            ]
+          }
+        }
+      ],
+      "expect": {
+        "status": 1,
+        "stderr_contains": ["::error::", "has no successful macOS test jobs"]
+      }
+    },
+    {
+      "name": "dispatch-validation-only-gate-only",
+      "description": "a validation-only dispatch reports a gate-only run as a warning and does not enforce it",
+      "event": "workflow_dispatch",
+      "run_id": "900",
+      "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "macos_suite_result": "skipped",
+      "validation_only": "true",
+      "routes": [
+        {
+          "match": "workflows/macos-full-suite[.]yml/runs",
+          "body": {
+            "workflow_runs": [
+              {"id": 700, "head_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "status": "completed", "conclusion": "success", "html_url": "https://example.invalid/run/700", "event": "pull_request", "created_at": "2026-11-10T10:00:00Z"}
+            ]
+          }
+        },
+        {
+          "match": "actions/runs/700/jobs",
+          "body": {
+            "jobs": [
+              {"name": "Decide whether the full macOS suite runs", "conclusion": "success"}
+            ]
+          }
+        }
+      ],
+      "expect": {
+        "status": 0,
+        "stdout_contains": ["::warning::", "has no successful macOS test jobs"]
+      }
+    }
+  ]
+}

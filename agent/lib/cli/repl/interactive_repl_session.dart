@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 import '../../interfaces/models/agent_turn_request.dart';
 import '../../interfaces/platforms/cli_elicitation_prompt.dart';
 import '../client/local_gateway_cli_client.dart';
+import '../client/local_gateway_client_connector.dart';
 import '../models/cli_events.dart';
 import '../models/model_provider_resolver.dart';
 import '../oneshot/oneshot_runner.dart';
@@ -104,7 +105,7 @@ class InteractiveReplSession {
             sanadHomeOverride: sanadHome,
           );
         } else {
-          activeClient = await LocalGatewayCliClient.discoverAndConnect(
+          activeClient = await LocalGatewayClientConnector.discoverAndConnect(
             urlOverride: gatewayUrl,
             sanadHomeOverride: sanadHome,
           );
@@ -522,7 +523,6 @@ class InteractiveReplSession {
         activeTurnCompleter = Completer<int>();
 
         final resolver = ModelProviderResolver(
-          sanadHomeOverride: sanadHome,
           allowFallback: clientOverride != null,
         );
         final resolution = resolver.resolve(

@@ -1,10 +1,12 @@
 import 'package:sanad_agent/engine/compaction/compaction.dart';
 import 'package:sanad_agent/engine/runtime/compaction_coordinator.dart';
+import 'package:sanad_agent/evolution/compaction/compaction_history_anchor.dart';
 import 'package:sanad_agent/evolution/compaction/model_context_projection.dart';
 import 'package:sanad_agent/evolution/models/compaction_operation_record.dart';
 import 'package:sanad_agent/evolution/models/session_route_transition.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
+import 'package:sanad_agent/interfaces/wire_instant.dart';
 
 /// Places the synthetic history rows — compaction lifecycle, fork marker, and
 /// automatic-failover notices — on one `session_history` page.
@@ -39,7 +41,10 @@ class HistoryPagePlacement {
     final firstPageRowId = _firstPageRowId;
     final lastPageRowId = _lastPageRowId;
     for (final operation in operations) {
-      final tailEndRowId = _resolveCompactionHistoryAnchor(operation);
+      final tailEndRowId = CompactionHistoryAnchor.resolve(
+        operation,
+        _persistedMessages,
+      );
       if (firstPageRowId == null ||
           lastPageRowId == null ||
           tailEndRowId < firstPageRowId ||
@@ -154,25 +159,6 @@ class HistoryPagePlacement {
     return cursor;
   }
 
-  int _resolveCompactionHistoryAnchor(CompactionOperationRecord operation) {
-    final originalRowId = operation.retainedTailRange.end.rowId;
-    if (_persistedMessages.any((entry) => entry.rowId == originalRowId)) {
-      return originalRowId;
-    }
-    final fingerprint = operation.retainedTailEndFingerprint;
-    final occurrence = operation.retainedTailEndOccurrence;
-    if (fingerprint == null || occurrence == null) return originalRowId;
-
-    var seen = 0;
-    for (final entry in _persistedMessages) {
-      if (CompactionMessageAnchor.fingerprint(entry.message) != fingerprint) {
-        continue;
-      }
-      seen++;
-      if (seen == occurrence) return entry.rowId;
-    }
-    return originalRowId;
-  }
 }
 
 Map<String, dynamic> compactionLifecycleHistoryRow(
@@ -200,9 +186,9 @@ Map<String, dynamic> compactionLifecycleHistoryRow(
     'status': operation.status.wireValue,
     'provider_instance_id': operation.routeSignature.providerInstanceId,
     'model_id': operation.routeSignature.modelId,
-    'started_at': operation.startedAt.toUtc().toIso8601String(),
+    'started_at': WireInstant.encode(operation.startedAt),
     if (operation.completedAt != null)
-      'completed_at': operation.completedAt!.toUtc().toIso8601String(),
+      'completed_at': WireInstant.encode(operation.completedAt!),
     if (metrics != null) ...{
       'context_window_tokens': metrics.contextWindowTokens,
       if (metrics.effectiveInputBudgetTokens != null)
@@ -225,9 +211,9 @@ Map<String, dynamic> compactionLifecycleHistoryRow(
       'failure_stage': operation.failureStage,
     if (operation.failureCause != null)
       'failure_cause': operation.failureCause,
-    'created_at': (operation.completedAt ?? operation.startedAt)
-        .toUtc()
-        .toIso8601String(),
+    'created_at': WireInstant.encode(
+      operation.completedAt ?? operation.startedAt,
+    ),
   };
 }
 
@@ -240,7 +226,7 @@ Map<String, dynamic> forkMarkerHistoryRow(SessionState session) {
     'type': CanonicalEventTypes.sessionForked,
     'content': 'Conversation forked',
     'session_id': session.sessionId,
-    'created_at': session.createdAt.toUtc().toIso8601String(),
+    'created_at': WireInstant.encode(session.createdAt),
     'metadata': {
       'informational': true,
       'informational_kind': 'session_fork',
@@ -275,6 +261,6 @@ Map<String, dynamic> routeTransitionHistoryRow(
         '${reasonText == null ? '' : ' because $reasonText'}. '
         'Continuing with ${transition.model}.',
     ...transition.toPayload(),
-    'created_at': transition.createdAt.toIso8601String(),
+    'created_at': WireInstant.encode(transition.createdAt),
   };
 }

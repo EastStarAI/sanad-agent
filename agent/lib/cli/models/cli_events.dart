@@ -222,6 +222,35 @@ sealed class CliEvent {
           raw: json,
         );
 
+      case 'failed_turn':
+        return CliFailedTurnEvent(
+          title: payload['title']?.toString() ?? '',
+          message:
+              payload['message']?.toString() ??
+              payload['content']?.toString() ??
+              '',
+          providerMessage: payload['provider_message']?.toString(),
+          reason: payload['reason']?.toString() ?? '',
+          retryable: payload['retryable'] == true,
+          actions: payload['actions'] is List
+              ? (payload['actions'] as List)
+                    .map((value) => value.toString())
+                    .where((value) => value.isNotEmpty)
+                    .toList(growable: false)
+              : const <String>[],
+          requestId: payload['request_id']?.toString(),
+          repliesToMessageId: payload['replies_to_message_id']?.toString(),
+          providerInstanceId: payload['provider_instance_id']?.toString(),
+          providerDisplayName: payload['provider_display_name']?.toString(),
+          model: payload['model']?.toString(),
+          messageId: payload['message_id']?.toString(),
+          turnId: payload['turn_id']?.toString(),
+          sessionId: sessionId,
+          runId: runId,
+          eventId: eventId,
+          raw: json,
+        );
+
       case 'final_answer':
       case 'turn_complete':
         final content =
@@ -507,6 +536,60 @@ class CliTurnCompleteEvent extends CliEvent {
     super.eventId,
     super.raw,
   }) : super(type: 'turn_complete');
+}
+
+/// Terminal display-only failed turn emitted by the daemon.
+///
+/// It closes the one-shot run with exit code 1 and one bounded reason line
+/// instead of waiting for a timeout. The provider message, when present, is
+/// the primary reason; otherwise the descriptor message (and title) is used.
+class CliFailedTurnEvent extends CliEvent {
+  static const int maxReasonLineLength = 2000;
+
+  final String title;
+  final String message;
+  final String? providerMessage;
+  final String reason;
+  final bool retryable;
+  final List<String> actions;
+  final String? requestId;
+  final String? repliesToMessageId;
+  final String? providerInstanceId;
+  final String? providerDisplayName;
+  final String? model;
+  final String? messageId;
+  final String? turnId;
+
+  CliFailedTurnEvent({
+    required this.title,
+    required this.message,
+    this.providerMessage,
+    required this.reason,
+    this.retryable = false,
+    this.actions = const <String>[],
+    this.requestId,
+    this.repliesToMessageId,
+    this.providerInstanceId,
+    this.providerDisplayName,
+    this.model,
+    this.messageId,
+    this.turnId,
+    super.sessionId,
+    super.runId,
+    super.eventId,
+    super.raw,
+  }) : super(type: 'failed_turn');
+
+  /// One bounded, single-line reason preferring the provider message.
+  String get reasonLine {
+    final provider = providerMessage?.trim();
+    final source = provider != null && provider.isNotEmpty
+        ? provider
+        : (message.trim().isNotEmpty ? message : title);
+    final collapsed = source.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (collapsed.length <= maxReasonLineLength) return collapsed;
+    return '${collapsed.substring(0, maxReasonLineLength)}…';
+  }
 }
 
 /// Runtime notice or advisory message from orchestrator.

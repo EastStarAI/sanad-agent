@@ -8,6 +8,10 @@ import 'package:uuid/uuid.dart';
 class DeviceCapabilitiesStore {
   static const Duration cacheTtl = Duration(minutes: 10);
 
+  /// Bound on one capability request; a silent or offline peer resolves to the
+  /// cached projection instead of hanging the caller.
+  static const Duration requestTimeout = Duration(seconds: 3);
+
   final DeviceConnectionCoordinator _connectionCoordinator;
   final Map<String, Capability> _cache = {};
   final Map<String, DateTime> _lastFetchedAt = {};
@@ -100,7 +104,7 @@ class DeviceCapabilitiesStore {
     });
 
     try {
-      return await completer.future.timeout(const Duration(seconds: 3));
+      return await completer.future.timeout(requestTimeout);
     } catch (_) {
       return getForAgent(agent.id);
     } finally {

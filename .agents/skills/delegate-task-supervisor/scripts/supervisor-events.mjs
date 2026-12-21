@@ -5,6 +5,10 @@
 // cursor). They must agree on which records are worth waking an orchestrator,
 // so the sets live here instead of being copied into both scripts.
 
+// Version tag of the JSON entries `supervisor.mjs watch` prints. It lives here
+// because the watch loop and the external event source both build entries.
+export const WATCH_EVENT_VERSION = 'delegate-watch-event.v1';
+
 // Terminal task states. A task in any of these never runs again unless it is
 // explicitly continued as a new attempt.
 //
@@ -46,6 +50,10 @@ export const ACTIONABLE_KINDS = new Set([
   // the transport is gone but part of the tree is not, so nothing may describe
   // the turn as unattended until a coordinator decides to signal that group.
   'worker_group_alive',
+  // Sanad moved a followed session to a different route by itself (for
+  // example, a provider hit its usage limit). The coordinator has to know so
+  // new sessions are not sent to the exhausted provider.
+  'route_changed',
 ]);
 
 // States an orchestrator must react to: terminal outcomes plus every stop that
@@ -75,6 +83,7 @@ export const WATCH_STATUSES = new Set([
   'queued_stall',
   'supervisor_dead',
   'retry_exhausted',
+  'route_changed',
 ]);
 
 /**

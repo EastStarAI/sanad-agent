@@ -19,6 +19,22 @@ class RecoveredInput extends Equatable {
   List<Object?> get props => [requestId, source, text, receivedAt];
 }
 
+/// Daemon-authoritative stop-recovery presence observed on a session history
+/// snapshot. A `null` [stopRequestId] means that history no longer carries an
+/// unacknowledged outcome for the session.
+class StopRecoveryHistorySnapshot extends Equatable {
+  final String sessionId;
+  final String? stopRequestId;
+
+  const StopRecoveryHistorySnapshot({
+    required this.sessionId,
+    this.stopRequestId,
+  });
+
+  @override
+  List<Object?> get props => [sessionId, stopRequestId];
+}
+
 class StopDraftRecovery extends Equatable {
   final String sessionId;
   final String stopRequestId;

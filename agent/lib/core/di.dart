@@ -14,6 +14,7 @@ import 'package:sanad_agent/core/sanad_home/test_runtime_isolation.dart';
 import 'package:sanad_agent/core/update/agent_update_service.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_service.dart';
 import 'package:sanad_agent/core/e2e_agent_runtime_service.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_dispatch_hold_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/core/provider_runtime/session_queue_provider_override.dart';
@@ -38,6 +39,7 @@ import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/media/tool_result_media_store.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/search/session_search_executor.dart';
 import 'package:sanad_agent/evolution/db/agent_state_maintenance_service.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_route_mutation_coordinator.dart';
@@ -170,8 +172,10 @@ void setupDI() {
   // Persisted runtime state repository (post-Plan 30): durable mirror of
   // suspended runs, queued messages, and active runtime notices.
   getIt.registerLazySingleton<PersistedRuntimeStateRepository>(
-    () =>
-        PersistedRuntimeStateRepository.fromState(getIt<AgentStateDatabase>()),
+    () => PersistedRuntimeStateRepository.fromState(
+      getIt<AgentStateDatabase>(),
+      attachmentStore: getIt<AttachmentStore>(),
+    ),
   );
   getIt.registerLazySingleton<AgentStateMaintenanceService>(
     () => AgentStateMaintenanceService(getIt<AgentStateDatabase>()),
@@ -289,6 +293,17 @@ void setupDI() {
   );
 
   getIt.registerLazySingleton<SessionManager>(() => SessionManager());
+  // Conversation search runs on its own isolate with a read-only connection, so
+  // a long statement can never stall the canonical event pump. The executor is
+  // created on first use: an in-memory state database keeps the in-process path
+  // because it has no file for a second connection to open.
+  getIt.registerLazySingleton<SessionSearchExecutor>(() {
+    final state = getIt<SessionManager>().db.state;
+    final path = state.databasePath;
+    return path == null
+        ? InlineSessionSearchExecutor(state.db)
+        : IsolateSessionSearchExecutor(path);
+  });
   getIt.registerLazySingleton<CompactionBoundaryChangeNotifier>(
     () => CompactionBoundaryChangeNotifier(),
   );
@@ -348,7 +363,17 @@ void setupDI() {
   // Registered before LLMAdapter/AgentRunner so they can depend on it.
   // Plan 30: rate limiter + recovery service must be registered first so the
   // runtime can wire them into every turn-scoped adapter.
-  getIt.registerLazySingleton<ProviderRateLimiter>(() => ProviderRateLimiter());
+  // Issue 442: a provider usage-window hold is durable provider state beside
+  // the provider tables, so every session and every rebuilt runtime admits
+  // against the same deadline.
+  getIt.registerLazySingleton<ProviderDispatchHoldRepository>(
+    () => ProviderDispatchHoldRepository(getIt<AgentStateDatabase>().db),
+  );
+  getIt.registerLazySingleton<ProviderRateLimiter>(
+    () => ProviderRateLimiter(
+      holdRepository: getIt<ProviderDispatchHoldRepository>(),
+    ),
+  );
 
   getIt.registerLazySingleton<RuntimeRecoveryService>(
     () => RuntimeRecoveryService(

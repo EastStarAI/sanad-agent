@@ -182,6 +182,170 @@ void main() {
       await outcome.timeout(const Duration(seconds: 2));
     });
 
+    test('reports hosted attachment progress from real chunk acknowledgements only', () async {
+      // 600 KiB transfers as three 256 KiB chunks: the progress fractions come
+      // from the existing attachment_upload_ack events, never synthetic ticks.
+      final bytes = Uint8List(600 * 1024);
+      final progress = <(int, double)>[];
+      final startEmission = socket.nextEmit('attachment_upload_start');
+      final admission = service.admitHostedAttachments(
+        deviceId: 'remote-device',
+        sessionId: 'session-a',
+        requestId: 'request-p',
+        attachments: [
+          {
+            'name': 'photo.png',
+            'mime_type': 'image/png',
+            'size_bytes': bytes.length,
+            'sha256': sha256.convert(bytes).toString(),
+            'data_base64': base64Encode(bytes),
+          },
+        ],
+        onProgress: (fileIndex, value) => progress.add((fileIndex, value)),
+      );
+      await startEmission;
+      expect(progress, isEmpty, reason: 'no progress before the started ack');
+
+      var nextEmission = socket.nextEmit('attachment_upload_chunk');
+      await socket.receive('attachment_upload_ack', {
+        'version': 'v1',
+        'upload_id': 'request-p_0',
+        'state': 'started',
+        'next_index': 0,
+      });
+      await pumpEventQueue();
+      expect(progress, [(0, 0.0)]);
+      await nextEmission;
+
+      for (var index = 0; index < 3; index++) {
+        nextEmission = index < 2
+            ? socket.nextEmit('attachment_upload_chunk')
+            : socket.nextEmit('attachment_upload_commit');
+        await socket.receive('attachment_upload_ack', {
+          'version': 'v1',
+          'upload_id': 'request-p_0',
+          'state': 'chunk',
+          'index': index,
+          'next_index': index + 1,
+          'duplicate': false,
+        });
+        await pumpEventQueue();
+        expect(progress.last.$1, 0);
+        expect(progress.last.$2, closeTo((index + 1) / 4, 0.0001));
+        expect(progress.last.$2, lessThan(1.0), reason: 'chunk acks stay below complete until admission finishes');
+        await nextEmission;
+      }
+
+      expect(progress, hasLength(4), reason: 'started plus one update per chunk ack');
+      await socket.receive('attachment_upload_ack', {
+        'version': 'v1',
+        'upload_id': 'request-p_0',
+        'state': 'terminal',
+        'outcome': 'accepted',
+        'attachment_id': 'opaque-attachment',
+      });
+      expect(await admission, ['opaque-attachment']);
+      expect(progress, hasLength(5), reason: 'started, one update per chunk ack, and terminal completion');
+      expect(progress.last.$2, 1.0);
+    });
+
+    test('empty bytes hosted upload stays below complete until terminal acceptance', () async {
+      final bytes = Uint8List(0);
+      final progress = <(int, double)>[];
+      final startEmission = socket.nextEmit('attachment_upload_start');
+      final admission = service.admitHostedAttachments(
+        deviceId: 'remote-device',
+        sessionId: 'session-a',
+        requestId: 'request-e',
+        attachments: [
+          {
+            'name': 'empty.png',
+            'mime_type': 'image/png',
+            'size_bytes': bytes.length,
+            'sha256': sha256.convert(bytes).toString(),
+            'data_base64': base64Encode(bytes),
+          },
+        ],
+        onProgress: (fileIndex, value) => progress.add((fileIndex, value)),
+      );
+      await startEmission;
+
+      final chunkEmission = socket.nextEmit('attachment_upload_chunk');
+      await socket.receive('attachment_upload_ack', {
+        'version': 'v1',
+        'upload_id': 'request-e_0',
+        'state': 'started',
+        'next_index': 0,
+      });
+      await pumpEventQueue();
+      expect(progress, [(0, 0.0)]);
+      await chunkEmission;
+
+      final commitEmission = socket.nextEmit('attachment_upload_commit');
+      await socket.receive('attachment_upload_ack', {
+        'version': 'v1',
+        'upload_id': 'request-e_0',
+        'state': 'chunk',
+        'index': 0,
+        'next_index': 1,
+        'duplicate': false,
+      });
+      await commitEmission;
+      await pumpEventQueue();
+      expect(progress, [(0, 0.0)], reason: 'empty-byte upload is not complete before terminal acceptance');
+
+      await socket.receive('attachment_upload_ack', {
+        'version': 'v1',
+        'upload_id': 'request-e_0',
+        'state': 'terminal',
+        'outcome': 'accepted',
+        'attachment_id': 'opaque-empty',
+      });
+      expect(await admission, ['opaque-empty']);
+      expect(progress, [(0, 0.0), (0, 1.0)]);
+    });
+
+    test('reports no further hosted progress after an upload rejection', () async {
+      final bytes = Uint8List(300 * 1024);
+      final progress = <(int, double)>[];
+      final startEmission = socket.nextEmit('attachment_upload_start');
+      final admission = service.admitHostedAttachments(
+        deviceId: 'remote-device',
+        sessionId: 'session-a',
+        requestId: 'request-r',
+        attachments: [
+          {
+            'name': 'photo.png',
+            'mime_type': 'image/png',
+            'size_bytes': bytes.length,
+            'sha256': sha256.convert(bytes).toString(),
+            'data_base64': base64Encode(bytes),
+          },
+        ],
+        onProgress: (fileIndex, value) => progress.add((fileIndex, value)),
+      );
+      await startEmission;
+      final chunkEmission = socket.nextEmit('attachment_upload_chunk');
+      await socket.receive('attachment_upload_ack', {
+        'version': 'v1',
+        'upload_id': 'request-r_0',
+        'state': 'started',
+        'next_index': 0,
+      });
+      await chunkEmission;
+      final outcome = expectLater(admission, throwsA(isA<StateError>()));
+      await socket.receive('attachment_upload_ack', {
+        'version': 'v1',
+        'upload_id': 'request-r_0',
+        'state': 'terminal',
+        'outcome': 'rejected',
+        'error_code': 'invalid_request',
+      });
+      await outcome;
+      await pumpEventQueue();
+      expect(progress, hasLength(1), reason: 'only the started ack was observed before rejection');
+    });
+
     test('reassembles and verifies exact remote media bytes', () async {
       final bytes = Uint8List.fromList(utf8.encode('image bytes'));
       final fetchEmission = socket.nextEmit('conversation_media_fetch');
@@ -748,53 +912,53 @@ void main() {
       expect(loggedMessages.single, isNot(contains('payload')));
     });
 
-    test('deduplicates consecutive thought_stream event logs but prints other consecutive events', () {
-      // Print 'tool_use'
-      service.debugLogIncomingSocketEvent('device_event', {
-        'event': 'tool_use',
-      });
+    test('thought_stream logs once per model step across tool events and again on a new step', () {
+      Map<String, dynamic> event(String name, {String step = 'step-1'}) => {
+        'event': name,
+        'session_id': 'session-a',
+        'payload': {
+          'model_step_id': step,
+          'stream_seq': 1,
+          'content': 'private-canary',
+        },
+      };
 
-      // Print 'tool_result'
-      service.debugLogIncomingSocketEvent('device_event', {
-        'event': 'tool_result',
-      });
+      service.debugLogIncomingSocketEvent('device_event', event('tool_use'));
+      service.debugLogIncomingSocketEvent('device_event', event('tool_result'));
+      for (var delta = 0; delta < 4; delta++) {
+        service.debugLogIncomingSocketEvent(
+          'device_event',
+          event('thought_stream'),
+        );
+      }
+      service.debugLogIncomingSocketEvent('device_event', event('tool_use'));
+      service.debugLogIncomingSocketEvent('device_event', event('tool_result'));
+      service.debugLogIncomingSocketEvent(
+        'device_event',
+        event('thought_stream'),
+      );
 
-      // Print first 'thought_stream'
-      service.debugLogIncomingSocketEvent('device_event', {
-        'event': 'thought_stream',
-      });
-
-      // Print second consecutive 'thought_stream' (should be skipped)
-      service.debugLogIncomingSocketEvent('device_event', {
-        'event': 'thought_stream',
-      });
-
-      // Print third consecutive 'thought_stream' (should be skipped)
-      service.debugLogIncomingSocketEvent('device_event', {
-        'event': 'thought_stream',
-      });
-
-      // Print 'final_answer'
-      service.debugLogIncomingSocketEvent('device_event', {
-        'event': 'final_answer',
-      });
-
-      // Print 'thought_stream' again after final_answer (should be printed once again)
-      service.debugLogIncomingSocketEvent('device_event', {
-        'event': 'thought_stream',
-      });
-
-      // Print consecutive 'thought_stream' again (should be skipped)
-      service.debugLogIncomingSocketEvent('device_event', {
-        'event': 'thought_stream',
-      });
-
-      expect(loggedMessages.length, 5);
+      expect(loggedMessages, hasLength(5));
       expect(loggedMessages[0], contains('[event \x1B[35mtool_use\x1B[0m]'));
       expect(loggedMessages[1], contains('[event \x1B[35mtool_result\x1B[0m]'));
       expect(loggedMessages[2], contains('[event \x1B[35mthought_stream\x1B[0m]'));
-      expect(loggedMessages[3], contains('[event \x1B[35mfinal_answer\x1B[0m]'));
-      expect(loggedMessages[4], contains('[event \x1B[35mthought_stream\x1B[0m]'));
+      expect(loggedMessages[3], contains('[event \x1B[35mtool_use\x1B[0m]'));
+      expect(loggedMessages[4], contains('[event \x1B[35mtool_result\x1B[0m]'));
+
+      final streamLine = loggedMessages[2];
+      expect(streamLine, contains('"field_count":3'));
+      expect(streamLine, isNot(contains('session_id')));
+      expect(streamLine, isNot(contains('model_step_id')));
+      expect(streamLine, isNot(contains('stream_seq')));
+      expect(streamLine, isNot(contains('delta_length')));
+      expect(streamLine, isNot(contains('private-canary')));
+
+      service.debugLogIncomingSocketEvent(
+        'device_event',
+        event('thought_stream', step: 'step-2'),
+      );
+      expect(loggedMessages, hasLength(6));
+      expect(loggedMessages.last, contains('[event \x1B[35mthought_stream\x1B[0m]'));
     });
 
     test('a dictated utterance logs one audio line, not one per frame', () {
@@ -847,42 +1011,137 @@ void main() {
       expect(loggedMessages, hasLength(3));
     });
 
-    test('deduplicates consecutive reasoning_stream event logs but prints other consecutive events', () {
-      // Print 'tool_use'
-      service.debugLogIncomingSocketEvent('device_event', {
-        'event': 'tool_use',
-      });
-
-      // Print first 'reasoning_stream'
-      service.debugLogIncomingSocketEvent('device_event', {
+    test('reasoning_stream logs once per model step across lifecycle events and again on a new step', () {
+      Map<String, dynamic> event(String step) => {
         'event': 'reasoning_stream',
-      });
+        'payload': {
+          'session_id': 'session-b',
+          'model_step_id': step,
+          'content': 'private-reasoning-canary',
+        },
+      };
 
-      // Print second consecutive 'reasoning_stream' (should be skipped)
-      service.debugLogIncomingSocketEvent('device_event', {
-        'event': 'reasoning_stream',
-      });
-
-      // Print 'final_answer'
+      for (var delta = 0; delta < 5; delta++) {
+        service.debugLogIncomingSocketEvent('device_event', event('step-1'));
+      }
       service.debugLogIncomingSocketEvent('device_event', {
         'event': 'final_answer',
       });
+      service.debugLogIncomingSocketEvent('device_event', event('step-1'));
 
-      // Print 'reasoning_stream' again after final_answer (should be printed once again)
-      service.debugLogIncomingSocketEvent('device_event', {
-        'event': 'reasoning_stream',
-      });
+      expect(loggedMessages, hasLength(2));
+      expect(loggedMessages[0], contains('[event \x1B[35mreasoning_stream\x1B[0m]'));
+      expect(loggedMessages[1], contains('[event \x1B[35mfinal_answer\x1B[0m]'));
 
-      // Print consecutive 'reasoning_stream' again (should be skipped)
-      service.debugLogIncomingSocketEvent('device_event', {
-        'event': 'reasoning_stream',
-      });
-
-      expect(loggedMessages.length, 4);
-      expect(loggedMessages[0], contains('[event \x1B[35mtool_use\x1B[0m]'));
-      expect(loggedMessages[1], contains('[event \x1B[35mreasoning_stream\x1B[0m]'));
-      expect(loggedMessages[2], contains('[event \x1B[35mfinal_answer\x1B[0m]'));
-      expect(loggedMessages[3], contains('[event \x1B[35mreasoning_stream\x1B[0m]'));
+      service.debugLogIncomingSocketEvent('device_event', event('step-2'));
+      expect(loggedMessages, hasLength(3));
+      expect(loggedMessages.last, contains('[event \x1B[35mreasoning_stream\x1B[0m]'));
     });
+
+    test(
+      'interleaved thought_stream and reasoning_stream log once per kind per model step without metadata fields',
+      () async {
+        final infoMessages = <String>[];
+        final infoSubscription = Logger('SanadSocket').onRecord.listen((record) {
+          if (record.level == Level.INFO) infoMessages.add(record.message);
+        });
+        addTearDown(infoSubscription.cancel);
+
+        const sessionId = 'session-1234567890abcdef';
+        const modelStepId = 'model_step_1';
+        const canary = 'private-thought-content-canary';
+
+        Map<String, dynamic> streamEvent(
+          String name, {
+          String? step,
+          String? session,
+        }) => {
+          'event': name,
+          // Production places session_id on the canonical envelope and the
+          // delta metadata inside payload.
+          'session_id': session ?? sessionId,
+          'payload': {
+            'run_id': 'run-1',
+            'model_step_id': step ?? modelStepId,
+            'stream_seq': 1,
+            'content': '$canary-content',
+          },
+        };
+
+        Iterable<String> streamMessages(String kind) => infoMessages.where(
+          (message) => message.contains('[event \x1B[35m$kind\x1B[0m]'),
+        );
+
+        // A reasoning turn emits both kinds alternately with tool events in
+        // between. Each kind still owns one INFO line for the model step.
+        for (var seq = 1; seq <= 40; seq++) {
+          if (seq % 8 == 0) {
+            service.debugLogIncomingSocketEvent('device_event', streamEvent('tool_use'));
+            service.debugLogIncomingSocketEvent('device_event', streamEvent('tool_result'));
+          }
+          service.debugLogIncomingSocketEvent(
+            'device_event',
+            streamEvent(seq.isOdd ? 'thought_stream' : 'reasoning_stream'),
+          );
+        }
+
+        expect(streamMessages('thought_stream'), hasLength(1));
+        expect(streamMessages('reasoning_stream'), hasLength(1));
+        expect(
+          infoMessages.where((message) => message.contains('[event \x1B[35mtool_use\x1B[0m]')),
+          hasLength(5),
+        );
+        expect(
+          infoMessages.where((message) => message.contains('[event \x1B[35mtool_result\x1B[0m]')),
+          hasLength(5),
+        );
+
+        for (final message in [
+          ...streamMessages('thought_stream'),
+          ...streamMessages('reasoning_stream'),
+        ]) {
+          expect(message, contains('"field_count":3'));
+          expect(message, isNot(contains('session_id')));
+          expect(message, isNot(contains('model_step_id')));
+          expect(message, isNot(contains('stream_seq')));
+          expect(message, isNot(contains('delta_length')));
+          expect(message, isNot(contains(canary)));
+        }
+
+        // Another session keeps its own budget and does not reopen this one.
+        service.debugLogIncomingSocketEvent(
+          'device_event',
+          streamEvent('thought_stream', session: 'session-other'),
+        );
+        expect(streamMessages('thought_stream'), hasLength(2));
+
+        // Lifecycle events and more deltas in the same step do not reopen the
+        // budget.
+        service.debugLogIncomingSocketEvent('device_event', {
+          'event': 'final_answer',
+          'payload': {'session_id': sessionId},
+        });
+        service.debugLogIncomingSocketEvent('device_event', streamEvent('thought_stream'));
+        service.debugLogIncomingSocketEvent('device_event', streamEvent('reasoning_stream'));
+        expect(streamMessages('thought_stream'), hasLength(2));
+        expect(streamMessages('reasoning_stream'), hasLength(1));
+
+        // The next model step logs each stream kind once again.
+        service.debugLogIncomingSocketEvent(
+          'device_event',
+          streamEvent('thought_stream', step: 'model_step_2'),
+        );
+        service.debugLogIncomingSocketEvent(
+          'device_event',
+          streamEvent('reasoning_stream', step: 'model_step_2'),
+        );
+        service.debugLogIncomingSocketEvent(
+          'device_event',
+          streamEvent('thought_stream', step: 'model_step_2'),
+        );
+        expect(streamMessages('thought_stream'), hasLength(3));
+        expect(streamMessages('reasoning_stream'), hasLength(2));
+      },
+    );
   });
 }

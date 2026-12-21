@@ -5,10 +5,12 @@ import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/runtime/pending_input_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_snapshot_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_work_item_repository.dart';
 import 'package:sanad_agent/evolution/db/session_history_revision_repository.dart';
+import 'package:sanad_agent/interfaces/runtime/session_queue_coordinator.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -228,5 +230,45 @@ void main() {
     );
     expect(persisted.toolResult!.toJson(), stored.toJson());
     sourceDirectory.deleteSync(recursive: true);
+  });
+
+  test('queued promotion preserves ordered attachment ids from work payload', () {
+    final payload = <String, dynamic>{
+      'message': 'queued file',
+      'eventMetadata': {
+        'payload': {
+          'attachment_ids': ['attachment-q1', 'attachment-q2'],
+        },
+      },
+    };
+    final pendingInputs = PendingInputRepository(state);
+    final promotionCoordinator = SessionExecutionStateCoordinator(
+      state: state,
+      workItems: workItems,
+      snapshots: SessionExecutionSnapshotRepository(state),
+      pendingInputs: pendingInputs,
+    );
+    promotionCoordinator.enqueueWorkItem(
+      workItemId: 'queued-attach',
+      sessionId: sessionId,
+      requestId: 'queued-attach-request',
+      payload: payload,
+    );
+    final ids = queuedSteerAttachmentIds(payload);
+    expect(ids, ['attachment-q1', 'attachment-q2']);
+    final result = promotionCoordinator.promoteQueuedToPendingSteer(
+      sessionId: sessionId,
+      requestId: 'queued-attach-request',
+      runId: runId,
+      generation: generation,
+      text: 'queued file',
+      receivedAt: DateTime.utc(2026, 12, 17),
+      attachmentIds: ids,
+    );
+    expect(result.outcome, QueueMutationOutcome.promoted);
+    expect(result.pendingSteer!.attachmentIds, [
+      'attachment-q1',
+      'attachment-q2',
+    ]);
   });
 }

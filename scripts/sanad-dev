@@ -453,6 +453,47 @@ runtime_command_tolerates_stale_cli() {
   esac
 }
 
+# Queue state commands only read or append files under the queue's state
+# directory and never touch the prepared runtime, so they run from package
+# source and bypass the compiled-runtime gate. `run` still needs the prepared
+# runtime because it executes the full lane runners.
+test_queue_state_command() {
+  [ "${1:-}" = test-queue ] || return 1
+  case "${2:-}" in
+    enqueue | status | log) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+# The shared test runner runs from package source through FVM because it must
+# work without a prepared runtime CLI or another component's package setup.
+shared_test_runner_command() {
+  [ "${1:-}" = test ] || return 1
+  return 0
+}
+
+run_test_queue_state_cli() {
+  command -v fvm >/dev/null 2>&1 || {
+    echo 'FVM is not installed. Run: sanad-dev install' >&2
+    return 1
+  }
+  FVM_BIN="$(command -v fvm)"
+  local package_dir="$PROJECT_DIR/scripts/sanad_dev"
+  local cli="$package_dir/lib/sanad_dev_cli.dart"
+  local package_config="$package_dir/.dart_tool/package_config.json"
+  if [ -f "$package_config" ]; then
+    (cd "$PROJECT_DIR" &&
+      SANAD_DEV_FVM_BIN="$FVM_BIN" SANAD_DEV_CALLER_DIR="$CALLER_DIR" \
+        "$FVM_BIN" dart "$cli" "$@")
+    return
+  fi
+  # A fresh checkout has no package configuration yet; Dart resolves the
+  # sanad_dev package alone without compiling or preparing the runtime CLI.
+  (cd "$package_dir" &&
+    SANAD_DEV_FVM_BIN="$FVM_BIN" SANAD_DEV_CALLER_DIR="$CALLER_DIR" \
+      "$FVM_BIN" dart run "$cli" "$@")
+}
+
 require_runtime_cli() {
   local command="${1:-}"
   command -v fvm >/dev/null 2>&1 || { echo 'FVM is not installed. Run: sanad-dev install' >&2; return 1; }
@@ -515,6 +556,14 @@ main() {
     *)
       ;;
   esac
+  if test_queue_state_command "$@"; then
+    run_test_queue_state_cli "$@"
+    return
+  fi
+  if shared_test_runner_command "$@"; then
+    run_test_queue_state_cli "$@"
+    return
+  fi
   require_runtime_cli "$command"
   local runtime_args=("$@")
   if [ "$command" = run ] && [ "$force" = true ]; then

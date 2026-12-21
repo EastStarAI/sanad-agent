@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/utils/format_utils.dart';
 import 'package:sanad_client/utils/link_utils.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
@@ -18,6 +20,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/user_at
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_link_builder.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/l10n/app_localizations_en.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 enum InlineEditAttachmentStatus { ready, failed }
 
@@ -70,6 +73,9 @@ class UserMessageTile extends StatefulWidget {
   final String? sessionId;
   final Future<void> Function(String requestId)? onCancelPendingSteer;
   final bool isCancellingPendingSteer;
+  final Future<void> Function(String messageId)? onSendPendingSteerNow;
+  final bool isSendNowInFlight;
+  final bool supportsPendingSteerSendNow;
   final bool canReplay;
   final bool isEditing;
   final bool isReplayPending;
@@ -95,6 +101,9 @@ class UserMessageTile extends StatefulWidget {
     this.sessionId,
     this.onCancelPendingSteer,
     this.isCancellingPendingSteer = false,
+    this.onSendPendingSteerNow,
+    this.isSendNowInFlight = false,
+    this.supportsPendingSteerSendNow = false,
     this.canReplay = false,
     this.isEditing = false,
     this.isReplayPending = false,
@@ -147,10 +156,21 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
     );
     final pendingState = widget.event.metadata?['pending_steer_state']?.toString();
     final requestId = widget.event.requestId;
+    final messageId = widget.event.messageId;
     final isPending = pendingState == 'pending';
+    final showSendNowAction =
+        widget.supportsPendingSteerSendNow &&
+        widget.onSendPendingSteerNow != null &&
+        messageId != null &&
+        messageId.isNotEmpty;
     final attachments = widget.event.userAttachments;
 
     final textDirection = TextUtils.getTextDirection(widget.event.text);
+    // Full-width attachment rows align to the message's resolved direction;
+    // text-only rows keep their existing ambient-direction layout.
+    final contentDirection = attachments.isNotEmpty
+        ? textDirection
+        : Directionality.of(context);
     final textStyle = (Theme.of(context).textTheme.bodyMedium ?? const TextStyle()).copyWith(
       color: Theme.of(context).colorScheme.onSurface,
       fontSize: 14,
@@ -173,15 +193,21 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
         ? (lines.take(5).fold(0.0, (sum, line) => sum + line.height) + 6.0)
         : tp.size.height;
 
-    final markdownWidget = MarkdownBody(
-      data: widget.event.text,
-      softLineBreak: true,
-      styleSheet: MarkdownStyleHelper.getStyleSheet(context).copyWith(p: textStyle),
-      onTapLink: (text, href, title) => unawaited(_handleOpenUrl(href)),
-      builders: {
-        'code': AppInlineCodeBuilder(context),
-        'a': UserMessageLinkBuilder(context, onOpenUrl: _handleOpenUrl),
-      },
+    final markdownWidget = LayoutBuilder(
+      builder: (markdownContext, constraints) => MarkdownBody(
+        data: widget.event.text,
+        softLineBreak: true,
+        styleSheet: MarkdownStyleHelper.getStyleSheet(markdownContext).copyWith(p: textStyle),
+        onTapLink: (text, href, title) => unawaited(_handleOpenUrl(href)),
+        builders: {
+          'code': AppInlineCodeBuilder(
+            markdownContext,
+            hasRtlText: TextUtils.containsRtl(widget.event.text),
+            maxWidth: constraints.maxWidth,
+          ),
+          'a': UserMessageLinkBuilder(markdownContext, onOpenUrl: _handleOpenUrl),
+        },
+      ),
     );
 
     return Align(
@@ -213,69 +239,76 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                     borderRadius: BorderRadius.circular(16).copyWith(topRight: Radius.zero),
                     child: Padding(
                       padding: const EdgeInsets.all(12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (attachments.isNotEmpty) ...[
-                            UserAttachmentGrid(
-                              attachments: attachments,
-                              sessionId: _effectiveSessionId,
-                              loader: widget.attachmentMediaLoader,
-                            ),
-                            if (widget.event.text.isNotEmpty) const SizedBox(height: 10),
-                          ],
-                          SelectionArea(
-                            child: Directionality(
-                              textDirection: textDirection,
-                              child: KeyedSubtree(
-                                key: Key(
-                                  'user_message_body:${widget.event.id}',
-                                ),
-                                child: AnimatedSize(
-                                  duration: const Duration(milliseconds: 250),
-                                  curve: Curves.easeInOut,
-                                  alignment: Alignment.topCenter,
-                                  child: (isOverflowing && !_isExpanded)
-                                      ? SizedBox(
-                                          height: maxCollapsedHeight,
-                                          child: ClipRect(
-                                            child: OverflowBox(
-                                              minHeight: 0,
-                                              maxHeight: double.infinity,
-                                              alignment: Alignment.topCenter,
-                                              child: markdownWidget,
+                      child: Directionality(
+                        textDirection: contentDirection,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (attachments.isNotEmpty) ...[
+                              UserAttachmentGrid(
+                                attachments: attachments,
+                                sessionId: _effectiveSessionId,
+                                loader: widget.attachmentMediaLoader,
+                              ),
+                              if (widget.event.text.isNotEmpty) const SizedBox(height: 10),
+                            ],
+                            SelectionArea(
+                              child: Directionality(
+                                textDirection: textDirection,
+                                child: KeyedSubtree(
+                                  key: Key(
+                                    'user_message_body:${widget.event.id}',
+                                  ),
+                                  child: AnimatedSize(
+                                    duration: const Duration(milliseconds: 250),
+                                    curve: Curves.easeInOut,
+                                    alignment: Alignment.topCenter,
+                                    child: (isOverflowing && !_isExpanded)
+                                        ? SizedBox(
+                                            height: maxCollapsedHeight,
+                                            child: ClipRect(
+                                              child: OverflowBox(
+                                                fit: OverflowBoxFit.deferToChild,
+                                                minHeight: 0,
+                                                maxHeight: double.infinity,
+                                                alignment: AlignmentDirectional.topStart,
+                                                child: markdownWidget,
+                                              ),
                                             ),
-                                          ),
-                                        )
-                                      : markdownWidget,
+                                          )
+                                        : markdownWidget,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                          if (isOverflowing) ...[
-                            // const SizedBox(height: 6),
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  _isExpanded ? 'See less' : 'Read more',
-                                  style: AppTypography.text(context,
-                                    color: Theme.of(context).colorScheme.primary,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
+                            if (isOverflowing) ...[
+                              // const SizedBox(height: 6),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    _isExpanded
+                                        ? AppLocalizations.of(context)!.seeLess
+                                        : AppLocalizations.of(context)!.readMore,
+                                    style: AppTypography.text(
+                                      context,
+                                      color: Theme.of(context).colorScheme.primary,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(width: 2),
-                                Icon(
-                                  _isExpanded ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
-                                  size: 14,
-                                  color: Theme.of(context).colorScheme.primary,
-                                ),
-                              ],
-                            ),
+                                  const SizedBox(width: 2),
+                                  Icon(
+                                    _isExpanded ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
+                                    size: 14,
+                                    color: Theme.of(context).colorScheme.primary,
+                                  ),
+                                ],
+                              ),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
                     ),
                   ),
@@ -294,7 +327,8 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                     ),
                     child: Text(
                       timestampText,
-                      style: AppTypography.text(context,
+                      style: AppTypography.text(
+                        context,
                         color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.8),
                         fontSize: 11,
                       ),
@@ -303,14 +337,33 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                   const SizedBox(width: 8),
                 ],
                 if (isPending) ...[
-                  Text(
-                    'Pending',
-                    style: AppTypography.text(context,
-                      color: Theme.of(context).colorScheme.primary,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
+                  if (showSendNowAction)
+                    TextButton(
+                      key: const Key('send_pending_steer_now_button'),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        minimumSize: const Size(0, 24),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onPressed: widget.isSendNowInFlight
+                          ? null
+                          : () => unawaited(widget.onSendPendingSteerNow!(messageId)),
+                      child: Text(
+                        AppLocalizations.of(context)!.sendNow,
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                      ),
+                    )
+                  else
+                    Text(
+                      AppLocalizations.of(context)!.pendingLabel,
+                      style: AppTypography.text(
+                        context,
+                        color: Theme.of(context).colorScheme.primary,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                  ),
                   const SizedBox(width: 4),
                   if (widget.isCancellingPendingSteer)
                     const SizedBox(
@@ -320,9 +373,13 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                     )
                   else
                     Semantics(
-                      label: 'Delete pending message',
+                      label: AppLocalizations.of(
+                        context,
+                      )!.deletePendingMessage,
                       child: IconButton(
-                        tooltip: 'Delete pending message',
+                        tooltip: AppLocalizations.of(
+                          context,
+                        )!.deletePendingMessage,
                         style: ConversationActionStyle.buttonStyle,
                         visualDensity: VisualDensity.compact,
                         constraints: ConversationActionStyle.constraints,
@@ -341,10 +398,10 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                 ],
                 if (widget.canReplay && !widget.isEditing && !isPending) ...[
                   Semantics(
-                    label: 'Edit message',
+                    label: AppLocalizations.of(context)!.editMessage,
                     child: IconButton(
                       key: const Key('edit_message_button'),
-                      tooltip: 'Edit message',
+                      tooltip: AppLocalizations.of(context)!.editMessage,
                       style: ConversationActionStyle.buttonStyle,
                       visualDensity: VisualDensity.compact,
                       constraints: ConversationActionStyle.constraints,
@@ -358,10 +415,10 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                     ),
                   ),
                   Semantics(
-                    label: 'Retry message',
+                    label: AppLocalizations.of(context)!.retryMessage,
                     child: IconButton(
                       key: const Key('retry_message_button'),
-                      tooltip: 'Retry message',
+                      tooltip: AppLocalizations.of(context)!.retryMessage,
                       style: ConversationActionStyle.buttonStyle,
                       visualDensity: VisualDensity.compact,
                       constraints: ConversationActionStyle.constraints,
@@ -398,62 +455,65 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
   Widget _buildInlineEditor(BuildContext context) {
     final controller = widget.editController;
     if (controller == null) return const SizedBox.shrink();
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        if (widget.editAttachments.isNotEmpty ||
-            widget.editAttachmentError != null ||
-            widget.onAddEditAttachment != null) ...[
-          _buildEditAttachmentRail(context),
-          const SizedBox(height: 8),
-        ],
-        MultilineSubmissionShortcuts(
-          controller: controller,
-          onSubmit: () {
-            if (widget.isReplayPending || widget.onSubmitEdit == null) return;
-            unawaited(widget.onSubmitEdit!());
-          },
-          child: TextField(
-            key: const Key('inline_message_editor'),
+    return _MobileTextFieldTapRegion(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (widget.editAttachments.isNotEmpty ||
+              widget.editAttachmentError != null ||
+              widget.onAddEditAttachment != null) ...[
+            _buildEditAttachmentRail(context),
+            const SizedBox(height: 8),
+          ],
+          MultilineSubmissionShortcuts(
             controller: controller,
-            enabled: !widget.isReplayPending,
-            autofocus: true,
-            keyboardType: TextInputType.multiline,
-            textInputAction: TextInputAction.newline,
-            minLines: 2,
-            maxLines: 8,
-            decoration: const InputDecoration(
-              hintText: 'Edit message',
-              border: OutlineInputBorder(),
+            onSubmit: () {
+              if (widget.isReplayPending || widget.onSubmitEdit == null) return;
+              unawaited(widget.onSubmitEdit!());
+            },
+            child: TextField(
+              cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
+              key: const Key('inline_message_editor'),
+              controller: controller,
+              enabled: !widget.isReplayPending,
+              autofocus: true,
+              keyboardType: TextInputType.multiline,
+              textInputAction: TextInputAction.newline,
+              minLines: 2,
+              maxLines: 8,
+              decoration: InputDecoration(
+                hintText: AppLocalizations.of(context)!.editMessage,
+                border: const OutlineInputBorder(),
+              ),
             ),
           ),
-        ),
-        const SizedBox(height: 8),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.start,
-          children: [
-            FilledButton(
-              key: const Key('send_edited_message_button'),
-              onPressed: widget.isReplayPending || widget.onSubmitEdit == null
-                  ? null
-                  : () => unawaited(widget.onSubmitEdit!()),
-              child: widget.isReplayPending
-                  ? const SizedBox(
-                      width: 16,
-                      height: 16,
-                      child: AppProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Text('Send'),
-            ),
-            const SizedBox(width: 8),
-            TextButton(
-              key: const Key('cancel_message_edit_button'),
-              onPressed: widget.isReplayPending ? null : widget.onCancelEdit,
-              child: const Text('Cancel'),
-            ),
-          ],
-        ),
-      ],
+          const SizedBox(height: 8),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.start,
+            children: [
+              FilledButton(
+                key: const Key('send_edited_message_button'),
+                onPressed: widget.isReplayPending || widget.onSubmitEdit == null
+                    ? null
+                    : () => unawaited(widget.onSubmitEdit!()),
+                child: widget.isReplayPending
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: AppProgressIndicator(strokeWidth: 2),
+                      )
+                    : Text(AppLocalizations.of(context)!.send),
+              ),
+              const SizedBox(width: 8),
+              TextButton(
+                key: const Key('cancel_message_edit_button'),
+                onPressed: widget.isReplayPending ? null : widget.onCancelEdit,
+                child: Text(AppLocalizations.of(context)!.cancel),
+              ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 
@@ -467,7 +527,13 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
         children: [
           for (final attachment in widget.editAttachments)
             Semantics(
-              label: '${attachment.isExisting ? 'Existing' : 'New'} attachment ${attachment.name}',
+              label: attachment.isExisting
+                  ? AppLocalizations.of(
+                      context,
+                    )!.attachmentExistingSemantics(attachment.name)
+                  : AppLocalizations.of(
+                      context,
+                    )!.attachmentNewSemantics(attachment.name),
               child: Container(
                 key: ValueKey('inline_edit_attachment_${attachment.id}'),
                 constraints: const BoxConstraints(maxWidth: 190),
@@ -498,10 +564,14 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                           ),
                           Text(
                             attachment.status == InlineEditAttachmentStatus.failed
-                                ? 'Failed'
+                                ? AppLocalizations.of(context)!.failedLabel
                                 : attachment.isExisting
-                                ? 'Ready · existing'
-                                : 'Ready · new',
+                                ? AppLocalizations.of(
+                                    context,
+                                  )!.attachmentReadyExisting
+                                : AppLocalizations.of(
+                                    context,
+                                  )!.attachmentReadyNew,
                             style: Theme.of(context).textTheme.labelSmall,
                           ),
                         ],
@@ -512,7 +582,7 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                         key: ValueKey(
                           'retry_inline_edit_attachment_${attachment.id}',
                         ),
-                        tooltip: 'Retry attachment',
+                        tooltip: AppLocalizations.of(context)!.retryAttachment,
                         visualDensity: VisualDensity.compact,
                         onPressed: widget.isReplayPending
                             ? null
@@ -525,7 +595,9 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                       key: ValueKey(
                         'remove_inline_edit_attachment_${attachment.id}',
                       ),
-                      tooltip: 'Remove attachment',
+                      tooltip: AppLocalizations.of(
+                        context,
+                      )!.removeAttachment,
                       visualDensity: VisualDensity.compact,
                       onPressed: widget.isReplayPending || widget.onRemoveEditAttachment == null
                           ? null
@@ -541,7 +613,7 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
               key: const Key('add_inline_edit_attachment'),
               onPressed: widget.isReplayPending ? null : () => unawaited(widget.onAddEditAttachment!()),
               icon: const Icon(Icons.add, size: 18),
-              label: const Text('Add'),
+              label: Text(AppLocalizations.of(context)!.add),
             ),
         ],
       ),
@@ -569,4 +641,17 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
       ],
     ],
   );
+}
+
+/// Groups the inline editor's controls with `EditableText` on mobile only;
+/// desktop and web keep main's behavior without an extra tap region.
+class _MobileTextFieldTapRegion extends StatelessWidget {
+  const _MobileTextFieldTapRegion({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return AppPlatform.isMobile ? TextFieldTapRegion(child: child) : child;
+  }
 }

@@ -1,6 +1,7 @@
 part of '../../sanad_dev_cli.dart';
 
 void main(List<String> args) async {
+  if (await dispatchSanadDevTestRunnerEntry(args)) return;
   if (args.isEmpty) {
     printUsage();
     exit(1);
@@ -16,6 +17,7 @@ void main(List<String> args) async {
   if (rawCommand != 'driver' &&
       rawCommand != 'ui' &&
       rawCommand != 'cli' &&
+      rawCommand != 'test-queue' &&
       args.skip(1).any((arg) => arg == '-h' || arg == '--help')) {
     printUsage();
     return;
@@ -28,6 +30,8 @@ void main(List<String> args) async {
   final target = parsed.target;
   final componentCommand = parsed.componentCommand;
   var sanadHomePath = parsed.sanadHomePath;
+
+  if (await dispatchSanadDevTestQueueCommand(parsed, args)) return;
 
   if (command == 'run') {
     final homeOptionIndex = args.indexOf('--home');

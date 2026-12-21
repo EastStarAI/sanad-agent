@@ -43,6 +43,7 @@ void main() {
         ['memory', 'list'],
         ['schedule', 'list'],
         ['skills', 'list'],
+        ['mcp', 'list'],
       ]) {
         expect(
           SanadCommandRunner.requiresSecretVault(arguments),
@@ -70,14 +71,15 @@ void main() {
 
     test('a secret-bearing subcommand keeps the vault in its own family', () {
       for (final arguments in <List<String>>[
-        // `schedule` only exempts `list`; a bare family command and every other
-        // subcommand open the vault.
+        // `schedule`, `skills`, and `mcp` only exempt `list`; a bare family
+        // command and every other subcommand open the vault.
         ['schedule'],
         ['schedule', 'add', '0 9 * * *', 'ping'],
         ['skills'],
         ['skills', 'add', '/tmp/skill'],
         ['skills', 'update'],
         ['skills', 'remove', 'skill-1'],
+        ['mcp'],
       ]) {
         expect(
           SanadCommandRunner.requiresSecretVault(arguments),
@@ -195,7 +197,6 @@ void main() {
         ['setup'],
         ['login'],
         ['logout'],
-        ['mcp', 'list'],
         ['doctor'],
         ['chat'],
         const <String>[],

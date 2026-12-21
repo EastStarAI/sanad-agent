@@ -14,6 +14,7 @@
     "gateway-url",
     "health-timeout",
     "home",
+    "license-file",
     "max-entries",
     "message",
     "message-file",

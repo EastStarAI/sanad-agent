@@ -80,6 +80,8 @@ The Client sends the independent canonical command `search_sessions` with `query
 
 `SessionDB` applies trim, whitespace collapse, and ASCII-only case folding while preserving non-ASCII code points and diacritics. It searches session titles and active visible user/assistant text, including visible thoughts while excluding reasoning, tools, superseded rows, and private payloads. Results rank title+content, title-only, then content-only before deterministic activity/session ordering. Cursors include a query fingerprint and ordering tuple, so reuse with another query fails closed.
 
+The Agent answers from a write-time projection of the same surface (see [conversation_search_projection.md](conversation_search_projection.md)); the contract above is unchanged, including snippets taken from the raw surface. The search executes off the Agent's canonical event pump, so a slow query cannot delay session lists or streaming. Two Agent-side outcomes are new and neither changes a successful response: a request the user already replaced is answered with the typed `search_superseded` error and no results, and a worker that cannot serve a request answers with the existing `session_search_failed` code. The Client keeps its 10 s deadline unchanged and its cubit already discards a completion whose query generation moved on.
+
 `SessionSearchCubit` clears prior results as soon as a query/device generation changes, debounces first-page requests, and rejects stale first-page and load-more completions. `ConversationCommands.searchSessions` bypasses the ordinary session-page caches. The wide dialog and compact bottom sheet consume only this transient state.
 
 When a hit carries an Agent-issued history anchor, the search selection registers it with `SessionMessagesCubit` before `SessionCubit` changes selection. The atomic history swap then calls `loadAnchoredSessionHistory` instead of loading the newest page, preserving requested-versus-presented timeline safety while making unloaded matches reachable. The same anchor is recorded as the intended opening viewport event. Route initialization reuses this already-selected typed session, including its title and workspace metadata, even when it is absent from partial sidebar pages; cache absence alone must not replace it with a `Loading...` placeholder or redirect the result to a new conversation.
@@ -151,10 +153,45 @@ arrives.
 
 Desktop transport reconnect and mobile foreground resume share one handler,
 `SocketConversationClient.synchronizeAfterReconnect`; the Client deliberately has
-no separate desktop resume hook. Both paths request history with
-`HistoryHydrationIntent.reconcileTail`, while a real conversation switch, an
-anchored open, and replay hydration keep `HistoryHydrationIntent.navigate` and
-therefore keep their replace semantics.
+no separate desktop resume hook. Its `ConversationResyncCoordinator` invalidates
+the session snapshot first, captures the open session while connected, and
+dispatches the session-list refresh and the open conversation's tail history
+concurrently. Every proven-ready resync trigger runs one kernel: a
+transport-ready resync and an Online re-announce while transport is ready each
+run recovery, and earlier list success never suppresses a later re-announce
+(cross-trigger coalescing within one episode is deferred). A scoped section
+refresh invalidates only its own query identity and cannot discard the
+default-list snapshot or another in-flight query; concurrent section refresh
+starts coalesce by device and workspace key while in flight. Reconnect and local
+mutations keep full snapshot invalidation and supersession. The bounded default
+unfiltered page remains the legacy/no-cache hydration and session-resolution
+request for each kernel, and a superseded default reply does not publish. Each
+run owns a generation token, and list/history failures are isolated: an
+unanswered, failed, or discarded list never delays, suppresses, or hides
+history, and a failed history never cancels or suppresses the list. A session resolved by any
+list/query/create response, successful `loadSessionHistory` hydration, or
+explicit activation refreshes history immediately; an authoritative list reply
+still marks its sessions resolved when a concurrent snapshot invalidation moved
+the cache generation. Only an unresolved identity-placeholder stays list-first,
+and that path still
+adopts the authoritative session for workspace and permission projection. Each
+resync emits one bounded, content-free INFO `conv_resync` decision line naming
+the path (active/connected/resolved booleans plus decision and gate enums); it
+never contains session ids or message content. Both
+paths request history with `HistoryHydrationIntent.reconcileTail`, while a real
+conversation switch, an anchored open, and replay hydration keep
+`HistoryHydrationIntent.navigate` and therefore keep their replace semantics.
+
+The active conversation's resume/reconnect tail refresh is surfaced only through
+the existing delayed-loading machinery: `SessionResumeRefreshCoordinator`
+listens to the registry resynchronization signal and awaits the client's
+optional open-history capability. The existing 300 ms timer,
+`showDelayedLoading`, the `_HistoryTransitionOverlay` error row, and
+`retry_history_load_button` stay the only visibility surfaces; no new widget,
+flag, duration, or second loading state is added. Non-matching devices, no active
+session, and in-flight navigation are ignored. On failure the overlay shows
+`Could not load this conversation.`, and retry issues only the active session's
+`reconcileTail` history with no session-list request and no full-window replace.
 
 The intent is decided on the response, never on
 `DeviceConversationStore.activateSession`'s return value, which only reports that
@@ -338,7 +375,7 @@ returning through Back. External deletion uses the same fallback path.
 The confirmation dialog belongs to the user's intent, not to the round-trip:
 confirming closes it before the deletion is dispatched, so the row leaving the
 sidebar is the deletion's only success feedback and nothing waits on
-`SessionCubit.deleteSession` or on the session refresh it performs. The dialog
+`SessionCubit.deleteSession`. The dialog
 route's navigator and the app-shell `ScaffoldMessenger` are captured when the
 dialog is opened, so a sidebar rebuild during the deletion cannot orphan the
 dialog and a refusal still has a mounted surface: a refused deletion is
@@ -356,5 +393,7 @@ history responses for deleted or superseded sessions are discarded.
 Device sidebar synchronization coordinates with `DeviceCubit` lifecycle transitions:
 - `SessionCubit` retains `_lastRefreshedDeviceId` and skips re-invoking `refreshDeviceSidebar` when peer device inventories update (such as Cloud Gateway authentication discovering remote devices) without changing the active device identity.
 - Explicit user refresh intents (`SessionCubit.refreshSessions`) force a full reload (`force: true`), bypassing debounce guards.
+- Every proven-ready device resynchronization — transport reconnect or the device re-announcing Online while transport is ready — emits through `ConversationResynchronizationSource.resynchronizations`; session-list success never suppresses a later Online re-announce, and cross-trigger coalescing within one connection episode is deferred. That same signal triggers the conversation client's snapshot invalidation and concurrent session-list/open-conversation tail refresh described under Resume and Reconnect Tail Reconciliation. Once the device has unscoped admission, `ConversationCacheRepository` revalidates the always-visible no-workspace section with one bounded scoped first page (`unscoped_only`, limit 6, no cursor), coalesced with any in-flight section request. Pre-admission events are ignored so cold start still issues exactly one unscoped request; a failed revalidation uses the existing `staleError` retry row and the next resynchronization recovers. Workspace sections keep their existing admission, collapse, and expand behavior unchanged.
 - `ConversationCacheRepository._runRefreshDeviceSidebar` refreshes conversations only for expanded workspaces (`context.workspaceExpansion[workspace.id] ?? true`), so a collapsed section issues no conversation query at startup and startup never duplicates a request burst. Collapsing is a preference change only; a collapse→expand transition is a fetch intent that revalidates that section's first page through `SessionSidebarCubit.loadWorkspaceConversationsIfNeeded`. A section restored from the persisted cache counts as stale no matter how recent its `lastRefreshedAt` is, so the expand always asks the daemon and lets `applySectionRefreshed` replace the cached page, resetting cursor and `hasMore` to the new page. The cached rows keep rendering until that authoritative page arrives, and a failed expand falls back to the existing `staleError` retry row. Repeated toggles stay bounded by the section in-flight dedupe plus the repository debounce. Rebuilding or resizing the sidebar must never issue a fetch.
+- An external live `user_message` for a session absent from the local projection is a scoped revalidation trigger for the visible device's already-loaded, expanded sections (including the unscoped section). The Client applies the local bump/draft/anchor clear first, then admits one bounded first page (`limit 6`, no cursor) per eligible section through the same section admission; each section allows one request in flight plus at most one pending trailing bit cleared at admission, so bursts collapse to one trailing read and a held reply lacking the resumed row does not drop pending intent. Collapsed, never-loaded, first-load `loading`, and hidden-device sections issue nothing; no row is synthesized before the authoritative reply; and a qualifying trigger's success does not run stale-resource recovery. A Client-echoed send (local acceptance ownership captured before draft clearing), accepted `session.pending_steer_changed`, execution-state-only updates, and local create/delete/send/rename/preference changes issue zero session-list requests. Disconnect retains pending intent; a proven-ready reconnect satisfies it once without arming new intent or duplicating an already-admitted read, and readiness is checked through a read-only lookup of the existing registry client so a stale config can never be reinstalled. If a pending unscoped intent meets an in-flight unscoped Load more, reconnect defers its own unscoped first page until the cursor slot releases and admits one trailing first page; no-pending reconnect counts are unchanged.
 

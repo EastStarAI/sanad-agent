@@ -2,11 +2,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/turn_replay_confirmation_dialog.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 void main() {
   testWidgets('combines unsafe replay and steer-drop warnings', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: TurnReplayConfirmationDialog(
             action: TurnReplayAction.edit,

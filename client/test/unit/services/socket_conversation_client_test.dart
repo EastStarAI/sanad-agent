@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'package:logging/logging.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/conversations/data/clients/socket_conversation_client.dart';
@@ -28,6 +29,91 @@ void main() {
     client.dispose();
     socket.dispose();
   });
+
+  String requestIdOf(Map<String, dynamic> command) =>
+      (command['payload'] as Map<String, dynamic>)['request_id'] as String;
+
+  List<Map<String, dynamic>> commandsNamed(String name) =>
+      socket.capturedCommands.where((entry) => entry['command'] == name).toList();
+
+  void replySessions(String requestId, List<Map<String, dynamic>> sessions) {
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'sessions_list',
+      'request_id': requestId,
+      'payload': {'request_id': requestId, 'sessions': sessions},
+    });
+  }
+
+  void replyHistory(String requestId, List<Map<String, dynamic>> messages) {
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'session_history',
+      'request_id': requestId,
+      'payload': {
+        'request_id': requestId,
+        'messages': messages,
+        'has_more': false,
+        'has_newer': false,
+        'displayed_history_generation': 0,
+      },
+    });
+  }
+
+  void replyError(String requestId) {
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'error',
+      'request_id': requestId,
+      'payload': {'request_id': requestId, 'code': 'internal', 'message': 'failed'},
+    });
+  }
+
+  Map<String, dynamic> finalAnswerRow(String content, {int id = 1}) => {
+    'id': id,
+    'sender': 'ai',
+    'type': 'final_answer',
+    'content': content,
+    'created_at': '2026-07-12T04:48:25Z',
+  };
+
+  Map<String, dynamic> sessionRow(String id, String title) => {
+    'id': id,
+    'device_id': 'agent-1',
+    'title': title,
+  };
+
+  Future<void> seedUnresolvedActiveSession(String sessionId) async {
+    // A route-restored placeholder activates the session but its initial
+    // hydration never succeeds, so the resync must stay list-first.
+    final load = client.loadSessionHistory(sessionId);
+    await Future<void>.delayed(Duration.zero);
+    replyError(requestIdOf(commandsNamed('get_session_history').last));
+    await expectLater(load, throwsStateError);
+    socket.clearCaptured();
+  }
+
+  /// Hydrates the default snapshot the way a cold start does, then clears the
+  /// captured log so a test observes only the requests its own action issues.
+  Future<void> hydrateDefaultSnapshot() async {
+    final fetch = client.getSessions();
+    await Future<void>.delayed(Duration.zero);
+    final request = socket.capturedCommands.where((entry) => entry['command'] == 'get_sessions').single;
+    final requestId = (request['payload'] as Map)['request_id'] as String;
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'sessions_list',
+      'request_id': requestId,
+      'payload': {
+        'request_id': requestId,
+        'sessions': [
+          {'id': 'session-1', 'device_id': 'agent-1', 'title': 'Open conversation'},
+        ],
+      },
+    });
+    await fetch;
+    socket.clearCaptured();
+  }
 
   test('sendMessage waits for the daemon user event and sends think command', () async {
     await client.sendMessage('hello', sessionId: 'session-1', workspaceId: 'workspace-1');
@@ -401,13 +487,19 @@ void main() {
   });
 
   test(
-    'default getSessions keeps legacy access to sessions beyond the first page limit',
+    'default getSessions stops after one bounded page and never chains a cursor',
     () async {
       final fetch = client.getSessions();
       await Future<void>.delayed(Duration.zero);
 
-      final firstRequest = socket.capturedCommands.where((entry) => entry['command'] == 'get_sessions').first;
-      final firstRequestId = (firstRequest['payload'] as Map)['request_id'] as String;
+      final firstRequest = socket.capturedCommands.where((entry) => entry['command'] == 'get_sessions').single;
+      final firstPayload = firstRequest['payload'] as Map<String, dynamic>;
+      expect(firstPayload['limit'], 100);
+      expect(firstPayload['cursor'], isNull);
+
+      // The daemon reports more rows, but the default query is bounded: the
+      // continuation must never be requested.
+      final firstRequestId = firstPayload['request_id'] as String;
       socket.eventRouter.routeEvent({
         'device_id': 'agent-1',
         'event': 'sessions_list',
@@ -426,39 +518,125 @@ void main() {
           'next_cursor': 'cursor-2',
         },
       });
-      await Future<void>.delayed(Duration.zero);
-
-      final secondRequest = socket.capturedCommands.where((entry) => entry['command'] == 'get_sessions').last;
-      final secondPayload = secondRequest['payload'] as Map<String, dynamic>;
-      expect(secondPayload['cursor'], 'cursor-2');
-      final secondRequestId = secondPayload['request_id'] as String;
-      socket.eventRouter.routeEvent({
-        'device_id': 'agent-1',
-        'event': 'sessions_list',
-        'request_id': secondRequestId,
-        'payload': {
-          'request_id': secondRequestId,
-          'sessions': [
-            {
-              'id': 'session-page2-0',
-              'device_id': 'agent-1',
-              'title': 'Page 2 - 0',
-            },
-          ],
-          'has_more': false,
-        },
-      });
 
       final result = await fetch;
+      await Future<void>.delayed(Duration.zero);
+
+      final requests = socket.capturedCommands.where((entry) => entry['command'] == 'get_sessions').toList();
+      expect(requests, hasLength(1), reason: 'the default query must never chain a cursor');
+      expect(
+        requests.where((entry) => (entry['payload'] as Map).containsKey('cursor')),
+        isEmpty,
+      );
       expect(result.sessions.map((session) => session.id), [
         'session-page1-0',
         'session-page1-1',
-        'session-page2-0',
       ]);
       expect(result.hasMore, isFalse);
       expect(result.nextCursor, isNull);
     },
   );
+
+  test('a canonical user_message issues zero get_sessions', () async {
+    // The retired fetch only ran while a default snapshot existed, so hydrating
+    // one first is the exact pre-fix trigger.
+    await hydrateDefaultSnapshot();
+
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'user_message',
+      'session_id': 'session-1',
+      'payload': {'content': 'hello', 'session_id': 'session-1'},
+    });
+    await Future<void>.delayed(Duration.zero);
+
+    expect(
+      socket.capturedCommands.where((entry) => entry['command'] == 'get_sessions'),
+      isEmpty,
+      reason: 'the local projection and the canonical event already applied the bump',
+    );
+  });
+
+  test('sending in an existing conversation issues zero get_sessions', () async {
+    await hydrateDefaultSnapshot();
+
+    final send = client.sendMessage('hello', sessionId: 'session-1');
+    final think = socket.capturedCommands.where((entry) => entry['command'] == 'think').single;
+    final requestId = (think['payload'] as Map)['request_id'] as String;
+
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'user_message',
+      'session_id': 'session-1',
+      'request_id': requestId,
+      'payload': {'content': 'hello', 'request_id': requestId, 'session_id': 'session-1'},
+    });
+    await send;
+
+    expect(socket.capturedCommands.where((entry) => entry['command'] == 'think'), hasLength(1));
+    expect(socket.capturedCommands.where((entry) => entry['command'] == 'get_sessions'), isEmpty);
+  });
+
+  test('a new-conversation send issues zero get_sessions', () async {
+    await hydrateDefaultSnapshot();
+
+    final creation = client.createSession(title: 'Fresh', workspaceId: 'workspace-1');
+    final create = socket.capturedCommands.where((entry) => entry['command'] == 'create_session').single;
+    final createRequestId = (create['payload'] as Map)['request_id'] as String;
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'session_created',
+      'payload': {
+        'request_id': createRequestId,
+        'session_id': 'session-new',
+        'device_id': 'agent-1',
+        'title': 'Fresh',
+        'workspace_id': 'workspace-1',
+      },
+    });
+    await creation;
+
+    final send = client.sendMessage('first message', sessionId: 'session-new');
+    final think = socket.capturedCommands.where((entry) => entry['command'] == 'think').single;
+    final thinkRequestId = (think['payload'] as Map)['request_id'] as String;
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'user_message',
+      'session_id': 'session-new',
+      'request_id': thinkRequestId,
+      'payload': {'content': 'first message', 'request_id': thinkRequestId, 'session_id': 'session-new'},
+    });
+    await send;
+    await Future<void>.delayed(Duration.zero);
+
+    expect(
+      socket.capturedCommands.where((entry) => entry['command'] == 'get_sessions'),
+      isEmpty,
+      reason: 'creating and sending never walks the session corpus',
+    );
+  });
+
+  test('canonical session_created, session_updated, and session_deleted issue zero get_sessions', () async {
+    for (final eventName in ['session_created', 'session_updated', 'session_deleted']) {
+      socket.clearCaptured();
+      socket.eventRouter.routeEvent({
+        'device_id': 'agent-1',
+        'event': eventName,
+        'payload': {
+          'session_id': 'session-1',
+          'device_id': 'agent-1',
+          'title': 'Renamed',
+        },
+      });
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        socket.capturedCommands.where((entry) => entry['command'] == 'get_sessions'),
+        isEmpty,
+        reason: '$eventName invalidates the snapshot without fetching the corpus',
+      );
+    }
+  });
 
   test('returns cached sessions when getSessions request fails', () async {
     // 1. Hydrate cache first
@@ -703,5 +881,386 @@ void main() {
 
     expect((await first).sessions.single.id, 'session-shared-request');
     expect((await second).sessions.single.id, 'session-shared-request');
+  });
+
+  test('open conversation history is issued before any session-list reply', () async {
+    socket.clearCaptured();
+    final sync = client.synchronizeAfterReconnect();
+    await Future<void>.delayed(Duration.zero);
+
+    expect(commandsNamed('get_sessions'), hasLength(1));
+    final historyId = requestIdOf(commandsNamed('get_session_history').single);
+    replyHistory(historyId, [finalAnswerRow('Refreshed while list pending')]);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(client.currentMessages.single.text, 'Refreshed while list pending');
+    expect(commandsNamed('get_sessions'), hasLength(1));
+    replySessions(requestIdOf(commandsNamed('get_sessions').single), [
+      sessionRow('session-1', 'Open conversation'),
+    ]);
+    await sync;
+    expect(commandsNamed('get_sessions'), hasLength(1));
+  });
+
+  test('history hydration resolves the open session so the next resume refreshes it concurrently', () async {
+    final load = client.loadSessionHistory('session-open');
+    await Future<void>.delayed(Duration.zero);
+    expect(commandsNamed('get_session_history'), hasLength(1));
+    replyHistory(requestIdOf(commandsNamed('get_session_history').single), const []);
+    await load;
+    socket.clearCaptured();
+
+    final sync = client.synchronizeAfterReconnect();
+    await Future<void>.delayed(Duration.zero);
+
+    expect(commandsNamed('get_sessions'), hasLength(1));
+    expect(
+      commandsNamed('get_session_history'),
+      hasLength(1),
+      reason: 'a hydrated open conversation must refresh history concurrently with the list',
+    );
+    replySessions(requestIdOf(commandsNamed('get_sessions').single), [
+      sessionRow('session-open', 'Open conversation'),
+    ]);
+    replyHistory(requestIdOf(commandsNamed('get_session_history').single), const []);
+    await sync;
+  });
+
+  test('the resync resolved-set survives a concurrent snapshot generation bump', () async {
+    await seedUnresolvedActiveSession('placeholder-bump');
+    final firstSync = client.synchronizeAfterReconnect();
+    await Future<void>.delayed(Duration.zero);
+    final firstListId = requestIdOf(commandsNamed('get_sessions').single);
+
+    // A canonical session change invalidates the shared snapshot while the
+    // default list request is still in flight, moving the default generation.
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'session_updated',
+      'payload': {'session_id': 'placeholder-bump', 'title': 'Updated'},
+    });
+    await Future<void>.delayed(Duration.zero);
+
+    replySessions(firstListId, [sessionRow('placeholder-bump', 'Authoritative summary')]);
+    await Future<void>.delayed(Duration.zero);
+    replyError(requestIdOf(commandsNamed('get_session_history').single));
+    await firstSync;
+    socket.clearCaptured();
+
+    final secondSync = client.synchronizeAfterReconnect();
+    await Future<void>.delayed(Duration.zero);
+    expect(commandsNamed('get_sessions'), hasLength(1));
+    expect(
+      commandsNamed('get_session_history'),
+      hasLength(1),
+      reason: 'a stale-generation list reply must still mark its sessions resolved',
+    );
+    replySessions(requestIdOf(commandsNamed('get_sessions').single), [
+      sessionRow('placeholder-bump', 'Authoritative summary'),
+    ]);
+    replyHistory(requestIdOf(commandsNamed('get_session_history').single), const []);
+    await secondSync;
+  });
+
+  test('the resume decision logs one bounded content-free line naming the path', () async {
+    final lines = <String>[];
+    final subscription = Logger('ConversationResyncCoordinator').onRecord.listen((record) {
+      if (record.level == Level.INFO) lines.add(record.message);
+    });
+
+    socket.clearCaptured();
+    final concurrent = client.synchronizeAfterReconnect();
+    await Future<void>.delayed(Duration.zero);
+    replySessions(requestIdOf(commandsNamed('get_sessions').single), [
+      sessionRow('session-1', 'Open conversation'),
+    ]);
+    replyHistory(requestIdOf(commandsNamed('get_session_history').single), const []);
+    await concurrent;
+
+    expect(lines, hasLength(1));
+    expect(lines.single, contains('decision=concurrent'));
+    expect(lines.single, contains('active=present'));
+    expect(lines.single, contains('connected=true'));
+    expect(lines.single, contains('resolved=true'));
+    expect(lines.single, contains('gate=none'));
+    expect(lines.single, isNot(contains('session-1')));
+
+    await seedUnresolvedActiveSession('placeholder-diag');
+    lines.clear();
+    final listFirst = client.synchronizeAfterReconnect();
+    await Future<void>.delayed(Duration.zero);
+    expect(lines, hasLength(1));
+    expect(lines.single, contains('decision=list_first'));
+    expect(lines.single, contains('resolved=false'));
+    expect(lines.single, contains('gate=unresolved'));
+    expect(lines.single, isNot(contains('placeholder-diag')));
+    replySessions(requestIdOf(commandsNamed('get_sessions').single), [
+      sessionRow('placeholder-diag', 'Authoritative summary'),
+    ]);
+    await Future<void>.delayed(Duration.zero);
+    replyHistory(requestIdOf(commandsNamed('get_session_history').single), const []);
+    await listFirst;
+
+    await subscription.cancel();
+  });
+
+  test('a failed session-list request does not suppress the open conversation refresh', () async {
+    socket.clearCaptured();
+    final sync = client.synchronizeAfterReconnect();
+    await Future<void>.delayed(Duration.zero);
+    final listId = requestIdOf(commandsNamed('get_sessions').single);
+    final historyId = requestIdOf(commandsNamed('get_session_history').single);
+
+    replyError(listId);
+    await Future<void>.delayed(Duration.zero);
+    replyHistory(historyId, [finalAnswerRow('History survived list failure')]);
+    await sync;
+
+    expect(client.currentMessages.single.text, 'History survived list failure');
+    expect(commandsNamed('get_sessions'), hasLength(1));
+  });
+
+  test('a failed history response does not suppress the session-list refresh', () async {
+    socket.clearCaptured();
+    final sync = client.synchronizeAfterReconnect();
+    final waiter = client.awaitOpenHistoryRefresh('session-1');
+    await Future<void>.delayed(Duration.zero);
+    final historyId = requestIdOf(commandsNamed('get_session_history').single);
+    final listId = requestIdOf(commandsNamed('get_sessions').single);
+    final sessionsEmission = client.sessions.first;
+
+    replyError(historyId);
+    await expectLater(waiter, throwsStateError);
+    replySessions(listId, [sessionRow('session-2', 'Published despite history failure')]);
+    final sessions = await sessionsEmission;
+    await sync;
+
+    expect(sessions.single.id, 'session-2');
+    expect(client.currentMessages, isEmpty);
+  });
+
+  test('a superseded re-sync cannot resurrect an older history window', () async {
+    socket.clearCaptured();
+    final firstSync = client.synchronizeAfterReconnect();
+    await Future<void>.delayed(Duration.zero);
+    final firstHistoryId = requestIdOf(commandsNamed('get_session_history').single);
+
+    final secondSync = client.synchronizeAfterReconnect();
+    final secondWaiter = client.awaitOpenHistoryRefresh('session-1');
+    await Future<void>.delayed(Duration.zero);
+    final histories = commandsNamed('get_session_history');
+    final lists = commandsNamed('get_sessions');
+    expect(histories, hasLength(2));
+    expect(lists, hasLength(2));
+    final secondHistoryId = requestIdOf(histories.last);
+
+    replyHistory(firstHistoryId, [finalAnswerRow('Stale window')]);
+    await Future<void>.delayed(Duration.zero);
+    expect(client.currentMessages, isEmpty, reason: 'the superseded window must be dropped');
+
+    replySessions(requestIdOf(lists.first), [sessionRow('session-1', 'Old list')]);
+    await firstSync;
+    replySessions(requestIdOf(lists.last), [sessionRow('session-1', 'Current list')]);
+    replyHistory(secondHistoryId, [finalAnswerRow('Newer window')]);
+    await secondWaiter;
+    await secondSync;
+
+    expect(client.currentMessages.single.text, 'Newer window');
+    expect(commandsNamed('get_session_history'), hasLength(2));
+  });
+
+  test('a superseded re-sync ignores a stale history error and stale list reply', () async {
+    socket.clearCaptured();
+    final firstSync = client.synchronizeAfterReconnect();
+    await Future<void>.delayed(Duration.zero);
+    final firstHistoryId = requestIdOf(commandsNamed('get_session_history').single);
+
+    final secondSync = client.synchronizeAfterReconnect();
+    final secondWaiter = client.awaitOpenHistoryRefresh('session-1');
+    await Future<void>.delayed(Duration.zero);
+    final histories = commandsNamed('get_session_history');
+    final lists = commandsNamed('get_sessions');
+    final secondHistoryId = requestIdOf(histories.last);
+
+    replyError(firstHistoryId);
+    replySessions(requestIdOf(lists.first), [sessionRow('session-1', 'Stale list')]);
+    await Future<void>.delayed(Duration.zero);
+    await firstSync;
+    expect(commandsNamed('get_session_history'), hasLength(2));
+
+    replySessions(requestIdOf(lists.last), [sessionRow('session-1', 'Current list')]);
+    replyHistory(secondHistoryId, [finalAnswerRow('Still succeeds')]);
+    await secondWaiter;
+    await secondSync;
+
+    expect(client.currentMessages.single.text, 'Still succeeds');
+    expect(commandsNamed('get_sessions'), hasLength(2));
+  });
+
+  test('an unresolved identity placeholder resolves list-first before refreshing history', () async {
+    await seedUnresolvedActiveSession('placeholder-1');
+    final sync = client.synchronizeAfterReconnect();
+    await Future<void>.delayed(Duration.zero);
+    expect(commandsNamed('get_session_history'), isEmpty);
+    final listId = requestIdOf(commandsNamed('get_sessions').single);
+    final sessionsEmission = client.sessions.first;
+
+    replySessions(listId, [sessionRow('placeholder-1', 'Authoritative summary')]);
+    final sessions = await sessionsEmission;
+    await Future<void>.delayed(Duration.zero);
+    expect(sessions.single.title, 'Authoritative summary');
+    final historyId = requestIdOf(commandsNamed('get_session_history').single);
+    replyHistory(historyId, [finalAnswerRow('Resolved then refreshed')]);
+    await sync;
+
+    expect(client.currentMessages.single.text, 'Resolved then refreshed');
+  });
+
+  test('an unresolved identity placeholder still refreshes history after a failed session list', () async {
+    await seedUnresolvedActiveSession('placeholder-2');
+    final sync = client.synchronizeAfterReconnect();
+    await Future<void>.delayed(Duration.zero);
+    expect(commandsNamed('get_session_history'), isEmpty);
+    final listId = requestIdOf(commandsNamed('get_sessions').single);
+
+    replyError(listId);
+    await Future<void>.delayed(Duration.zero);
+    final historyId = requestIdOf(commandsNamed('get_session_history').single);
+    replyHistory(historyId, [finalAnswerRow('History after failed list')]);
+    await sync;
+
+    expect(client.currentMessages.single.text, 'History after failed list');
+  });
+
+  test('a stale session-list reply from a superseded placeholder re-sync triggers no duplicate history', () async {
+    await seedUnresolvedActiveSession('placeholder-3');
+    final firstSync = client.synchronizeAfterReconnect();
+    await Future<void>.delayed(Duration.zero);
+    final firstListId = requestIdOf(commandsNamed('get_sessions').single);
+    socket.clearCaptured();
+
+    final secondSync = client.synchronizeAfterReconnect();
+    await Future<void>.delayed(Duration.zero);
+    final secondListId = requestIdOf(commandsNamed('get_sessions').single);
+    replySessions(firstListId, [sessionRow('placeholder-3', 'Stale list')]);
+    await Future<void>.delayed(Duration.zero);
+    expect(commandsNamed('get_session_history'), isEmpty);
+
+    replySessions(secondListId, [sessionRow('placeholder-3', 'Current list')]);
+    await Future<void>.delayed(Duration.zero);
+    final historyId = requestIdOf(commandsNamed('get_session_history').single);
+    replyHistory(historyId, [finalAnswerRow('Only one history')]);
+    await secondSync;
+    await firstSync;
+
+    expect(client.currentMessages.single.text, 'Only one history');
+    expect(commandsNamed('get_session_history'), hasLength(1));
+  });
+
+  test('open history retry issues only reconcile-tail history and respects the active guard', () async {
+    socket.clearCaptured();
+    await client.retryOpenConversationHistoryRefresh('session-2');
+    expect(commandsNamed('get_sessions'), isEmpty);
+    expect(commandsNamed('get_session_history'), isEmpty);
+
+    final retry = client.retryOpenConversationHistoryRefresh('session-1');
+    await Future<void>.delayed(Duration.zero);
+    expect(commandsNamed('get_sessions'), isEmpty);
+    final historyId = requestIdOf(commandsNamed('get_session_history').single);
+    replyHistory(historyId, [finalAnswerRow('Retry history')]);
+    await retry;
+    expect(client.currentMessages.single.text, 'Retry history');
+
+    socket.clearCaptured();
+    final failedRetry = client.retryOpenConversationHistoryRefresh('session-1');
+    await Future<void>.delayed(Duration.zero);
+    expect(commandsNamed('get_sessions'), isEmpty);
+    replyError(requestIdOf(commandsNamed('get_session_history').single));
+    await expectLater(failedRetry, throwsStateError);
+  });
+
+  test('a scoped section refresh does not discard an in-flight default list reply', () async {
+    socket.clearCaptured();
+    final published = <List<String>>[];
+    final subscription = client.sessions.listen(
+      (sessions) => published.add(sessions.map((session) => session.id).toList()),
+    );
+    final defaultFetch = client.getSessions();
+    await Future<void>.delayed(Duration.zero);
+    final defaultPayload = (commandsNamed('get_sessions').single['payload'] as Map).cast<String, dynamic>();
+    expect(defaultPayload['limit'], 100);
+    expect(defaultPayload.containsKey('unscoped_only'), isFalse);
+    final defaultRequestId = defaultPayload['request_id'] as String;
+
+    // A scoped unscoped section refresh starts while the default request is
+    // still in flight; it must not supersede the default snapshot.
+    final scopedRefresh = client.refreshSessions(
+      query: SessionQueryRequest(unscopedOnly: true, limit: 6),
+    );
+    await Future<void>.delayed(Duration.zero);
+    final scopedRequests = commandsNamed('get_sessions');
+    expect(scopedRequests, hasLength(2));
+    final scopedPayload = (scopedRequests.last['payload'] as Map).cast<String, dynamic>();
+    expect(scopedPayload['unscoped_only'], isTrue);
+    expect(scopedPayload['limit'], 6);
+
+    replySessions(scopedPayload['request_id'] as String, [sessionRow('scoped-1', 'Scoped')]);
+    expect((await scopedRefresh).sessions.single.id, 'scoped-1');
+
+    replySessions(defaultRequestId, [sessionRow('default-1', 'Default')]);
+    expect((await defaultFetch).sessions.single.id, 'default-1');
+    await Future<void>.delayed(Duration.zero);
+
+    expect(published, [
+      ['default-1'],
+    ]);
+
+    socket.clearCaptured();
+    final cachedFetch = client.getSessions();
+    await Future<void>.delayed(Duration.zero);
+    expect(commandsNamed('get_sessions'), isEmpty);
+    expect((await cachedFetch).sessions.single.id, 'default-1');
+    await subscription.cancel();
+  });
+
+  test('a scoped refresh supersedes only its own in-flight query identity', () async {
+    socket.clearCaptured();
+    final queryA = SessionQueryRequest(workspaceId: 'workspace-a', limit: 6);
+    final queryB = SessionQueryRequest(workspaceId: 'workspace-b', limit: 6);
+    final firstA = client.getSessions(query: queryA);
+    final firstB = client.getSessions(query: queryB);
+    await Future<void>.delayed(Duration.zero);
+    final initialRequests = commandsNamed('get_sessions');
+    expect(initialRequests, hasLength(2));
+    final requestAId = requestIdOf(
+      initialRequests.firstWhere((entry) => (entry['payload'] as Map)['workspace_id'] == 'workspace-a'),
+    );
+    final requestBId = requestIdOf(
+      initialRequests.firstWhere((entry) => (entry['payload'] as Map)['workspace_id'] == 'workspace-b'),
+    );
+
+    final refreshedA = client.refreshSessions(query: queryA);
+    await Future<void>.delayed(Duration.zero);
+    final refreshedRequests = commandsNamed('get_sessions');
+    expect(refreshedRequests, hasLength(3));
+    final refreshedPayload = (refreshedRequests.last['payload'] as Map).cast<String, dynamic>();
+    expect(refreshedPayload['workspace_id'], 'workspace-a');
+    final refreshedAId = refreshedPayload['request_id'] as String;
+
+    // The superseded A reply still resolves its caller but is never cached.
+    replySessions(requestAId, [sessionRow('stale-a', 'Stale A')]);
+    expect((await firstA).sessions.single.id, 'stale-a');
+
+    // The unrelated in-flight B query is untouched and still caches its page.
+    replySessions(requestBId, [sessionRow('b-session', 'B')]);
+    expect((await firstB).sessions.single.id, 'b-session');
+
+    replySessions(refreshedAId, [sessionRow('fresh-a', 'Fresh A')]);
+    expect((await refreshedA).sessions.single.id, 'fresh-a');
+
+    socket.clearCaptured();
+    expect((await client.getSessions(query: queryB)).sessions.single.id, 'b-session');
+    expect((await client.getSessions(query: queryA)).sessions.single.id, 'fresh-a');
+    expect(commandsNamed('get_sessions'), isEmpty);
   });
 }

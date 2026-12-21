@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:meta/meta.dart';
@@ -20,6 +19,7 @@ import 'mcp_call_timeout.dart';
 import 'mcp_elicitation.dart';
 import 'mcp_oauth_service.dart';
 import 'mcp_runtime_support.dart';
+import 'mcp_tool_specs_listing.dart';
 import 'mcp_server_config.dart';
 import 'mcp_stdio_environment.dart';
 import 'sanad_settings_store.dart';
@@ -126,64 +126,21 @@ class McpRuntimeManager {
   // Last concrete transport selected by a bounded inspection.
   McpTransportType? _lastConnectedTransport;
 
-  // Cached tool specs per workspace and connector, keyed by that connector's
-  // own configuration fingerprint so one connector's change or failure never
-  // withdraws another connected connector's offering.
-  final Map<String, Map<String, McpServerToolSpecsCacheEntry>> _specsCache = {};
+  // Per-connector tool-spec caching and the discovery trace stages live in the
+  // listing owner; this manager only supplies its live connection surface.
+  late final McpToolSpecsListing _toolSpecsListing = McpToolSpecsListing(
+    listServers: (workspacePath) => listServers(workspacePath: workspacePath),
+    listTools: _listServerTools,
+    closeConnection: _closeConnection,
+    activeServerNames: () => _activeClients.keys,
+  );
 
   Future<List<McpServerConfig>> listServers({String? workspacePath}) async {
     return _settingsStore.readEffectiveMcpServers(workspacePath: workspacePath);
   }
 
-  Future<List<LocalToolSpec>> listToolSpecs({String? workspacePath}) async {
-    final workspaceKey = workspacePath ?? 'global';
-    final servers = await listServers(workspacePath: workspacePath);
-    final enabledServers = servers.where((s) => s.enabled).toList();
-
-    // Clean up connections for servers that are no longer enabled or present
-    final enabledNames = enabledServers
-        .map((s) => s.name.trim().toLowerCase())
-        .toSet();
-    final namesToDisconnect = _activeClients.keys
-        .where((name) => !enabledNames.contains(name.trim().toLowerCase()))
-        .toList();
-    for (final name in namesToDisconnect) {
-      await _closeConnection(name);
-    }
-
-    final cache = _specsCache.putIfAbsent(workspaceKey, () => {});
-    cache.removeWhere((name, _) => !enabledNames.contains(name));
-    final specs = <LocalToolSpec>[];
-    for (final server in enabledServers) {
-      final cacheKey = server.name.trim().toLowerCase();
-      final fingerprint = _calculateFingerprint([server]);
-      final cached = cache[cacheKey];
-      if (cached != null && cached.fingerprint == fingerprint) {
-        specs.addAll(cached.specs);
-        continue;
-      }
-      try {
-        final tools = await _listServerTools(server);
-        final serverSpecs = mcpToolSpecsForServer(server, tools);
-        cache[cacheKey] = McpServerToolSpecsCacheEntry(
-          fingerprint: fingerprint,
-          specs: List<LocalToolSpec>.unmodifiable(serverSpecs),
-        );
-        specs.addAll(serverSpecs);
-      } catch (error) {
-        // If query fails, mark the connection as dead, close it, and continue
-        // to not block others. The failure is cached for this connector only,
-        // so one connector's outage never withdraws another's tools.
-        await _closeConnection(server.name);
-        cache[cacheKey] = McpServerToolSpecsCacheEntry(
-          fingerprint: fingerprint,
-          specs: const [],
-        );
-      }
-    }
-
-    return List<LocalToolSpec>.unmodifiable(specs);
-  }
+  Future<List<LocalToolSpec>> listToolSpecs({String? workspacePath}) =>
+      _toolSpecsListing.list(workspacePath: workspacePath);
 
   Future<List<Tool>> _listServerTools(McpServerConfig server) async {
     var client = await _getOrConnectClient(server);
@@ -580,7 +537,7 @@ class McpRuntimeManager {
     for (final serverName in serverNames) {
       await _closeConnection(serverName);
     }
-    _specsCache.clear();
+    _toolSpecsListing.clear();
     _refreshedOAuthExpiry.clear();
     if (_ownsOAuthService) {
       await _oauthService.dispose();
@@ -594,9 +551,7 @@ class McpRuntimeManager {
   /// offering stays intact.
   Future<void> forgetServer(String serverName) async {
     final key = serverName.trim().toLowerCase();
-    for (final workspace in _specsCache.values) {
-      workspace.remove(key);
-    }
+    _toolSpecsListing.forgetServer(serverName);
     await _closeConnection(key);
     await _closeConnection(serverName);
   }
@@ -609,13 +564,6 @@ class McpRuntimeManager {
     if (client != null) {
       await disconnectClient(client);
     }
-  }
-
-  String _calculateFingerprint(List<McpServerConfig> servers) {
-    final List<Map<String, dynamic>> configs = servers
-        .map((s) => s.toConfigJson())
-        .toList(growable: false);
-    return jsonEncode(configs);
   }
 
   Future<({dynamic client, String? error})> connectToClient(

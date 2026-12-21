@@ -19,7 +19,6 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.d
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
 import 'package:sanad_agent/core/provider_runtime/route_capability_resolver.dart';
-import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
 import 'package:sanad_agent/engine/adapters/base_openai_adapter.dart';
@@ -30,9 +29,7 @@ import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
-import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
-import 'package:sanad_agent/evolution/db/session_history_revision_repository.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
@@ -47,19 +44,20 @@ import 'package:sanad_agent/interfaces/runtime/session_turn_executor.dart';
 import 'package:test/test.dart';
 
 void main() {
-  const validPngBytes = [
-    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A,
-    0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
-  ];
-  const validJpegBytes = [
-    0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46,
-    0x49, 0x46, 0x00, 0x01, 0x01, 0x01, 0x00, 0x48,
-  ];
+  final validPngBytes = base64Decode(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8'
+    'z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+  );
+  final validJpegBytes = base64Decode(
+    '/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8U'
+    'HRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBARE'
+    'A/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEA'
+    'AD8AKp//2Q==',
+  );
 
   late AgentStateDatabase state;
   late SessionManager sessions;
   late PersistedRuntimeStateRepository runtime;
-  late CompactionBoundaryRepository compactionBoundaries;
   late AttachmentStore attachmentStore;
   late Directory tempHomeDir;
   late Config config;
@@ -83,11 +81,6 @@ void main() {
 
     runtime = PersistedRuntimeStateRepository.fromState(state);
     GetIt.I.registerSingleton<PersistedRuntimeStateRepository>(runtime);
-
-    compactionBoundaries = CompactionBoundaryRepository(
-      state,
-      SessionHistoryRevisionRepository(state),
-    );
 
     tempHomeDir = Directory.systemTemp.createTempSync('replay_boundary_test_');
     final configFile = File('${tempHomeDir.path}/config.yaml');
@@ -178,7 +171,6 @@ void main() {
       orchestrator: orchestrator,
       sessionManager: sessions,
       persistedState: runtime,
-      compactionBoundaries: compactionBoundaries,
       bridge: _TestEnvelopeBridge(),
       attachmentStore: attachmentStore,
       idleWaitTimeout: const Duration(milliseconds: 100),
@@ -709,7 +701,7 @@ void main() {
     expect(active.single.attachments.single.id, orig.id);
   });
 
-  test('early turn failure notifies RuntimeRecoveryService and blocks work item', () async {
+  test('early turn failure commits a failed_turn row, cancels work, and records no notice', () async {
     // Register active work item in running state
     runtime.workItems.enqueueWorkItem(
       workItemId: 'work-fail-4',
@@ -720,8 +712,9 @@ void main() {
       payload: const {'message': 'test'},
     );
 
+    final emittedResponses = <GatewayResponse>[];
     final executor = SessionTurnExecutor(
-      emitResponse: (_) {},
+      emitResponse: emittedResponses.add,
       getPersistedState: () => runtime,
     );
 
@@ -755,24 +748,40 @@ void main() {
       onTurnComplete: () async {},
     );
 
-    // Assert work item transitioned to blocked
+    // The work item closes as cancelled instead of parking blocked.
     final item = runtime.findWorkItem('work-fail-4');
     expect(item, isNotNull);
-    expect(item!.state, SessionWorkState.blocked);
+    expect(item!.state, SessionWorkState.cancelled);
+    expect(runtime.findActiveWorkItem(sessionId), isNull);
 
-    // Assert failure was reported to RuntimeRecoveryService and notice persisted
-    expect(recoveryService.hasActiveNotice(sessionId), isTrue);
-    final notice = recoveryService.activeNotice(sessionId);
-    expect(notice?.status, RuntimeNoticeStatus.blocked);
-    expect(notice?.requestId, 'req-fail-4');
-
-    // Verify written through to SQLite table session_runtime_notices
+    // No recovery notice is left in memory or persisted to SQLite.
+    expect(recoveryService.hasActiveNotice(sessionId), isFalse);
+    expect(recoveryService.activeNotice(sessionId), isNull);
+    expect(runtime.findNotice(sessionId), isNull);
     final dbRows = state.db.select(
       'SELECT * FROM session_runtime_notices WHERE session_id = ?',
       [sessionId],
     );
-    expect(dbRows, hasLength(1));
-    expect(dbRows.single['status'], 'blocked');
+    expect(dbRows, isEmpty);
+
+    // One durable display-only failed_turn row is committed and emitted.
+    final failedRows = runtime
+        .findActiveMessages(sessionId)
+        .where((message) => message.metadata?['display_kind'] == 'failed_turn')
+        .toList();
+    expect(failedRows, hasLength(1));
+    expect(failedRows.single.metadata?['request_id'], 'req-fail-4');
+    final terminal = emittedResponses
+        .where(
+          (response) =>
+              response.isComplete &&
+              response.message.role == MessageRole.assistant &&
+              !response.isSessionCreated,
+        )
+        .toList();
+    expect(terminal, hasLength(1));
+    expect(terminal.single.message.metadata?['display_kind'], 'failed_turn');
+    expect(terminal.single.message.metadata?['request_id'], 'req-fail-4');
   });
 
   test('negative: cross-request, cross-session, superseded status, and wrong hash fail closed', () async {

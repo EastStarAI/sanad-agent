@@ -118,8 +118,27 @@ _Bundle _readManifest(File file, Directory repoRoot) {
       executablePaths.add(value);
     }
 
+    final excludeRows = raw['exclude'] ?? const <dynamic>[];
+    if (excludeRows is! List) {
+      throw FormatException('Skill $id exclude must be a list.');
+    }
+    final excludedPaths = <String>{};
+    for (final value in excludeRows) {
+      if (value is! String || !isSafeManifestPath(value)) {
+        throw FormatException('Skill $id has an unsafe exclude path.');
+      }
+      excludedPaths.add(value);
+    }
+
     final skillFiles = <_BundledFile>[];
-    _walk(sourceDir, sourceDir, id, executablePaths, skillFiles);
+    _walk(
+      sourceDir,
+      sourceDir,
+      id,
+      executablePaths,
+      excludedPaths,
+      skillFiles,
+    );
     final discoveredPaths = skillFiles.map((file) => file.path).toSet();
     if (!discoveredPaths.containsAll(executablePaths)) {
       throw FormatException('Skill $id declares a missing executable file.');
@@ -165,24 +184,35 @@ void _walk(
   Directory current,
   String skillId,
   Set<String> executablePaths,
+  Set<String> excludedPaths,
   List<_BundledFile> output,
 ) {
   final entities = current.listSync(followLinks: false)
     ..sort((a, b) => a.path.compareTo(b.path));
   for (final entity in entities) {
+    final relative = p.relative(entity.path, from: root.path);
+    final posix = p.posix.joinAll(p.split(relative));
+    if (isExcludedBundledPath(posix, excludedPaths)) {
+      continue;
+    }
     final type = FileSystemEntity.typeSync(entity.path, followLinks: false);
     if (type == FileSystemEntityType.link) {
       throw FormatException('Symlinks are not allowed in bundled skills.');
     }
     if (type == FileSystemEntityType.directory) {
-      _walk(root, Directory(entity.path), skillId, executablePaths, output);
+      _walk(
+        root,
+        Directory(entity.path),
+        skillId,
+        executablePaths,
+        excludedPaths,
+        output,
+      );
       continue;
     }
     if (type != FileSystemEntityType.file) {
       throw FormatException('Unsupported entity in bundled skill.');
     }
-    final relative = p.relative(entity.path, from: root.path);
-    final posix = p.posix.joinAll(p.split(relative));
     if (p.posix.isAbsolute(posix) ||
         p.posix.normalize(posix) != posix ||
         p.posix.split(posix).any((part) => part == '..')) {
@@ -278,6 +308,20 @@ bool isSafeManifestPath(String value) {
   if (p.posix.isAbsolute(value)) return false;
   if (p.posix.normalize(value) != value) return false;
   return !p.posix.split(value).any((part) => part == '..' || part == '.');
+}
+
+/// Whether [posixPath] is an excluded manifest path or lies inside one.
+///
+/// A manifest `exclude` entry names a file or a directory relative to the
+/// skill source; a directory excludes its whole subtree, so a skill's `test/`
+/// or `evals/` folder never reaches the embedded bundle.
+bool isExcludedBundledPath(String posixPath, Set<String> excludedPaths) {
+  for (final excluded in excludedPaths) {
+    if (posixPath == excluded || posixPath.startsWith('$excluded/')) {
+      return true;
+    }
+  }
+  return false;
 }
 
 String _required(Map<String, dynamic> row, String key) {

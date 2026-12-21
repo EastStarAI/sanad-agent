@@ -72,7 +72,11 @@ class SocketConnectionController {
   int _accessTokenRevision = 0;
   int _attemptRevision = -1;
   int? _connectedRevision;
-  String? _lastIncomingEventName;
+
+  /// One INFO line per streamed kind and model step, keyed by
+  /// `(kind, session_id, model_step_id ?? run_id)`.
+  final Set<(String, String, String)> _loggedStreamSteps = <(String, String, String)>{};
+  bool _dictationEventLogged = false;
   String? _lastOutgoingEventName;
 
   RelayEventHandler? onRelayEvent;
@@ -235,7 +239,8 @@ class SocketConnectionController {
   }
 
   Future<void> _connectInternal(int revision) async {
-    _lastIncomingEventName = null;
+    _loggedStreamSteps.clear();
+    _dictationEventLogged = false;
     _lastOutgoingEventName = null;
     if (!isLocalTransport && _authToken == null) {
       _logger.warning('[${hashCode}]: ⚠️ No auth token provided. Waiting...');
@@ -714,17 +719,24 @@ class SocketConnectionController {
     _logOutgoingSocketEvent(event, data);
   }
 
-  /// Events that may arrive hundreds of times per second.
+  /// Streamed reasoning surfaces whose payload is delta text.
   ///
-  /// A streamed answer is deltas; a dictation install is progress. Logging every
-  /// one of them produced 150-250 INFO lines/s during a model download, which
-  /// buries every other line and violates the project's clean-logging law, so
-  /// these log the first of each run instead of each event.
-  static const Set<String> _rateLimitedEventNames = {
+  /// They arrive hundreds of times per second, so each kind logs once per
+  /// model step instead of once per delta. Interleaved tool events and other
+  /// sessions never reset the budget; only a new model step or reconnect does.
+  static const Set<String> _streamedEventNames = {
     'thought_stream',
     'reasoning_stream',
-    'dictation_event',
   };
+
+  /// A dictation install is progress; logging every frame produced 150-250
+  /// INFO lines/s during a model download. It logs once per run, and any
+  /// non-stream event ends that run.
+  static const Set<String> _rateLimitedEventNames = {'dictation_event'};
+
+  /// Upper bound for remembered stream steps so a long-lived Client does not
+  /// grow this set without limit.
+  static const int _maxLoggedStreamSteps = 256;
 
   /// Outgoing events that repeat for the whole length of one action.
   ///
@@ -746,12 +758,16 @@ class SocketConnectionController {
         currentEventName = eventName.toString();
       }
 
-      if (_rateLimitedEventNames.contains(currentEventName)) {
-        if (_lastIncomingEventName == currentEventName) {
-          return;
-        }
+      if (_streamedEventNames.contains(currentEventName)) {
+        if (!_shouldLogStreamStep(currentEventName, data)) return;
+      } else if (_rateLimitedEventNames.contains(currentEventName)) {
+        if (_dictationEventLogged) return;
+        _dictationEventLogged = true;
+      } else {
+        // A non-stream event ends a dictation run, so the next install logs
+        // once again. It does not reset model-step stream budgets.
+        _dictationEventLogged = false;
       }
-      _lastIncomingEventName = currentEventName;
 
       final debugData = _formatDebugData(_boundedSocketLogData(event, data));
       _logger.info('$logMessage: $debugData');
@@ -783,6 +799,29 @@ class SocketConnectionController {
     } catch (_) {
       _logger.severe('Logging error for outgoing event');
     }
+  }
+
+  bool _shouldLogStreamStep(String eventName, dynamic data) {
+    final key = _streamLogKey(eventName, data);
+    if (!_loggedStreamSteps.add(key)) return false;
+    if (_loggedStreamSteps.length > _maxLoggedStreamSteps) {
+      _loggedStreamSteps.remove(_loggedStreamSteps.first);
+    }
+    return true;
+  }
+
+  (String, String, String) _streamLogKey(String eventName, dynamic data) {
+    final envelope = data is Map ? data : const <String, dynamic>{};
+    final nested = envelope['payload'];
+    final payload = nested is Map ? nested : const <String, dynamic>{};
+    String field(String key) {
+      final value = payload[key] ?? envelope[key];
+      return value is String ? value : '';
+    }
+
+    final modelStepId = field('model_step_id');
+    final step = modelStepId.isNotEmpty ? modelStepId : field('run_id');
+    return (eventName, field('session_id'), step);
   }
 
   Map<String, dynamic> _boundedSocketLogData(String event, dynamic data) {

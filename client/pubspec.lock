@@ -314,7 +314,7 @@ packages:
     source: hosted
     version: "2.0.8"
   fake_async:
-    dependency: transitive
+    dependency: "direct dev"
     description:
       name: fake_async
       sha256: "5368f224a74523e8d2e7399ea1638b37aecfca824a3cc4dfdf77bf1fa905ac44"
@@ -511,6 +511,14 @@ packages:
     description: flutter
     source: sdk
     version: "0.0.0"
+  gal:
+    dependency: "direct main"
+    description:
+      name: gal
+      sha256: "9351ffa766dc7c53604767f77220452566849c200b3b4bbf2832a4aaffba7294"
+      url: "https://pub.dev"
+    source: hosted
+    version: "3.0.2"
   get_it:
     dependency: "direct main"
     description:
@@ -668,6 +676,13 @@ packages:
     description: flutter
     source: sdk
     version: "0.0.0"
+  interactive_keyboard_dismiss:
+    dependency: "direct main"
+    description:
+      path: "third_party/interactive_keyboard_dismiss"
+      relative: true
+    source: path
+    version: "0.1.2+1"
   intl:
     dependency: "direct main"
     description:
@@ -773,7 +788,7 @@ packages:
     source: hosted
     version: "1.9.1"
   markdown:
-    dependency: transitive
+    dependency: "direct main"
     description:
       name: markdown
       sha256: ee85086ad7698b42522c6ad42fe195f1b9898e4d974a1af4576c1a3a176cada9
@@ -1175,7 +1190,7 @@ packages:
       path: "../release/contract"
       relative: true
     source: path
-    version: "1.0.28"
+    version: "1.0.29"
   screen_retriever:
     dependency: transitive
     description:

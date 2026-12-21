@@ -4,6 +4,8 @@
 /// conversation events refactor plan.
 library;
 
+import 'dart:convert';
+
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/data/mappers/unified_device_mapper.dart';
@@ -591,6 +593,43 @@ void main() {
       expect(events.single.toolInput, {'command': 'pwd'});
     });
 
+    test('tool_use history rows preserve daemon status with running fallback', () {
+      final events = mapper.mapHistory([
+        {
+          'type': 'tool_use',
+          'tool': 'search_grep',
+          'tool_call_id': 'call-done',
+          'status': 'done',
+        },
+        {
+          'type': 'tool_use',
+          'tool': 'web_fetch',
+          'tool_call_id': 'call-running',
+          'status': 'running',
+        },
+        {
+          'type': 'tool_use',
+          'tool': 'web_search',
+          'tool_call_id': 'call-legacy',
+        },
+        {
+          'type': 'tool_use',
+          'tool_call_id': 'call-metadata-done',
+          'metadata': {
+            'tool': 'search_glob',
+            'status': 'done',
+          },
+        },
+      ]);
+
+      expect(events.map((e) => e.status), [
+        EventStatus.done,
+        EventStatus.running,
+        EventStatus.running,
+        EventStatus.done,
+      ]);
+    });
+
     test('maps tool_result from history', () {
       final history = [
         {
@@ -1162,6 +1201,71 @@ void main() {
       expect(state.events.first.toolOutput, '4');
     });
 
+    test('fresh-open mid-batch history keeps a finished sibling done and an executing sibling running', () {
+      final events = mapper.mapHistory([
+        {
+          'type': 'tool_use',
+          'tool': 'search_grep',
+          'tool_call_id': 'call-fast',
+          'run_id': 'run-parallel',
+          'status': 'done',
+          'created_at': '2026-07-02T10:01:01.000Z',
+        },
+        {
+          'type': 'tool_use',
+          'tool': 'web_fetch',
+          'tool_call_id': 'call-slow',
+          'run_id': 'run-parallel',
+          'status': 'running',
+          'created_at': '2026-07-02T10:01:02.000Z',
+        },
+      ]);
+
+      state.setHistory(events);
+
+      expect(state.events.map((e) => e.status), [
+        EventStatus.done,
+        EventStatus.running,
+      ]);
+      expect(state.events.map((e) => e.toolName), [
+        'search_grep',
+        'web_fetch',
+      ]);
+    });
+
+    test('done hydrated tool_use folds a later done tool_result and keeps its output', () {
+      final events = mapper.mapHistory([
+        {
+          'type': 'tool_use',
+          'tool': 'search_grep',
+          'input': {'pattern': 'needle'},
+          'tool_call_id': 'call-fold-1',
+          'run_id': 'run-fold',
+          'status': 'done',
+          'started_at': '2026-07-02T10:01:01.000Z',
+          'created_at': '2026-07-02T10:01:01.000Z',
+        },
+        {
+          'type': 'tool_result',
+          'tool': 'search_grep',
+          'tool_call_id': 'call-fold-1',
+          'run_id': 'run-fold',
+          'status': 'done',
+          'output': 'needle.txt:1:match',
+          'created_at': '2026-07-02T10:01:03.000Z',
+        },
+      ]);
+
+      state.setHistory(events);
+
+      expect(state.events, hasLength(1));
+      final merged = state.events.single;
+      expect(merged.status, EventStatus.done);
+      expect(merged.toolName, 'search_grep');
+      expect(merged.toolInput, {'pattern': 'needle'});
+      expect(merged.toolOutput, 'needle.txt:1:match');
+    });
+
     test('tool_use and tool_result merge preserves error status and typed text', () {
       final toolUseEvent = CanonicalEvent(
         id: 'tool_call_err_1',
@@ -1532,6 +1636,122 @@ void main() {
       );
 
       expect(state.isEmpty, isFalse);
+    });
+  });
+
+  // ──────────────────────────────────────────────────────────────────────────
+  // Stop-class tool result envelope
+  // ──────────────────────────────────────────────────────────────────────────
+
+  group('Stop-class tool result envelope', () {
+    const phrase = 'Command cancelled by user.';
+    final envelope = jsonEncode({
+      'isError': true,
+      'output': phrase,
+      'duration_ms': 3400,
+      'terminal_reason': 'cancelled_by_user',
+    });
+
+    CanonicalEvent toolEvent({
+      required String name,
+      required dynamic output,
+      EventStatus status = EventStatus.cancelled,
+    }) {
+      return CanonicalEvent(
+        id: 'tool-envelope',
+        kind: EventKind.toolCall,
+        status: status,
+        timestamp: DateTime(2026, 1, 1),
+        tool: {
+          'name': name,
+          'output': output,
+          'isError': false,
+        },
+      );
+    }
+
+    test('non-shell tool output unwraps a JSON envelope to its output phrase', () {
+      final event = toolEvent(name: 'file_read', output: envelope);
+
+      expect(event.toolOutput, phrase);
+    });
+
+    test('non-shell tool output unwraps a decoded envelope map', () {
+      final event = toolEvent(
+        name: 'web_search',
+        output: jsonDecode(envelope),
+      );
+
+      expect(event.toolOutput, phrase);
+    });
+
+    test('shell_execute keeps the raw envelope for the terminal tile', () {
+      final event = toolEvent(name: 'shell_execute', output: envelope);
+
+      expect(event.toolOutput, envelope);
+    });
+
+    test('ordinary non-shell output is unchanged', () {
+      final event = toolEvent(
+        name: 'file_read',
+        output: 'file content',
+        status: EventStatus.done,
+      );
+
+      expect(event.toolOutput, 'file content');
+    });
+
+    test('non-envelope JSON output missing envelope keys is unchanged', () {
+      final partial = jsonEncode({
+        'isError': true,
+        'output': phrase,
+      });
+      final event = toolEvent(name: 'file_read', output: partial);
+
+      expect(event.toolOutput, partial);
+    });
+
+    test('ordinary large JSON output without envelope keys is unchanged', () {
+      final large = jsonEncode({
+        'items': List.generate(
+          2000,
+          (index) => {'id': index, 'value': 'x' * 64},
+        ),
+      });
+      expect(large.length, greaterThan(100000));
+      final event = toolEvent(
+        name: 'file_read',
+        output: large,
+        status: EventStatus.done,
+      );
+
+      expect(identical(event.toolOutput, large), isTrue);
+    });
+
+    test('malformed brace-prefixed output without envelope keys is unchanged', () {
+      const malformed = '{not-json payload';
+      final event = toolEvent(name: 'file_read', output: malformed);
+
+      expect(identical(event.toolOutput, malformed), isTrue);
+    });
+
+    test('decoded map without envelope keys is unchanged', () {
+      final map = {'output': phrase, 'isError': true};
+      final event = toolEvent(name: 'file_read', output: map);
+
+      expect(identical(event.toolOutput, map), isTrue);
+    });
+
+    test('envelope with reordered keys still unwraps', () {
+      final reordered = jsonEncode({
+        'terminal_reason': 'agent_interrupted',
+        'duration_ms': 0,
+        'output': phrase,
+        'isError': true,
+      });
+      final event = toolEvent(name: 'web_fetch', output: reordered);
+
+      expect(event.toolOutput, phrase);
     });
   });
 }

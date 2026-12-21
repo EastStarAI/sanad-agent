@@ -18,6 +18,7 @@ typedef RuntimeNoticeEmitter =
       required String providerInstanceId,
       required Duration retryAfter,
       int? limit,
+      DateTime? usageHoldUntil,
     });
 
 /// A transparent [LLMAdapter] wrapper that enforces a per-instance rate limit
@@ -117,7 +118,12 @@ class RateLimitedLLMAdapter
     if (scope != null && !scope.isPublicationOpen) {
       throw ProviderRequestCancelledException(operation: 'rate_limit_wait');
     }
-    if (!limiter.isLimited(providerInstanceId, requestsPerMinute)) {
+    // A validated usage-window hold is durable provider state and is enforced
+    // even when the local RPM limit is disabled: a closed account window is
+    // not local throughput.
+    final hold = limiter.usageHold(providerInstanceId);
+    if (hold == null &&
+        !limiter.isLimited(providerInstanceId, requestsPerMinute)) {
       return;
     }
     // Fast path: if a slot is immediately available, take it without emitting.
@@ -129,7 +135,13 @@ class RateLimitedLLMAdapter
       await onRateLimited!(
         providerInstanceId: providerInstanceId,
         retryAfter: probe.retryAfter,
-        limit: requestsPerMinute,
+        // A hold describes the provider's own window, so no local
+        // requests-per-minute limit is claimed for it, and its typed deadline
+        // is carried through so admission never shows a relative countdown.
+        limit: hold == null ? requestsPerMinute : null,
+        usageHoldUntil: hold == null
+            ? null
+            : limiter.usageHoldUntil(providerInstanceId),
       );
     }
     final scopeCancel = scope?.whenCancelled;
@@ -138,12 +150,18 @@ class RateLimitedLLMAdapter
       providerInstanceId,
       requestsPerMinute,
       cancelToken: mergedCancel,
+      isCancelled: scope == null ? null : () => !scope.isPublicationOpen,
     );
     if (permit.cancelled) {
       if (scope != null && !scope.isPublicationOpen) {
         throw ProviderRequestCancelledException(operation: 'rate_limit_wait');
       }
       throw RateLimitCancelled(providerInstanceId);
+    }
+    // A granted slot still must not send once the owner cancelled (for example
+    // a title request whose budget expired while the window opened).
+    if (scope != null && !scope.isPublicationOpen) {
+      throw ProviderRequestCancelledException(operation: 'rate_limit_wait');
     }
   }
 

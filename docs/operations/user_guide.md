@@ -399,7 +399,7 @@ The interactive REPL intercepts slash commands locally without consuming LLM tur
 | `/model` | Show active model, list options (`/model list`), or switch (`/model switch <name>`) |
 | `/session` | View session details, start new session (`/session new`), or view history |
 | `/skills` | List bundled and user-installed agent skills |
-| `/mcp` | List configured Model Context Protocol (MCP) servers and status |
+| `/mcp` | Removed; use `sanad mcp list` in a shell to list configured MCP servers |
 | `/compact` | Trigger context compaction to prune conversation history while preserving context |
 | `/steer <instruction>` | Redirect agent execution mid-turn at the next safe step boundary |
 | `/queue <instruction>` | Queue a prompt to execute immediately after the current turn finishes |
@@ -547,8 +547,10 @@ secrets, and the Device Credential without asking again.
 ## Included skills
 
 Every source or standalone Agent run installs the product-managed
-`skill-creator`, `find-skills`, and `agent-browser` packages into the active
-Sanad Home. The standalone download remains one executable and does not fetch
+`skill-creator`, `find-skills`, `agent-browser`, `sanad-orchestrator`,
+`sanad-planner`, `sanad-delegate`, and `delegate-task-supervisor` packages into the active
+Sanad Home (the supervisor package ships without its `test/` and `evals/`
+folders). The standalone download remains one executable and does not fetch
 these skills from the network. Worktree and test runs use their isolated Homes.
 
 Agent updates reconcile included skills only when the embedded bundle changes.

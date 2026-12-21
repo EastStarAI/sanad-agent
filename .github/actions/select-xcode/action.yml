@@ -1,0 +1,7 @@
+name: Select pinned Xcode
+description: Selects an installed Xcode that satisfies client/release/ios/sdk-requirement.txt, exports DEVELOPER_DIR, and fails closed when the runner image has no qualifying Xcode.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: bash client/release/ios/select_xcode.sh

@@ -81,7 +81,7 @@ void main() {
     for (final finder in <Finder>[
       find.byKey(const Key('provider_form_submit')),
       find.byKey(const Key('provider_form_back_to_list')),
-      find.text('Cancel'),
+      find.byKey(const Key('provider_form_cancel')),
     ]) {
       expect(finder, findsOneWidget);
       final rect = tester.getRect(finder);
@@ -109,7 +109,7 @@ void main() {
     expect(tester.takeException(), isNull);
     final submit = tester.getRect(find.byKey(const Key('provider_form_submit')));
     final backToList = tester.getRect(find.byKey(const Key('provider_form_back_to_list')));
-    final cancel = tester.getRect(find.text('Cancel'));
+    final cancel = tester.getRect(find.byKey(const Key('provider_form_cancel')));
 
     // One row: identical vertical center for every footer action.
     expect(submit.center.dy, moreOrLessEquals(backToList.center.dy, epsilon: 0.5));

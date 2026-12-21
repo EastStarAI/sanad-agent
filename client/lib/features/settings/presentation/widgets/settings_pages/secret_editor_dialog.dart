@@ -4,6 +4,7 @@ import 'package:sanad_client/features/settings/presentation/bloc/secrets_cubit.d
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 import 'secrets_failure_text.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 /// The Add / Replace dialog for one stored secret (Task 140 C2, K3, K4).
 ///
@@ -139,6 +140,7 @@ class _SecretEditorDialogState extends State<SecretEditorDialog> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               TextField(
+                cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
                 key: const Key('secret_name_input'),
                 controller: _nameController,
                 autofocus: !_isReplace,
@@ -153,6 +155,7 @@ class _SecretEditorDialogState extends State<SecretEditorDialog> {
               ),
               const SizedBox(height: 12),
               TextField(
+                cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
                 key: const Key('secret_description_input'),
                 controller: _descriptionController,
                 maxLength: SecretsClient.maxDescriptionLength,
@@ -162,6 +165,7 @@ class _SecretEditorDialogState extends State<SecretEditorDialog> {
               ),
               const SizedBox(height: 4),
               TextField(
+                cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
                 key: const Key('secret_value_input'),
                 controller: _valueController,
                 obscureText: !_showValue,

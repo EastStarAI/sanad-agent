@@ -8,6 +8,7 @@ import '../../core/models/message.dart';
 import '../../core/models/agent_response.dart';
 import '../../core/models/tool_call.dart';
 import '../../core/models/llm_provider_state.dart';
+import '../../capabilities/image/image_preparation.dart';
 import '../../capabilities/models/tool_schema.dart';
 import 'llm_adapter.dart';
 import '../../core/di.dart';
@@ -814,7 +815,7 @@ class BaseAnthropicAdapter
   ///    same-role messages are merged.
   List<Map<String, dynamic>> _buildAnthropicMessages(
     List<Message> history, {
-    Map<String, String>? verifiedAttachments,
+    Map<String, PreparedImage>? verifiedAttachments,
     required LLMRequestOptions options,
     required String resolvedModel,
   }) {
@@ -889,19 +890,14 @@ class BaseAnthropicAdapter
             attachmentStore: options.attachmentStore,
           );
           for (final att in partition.safeImages) {
-            final b64 =
-                verifiedAttachments?[att.id] ??
-                ToolResultWireCodec.userAttachmentBase64(
-                  att,
-                  preloadedBase64: verifiedAttachments,
-                );
-            if (b64 != null) {
+            final prepared = verifiedAttachments?[att.id];
+            if (prepared != null) {
               userParts.add({
                 'type': 'image',
                 'source': {
                   'type': 'base64',
-                  'media_type': att.mimeType,
-                  'data': b64,
+                  'media_type': prepared.mimeType,
+                  'data': prepared.base64,
                 },
               });
             }
@@ -1069,6 +1065,7 @@ class BaseAnthropicAdapter
         await ToolResultWireCodec.loadVerifiedUserAttachments(
           history,
           attachmentStore: options.attachmentStore,
+          preparationContext: options.imagePreparationContext,
         );
 
     // Extract system messages.

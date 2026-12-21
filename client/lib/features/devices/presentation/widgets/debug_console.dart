@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import 'package:sanad_client/core/presentation/state/app_log_store.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 class DebugConsole extends StatefulWidget {
   final VoidCallback onClose;
@@ -68,7 +69,7 @@ class _DebugConsoleState extends State<DebugConsole> {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(
-                    'Debug Console',
+                    AppLocalizations.of(context)!.debugConsole,
                     style: TextStyle(
                       color: Theme.of(context).colorScheme.onSurface,
                       fontWeight: FontWeight.bold,
@@ -80,7 +81,9 @@ class _DebugConsoleState extends State<DebugConsole> {
                         IconButton(
                           icon: Icon(Icons.arrow_downward, color: Theme.of(context).colorScheme.primary, size: 16),
                           onPressed: _scrollToBottom,
-                          tooltip: 'Scroll to Bottom',
+                          tooltip: AppLocalizations.of(
+                            context,
+                          )!.scrollToBottom,
                         ),
                       const SizedBox(width: 8),
                       IconButton(

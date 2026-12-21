@@ -1,10 +1,11 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
-import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/core/presentation/activity/activity_dots_indicator.dart';
 
 class WebToolTile extends StatelessWidget {
   final CanonicalEvent event;
@@ -71,7 +72,8 @@ class WebToolTile extends StatelessWidget {
           if (query.toString().isNotEmpty) ...[
             RichText(
               text: TextSpan(
-                style: AppTypography.text(context,
+                style: AppTypography.text(
+                  context,
                   fontSize: 13,
                   color: Theme.of(context).colorScheme.onSurface,
                 ),
@@ -95,7 +97,8 @@ class WebToolTile extends StatelessWidget {
           if (url.toString().isNotEmpty) ...[
             RichText(
               text: TextSpan(
-                style: AppTypography.text(context,
+                style: AppTypography.text(
+                  context,
                   fontSize: 13,
                   color: Theme.of(context).colorScheme.onSurface,
                 ),
@@ -119,14 +122,15 @@ class WebToolTile extends StatelessWidget {
           Row(
             children: [
               const SizedBox(
-                width: 14,
-                height: 14,
-                child: AppProgressIndicator(strokeWidth: 2),
+                width: kActivityDotsInlineSize,
+                height: kActivityDotsInlineSize,
+                child: ActivityDotsIndicator(),
               ),
               const SizedBox(width: 12),
               Text(
                 statusText,
-                style: AppTypography.text(context,
+                style: AppTypography.text(
+                  context,
                   fontSize: 12,
                   color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),
                 ),
@@ -149,7 +153,10 @@ class WebToolTile extends StatelessWidget {
         border: Border.all(color: errorColor.withValues(alpha: 0.2)),
       ),
       child: Text(
-        event.text.isNotEmpty ? event.text : (event.toolOutput?.toString() ?? 'Web operation failed.'),
+        event.text.isNotEmpty
+            ? event.text
+            : (event.toolOutput?.toString() ??
+                  AppLocalizations.of(context)!.webOperationFailed),
         style: AppTypography.mono(fontSize: 11, color: errorColor),
       ),
     );
@@ -195,7 +202,8 @@ class WebToolTile extends StatelessWidget {
         if (query.toString().isNotEmpty) ...[
           RichText(
             text: TextSpan(
-              style: AppTypography.text(context,
+              style: AppTypography.text(
+                context,
                 fontSize: 13,
                 color: Theme.of(context).colorScheme.onSurface,
               ),
@@ -217,7 +225,7 @@ class WebToolTile extends StatelessWidget {
           const SizedBox(height: 8),
         ],
         Text(
-          'Search Results',
+          AppLocalizations.of(context)!.webSearchResults,
           style: AppTypography.text(context,
             color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
             fontSize: 11,
@@ -255,7 +263,8 @@ class WebToolTile extends StatelessWidget {
                       onTap: () => _launchUrl(url),
                       child: Text(
                         title,
-                        style: AppTypography.text(context,
+                        style: AppTypography.text(
+                          context,
                           fontSize: 14,
                           fontWeight: FontWeight.bold,
                           color: Theme.of(context).colorScheme.primary,
@@ -268,7 +277,8 @@ class WebToolTile extends StatelessWidget {
                       url,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: AppTypography.text(context,
+                      style: AppTypography.text(
+                        context,
                         fontSize: 11,
                         color: Theme.of(context).colorScheme.onSurfaceVariant.withValues(alpha: 0.6),
                       ),
@@ -277,7 +287,8 @@ class WebToolTile extends StatelessWidget {
                       const SizedBox(height: 4),
                       Text(
                         snippet,
-                        style: AppTypography.text(context,
+                        style: AppTypography.text(
+                          context,
                           fontSize: 12,
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
@@ -308,7 +319,7 @@ class WebToolTile extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Text(
-          'Fetched Pages',
+          AppLocalizations.of(context)!.webFetchedPages,
           style: AppTypography.text(context,
             color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
             fontSize: 11,
@@ -318,7 +329,8 @@ class WebToolTile extends StatelessWidget {
         const SizedBox(height: 4),
         if (resultsList.isEmpty)
           Text(
-            output?.toString() ?? 'No fetch output available.',
+            output?.toString() ??
+                AppLocalizations.of(context)!.webNoFetchOutput,
             style: AppTypography.text(context, fontSize: 13),
           )
         else
@@ -358,7 +370,8 @@ class WebToolTile extends StatelessWidget {
                               url,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: AppTypography.text(context,
+                              style: AppTypography.text(
+                                context,
                                 fontSize: 13,
                                 fontWeight: FontWeight.bold,
                                 color: Theme.of(context).colorScheme.primary,
@@ -369,7 +382,7 @@ class WebToolTile extends StatelessWidget {
                         ),
                         const SizedBox(width: 8),
                         Text(
-                          'HTTP $code',
+                          AppLocalizations.of(context)!.httpStatus(code),
                           style: AppTypography.text(context,
                             fontSize: 11,
                             fontWeight: FontWeight.bold,
@@ -398,7 +411,7 @@ class WebToolTile extends StatelessWidget {
       children: [
         if (input != null) ...[
           Text(
-            'Input Parameters',
+            AppLocalizations.of(context)!.inputParameters,
             style: AppTypography.text(context,
               color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.24),
               fontSize: 10,
@@ -413,7 +426,7 @@ class WebToolTile extends StatelessWidget {
           const SizedBox(height: 8),
         ],
         Text(
-          'Output Result',
+          AppLocalizations.of(context)!.outputResult,
           style: AppTypography.text(context,
             color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.24),
             fontSize: 10,

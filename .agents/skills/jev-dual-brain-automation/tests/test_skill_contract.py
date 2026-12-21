@@ -27,7 +27,7 @@ class SkillContractTest(unittest.TestCase):
             self.assertIn(phrase.lower(), self.skill.lower())
 
     def test_skill_routes_sanad_details_to_client_tester(self):
-        self.assertIn("Sanad Client Tester", self.skill)
+        self.assertIn("Sanad Tester", self.skill)
         self.assertIn("references/jev-conversation-automation.md", self.skill)
         self.assertFalse((SCRIPTS / "dual_brain_sanad_ui.py").exists())
         self.assertFalse((SCRIPTS / "sanad_conversation_workflow.py").exists())

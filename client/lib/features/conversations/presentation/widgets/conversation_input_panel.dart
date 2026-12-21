@@ -7,6 +7,7 @@ import 'package:sanad_client/features/devices/presentation/bloc/device_capabilit
 import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_state.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/conversation_draft.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_conversation_cache_snapshot.dart';
@@ -37,9 +38,14 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 class ConversationInputPanel extends StatefulWidget {
-  final void Function(String, {MessageDeliveryIntent intent}) onSendMessage;
+  final void Function(
+    String, {
+    MessageDeliveryIntent intent,
+    SendLatencyStamp? sendStamp,
+  }) onSendMessage;
   final VoidCallback? onStop;
   final String? sessionId;
 
@@ -89,6 +95,7 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
   final Set<String> _runtimeActionsInFlight = <String>{};
   String? _boundDeviceId;
   String? _observedPendingRequestId;
+  MessageDeliveryIntent _lastSendIntent = MessageDeliveryIntent.auto;
   bool _isDragging = false;
 
   @override
@@ -197,7 +204,7 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
       runtimeNotice: state.runtimeNotice,
       executionSnapshot: state.executionSnapshot,
       attentionState: state.attentionState,
-      isAwaitingMessageAcceptance: state.isAwaitingMessageAcceptance,
+      isAwaitingMessageAcceptance: state.isAwaitingMessageAcceptance || state.isSubmittingMessage,
       queuedMessages: state.queuedMessages,
       queuedMutationRequestIds: state.queuedMutationRequestIds,
     );
@@ -250,17 +257,27 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
   }
 
   void _setPendingAcceptance(String? requestId) {
-    _inputCubit.setMessageAcceptancePending(requestId?.trim().isNotEmpty == true);
+    final pending = requestId?.trim().isNotEmpty == true;
+    // A draft snapshot/rebind cannot clear the sending state while the
+    // attachment admission is still in flight; the cubit owns that window.
+    if (!pending && _inputCubit.state.isSubmittingMessage) return;
+    _inputCubit.setMessageAcceptancePending(pending);
   }
 
   void _handleSendAttempt(
     ConversationInputAgentSlice agentSlice,
     ConversationInputSlice inputSlice, {
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    SendLatencyStamp? sendStamp,
   }) {
-    if (inputSlice.isAwaitingMessageAcceptance) return;
+    if (inputSlice.isAwaitingMessageAcceptance || _inputCubit.state.isSubmittingMessage) return;
+    if (_inputCubit.state.draftAttachments.any(
+      (attachment) => attachment.status != DraftAttachmentStatus.ready,
+    )) {
+      return;
+    }
     if (!_validateSelections(agentSlice, inputSlice)) return;
-    unawaited(_sendAfterDictation(intent: intent));
+    unawaited(_sendAfterDictation(intent: intent, sendStamp: sendStamp));
   }
 
   /// Sends the composer text, but never while dictation is still capturing.
@@ -270,6 +287,7 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
   /// *before* the user spoke and their words are silently dropped.
   Future<void> _sendAfterDictation({
     required MessageDeliveryIntent intent,
+    SendLatencyStamp? sendStamp,
   }) async {
     if (_awaitingDictation) return;
     final dictation = _dictationOrNull();
@@ -289,8 +307,8 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
 
     final dispatchExport = _chatController.exportForDispatch();
     final text = dispatchExport.plainText.trim();
-    if (text.isEmpty) return;
-    await _dispatchComposerText(text, intent: intent);
+    if (text.isEmpty && _inputCubit.state.draftAttachments.isEmpty) return;
+    await _dispatchComposerText(text, intent: intent, sendStamp: sendStamp);
   }
 
   /// The dictation cubit, when this host provides one.
@@ -308,6 +326,7 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
   Future<void> _dispatchComposerText(
     String text, {
     required MessageDeliveryIntent intent,
+    SendLatencyStamp? sendStamp,
   }) async {
     final invocation = SkillComposerUtils.parseLeadingRuntimeInvocation(text);
     if (invocation != null) {
@@ -327,8 +346,9 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
 
     _draftSaveDebouncer?.cancel();
     _saveDraftNow();
+    _lastSendIntent = intent;
     _setPendingAcceptance('dispatching');
-    widget.onSendMessage(text, intent: intent);
+    widget.onSendMessage(text, intent: intent, sendStamp: sendStamp);
     _slashCommandsCubit.clear();
   }
 
@@ -779,8 +799,9 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
                                 dimTextColor: dimTextColor,
                                 chipBgColor: chipBgColor,
                                 onSelectSlashSuggestion: _selectSlashSuggestion,
-                                onSendAttempt: ({intent = MessageDeliveryIntent.auto}) =>
-                                    _handleSendAttempt(agentSlice, inputSlice, intent: intent),
+                                onSendAttempt: ({intent = MessageDeliveryIntent.auto, sendStamp}) =>
+                                    _handleSendAttempt(agentSlice, inputSlice, intent: intent, sendStamp: sendStamp),
+                                lastSendIntent: _lastSendIntent,
                                 onStop: widget.onStop,
                                 sessionId: widget.sessionId,
                                 onConfirmFullAccess: _confirmFullAccess,
@@ -850,7 +871,7 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
         child: ClipRRect(
           borderRadius: BorderRadius.circular(12),
           child: isBlurEnabled
-              ? BackdropFilter(
+              ? GlassBackdropFilter(
                   filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
                   child: Container(
                     decoration: decoration,

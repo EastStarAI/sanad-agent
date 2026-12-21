@@ -20,6 +20,7 @@ import { TERMINAL_STATUSES } from '../supervisor-events.mjs';
 import { parseIsoMillis, readResultDigest, writeJsonAtomic } from '../supervisor-core.mjs';
 import { recordIdentity } from '../supervisor-registry.mjs';
 import { planLaunchRetry } from '../supervisor-retry.mjs';
+import { clockNowMs, testClockEnabled } from '../supervisor-test-clock.mjs';
 import {
   GROUP_SIGNALS_SUPPORTED,
   signalTaskProcess,
@@ -131,13 +132,14 @@ function lastDiagnosticLine(path) {
       at: new Date().toISOString(),
       exitCode: code,
       signal,
-      elapsedMs: startedAtMs == null ? null : Math.max(0, Date.now() - startedAtMs),
+      elapsedMs: startedAtMs == null ? null : Math.max(0, clockNowMs() - startedAtMs),
       backoffMs: plan.delayMs,
       cause: 'daemon_unavailable',
     };
     state.launchRetries = [...(state.launchRetries ?? []), attempt];
     ctx.notice(task, 'launch_retry', { ...attempt, maxAttempts: plan.maxAttempts });
-    const resumeAt = new Date(Date.now() + plan.delayMs).toISOString();
+    const retryAtMs = clockNowMs() + plan.delayMs;
+    const resumeAt = new Date(retryAtMs).toISOString();
     ctx.transition(task, 'queued', {
       pid: null,
       cause: 'daemon_unavailable',
@@ -146,12 +148,34 @@ function lastDiagnosticLine(path) {
       error: `spawn exited ${code} before a healthy daemon answered; relaunch`
         + ` ${plan.attempt}/${plan.maxAttempts} in ${plan.delayMs}ms`,
     });
-    const timer = setTimeout(() => {
+    const fire = () => {
       ctx.launchRetryTimers.delete(task.id);
       if (ctx.settled.has(task.id)) return;
       if (ctx.manifest.tasks[task.id]?.status !== 'queued') return;
       launchAvailable();
-    }, plan.delayMs);
+    };
+    if (testClockEnabled()) {
+      // A frozen fixture clock is the eligibility barrier: poll the seam until
+      // the fixture advances to the retry deadline, then run the same relaunch.
+      const poll = () => {
+        if (ctx.settled.has(task.id) || ctx.manifest.tasks[task.id]?.status !== 'queued') {
+          ctx.launchRetryTimers.delete(task.id);
+          return;
+        }
+        if (clockNowMs() < retryAtMs) {
+          const next = setTimeout(poll, 20);
+          if (typeof next.unref === 'function') next.unref();
+          ctx.launchRetryTimers.set(task.id, next);
+          return;
+        }
+        fire();
+      };
+      const timer = setTimeout(poll, 20);
+      if (typeof timer.unref === 'function') timer.unref();
+      ctx.launchRetryTimers.set(task.id, timer);
+      return;
+    }
+    const timer = setTimeout(fire, plan.delayMs);
     ctx.launchRetryTimers.set(task.id, timer);
   };
 
@@ -194,7 +218,7 @@ function lastDiagnosticLine(path) {
       : planLaunchRetry({
         exitCode: code,
         startedAtMs: parseIsoMillis(launchState.startedAt),
-        endedAtMs: Date.now(),
+        endedAtMs: clockNowMs(),
         attempts: (launchState.launchRetries ?? []).length,
         maxAttempts: ctx.autoRetry.launchMaxAttempts,
         backoffMs: ctx.autoRetry.launchBackoffMs,
@@ -387,6 +411,10 @@ function lastDiagnosticLine(path) {
           result: digest,
         },
       ];
+      // A continued attempt resends no route flags, so a result naming another
+      // route is the only local evidence of a switch. The shared owner journals
+      // both ends and keeps the change visible in status.
+      ctx.recordRouteChange(task, { attempt: attemptNumber, digest, finishedAt });
       ctx.persist();
     }
 
@@ -474,7 +502,7 @@ function lastDiagnosticLine(path) {
         // A task waiting out its launch backoff is not ready yet; starting it
         // early would turn every other settlement into a retry bypass.
         const retryAt = parseIsoMillis(taskState.launchRetryAt);
-        if (retryAt != null && retryAt > Date.now()) continue;
+        if (retryAt != null && retryAt > clockNowMs()) continue;
         launchTask(task);
       }
     }

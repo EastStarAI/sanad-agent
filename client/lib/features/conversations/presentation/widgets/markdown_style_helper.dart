@@ -10,6 +10,18 @@ import 'package:sanad_client/shared/widgets/copy_button.dart';
 /// Centralized helper for generating consistent Markdown style sheets and
 /// element builders across conversation widgets (e.g. UserMessageTile, EventTile).
 class MarkdownStyleHelper {
+  /// Effective style sheet matching `MarkdownBody` defaults: the material
+  /// fallback style (fromTheme + ambient textScaler) merged with the app style.
+  static MarkdownStyleSheet effectiveStyleSheet(
+    BuildContext context, {
+    bool isFinal = true,
+  }) {
+    final base = MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+      textScaler: MediaQuery.textScalerOf(context),
+    );
+    return base.merge(getStyleSheet(context, isFinal: isFinal));
+  }
+
   /// Builds a [MarkdownStyleSheet] configured with the app's standard typography and colors.
   static MarkdownStyleSheet getStyleSheet(
     BuildContext context, {
@@ -151,8 +163,32 @@ class AppCodeBlock extends StatelessWidget {
 /// Custom builder for inline code and multiline fallback blocks in Markdown text.
 class AppInlineCodeBuilder extends MarkdownElementBuilder {
   final BuildContext context;
+  final bool? hasRtlText;
+  final double? maxWidth;
 
-  AppInlineCodeBuilder(this.context);
+  AppInlineCodeBuilder(this.context, {this.hasRtlText, this.maxWidth});
+
+  static double _measureTextWidth(String text, TextStyle style) {
+    final painter = TextPainter(
+      text: TextSpan(text: text, style: style),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+    final width = painter.width;
+    painter.dispose();
+    return width;
+  }
+
+  Widget _buildBidiSafeSpan(String text, TextStyle codeStyle, Color backgroundColor) {
+    final codeIsRtl = TextUtils.getTextDirection(text) == TextDirection.rtl;
+    final codeText = codeIsRtl ? '\u00A0$text\u00A0' : '\u2066\u00A0$text\u00A0\u2069';
+    return Text.rich(
+      TextSpan(
+        text: codeText,
+        style: codeStyle.copyWith(backgroundColor: backgroundColor),
+      ),
+    );
+  }
 
   @override
   Widget? visitElementAfter(md.Element element, TextStyle? preferredStyle) {
@@ -192,24 +228,67 @@ class AppInlineCodeBuilder extends MarkdownElementBuilder {
     final textColor = theme.colorScheme.codeColor;
     const fontSize = 12.0;
 
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 2.0),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 5.0, vertical: 1.5),
-        decoration: BoxDecoration(
-          color: backgroundColor,
-          borderRadius: BorderRadius.circular(4),
-          border: Border.all(color: borderColor, width: 0.5),
-        ),
-        child: Text(
-          text,
-          textDirection: TextDirection.ltr,
-          style: AppTypography.mono(
-            color: textColor,
-            fontSize: fontSize,
-            fontWeight: FontWeight.w500,
+    final codeStyle = AppTypography.mono(
+      color: textColor,
+      fontSize: fontSize,
+      fontWeight: FontWeight.w500,
+    );
+
+    // Flutter 3.47 lays multiple WidgetSpan placeholders out in source order
+    // inside bidi paragraphs, which reorders inline code chips in RTL text.
+    // Keep RTL inline code inside the paragraph's own TextSpan flow instead;
+    // Arabic-direction code follows the paragraph's RTL order, while LTR code
+    // is isolated with LRI/PDI so leading punctuation stays on the left, and
+    // NBSP preserves horizontal padding. LTR-only messages keep the rounded
+    // WidgetSpan chip unchanged.
+    final useBidiSafeSpan = hasRtlText ?? (Directionality.maybeOf(context) == TextDirection.rtl);
+    if (useBidiSafeSpan) {
+      return _buildBidiSafeSpan(text, codeStyle, backgroundColor);
+    }
+
+    // Inline code chips are WidgetSpans laid out as a single line. A chip
+    // wider than the paragraph previously wrapped inside its own Text while
+    // MarkdownStyleHelper's paragraph strut forced a fixed line height, so
+    // the wrapped chip overlapped the following text line. Fall back to the
+    // inline TextSpan flow whenever the chip cannot fit on one line.
+    const chipInset = 15.0;
+    final estimatedChipWidth = _measureTextWidth(text, codeStyle) + chipInset;
+    final availableWidth = maxWidth;
+    final fitsOnOneLine =
+        availableWidth == null || !availableWidth.isFinite || estimatedChipWidth <= availableWidth - 4;
+    if (!fitsOnOneLine) {
+      return _buildBidiSafeSpan(text, codeStyle, backgroundColor);
+    }
+
+    // Every inline builder result must stay a Text so MarkdownBuilder merges
+    // it into the surrounding paragraph's single rich text. Any other widget
+    // becomes a separate Wrap child, which breaks text flow around the chip
+    // and centers single-line neighbors against a multi-line sibling.
+    return Text.rich(
+      TextSpan(
+        children: [
+          WidgetSpan(
+            alignment: PlaceholderAlignment.middle,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2.0),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 5.0, vertical: 1.5),
+                decoration: BoxDecoration(
+                  color: backgroundColor,
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: borderColor, width: 0.5),
+                ),
+                child: Text(
+                  text,
+                  textDirection: TextDirection.ltr,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: codeStyle,
+                ),
+              ),
+            ),
           ),
-        ),
+        ],
       ),
     );
   }

@@ -45,8 +45,7 @@ class ConversationDraftCache {
       deviceId,
       sessionId,
     );
-    final draft = _sessionDrafts[key];
-    if (draft == null) return;
+    final draft = _sessionDrafts[key] ?? ConversationDraft.empty();
     _sessionDrafts[key] = draft.copyWith(pendingRequestId: requestId);
     _notify();
   }

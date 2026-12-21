@@ -8,15 +8,15 @@ import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart'
 import 'package:sanad_agent/core/provider_runtime/runtime_failure_reason.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_selection_errors.dart';
 import 'package:sanad_agent/core/secrets_redactor.dart';
+import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
+import 'package:sanad_agent/interfaces/runtime/turn_executor_trace.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
-import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
-import 'package:sanad_agent/evolution/models/session_state.dart';
+import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
-import 'package:sanad_agent/evolution/db/session_history_revision_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/runtime/session_title_refresher.dart';
@@ -26,6 +26,8 @@ import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/engine/runtime/steer_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
+import 'package:sanad_agent/interfaces/runtime/session_turn_steer_delivery.dart';
+import 'package:sanad_agent/interfaces/runtime/failed_turn_pending_close_coordinator.dart';
 
 class ActiveRun {
   final String sessionId;
@@ -140,9 +142,22 @@ class SessionTurnExecutor {
 
   final Map<String, ActiveRun> activeRuns = {};
   final Map<String, int> _sessionGenerations = {};
-  final Set<String> _titleGenerationSessions = {};
   final void Function(GatewayResponse) emitResponse;
   final PersistedRuntimeStateRepository? Function() getPersistedState;
+
+  late final FailedTurnPendingCloseCoordinator _pendingCloseCoordinator =
+      FailedTurnPendingCloseCoordinator(
+        getPersistedState: getPersistedState,
+        getRecovery: () => getIt.isRegistered<RuntimeRecoveryService>()
+            ? getIt<RuntimeRecoveryService>()
+            : null,
+        emitResponse: emitResponse,
+      );
+
+  /// Retries any rolled-back failed-turn close against its durable owner before
+  /// admission decides to run or queue the next inbound event.
+  Future<bool> retryPendingFailedTurnCloseBeforeAdmission(GatewayEvent event) =>
+      _pendingCloseCoordinator.retryBeforeAdmission(event);
 
   /// Publishes this turn's live events — tool lifecycle, thought and reasoning
   /// deltas, the in-flight snapshot, and the completed pre-steer segment —
@@ -153,8 +168,10 @@ class SessionTurnExecutor {
     captureContextUsage: _captureContextUsage,
   );
 
-  /// Owns the post-terminal intelligent title decision and publication; the
-  /// per-session in-flight guard stays here.
+  /// Owns the model title of a session: it starts on the admitted turn's first
+  /// stream signal, so the request runs concurrently with the turn and never
+  /// delays it. The per-session in-flight guard and the retry ceiling live
+  /// there.
   late final SessionTitleRefresher _titleRefresher = SessionTitleRefresher(
     emitResponse: emitResponse,
   );
@@ -238,9 +255,6 @@ class SessionTurnExecutor {
     required AgentRunner agentRunner,
     String? workItemId,
     bool isResume = false,
-    bool isNewSession = false,
-    SessionState? existingSession,
-    String? payloadModel,
     required void Function(
       GatewayEvent event,
       AgentTurnRequest request,
@@ -249,12 +263,18 @@ class SessionTurnExecutor {
     )
     onRecoveryRequired,
     required FutureOr<void> Function() onTurnComplete,
+    FutureOr<void> Function()? onTurnClosed,
   }) async {
     final runtimeOrchestrator = getIt<LocalRuntimeOrchestrator>();
     final sessionManager = getIt<SessionManager>();
+    final rootPrecommitted = turnRequest.metadata['root_precommitted'] == true;
     final content = turnRequest.message;
-    if (content.isEmpty) return;
+    final rawAttachmentIds = turnRequest.metadata['attachment_ids'];
+    final hasAttachments =
+        rawAttachmentIds is List && rawAttachmentIds.isNotEmpty;
+    if (content.isEmpty && !hasAttachments) return;
 
+    final trace = TurnStageTrace.current;
     final generation = (_sessionGenerations[event.sessionId] ?? 0) + 1;
     _sessionGenerations[event.sessionId] = generation;
     final runId =
@@ -281,6 +301,29 @@ class SessionTurnExecutor {
         turnId: existingTurnId?.isEmpty == true ? null : existingTurnId,
       );
       final owner = activeRun;
+      Message? committedRoot;
+      var titleStarted = false;
+      // Starts the title once, on the turn's first stream signal: the turn's
+      // own provider request is already in flight (so it queues first) and the
+      // committed root message is final. Deferred to a microtask so no
+      // title-path work sits on stream delivery, and never awaited — title work
+      // cannot delay the turn, terminal delivery, cleanup, or queue drain. A
+      // resumed turn is not a new user opener.
+      void startTitleOnce() {
+        if (isResume || titleStarted || !ownsRun(owner)) return;
+        titleStarted = true;
+        scheduleMicrotask(() {
+          unawaited(
+            _titleRefresher.startForAdmittedTurn(
+              sessionId: event.sessionId,
+              platformId: event.platformId,
+              opener: committedRoot ?? event.message,
+              runId: runId,
+            ),
+          );
+        });
+      }
+
       activeRuns[event.sessionId] = activeRun;
       agentRunner.attachCancellationScope(owner.cancellationScope);
       agentRunner.beginAuthoritativeRun(
@@ -290,8 +333,11 @@ class SessionTurnExecutor {
       );
       if (!isResume) {
         agentRunner.configureRootMessageCommitted((message) {
+          final echoWatch = trace?.begin();
+          committedRoot = message;
           final identity = MessageHistoryIdentity.read(message);
           owner.bindTurnId(identity.turnId);
+          if (rootPrecommitted) return;
           emitResponse(
             GatewayResponse(
               sessionId: event.sessionId,
@@ -302,6 +348,7 @@ class SessionTurnExecutor {
               turnId: owner.turnId,
             ),
           );
+          recordTurnEchoTrace(trace, echoWatch, message);
         });
       }
       if (getIt.isRegistered<RuntimeRecoveryService>()) {
@@ -312,6 +359,7 @@ class SessionTurnExecutor {
         );
       }
       final persistedState = getPersistedState();
+      final ownershipWatch = trace?.begin();
       if (persistedState != null && activeRun.workItemId != null) {
         final bound = persistedState.bindRunOwnership(
           sessionId: event.sessionId,
@@ -319,6 +367,7 @@ class SessionTurnExecutor {
           runId: runId,
           generation: generation,
         );
+        recordTurnOwnershipTrace(trace, ownershipWatch, bound);
         if (!bound) {
           return;
         }
@@ -334,10 +383,12 @@ class SessionTurnExecutor {
 
       final fullContent = StringBuffer();
       bool stoppedCleanly = false;
+      final metadataWatch = trace?.begin();
       final sessionMetadata = isResume
           ? (sessionManager.getSessionMetadata(event.sessionId) ??
                 const <String, dynamic>{})
           : await runtimeOrchestrator.buildSessionMetadata(turnRequest);
+      recordTurnMetadataTrace(trace, metadataWatch, sessionMetadata);
       if (!ownsRun(activeRun)) return;
       if (sessionMetadata.isNotEmpty) {
         sessionManager.saveSessionMetadata(event.sessionId, {
@@ -346,124 +397,87 @@ class SessionTurnExecutor {
         });
       }
 
+      Future<void> onToolEvent({
+        required String toolName,
+        String? input,
+        String? output,
+        ViewImageMediaMetadata? media,
+        required bool isError,
+        required bool isStart,
+        String? toolRunId,
+        DateTime? startedAt,
+        DateTime? terminalAt,
+        int? runtimeMs,
+        String? errorCode,
+      }) async {
+        await _events.emitToolEvent(
+          owner: owner,
+          event: event,
+          runId: runId,
+          toolName: toolName,
+          input: input,
+          output: output,
+          media: media,
+          isError: isError,
+          isStart: isStart,
+          toolRunId: toolRunId,
+          startedAt: startedAt,
+          terminalAt: terminalAt,
+          runtimeMs: runtimeMs,
+          errorCode: errorCode,
+          onResetFullContent: fullContent.clear,
+        );
+        startTitleOnce();
+      }
+
+      void onSteerContinuation() {
+        if (!ownsRun(owner)) return;
+        _events.emitCompletedSteerSegment(
+          owner: owner,
+          event: event,
+          content: fullContent.toString(),
+        );
+        fullContent.clear();
+        sessionManager.clearInFlightSnapshot(event.sessionId);
+      }
+
+      void onThoughtDelta(String thought) {
+        _events.emitThoughtDelta(
+          owner: owner,
+          event: event,
+          agentRunner: agentRunner,
+          thought: thought,
+        );
+        startTitleOnce();
+      }
+
+      void onReasoningDelta(String reasoning) {
+        _events.emitReasoningDelta(
+          owner: owner,
+          event: event,
+          agentRunner: agentRunner,
+          fallbackRunId: runId,
+          reasoning: reasoning,
+        );
+        startTitleOnce();
+      }
+
       final stream = isResume
           ? runtimeOrchestrator.resumeTurn(
               agentRunner: agentRunner,
               request: turnRequest,
-              onToolEvent:
-                  ({
-                    required String toolName,
-                    String? input,
-                    String? output,
-                    ViewImageMediaMetadata? media,
-                    required bool isError,
-                    required bool isStart,
-                    String? toolRunId,
-                    DateTime? startedAt,
-                    DateTime? terminalAt,
-                    int? runtimeMs,
-                    String? errorCode,
-                  }) async {
-                    await _events.emitToolEvent(
-                      owner: owner,
-                      event: event,
-                      runId: runId,
-                      toolName: toolName,
-                      input: input,
-                      output: output,
-                      media: media,
-                      isError: isError,
-                      isStart: isStart,
-                      toolRunId: toolRunId,
-                      startedAt: startedAt,
-                      terminalAt: terminalAt,
-                      runtimeMs: runtimeMs,
-                      errorCode: errorCode,
-                      onResetFullContent: fullContent.clear,
-                    );
-                  },
-              onSteerContinuation: () {
-                if (!ownsRun(owner)) return;
-                _events.emitCompletedSteerSegment(
-                  owner: owner,
-                  event: event,
-                  content: fullContent.toString(),
-                );
-                fullContent.clear();
-                sessionManager.clearInFlightSnapshot(event.sessionId);
-              },
-              onThoughtDelta: (thought) => _events.emitThoughtDelta(
-                owner: owner,
-                event: event,
-                agentRunner: agentRunner,
-                thought: thought,
-              ),
-              onReasoningDelta: (reasoning) => _events.emitReasoningDelta(
-                owner: owner,
-                event: event,
-                agentRunner: agentRunner,
-                fallbackRunId: runId,
-                reasoning: reasoning,
-              ),
+              onToolEvent: onToolEvent,
+              onSteerContinuation: onSteerContinuation,
+              onThoughtDelta: onThoughtDelta,
+              onReasoningDelta: onReasoningDelta,
             )
           : runtimeOrchestrator.streamTurn(
               agentRunner: agentRunner,
               request: turnRequest,
-              onToolEvent:
-                  ({
-                    required String toolName,
-                    String? input,
-                    String? output,
-                    ViewImageMediaMetadata? media,
-                    required bool isError,
-                    required bool isStart,
-                    String? toolRunId,
-                    DateTime? startedAt,
-                    DateTime? terminalAt,
-                    int? runtimeMs,
-                    String? errorCode,
-                  }) async {
-                    await _events.emitToolEvent(
-                      owner: owner,
-                      event: event,
-                      runId: runId,
-                      toolName: toolName,
-                      input: input,
-                      output: output,
-                      media: media,
-                      isError: isError,
-                      isStart: isStart,
-                      toolRunId: toolRunId,
-                      startedAt: startedAt,
-                      terminalAt: terminalAt,
-                      runtimeMs: runtimeMs,
-                      errorCode: errorCode,
-                      onResetFullContent: fullContent.clear,
-                    );
-                  },
-              onSteerContinuation: () {
-                if (!ownsRun(owner)) return;
-                _events.emitCompletedSteerSegment(
-                  owner: owner,
-                  event: event,
-                  content: fullContent.toString(),
-                );
-                fullContent.clear();
-                sessionManager.clearInFlightSnapshot(event.sessionId);
-              },
-              onThoughtDelta: (thought) => _events.emitThoughtDelta(
-                owner: owner,
-                event: event,
-                agentRunner: agentRunner,
-                thought: thought,
-              ),
-              onReasoningDelta: (reasoning) => _events.emitReasoningDelta(
-                owner: owner,
-                event: event,
-                agentRunner: agentRunner,
-                fallbackRunId: runId,
-                reasoning: reasoning,
-              ),
+              onToolEvent: onToolEvent,
+              onSteerContinuation: onSteerContinuation,
+              onThoughtDelta: onThoughtDelta,
+              onReasoningDelta: onReasoningDelta,
             );
 
       late StreamSubscription<String> runSubscription;
@@ -492,6 +506,7 @@ class SessionTurnExecutor {
             agentRunner: agentRunner,
             content: chunk,
           );
+          startTitleOnce();
         },
         onDone: () {
           owner.cancellationScope.markCompleted();
@@ -527,10 +542,12 @@ class SessionTurnExecutor {
         return;
       }
 
+      final contextUsageWatch = trace?.begin();
       final contextUsage = await _captureContextUsage(
         sessionId: event.sessionId,
         agentRunner: agentRunner,
       );
+      recordContextUsageTrace(trace, contextUsageWatch, contextUsage != null);
       final contextTokens = await agentRunner.getContextTokens();
       if (!ownsRun(activeRun)) return;
       final turnMetadata = <String, dynamic>{
@@ -559,6 +576,7 @@ class SessionTurnExecutor {
             'model_step_id': agentRunner.currentModelStepId,
         },
       );
+      final terminalWatch = trace?.begin();
       final repo = getPersistedState();
       final terminalOutcome = repo != null && activeRun.workItemId != null
           ? repo.commitTerminal(
@@ -569,6 +587,7 @@ class SessionTurnExecutor {
               assistantResult: terminalMessage,
             )
           : TerminalCommitOutcome.committed;
+      recordTerminalCommitTrace(trace, terminalWatch, terminalOutcome);
       if (terminalOutcome == TerminalCommitOutcome.persistenceFailed) {
         emitResponse(
           GatewayResponse(
@@ -601,7 +620,9 @@ class SessionTurnExecutor {
         sessionId: event.sessionId,
         role: MessageRole.assistant,
         runId: activeRun.runId,
+        stage: 'post_commit_lookup',
       );
+      final terminalEmitWatch = trace?.begin();
       emitResponse(
         GatewayResponse(
           sessionId: event.sessionId,
@@ -620,31 +641,13 @@ class SessionTurnExecutor {
           contextTokens: contextTokens,
         ),
       );
+      recordTerminalEmitTrace(
+        trace,
+        terminalEmitWatch,
+        durable: durableTerminal != null,
+        emitted: durableTerminal ?? terminalMessage,
+      );
 
-      final titleSession = sessionManager.getSession(event.sessionId);
-      if (_titleRefresher.shouldGenerateIntelligentTitle(
-            isNewSession: isNewSession,
-            existingSession: existingSession,
-            currentSession: titleSession,
-          ) &&
-          _titleGenerationSessions.add(event.sessionId)) {
-        final expectedTitle = titleSession?.title ?? existingSession?.title;
-        unawaited(
-          _titleRefresher
-              .generateAndEmitIntelligentTitle(
-                sessionId: event.sessionId,
-                platformId: event.platformId,
-                expectedTitle: expectedTitle,
-                userMessage: content,
-                assistantResponse: fullContent.toString(),
-                route: agentRunner.lastSuccessfulLlmRoute,
-                runId: runId,
-              )
-              .whenComplete(
-                () => _titleGenerationSessions.remove(event.sessionId),
-              ),
-        );
-      }
       if (!ownsRun(activeRun)) return;
       if (getIt.isRegistered<RuntimeRecoveryService>()) {
         getIt<RuntimeRecoveryService>().clearResumingOnProgress(
@@ -671,6 +674,36 @@ class SessionTurnExecutor {
           sessionManager.clearInFlightSnapshot(event.sessionId);
         }
       }
+    } on RuntimeTurnFailed catch (failure) {
+      if (activeRun == null || activeRun.stopRequested || !ownsRun(activeRun)) {
+        return;
+      }
+      final target = activeRun;
+      await _pendingCloseCoordinator.closeTurn(
+        sessionId: event.sessionId,
+        platformId: event.platformId,
+        runId: target.runId,
+        generation: target.generation,
+        workItemId: target.workItemId,
+        turnId: target.turnId,
+        record: failure.record,
+        history: agentRunner.history,
+        requestId: turnRequest.requestId,
+        model: agentRunner.activeModel,
+        modelDisplay: agentRunner.activeModelDisplay,
+        provider: agentRunner.activeProvider,
+        modelStepId: agentRunner.currentModelStepId,
+        usage: agentRunner.lastUsage,
+        runtimeMs: agentRunner.runtimeMs,
+        invalidateRun: () {
+          target.invalidated = true;
+          final snapshotRunId = sessionManager.inFlightRunId(event.sessionId);
+          if (snapshotRunId == null || snapshotRunId == target.runId) {
+            sessionManager.clearInFlightSnapshot(event.sessionId);
+          }
+        },
+        onTurnClosed: onTurnClosed,
+      );
     } on ThinkingSelectionException catch (e) {
       if (activeRun == null || !ownsRun(activeRun)) {
         return;
@@ -886,115 +919,46 @@ class SessionTurnExecutor {
     required List<Message> history,
     required List<PendingSteerPlacement> placements,
   }) {
-    final state = getIt<AgentStateDatabase>();
-    final persistedState = getIt<PersistedRuntimeStateRepository>();
-    final sessionManager = getIt<SessionManager>();
-    return state.transaction((transaction) {
-      final persisted = sessionManager.saveSessionHistoryInTransaction(
-        owner.sessionId,
-        history,
-        transaction,
-      );
-      final historyRevision = SessionHistoryRevisionRepository(state)
-          .readInTransaction(transaction, owner.sessionId)
-          ?.value;
-      if (historyRevision == null) {
-        throw StateError(
-          'Session history revision is missing after steer commit.',
-        );
-      }
-      final records = <PendingSteerRecord>[];
-      for (final placement in placements) {
-        final requestId = placement.steer.requestId;
-        if (requestId == null ||
-            placement.anchorIndex < 0 ||
-            placement.anchorIndex >= persisted.length) {
-          continue;
-        }
-        final deliveredAt = persisted[placement.anchorIndex];
-        final deliveredIdentity = MessageHistoryIdentity.isSteer(deliveredAt)
-            ? MessageHistoryIdentity.read(deliveredAt)
-            : _embeddedSteerIdentity(deliveredAt, requestId);
-        if (deliveredIdentity == null || deliveredIdentity.messageId.isEmpty) {
-          throw StateError('Persisted steer identity is missing after commit.');
-        }
-        final anchorIndex = MessageHistoryIdentity.isSteer(deliveredAt)
-            ? placement.anchorIndex - 1
-            : placement.anchorIndex;
-        final anchor = anchorIndex >= 0 ? persisted[anchorIndex] : null;
-        final anchorIdentity = anchor == null
-            ? null
-            : MessageHistoryIdentity.read(anchor);
-        final record = persistedState.pendingInputs.markDelivered(
-          sessionId: owner.sessionId,
-          requestId: requestId,
-          runId: owner.runId,
-          generation: owner.generation,
-          messageId: deliveredIdentity.messageId,
-          turnId: deliveredIdentity.turnId,
-          anchorMessageId: anchorIdentity?.messageId,
-          anchorToolCallId:
-              anchor?.toolCallId ??
-              anchor?.metadata?['tool_call_id']?.toString(),
-          historyRevision: historyRevision,
-          transaction: transaction,
-        );
-        if (record == null) {
-          throw StateError(
-            'Pending steer owner changed during delivery commit.',
-          );
-        }
-        records.add(record);
-      }
-      return PendingSteerDeliveryCommit(history: persisted, records: records);
-    });
+    return commitPendingSteerDeliveryInTransaction(
+      state: getIt<AgentStateDatabase>(),
+      persistedState: getIt<PersistedRuntimeStateRepository>(),
+      sessionManager: getIt<SessionManager>(),
+      sessionId: owner.sessionId,
+      runId: owner.runId,
+      generation: owner.generation,
+      history: history,
+      placements: placements,
+      attachmentStore: getIt.isRegistered<AttachmentStore>()
+          ? getIt<AttachmentStore>()
+          : null,
+    );
   }
 
-  MessageHistoryIdentity? _embeddedSteerIdentity(
-    Message anchor,
-    String requestId,
-  ) {
-    final raw = anchor.metadata?['steer_messages'];
-    if (raw is! List) return null;
-    for (final item in raw) {
-      if (item is! Map || item['request_id']?.toString() != requestId) continue;
-      return MessageHistoryIdentity.read(
-        Message(
-          role: MessageRole.user,
-          content: item['text']?.toString(),
-          metadata: Map<String, dynamic>.from(item),
-        ),
-      );
-    }
-    return null;
-  }
-
-  String? _findLatestDurableTurnId(String sessionId) {
-    final messages = getIt<SessionManager>().getMessages(sessionId);
-    for (final message in messages.reversed) {
-      final turnId = MessageHistoryIdentity.read(message).turnId;
-      if (turnId.isNotEmpty) return turnId;
-    }
-    return null;
-  }
+  String? _findLatestDurableTurnId(String sessionId) =>
+      getIt<SessionManager>().latestActiveTurnId(sessionId);
 
   Message? _findDurableMessage({
     required String sessionId,
     required MessageRole role,
     String? requestId,
     String? runId,
+    String stage = 'find_durable_message',
   }) {
-    final messages = getIt<SessionManager>().getMessages(sessionId);
-    for (final message in messages.reversed) {
-      if (message.role != role) continue;
-      final metadata = message.metadata;
-      if (requestId != null && metadata?['request_id'] == requestId) {
-        return message;
-      }
-      if (runId != null && metadata?['run_id'] == runId) {
-        return message;
-      }
-    }
-    return null;
+    final trace = TurnStageTrace.current;
+    final watch = trace?.begin();
+    final found = getIt<SessionManager>().latestActiveDurableMessage(
+      sessionId: sessionId,
+      role: role,
+      requestId: requestId,
+      runId: runId,
+    );
+    recordDurableMessageLookupTrace(
+      trace,
+      watch,
+      stage,
+      found == null ? 0 : 1,
+      found != null,
+    );
+    return found;
   }
 }

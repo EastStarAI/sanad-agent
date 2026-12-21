@@ -107,12 +107,15 @@ class CanonicalCommandTranslator {
   static const Set<String> _sessionScopedCommands = <String>{
     'attachment.admit',
     CanonicalEventTypes.getSessionHistory,
+    CanonicalEventTypes.getSessionStatus,
     CanonicalEventTypes.sessionStreamState,
     CanonicalEventTypes.deleteSession,
     CanonicalEventTypes.updateSessionTitle,
     CanonicalEventTypes.updateSessionPreferences,
     CanonicalEventTypes.setSessionPermissionMode,
     CanonicalEventTypes.sessionPendingSteerCancel,
+    // Plan 566: atomic send-now promotion of pending steers.
+    CanonicalEventTypes.sessionPendingSteerSendNow,
     CanonicalEventTypes.sessionQueuedMessageDelete,
     CanonicalEventTypes.sessionStopRecoveryAck,
     CanonicalEventTypes.sessionStopRecoveryClaim,

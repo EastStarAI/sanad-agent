@@ -10,12 +10,14 @@ Future<void> handleSanadDevInventory({
   required bool showAll,
   required bool json,
   bool pullRequests = false,
+  bool measureDisk = true,
 }) async {
   final SanadDevInventory inventory;
   try {
     inventory = await collectSanadDevInventory(
       callerDirectory: _callerDirectory,
       pullRequests: pullRequests,
+      measureDisk: measureDisk,
     );
   } on ProcessException {
     stderr.writeln(

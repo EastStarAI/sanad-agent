@@ -239,7 +239,7 @@ class SanadCommandRunner extends CommandRunner<int> {
   @override
   Future<int?> runCommand(ArgResults topLevelResults) async {
     if (topLevelResults['version'] == true) {
-      printVersion(output: stdoutSink);
+      await printVersion(output: stdoutSink);
       return 0;
     }
 
@@ -289,6 +289,15 @@ class SanadCommandRunner extends CommandRunner<int> {
       if (commandResults['help'] == true) {
         cmd.printUsage();
         return 0;
+      }
+      // A branch command is invoked directly here, so the `args` package never
+      // gets to reject a trailing token it does not recognize as a subcommand.
+      // The family decides whether that token is a usage error.
+      if (cmd is SanadCommand && commandResults.rest.isNotEmpty) {
+        final message = cmd.unknownSubcommandMessage(commandResults.rest.first);
+        if (message != null) {
+          throw UsageException(message, cmd.usage);
+        }
       }
       return await cmd.run();
     }
@@ -418,11 +427,13 @@ class SanadCommandRunner extends CommandRunner<int> {
   /// still secret-free, so an unrelated subcommand of the same family keeps the
   /// vault instead of inheriting a blanket exemption.
   ///
-  /// `schedule list` reads the agent-state database read-only, and
-  /// `skills list` reads the bundled and user skill directories.
+  /// `schedule list` reads the agent-state database read-only, `skills list`
+  /// reads the bundled and user skill directories, and `mcp list` reads the
+  /// Home's `mcp_config.json` without resolving a secret or opening the vault.
   static const Map<String, Set<String>> secretFreeSubcommands = {
     'schedule': {'list'},
     'skills': {'list'},
+    'mcp': {'list'},
   };
 
   /// Commands that select their own runtime, where each runtime decides for

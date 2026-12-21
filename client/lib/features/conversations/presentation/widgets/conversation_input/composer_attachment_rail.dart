@@ -16,6 +16,7 @@ class ComposerAttachmentRail extends StatelessWidget {
     required this.error,
     required this.borderColor,
     required this.dimTextColor,
+    this.onRetry,
   });
 
   final List<DraftAttachment> attachments;
@@ -23,9 +24,14 @@ class ComposerAttachmentRail extends StatelessWidget {
   final Color borderColor;
   final Color dimTextColor;
 
+  /// Manual retry for a failed image: the composer re-dispatches the full
+  /// retained submission through the same save/acceptance path as Send.
+  final void Function(String id)? onRetry;
+
   @override
   Widget build(BuildContext context) {
     if (attachments.isEmpty && error == null) return const SizedBox.shrink();
+    final l10n = AppLocalizations.of(context) ?? AppLocalizationsEn();
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 12, 12, 0),
       child: Column(
@@ -49,17 +55,34 @@ class ComposerAttachmentRail extends StatelessWidget {
                       children: [
                         SizedBox(
                           width: 32,
-                          height: 32,
-                          child: attachment.isImage
-                              ? ClipRRect(
-                                  borderRadius: BorderRadius.circular(4),
-                                  child: Image.memory(
-                                    attachment.bytes,
-                                    fit: BoxFit.cover,
-                                    errorBuilder: (_, _, _) => const Icon(Symbols.image, size: 20),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              SizedBox(
+                                width: 32,
+                                height: 32,
+                                child: attachment.isImage
+                                    ? ClipRRect(
+                                        borderRadius: BorderRadius.circular(4),
+                                        child: Image.memory(
+                                          attachment.bytes,
+                                          fit: BoxFit.cover,
+                                          errorBuilder: (_, _, _) => const Icon(Symbols.image, size: 20),
+                                        ),
+                                      )
+                                    : Center(child: FileExtensionIcon(fileName: attachment.name, size: 20)),
+                              ),
+                              if (attachment.status == DraftAttachmentStatus.uploading)
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 2),
+                                  child: LinearProgressIndicator(
+                                    key: ValueKey('attachment_upload_progress_${attachment.id}'),
+                                    value: attachment.uploadProgress,
+                                    minHeight: 3,
                                   ),
-                                )
-                              : Center(child: FileExtensionIcon(fileName: attachment.name, size: 20)),
+                                ),
+                            ],
+                          ),
                         ),
                         const SizedBox(width: 8),
                         Expanded(
@@ -72,7 +95,10 @@ class ComposerAttachmentRail extends StatelessWidget {
                                 overflow: TextOverflow.ellipsis,
                               ),
                               Text(
-                                '${formatAttachmentBytes(attachment.sizeBytes)} · ${attachment.status.name}',
+                                [
+                                  formatAttachmentBytes(attachment.sizeBytes),
+                                  _statusLabel(l10n, attachment),
+                                ].where((part) => part.isNotEmpty).join(' · '),
                                 style: TextStyle(fontSize: 11, color: dimTextColor),
                               ),
                             ],
@@ -81,14 +107,16 @@ class ComposerAttachmentRail extends StatelessWidget {
                         if (attachment.status == DraftAttachmentStatus.failed)
                           IconButton(
                             key: ValueKey('retry_attachment_${attachment.id}'),
-                            tooltip: 'Retry attachment',
-                            onPressed: () => context.read<ConversationInputCubit>().retryDraftAttachment(attachment.id),
+                            tooltip: l10n.retryAttachment,
+                            onPressed: onRetry == null
+                                ? null
+                                : () => onRetry!(attachment.id),
                             icon: const Icon(Symbols.refresh, size: 18),
                             visualDensity: VisualDensity.compact,
                           ),
                         IconButton(
                           key: ValueKey('remove_attachment_${attachment.id}'),
-                          tooltip: 'Remove attachment',
+                          tooltip: l10n.removeAttachment,
                           onPressed: () => context.read<ConversationInputCubit>().removeDraftAttachment(attachment.id),
                           icon: const Icon(Symbols.close, size: 18),
                           visualDensity: VisualDensity.compact,
@@ -108,6 +136,21 @@ class ComposerAttachmentRail extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  static String _statusLabel(AppLocalizations l10n, DraftAttachment attachment) {
+    switch (attachment.status) {
+      case DraftAttachmentStatus.uploading:
+        final progress = attachment.uploadProgress;
+        return progress == null
+            ? l10n.attachmentUploading
+            : l10n.attachmentUploadingPercent((progress.clamp(0.0, 1.0) * 100).round());
+      case DraftAttachmentStatus.failed:
+        return l10n.attachmentUploadFailed;
+      case DraftAttachmentStatus.validating:
+      case DraftAttachmentStatus.ready:
+        return '';
+    }
   }
 }
 
@@ -142,4 +185,3 @@ class ComposerAttachmentErrorLine extends StatelessWidget {
     );
   }
 }
-

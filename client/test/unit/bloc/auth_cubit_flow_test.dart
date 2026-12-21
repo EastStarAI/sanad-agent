@@ -28,6 +28,26 @@ void main() {
     await cubit.close();
   });
 
+  test('same-ID logout and login advances the ownership generation', () async {
+    final repository = _FakeAuthRepository();
+    final cubit = AuthCubit(authRepository: repository);
+
+    await cubit.login();
+    final first = cubit.state as AuthAuthenticated;
+    final firstGeneration = cubit.ownershipGeneration;
+    expect(first.userId, 'user-1');
+
+    await cubit.logout();
+    expect(cubit.state, isA<AuthUnauthenticated>());
+
+    await cubit.login();
+    final second = cubit.state as AuthAuthenticated;
+    expect(second.userId, first.userId);
+    expect(cubit.ownershipGeneration, greaterThan(firstGeneration));
+
+    await cubit.close();
+  });
+
   test('shows completing state until co-located login finishes', () async {
     final release = Completer<void>();
     final repository = _FakeAuthRepository(completingRelease: release.future);

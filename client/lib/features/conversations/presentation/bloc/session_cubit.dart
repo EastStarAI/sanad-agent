@@ -23,6 +23,7 @@ import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dar
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:sanad_client/utils/wire_instant.dart';
 
 import 'session_state.dart';
 
@@ -200,6 +201,7 @@ class SessionCubit extends Cubit<SessionState> {
           sessionId,
           timestamp: _eventTimestamp(payload) ?? _eventTimestamp(event),
           requestId: payload['request_id']?.toString(),
+          liveUserMessage: eventName == 'user_message',
         );
       }
     } else if (eventName == 'final_answer' || eventName == 'session.runtime_notice') {
@@ -464,12 +466,10 @@ class SessionCubit extends Cubit<SessionState> {
             if (session.id == sessionId) session.copyWith(historyRevision: historyRevision) else session,
         ],
     };
-    emit(
-      state.copyWith(
-        selectedSession: selected.copyWith(historyRevision: historyRevision),
-        agentSessions: sessionsByAgent,
-      ),
-    );
+    emit(state.copyWith(
+      selectedSession: selected.copyWith(historyRevision: historyRevision),
+      agentSessions: sessionsByAgent,
+    ));
   }
 
   void applySessionRoutePreferences(
@@ -527,12 +527,7 @@ class SessionCubit extends Cubit<SessionState> {
         ],
     };
     final updatedSelected = selected?.id == sessionId ? updateSession(selected!) : selected;
-    emit(
-      state.copyWith(
-        selectedSession: updatedSelected,
-        agentSessions: sessionsByAgent,
-      ),
-    );
+    emit(state.copyWith(selectedSession: updatedSelected, agentSessions: sessionsByAgent));
   }
 
   void applyThinkingMode(String sessionId, String? thinkingMode) {
@@ -860,7 +855,9 @@ class SessionCubit extends Cubit<SessionState> {
       session.id,
       isCurrent: state.selectedSession?.id == session.id,
     );
-    await conversationRepository.refreshSessions(agent);
+    if (conversationCacheRepository == null) {
+      _removeLegacySessionRow(agent.id, session.id);
+    }
   }
 
   void _onSessionCreated(String deviceId, Session session) {
@@ -951,16 +948,20 @@ class SessionCubit extends Cubit<SessionState> {
 
     if (conversationCacheRepository != null) {
       conversationCacheRepository!.applySessionDeleted(deviceId, sessionId);
-      _handleDeletionFallback(deviceId, sessionId, isCurrent: isCurrentSession);
-      return;
+    } else {
+      _removeLegacySessionRow(deviceId, sessionId);
     }
+    _handleDeletionFallback(deviceId, sessionId, isCurrent: isCurrentSession);
+  }
+
+  /// Mirrors a confirmed deletion into the legacy (no cache repository)
+  /// in-memory projection, so a delete never needs a session-list fetch.
+  void _removeLegacySessionRow(String deviceId, String sessionId) {
     final list = state.agentSessions[deviceId];
     if (list == null) return;
-
     final nextSessions = Map<String, List<Session>>.from(state.agentSessions);
     nextSessions[deviceId] = list.where((session) => session.id != sessionId).toList();
     emit(state.copyWith(agentSessions: nextSessions));
-    _handleDeletionFallback(deviceId, sessionId, isCurrent: isCurrentSession);
   }
 
   void _setDeviceLoading(String deviceId, bool isLoading) {
@@ -1175,11 +1176,8 @@ class SessionCubit extends Cubit<SessionState> {
       'timestamp',
       'created_at',
     ]) {
-      final raw = payload[key];
-      if (raw is String) {
-        final parsed = DateTime.tryParse(raw);
-        if (parsed != null) return parsed;
-      }
+      final parsed = WireInstant.tryParse(payload[key]);
+      if (parsed != null) return parsed;
     }
     return null;
   }

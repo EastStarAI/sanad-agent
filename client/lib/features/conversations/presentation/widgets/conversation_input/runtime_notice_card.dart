@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 
@@ -70,7 +71,12 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
 
   bool get _hasCountdown => _remaining != null;
 
+  /// A closed provider usage window names its reset as an absolute local
+  /// time, never as a ticking seconds countdown.
+  bool get _isUsageWindowReset => widget.notice.isUsageWindowReset;
+
   Duration? get _remaining {
+    if (_isUsageWindowReset) return null;
     final resumeAt = widget.notice.resumeAt;
     if (resumeAt != null) {
       final delta = resumeAt.difference(_now);
@@ -84,6 +90,35 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
       return delta.isNegative ? null : delta;
     }
     return null;
+  }
+
+  /// The localized absolute reset time for a closed provider window.
+  String? _usageWindowResetTime(BuildContext context) {
+    if (!_isUsageWindowReset) return null;
+    final resumeAt = widget.notice.resumeAt;
+    if (resumeAt == null) return null;
+    final l10n = AppLocalizations.of(context)!;
+    final time = _formatAbsoluteTime(context, resumeAt.toLocal(), _now);
+    return widget.notice.status == 'blocked'
+        ? l10n.runtimeLimitResetsAt(time)
+        : l10n.runtimeRetryScheduledAt(time);
+  }
+
+  /// Locale time on the same local day, locale medium date and time otherwise.
+  static String _formatAbsoluteTime(
+    BuildContext context,
+    DateTime at,
+    DateTime now,
+  ) {
+    final material = MaterialLocalizations.of(context);
+    final time = material.formatTimeOfDay(
+      TimeOfDay.fromDateTime(at),
+      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
+    final sameDay =
+        at.year == now.year && at.month == now.month && at.day == now.day;
+    if (sameDay) return time;
+    return '${material.formatMediumDate(at)} $time';
   }
 
   DateTime? _deriveRetryDeadline() {
@@ -159,15 +194,26 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
           ],
           if (_remaining != null) ...[
             const SizedBox(height: 6),
+        Text(
+          AppLocalizations.of(
+            context,
+          )!.runtimeContinuingIn(_formatDuration(_remaining!)),
+              style: bodyStyle,
+            ),
+          ],
+          if (_usageWindowResetTime(context) != null) ...[
+            const SizedBox(height: 6),
             Text(
-              'Continuing automatically in ${_formatDuration(_remaining!)}.',
+              _usageWindowResetTime(context)!,
               style: bodyStyle,
             ),
           ],
           if (widget.notice.requestsPerMinuteLimit != null) ...[
             const SizedBox(height: 4),
-            Text(
-              'Limit: ${widget.notice.requestsPerMinuteLimit} requests/min.',
+        Text(
+          AppLocalizations.of(
+            context,
+          )!.runtimeRateLimit(widget.notice.requestsPerMinuteLimit!),
               style: bodyStyle,
             ),
           ],
@@ -179,18 +225,18 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
               children: [
                 if (widget.notice.actions.contains('stop'))
                   _ActionChip(
-                    label: 'Stop',
+                    label: AppLocalizations.of(context)!.stop,
                     onPressed: widget.onStop,
                   ),
                 if (widget.notice.actions.contains('retry'))
                   _ActionChip(
-                    label: 'Retry',
+                    label: AppLocalizations.of(context)!.retry,
                     onPressed: widget.onRetry,
                   ),
                 if (widget.notice.actions.contains('change_provider') ||
                     widget.notice.actions.contains('continue_with_provider'))
                   _ActionChip(
-                    label: 'Change Provider',
+                    label: AppLocalizations.of(context)!.changeProvider,
                     onPressed: widget.onChangeProvider,
                   ),
               ],

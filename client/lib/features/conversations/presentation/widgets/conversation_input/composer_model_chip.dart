@@ -13,6 +13,7 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_state.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 
 import '../sidebar/sidebar_composition.dart';
 
@@ -173,7 +174,9 @@ class _ComposerModelChipState extends State<ComposerModelChip> {
             builder: (context, usageState) {
               final theme = Theme.of(context);
               final deviceId = widget.activeAgent?.id ?? getIt<ProviderUsageCubit>().localDeviceId;
-              final providerDisplayNames = usageState.displayNamesFor(deviceId);
+              final logicalDeviceKey =
+                  widget.activeAgent?.canonicalDeviceKey ?? getIt<ProviderUsageCubit>().localDeviceId;
+              final providerDisplayNames = usageState.displayNamesFor(logicalDeviceKey);
               final activeProviderId = widget.providerId?.trim();
               double? progress;
               Color? progressColor;
@@ -218,6 +221,7 @@ class _ComposerModelChipState extends State<ComposerModelChip> {
     unawaited(
       showDialog(
         context: context,
+        requestFocus: !AppPlatform.isMobile,
         builder: (dialogContext) => ModelPickerDialog(
           agent: widget.activeAgent,
           activeProviderId: widget.providerId?.trim(),

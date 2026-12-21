@@ -7,6 +7,7 @@ import 'package:sanad_agent/cli/cli.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_identity.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_credentials.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_endpoint_record.dart';
 import '../support/isolated_sanad_test_home.dart';
 import '../support/mock_gateway_websocket.dart';
 
@@ -164,6 +165,58 @@ void main() {
       expect(complete.model, 'gpt-4o');
       expect(complete.provider, 'openai');
       expect(complete.usage?['total_tokens'], 150);
+    });
+
+    test('parses failed_turn as a terminal CliFailedTurnEvent', () {
+      final event = CliEvent.fromJson({
+        'type': 'device_event',
+        'session_id': 'session-1',
+        'run_id': 'run-1',
+        'event': {
+          'type': 'failed_turn',
+          'session_id': 'session-1',
+          'payload': {
+            'id': 'failed-1',
+            'title': 'Provider request failed',
+            'message': 'Provider request failed.',
+            'provider_message':
+                'Invalid request: the request envelope was rejected.\n\n'
+                'Provider details unavailable.',
+            'reason': 'invalid_request',
+            'retryable': true,
+            'actions': ['retry', 'change_provider'],
+            'request_id': 'req-1',
+            'replies_to_message_id': 'root-1',
+            'provider_instance_id': 'inst-1',
+            'provider_display_name': 'Provider One',
+            'model': 'model-1',
+            'message_id': 'failed-1',
+            'turn_id': 'turn-1',
+          },
+        },
+      });
+
+      expect(event, isA<CliFailedTurnEvent>());
+      final failed = event as CliFailedTurnEvent;
+      expect(failed.sessionId, 'session-1');
+      expect(failed.runId, 'run-1');
+      expect(failed.title, 'Provider request failed');
+      expect(failed.reason, 'invalid_request');
+      expect(failed.retryable, isTrue);
+      expect(failed.actions, ['retry', 'change_provider']);
+      expect(failed.requestId, 'req-1');
+      expect(failed.repliesToMessageId, 'root-1');
+      expect(failed.providerInstanceId, 'inst-1');
+      expect(failed.providerDisplayName, 'Provider One');
+      expect(failed.model, 'model-1');
+      expect(failed.messageId, 'failed-1');
+      expect(failed.turnId, 'turn-1');
+      expect(
+        failed.reasonLine,
+        'Invalid request: the request envelope was rejected. Provider details '
+        'unavailable.',
+        reason: 'one single-line provider-primary reason',
+      );
     });
 
     test('parses stopped canonical event as CliTurnCancelledEvent', () {
@@ -1093,6 +1146,326 @@ void main() {
         await client.dispose();
       });
     });
+
+    group('session status fallback', () {
+      setUp(() {
+        LocalGatewayCliClient.resetSessionStatusFallbackForTesting();
+        SessionProbeClock.debugSetElapsedForTesting(null);
+      });
+      tearDown(() {
+        LocalGatewayCliClient.resetSessionStatusFallbackForTesting();
+        SessionProbeClock.debugSetElapsedForTesting(null);
+      });
+
+      Future<Map<String, dynamic>?> waitForCommand(
+        String name, {
+        required Duration timeout,
+      }) async {
+        final deadline = DateTime.now().add(timeout);
+        while (DateTime.now().isBefore(deadline)) {
+          for (final command in sentCommands().reversed) {
+            if (command['command'] == name) return command;
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        return null;
+      }
+
+      test(
+        'budgets startup, silent status detection, and a near-allowance history reply into one probe',
+        () async {
+          final client = createClient(
+            connectTimeout: const Duration(milliseconds: 400),
+            requestTimeout: const Duration(milliseconds: 1000),
+          );
+          await client.connect();
+          // Simulate the pre-query startup/connection portion of the probe.
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+
+          final probeClock = Stopwatch()..start();
+          final future = client.getSessionStatus(sessionId: 'sess-silent-old');
+          unawaited(future.then((_) {}, onError: (_) {}));
+          try {
+            final historyRequest = await waitForCommand(
+              'get_session_history',
+              timeout: const Duration(milliseconds: 500),
+            );
+            expect(
+              historyRequest,
+              isNotNull,
+              reason:
+                  'silent status detection must leave room to begin history inside one supervisor probe budget',
+            );
+            if (historyRequest == null) return;
+
+            final historyReply = Timer(const Duration(milliseconds: 900), () {
+              mockSocket.emitFromServer(
+                jsonEncode({
+                  'type': 'device_event',
+                  'request_id': historyRequest['request_id'],
+                  'payload': {
+                    'session_id': 'sess-silent-old',
+                    'title': 'Silent old daemon history',
+                    'created_at': '2026-09-22T00:00:00.000Z',
+                    'messages': [],
+                  },
+                }),
+              );
+            });
+            addTearDown(historyReply.cancel);
+            final result = await future.timeout(
+              const Duration(milliseconds: 1400),
+            );
+            probeClock.stop();
+            expect(
+              (result['payload'] as Map)['title'],
+              'Silent old daemon history',
+            );
+            expect(probeClock.elapsedMilliseconds, lessThan(1400));
+          } finally {
+            await client.dispose();
+          }
+        },
+      );
+
+      test(
+        'queries status with zero history on a responsive current daemon after slow startup',
+        () async {
+          final client = createClient(
+            connectTimeout: const Duration(milliseconds: 400),
+            requestTimeout: const Duration(milliseconds: 1000),
+          );
+          await client.connect();
+          // Simulate pre-query process startup consuming the detection
+          // allowance before the client clock starts.
+          SessionProbeClock.debugSetElapsedForTesting(
+            const Duration(milliseconds: 800),
+          );
+
+          final future = client.getSessionStatus(
+            sessionId: 'sess-slow-current',
+          );
+          unawaited(future.then((_) {}, onError: (_) {}));
+          try {
+            final statusRequest = await waitForCommand(
+              'get_session_status',
+              timeout: const Duration(milliseconds: 200),
+            );
+            expect(
+              statusRequest,
+              isNotNull,
+              reason:
+                  'slow startup must still let a responsive current daemon answer status',
+            );
+            if (statusRequest == null) return;
+            mockSocket.emitFromServer(
+              jsonEncode({
+                'type': 'device_event',
+                'request_id': statusRequest['request_id'],
+                'payload': {
+                  'session_id': 'sess-slow-current',
+                  'title': 'Slow current daemon status',
+                  'created_at': '2026-09-22T00:00:00.000Z',
+                  'message_count': 0,
+                },
+              }),
+            );
+            final result = await future.timeout(
+              const Duration(milliseconds: 500),
+            );
+            expect(
+              (result['payload'] as Map)['title'],
+              'Slow current daemon status',
+            );
+            expect(sentCommands().map((c) => c['command']).toList(), [
+              'get_session_status',
+            ]);
+          } finally {
+            await client.dispose();
+          }
+        },
+      );
+
+      test(
+        'returns a timeout instead of forcing history when the probe budget is spent',
+        () async {
+          final client = createClient(
+            connectTimeout: const Duration(milliseconds: 400),
+            requestTimeout: const Duration(milliseconds: 1000),
+          );
+          await client.connect();
+          SessionProbeClock.debugSetElapsedForTesting(
+            const Duration(milliseconds: 1500),
+          );
+
+          await expectLater(
+            client.getSessionStatus(sessionId: 'sess-budget-spent'),
+            throwsA(
+              isA<CliClientException>().having(
+                (e) => e.code,
+                'code',
+                'query_timeout',
+              ),
+            ),
+          );
+          await settle();
+          expect(sentCommands(), isEmpty);
+          await client.dispose();
+        },
+      );
+
+      test(
+        'falls back to history once per process on an unsupported response',
+        () async {
+          final client = createClient();
+          await client.connect();
+
+          final first = client.getSessionStatus(sessionId: 'sess-status');
+          await settle();
+          expect(sentCommands().map((c) => c['command']).toList(), [
+            'get_session_status',
+          ]);
+          final statusRequest = sentCommands().single;
+          mockSocket.emitFromServer(
+            jsonEncode({
+              'type': 'error',
+              'request_id': statusRequest['request_id'],
+              'payload': {
+                'code': 'unsupported_command',
+                'message': 'Unknown command: get_session_status',
+              },
+            }),
+          );
+          await settle();
+          expect(sentCommands().map((c) => c['command']).toList(), [
+            'get_session_status',
+            'get_session_history',
+          ]);
+          final historyRequest = sentCommands().last;
+          mockSocket.emitFromServer(
+            jsonEncode({
+              'type': 'device_event',
+              'request_id': historyRequest['request_id'],
+              'payload': {
+                'session_id': 'sess-status',
+                'title': 'Status fallback',
+                'created_at': '2026-09-22T00:00:00.000Z',
+                'messages': [],
+              },
+            }),
+          );
+          final result = await first;
+          expect((result['payload'] as Map)['title'], 'Status fallback');
+
+          final second = client.getSessionStatus(sessionId: 'sess-status');
+          await settle();
+          expect(
+            sentCommands().map((c) => c['command']).toList(),
+            ['get_session_status', 'get_session_history', 'get_session_history'],
+            reason:
+                'the unsupported status result is remembered for the process',
+          );
+          final secondHistory = sentCommands().last;
+          mockSocket.emitFromServer(
+            jsonEncode({
+              'type': 'device_event',
+              'request_id': secondHistory['request_id'],
+              'payload': {
+                'session_id': 'sess-status',
+                'title': 'Status fallback 2',
+                'created_at': '2026-09-22T00:00:00.000Z',
+                'messages': [],
+              },
+            }),
+          );
+          final secondResult = await second;
+          expect(
+            (secondResult['payload'] as Map)['title'],
+            'Status fallback 2',
+          );
+          await client.dispose();
+        },
+      );
+
+      test(
+        'falls back on no-response timeout and leaves transport failures visible',
+        () async {
+          final client = createClient(
+            requestTimeout: const Duration(milliseconds: 300),
+          );
+          await client.connect();
+
+          final answered = <String>{};
+          final answerTimer = Timer.periodic(
+            const Duration(milliseconds: 1),
+            (_) {
+              for (final command in sentCommands()) {
+                if (command['command'] != 'get_session_history') continue;
+                final requestId = command['request_id']?.toString();
+                if (requestId == null || !answered.add(requestId)) continue;
+                mockSocket.emitFromServer(
+                  jsonEncode({
+                    'type': 'device_event',
+                    'request_id': requestId,
+                    'payload': {
+                      'session_id': (command['payload'] as Map)['session_id'],
+                      'title': 'Timeout fallback',
+                      'created_at': '2026-09-22T00:00:00.000Z',
+                      'messages': [],
+                    },
+                  }),
+                );
+              }
+            },
+          );
+          addTearDown(answerTimer.cancel);
+
+          final result = await client.getSessionStatus(
+            sessionId: 'sess-timeout',
+            timeout: const Duration(milliseconds: 20),
+          );
+          answerTimer.cancel();
+          expect((result['payload'] as Map)['title'], 'Timeout fallback');
+          expect(sentCommands().map((c) => c['command']).toList(), [
+            'get_session_status',
+            'get_session_history',
+          ]);
+          await client.dispose();
+        },
+      );
+
+      test('does not mask a real transport failure with history fallback', () async {
+        final client = createClient();
+        await client.connect();
+
+        final future = client.getSessionStatus(sessionId: 'sess-down');
+        await settle();
+        final statusRequest = sentCommands().single;
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'error',
+            'request_id': statusRequest['request_id'],
+            'payload': {
+              'code': 'connection_failed',
+              'message': 'transport unavailable',
+            },
+          }),
+        );
+
+        await expectLater(
+          future,
+          throwsA(
+            isA<CliClientException>()
+                .having((e) => e.code, 'code', 'connection_failed')
+                .having((e) => e.message, 'message', contains('transport')),
+          ),
+        );
+        expect(sentCommands().map((c) => c['command']).toList(), [
+          'get_session_status',
+        ]);
+        await client.dispose();
+      });
+    });
   });
 
   group('LocalGatewayDiscovery', () {
@@ -1232,6 +1605,459 @@ void main() {
         }
       },
     );
+
+    test(
+      'startup attach retries a timed-out targeted probe within its budget',
+      () async {
+        var elapsed = Duration.zero;
+        var attempts = 0;
+        final tokens = <String>[];
+        final timeouts = <Duration>[];
+        final diagnostics = StringBuffer();
+        final discovery = LocalGatewayDiscovery(
+          sanadHomeOverride: tempHome.path,
+          diagnostics: diagnostics,
+          startupAttachBudget: const StartupAttachProbeBudget(
+            attemptTimeout: Duration(milliseconds: 80),
+            totalBudget: Duration(seconds: 1),
+            retryDelay: Duration(milliseconds: 20),
+          ),
+          probeElapsedClock: () => elapsed,
+          probeDelay: (delay) async {
+            elapsed += delay;
+          },
+          probeSender:
+              ({
+                required String host,
+                required int port,
+                required String token,
+                required Duration timeout,
+              }) async {
+                attempts++;
+                tokens.add(token);
+                timeouts.add(timeout);
+                elapsed += timeout;
+                if (attempts == 1) return HealthProbe.timeout;
+                return HealthProbe(
+                  statusCode: 200,
+                  body: {
+                    'status': 'ok',
+                    'home_id': sanadHomeIdentity(tempHome.path),
+                  },
+                );
+              },
+        );
+
+        final result = await discovery.discover(
+          portOverride: 58111,
+          tokenOverride: 'home-token',
+          intent: GatewayDiscoveryIntent.startupAttach,
+        );
+
+        expect(result.isDaemonRunning, isTrue);
+        expect(result.port, 58111);
+        expect(attempts, 2);
+        expect(tokens, ['home-token', 'home-token']);
+        expect(timeouts, [
+          const Duration(milliseconds: 80),
+          const Duration(milliseconds: 80),
+        ]);
+        expect(elapsed, const Duration(milliseconds: 180));
+        expect(diagnostics.toString(), contains('retrying health probe'));
+      },
+    );
+
+    test(
+      'startup attach clamps the final attempt to the remaining budget',
+      () async {
+        var elapsed = Duration.zero;
+        final timeouts = <Duration>[];
+        final discovery = LocalGatewayDiscovery(
+          sanadHomeOverride: tempHome.path,
+          startupAttachBudget: const StartupAttachProbeBudget(
+            attemptTimeout: Duration(milliseconds: 100),
+            totalBudget: Duration(milliseconds: 220),
+            retryDelay: Duration(milliseconds: 50),
+          ),
+          probeElapsedClock: () => elapsed,
+          probeDelay: (delay) async {
+            elapsed += delay;
+          },
+          probeSender:
+              ({
+                required String host,
+                required int port,
+                required String token,
+                required Duration timeout,
+              }) async {
+                timeouts.add(timeout);
+                elapsed += timeout;
+                return HealthProbe.timeout;
+              },
+        );
+
+        final result = await discovery.discover(
+          portOverride: 58111,
+          tokenOverride: 'home-token',
+          intent: GatewayDiscoveryIntent.startupAttach,
+        );
+
+        expect(result.isDaemonRunning, isFalse);
+        expect(timeouts, [
+          const Duration(milliseconds: 100),
+          const Duration(milliseconds: 70),
+        ]);
+        expect(elapsed, const Duration(milliseconds: 220));
+      },
+    );
+
+    test(
+      'startup attach skips an inter-attempt gap that cannot fit the budget',
+      () async {
+        var elapsed = Duration.zero;
+        var attempts = 0;
+        var delays = 0;
+        final discovery = LocalGatewayDiscovery(
+          sanadHomeOverride: tempHome.path,
+          startupAttachBudget: const StartupAttachProbeBudget(
+            attemptTimeout: Duration(milliseconds: 100),
+            totalBudget: Duration(milliseconds: 130),
+            retryDelay: Duration(milliseconds: 50),
+          ),
+          probeElapsedClock: () => elapsed,
+          probeDelay: (delay) async {
+            delays++;
+            elapsed += delay;
+          },
+          probeSender:
+              ({
+                required String host,
+                required int port,
+                required String token,
+                required Duration timeout,
+              }) async {
+                attempts++;
+                elapsed += timeout;
+                return HealthProbe.timeout;
+              },
+        );
+
+        final result = await discovery.discover(
+          portOverride: 58111,
+          tokenOverride: 'home-token',
+          intent: GatewayDiscoveryIntent.startupAttach,
+        );
+
+        expect(result.isDaemonRunning, isFalse);
+        expect(attempts, 1);
+        expect(delays, 0);
+        expect(elapsed, const Duration(milliseconds: 100));
+      },
+    );
+
+    test(
+      'startup attach never retries a definitive no-answer failure',
+      () async {
+        var attempts = 0;
+        final diagnostics = StringBuffer();
+        final discovery = LocalGatewayDiscovery(
+          sanadHomeOverride: tempHome.path,
+          diagnostics: diagnostics,
+          startupAttachBudget: const StartupAttachProbeBudget(
+            attemptTimeout: Duration(milliseconds: 100),
+            totalBudget: Duration(seconds: 2),
+            retryDelay: Duration(milliseconds: 50),
+          ),
+          probeSender:
+              ({
+                required String host,
+                required int port,
+                required String token,
+                required Duration timeout,
+              }) async {
+                attempts++;
+                return HealthProbe.noAnswer;
+              },
+        );
+
+        final result = await discovery.discover(
+          portOverride: 58111,
+          tokenOverride: 'home-token',
+          intent: GatewayDiscoveryIntent.startupAttach,
+        );
+
+        expect(result.isDaemonRunning, isFalse);
+        expect(attempts, 1);
+        expect(diagnostics.toString(), isEmpty);
+      },
+    );
+
+    test('explicit probeTimeout disables automatic startup retry', () async {
+      var attempts = 0;
+      final discovery = LocalGatewayDiscovery(
+        sanadHomeOverride: tempHome.path,
+        startupAttachBudget: const StartupAttachProbeBudget(
+          attemptTimeout: Duration(milliseconds: 100),
+          totalBudget: Duration(seconds: 2),
+          retryDelay: Duration(milliseconds: 50),
+        ),
+        probeSender:
+            ({
+              required String host,
+              required int port,
+              required String token,
+              required Duration timeout,
+            }) async {
+              attempts++;
+              return HealthProbe.timeout;
+            },
+      );
+
+      final result = await discovery.discover(
+        portOverride: 58111,
+        tokenOverride: 'home-token',
+        probeTimeout: const Duration(milliseconds: 50),
+        intent: GatewayDiscoveryIntent.startupAttach,
+      );
+
+      expect(result.isDaemonRunning, isFalse);
+      expect(attempts, 1);
+    });
+
+    test(
+      'startup attach never retries answered authentication or server failures',
+      () async {
+        for (final status in [HttpStatus.unauthorized, HttpStatus.forbidden]) {
+          var attempts = 0;
+          final discovery = LocalGatewayDiscovery(
+            sanadHomeOverride: tempHome.path,
+            startupAttachBudget: const StartupAttachProbeBudget(
+              attemptTimeout: Duration(milliseconds: 100),
+              totalBudget: Duration(seconds: 2),
+              retryDelay: Duration(milliseconds: 50),
+            ),
+            probeSender:
+                ({
+                  required String host,
+                  required int port,
+                  required String token,
+                  required Duration timeout,
+                }) async {
+                  attempts++;
+                  return HealthProbe(statusCode: status);
+                },
+          );
+
+          await expectLater(
+            discovery.discover(
+              portOverride: 58111,
+              tokenOverride: 'home-token',
+              intent: GatewayDiscoveryIntent.startupAttach,
+            ),
+            throwsA(
+              isA<GatewayDiscoveryException>().having(
+                (error) => error.code,
+                'code',
+                'home_identity_mismatch',
+              ),
+            ),
+          );
+          expect(attempts, 1, reason: 'HTTP $status is a definitive answer');
+        }
+
+        var attempts = 0;
+        final discovery = LocalGatewayDiscovery(
+          sanadHomeOverride: tempHome.path,
+          startupAttachBudget: const StartupAttachProbeBudget(
+            attemptTimeout: Duration(milliseconds: 100),
+            totalBudget: Duration(seconds: 2),
+            retryDelay: Duration(milliseconds: 50),
+          ),
+          probeSender:
+              ({
+                required String host,
+                required int port,
+                required String token,
+                required Duration timeout,
+              }) async {
+                attempts++;
+                return const HealthProbe(statusCode: 503);
+              },
+        );
+
+        await expectLater(
+          discovery.discover(
+            portOverride: 58111,
+            tokenOverride: 'home-token',
+            intent: GatewayDiscoveryIntent.startupAttach,
+          ),
+          throwsA(isA<GatewayDiscoveryException>()),
+        );
+        expect(attempts, 1);
+      },
+    );
+
+    test(
+      'startup attach treats malformed and non-health HTTP answers as definitive',
+      () async {
+        final malformed = await HttpServer.bind(
+          InternetAddress.loopbackIPv4,
+          0,
+        );
+        var malformedRequests = 0;
+        final malformedListener = malformed.listen((request) async {
+          malformedRequests++;
+          request.response
+            ..statusCode = HttpStatus.ok
+            ..write('not-json');
+          await request.response.close();
+        });
+        final unhealthy = await HttpServer.bind(
+          InternetAddress.loopbackIPv4,
+          0,
+        );
+        var unhealthyRequests = 0;
+        final unhealthyListener = unhealthy.listen((request) async {
+          unhealthyRequests++;
+          request.response
+            ..statusCode = HttpStatus.serviceUnavailable
+            ..write('unavailable');
+          await request.response.close();
+        });
+
+        try {
+          final discovery = LocalGatewayDiscovery(
+            sanadHomeOverride: tempHome.path,
+            startupAttachBudget: const StartupAttachProbeBudget(
+              attemptTimeout: Duration(milliseconds: 100),
+              totalBudget: Duration(seconds: 1),
+              retryDelay: Duration(milliseconds: 20),
+            ),
+          );
+
+          final malformedResult = await discovery.discover(
+            portOverride: malformed.port,
+            tokenOverride: 'home-token',
+            intent: GatewayDiscoveryIntent.startupAttach,
+          );
+          expect(malformedResult.isDaemonRunning, isFalse);
+          expect(malformedRequests, 1);
+
+          await expectLater(
+            discovery.discover(
+              portOverride: unhealthy.port,
+              tokenOverride: 'home-token',
+              intent: GatewayDiscoveryIntent.startupAttach,
+            ),
+            throwsA(isA<GatewayDiscoveryException>()),
+          );
+          expect(unhealthyRequests, 1);
+        } finally {
+          await malformed.close(force: true);
+          await malformedListener.cancel();
+          await unhealthy.close(force: true);
+          await unhealthyListener.cancel();
+        }
+      },
+    );
+
+    test(
+      'startup attach retries a selected Home runtime record timed out once',
+      () async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        var requestsSeen = 0;
+        final requests = server.listen((request) async {
+          requestsSeen++;
+          if (requestsSeen == 1) return;
+          request.response
+            ..statusCode = HttpStatus.ok
+            ..headers.contentType = ContentType.json
+            ..write(
+              '{"status":"ok","home_id":"${sanadHomeIdentity(tempHome.path)}"}',
+            );
+          await request.response.close();
+        });
+        final tokenFile = File(
+          '${tempHome.path}/${LocalGatewayCredentials.relativePath}',
+        );
+        tokenFile.writeAsStringSync('home-token');
+        _writeOwnerOnly(
+          '${tempHome.path}/${LocalGatewayEndpointRecord.relativePath}',
+          jsonEncode({
+            'schema': LocalGatewayEndpointRecord.schemaVersion,
+            'home_id': sanadHomeIdentity(tempHome.path),
+            'host': '127.0.0.1',
+            'port': server.port,
+            'pid': pid,
+          }),
+        );
+
+        try {
+          final discovery = LocalGatewayDiscovery(
+            sanadHomeOverride: tempHome.path,
+            environment: const {},
+            homeSelected: true,
+            startupAttachBudget: const StartupAttachProbeBudget(
+              attemptTimeout: Duration(milliseconds: 80),
+              totalBudget: Duration(seconds: 1),
+              retryDelay: Duration(milliseconds: 20),
+            ),
+          );
+
+          final result = await discovery.discover(
+            intent: GatewayDiscoveryIntent.startupAttach,
+          );
+
+          expect(result.isDaemonRunning, isTrue);
+          expect(result.port, server.port);
+          expect(requestsSeen, 2);
+        } finally {
+          await server.close(force: true);
+          await requests.cancel();
+        }
+      },
+    );
+
+    test(
+      'probeHealth marks only a timed-out health request as timedOut',
+      () async {
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        var timedOutRequests = 0;
+        final requests = server.listen((request) {
+          timedOutRequests++;
+        });
+        final closed = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        final closedPort = closed.port;
+        await closed.close(force: true);
+
+        try {
+          final discovery = LocalGatewayDiscovery(
+            sanadHomeOverride: tempHome.path,
+          );
+          final timedOut = await discovery.probeHealth(
+            host: '127.0.0.1',
+            port: server.port,
+            token: 'home-token',
+            timeout: const Duration(milliseconds: 60),
+          );
+          final refused = await discovery.probeHealth(
+            host: '127.0.0.1',
+            port: closedPort,
+            token: 'home-token',
+            timeout: const Duration(milliseconds: 300),
+          );
+
+          expect(timedOut.timedOut, isTrue);
+          expect(timedOut.isHealthy, isFalse);
+          expect(timedOutRequests, 1);
+          expect(refused.timedOut, isFalse);
+          expect(refused.isHealthy, isFalse);
+        } finally {
+          await server.close(force: true);
+          await requests.cancel();
+        }
+      },
+    );
   });
 
   group('StandaloneFallbackStrategy', () {
@@ -1305,5 +2131,113 @@ void main() {
         }
       },
     );
+
+    test(
+      'resolveDiscovery returns the verified result after a timeout retry',
+      () async {
+        var elapsed = Duration.zero;
+        var attempts = 0;
+        final tempHome = Directory.systemTemp.createTempSync(
+          'sanad_standalone_busy_test_',
+        );
+        try {
+          File(
+            '${tempHome.path}/${LocalGatewayCredentials.relativePath}',
+          ).writeAsStringSync('test-token');
+          final discovery = LocalGatewayDiscovery(
+            sanadHomeOverride: tempHome.path,
+            startupAttachBudget: const StartupAttachProbeBudget(
+              attemptTimeout: Duration(milliseconds: 80),
+              totalBudget: Duration(seconds: 1),
+              retryDelay: Duration(milliseconds: 20),
+            ),
+            probeElapsedClock: () => elapsed,
+            probeDelay: (delay) async {
+              elapsed += delay;
+            },
+            probeSender:
+                ({
+                  required String host,
+                  required int port,
+                  required String token,
+                  required Duration timeout,
+                }) async {
+                  attempts++;
+                  elapsed += timeout;
+                  if (attempts == 1) return HealthProbe.timeout;
+                  return HealthProbe(
+                    statusCode: 200,
+                    body: {
+                      'status': 'ok',
+                      'home_id': sanadHomeIdentity(tempHome.path),
+                    },
+                  );
+                },
+          );
+          final strategy = StandaloneFallbackStrategy(discovery: discovery);
+
+          final result = await strategy.resolveDiscovery(
+            portOverride: 58111,
+            intent: GatewayDiscoveryIntent.startupAttach,
+          );
+
+          expect(result, isNotNull);
+          expect(result!.port, 58111);
+          expect(
+            result.gatewayWsUri.toString(),
+            'ws://127.0.0.1:58111/gateway',
+          );
+          expect(attempts, 2);
+        } finally {
+          tempHome.deleteSync(recursive: true);
+        }
+      },
+    );
+
+    test(
+      'resolveDiscovery keeps single-probe semantics for forced ownership checks',
+      () async {
+        var attempts = 0;
+        final tempHome = Directory.systemTemp.createTempSync(
+          'sanad_standalone_single_test_',
+        );
+        try {
+          File(
+            '${tempHome.path}/${LocalGatewayCredentials.relativePath}',
+          ).writeAsStringSync('test-token');
+          final discovery = LocalGatewayDiscovery(
+            sanadHomeOverride: tempHome.path,
+            startupAttachBudget: const StartupAttachProbeBudget(
+              attemptTimeout: Duration(milliseconds: 80),
+              totalBudget: Duration(seconds: 1),
+              retryDelay: Duration(milliseconds: 20),
+            ),
+            probeSender:
+                ({
+                  required String host,
+                  required int port,
+                  required String token,
+                  required Duration timeout,
+                }) async {
+                  attempts++;
+                  return HealthProbe.timeout;
+                },
+          );
+          final strategy = StandaloneFallbackStrategy(discovery: discovery);
+
+          final result = await strategy.resolveDiscovery(portOverride: 58111);
+
+          expect(result, isNull);
+          expect(attempts, 1);
+        } finally {
+          tempHome.deleteSync(recursive: true);
+        }
+      },
+    );
   });
+}
+
+void _writeOwnerOnly(String path, String contents) {
+  File(path).writeAsStringSync(contents);
+  if (!Platform.isWindows) Process.runSync('chmod', ['600', path]);
 }

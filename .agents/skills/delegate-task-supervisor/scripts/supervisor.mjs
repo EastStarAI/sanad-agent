@@ -22,6 +22,7 @@ import {
 import {
   DEFAULT_FOLLOW_DEADLINE_MS,
   DEFAULT_FOLLOW_LOST_POLLS,
+  DEFAULT_FOLLOW_MAX_POLL_MS,
   DEFAULT_FOLLOW_POLL_MS,
   DEFAULT_FOLLOW_PROBE_TIMEOUT_MS,
   DEFAULT_FOLLOW_UNREADABLE_GRACE_MS,
@@ -41,6 +42,7 @@ import {
   writeJsonAtomic,
 } from './supervisor-core.mjs';
 import { identityCommand } from './supervisor-registry.mjs';
+import { assertSupervisorSeatFree, recordSupervisorSeat } from './supervisor-seat.mjs';
 import { codeIdentity } from './supervisor-provenance.mjs';
 import { validateSpec } from './supervisor-spec.mjs';
 import {
@@ -90,17 +92,17 @@ import { createRequestHandler } from './supervisor-worker/requests.mjs';
 const HELP = `delegate-task-supervisor
 
 Usage:
-  supervisor.mjs start --spec <tasks.json> --run-dir <absolute-dir> [--max-concurrency <n>] [--queued-stall-ms <n>] [--progress-stall-sec <n>] [--verify-sec <n>] [--auto-retry] [--auto-retry-grace-ms <n>] [--auto-retry-backoff-ms <n>] [--auto-retry-max-attempts <n>] [--follow-poll-ms <n>] [--follow-deadline-ms <n>] [--follow-lost-polls <n>] [--follow-unreadable-grace-ms <n>] [--cancel-force-kill-ms <n>] [--close-when-idle]
+  supervisor.mjs start --spec <tasks.json> --run-dir <absolute-dir> [--max-concurrency <n>] [--queued-stall-ms <n>] [--progress-stall-sec <n>] [--verify-sec <n>] [--auto-retry] [--auto-retry-grace-ms <n>] [--auto-retry-backoff-ms <n>] [--auto-retry-max-attempts <n>] [--follow-poll-ms <n>] [--follow-poll-max-ms <n>] [--follow-deadline-ms <n>] [--follow-lost-polls <n>] [--follow-unreadable-grace-ms <n>] [--cancel-force-kill-ms <n>] [--close-when-idle]
   supervisor.mjs add --run <dir> --spec <tasks.json> [--json]
   supervisor.mjs enqueue --run <dir> (--task <id> | --tasks <id1,id2> | --spec <tasks.json>) [--verify-sec <n>] [--json]
   supervisor.mjs cancel --run <dir> --task <id> [--json]
-  supervisor.mjs continue --run <dir> --task <id> --brief-file <path> [--new-session] [--verify-sec <n>] [--json]
+  supervisor.mjs continue --run <dir> --task <id> --brief-file <path> [--new-session] [--provider <instance-id>] [--model <model-id>] [--thinking-mode <mode>] [--verify-sec <n>] [--json]
   supervisor.mjs steer --run <dir> --task <id> (--message <text> | --message-file <path>) [--json]
   supervisor.mjs retry --run <dir> --task <id> [--provider <instance-id>] [--model <model-id>] [--json]
   supervisor.mjs set-concurrency --run <dir> --max <n> [--json]
   supervisor.mjs close --run <dir> [--abort-queued] [--wait] [--json]
   supervisor.mjs status (--run <dir> [--run <dir> ...]) [--brief] [--json] [--task <id>]
-  supervisor.mjs watch --run <dir> [--run <dir> ...] --cursor <file> [--once] [--linger-sec <n>] [--timeout-sec <n>] [--all] [--json]
+  supervisor.mjs watch [--run <dir> ...] --cursor <file> [--once] [--linger-sec <n>] [--timeout-sec <n>] [--all] [--json] [--summary-command <command>] [--size-cap <path>:<bytes> ...] [--external <command|file:path>] [--running-cards <file>]
   supervisor.mjs inspect --run <dir> --task <id>
   supervisor.mjs timeline --run <dir> --task <id> [--follow]
   supervisor.mjs logs --run <dir> --task <id> [--stream stdout|stderr|both] [--tail <n>] [--follow]
@@ -125,11 +127,33 @@ re-invoked when the watcher exits. Add --linger-sec <n> to keep consuming for n
 seconds after that first batch instead: every alert that arrives in the window is
 printed without waiting for a re-invocation, and --timeout-sec re-arms per batch
 so it still means "no new actionable event for n seconds".
+Each task event line carries the session route when known, and a route revision
+increase is its own actionable route_changed event. One short summary line
+follows each text event (and is attached as summary in --json) with seats
+active/max and queued, the condensed output of the optional read-only
+--summary-command (run once per event batch), commits behind origin/main for
+the delegation CLI, the running daemon source checkout, and the supervisor
+code, disk free from one statfs call, and each repeatable
+--size-cap <path>:<bytes> entry.
+
+--external adds one generic external event source: a command that prints one
+event per physical line, or file:<path> for an appended file. The lines are
+merged with the local agent events by the D49 priority order: level 1 at once
+(local action-needed events first, then external lines whose first #<number>
+card is listed in --running-cards), level 2 the other local events (with
+--all), level 3 the remaining external lines, batched until a seat is free or
+local events are quiet and never held past 10 minutes. A source that fails or
+exits is restarted with bounded exponential backoff and one clear notice;
+when it stops, local events keep flowing. A file source resumes from the offset
+recorded in the cursor. In local mode no external source is configured (D42).
 
 \`steer\` relays a mid-turn message to a running task's daemon session without
 stopping it; \`continue\` re-dispatches a finished task as a numbered new attempt
 with a delta brief. Both are journaled, and steering never records the message
-body.
+body. A plain \`continue\` on a task that pins an existing session does not resend
+\`--provider\`, \`--model\`, or \`--thinking-mode\`, so the daemon keeps the route the
+session already holds; pass those flags explicitly to switch the route for that
+attempt, or \`--new-session\` to start a fresh conversation with the task's route.
 
 \`retry\` resumes a task the daemon left \`blocked\` or \`waiting\` by sending\n\`sanad session retry <session-id>\`, so a headless worker recovers the same way
 the Client's Retry action does. With --auto-retry (or a per-task \"autoRetry\"
@@ -145,11 +169,14 @@ with backoff before it counts as failed.
 
 \`follow\`: when a Sanad worker exits while the daemon still owns its turn, the
 task becomes \`following\` instead of \`failed\`. The worker polls
-\`sanad session show <id> --json\` every --follow-poll-ms (default
-${DEFAULT_FOLLOW_POLL_MS}ms) and journals the same transitions an attached
-worker produces (needs_input, needs_permission, blocked, waiting, resuming,
-completed, failed), so the automatic retry policy applies to a followed task
-too. The follow window is the task's own --timeout, or --follow-deadline-ms
+\`sanad session show <id> --json\` with a one-shot timer that starts at
+--follow-poll-ms (default ${DEFAULT_FOLLOW_POLL_MS}ms) and doubles after each
+unchanged idle poll up to --follow-poll-max-ms (default
+${DEFAULT_FOLLOW_MAX_POLL_MS}ms), resetting to the base interval on activity,
+transition, retry, or an unreadable probe. Every readable poll journals the same
+transitions an attached worker produces (needs_input, needs_permission, blocked,
+waiting, resuming, completed, failed), so the automatic retry policy applies to
+a followed task too. The follow window is the task's own --timeout, or --follow-deadline-ms
 (default ${DEFAULT_FOLLOW_DEADLINE_MS}ms). After --follow-lost-polls (default
 ${DEFAULT_FOLLOW_LOST_POLLS}) consecutive unreadable session reads, and only once
 the restart window of --follow-unreadable-grace-ms (default
@@ -187,7 +214,7 @@ const BOOLEAN_FLAGS = new Set([
 ]);
 
 function parseOptions(argv) {
-  const options = { _: [], runs: [] };
+  const options = { _: [], runs: [], sizeCaps: [] };
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
     if (!token.startsWith('--')) {
@@ -207,6 +234,10 @@ function parseOptions(argv) {
       // passes more than one.
       options.runs.push(value);
       if (options.run == null) options.run = value;
+    } else if (key === 'size-cap') {
+      // `--size-cap` repeats for `watch`: each entry is one configured file cap.
+      options.sizeCaps.push(value);
+      options[key] = value;
     } else {
       options[key] = value;
     }
@@ -219,6 +250,7 @@ async function startCommand(options) {
   if (!options.spec || !options['run-dir']) fail('start requires --spec and --run-dir');
   if (!isAbsolute(options['run-dir'])) fail('--run-dir must be absolute');
   const runDir = resolve(options['run-dir']);
+  assertSupervisorSeatFree();
   const paths = runPaths(runDir);
   mkdirSync(runDir, { recursive: true });
   mkdirSync(paths.requests, { recursive: true });
@@ -266,6 +298,7 @@ async function startCommand(options) {
   // and cadence are reported by the handshake instead of living in the worker.
   const follow = followPolicy({
     pollMs: integerOption(options, 'follow-poll-ms', DEFAULT_FOLLOW_POLL_MS, '--follow-poll-ms', 1),
+    maxPollMs: integerOption(options, 'follow-poll-max-ms', DEFAULT_FOLLOW_MAX_POLL_MS, '--follow-poll-max-ms', 1),
     deadlineMs: integerOption(options, 'follow-deadline-ms', DEFAULT_FOLLOW_DEADLINE_MS, '--follow-deadline-ms', 1),
     lostAfterPolls: integerOption(options, 'follow-lost-polls', DEFAULT_FOLLOW_LOST_POLLS, '--follow-lost-polls', 1),
     unreadableGraceMs: integerOption(options, 'follow-unreadable-grace-ms', DEFAULT_FOLLOW_UNREADABLE_GRACE_MS, '--follow-unreadable-grace-ms', 1),
@@ -312,6 +345,7 @@ async function startCommand(options) {
       const brokerPath = writeWindowsWorkerBroker(runDir, paths, maxConcurrency, queuedStallMs, progressStallMs, autoRetry, follow, closeWhenIdle, cancelForceKillMs);
       launchThroughWindowsExplorer(brokerPath);
       const running = waitForWindowsWorkerHandshake(paths);
+      recordSupervisorSeat(running.supervisorPid, runDir);
       const verification = await observeLaunch(runDir, tasks.map((task) => task.id), { verifyMs });
       process.stdout.write(`${JSON.stringify({
         runDir,
@@ -354,6 +388,7 @@ async function startCommand(options) {
   });
   closeSync(logFd);
   child.unref();
+  recordSupervisorSeat(child.pid, runDir);
   // A launch is only reported after it is observed: every submitted task must
   // be running, honestly queued behind busy slots, or visibly failed.
   const verification = await observeLaunch(runDir, tasks.map((task) => task.id), { verifyMs });

@@ -100,6 +100,21 @@ the printed refresh guidance for the current shell. The agent creates its user
 configuration from the embedded template on first run. Never commit provider
 keys, Sanad tokens, or generated user state.
 
+### Update a developer checkout
+
+1. Inspect the active branch, upstream, worktrees, and dirty files.
+2. Confirm the intended remote before `git fetch`, and explain incoming commits
+   before integrating them.
+3. For a clean checkout on the intended tracking branch, propose
+   `git pull --ff-only`; do not create merge commits implicitly.
+4. For a dirty checkout, stop and present preservation options. Do not stash,
+   commit, rebase, switch, reset, or discard without explicit authorization.
+5. After a successful source update, rerun the platform-specific
+   `sanad-dev install`, then `sanad-dev run` or the user's requested bounded
+   verification command.
+6. Never use `sanad update` for a source/FVM runtime; source updates belong to
+   Git and `sanad-dev`.
+
 ## Run a matched agent and client
 
 Use the repository launcher for normal development:
@@ -358,10 +373,12 @@ install [--force]          Install FVM, pinned Flutter, and the user command.
 setup [--force]            Ensure install and resolve all package dependencies.
 run [all|agent|client]     Ensure setup, then launch all (default) or one component.
 status                    Show this worktree runtime and component status.
-inventory [--all] [--pr] [--json]
+inventory [--all] [--pr] [--json] [--no-size] [--no-remote]
                           Read-only view of every worktree, runtime, Client, Test
                           Home and orphaned record, with disk, commit age, upstream,
                           optional gh pull request, and a safe/keep removal verdict.
+                          --no-size skips the disk scan and --no-remote skips
+                          remote lookups for cheap watcher summaries.
 cleanup-orphans [--confirm] [--json]
                           Prune the dev-area orphans the inventory reports; dry run
                           unless --confirm is passed.
@@ -633,7 +650,8 @@ tested developer tools (no external packages; run through FVM):
   fvm dart run scripts/workflow_guards/bin/pr_checks_watch.dart <pr>
   ```
 
-  It polls `gh pr checks <pr> --json` every 5 seconds, stops on the first
+  It polls `gh pr checks <pr> --json` every 30 seconds (minimum 30; smaller
+  intervals are rejected with exit `2`), stops on the first
   failed/cancelled check (fail-fast), enforces a 7-minute maximum, prints one
   bounded summary line per poll, and preserves its exit status (`0` all reported checks passed, `1` first failure,
   `124` timeout pending, `2` tool error or no checks to prove the gate).

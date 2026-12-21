@@ -1,8 +1,9 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
-import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/core/presentation/activity/activity_dots_indicator.dart';
 
 class TerminalToolTile extends StatelessWidget {
   final CanonicalEvent event;
@@ -74,7 +75,7 @@ class TerminalToolTile extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(bottom: 6.0),
             child: Text(
-              'Directory: $cwd',
+              AppLocalizations.of(context)!.terminalDirectory(cwd),
               style: AppTypography.text(context,
                 color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
                 fontSize: 11,
@@ -135,7 +136,7 @@ class TerminalToolTile extends StatelessWidget {
               if (stderrText.isNotEmpty) ...[
                 if (stdoutText.isNotEmpty) const SizedBox(height: 8),
                 Text(
-                  'STDERR:',
+                  AppLocalizations.of(context)!.stderrLabel,
                   style: AppTypography.text(context,
                     fontSize: 10,
                     fontWeight: FontWeight.bold,
@@ -153,7 +154,7 @@ class TerminalToolTile extends StatelessWidget {
               ],
               if (stdoutText.isEmpty && stderrText.isEmpty)
                 Text(
-                  'No output returned.',
+                  AppLocalizations.of(context)!.noOutputReturned,
                   style: AppTypography.mono(
                     fontSize: 11,
                     color: Colors.grey.shade500,
@@ -191,7 +192,7 @@ class TerminalToolTile extends StatelessWidget {
         children: [
           if (cwd.toString().isNotEmpty) ...[
             Text(
-              'Directory: $cwd',
+              AppLocalizations.of(context)!.terminalDirectory(cwd),
               style: AppTypography.text(context,
                 color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
                 fontSize: 11,
@@ -240,14 +241,14 @@ class TerminalToolTile extends StatelessWidget {
           Row(
             children: [
               const SizedBox(
-                width: 14,
-                height: 14,
-                child: AppProgressIndicator(strokeWidth: 2),
+                width: kActivityDotsInlineSize,
+                height: kActivityDotsInlineSize,
+                child: ActivityDotsIndicator(),
               ),
               const SizedBox(width: 12),
               Expanded(
                 child: Text(
-                  'Executing terminal command...',
+                  AppLocalizations.of(context)!.executingTerminalCommand,
                   style: AppTypography.text(context,
                     fontSize: 12,
                     color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.6),

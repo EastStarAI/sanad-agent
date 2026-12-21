@@ -330,6 +330,44 @@ void main() {
       expect(leading.activateWindow, isFalse);
     });
 
+    test('attach keeps its --path value and never activates the window', () {
+      final plan = sanad_dev.planUiDriverRun([
+        'attach',
+        '--path',
+        '--home',
+      ]);
+      expect(plan.driverArguments, ['attach', '--path', '--home']);
+      expect(plan.activatesUi, isFalse);
+
+      final withHome = sanad_dev.planUiDriverRun([
+        '--home',
+        '/tmp/home',
+        'attach',
+        '--path',
+        '/tmp/a.png',
+      ]);
+      expect(withHome.driverArguments, ['attach', '--path', '/tmp/a.png']);
+      expect(withHome.activatesUi, isFalse);
+    });
+
+    test('attach wall clock covers the verification window', () {
+      final plan = sanad_dev.planUiDriverRun([
+        'attach',
+        '--path',
+        '/tmp/a.png',
+      ]);
+      expect(
+        plan.wallTimeout,
+        const Duration(
+          seconds: sanad_dev.uiDriverDefaultActionTimeoutSeconds +
+              sanad_dev.uiDriverChildGraceSeconds,
+          milliseconds:
+              sanad_dev.uiDriverDefaultDelayMs +
+              sanad_dev.uiDriverDefaultVerifyMs,
+        ),
+      );
+    });
+
     test('supports an explicit end of launcher flags', () {
       final plan = sanad_dev.planUiDriverRun([
         '--no-activate',

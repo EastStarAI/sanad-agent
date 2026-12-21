@@ -7,9 +7,12 @@ description: "Quality Assurance matrix and test cases for the message edit and r
 
 ## Inline presentation
 
-- The latest durable **root** user bubble exposes Edit and Retry immediately
-  after its live turn completes, without navigation or reconnect.
-- Pending, delivered, and embedded steer bubbles do not expose Edit or Retry.
+- Every eligible durable **root** user bubble — latest, earlier, and before a
+  completed compaction — exposes Edit and Retry immediately after commit,
+  without navigation or reconnect.
+- Typed, queued, steered, Send now promoted, and batch sibling root rows expose
+  the same controls with no origin-specific behavior.
+- Pending, legacy, and embedded steer bubbles do not expose Edit or Retry.
 - Edit replaces the root bubble with one multiline input in place.
 - Send and Cancel render below the input at the leading edge.
 - Desktop Enter submits, desktop Shift+Enter inserts a newline, and Android/iOS
@@ -21,16 +24,28 @@ description: "Quality Assurance matrix and test cases for the message edit and r
 
 ## Boundary validation
 
-- A latest active root user turn with `message_id`, `turn_id`, raw request
-  identity, `input_kind=root_turn`, and `replay_eligible=true` can be retried.
+- Any active root user turn with `message_id`, `turn_id`, raw request
+  identity, `input_kind=root_turn`, and `replay_eligible=true` can be retried,
+  whether it is the latest or an earlier turn and whether it precedes or falls
+  inside a completed compaction's retained tail.
 - Missing/false daemon eligibility fails closed even when all three identities
   are present; a legacy user event without those identities has no controls.
 - A steer target is rejected before Stop or history mutation.
-- An older root user turn is rejected and newer messages remain unchanged.
-- A stale revision, superseded target, or missing target does not mutate
-  history.
+- An earlier root target is accepted; that target and every active row after it
+  become superseded while earlier rows, including earlier batch siblings that
+  share its `turn_id`, remain active.
+- Replaying a target at or before a terminal compaction marks every terminal
+  compaction operation whose retained-tail end is at or after the target row
+  superseded without deleting it: its completed/failed status, summary, and
+  diagnostics stay retrievable by diagnostics lookup and the record stays
+  stored, while active projection, lifecycle hydration, and fork cloning ignore
+  it and earlier active rows are projected verbatim again. A terminal
+  compaction whose retained-tail end precedes the target stays intact and
+  continues to project.
+- Target identity mismatch (`message_id`, `turn_id`, or `request_id`), stale
+  revision, superseded target, or missing target does not mutate history.
 - Accepted replay keeps the original records stored as inactive and shows only
-  the replacement turn in the timeline.
+  the replacement turn and rows before the target in the timeline.
 
 ## Authoritative idle transition
 
@@ -70,4 +85,14 @@ description: "Quality Assurance matrix and test cases for the message edit and r
 - Transport timeout leaves the original timeline visible.
 - Reopening the session after acceptance hydrates only active history plus the
   replacement turn; superseded rows remain in the database and stay hidden.
-- Reconnect cannot resurrect a superseded target from a stale live projection.
+  Superseded terminal compaction operations are excluded from hydrated history
+  while remaining stored and retrievable for diagnostics, and forks exclude
+  them from cloned operations.
+- Reconnect and a second attached client cannot resurrect a superseded target
+  or dropped compaction from a stale live projection; the second client hides
+  the accepted tail. Known live limitation: compaction lifecycle events carry
+  a stable compaction id but no turn/run identity, so the session replay
+  barrier can also block a genuinely new compaction tile after replay until
+  authoritative history hydration.
+- A compaction marked superseded by the accepted rewind never reappears in
+  model projection, lifecycle hydration, or fork clones on later reloads.

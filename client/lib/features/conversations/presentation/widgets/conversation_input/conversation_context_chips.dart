@@ -10,6 +10,7 @@ import 'package:sanad_client/features/conversations/presentation/bloc/conversati
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_workspace_chip.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_slices.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
@@ -160,7 +161,8 @@ class ConversationContextChips extends StatelessWidget {
 
     return PopupMenuButton<String>(
       key: agentSelectorKey,
-      tooltip: 'Select Device',
+      requestFocus: AppPlatform.isMobile ? false : null,
+      tooltip: AppLocalizations.of(context)!.selectDevice,
       offset: const Offset(0, 32),
       color: Theme.of(context).colorScheme.surface,
       shape: RoundedRectangleBorder(
@@ -191,7 +193,7 @@ class ConversationContextChips extends StatelessWidget {
                 : activeAgent.buildIcon(context, size: 13),
             const SizedBox(width: 6),
             Text(
-              activeAgent?.name ?? 'Select Device',
+              activeAgent?.name ?? AppLocalizations.of(context)!.selectDevice,
               style: AppTypography.text(context,
                 color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.8),
                 fontSize: 12,
@@ -218,7 +220,7 @@ class ConversationContextChips extends StatelessWidget {
                   borderRadius: BorderRadius.circular(999),
                 ),
                 child: Text(
-                  'local',
+                  AppLocalizations.of(context)!.localBadge,
                   style: AppTypography.text(context,
                     color: Theme.of(context).colorScheme.secondary,
                     fontSize: 10,
@@ -276,7 +278,7 @@ class ConversationContextChips extends StatelessWidget {
                         borderRadius: BorderRadius.circular(999),
                       ),
                       child: Text(
-                        'local',
+                        AppLocalizations.of(context)!.localBadge,
                         style: AppTypography.text(context,
                           color: Theme.of(context).colorScheme.secondary,
                           fontSize: 9,
@@ -303,7 +305,7 @@ class ConversationContextChips extends StatelessWidget {
                 Icon(Icons.settings_outlined, size: 14, color: Theme.of(context).colorScheme.onSurfaceVariant),
                 const SizedBox(width: 8),
                 Text(
-                  'Manage Agents',
+                  AppLocalizations.of(context)!.manageAgents,
                   style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 12),
                 ),
               ],

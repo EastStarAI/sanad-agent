@@ -10,9 +10,9 @@ description: "Hybrid contract for Jev-assisted Sanad Client automation: the conv
 Two tracked components drive a managed, driver-enabled Sanad Client with a fast
 decision model:
 
-1. `.agents/skills/sanad-client-tester/scripts/sanad_conversation_workflow.py` — the
+1. `.agents/skills/sanad-tester/scripts/sanad_conversation_workflow.py` — the
    canonical one-message conversation runner.
-2. `.agents/skills/sanad-client-tester/scripts/decision_layer/` — the guarded
+2. `.agents/skills/sanad-tester/scripts/decision_layer/` — the guarded
    decision layer that routes a stretch of a scenario away from the testing agent.
 
 Compare the decision layer with **the agent that drives `sanad-dev ui`**, not with
@@ -21,7 +21,7 @@ agent turn — a snapshot read, a reasoning pass over tens of thousands of token
 another action call. The decision layer answers the same bounded step with one
 closed-choice judgment over roughly 450 tokens.
 
-`.agents/skills/sanad-client-tester/scripts/sanad_conversation_workflow.py` is the
+`.agents/skills/sanad-tester/scripts/sanad_conversation_workflow.py` is the
 only tracked entry point for the runner. Any `temp/` wrapper is an untracked,
 environment-local convenience: it is not part of the repository contract, it does
 not exist in a fresh worktree or CI checkout, and nothing in this document depends
@@ -87,7 +87,7 @@ snapshot ──► mode classifier ──► mode-scoped extractor ──► gua
 ```
 
 Module layout and the exact CLI invocations live in
-`.agents/skills/sanad-client-tester/references/decision-layer-routing.md`; that
+`.agents/skills/sanad-tester/references/decision-layer-routing.md`; that
 reference is also the agent-facing routing rule. This page owns the contract.
 
 ### What the model may and may not see

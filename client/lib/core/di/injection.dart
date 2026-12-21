@@ -386,7 +386,10 @@ Future<void> configureDependencies({
       () => DeviceSettingsClient(getIt<DeviceCommandClient>()),
     );
     getIt.registerLazySingleton<DeviceControlClient>(
-      () => DeviceControlClient(getIt<DeviceCommandClient>()),
+      () => DeviceControlClient(
+        getIt<DeviceCommandClient>(),
+        capabilities: getIt<DeviceCapabilitiesStore>(),
+      ),
     );
     getIt.registerLazySingleton<DeviceSkillsClient>(
       () => DeviceSkillsClient(getIt<DeviceCommandClient>()),

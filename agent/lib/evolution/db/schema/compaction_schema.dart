@@ -121,6 +121,13 @@ class CompactionSchema {
       db,
       'ALTER TABLE session_compaction_operations ADD COLUMN api_mode TEXT',
     );
+    // Review-626: soft-rewind marker kept separate from completed/failed so a
+    // superseded operation stays stored for diagnostics but leaves projection,
+    // lifecycle hydration, and fork cloning.
+    safeAddColumn(
+      db,
+      'ALTER TABLE session_compaction_operations ADD COLUMN superseded_by_turn_id TEXT',
+    );
     db.execute('''
       CREATE UNIQUE INDEX IF NOT EXISTS idx_session_compaction_one_started
       ON session_compaction_operations(session_id)

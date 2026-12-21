@@ -26,19 +26,24 @@ const Map<String, dynamic> _discoverySource = {
   'id': 'sanad-agent.discovery',
 };
 
-/// The refusal for a tool this workspace's tool group policy removed, or
-/// `null` when the tool is allowed.
+/// The bridge result for a [name] the registry does not serve this turn.
 ///
-/// Describe and call answer with the same named rejection the executor uses, so
-/// switching a group off is never bypassed by going through the discovery
-/// bridges instead of calling the tool directly.
-ToolExecutionResult? _groupRejection(ToolsRegistry registry, String name) {
-  final reason = registry.blockedReason(name);
-  if (reason == null) return null;
+/// A name a tool group switched off is refused with the group that removed it,
+/// so the model can tell a policy refusal from a mistyped or vanished tool;
+/// every other unserved name stays an ordinary not-found.
+ToolExecutionResult _unavailable(String name, ToolsRegistry registry) {
+  final blockedReason = registry.blockedReason(name);
+  if (blockedReason != null) {
+    return ToolExecutionResult.text(
+      'Error: $blockedReason',
+      isError: true,
+      errorCode: ToolResultErrorCode.permissionDenied,
+    );
+  }
   return ToolExecutionResult.text(
-    'Error: $reason',
+    "Error: Tool '$name' is not registered in this turn.",
     isError: true,
-    errorCode: ToolResultErrorCode.permissionDenied,
+    errorCode: ToolResultErrorCode.notFound,
   );
 }
 
@@ -175,15 +180,9 @@ final class ToolDescribeTool extends SpecBackedTool
       );
     }
     final name = rawName.trim();
-    final rejection = _groupRejection(registry, name);
-    if (rejection != null) return rejection;
     final spec = registry.getSpec(name);
     if (spec == null) {
-      return ToolExecutionResult.text(
-        "Error: Tool '$name' is not registered in this turn.",
-        isError: true,
-        errorCode: ToolResultErrorCode.notFound,
-      );
+      return _unavailable(name, registry);
     }
     return ToolExecutionResult.text(
       jsonEncode(
@@ -289,16 +288,10 @@ final class ToolCallTool extends SpecBackedTool implements DeferredCallBridge {
         errorCode: ToolResultErrorCode.invalidInput,
       );
     }
-    final rejection = _groupRejection(registry, name);
-    if (rejection != null) return rejection;
     final spec = registry.getSpec(name);
     final target = registry.getTool(name);
     if (spec == null || target == null) {
-      return ToolExecutionResult.text(
-        "Error: Tool '$name' is not registered in this turn.",
-        isError: true,
-        errorCode: ToolResultErrorCode.notFound,
-      );
+      return _unavailable(name, registry);
     }
     if (!ToolsRegistry.isDeferrableSpec(spec)) {
       return ToolExecutionResult.text(

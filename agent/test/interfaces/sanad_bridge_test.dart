@@ -461,6 +461,150 @@ void main() {
     );
   });
 
+  group('explicit attachment-bearing steer refusal', () {
+    Future<List<Map<String, dynamic>>> refusalFor(
+      Map<String, dynamic> command,
+    ) async {
+      final emitted = <Map<String, dynamic>>[];
+      final handled = await SanadProtocolBridge().handleCommand(
+        command,
+        (envelope) async => emitted.add(envelope),
+      );
+      expect(handled, isTrue);
+      return emitted;
+    }
+
+    test('steer, session.steer, and think:steer each yield one error', () async {
+      for (final command in <Map<String, dynamic>>[
+        {
+          'command': 'steer',
+          'request_id': 'req-steer-attachments',
+          'payload': {
+            'session_id': 'session-steer',
+            'request_id': 'req-steer-attachments',
+            'message': 'look at this',
+            'attachment_ids': ['att-1'],
+          },
+        },
+        {
+          'command': 'session.steer',
+          'payload': {
+            'session_id': 'session-steer',
+            'request_id': 'req-session-steer',
+            'message': 'look at this',
+            'attachment_ids': ['att-1'],
+          },
+        },
+        {
+          'command': 'think',
+          'payload': {
+            'session_id': 'session-steer',
+            'request_id': 'req-think-steer',
+            'message': 'look at this',
+            'mode': 'steer',
+            'attachment_ids': ['att-1'],
+          },
+        },
+      ]) {
+        final emitted = await refusalFor(command);
+        expect(emitted, hasLength(1));
+        final envelope = emitted.single;
+        expect(envelope['type'], 'event');
+        expect(envelope['event'], 'error');
+        expect(envelope['session_id'], 'session-steer');
+        final payload = envelope['payload'] as Map<String, dynamic>;
+        final requestId = (command['payload'] as Map)['request_id'];
+        expect(payload['session_id'], 'session-steer');
+        expect(payload['request_id'], requestId);
+        expect(payload['code'], 'steer_attachments_unsupported');
+        expect(payload['is_fatal'], isFalse);
+        expect(
+          payload['message'],
+          contains('explicit steer cannot carry attachments'),
+        );
+      }
+    });
+
+    test('an invalid attachment list on an explicit steer is refused once', () async {
+      final emitted = await refusalFor({
+        'command': 'session.steer',
+        'payload': {
+          'session_id': 'session-steer',
+          'request_id': 'req-invalid-attachments',
+          'message': 'look at this',
+          'attachment_ids': ['../bad-id'],
+        },
+      });
+
+      expect(emitted, hasLength(1));
+      final payload = emitted.single['payload'] as Map<String, dynamic>;
+      expect(payload['request_id'], 'req-invalid-attachments');
+      expect(payload['code'], 'steer_attachments_unsupported');
+    });
+
+    test('a text-only steer is not intercepted and still translates', () async {
+      final command = {
+        'command': 'steer',
+        'payload': {
+          'session_id': 'session-steer',
+          'request_id': 'req-text-only',
+          'message': 'keep going',
+        },
+      };
+      final emitted = <Map<String, dynamic>>[];
+      final handled = await SanadProtocolBridge().handleCommand(
+        command,
+        (envelope) async => emitted.add(envelope),
+      );
+
+      expect(handled, isFalse);
+      expect(emitted, isEmpty);
+      final event = CanonicalToAgent.translate(command, 'sanad_gateway');
+      expect(event?.type, 'steer');
+      expect(event?.turnRequest?.requestId, 'req-text-only');
+    });
+
+    test('translate keeps returning null for attachment-bearing steers', () {
+      for (final command in <Map<String, dynamic>>[
+        {
+          'command': 'steer',
+          'payload': {
+            'session_id': 'session-steer',
+            'message': 'look',
+            'attachment_ids': ['att-1'],
+          },
+        },
+        {
+          'command': 'session.steer',
+          'payload': {
+            'session_id': 'session-steer',
+            'message': 'look',
+            'attachment_ids': ['att-1'],
+          },
+        },
+        {
+          'command': 'think',
+          'payload': {
+            'session_id': 'session-steer',
+            'message': 'look',
+            'mode': 'steer',
+            'attachment_ids': ['att-1'],
+          },
+        },
+        {
+          'command': 'think',
+          'payload': {
+            'session_id': 'session-steer',
+            'message': 'look',
+            'attachment_ids': ['att-1', 'att-1'],
+          },
+        },
+      ]) {
+        expect(CanonicalToAgent.translate(command, 'sanad_gateway'), isNull);
+      }
+    });
+  });
+
   group('Sanad Protocol Models', () {
     test('AgentCapabilities toJson follows Protocol v1 schema', () {
       final caps = AgentCapabilities(
@@ -1531,6 +1675,9 @@ void main() {
             updatedAt: DateTime.parse('2026-08-29T00:01:00Z'),
           ),
         );
+        const cancelledEnvelope =
+            '{"isError":true,"output":"Command cancelled by user.",'
+            '"duration_ms":3400,"terminal_reason":"cancelled_by_user"}';
         sessionManager.saveSessionHistory(sessionId, [
           Message(role: MessageRole.user, content: 'Run a command'),
           Message(
@@ -1550,7 +1697,7 @@ void main() {
           Message(
             role: MessageRole.tool,
             toolCallId: 'tool-cancelled-1',
-            content: 'Command cancelled by user.',
+            content: cancelledEnvelope,
             metadata: const {
               'run_id': 'run-cancelled-1',
               'model_step_id': 'step-cancelled-1',
@@ -1589,6 +1736,7 @@ void main() {
         expect(toolResult['started_at'], '2026-08-29T00:00:10.000Z');
         expect(toolResult['terminal_at'], '2026-08-29T00:00:11.000Z');
         expect(toolResult['cleanup_outcome'], 'cancelled');
+        expect(toolResult['output'], cancelledEnvelope);
       },
     );
 
@@ -2240,6 +2388,102 @@ void main() {
         expect(toolUse['status'], 'running');
         expect(toolUse['started_at'], '2026-07-02T10:01:02.000Z');
         expect(toolUse['created_at'], '2026-07-02T10:01:02.000Z');
+      },
+    );
+
+    test(
+      'get_session_history projects a finished sibling as done and an executing sibling as running without tool results',
+      () async {
+        final sessionManager = getIt<SessionManager>();
+        final state = AgentStateDatabase.inMemory();
+        addTearDown(state.dispose);
+        final repo = PersistedRuntimeStateRepository.fromState(state);
+        getIt.registerSingleton<PersistedRuntimeStateRepository>(repo);
+        final bridge = SanadProtocolBridge();
+        const sessionId = 'session-tool-parallel-siblings';
+        state.db.execute(
+          '''
+          INSERT INTO sessions (session_id, model, created_at, updated_at)
+          VALUES (?, ?, ?, ?)
+          ''',
+          [
+            sessionId,
+            'sanad-agent',
+            '2026-07-02T10:00:00Z',
+            '2026-07-02T10:00:00Z',
+          ],
+        );
+        sessionManager.db.saveSession(
+          SessionState(
+            sessionId: sessionId,
+            model: 'sanad-agent',
+            createdAt: DateTime.parse('2026-07-02T10:00:00Z'),
+            updatedAt: DateTime.parse('2026-07-02T10:06:00Z'),
+          ),
+        );
+        sessionManager.saveSessionHistory(sessionId, [
+          Message(role: MessageRole.user, content: 'Run both tools'),
+          Message(
+            role: MessageRole.assistant,
+            toolCalls: [
+              ToolCall(
+                id: 'tool-call-fast-1',
+                name: 'search_grep',
+                arguments: {'pattern': 'needle'},
+              ),
+              ToolCall(
+                id: 'tool-call-slow-1',
+                name: 'web_fetch',
+                arguments: {'url': 'https://example.test'},
+              ),
+            ],
+          ),
+        ]);
+        repo.workItems.enqueueWorkItem(
+          workItemId: 'work-item-parallel-siblings',
+          sessionId: sessionId,
+          requestId: 'req-tool-parallel-siblings',
+          state: SessionWorkState.running,
+          continuationMetadata: {
+            'currently_executing_tools': ['tool-call-slow-1'],
+            'tool_started_at': {
+              'tool-call-fast-1': '2026-07-02T10:01:01.000Z',
+              'tool-call-slow-1': '2026-07-02T10:01:02.000Z',
+            },
+          },
+        );
+
+        Map<String, dynamic>? emitted;
+        await bridge.handleCommand({
+          'command': 'get_session_history',
+          'payload': {
+            'request_id': 'req-tool-parallel-siblings',
+            'session_id': sessionId,
+          },
+        }, (envelope) async => emitted = envelope);
+
+        expect(emitted, isNotNull);
+        final messages = (emitted!['payload']['messages'] as List)
+            .cast<Map<String, dynamic>>();
+        expect(
+          messages.where((m) => m['type'] == 'tool_result'),
+          isEmpty,
+          reason: 'no sibling has a durable result row yet',
+        );
+        final toolUses = messages
+            .where((m) => m['type'] == 'tool_use')
+            .cast<Map<String, dynamic>>()
+            .toList();
+        final fast = toolUses.firstWhere(
+          (m) => m['tool_call_id'] == 'tool-call-fast-1',
+        );
+        final slow = toolUses.firstWhere(
+          (m) => m['tool_call_id'] == 'tool-call-slow-1',
+        );
+        expect(fast['status'], 'done');
+        expect(fast['started_at'], '2026-07-02T10:01:01.000Z');
+        expect(slow['status'], 'running');
+        expect(slow['started_at'], '2026-07-02T10:01:02.000Z');
       },
     );
   });

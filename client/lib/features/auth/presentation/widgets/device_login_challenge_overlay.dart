@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
@@ -91,7 +92,7 @@ class _ChallengeDialog extends StatelessWidget {
                     ),
                     const SizedBox(height: 16),
                     Text(
-                      'Complete sign in',
+                      AppLocalizations.of(context)!.completeSignIn,
                       style: theme.textTheme.titleLarge?.copyWith(
                         fontWeight: FontWeight.w700,
                         color: colorScheme.onSurface,
@@ -100,7 +101,7 @@ class _ChallengeDialog extends StatelessWidget {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Enter this code in the browser window.',
+                      AppLocalizations.of(context)!.enterCodeInBrowser,
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: colorScheme.onSurfaceVariant,
                       ),
@@ -109,7 +110,7 @@ class _ChallengeDialog extends StatelessWidget {
                     const SizedBox(height: 22),
                     Semantics(
                       button: true,
-                      label: 'Copy sign in code',
+                      label: AppLocalizations.of(context)!.copySignInCode,
                       child: InkWell(
                         onTap: () => _copyCode(context),
                         borderRadius: BorderRadius.circular(8),
@@ -142,7 +143,7 @@ class _ChallengeDialog extends StatelessWidget {
                           child: OutlinedButton.icon(
                             onPressed: () => _copyCode(context),
                             icon: const Icon(Icons.copy, size: 18),
-                            label: const Text('Copy'),
+                            label: Text(AppLocalizations.of(context)!.copy),
                           ),
                         ),
                         const SizedBox(width: 12),
@@ -150,7 +151,7 @@ class _ChallengeDialog extends StatelessWidget {
                           child: FilledButton.icon(
                             onPressed: () => context.read<AuthCubit>().cancelLogin(),
                             icon: const Icon(Icons.close, size: 18),
-                            label: const Text('Cancel'),
+                            label: Text(AppLocalizations.of(context)!.cancel),
                             style: FilledButton.styleFrom(
                               backgroundColor: colorScheme.error,
                               foregroundColor: colorScheme.onError,
@@ -170,7 +171,7 @@ class _ChallengeDialog extends StatelessWidget {
                     ),
                     const SizedBox(height: 20),
                     Text(
-                      'Authenticating…',
+                      AppLocalizations.of(context)!.authenticating,
                       style: theme.textTheme.titleLarge?.copyWith(
                         fontWeight: FontWeight.w700,
                         color: colorScheme.onSurface,
@@ -179,8 +180,7 @@ class _ChallengeDialog extends StatelessWidget {
                     ),
                     const SizedBox(height: 8),
                     Text(
-                      'Complete sign in on the portal page that opened.\n'
-                      'If the browser failed to authenticate, cancel and try again.',
+                      AppLocalizations.of(context)!.completeSignInOnPortal,
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: colorScheme.onSurfaceVariant,
                         height: 1.4,
@@ -191,7 +191,7 @@ class _ChallengeDialog extends StatelessWidget {
                     FilledButton.icon(
                       onPressed: () => context.read<AuthCubit>().cancelLogin(),
                       icon: const Icon(Icons.close, size: 18),
-                      label: const Text('Cancel login'),
+                      label: Text(AppLocalizations.of(context)!.cancelLogin),
                       style: FilledButton.styleFrom(
                         backgroundColor: colorScheme.error,
                         foregroundColor: colorScheme.onError,

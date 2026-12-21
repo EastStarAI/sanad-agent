@@ -17,6 +17,10 @@ class MockWebSocket implements WebSocket {
 class FakeSessionGatewayClient extends LocalGatewayCliClient {
   List<Map<String, dynamic>> sessionsToReturn = [];
   Map<String, dynamic>? historyToReturn;
+  Map<String, dynamic>? statusToReturn;
+  Object? statusErrorToThrow;
+  int statusCallCount = 0;
+  int historyCallCount = 0;
   String? lastStoppedSessionId;
   String? lastStoppedRunId;
   Object? historyErrorToThrow;
@@ -90,10 +94,22 @@ class FakeSessionGatewayClient extends LocalGatewayCliClient {
   }
 
   @override
+  Future<Map<String, dynamic>> getSessionStatus({
+    required String sessionId,
+    Duration? timeout,
+  }) async {
+    statusCallCount++;
+    if (statusErrorToThrow != null) throw statusErrorToThrow!;
+    if (errorToThrow != null) throw errorToThrow!;
+    return statusToReturn ?? historyToReturn ?? {'payload': {'messages': []}};
+  }
+
+  @override
   Future<Map<String, dynamic>> getSessionHistory({
     required String sessionId,
     Duration? timeout,
   }) async {
+    historyCallCount++;
     if (historyErrorToThrow != null) throw historyErrorToThrow!;
     if (errorToThrow != null) throw errorToThrow!;
     return historyToReturn ?? {'messages': []};
@@ -519,6 +535,110 @@ void main() {
       );
 
       test(
+        'surfaces the latest failed_turn descriptor in bounded JSON and text',
+        () async {
+          const failedRow = <String, dynamic>{
+            'id': 'event-failed',
+            'sender': 'ai',
+            'type': 'failed_turn',
+            'content': 'Provider request failed.',
+            'message_id': 'failed-1',
+            'turn_id': 'turn-1',
+            'request_id': 'req-1',
+            'replies_to_message_id': 'root-1',
+            'provider_instance_id': 'inst-1',
+            'provider_display_name': 'Provider One',
+            'model': 'model-1',
+            'reason': 'invalid_request',
+            'retryable': true,
+            'title': 'Provider request failed',
+            'message': 'Provider request failed.',
+            'provider_message':
+                'Invalid request: the request envelope was rejected.\n\n'
+                'Provider details unavailable.',
+            'actions': ['retry', 'change_provider'],
+            'created_at': '2026-12-17T10:00:00.000Z',
+            'metadata': {
+              'display_kind': 'failed_turn',
+              'title': 'Provider request failed',
+              'message': 'Provider request failed.',
+            },
+          };
+          client.historyToReturn = {
+            'payload': {
+              'session_id': 'sess-failed',
+              'title': 'Failed session',
+              'created_at': '2026-12-17T09:00:00.000Z',
+              'execution_snapshot': {
+                'session_id': 'sess-failed',
+                'state': 'idle',
+                'revision': 12,
+              },
+              'messages': [
+                {'type': 'user_message', 'content': 'Run the task'},
+                failedRow,
+              ],
+            },
+          };
+
+          final jsonRunner = buildRunner();
+          final jsonExit = await jsonRunner.run([
+            'session',
+            'show',
+            'sess-failed',
+            '--json',
+          ]);
+          expect(jsonExit, equals(0));
+          final decoded =
+              jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+          expect(decoded['status'], equals('idle'));
+          expect(decoded.containsKey('messages'), isFalse);
+          final summary = decoded['summary'] as Map<String, dynamic>;
+          expect(summary['failed_turns'], equals(1));
+          final failed =
+              decoded['latest_failed_turn'] as Map<String, dynamic>;
+          expect(failed['message_id'], equals('failed-1'));
+          expect(failed['turn_id'], equals('turn-1'));
+          expect(failed['request_id'], equals('req-1'));
+          expect(failed['replies_to_message_id'], equals('root-1'));
+          expect(failed['provider_instance_id'], equals('inst-1'));
+          expect(failed['provider_display_name'], equals('Provider One'));
+          expect(failed['model'], equals('model-1'));
+          expect(failed['reason'], equals('invalid_request'));
+          expect(failed['retryable'], isTrue);
+          expect(failed['title'], equals('Provider request failed'));
+          expect(failed['message'], equals('Provider request failed.'));
+          expect(
+            failed['provider_message'],
+            contains('the request envelope was rejected'),
+          );
+          expect(failed['actions'], ['retry', 'change_provider']);
+
+          stdoutBuf.clear();
+          final textRunner = buildRunner();
+          final textExit = await textRunner.run([
+            'session',
+            'show',
+            'sess-failed',
+          ]);
+          expect(textExit, equals(0));
+          final out = stdoutBuf.toString();
+          expect(out, contains('Latest failed turn: Provider request failed'));
+          expect(out, contains('Message: Provider request failed.'));
+          expect(
+            out,
+            contains(
+              'Provider message: Invalid request: the request envelope was '
+              'rejected. Provider details unavailable.',
+            ),
+          );
+          expect(out, contains('Reason: invalid_request'));
+          expect(out, contains('Retryable: true'));
+          expect(out, contains('Actions: retry, change_provider'));
+        },
+      );
+
+      test(
         'is bounded by default and omits the full messages payload',
         () async {
           client.historyToReturn = {
@@ -624,6 +744,105 @@ void main() {
           expect(messages, hasLength(2));
           expect(messages.first['content'], equals('refactor the module'));
           expect(decoded['summary'], isNotNull);
+          expect((decoded['summary'] as Map)['message_count'], equals(2));
+        },
+      );
+
+      test(
+        'default show queries bounded status with zero history calls',
+        () async {
+          client.statusToReturn = {
+            'payload': {
+              'session_id': 'sess-status',
+              'title': 'Status session',
+              'created_at': '2026-09-22T00:00:00.000Z',
+              'updated_at': '2026-09-22T00:00:05.000Z',
+              'execution_snapshot': {
+                'session_id': 'sess-status',
+                'state': 'running',
+                'work_item_id': 'wi-status',
+                'request_id': 'req-status',
+                'revision': 7,
+              },
+              'in_flight': {'run_id': 'run-status', 'type': 'thinking'},
+              'message_count': 230,
+              'summary': {
+                'message_count': 230,
+                'user_messages': 230,
+                'final_answers': 0,
+                'tool_calls': 0,
+                'tool_results': 0,
+                'reasoning_rows': 0,
+                'thought_rows': 0,
+              },
+              'compaction': {
+                'compaction_id': 'cmp-status',
+                'status': 'completed',
+                'trigger': 'auto',
+              },
+            },
+          };
+
+          final runner = buildRunner();
+          final exitCode = await runner.run([
+            'session',
+            'show',
+            'sess-status',
+            '--json',
+          ]);
+          expect(exitCode, equals(0));
+          expect(client.statusCallCount, equals(1));
+          expect(
+            client.historyCallCount,
+            equals(0),
+            reason: 'the bounded status query must not read history',
+          );
+
+          final decoded =
+              jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+          expect(decoded['status'], equals('running'));
+          expect(decoded.containsKey('messages'), isFalse);
+          expect(decoded['message_count'], equals(230));
+          expect((decoded['summary'] as Map)['user_messages'], equals(230));
+          expect(decoded['compaction'], {
+            'compaction_id': 'cmp-status',
+            'status': 'completed',
+            'trigger': 'auto',
+          });
+        },
+      );
+
+      test(
+        '--include-messages explicitly uses history with zero status calls',
+        () async {
+          client.historyToReturn = {
+            'payload': {
+              'session_id': 'sess-history',
+              'title': 'History session',
+              'created_at': '2026-09-22T00:00:00.000Z',
+              'execution_snapshot': {'state': 'idle'},
+              'messages': [
+                {'type': 'user_message', 'content': 'refactor the module'},
+                {'type': 'final_answer', 'content': 'refactored'},
+              ],
+            },
+          };
+
+          final runner = buildRunner();
+          final exitCode = await runner.run([
+            'session',
+            'show',
+            'sess-history',
+            '--json',
+            '--include-messages',
+          ]);
+          expect(exitCode, equals(0));
+          expect(client.historyCallCount, equals(1));
+          expect(client.statusCallCount, equals(0));
+
+          final decoded =
+              jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+          expect(decoded['messages'], hasLength(2));
           expect((decoded['summary'] as Map)['message_count'], equals(2));
         },
       );
@@ -2736,33 +2955,33 @@ void main() {
         int? retryAttempt,
         int? retryBudget,
       }) {
-        client.historyToReturn = {
-          'payload': {
+        final payload = {
+          'session_id': sessionId,
+          'execution_snapshot': {
             'session_id': sessionId,
-            'execution_snapshot': {
-              'session_id': sessionId,
-              'state': snapshotState,
-              'work_item_id': 'wi-blocked',
-              'request_id': 'req-turn-blocked',
-              'revision': 7,
-              'updated_at': '2026-10-22T20:00:00.000Z',
-            },
-            if (noticeStatus != null)
-              'runtime_notice': {
-                'session_id': sessionId,
-                'request_id': 'req-turn-blocked',
-                'status': noticeStatus,
-                'reason': 'timeout',
-                'severity': 'error',
-                'title': 'Request timed out',
-                'message': 'The request to OpenCode Go took too long to '
-                    'complete.',
-                'retry_attempt': ?retryAttempt,
-                'retry_budget': ?retryBudget,
-              },
-            'messages': [],
+            'state': snapshotState,
+            'work_item_id': 'wi-blocked',
+            'request_id': 'req-turn-blocked',
+            'revision': 7,
+            'updated_at': '2026-10-22T20:00:00.000Z',
           },
+          if (noticeStatus != null)
+            'runtime_notice': {
+              'session_id': sessionId,
+              'request_id': 'req-turn-blocked',
+              'status': noticeStatus,
+              'reason': 'timeout',
+              'severity': 'error',
+              'title': 'Request timed out',
+              'message': 'The request to OpenCode Go took too long to '
+                  'complete.',
+              'retry_attempt': ?retryAttempt,
+              'retry_budget': ?retryBudget,
+            },
+          'messages': [],
         };
+        client.statusToReturn = {'payload': payload};
+        client.historyToReturn = {'payload': payload};
       }
 
       test('dispatches one retry and reports the daemon acceptance', () async {
@@ -2794,6 +3013,29 @@ void main() {
         expect(decoded['notice_request_id'], equals('req-turn-fake-1'));
         expect(stdoutBuf.toString(), isNot(contains('error')));
       });
+
+      test(
+        'pre-check uses bounded status with zero history calls',
+        () async {
+          useRecoverySession();
+          final runner = buildRunner();
+          final exitCode = await runner.run([
+            'session',
+            'retry',
+            'sess-blocked',
+            '--json',
+          ]);
+
+          expect(exitCode, equals(SessionRetryCommand.exitAccepted));
+          expect(client.statusCallCount, equals(1));
+          expect(
+            client.historyCallCount,
+            equals(0),
+            reason: 'the retry pre-check must use status, not full history',
+          );
+          expect(client.retryCallCount, equals(1));
+        },
+      );
 
       test('refuses to dispatch when the session is not blocked or waiting',
           () async {
@@ -2830,6 +3072,50 @@ void main() {
             jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
         expect(decoded['error_code'], equals('not_blocked'));
         expect(decoded['request_id'], isNotNull);
+      });
+
+      test('refuses a closed failed_turn session and sends nothing', () async {
+        client.historyToReturn = {
+          'payload': {
+            'session_id': 'sess-closed',
+            'execution_snapshot': {
+              'session_id': 'sess-closed',
+              'state': 'idle',
+              'revision': 3,
+            },
+            'messages': [
+              {'type': 'user_message', 'content': 'Run the task'},
+              {
+                'type': 'failed_turn',
+                'title': 'Provider request failed',
+                'message': 'Provider request failed.',
+                'reason': 'invalid_request',
+                'retryable': true,
+                'actions': ['retry', 'change_provider'],
+                'metadata': {'display_kind': 'failed_turn'},
+              },
+            ],
+          },
+        };
+
+        final runner = buildRunner();
+        final exitCode = await runner.run([
+          'session',
+          'retry',
+          'sess-closed',
+          '--json',
+        ]);
+
+        expect(exitCode, equals(SessionRetryCommand.exitNotBlocked));
+        expect(
+          client.retryCallCount,
+          isZero,
+          reason: 'closed failed turns retry via session.turn_replay, not '
+              'session.runtime_retry',
+        );
+        final decoded =
+            jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+        expect(decoded['error_code'], equals('not_blocked'));
       });
 
       test('treats a waiting notice as retryable', () async {
@@ -3017,7 +3303,7 @@ void main() {
       });
 
       test('reports an unreadable session projection with exit 8', () async {
-        client.historyErrorToThrow = const CliClientException(
+        client.statusErrorToThrow = const CliClientException(
           'cursor is stale',
           code: 'stale_cursor',
         );

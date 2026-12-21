@@ -32,6 +32,7 @@ import 'package:sanad_agent/engine/compaction/compaction.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/cron_scheduler.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
+import 'package:sanad_agent/evolution/search/session_search_executor.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_route_mutation_coordinator.dart';
@@ -57,19 +58,23 @@ import 'handlers/schedule_query_handler.dart';
 import 'handlers/session_fork_command_handler.dart';
 import 'handlers/attachment_admission_command_handler.dart';
 import 'handlers/session_query_handler.dart';
+import 'handlers/session_status/session_status_handler.dart';
 import 'handlers/session_recovery_command_handler.dart';
 import 'handlers/session_compact_command_handler.dart';
 import 'handlers/session_control_command_handler.dart';
+import 'handlers/session_pending_steer_send_now_command_handler.dart';
 import 'handlers/session_turn_replay_command_handler.dart';
 import 'handlers/capability_discovery_command_handler.dart';
 import 'handlers/computer_use_command_handler.dart';
 import 'handlers/mcp_command_handler.dart';
 import 'handlers/remote_cli_command_handler.dart';
 import 'handlers/support/agent_event_envelope.dart' as canonical_envelope;
+import 'handlers/capability_command_handler.dart';
 import 'handlers/tool_groups_command_handler.dart';
 import 'handlers/workspace_command_handler.dart';
 import 'protocol/canonical_command_translator.dart';
 import 'protocol/canonical_events.dart';
+import 'protocol/steer_attachment_refusal.dart';
 import 'server_sanad_gateway_platform.dart';
 
 import 'translators/agent_to_canonical.dart';
@@ -80,11 +85,12 @@ class SanadProtocolBridge {
 
   ProviderCommandHandler? __providerHandler;
   SessionQueryHandler? __sessionQueryHandler;
+  SessionStatusHandler? __sessionStatusHandler;
   WorkspaceCommandHandler? __workspaceHandler;
   McpCommandHandler? __mcpHandler;
   CapabilityDiscoveryCommandHandler? __capabilityDiscoveryHandler;
   ComputerUseCommandHandler? __computerUseHandler;
-  ToolGroupsCommandHandler? __toolGroupsHandler;
+  CapabilityCommandHandler? __capabilityCommandHandler;
   SessionRecoveryCommandHandler? __recoveryHandler;
   SessionTurnReplayCommandHandler? __turnReplayHandler;
   AttachmentAdmissionCommandHandler? __attachmentAdmissionHandler;
@@ -95,6 +101,7 @@ class SanadProtocolBridge {
   AppearanceCommandHandler? __appearanceHandler;
   RemoteCliCommandHandler? __remoteCliHandler;
   SessionControlCommandHandler? __sessionControlHandler;
+  SessionPendingSteerSendNowCommandHandler? __pendingSteerSendNowHandler;
   SecretCommandHandler? __secretHandler;
   ScheduleCommandHandler? __scheduleCommandHandler;
   ScheduleQueryHandler? __scheduleQueryHandler;
@@ -157,11 +164,42 @@ class SanadProtocolBridge {
         compactionBoundaries: getIt.isRegistered<CompactionBoundaryRepository>()
             ? getIt<CompactionBoundaryRepository>()
             : null,
+        searchExecutor: getIt.isRegistered<SessionSearchExecutor>()
+            ? getIt<SessionSearchExecutor>()
+            : null,
         runtimeBridge: getIt.isRegistered<PlatformRuntimeBridge>()
             ? getIt<PlatformRuntimeBridge>()
             : null,
         bridge: this,
         broadcastFamilyEvent: _publishFamilyEvent,
+      );
+
+  SessionStatusHandler get _sessionStatusHandler =>
+      __sessionStatusHandler ??= SessionStatusHandler(
+        sessionManager: getIt<SessionManager>(),
+        orchestrator: getIt.isRegistered<SessionRunOrchestrator>()
+            ? getIt<SessionRunOrchestrator>()
+            : null,
+        runtimeRecovery: getIt.isRegistered<RuntimeRecoveryService>()
+            ? getIt<RuntimeRecoveryService>()
+            : null,
+        persistedState: getIt.isRegistered<PersistedRuntimeStateRepository>()
+            ? getIt<PersistedRuntimeStateRepository>()
+            : null,
+        thinkingSelectionResolver: getIt.isRegistered<ThinkingSelectionResolver>()
+            ? getIt<ThinkingSelectionResolver>()
+            : null,
+        thinkingPreferenceStore:
+            getIt.isRegistered<ThinkingRoutePreferenceStore>()
+            ? getIt<ThinkingRoutePreferenceStore>()
+            : null,
+        compactionBoundaries: getIt.isRegistered<CompactionBoundaryRepository>()
+            ? getIt<CompactionBoundaryRepository>()
+            : null,
+        routeTransitions: getIt.isRegistered<SessionRouteTransitionRepository>()
+            ? getIt<SessionRouteTransitionRepository>()
+            : null,
+        bridge: this,
       );
 
   WorkspaceCommandHandler get _workspaceHandler =>
@@ -188,9 +226,12 @@ class SanadProtocolBridge {
         runtimeService: getIt<LocalWorkspaceRuntimeService>(),
       );
 
-  ToolGroupsCommandHandler get _toolGroupsHandler =>
-      __toolGroupsHandler ??= ToolGroupsCommandHandler(
-        runtimeService: getIt<LocalWorkspaceRuntimeService>(),
+  CapabilityCommandHandler get _capabilityCommandHandler =>
+      __capabilityCommandHandler ??= CapabilityCommandHandler(
+        mcpHandler: () => _mcpHandler,
+        toolGroupsHandler: () => ToolGroupsCommandHandler(
+          runtimeService: getIt<LocalWorkspaceRuntimeService>(),
+        ),
       );
 
   ComputerUseCommandHandler get _computerUseHandler =>
@@ -344,10 +385,6 @@ class SanadProtocolBridge {
                   getIt.isRegistered<PersistedRuntimeStateRepository>()
                   ? getIt<PersistedRuntimeStateRepository>()
                   : null,
-              compactionBoundaries:
-                  getIt.isRegistered<CompactionBoundaryRepository>()
-                  ? getIt<CompactionBoundaryRepository>()
-                  : null,
               attachmentStore: getIt.isRegistered<AttachmentStore>()
                   ? getIt<AttachmentStore>()
                   : null,
@@ -376,6 +413,13 @@ class SanadProtocolBridge {
         orchestrator: getIt<SessionRunOrchestrator>(),
         persistedState: getIt.isRegistered<PersistedRuntimeStateRepository>()
             ? getIt<PersistedRuntimeStateRepository>()
+            : null,
+      );
+
+  SessionPendingSteerSendNowCommandHandler get _pendingSteerSendNowHandler =>
+      __pendingSteerSendNowHandler ??= SessionPendingSteerSendNowCommandHandler(
+        orchestrator: getIt.isRegistered<SessionRunOrchestrator>()
+            ? getIt<SessionRunOrchestrator>()
             : null,
       );
 
@@ -422,6 +466,11 @@ class SanadProtocolBridge {
     Map<String, dynamic> data,
     Future<void> Function(Map<String, dynamic> envelope) emitEnvelope,
   ) async {
+    final steerRefusal = buildSteerAttachmentRefusal(data);
+    if (steerRefusal != null) {
+      await emitEnvelope(buildAgentEventEnvelope(steerRefusal));
+      return true;
+    }
     final event = CanonicalCommandTranslator.translate(data);
     if (event == null) {
       return false;
@@ -435,6 +484,13 @@ class SanadProtocolBridge {
     CanonicalEvent event,
     Future<void> Function(Map<String, dynamic> envelope) emitEnvelope,
   ) async {
+    final capabilityEnvelope = await _capabilityCommandHandler.buildEnvelope(
+      event,
+    );
+    if (capabilityEnvelope != null) {
+      await emitEnvelope(capabilityEnvelope);
+      return;
+    }
     switch (event.type) {
       case 'attachment.admit':
         final handler = _attachmentAdmissionHandler;
@@ -444,6 +500,9 @@ class SanadProtocolBridge {
         return;
       case CanonicalEventTypes.getSessionHistory:
         await emitEnvelope(_sessionQueryHandler.buildHistoryEnvelope(event));
+        return;
+      case CanonicalEventTypes.getSessionStatus:
+        await emitEnvelope(_sessionStatusHandler.buildStatusEnvelope(event));
         return;
       case CanonicalEventTypes.sessionStreamState:
         await emitEnvelope(
@@ -456,11 +515,16 @@ class SanadProtocolBridge {
       case CanonicalEventTypes.sessionStopRecoveryClaim:
         await _sessionControlHandler.handle(event, emitEnvelope);
         return;
+      case CanonicalEventTypes.sessionPendingSteerSendNow:
+        await _pendingSteerSendNowHandler.handle(event, emitEnvelope);
+        return;
       case CanonicalEventTypes.getSessions:
         await emitEnvelope(_sessionQueryHandler.buildThreadsEnvelope(event));
         return;
       case CanonicalEventTypes.searchSessions:
-        await emitEnvelope(_sessionQueryHandler.buildSearchEnvelope(event));
+        await emitEnvelope(
+          await _sessionQueryHandler.buildSearchEnvelopeAsync(event),
+        );
         return;
       case CanonicalEventTypes.updateSessionTitle:
         final envelope = _sessionQueryHandler.buildUpdateSessionTitleEnvelope(
@@ -606,21 +670,6 @@ class SanadProtocolBridge {
           await _mcpHandler.buildCompleteMcpOAuthEnvelope(event),
         );
         return;
-      case CanonicalEventTypes.listConnectorCatalog:
-        await emitEnvelope(
-          await _mcpHandler.buildConnectorCatalogEnvelope(event),
-        );
-        return;
-      case CanonicalEventTypes.connectConnector:
-        await emitEnvelope(
-          await _mcpHandler.buildConnectConnectorEnvelope(event),
-        );
-        return;
-      case CanonicalEventTypes.revokeConnectorAuthorization:
-        await emitEnvelope(
-          await _mcpHandler.buildRevokeConnectorAuthorizationEnvelope(event),
-        );
-        return;
       case CanonicalEventTypes.searchSlashCommands:
         await emitEnvelope(
           await _capabilityDiscoveryHandler.buildSlashCommandsEnvelope(event),
@@ -754,16 +803,6 @@ class SanadProtocolBridge {
         );
         await emitEnvelope(
           await _providerHandler.buildCapabilitiesChangedEnvelope(event),
-        );
-        return;
-      case CanonicalEventTypes.toolsGroups:
-        await emitEnvelope(
-          await _toolGroupsHandler.buildGroupsEnvelope(event),
-        );
-        return;
-      case CanonicalEventTypes.toolsSetGroup:
-        await emitEnvelope(
-          await _toolGroupsHandler.buildSetGroupEnvelope(event),
         );
         return;
       case CanonicalEventTypes.workspaceGetPolicy:

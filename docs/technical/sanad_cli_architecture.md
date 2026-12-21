@@ -148,6 +148,40 @@ The CLI auto-discovers active runtime configuration from `SANAD_HOME`:
    - Default Home only: probe `http://127.0.0.1:58085/health`, then scan
      `58086`–`58185` with a bounded timeout. Every candidate must prove the
      resolved Home identity over `/health`.
+   - **Health-probe bounds and timeout-only startup-attach retry.** Targeted
+     probes (an explicit `--gateway-url`/`--port`, an inherited URL/port, or a
+     selected-Home runtime record) use a `2 s` per-attempt deadline; speculative
+     probes (default port and worktree scan) use `300 ms`. Only the initial
+     automatic `sanad run` attach selects `GatewayDiscoveryIntent.startupAttach`.
+     Under that intent a timed-out targeted health request is retried inside
+     one monotonic `15 s` budget with a `250 ms` inter-attempt delay: each
+     attempt is clamped to `min(2 s, remaining)`, a gap that cannot fit the
+     budget is skipped, remaining time is rechecked before dispatch, and each
+     timed-out attempt's owned client is closed so late completions are ignored.
+     Refusals, transport errors, completed non-health answers, `401`/`403`
+     authentication refusals, identity mismatches, and malformed payloads are
+     definitive and never retried. Every retry reports
+     `daemon busy; retrying health probe (attempt N).` to stderr only for text
+     runs (suppressed by `--json`/`--quiet`) with no URL or token. The verified
+     `GatewayDiscoveryResult` is carried directly into `connectVerified`, so
+     there is no second startup probe and no WebSocket connect after an
+     unverified result.
+   - **Explicit `probeTimeout` override.** A non-null `probeTimeout` replaces
+     the deadline of every probe (even when it exceeds `2 s`) and forces
+     targeted probes to exactly one request with no startup retry and no busy
+     diagnostic. Other callers (`discoverAndConnect`, reconnect, session/follow
+     queries, `doctor`'s per-probe `500 ms`) keep single-probe behavior.
+   - **Exhaustion and exit-78 wording.** When no healthy answer is confirmed,
+     discovery fails closed as before: a selected-Home record reports
+     `home_runtime_unhealthy` with "a healthy daemon was not confirmed" wording
+     rather than claiming the endpoint served the Home. If automatic
+     `sanad run` then reaches the standalone factory on a Home owned by another
+     runtime, it exits `78` with `Could not confirm a healthy Sanad daemon ...`
+     and does not blame `--standalone`. The forced-standalone ownership
+     pre-check keeps single-probe semantics (`GatewayDiscoveryIntent.singleProbe`)
+     with the same targeted/speculative bounds, so a busy healthy daemon is
+     detected by one `2 s` targeted attempt (no attach retry) and the ownership
+     lease remains the authoritative backstop.
 
    **Endpoint-resolution failures (`session …` and any other attached command):**
    - Exit code `78` (configuration), not `1`. Exit code `1` continues to mean the
@@ -179,7 +213,8 @@ Startup order is a contract, because every step before dispatch touches the Home
   →  bundled-skill sync  →  `.env` seeding  →  command dispatch
 ```
 
-- **The vault opens only for a command that can read or write a secret.** `SanadCommandRunner.requiresSecretVault` classifies the command line with the same parser the commands use, per subcommand: `session`, `workspace`/`ws`, `memory`, the pure queries, `schedule list`, and `skills list` never open it; every other command and subcommand — including an unrecognized or unparseable line, and a bare family name such as `schedule` — keeps opening it, so a new command can never silently lose its credentials. Two families are exempt for different reasons. `run` selects its runtime first, and each runtime opens the vault it needs: a gateway run reads no secret at all — the turn executes in the daemon, which owns every credential, and the request carries provider identities only — while `run --standalone` (or a run that finds no healthy daemon) starts the in-process runtime, which opens the vault itself (`StandaloneCliTurnClient.start`). `vault` *is* the explicit grant, so it opens the vault itself, after it has validated its arguments and only in a process that may show the dialog. No `run` path may read a secret before dispatch; one that would must open the vault itself rather than rely on the entry point.
+- **`--version` is pure and names the build commit.** It prints `Sanad Agent`, `Version:`, `Commit:`, and `Platform:` without preparing a Home. The commit is the `SANAD_AGENT_COMMIT` compile define embedded by release and cached native builds (the compiled CLI cache resolves the full source SHA once for both the cache key and the define, and builds without the define when Git is unavailable); a source run reports the checkout's `git rev-parse HEAD` through a short bounded probe that kills a stalled Git child, and `unknown` when either probe fails or no commit is available.
+- **The vault opens only for a command that can read or write a secret.** `SanadCommandRunner.requiresSecretVault` classifies the command line with the same parser the commands use, per subcommand: `session`, `workspace`/`ws`, `memory`, the pure queries, `schedule list`, `skills list`, and `mcp list` never open it; every other command and subcommand — including an unrecognized or unparseable line, and a bare family name such as `schedule` — keeps opening it, so a new command can never silently lose its credentials. Two families are exempt for different reasons. `run` selects its runtime first, and each runtime opens the vault it needs: a gateway run reads no secret at all — the turn executes in the daemon, which owns every credential, and the request carries provider identities only — while `run --standalone` (or a run that finds no healthy daemon) starts the in-process runtime, which opens the vault itself (`StandaloneCliTurnClient.start`). `vault` *is* the explicit grant, so it opens the vault itself, after it has validated its arguments and only in a process that may show the dialog. No `run` path may read a secret before dispatch; one that would must open the vault itself rather than rely on the entry point.
 - **A daemon dispatch opens nothing at the entry point.** `SanadCommandRunner.entryOpensSecretVault` is `!dispatchesToDaemon(arguments) && requiresSecretVault(arguments)`, so `sanad daemon`, `sanad start`, and a supervised `--child-process` launch hand the Home to the daemon without querying the vault in the process that only starts it. The daemon owns its own open, performs it without waiting (`SecretVaults.beginOpen()`), and never prompts.
 - **A process that never opened the vault cannot write a secret to a file.** `SecretVaultPolicy.vaultSkipped` records the classification, and `SecureFileSecretStore` (the plaintext provider-secret store, including the `di.dart` fallback) refuses `write`, `remove`, and `pruneOrphans` in such a process with `plaintext_fallback_blocked`. A vault-free command that suddenly reaches a provider-secret write therefore fails loudly instead of leaving plaintext on disk. The flag is true only while no vault is open: every open clears it (`SecretVaultPolicy.markVaultOpened`), so the runtime that deferred the open — `run --standalone` — writes through the vault like any command that opened it at startup.
 - **Why the vault is not free.** The vault is the OS credential vault (macOS Keychain, Windows DPAPI, Linux Secret Service). Opening it reads each namespace owner index, and macOS answers a read of a generic-password item whose ACL does not accept the calling binary with an interactive authorization dialog instead of data. In a desktop session that dialog *is* shown for a CLI binary, and the reading thread then blocks *inside* the security framework, before the event loop can serve anything: the process prints nothing (not even the bundled-skill line), opens no socket, spawns no child, and never exits. `sample(1)` shows the blocked thread in `SecItemCopyMatching → SecKeychainItemCopyContent → SecurityServer::ClientSession::decrypt → mach_msg` while the Dart main isolate idles in `Dart_RunLoop`, and `securityd` logs `displaying keychain prompt for <binary>; ACL: … <CodeSignatureAclSubject … identifier dartvm …>`. The reported defect was therefore not "the dialog never appears": it was a dialog nobody was looking at while an automation caller, the Client, or a scheduler waited for output that could never come. A gateway command that opens the vault for no reason turns any unattended caller into that wait.
@@ -244,7 +279,7 @@ Supported commands:
 - `steer`: Steers an active execution mid-turn without discarding progress.
 - `stop`: Halts the current agent turn.
 - `tool_permission_response`: Submits user decisions for gated tools or interactive questions.
-- `get_sessions`, `get_session_history`, `list_workspaces`, `get_capabilities`: Correlated query/response pairs.
+- `get_sessions`, `get_session_history`, `get_session_status`, `list_workspaces`, `get_capabilities`: Correlated query/response pairs. The session query family lives in the `LocalGatewaySessionQueries` mixin (`agent/lib/cli/client/local_gateway_session_queries.dart`), extracted so `local_gateway_cli_client.dart` stays inside the file-size ratchet.
 
 ### 4.3. Incoming Event Stream
 Incoming WebSocket messages are dispatched into strongly-typed `CliEvent` instances:
@@ -276,7 +311,7 @@ The CLI supports both attached daemon operation and standalone fallback:
    - `StandaloneCliTurnClient` initializes DI, auth, sessions, `SessionRunOrchestrator`, tools, permissions, provider routing, and canonical event translation inside the CLI process.
    - It binds both orchestrator responses and `RuntimeRecoveryService` notices into the canonical event path. `fatal` (or an unknown fail-closed status) and a `blocked` notice that promises no resume end the current one-shot command. Such a block awaits an intervention a non-interactive run cannot give, so `sanad run` exits `1` at once with one `Error: blocked: …` reason line (JSON `error`, artifact `status: failed`, `cause: blocked`) and sends no Stop: the parked work stays daemon-owned for Retry, Change Provider or Stop (Task 125). A retryable failure the daemon is still retrying is **not** that case: `waiting`, `resuming`, `cleared`, and a `blocked` notice whose `retry_attempt` is still below `retry_budget` remain non-terminal recovery lifecycle events, are recorded as artifact `status: retrying`, and print `Notice: retrying (n/N) — …` on stderr while the run keeps following. A typed refusal (`final_answer.error_code`, including `turn_failed`) also exits `1` at once.
    - It starts no Local Gateway, cloud transport, daemon supervisor, cron scheduler, or listening port.
-   - A forced `--standalone` run refuses a Home whose daemon is healthy: the ownership pre-check probes the same explicitly targeted endpoint as the attach path through one run-scoped discovery, so it keeps the targeted deadline (2 s) for `--gateway-url` and a supplied gateway URL/port, while its speculative probes stay on the cheap bound (300 ms). Narrowing the pre-check to the speculative bound is a defect: a healthy but busy daemon would be mistaken for an absent one and the run would fall through to the standalone factory.
+   - A forced `--standalone` run refuses a Home whose daemon is healthy: the ownership pre-check probes the same explicitly targeted endpoint as the attach path through one run-scoped discovery, so it keeps the targeted deadline (2 s) for `--gateway-url` and a supplied gateway URL/port, while its speculative probes stay on the cheap bound (300 ms). It always uses single-probe semantics (no startup-attach retry), so one bounded targeted probe proves a busy healthy daemon. Narrowing the pre-check to the speculative bound is a defect: a healthy but busy daemon would be mistaken for an absent one and the run would fall through to the standalone factory.
    - The daemon and standalone process compete for the same owner-only state-root lock before SQLite opens. A conflict exits with configuration code `78` and advises attachment or another Home.
    - Teardown detaches the runtime bridge, closes orchestrator subscriptions, workspace/MCP/OAuth resources, provider model cache, the database owner, event streams, and finally the ownership lease.
    - This turn transport is independent from provider adapters: provider adapters still own OpenAI, Anthropic, Ollama, and compatible model-wire communication below `AgentRunner`.
@@ -328,7 +363,7 @@ The REPL intercepts interactive slash commands locally or via gateway commands r
 | `/model` | | View active model, list options (`/model list`), or switch (`/model <name>`) |
 | `/session` | | Inspect session details, create new (`/session new`), list, or history |
 | `/skills` | | List installed and bundled agent skills with status |
-| `/mcp` | | List configured Model Context Protocol (MCP) servers and connection status |
+| `/mcp` | | Removed; directs the operator to `sanad mcp list`, the one owner of the MCP listing |
 | `/compact` | | Trigger session context compaction (`session.compact`, Plan 53). One correlated dispatch, never resent; a timeout renders a neutral still-running notice (Task 119) |
 | `/steer <text>` | | Direct execution mid-flight; applies instructions at next step boundary |
 | `/queue <text>` | | Enqueue prompt to execute after active turn completes (`delivery_intent: queue`) |
@@ -337,6 +372,12 @@ The REPL intercepts interactive slash commands locally or via gateway commands r
 | `/history` | | List recent command history from `SANAD_HOME/cli_history` |
 | `/thinking` | | Toggle deep reasoning stream visibility on/off |
 | `/exit`, `/quit` | `exit`, `quit` | Exit interactive REPL session cleanly (`Ctrl+D` on empty prompt) |
+
+`/mcp` no longer renders a listing. Its answer came from the gateway connection, so an absent or
+disconnected gateway produced "none configured" whatever the Home document held, while a connected one
+produced a second listing with its own status column. The REPL now prints the removal and names
+`sanad mcp list` (§14), which reads the Home document itself; the REPL never reports MCP connection
+status.
 
 ### 7.2. Live Steering & Interruption Contract
 1. **Live Steering (`/steer <text>`):**
@@ -375,7 +416,7 @@ Ownership: `agent/lib/cli/runner/commands/session_command.dart` owns the `sessio
 | Subcommand | Invocations | Description |
 |---|---|---|
 | `list` | `sanad session list [--json]` | Lists active sessions discovered via the gateway. Appends `[Pending intervention]` when a session is suspended awaiting tool approval, user input, or a live in-memory pending MCP elicitation. |
-| `show` | `sanad session show <session-id> [--json] [--include-messages]` | Authoritative session inspection. Exposes status (`needs_input`, `needs_permission`, `running`, `resuming`, `retrying`, `blocked`, `stopping`, `idle`), the durable `execution_state`, the active `runtime_notice` with its retry counters, the derived `retry` classification, owner identities, in-flight execution details, pending request payloads, the effective route, timestamps, and message/tool count summaries. A live in-memory pending elicitation is projected in the pending-permission shape and takes precedence over a stale durable awaiting-permission checkpoint. By default the projection is **bounded** and excludes the full messages payload; pass `--include-messages` to opt in to the complete conversation/history. An unknown id exits `1` with `session_not_found` (§9.4). |
+| `show` | `sanad session show <session-id> [--json] [--include-messages]` | Authoritative session inspection. Exposes status (`needs_input`, `needs_permission`, `running`, `resuming`, `retrying`, `blocked`, `stopping`, `idle`), the durable `execution_state`, the active `runtime_notice` with its retry counters, the derived `retry` classification, owner identities, in-flight execution details, pending request payloads, the effective route, timestamps, and message/tool count summaries. A live in-memory pending elicitation is projected in the pending-permission shape and takes precedence over a stale durable awaiting-permission checkpoint. By default the projection is **bounded** and reads `get_session_status` (zero `get_session_history` calls); pass `--include-messages` to opt in to `get_session_history` and the complete conversation/history. On an older daemon that rejects status as unknown/unsupported or never answers the bounded probe on a live socket, the client falls back once per process to `get_session_history` without masking real transport failures. An unknown id exits `1` with `session_not_found` (§9.4). |
 | `stop` | `sanad session stop <session-id> [--json]` | Halts execution strictly for the specified session, leaving other active sessions untouched. Dispatches one session-scoped `stop` immediately (naming the in-flight `run_id` resolved from the session projection), then confirms **authoritative idle** state through ordered state reads before reporting success. A matching `stopped` event only shortens the wait to the next read; it never proves the stop on its own. |
 | `compact` | `sanad session compact <session-id> [--json] [--timeout <seconds>]` | Requests manual context compaction for the specified session through one correlated `session.compact` query (`LocalGatewayCliClient.compactSession` with `resendOnTimeout: false`, `agent/lib/cli/runner/commands/session/compact_command.dart`). The daemon replies only after compaction finishes (`SessionRunOrchestrator.handleCompactCommand` awaits `runCompaction`), so the CLI waits for that terminal outcome (`accepted` = completed, `no_op`, or a failure/rejection). The wait is operation-scoped and bounded by the target Home's compaction pass timeout (`ModelAwareRuntimePolicy.compactionPassTimeoutForHome`, `config.yaml` `compaction.passTimeoutSeconds`, default 600 s); a valid `--timeout` overrides it and an invalid one falls back to it (Task 125). Dispatches exactly once. If the bound passes without a result the outcome is `unconfirmed` (exit `124`, JSON `poll: sanad session show <id>`), never failed: the daemon may still be compacting. `dispatched` occurs only on the resend-on-timeout path, which this subcommand disables. |
 | `answer` | `sanad session answer <session-id> -r <req-id> --answer <text> [--file <path>] [--json]` | Explicit resolution path for pending `system_ask_user` questions. Accepts direct text or JSON/text file payload and emits the canonical `[{question, answer}]` answer payload, pairing plain text with the pending request's own question sentences; a `--file` payload that already carries that shape is forwarded intact (see [Clarification Answer Payload](clarification_answer_payload.md)). |
@@ -407,6 +448,7 @@ Ownership: `agent/lib/cli/runner/commands/session_command.dart` owns the `sessio
    - Malformed, over-bound, or unsupported elicitation requests decline fail-closed; a workspace whose stored policy is `fullAccess` auto-accepts only zero-field confirmations in the daemon without a CLI prompt.
    - Interactive `sanad chat` REPL and standalone sessions prompt for validated elicitations through the shared terminal prompt (confirmations, typed, secret, and optional fields, masked secret input, invalid re-prompt, decline/cancel control words, EOF decline); non-interactive REPL sessions leave valid requests pending instead of guessing. The legacy in-process CLI (`CliPlatform`) has no daemon/gateway intervention channel, so it prompts when stdin is interactive and declines unrenderable non-interactive or malformed forms fail-closed as the explicit justified boundary.
    - Secret requests (`system_request_secret`) are never approved or answered by a terminal: `sanad run` records `needs_input` and prints a notice, the REPL prints the same notice and leaves the request pending for the Sanad Client, and the in-process terminal platform skips it. A manual `sanad session permission --allow` carries no values and is refused by the Agent.
+   - A pinned session keeps its route: `sanad run --session <id>` without `--provider`/`--model` resolves from the session's stored route and leaves thinking mode to the daemon, so a same-session turn cannot silently fall back to the Home default. Explicit flags win per dimension. A stored route that cannot be honored (model no longer available, provider no longer configured) fails with a message naming it and a `--provider`/`--model` hint instead of switching. `result.json` records the adapter `provider` label and the dispatched `provider_instance_id`. The resolver reads `state.db` from the state home, which owns it.
 
 ### 9.3. Stop Confirmation Contract (`sanad session stop`, Task 134)
 
@@ -436,7 +478,9 @@ confirms the same authoritative outcome:
 
 ### 9.4. Bounded Session Show Projection (Machine-Review Contract)
 
-`session show <session-id> --json` returns a **bounded, reviewer-focused** envelope by default so that supervisors and orchestrators can inspect a session without pulling the entire conversation/history payload. The default envelope includes:
+`session show <session-id> --json` returns a **bounded, reviewer-focused** envelope by default so that supervisors and orchestrators can inspect a session without pulling the entire conversation/history payload. The default query is `get_session_status`; `--include-messages` is the explicit `get_session_history` path. A daemon that answers status with an unknown/unsupported error code, or leaves a still-live socket without a status response until the bounded probe timeout, triggers a one-time fallback to `get_session_history` for the rest of the process. Connection loss, send failures, and disconnected sockets remain visible transport failures and are never masked by that fallback. `session retry`'s pre-check uses the same status/fallback path and makes zero history calls on a current daemon. One probe shares a single budget from process entry (`agent/bin/sanad_agent.dart` marks the clock in `SessionProbeClock`; `min(connectTimeout + requestTimeout, 19s)`): status detection gets only what remains after reserving the legacy history request allowance inside that budget, and while the outer budget is live an unknown daemon always gets a small positive status window so a responsive current daemon still answers status after slow startup. Fallback happens only on the existing unsupported/no-response signals with the remaining budget, and a spent budget returns a timeout instead of forcing history, so a silent old daemon's history reply still fits the supervisor's 20s probe timeout.
+
+The default envelope includes:
 
 - **Owner identities** (`identities`): `session_id`, active `run_id`, `work_item_id`, `request_id`, `pending_request_id`, `history_revision`, and `route_revision` when present.
 - **Execution status** (`status`): `idle`, `running`, `resuming`, `retrying`, `blocked`, `stopping`, `needs_input`, or `needs_permission`. It is derived from the daemon's durable execution projection first (an unowned `idle`/`queued` projection is not `running`, Task 134; a `running` projection with no in-flight partial stream is still `running`, because a tool executes without streaming), and a runtime notice that promises a resume outranks both as `retrying`. `retrying` means the daemon is retrying the turn on its own; `blocked` means it will not continue without an operator.
@@ -446,7 +490,7 @@ confirms the same authoritative outcome:
 - **Pending intervention** (`pending_permission_request`) and in-flight execution (`in_flight`, `execution_snapshot`). The pending payload reflects the live in-memory wait, including a pending MCP elicitation in the same pending-permission shape, and takes precedence over a stale durable awaiting-permission checkpoint; `session list` also marks the live session as pending.
 - **Effective route**: `model`, `model_display`, `provider_instance_id`, `model_provider`, `route_revision`, `route_updated_at`, and `thinking_mode`.
 - **Timestamps**: `created_at`, `updated_at`, `last_user_message_at`.
-- **Counts** (`message_count` + `summary`): total rows plus bounded `user_messages`, `final_answers`, `tool_calls`, `tool_results`, `reasoning_rows`, and `thought_rows` counts derived from the message history without copying any content.
+- **Counts and failed turns** (`message_count` + `summary`, plus `failed_turns` / optional `latest_failed_turn`): total history rows (including visible synthetic compaction, fork, and automatic-failover rows) plus bounded `user_messages`, `final_answers`, `tool_calls`, `tool_results`, `reasoning_rows`, and `thought_rows` counts derived from the narrow streaming whole-session history summary without decoding or copying message content (and without loading history pages on the default status path). `failed_turns` counts active display-only `failed_turn` rows and `latest_failed_turn` carries the same bounded descriptor as history (always including manual Retry for every failure class while Change provider keeps per-class behavior).
 - **Latest compaction** (`compaction`, when history has a lifecycle row): `compaction_id`, `status` (`started`, `completed`, `failed`) and `trigger`, so a caller can poll a compaction that outlived `sanad session compact` (Task 125).
 
 An unknown session id is a **not-found error**, never `idle`: the daemon omits the session's own identity fields (`title`, `created_at`) when it does not know the id, so the CLI reports `Error: Session <id> was not found.` and exits `1`, with `{"error_code": "session_not_found"}` in `--json` mode.
@@ -818,3 +862,33 @@ content is joined as `"<prompt>\n\n<piped>"`, and piped content alone becomes th
   and an explicit message instead of competing for SQLite. `session …` commands have no standalone
   path, so they surface the same discovery failures directly with exit `78` (see §3).
 - Coverage: `agent/test/cli/run_command_test.dart`.
+
+---
+
+## 14. MCP Inspection (`sanad mcp list`)
+
+`sanad mcp list` is the CLI's only MCP surface, and the only owner of the MCP listing. It reads the
+selected Home's `mcp_config.json` itself, without the daemon, and prints the document path it read
+before any server row. MCP persistence, secret storage, OAuth state, transport detection, connection
+inspection, and tool discovery remain daemon-owned (see
+[MCP Server Configuration, Secrets, and Inspection](mcp_server_configuration.md)); the CLI adds no
+write path and renders no live status.
+
+- **Home selection:** `--home <path>` names the Home root that holds `mcp_config.json`; without it the
+  Home the process selected (§3) is used. The `Document:` line is the exact file the listing came
+  from. A missing document is reported as `(not present)` in that Home; it is never described as an
+  empty listing in some other directory.
+- **Read-only:** the command reads the document's bytes and parses them without opening the Agent
+  vault. It runs no secret migration, resolves no secret reference, repairs no file mode, and writes
+  nothing to `mcp_config.json` or any secret; ordinary CLI startup preparation (`.env` seeding and
+  bundled-skill sync) still applies, but MCP inspection never creates, migrates, or rewrites the MCP
+  document.
+- **Text output:** `Configured MCP Servers:`, the `Document:` line, then `NAME`, `TRANSPORT` (as
+  configured: `stdio`, `sse`, `streamableHttp`, or `auto` before detection) and `TARGET` (the executable
+  of a local command, or the endpoint of a remote server). Arguments, environment, and headers are never
+  printed, so no stored value reaches a terminal or a log.
+- **Malformed documents:** invalid JSON exits `1` and names the document; it is never reported as
+  "no servers".
+- **Unknown verbs:** `sanad mcp <unknown>` exits `64`, naming the offending verb and the real listing
+  command, instead of printing usage and exiting `0`.
+- Coverage: `agent/test/cli/mcp_command_test.dart`.

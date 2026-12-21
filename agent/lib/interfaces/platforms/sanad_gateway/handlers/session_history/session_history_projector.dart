@@ -9,6 +9,8 @@ import 'package:sanad_agent/evolution/db/session_message_repository.dart';
 import 'package:sanad_agent/evolution/db/terminal_assistant_classifier.dart';
 import 'package:sanad_agent/evolution/models/session_history_page.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/failed_turn_event_projection.dart';
+import 'package:sanad_agent/interfaces/wire_instant.dart';
 
 /// Resolves the originating tool call of a durable tool message when the
 /// visible page does not hold the assistant turn that requested it.
@@ -85,10 +87,12 @@ class SessionHistoryProjector {
       historyStartByMessageRowId[persistedMessage.rowId] =
           historyMessages.length;
       final msgId = ++index;
-      final msgTime = baseTime.add(Duration(seconds: msgId)).toIso8601String();
+      final msgTime = WireInstant.encode(
+        baseTime.add(Duration(seconds: msgId)),
+      );
 
       if (message.role == MessageRole.user) {
-        final metadata = message.metadata;
+        final metadata = WireInstant.normalizeMetadata(message.metadata);
         historyMessages.add({
           'id': msgId,
           'sender': 'user',
@@ -112,6 +116,22 @@ class SessionHistoryProjector {
         continue;
       }
 
+      if (MessageHistoryIdentity.isDisplayOnlyFailedTurn(message)) {
+        final metadata = WireInstant.normalizeMetadata(message.metadata);
+        final createdRaw =
+            WireInstant.normalizeOrNull(metadata?['created_at']) ??
+            WireInstant.normalizeOrNull(msgTime);
+        historyMessages.add(
+          FailedTurnEventProjection.payload(
+            message: message,
+            id: msgId,
+            sessionId: sessionId,
+            createdAt: createdRaw?.toString(),
+          ),
+        );
+        continue;
+      }
+
       if (message.role == MessageRole.assistant &&
           message.metadata?['superseded_by_steer'] == true) {
         final content = _nonEmpty(message.content);
@@ -123,7 +143,9 @@ class SessionHistoryProjector {
             'sender': 'ai',
             'type': 'thought',
             'content': content,
-            'created_at': message.metadata?['received_at'] ?? msgTime,
+            'created_at':
+                WireInstant.normalizeOrNull(message.metadata?['received_at']) ??
+                msgTime,
             'session_id': sessionId,
             'run_id': ?runId,
             'model_step_id': ?modelStepId,
@@ -167,9 +189,9 @@ class SessionHistoryProjector {
             'model_step_id': ?modelStepId,
             if (message.metadata?['context_usage'] != null)
               'context_usage': message.metadata!['context_usage'],
-            'created_at': baseTime
-                .add(Duration(seconds: thoughtId))
-                .toIso8601String(),
+            'created_at': WireInstant.encode(
+              baseTime.add(Duration(seconds: thoughtId)),
+            ),
             'session_id': sessionId,
           });
           index++;
@@ -178,14 +200,16 @@ class SessionHistoryProjector {
         for (final toolCall in message.toolCalls!) {
           final isExecuting = executingToolIds.contains(toolCall.id);
           final matchingResult = toolResultByCallId[toolCall.id];
-          final startedAt =
-              matchingResult?.metadata?['started_at']?.toString() ??
-              activeToolStartedAt[toolCall.id]?.toString();
+          final startedAt = WireInstant.normalizeOrNull(
+            matchingResult?.metadata?['started_at'] ??
+                activeToolStartedAt[toolCall.id],
+          )?.toString();
           final toolCreatedAt =
               startedAt ??
-              baseTime.add(Duration(seconds: index)).toIso8601String();
-          final matchingTerminalAt = matchingResult?.metadata?['terminal_at']
-              ?.toString();
+              WireInstant.encode(baseTime.add(Duration(seconds: index)));
+          final matchingTerminalAt = WireInstant.normalizeOrNull(
+            matchingResult?.metadata?['terminal_at'],
+          )?.toString();
           final matchingRuntimeMs = matchingResult?.metadata?['runtime_ms'];
 
           historyMessages.add({
@@ -232,8 +256,12 @@ class SessionHistoryProjector {
           persisted: PersistedToolImageMedia.readFromMetadata(message.metadata),
         );
 
-        final startedAt = message.metadata?['started_at']?.toString();
-        final terminalAt = message.metadata?['terminal_at']?.toString();
+        final startedAt = WireInstant.normalizeOrNull(
+          message.metadata?['started_at'],
+        )?.toString();
+        final terminalAt = WireInstant.normalizeOrNull(
+          message.metadata?['terminal_at'],
+        )?.toString();
         final runtimeMs = message.metadata?['runtime_ms'];
         final resultCreatedAt = terminalAt ?? msgTime;
 
@@ -287,7 +315,7 @@ class SessionHistoryProjector {
               'message_id': ?steerMessageId,
               'turn_id': ?steer['turn_id'],
               'request_id': ?steer['request_id'],
-              'received_at': ?steer['received_at'],
+              'received_at': ?WireInstant.normalizeOrNull(steer['received_at']),
             };
             historyMessages.add({
               'id': steerMessageId ?? steerId,
@@ -295,8 +323,8 @@ class SessionHistoryProjector {
               'type': 'user_message',
               'content': text,
               'created_at':
-                  steer['received_at'] ??
-                  baseTime.add(Duration(seconds: steerId)).toIso8601String(),
+                  WireInstant.normalizeOrNull(steer['received_at']) ??
+                  WireInstant.encode(baseTime.add(Duration(seconds: steerId))),
               'session_id': sessionId,
               'metadata': steerMetadata,
               'input_kind': MessageHistoryIdentity.steer,
@@ -347,9 +375,9 @@ class SessionHistoryProjector {
             'model_step_id': meta!['model_step_id'],
           if (meta?['context_usage'] != null)
             'context_usage': meta!['context_usage'],
-          'created_at': baseTime
-              .add(Duration(seconds: thoughtId))
-              .toIso8601String(),
+          'created_at': WireInstant.encode(
+            baseTime.add(Duration(seconds: thoughtId)),
+          ),
           'session_id': sessionId,
         });
         index++;
@@ -372,9 +400,9 @@ class SessionHistoryProjector {
               'model_step_id': meta!['model_step_id'],
             if (meta?['context_usage'] != null)
               'context_usage': meta!['context_usage'],
-            'created_at': baseTime
-                .add(Duration(seconds: thoughtId))
-                .toIso8601String(),
+            'created_at': WireInstant.encode(
+              baseTime.add(Duration(seconds: thoughtId)),
+            ),
             'session_id': sessionId,
           });
         }
@@ -389,9 +417,9 @@ class SessionHistoryProjector {
         'type': 'final_answer',
         'content': message.content ?? '',
         'status': 'done',
-        'created_at': baseTime
-            .add(Duration(seconds: finalAnswerId))
-            .toIso8601String(),
+        'created_at': WireInstant.encode(
+          baseTime.add(Duration(seconds: finalAnswerId)),
+        ),
         'session_id': sessionId,
         ...MessageHistoryIdentity.wireFields(message),
         if (meta != null) ...{

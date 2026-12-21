@@ -11,8 +11,10 @@ import 'package:sanad_client/features/conversations/domain/models/session_attent
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
@@ -29,6 +31,10 @@ abstract class ConversationClient {
   Stream<DeviceSuspendedRequest?> get pendingSuspendedRequest;
   Stream<RuntimeNotice?> get runtimeNotice;
   Stream<StopDraftRecovery> get stopRecoveries;
+  Stream<StopRecoveryHistorySnapshot> get stopRecoveryHistory =>
+      const Stream<StopRecoveryHistorySnapshot>.empty();
+  Stream<PendingSteerSendNowResult> get pendingSteerSendNowResults =>
+      const Stream<PendingSteerSendNowResult>.empty();
   Stream<Map<String, SessionAttentionState>> get attentionStates =>
       const Stream<Map<String, SessionAttentionState>>.empty();
   Stream<Map<String, SessionRouteSnapshot>> get routeSnapshots =>
@@ -64,6 +70,7 @@ abstract class ConversationClient {
     String? model,
     String? thinkingMode,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    SendLatencyStamp? sendStamp,
   });
   Future<void> steerMessage(
     String message, {
@@ -77,6 +84,13 @@ abstract class ConversationClient {
   Future<String?> cancelPendingSteer({
     required String requestId,
     required String sessionId,
+    String? commandRequestId,
+    String? recoveryOwnerToken,
+  });
+  Future<String?> sendPendingSteerNow({
+    required String sessionId,
+    required String messageId,
+    required String requestId,
   });
   Future<String?> stop({
     String? sessionId,
@@ -88,7 +102,7 @@ abstract class ConversationClient {
     required String stopRequestId,
     String? commandRequestId,
   });
-  Future<void> acknowledgeStopRecovery({
+  Future<bool> acknowledgeStopRecovery({
     required String sessionId,
     required String stopRequestId,
     String? claimantId,
@@ -107,6 +121,7 @@ abstract class ConversationClient {
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) async => const TurnReplayResult(
     outcome: 'unsupported',
     safety: TurnReplaySafety.unknown,
@@ -219,11 +234,47 @@ abstract class ConversationClient {
   Stream<WorkspacePolicy> watchWorkspacePolicy(String workspaceId);
 }
 
+/// Optional capability exposed by a registry that announces when a managed
+/// device client has been re-synchronized after the transport for that device
+/// is proven ready (reconnect) or after the device re-announces Online.
+abstract interface class ConversationResynchronizationSource {
+  Stream<DeviceConfig> get resynchronizations;
+}
+
+/// Optional capability exposed by a conversation client that can report and
+/// retry the resume/reconnect history refresh of its open conversation without
+/// requesting the session list.
+abstract interface class ConversationOpenHistoryRefreshClient {
+  Future<void> awaitOpenHistoryRefresh(String sessionId);
+  Future<void> retryOpenConversationHistoryRefresh(String sessionId);
+}
+
+/// Optional read-only capability exposed by a registry to inspect an existing
+/// managed conversation client without creating one or mutating its config or
+/// socket.
+abstract interface class ConversationClientLookupSource {
+  ConversationClient? existingConversationClientForAgentId(String agentId);
+}
+
+/// Optional capability exposed by a repository that can prove a device is
+/// ready to answer a scoped section refresh right now.
+abstract interface class ConversationDeviceReadinessSource {
+  bool isDeviceReadyForRefresh(DeviceConfig agent);
+}
+
+/// Optional capability exposed by a repository that forwards the open
+/// conversation's resume refresh to the matching device client.
+abstract interface class ConversationOpenHistoryRefreshSource {
+  Future<void> awaitOpenHistoryRefresh(DeviceConfig agent, String sessionId);
+  Future<void> retryOpenConversationHistoryRefresh(DeviceConfig agent, String sessionId);
+}
+
 abstract class ConversationClientRegistry {
   ConversationClient getOrCreateConversationClientForAgent(DeviceConfig config);
 }
 
-abstract class ManagedConversationClientRegistry implements ConversationClientRegistry {
+abstract class ManagedConversationClientRegistry
+    implements ConversationClientRegistry, ConversationResynchronizationSource {
   void retainClientsFor(List<DeviceConfig> agents);
   void clear();
   void dispose();

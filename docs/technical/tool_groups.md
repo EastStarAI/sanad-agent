@@ -84,10 +84,10 @@ earlier turn is still reachable through the registry:
    filter: they carry the ungrouped `tool_discovery` category, so no group switch
    narrows them.
 2. **Registry and executor.** `ToolsRegistry` filters `allTools`, `allSpecs`, `getTool`,
-   `getSpec`, the model-facing payload, and the deferred set, which is what
-   `tool_search` searches. `ToolExecutionCoordinator` rejects a call to a blocked name
-   with a typed `permission_denied` result naming the group, so an invocation that
-   arrives anyway fails closed instead of running.
+   `getSpec`, and the searchable catalog, which is what the model-facing payload is
+   built from. `ToolExecutionCoordinator` rejects a call to a blocked name with a
+   typed `permission_denied` result naming the group, so an invocation that arrives
+   anyway fails closed instead of running.
 
 Connector tools are not governed by this document. `McpRuntimeManager` already
 excludes a disabled server or a disabled tool when it assembles connector specs, and
@@ -100,8 +100,8 @@ Deferral and group policy compose in one direction. A tool the workspace switche
 is withheld from the payload *and* absent from the deferred set, so the deferred path
 narrows what the model sees but never restores what the workspace disabled:
 
-- `tool_search` does not list or return it, and `tool_call` refuses it with the same
-  named `permission_denied` reason the executor reports;
+- `tool_search` does not list or return it, and `tool_describe` and `tool_call` refuse
+  it with the same named `permission_denied` reason the executor reports;
 - `ToolsRegistry.resolveExecution` returns no resolution for a blocked name, so a call
   by the tool's own name is refused by policy instead of being wrapped for the bridge.
 
@@ -178,9 +178,10 @@ writer of `computer_use_enabled` or a second computer-use switch appears in the 
 - `agent/test/capabilities/tool_group_enforcement_test.dart` — a switched-off group
   reaches neither the catalog nor the executor, and a rejected call carries
   `permission_denied`.
-- `agent/test/capabilities/tool_group_deferred_path_test.dart` — a disabled tool is
-  absent from search, describe, and call on the deferred path, and cannot be wrapped
-  for the bridge, while the rest of the deferred set keeps working.
+- `agent/test/capabilities/tool_group_deferred_path_test.dart` — group policy and the
+  deferred discovery path compose: a switched-off group removes a deferred tool from
+  search, describe, call, and routing with the named `permission_denied` reason, and
+  switching it back on restores the path in the same registry.
 - `agent/test/capabilities/mcp_runtime_manager_test.dart` — a disabled connector tool
   stays disabled after the server reconnects.
 - `agent/test/interfaces/tool_groups_command_handler_test.dart` — the protocol

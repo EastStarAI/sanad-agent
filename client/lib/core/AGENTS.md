@@ -24,6 +24,7 @@ The canonical app composition flow must only go through:
 - `lib/core/theme/` owns the whole visual theme: `app_themes.dart` maps the appearance state onto `ThemeData`, and `app_typography.dart` is the only place that resolves a font family.
 - The user's font choice is applied once, in `AppThemes._applyFontFamily`. Features must not translate `AppFontFamily` themselves or build a `TextStyle` with a literal family.
 - `AppTypography.bundledCairoFamily` is the bundled Cairo asset family used as the default font; `AppTypography.mono` is the single monospace constant for machine-readable text.
+- `AppearanceCubit` pulls `get_appearance` best-effort on every `setActiveAgent` activation (including repeated same-device emissions) while loading the device-scoped cached appearance; there is no per-episode pull suppression. State application is revision- and activation-guarded: a delayed cached preference or capability completion cannot roll back a newer pushed appearance snapshot or a newer activation. Pushed `appearance_snapshot`/`appearance_updated` events and capability appearance remain authoritative, and device-key fallback writes capture the active and cloud ids before awaiting preferences.
 
 ## Routing Rules
 - Canonical routing configurations must live under `core/navigation/`.

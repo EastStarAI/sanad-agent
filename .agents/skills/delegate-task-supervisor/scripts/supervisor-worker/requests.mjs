@@ -28,8 +28,12 @@ import {
   parseIsoMillis,
   processIsAlive,
   publicTask,
+  routeArguments,
   sha256,
+  sessionPin,
+  stripRouteArguments,
   stripSessionArguments,
+  withRouteArguments,
   withRunPaths,
   writeJsonAtomic,
 } from '../supervisor-core.mjs';
@@ -38,7 +42,7 @@ import {
   RETRYABLE_TASK_STATUSES,
   normalizeRetryRoute,
 } from '../supervisor-control.mjs';
-import { attemptsForEpisode, planAutoRetry, retryAfterMs } from '../supervisor-retry.mjs';
+import { attemptsForEpisode, manualRetryRefusal, planAutoRetry, planManualRetry, retryAfterMs } from '../supervisor-retry.mjs';
 import { queueOutcomes, queueSnapshot } from '../supervisor-views.mjs';
 import { signalTaskProcess } from './child-process.mjs';
 
@@ -121,6 +125,17 @@ function replaceBriefArgument(args, briefPath) {
   return null;
 }
 
+  // A pending launch retry is owned by the launcher's timer map; clearing both
+  // the timer and the task's deadline keeps a later state change from firing an
+  // obsolete relaunch into an aborted or re-dispatched task.
+  const clearLaunchRetry = (id) => {
+    const timer = ctx.launchRetryTimers.get(id);
+    if (timer) {
+      clearTimeout(timer);
+      ctx.launchRetryTimers.delete(id);
+    }
+  };
+
   const cancelTask = (id) => {
     const state = ctx.manifest.tasks[id];
     if (!state) return { ok: false, error: `task not found: ${id}` };
@@ -133,10 +148,12 @@ function replaceBriefArgument(args, briefPath) {
     if (from === 'queued' || from === 'held') {
       // A task that never started is cancelled outright: no signal, no daemon
       // session, and no later launch because settlement is already recorded.
+      clearLaunchRetry(id);
       ctx.settled.add(id);
       ctx.transition(task, 'aborted', {
         cancellationRequested: true,
         cancelledAt: new Date().toISOString(),
+        launchRetryAt: null,
         error: from === 'queued'
           ? 'cancelled while queued; the task never started'
           : 'cancelled while held; the task was never queued',
@@ -268,20 +285,62 @@ function replaceBriefArgument(args, briefPath) {
         error: `task ${id} has no --brief-file argument to replace; enqueue a new task instead of continuing`,
       };
     }
-    let nextArgs = replaced.args;
+    // A route option on `continue` replaces the stored value for that attempt;
+    // a raw request is validated here as well as in the CLI command.
+    const explicitRoute = {
+      provider: normalizeRetryRoute(req.provider),
+      model: normalizeRetryRoute(req.model),
+      thinkingMode: normalizeRetryRoute(req.thinkingMode),
+    };
+    if (req.provider != null && !explicitRoute.provider) {
+      return { ok: false, error: '--provider must not be empty' };
+    }
+    if (req.model != null && !explicitRoute.model) {
+      return { ok: false, error: '--model must not be empty' };
+    }
+    if (req.thinkingMode != null && !explicitRoute.thinkingMode) {
+      return { ok: false, error: '--thinking-mode must not be empty' };
+    }
+    const hasExplicitRoute = Object.values(explicitRoute).some((value) => value != null);
+    let nextArgs = hasExplicitRoute ? withRouteArguments(replaced.args, explicitRoute) : replaced.args;
     // `--new-session` strips the pin; the session the new attempt opens is pinned
     // back by the worker's session owner as soon as the run reports it, so a later
     // plain `continue` resumes that conversation.
     if (req.newSession) nextArgs = stripSessionArguments(nextArgs);
 
+    // A pinned continuation resumes an existing conversation whose route the
+    // daemon already holds, so the stored route flags are not resent. An explicit
+    // route switch on `continue` is the one exception and applies to that attempt;
+    // `--new-session` keeps the stored route because a fresh conversation needs it.
+    const routeOwnedBySession = !req.newSession && sessionPin(nextArgs).pinned;
+    let launchArgs = nextArgs;
+    let routeKept = false;
+    if (routeOwnedBySession) {
+      if (hasExplicitRoute) {
+        launchArgs = [
+          ...stripRouteArguments(replaced.args),
+          ...withRouteArguments([], explicitRoute),
+        ];
+      } else {
+        launchArgs = stripRouteArguments(nextArgs);
+        routeKept = true;
+      }
+    }
+    const routeFlags = routeArguments(launchArgs);
+
     const previousAttempt = state.attempt ?? 1;
     const attemptNumber = previousAttempt + 1;
     const archive = archiveAttemptArtifacts(state, previousAttempt);
     task.args = nextArgs;
-    task.effectiveArgs = effectiveTaskArgs(nextArgs, task.home);
+    task.effectiveArgs = effectiveTaskArgs(launchArgs, task.home);
+    // The brief path is part of the task's identity for the add/enqueue path
+    // guard, so a continuation that replaces the brief updates it here as well
+    // as in the manifest below; a stale value would let a derived spec keep it.
+    task.briefPath = briefPath;
     ctx.persistTasks();
 
     const previousStatus = state.status;
+    const replacesSession = req.newSession === true || !sessionPin(nextArgs).pinned;
     state.attempt = attemptNumber;
     ctx.notice(task, 'continue_requested', {
       attempt: attemptNumber,
@@ -292,7 +351,10 @@ function replaceBriefArgument(args, briefPath) {
       briefLength: briefContent.length,
       newSession: req.newSession === true,
       archived: archive.files,
+      routeFlags,
+      routeKept,
     });
+    clearLaunchRetry(id);
     ctx.settled.delete(id);
     ctx.transition(task, 'queued', {
       pid: null,
@@ -308,10 +370,18 @@ function replaceBriefArgument(args, briefPath) {
       progressStall: null,
       cancellationRequested: false,
       sessionId: null,
+      ...(replacesSession ? { route: null } : {}),
+      // A new accepted attempt starts a fresh exit-78 relaunch budget; the
+      // previous attempt stays in `attempts` and the journal.
+      launchRetries: [],
+      launchRetryAt: null,
       attempt: attemptNumber,
       briefFile: briefPath,
+      briefPath,
       previousStatus,
       continuedAt: new Date().toISOString(),
+      routeFlags,
+      routeKept,
     });
     ctx.launchAvailable();
     return {
@@ -325,6 +395,8 @@ function replaceBriefArgument(args, briefPath) {
       newSession: req.newSession === true,
       archived: archive.files,
       archiveDir: archive.dir,
+      routeFlags,
+      routeKept,
       active: ctx.active,
       maxConcurrency: ctx.maxConcurrency,
     };
@@ -535,6 +607,14 @@ function replaceBriefArgument(args, briefPath) {
     }
     if (!state.sessionId) {
       return { ok: false, error: `task ${id} has no recorded session id yet; nothing to retry` };
+    }
+    const routePlan = planManualRetry({
+      status: state.status,
+      provider: normalizeRetryRoute(req.provider),
+      model: normalizeRetryRoute(req.model),
+    });
+    if (routePlan.action === 'refuse') {
+      return { ok: false, error: manualRetryRefusal(id, state.status) };
     }
     if (ctx.retryInFlight.has(id)) {
       return { ok: false, error: `a retry for task ${id} is already in flight` };
@@ -783,15 +863,21 @@ function replaceBriefArgument(args, briefPath) {
       for (const [id, tEntry] of Object.entries(ctx.manifest.tasks)) {
         if (tEntry.status === 'held') {
           const task = ctx.taskMap.get(id);
+          clearLaunchRetry(id);
           ctx.settled.add(id);
-          ctx.transition(task, 'aborted', { error: 'run closed while task was held' });
+          ctx.transition(task, 'aborted', {
+            error: 'run closed while task was held',
+            launchRetryAt: null,
+          });
           aborted.push(id);
         } else if (req.abortQueued && tEntry.status === 'queued') {
           const task = ctx.taskMap.get(id);
+          clearLaunchRetry(id);
           ctx.settled.add(id);
           ctx.transition(task, 'aborted', {
             cancellationRequested: true,
             cancelledAt: new Date().toISOString(),
+            launchRetryAt: null,
             error: 'queued task aborted by close --abort-queued',
           });
           aborted.push(id);

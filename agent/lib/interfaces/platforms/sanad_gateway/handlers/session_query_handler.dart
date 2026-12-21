@@ -1,12 +1,11 @@
+import 'package:logging/logging.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy.dart';
-import 'package:sanad_agent/core/provider_thinking/session_route_thinking_control.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_route_preference_store.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_route_session_sync.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_selection_errors.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_selection_resolver.dart';
-import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/models/session_query.dart';
 import 'package:sanad_agent/evolution/models/session_search.dart';
 import 'package:sanad_agent/evolution/models/session_history_page.dart';
@@ -19,7 +18,7 @@ import 'package:sanad_agent/evolution/compaction/model_context_projection.dart';
 import 'package:sanad_agent/evolution/models/session_route_transition.dart';
 import 'package:sanad_agent/evolution/models/compaction_operation_record.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
-import 'package:sanad_agent/engine/runtime/compaction_failure_notice.dart';
+import 'package:sanad_agent/evolution/search/session_search_executor.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/models/delivery/models.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
@@ -30,6 +29,7 @@ import 'package:sanad_agent/interfaces/session_payload_builder.dart';
 import '../sanad_protocol_bridge.dart';
 import 'session_history/history_row_placement.dart';
 import 'session_history/session_history_projector.dart';
+import 'support/session_runtime_projection.dart';
 
 /// Handles session-level queries and lightweight mutations from the Sanad
 /// protocol: session history, session list, title updates, deletion, and
@@ -48,11 +48,14 @@ class SessionQueryHandler {
   final SessionRouteMutationCoordinator? _routeCoordinator;
   final SessionRouteTransitionRepository? _routeTransitions;
   final ThinkingSelectionResolver? _thinkingSelectionResolver;
-  final ThinkingRoutePreferenceStore? _thinkingPreferenceStore;
   final ThinkingRouteSessionSync? _thinkingRouteSessionSync;
   final CompactionBoundaryRepository? _compactionBoundaries;
   final PlatformRuntimeBridge? _runtimeBridge;
   final SessionHistoryProjector _historyProjector;
+  final SessionSearchExecutor? _searchExecutor;
+  final SessionRuntimeProjection _runtimeProjection;
+
+  static final Logger _logger = Logger('SessionQueryHandler');
 
   SessionQueryHandler({
     required SessionManager sessionManager,
@@ -67,6 +70,7 @@ class SessionQueryHandler {
     ThinkingRoutePreferenceStore? thinkingPreferenceStore,
     ThinkingRouteSessionSync? thinkingRouteSessionSync,
     CompactionBoundaryRepository? compactionBoundaries,
+    SessionSearchExecutor? searchExecutor,
     PlatformRuntimeBridge? runtimeBridge,
   }) : _sessionManager = sessionManager,
        _bridge = bridge,
@@ -77,36 +81,21 @@ class SessionQueryHandler {
        _routeCoordinator = routeCoordinator,
        _routeTransitions = routeTransitions,
        _thinkingSelectionResolver = thinkingSelectionResolver,
-       _thinkingPreferenceStore = thinkingPreferenceStore,
        _thinkingRouteSessionSync = thinkingRouteSessionSync,
        _compactionBoundaries = compactionBoundaries,
+       _searchExecutor = searchExecutor,
        _runtimeBridge = runtimeBridge,
+       _runtimeProjection = SessionRuntimeProjection(
+         sessionManager: sessionManager,
+         orchestrator: orchestrator,
+         runtimeRecovery: runtimeRecovery,
+         persistedState: persistedState,
+         thinkingSelectionResolver: thinkingSelectionResolver,
+         thinkingPreferenceStore: thinkingPreferenceStore,
+       ),
        _historyProjector = SessionHistoryProjector(
          toolCallOriginLookup: sessionManager.db.findOriginatingToolCall,
        );
-
-  Map<String, dynamic> _sessionPayloadFor({
-    required SessionState session,
-    Map<String, dynamic>? sessionMetadata,
-    Map<String, dynamic>? metadataOverrides,
-  }) {
-    final resolver = _thinkingSelectionResolver;
-    final correction = _thinkingPreferenceStore
-        ?.readCorrection(session.sessionId)
-        ?.toMap();
-    return buildSessionPayload(
-      session: session,
-      sessionMetadata: sessionMetadata,
-      metadataOverrides: metadataOverrides,
-      thinkingControl: resolver == null
-          ? null
-          : resolveSessionRouteThinkingControl(
-              resolver: resolver,
-              session: session,
-            ),
-      thinkingCorrection: correction,
-    );
-  }
 
   Map<String, dynamic> buildHistoryEnvelope(CanonicalEvent event) {
     try {
@@ -174,7 +163,11 @@ class SessionQueryHandler {
       );
     }
     if (_sessionManager.getSession(sessionId) == null) {
-      return _buildStreamStateAbsentEnvelope(event, sessionId, 'unknown_session');
+      return _buildStreamStateAbsentEnvelope(
+        event,
+        sessionId,
+        'unknown_session',
+      );
     }
     final snapshot = _sessionManager.getInFlightSnapshot(sessionId);
     if (snapshot == null) {
@@ -233,15 +226,13 @@ class SessionQueryHandler {
 
   Map<String, dynamic> _buildHistoryEnvelope(CanonicalEvent event) {
     final sessionId = event.sessionId ?? 'default';
-    final session = _sessionManager.getSession(sessionId);
+    // History envelope needs only the session record (metadata, fork marker,
+    // revision); the page read below supplies the message rows.
+    final session = _sessionManager.getSessionRecord(sessionId);
     final sessionMetadata = _sessionManager.getSessionMetadata(sessionId);
     final pendingPermissionRequest =
         _runtimeBridge?.pendingPermissionRequestForSession(sessionId) ??
-        _sessionManager
-            .listSuspendedCheckpoints(status: 'awaiting_permission')
-            .where((checkpoint) => checkpoint.sessionId == sessionId)
-            .map((checkpoint) => checkpoint.permissionPayload)
-            .firstOrNull;
+        _runtimeProjection.pendingPermissionRequest(sessionId);
     final request = SessionHistoryRequest.fromPayload(event.payload);
     final cursor = request.cursor;
     final cursorDirection = cursor == null
@@ -329,9 +320,7 @@ class SessionQueryHandler {
 
     final inFlight = _sessionManager.getInFlightSnapshot(sessionId);
     final queuedEvents = _orchestrator?.getQueuedEvents(sessionId) ?? const [];
-    final runtimeNotice =
-        _runtimeRecovery?.activeNotice(sessionId)?.toPayload() ??
-        _persistedNoticePayload(sessionId);
+    final runtimeNotice = _runtimeProjection.runtimeNotice(sessionId);
     final pendingSteers =
         _persistedState?.pendingInputs
             .findForSession(sessionId)
@@ -358,9 +347,11 @@ class SessionQueryHandler {
           'displayed_history_generation': page.displayedHistoryGeneration,
           'messages': historyMessages,
           if (includesRuntimeState) ...{
-            'execution_snapshot': _executionSnapshot(sessionId).toPayload(),
+            'execution_snapshot': _runtimeProjection
+                .executionSnapshot(sessionId)
+                .toPayload(),
             if (session != null)
-              ..._sessionPayloadFor(
+              ..._runtimeProjection.sessionPayloadFor(
                 session: session,
                 sessionMetadata: sessionMetadata,
                 metadataOverrides: {'context_usage': ?latestContextUsage},
@@ -432,7 +423,7 @@ class SessionQueryHandler {
 
       final serializedSessions = result.sessions.map((session) {
         final runtimeNotice = _runtimeRecovery?.activeNotice(session.sessionId);
-        final payload = _sessionPayloadFor(
+        final payload = _runtimeProjection.sessionPayloadFor(
           session: session,
           sessionMetadata: _sessionManager.getSessionMetadata(
             session.sessionId,
@@ -489,11 +480,32 @@ class SessionQueryHandler {
     }
   }
 
-  Map<String, dynamic> buildSearchEnvelope(CanonicalEvent event) {
+  /// Answers one `search_sessions` command.
+  ///
+  /// The search itself runs through the injected executor, which keeps a long
+  /// statement off the canonical event pump. A superseded request (one the user
+  /// already replaced) is answered with a typed, counted event and no results;
+  /// it is never retried and never becomes a user-visible failure.
+  Future<Map<String, dynamic>> buildSearchEnvelopeAsync(
+    CanonicalEvent event,
+  ) async {
     final requestId = event.payload['request_id'];
+    final SessionSearchRequest request;
     try {
-      final request = SessionSearchRequest.fromMap(event.payload);
-      final result = _sessionManager.searchSessions(request);
+      request = SessionSearchRequest.fromMap(event.payload);
+    } on ArgumentError catch (error) {
+      return _buildSearchErrorEnvelope(
+        requestId,
+        'invalid_search_request',
+        error.message?.toString() ?? 'Invalid search request.',
+      );
+    }
+    final stopwatch = Stopwatch()..start();
+    final executor = _searchExecutor;
+    try {
+      final result = executor == null
+          ? _sessionManager.searchSessions(request)
+          : await executor.search(request);
       final hits = result.hits.map((hit) {
         return {
           'session': buildSessionPayload(
@@ -507,6 +519,15 @@ class SessionQueryHandler {
           'anchor_event_id': hit.anchorEventId,
         };
       }).toList();
+      _logSearchOutcome(
+        durationMs: stopwatch.elapsedMilliseconds,
+        hits: hits.length,
+        limit: request.limit,
+        hasCursor: request.cursor != null,
+        outcome: 'ok',
+        arm: result.arm,
+        pendingSessions: result.pendingSessions,
+      );
       return _bridge.buildAgentEventEnvelope(
         CanonicalEvent(
           type: CanonicalEventTypes.sessionSearchResults,
@@ -518,19 +539,64 @@ class SessionQueryHandler {
           },
         ),
       );
-    } on ArgumentError catch (error) {
+    } on SearchSupersededException {
+      _logSearchOutcome(
+        durationMs: stopwatch.elapsedMilliseconds,
+        hits: 0,
+        limit: request.limit,
+        hasCursor: request.cursor != null,
+        outcome: 'superseded',
+      );
       return _buildSearchErrorEnvelope(
         requestId,
-        'invalid_search_request',
-        error.message?.toString() ?? 'Invalid search request.',
+        'search_superseded',
+        'Search superseded by a newer request.',
+      );
+    } on SearchFailedException {
+      _logSearchOutcome(
+        durationMs: stopwatch.elapsedMilliseconds,
+        hits: 0,
+        limit: request.limit,
+        hasCursor: request.cursor != null,
+        outcome: 'failed',
+      );
+      return _buildSearchErrorEnvelope(
+        requestId,
+        'session_search_failed',
+        'Conversation search failed.',
       );
     } catch (_) {
+      _logSearchOutcome(
+        durationMs: stopwatch.elapsedMilliseconds,
+        hits: 0,
+        limit: request.limit,
+        hasCursor: request.cursor != null,
+        outcome: 'failed',
+      );
       return _buildSearchErrorEnvelope(
         requestId,
         'session_search_failed',
         'Conversation search failed.',
       );
     }
+  }
+
+  /// One lifecycle line per search: duration, counts, and the arm that served
+  /// it. It never carries the query text, a title, a snippet, or an id.
+  void _logSearchOutcome({
+    required int durationMs,
+    required int hits,
+    required int limit,
+    required bool hasCursor,
+    required String outcome,
+    SessionSearchArm arm = SessionSearchArm.none,
+    int pendingSessions = 0,
+  }) {
+    _logger.info(
+      'session_search duration_ms=$durationMs hits=$hits limit=$limit '
+      'cursor=${hasCursor ? 1 : 0} outcome=$outcome arm=${arm.name} '
+      'pending_sessions=$pendingSessions',
+    );
   }
 
   Map<String, dynamic> _buildSearchErrorEnvelope(
@@ -579,7 +645,7 @@ class SessionQueryHandler {
   }) {
     final session = _sessionManager.getSession(sessionId);
     if (session == null) return null;
-    final projection = _sessionPayloadFor(
+    final projection = _runtimeProjection.sessionPayloadFor(
       session: session,
       sessionMetadata: _sessionManager.getSessionMetadata(sessionId),
     );
@@ -852,46 +918,4 @@ class SessionQueryHandler {
     return event.runId;
   }
 
-  Map<String, dynamic>? _persistedNoticePayload(String sessionId) {
-    // The durable row is readable in every composition that answers a history
-    // query, not only one that also holds a run orchestrator: the orchestrator's
-    // store wins when both are wired, and the handler's own store answers
-    // otherwise.
-    final persisted =
-        (_persistedState ?? _orchestrator?.persistedState)?.findNotice(
-          sessionId,
-        );
-    if (persisted == null) return null;
-    // A non-recovery warning (a failed automatic compaction) is projected as
-    // it was stored: it describes a degraded session that kept running, so it
-    // offers no recovery action.
-    if (CompactionFailureNotice.isCompactionWarning(persisted)) {
-      return Map<String, dynamic>.from(persisted.toPayload());
-    }
-    // Every other non-cleared row is a recovery state an observer must see.
-    // Narrowing this to `blocked` is what made a scheduled retry invisible to
-    // `session show`, `session retry`, the re-attached relay, and the
-    // supervisor while the Client — reading the live broadcast — showed the
-    // truth (2026-11-09). A stored `waiting` row is the whole recovery state a
-    // turn has in the window before in-memory notices are hydrated.
-    if (persisted.status == 'cleared') {
-      return null;
-    }
-    final payload = Map<String, dynamic>.from(persisted.toPayload());
-    // A scheduled wait can be shortened by a manual retry, so the recovery
-    // actions are widened for every projected state, not only `blocked`.
-    final actions = <String>{
-      ...((payload['actions'] as List?) ?? const []).map((e) => e.toString()),
-      'stop',
-      'retry',
-      'changeProvider',
-    }.toList();
-    payload['actions'] = actions;
-    return payload;
-  }
-
-  SessionExecutionSnapshot _executionSnapshot(String sessionId) {
-    return _persistedState?.executionSnapshots.getSnapshot(sessionId) ??
-        SessionExecutionSnapshot.virtualIdle(sessionId);
-  }
 }

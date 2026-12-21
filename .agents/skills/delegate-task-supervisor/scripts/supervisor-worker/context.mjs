@@ -25,6 +25,7 @@ import {
 import {
   DEFAULT_FOLLOW_DEADLINE_MS,
   DEFAULT_FOLLOW_LOST_POLLS,
+  DEFAULT_FOLLOW_MAX_POLL_MS,
   DEFAULT_FOLLOW_POLL_MS,
   DEFAULT_FOLLOW_PROBE_TIMEOUT_MS,
   DEFAULT_FOLLOW_UNREADABLE_GRACE_MS,
@@ -35,11 +36,14 @@ import {
   DEFAULT_QUEUED_STALL_MS,
 } from '../supervisor-stalls.mjs';
 import { CANCEL_FORCE_KILL_MS } from '../supervisor-windows.mjs';
+import { clockNowIso } from '../supervisor-test-clock.mjs';
 import {
   fail,
   integerOption,
   publicTask,
   readJson,
+  routeChange,
+  routeEnd,
   runPaths,
   sessionPin,
   withRunPaths,
@@ -79,6 +83,7 @@ export function createWorkerContext(options) {
   // its daemon turn is still in flight is followed with exactly these bounds.
   const followPolicyConfig = followPolicy({
     pollMs: integerOption(options, 'follow-poll-ms', DEFAULT_FOLLOW_POLL_MS, '--follow-poll-ms', 1),
+    maxPollMs: integerOption(options, 'follow-poll-max-ms', DEFAULT_FOLLOW_MAX_POLL_MS, '--follow-poll-max-ms', 1),
     deadlineMs: integerOption(options, 'follow-deadline-ms', DEFAULT_FOLLOW_DEADLINE_MS, '--follow-deadline-ms', 1),
     lostAfterPolls: integerOption(options, 'follow-lost-polls', DEFAULT_FOLLOW_LOST_POLLS, '--follow-lost-polls', 1),
     unreadableGraceMs: integerOption(options, 'follow-unreadable-grace-ms', DEFAULT_FOLLOW_UNREADABLE_GRACE_MS, '--follow-unreadable-grace-ms', 1),
@@ -125,7 +130,7 @@ export function createWorkerContext(options) {
     followInFlight: new Set(),
   };
 
-  const workerStartedAt = new Date().toISOString();
+  const workerStartedAt = clockNowIso();
   // `start` recorded which code this run executes before the worker took over.
   // The worker rewrites the manifest from scratch, so it carries that record
   // forward instead of dropping it: `status` compares it with origin/main for the
@@ -193,7 +198,7 @@ export function createWorkerContext(options) {
     // Entering the queue stamps FIFO order and start time; entering a running
     // state clears any queue stall flag from the episode it just left.
     const queueFields = to === 'queued'
-      ? { queuedAt: new Date().toISOString(), queuedSeq: ++ctx.queueSeq, queueStall: null }
+      ? { queuedAt: clockNowIso(), queuedSeq: ++ctx.queueSeq, queueStall: null }
       : (to === 'running' ? { queueStall: null } : {});
     // A progress stall belongs to a live turn only. Leaving `running`/`resuming`
     // — for a block, an intervention, or a terminal outcome — settles that
@@ -252,6 +257,38 @@ export function createWorkerContext(options) {
     return event;
   };
 
+  // One attempt's settled route is compared with the route the same session
+  // held before it. A continued attempt resends no route flags, so a differing
+  // result is the only local evidence of a switch: journal both ends once per
+  // attempt (with routeKept) and keep the change visible in status.
+  const recordRouteChange = (task, { attempt, digest, finishedAt }) => {
+    const state = task ? manifest.tasks[task.id] : null;
+    if (!state || state.routeChange?.attempt === attempt) return null;
+    const history = [...(state.attempts ?? [])]
+      .filter((entry) => entry.attempt !== attempt && entry.result);
+    history.sort((a, b) => a.attempt - b.attempt);
+    const previousRoute = history.length
+      ? routeEnd(history[history.length - 1].result)
+      : routeEnd(state.route);
+    const expectedRoute = state.routeKept === true ? previousRoute : state.routeFlags;
+    const change = routeChange(expectedRoute, digest);
+    if (!change) return null;
+    state.routeChange = {
+      attempt,
+      routeKept: state.routeKept === true,
+      at: finishedAt,
+      ...change,
+    };
+    notice(task, 'route_changed', {
+      attempt,
+      routeKept: state.routeKept === true,
+      fromRoute: change.fromRoute,
+      toRoute: change.toRoute,
+      changed: change.changed,
+    });
+    return change;
+  };
+
   // The four writers are the context's only executable surface: every owner
   // journals through them, and none of them keeps a private copy of the run
   // record or the sequence.
@@ -259,6 +296,7 @@ export function createWorkerContext(options) {
   ctx.persistTasks = persistTasks;
   ctx.transition = transition;
   ctx.notice = notice;
+  ctx.recordRouteChange = recordRouteChange;
 
   return ctx;
 }

@@ -21,6 +21,7 @@ import 'package:sanad_agent/capabilities/tools/system/mouse_tool.dart';
 import 'package:sanad_agent/capabilities/tools/system/keyboard_tool.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/config.dart';
+import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 
@@ -118,7 +119,18 @@ class LocalRuntimeCatalog {
     required AgentTurnRequest request,
     List<String> pendingAttachmentIds = const [],
   }) async {
+    final trace = TurnStageTrace.current;
+    final toolsWatch = trace?.begin();
+    final workspaceWatch = trace?.begin();
     final workspacePath = await _resolveTargetWorkspacePath(request);
+    trace?.stage(
+      'discovery_workspace',
+      watch: workspaceWatch,
+      fields: {
+        'has_workspace': workspacePath != null && workspacePath.isNotEmpty,
+      },
+    );
+    final attachmentsWatch = trace?.begin();
     // One read per turn: the workspace's switched-off groups decide what this
     // turn may offer and what it may execute. The registry keeps the same
     // decision so a name that reaches the executor anyway is rejected there.
@@ -153,6 +165,17 @@ class LocalRuntimeCatalog {
       ...persistedAttachmentPaths,
       ...pendingAttachmentPaths,
     }.toList(growable: false);
+    trace?.stage(
+      'discovery_attachments',
+      watch: attachmentsWatch,
+      fields: {
+        'pending': pendingAttachmentIds.length,
+        'pending_resolved': pendingAttachmentPaths.length,
+        'injected': injectedAttachmentPaths.length,
+        'persisted': persistedAttachmentPaths.length,
+        'admitted': admittedAttachmentPaths.length,
+      },
+    );
     final tools = <BaseTool>[
       buildWebSearchTool(webSearchService: _webSearchService),
       buildWebFetchTool(webFetchService: _webFetchService),
@@ -177,10 +200,16 @@ class LocalRuntimeCatalog {
           userSecrets: _userSecrets,
         ),
       );
+      final hostWatch = trace?.begin();
       final discovery = await _hostDiscoveryTool(
         request,
         workspacePath,
         tools.where(allowed).toList(growable: false),
+      );
+      trace?.stage(
+        'discovery_host',
+        watch: hostWatch,
+        fields: {'included': discovery != null},
       );
       if (discovery != null) tools.add(discovery);
     }
@@ -277,10 +306,14 @@ class LocalRuntimeCatalog {
     tools.addAll(buildToolSearchBridges(registry: registry));
 
     // A tool group switched off for this workspace never reaches the payload:
-    // the turn only ever sees the tools it is allowed to run. The bridges are
-    // ungrouped, so they survive the filter and the deferred set stays
-    // reachable without resurrecting a tool the policy removed.
-    return tools.where(allowed).toList(growable: false);
+    // the turn only ever sees the tools it is allowed to run.
+    final allowedTools = tools.where(allowed).toList(growable: false);
+    trace?.stage(
+      'build_tools',
+      watch: toolsWatch,
+      fields: {'tools': allowedTools.length},
+    );
+    return allowedTools;
   }
 
   Future<String?> _resolveTargetWorkspacePath(AgentTurnRequest request) async {

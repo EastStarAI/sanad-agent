@@ -158,7 +158,9 @@ class _VoiceStreamPanelState extends State<VoiceStreamPanel> with SingleTickerPr
               ),
               // Mute/Unmute microphone button
               IconButton(
-                tooltip: widget.voiceState.isMuted ? 'Unmute Microphone' : 'Mute Microphone',
+                tooltip: widget.voiceState.isMuted
+                    ? AppLocalizations.of(context)!.unmuteMicrophone
+                    : AppLocalizations.of(context)!.muteMicrophone,
                 icon: Icon(
                   widget.voiceState.isMuted ? Icons.mic_off : Icons.mic,
                   size: 20,

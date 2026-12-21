@@ -10,6 +10,8 @@ import 'media/tool_result_media_store.dart';
 import 'cron_scheduler.dart';
 import 'db/agent_state_database.dart';
 import 'db/session_db.dart';
+import 'db/session_history_summary.dart';
+import 'models/compaction_operation_record.dart';
 import 'models/session_query.dart';
 import 'models/session_search.dart';
 import 'models/session_history_page.dart';
@@ -17,6 +19,20 @@ import 'models/session_state.dart';
 import 'models/suspended_checkpoint.dart';
 import 'compaction/model_context_projection.dart';
 import '../core/models/message.dart';
+import '../core/utils/turn_stage_trace.dart';
+
+/// Result of one session history read, for turn-stage attribution only.
+class SessionHistoryReadInfo {
+  final bool cacheHit;
+  final int rows;
+  final int chars;
+
+  const SessionHistoryReadInfo({
+    required this.cacheHit,
+    required this.rows,
+    required this.chars,
+  });
+}
 
 class SessionManager {
   static SessionManager? _instance;
@@ -29,6 +45,14 @@ class SessionManager {
   static const int _maxHistorySnapshotChars = 32 * 1024 * 1024;
 
   late final SessionDB _db;
+
+  /// Daemon-readiness hook for the search projection.
+  ///
+  /// Deliberately a fire-and-forget call: the build is chunked and yields between
+  /// chunks, so it starts behind the already-serving daemon instead of in front of
+  /// it. Returns whether a build was actually started, which is `false` for an
+  /// in-memory database and for one that is already fully projected.
+  bool startSearchPrewarmBeforeNeed() => _db.startSearchPrewarmBeforeNeed();
   final Map<String, Map<String, dynamic>> _inFlightSnapshots = {};
   final Map<String, _InFlightStream> _inFlightStreams = {};
   final LinkedHashMap<String, _SessionHistorySnapshot> _historySnapshots =
@@ -206,19 +230,66 @@ class SessionManager {
     return _db.getSessionRecord(sessionId);
   }
 
-  SessionState? getSession(String sessionId) {
+  SessionState? getSession(
+    String sessionId, {
+    void Function(SessionHistoryReadInfo info)? onHistoryRead,
+    String? traceStage,
+  }) {
+    final trace = traceStage == null ? null : TurnStageTrace.current;
+    final watch = trace?.begin();
+    final reportsRead = onHistoryRead != null || trace != null;
+    void recordRead(SessionHistoryReadInfo info) {
+      onHistoryRead?.call(info);
+      if (trace != null && traceStage != null) {
+        trace.stage(
+          traceStage,
+          watch: watch,
+          fields: {
+            'cache': info.cacheHit
+                ? TurnStageToken.hit
+                : TurnStageToken.miss,
+            'rows': info.rows,
+            'chars': info.chars,
+          },
+        );
+      }
+    }
+
     final record = _db.getSessionRecord(sessionId);
     if (record == null) {
       _historySnapshots.remove(sessionId);
+      if (reportsRead) {
+        recordRead(
+          const SessionHistoryReadInfo(cacheHit: false, rows: 0, chars: 0),
+        );
+      }
       return null;
     }
     final cached = _historySnapshots.remove(sessionId);
     if (cached != null && cached.historyRevision == record.historyRevision) {
       _historySnapshots[sessionId] = cached;
+      if (reportsRead) {
+        recordRead(
+          SessionHistoryReadInfo(
+            cacheHit: true,
+            rows: cached.messages.length,
+            chars: cached.retainedChars,
+          ),
+        );
+      }
       return _withMessages(record, cached.messages);
     }
     final messages = _db.getMessages(sessionId);
     _cacheHistory(sessionId, record.historyRevision, messages);
+    if (reportsRead) {
+      recordRead(
+        SessionHistoryReadInfo(
+          cacheHit: false,
+          rows: messages.length,
+          chars: _historySnapshots[sessionId]?.retainedChars ?? 0,
+        ),
+      );
+    }
     return _withMessages(record, messages);
   }
 
@@ -319,6 +390,12 @@ class SessionManager {
       );
       _db.saveSession(updatedSession);
     }
+  }
+
+  /// Drops the cached history snapshot for [sessionId] after another owner
+  /// committed rows in its own transaction.
+  void invalidateHistorySnapshot(String sessionId) {
+    _historySnapshots.remove(sessionId);
   }
 
   void saveSessionHistory(String sessionId, List<Message> messages) {
@@ -432,6 +509,20 @@ class SessionManager {
     return _db.getPersistedMessages(sessionId);
   }
 
+  /// Whole-session projected history counts without reading a history page.
+  SessionHistorySummary summarizeHistory(String sessionId) =>
+      _db.messageRepository.summarizeProjectedHistory(sessionId);
+
+  /// Whole-session status history projection: summary plus latest visible
+  /// compaction operation.
+  SessionHistoryStatusProjection projectStatusHistory(
+    String sessionId,
+    Iterable<CompactionOperationRecord> compactionOperations,
+  ) => _db.messageRepository.projectStatusHistory(
+    sessionId,
+    compactionOperations,
+  );
+
   SessionHistoryPage getPersistedMessagePage(
     String sessionId, {
     int limit = defaultSessionHistoryPageSize,
@@ -451,6 +542,21 @@ class SessionManager {
 
   int? activeRowIdForMessageId(String sessionId, String messageId) =>
       _db.activeRowIdForMessageId(sessionId, messageId);
+
+  Message? latestActiveDurableMessage({
+    required String sessionId,
+    required MessageRole role,
+    String? requestId,
+    String? runId,
+  }) => _db.latestActiveDurableMessage(
+    sessionId: sessionId,
+    role: role,
+    requestId: requestId,
+    runId: runId,
+  );
+
+  String? latestActiveTurnId(String sessionId) =>
+      _db.latestActiveTurnId(sessionId);
 
   int? legacyRouteNoticeAnchorRowId(
     String sessionId,

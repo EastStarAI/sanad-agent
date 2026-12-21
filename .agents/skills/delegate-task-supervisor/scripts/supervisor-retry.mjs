@@ -51,9 +51,10 @@ export const NEVER_AUTO_RETRY_CAUSES = new Set([
 // produced during the health pre-check, before any turn exists.
 export const LAUNCH_RETRY_EXIT_CODE = 78;
 export const DEFAULT_LAUNCH_RETRY_MAX_ATTEMPTS = 3;
-export const DEFAULT_LAUNCH_RETRY_BACKOFF_MS = 2_000;
-export const LAUNCH_RETRY_BACKOFF_CAP_MS = 30_000;
-// "Within seconds of launch": a long turn that dies with 78 at the end is not a
+// 15/30/60 s: three relaunches, then the cap holds any later schedule at 60 s.
+export const DEFAULT_LAUNCH_RETRY_BACKOFF_MS = 15_000;
+export const LAUNCH_RETRY_BACKOFF_CAP_MS = 60_000;
+// Per exited spawn: a long turn that dies with 78 after the window is not a
 // launch race, so it is never relaunched silently.
 export const LAUNCH_RETRY_WINDOW_MS = 60_000;
 
@@ -161,6 +162,34 @@ export function planLaunchRetry({
     maxAttempts,
     delayMs: backoffDelay(attempts, backoffMs, LAUNCH_RETRY_BACKOFF_CAP_MS),
   };
+}
+
+/**
+ * Whether a manual retry may carry a route change.
+ *
+ * A `retrying` task has a scheduled attempt that the daemon owns. Sending
+ * `session retry --provider/--model` into it cancels that recovery
+ * (`RuntimeRecoveryCancelled`) and fails the turn, so a route change waits
+ * until the recovery has ended: a finished task then continues with the
+ * fallback route and a one-word brief, while a task still parked `blocked`
+ * takes the route switch directly. A plain retry is always allowed: it
+ * shortens the daemon's wait instead of cancelling it, and a `blocked` task has
+ * no pending recovery to cancel.
+ */
+export function planManualRetry({ status, provider = null, model = null } = {}) {
+  const routeChange = Boolean(provider || model);
+  if (routeChange && status === 'retrying') {
+    return { action: 'refuse', reason: 'daemon_recovering', routeChange };
+  }
+  return { action: 'send', routeChange };
+}
+
+/**
+ * The one refusal message, shared by the CLI pre-flight and the worker so a
+ * caller reads the same next step whichever layer refuses it.
+ */
+export function manualRetryRefusal(taskId, status) {
+  return `task ${taskId} is ${status}: the daemon is recovering the turn, and a route-changing retry would cancel that recovery. Wait for it to end: a finished task continues with --provider/--model and a one-word brief; a task still parked blocked switches route directly or is cancelled and continued.`;
 }
 
 /**

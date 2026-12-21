@@ -5,6 +5,7 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
@@ -12,6 +13,7 @@ import 'package:sanad_client/features/conversations/domain/stores/conversation_c
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
+import 'package:sanad_client/features/conversations/domain/models/thinking_control.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/controllers/slash_command_text_controller.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_state.dart';
@@ -38,6 +40,7 @@ import 'package:sanad_client/utils/workspace_picker_helper.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:logging/logging.dart';
 
 import '../helpers/fake_device_repository.dart';
 import '../helpers/fake_device_preferences_repository.dart';
@@ -128,7 +131,7 @@ void main() {
       sessionMessagesCubit: sessionMessagesCubit,
       capabilities: capabilities,
       child: ConversationInputPanel(
-        onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {},
+        onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
       ),
     );
     await tester.pump();
@@ -147,7 +150,7 @@ void main() {
       sessionCubit: sessionCubit,
       sessionMessagesCubit: sessionMessagesCubit,
       capabilities: capabilities,
-      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {}),
+      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {}),
     );
 
     final buildsAfterInitialPump = bottomActionBuilds;
@@ -168,7 +171,7 @@ void main() {
       sessionCubit: sessionCubit,
       sessionMessagesCubit: sessionMessagesCubit,
       capabilities: capabilities,
-      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {}),
+      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {}),
     );
 
     final buildsAfterInitialPump = bottomActionBuilds;
@@ -193,7 +196,7 @@ void main() {
       sessionCubit: sessionCubit,
       sessionMessagesCubit: sessionMessagesCubit,
       capabilities: capabilities,
-      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {}),
+      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {}),
     );
 
     await tester.pump();
@@ -213,7 +216,7 @@ void main() {
       sessionMessagesCubit: sessionMessagesCubit,
       capabilities: capabilities,
       conversationCacheRepository: cacheRepository,
-      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {}),
+      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {}),
     );
 
     await tester.enterText(find.byKey(const Key('chat_input')), 'keep this draft');
@@ -251,7 +254,7 @@ void main() {
       sessionMessagesCubit: sessionMessagesCubit,
       capabilities: capabilities,
       conversationCacheRepository: cacheRepository,
-      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {}),
+      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {}),
     );
     await tester.pump();
 
@@ -274,7 +277,7 @@ void main() {
       conversationInputCubit: inputCubit,
       capabilities: capabilities,
       conversationCacheRepository: cacheRepository,
-      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {}),
+      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {}),
     );
     await tester.pump();
 
@@ -320,7 +323,7 @@ void main() {
         sessionId: null,
         composerSessionId: 'session-1',
         visualState: ConversationVisualState.loadingTransition,
-        onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {},
+        onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
       ),
     );
 
@@ -346,7 +349,7 @@ void main() {
       capabilities: capabilities,
       conversationCacheRepository: cacheRepository,
       child: ConversationInputPanel(
-        onSendMessage: (text, {intent = MessageDeliveryIntent.auto}) => sentText = text,
+        onSendMessage: (text, {intent = MessageDeliveryIntent.auto, sendStamp}) => sentText = text,
       ),
     );
 
@@ -387,7 +390,7 @@ void main() {
       sessionMessagesCubit: sessionMessagesCubit,
       capabilities: capabilities,
       conversationCacheRepository: cacheRepository,
-      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {}),
+      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {}),
     );
 
     await tester.enterText(find.byKey(const Key('chat_input')), 'first message');
@@ -429,7 +432,7 @@ void main() {
       sessionMessagesCubit: sessionMessagesCubit,
       capabilities: capabilities,
       child: ConversationInputPanel(
-        onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {
+        onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {
           sendCalls += 1;
         },
       ),
@@ -461,7 +464,7 @@ void main() {
       sessionMessagesCubit: sessionMessagesCubit,
       capabilities: capabilities,
       conversationCacheRepository: cacheRepository,
-      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {}),
+      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {}),
     );
     expect(find.text('first device'), findsOneWidget);
 
@@ -482,7 +485,7 @@ void main() {
       sessionMessagesCubit: sessionMessagesCubit,
       capabilities: capabilities,
       conversationCacheRepository: cacheRepository,
-      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {}),
+      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {}),
     );
 
     await tester.enterText(find.byKey(const Key('chat_input')), 'flush on dispose');
@@ -502,7 +505,7 @@ void main() {
       conversationInputCubit: inputCubit,
       capabilities: capabilities,
       conversationCacheRepository: cacheRepository,
-      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {}),
+      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {}),
     );
 
     inputCubit.emitSessionMessagesState(
@@ -536,7 +539,7 @@ void main() {
       conversationInputCubit: inputCubit,
       capabilities: capabilities,
       conversationCacheRepository: cacheRepository,
-      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {}),
+      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {}),
     );
 
     inputCubit.emitSessionMessagesState(
@@ -713,7 +716,7 @@ void main() {
       sessionMessagesCubit: sessionMessagesCubit,
       conversationInputCubit: inputCubit,
       capabilities: capabilities,
-      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {}),
+      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {}),
     );
 
     inputCubit.emitSessionMessagesState(
@@ -752,7 +755,7 @@ void main() {
       sessionMessagesCubit: sessionMessagesCubit,
       conversationInputCubit: inputCubit,
       capabilities: capabilities,
-      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {}),
+      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {}),
     );
 
     sessionMessagesCubit.emitState(
@@ -797,7 +800,7 @@ void main() {
       sessionMessagesCubit: sessionMessagesCubit,
       conversationInputCubit: inputCubit,
       capabilities: capabilities,
-      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {}),
+      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {}),
     );
 
     sessionMessagesCubit.emitState(
@@ -845,7 +848,7 @@ void main() {
       sessionMessagesCubit: sessionMessagesCubit,
       conversationInputCubit: inputCubit,
       capabilities: capabilities,
-      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {}),
+      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {}),
     );
 
     inputCubit.emitSessionMessagesState(
@@ -931,7 +934,7 @@ void main() {
       sessionCubit: sessionCubit,
       sessionMessagesCubit: sessionMessagesCubit,
       capabilities: capabilities,
-      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {}),
+      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {}),
     );
     await tester.pumpAndSettle();
 
@@ -990,7 +993,7 @@ void main() {
         sessionMessagesCubit: sessionMessagesCubit,
         capabilities: capabilities,
         conversationCacheRepository: cacheRepository,
-        child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {}),
+        child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {}),
       );
       await tester.pumpAndSettle();
 
@@ -1073,7 +1076,11 @@ void main() {
               runtimeNotice: null,
               queuedMessages: [],
             ),
-            capabilities: const Capability(supportsModelChange: true, supportsThinkingModeChange: true),
+            capabilities: const Capability(
+              supportsModelChange: true,
+              supportsThinkingModeChange: true,
+              thinkingModeSource: ThinkingModeSource.model,
+            ),
             dimTextColor: Colors.black,
             chipBgColor: Colors.white,
             borderColor: Colors.black12,
@@ -1088,7 +1095,7 @@ void main() {
       final initialSnapshot = countingClient.modelSnapshotCalls;
       final initialSupport = countingClient.usageSupportCalls;
       final initialGets = countingClient.usageGetCalls;
-      expect(initialSnapshot, 1, reason: 'one catalog load for initial mount');
+      expect(initialSnapshot, 1, reason: 'one catalog/snapshot load shared with the model thinking control');
       expect(initialSupport, 1, reason: 'one usage.support for initial mount');
       expect(initialGets, 1, reason: 'one usage.get for initial mount');
 
@@ -1096,7 +1103,7 @@ void main() {
       // (ProviderUsageCubit) must keep it at zero extra Agent requests.
       for (var i = 0; i < 20; i++) {
         final narrow = i.isEven;
-        await tester.binding.setSurfaceSize(Size(narrow ? 900 : 1400, 860));
+        await tester.binding.setSurfaceSize(Size(narrow ? 560 : 900, 860));
         await pumpTestApp(
           tester,
           sessionCubit: sessionCubit,
@@ -1108,9 +1115,10 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      expect(countingClient.modelSnapshotCalls, initialSnapshot, reason: 'no catalog re-fetch on rebuild/remount');
+      expect(countingClient.modelSnapshotCalls, initialSnapshot, reason: 'no catalog or thinking snapshot re-fetch on rebuild/remount');
       expect(countingClient.usageSupportCalls, initialSupport, reason: 'no support re-query on rebuild/remount');
       expect(countingClient.usageGetCalls, initialGets, reason: 'no usage re-fetch on rebuild/remount');
+      expect(find.byKey(const Key('route_thinking_mode_selector_button')), findsOneWidget);
       await tester.binding.setSurfaceSize(null);
     },
   );
@@ -1215,7 +1223,7 @@ void main() {
       sessionCubit: sessionCubit,
       sessionMessagesCubit: sessionMessagesCubit,
       capabilities: capabilities,
-      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {}),
+      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {}),
     );
     await tester.pumpAndSettle();
 
@@ -1265,6 +1273,69 @@ void main() {
       controller2.exportPlainText(),
       '[first_file.txt](file:///path/to/first_file.txt) [second_file.jpg](file:///path/to/second_file.jpg) [third_file.png](file:///path/to/third_file.png) ',
     );
+  });
+
+  testWidgets('real send gesture carries its own stamp through a controlled pre-dispatch wait', (tester) async {
+    var micros = 1000000;
+    ConversationLatencyTrace.instance
+      ..resetForTesting()
+      ..enabled = true
+      ..setMonotonicClockForTesting(() => micros);
+    final previousLevel = Logger.root.level;
+    Logger.root.level = Level.ALL;
+    final messages = <String>[];
+    final subscription = Logger.root.onRecord.listen((record) {
+      if (record.loggerName == ConversationLatencyTrace.loggerName) {
+        messages.add(record.message);
+      }
+    });
+    addTearDown(() async {
+      Logger.root.level = previousLevel;
+      await subscription.cancel();
+      ConversationLatencyTrace.instance
+        ..resetForTesting()
+        ..enabled = ConversationLatencyTrace.defaultEnabled;
+    });
+    sessionMessagesCubit.setNextMessagePreferences(
+      providerId: 'provider-1',
+      model: 'model-1',
+    );
+    SendLatencyStamp? deliveredStamp;
+    await pumpTestApp(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      conversationCacheRepository: cacheRepository,
+      child: ConversationInputPanel(
+        onSendMessage: (text, {intent = MessageDeliveryIntent.auto, sendStamp}) {
+          deliveredStamp = sendStamp;
+        },
+      ),
+    );
+    await tester.enterText(find.byKey(const Key('chat_input')), 'gesture stamped');
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('send_message_btn')));
+    await tester.pump();
+
+    final stamp = deliveredStamp;
+    expect(stamp, isNotNull);
+    // Controlled pre-dispatch wait for slash lookup/attachment admission work.
+    micros += 75 * 1000;
+    ConversationLatencyTrace.instance.recordDispatch(
+      requestId: 'req-gesture-stamp',
+      sessionId: 'session-gesture',
+      intent: 'auto',
+      attachmentCount: 1,
+      stamp: stamp,
+    );
+    await tester.pump();
+
+    final dispatch = messages.singleWhere((message) => message.contains('marker=send.dispatch'));
+    expect(dispatch, contains('tap_to_dispatch_ms=75'));
+    expect(dispatch, isNot(contains('req-gesture-stamp')));
+    expect(dispatch, isNot(contains('gesture stamped')));
   });
 }
 
@@ -1337,7 +1408,21 @@ class _CountingProviderClient extends ProviderSetupClient {
           status: 'ready',
           isDefault: true,
           cacheStatus: 'fetched',
-          models: [ModelCacheModelDto(id: 'glm-5.2')],
+          models: [
+            ModelCacheModelDto(
+              id: 'glm-5.2',
+              thinkingControl: ThinkingControlDescriptorDto(
+                status: ThinkingCapabilityStatus.supported,
+                kind: ThinkingControlKind.effort,
+                defaultOptionId: 'medium',
+                options: [
+                  ThinkingControlOptionDto(id: 'low', label: 'Low'),
+                  ThinkingControlOptionDto(id: 'medium', label: 'Medium'),
+                  ThinkingControlOptionDto(id: 'high', label: 'High'),
+                ],
+              ),
+            ),
+          ],
         ),
       ],
       recent: [],

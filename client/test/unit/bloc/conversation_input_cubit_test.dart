@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:async';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'dart:io';
 
@@ -24,7 +25,10 @@ import 'package:sanad_client/features/conversations/presentation/bloc/conversati
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/draft_attachment_error_text.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:flutter/widgets.dart' show Locale;
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:sanad_client/infrastructure/local_tools/local_tool_runtime_service.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_tool_runtime_context.dart';
@@ -1400,8 +1404,18 @@ void main() {
       await inputCubit.sendMessage('describe these');
 
       expect(conversationRepository.sentAttachmentRequests, hasLength(1));
-      expect(inputCubit.state.attachmentError, isNotNull, reason: 'a refused send is never silent');
-      expect(inputCubit.state.draftAttachments, hasLength(3), reason: 'the draft is kept for a retry');
+      final error = inputCubit.state.attachmentError;
+      expect(error, isNotNull, reason: 'a refused send is never silent');
+      expect(error!.kind, DraftAttachmentErrorKind.sendFailed);
+      expect(
+        DraftAttachmentErrorText.describe(lookupAppLocalizations(const Locale('en')), error),
+        'The message with attachments could not be sent. Your text and files are kept; try again.',
+      );
+      expect(
+        inputCubit.state.draftAttachments.map((item) => item.name).toList(),
+        ['My (1) [v2].pdf', 'photo114.heic', 'img114_blue.png'],
+        reason: 'the draft is kept for a retry',
+      );
     });
 
     test('a refused first send in a new conversation moves its attachments with the text (114 D2)', () async {
@@ -1475,6 +1489,256 @@ void main() {
       expect(inputCubit.state.attachmentError, isNull);
     });
   });
+
+  group('image upload send feedback (649)', () {
+    const capability = Capability(
+      supportsAttachments: true,
+      attachmentMaxFileBytes: 5 * 1024 * 1024,
+      attachmentMaxFilesPerMessage: 4,
+      attachmentMaxTotalBytesPerMessage: 20 * 1024 * 1024,
+    );
+
+    Future<void> readyRoute() async {
+      messagesCubit.emitState(
+        const SessionMessagesState(
+          requiresWorkspace: true,
+          nextMessageProviderId: 'provider-1',
+          nextMessageModel: 'model-1',
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      await inputCubit.selectModel(
+        scope: CapabilityValueScope.message,
+        providerId: 'provider-1',
+        model: 'model-1',
+      );
+      inputCubit.selectWorkspace(workspace);
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    Future<DraftAttachment> addImage([String name = 'photo.png', List<int> bytes = const [1, 2, 3]]) async {
+      await inputCubit.addDraftAttachment(
+        name: name,
+        bytes: Uint8List.fromList(bytes),
+        source: DraftAttachmentSource.picker,
+        capability: capability,
+      );
+      return inputCubit.state.draftAttachments.last;
+    }
+
+    test('image stays visible as uploading while admission is pending and clears on success', () async {
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      final image = await addImage();
+      final gate = Completer<void>();
+      conversationRepository.beforeAttachmentAdmission = () => gate.future;
+
+      final send = inputCubit.sendMessage('look at this');
+      await Future<void>.delayed(Duration.zero);
+
+      final pending = inputCubit.state.draftAttachments.single;
+      expect(pending.id, image.id, reason: 'the image stays in the composer rail while uploading');
+      expect(pending.status, DraftAttachmentStatus.uploading);
+      expect(inputCubit.state.isSubmittingMessage, isTrue, reason: 'send state starts at submit');
+
+      gate.complete();
+      await send;
+
+      expect(inputCubit.state.draftAttachments, isEmpty);
+      expect(inputCubit.state.isSubmittingMessage, isFalse);
+      expect(conversationRepository.sentAttachmentRequests, hasLength(1));
+    });
+
+    test('hosted progress callback updates the image progress', () async {
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      final image = await addImage();
+      final gate = Completer<void>();
+      conversationRepository.beforeAttachmentAdmission = () => gate.future;
+
+      final send = inputCubit.sendMessage('look at this');
+      await Future<void>.delayed(Duration.zero);
+
+      final progress = conversationRepository.lastAttachmentUploadProgress;
+      expect(progress, isNotNull);
+      progress!(0, 0.5);
+      await Future<void>.delayed(Duration.zero);
+      expect(inputCubit.state.draftAttachments.single.id, image.id);
+      expect(inputCubit.state.draftAttachments.single.status, DraftAttachmentStatus.uploading);
+      expect(inputCubit.state.draftAttachments.single.uploadProgress, 0.5);
+
+      gate.complete();
+      await send;
+      expect(inputCubit.state.draftAttachments, isEmpty);
+    });
+
+    test('new conversation keeps the uploading image in the created session scope', () async {
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: null);
+      await addImage();
+      final gate = Completer<void>();
+      conversationRepository.beforeAttachmentAdmission = () => gate.future;
+
+      final send = inputCubit.sendMessage('look at this');
+      await Future<void>.delayed(Duration.zero);
+      final created = messagesCubit.state.activeSessionId!;
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: created);
+
+      expect(inputCubit.state.draftAttachments, hasLength(1), reason: 'the image follows the new session');
+      expect(inputCubit.state.draftAttachments.single.status, DraftAttachmentStatus.uploading);
+
+      gate.complete();
+      await send;
+      expect(inputCubit.state.draftAttachments, isEmpty);
+    });
+
+    test('admission failure marks image failed, clears submitting, and does not auto-resend', () async {
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      await addImage();
+      conversationRepository.failAttachmentAdmission = true;
+
+      await inputCubit.sendMessage('look at this');
+      await Future<void>.delayed(Duration.zero);
+
+      expect(inputCubit.state.draftAttachments.single.status, DraftAttachmentStatus.failed);
+      expect(inputCubit.state.draftAttachments.single.uploadProgress, isNull);
+      expect(inputCubit.state.isSubmittingMessage, isFalse);
+      expect(inputCubit.state.attachmentError?.kind, DraftAttachmentErrorKind.sendFailed);
+      expect(conversationRepository.sentAttachmentRequests, hasLength(1));
+      expect(conversationRepository.sentMessages, isEmpty);
+      await Future<void>.delayed(Duration.zero);
+      expect(conversationRepository.sentAttachmentRequests, hasLength(1), reason: 'no automatic resend');
+
+      conversationRepository.failAttachmentAdmission = false;
+      inputCubit.retryDraftAttachment(inputCubit.state.draftAttachments.single.id);
+      await inputCubit.sendMessage('look at this');
+      expect(conversationRepository.sentAttachmentRequests, hasLength(2));
+      expect(inputCubit.state.draftAttachments, isEmpty);
+    });
+
+    test('auto-intent image send while processing keeps the uploading state and dispatches once', () async {
+      await readyRoute();
+      messagesCubit.emitState(
+        messagesCubit.state.copyWith(
+          isProcessing: true,
+          nextMessageProviderId: 'provider-1',
+          nextMessageModel: 'model-1',
+          requiresWorkspace: true,
+          selectedWorkspace: workspace,
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      final image = await addImage();
+      final gate = Completer<void>();
+      conversationRepository.beforeAttachmentAdmission = () => gate.future;
+
+      final send = inputCubit.sendMessage('steer this');
+      await Future<void>.delayed(Duration.zero);
+
+      expect(inputCubit.state.draftAttachments.single.id, image.id);
+      expect(inputCubit.state.draftAttachments.single.status, DraftAttachmentStatus.uploading);
+      expect(inputCubit.state.isSubmittingMessage, isTrue);
+
+      gate.complete();
+      await send;
+      expect(conversationRepository.sentAttachmentRequests, hasLength(1));
+      expect(inputCubit.state.draftAttachments, isEmpty);
+      expect(inputCubit.state.isSubmittingMessage, isFalse);
+    });
+
+    test('in-flight upload follows only the session this send created, not another active session', () async {
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: null);
+      await addImage();
+      final createGate = Completer<void>();
+      final admissionGate = Completer<void>();
+      conversationRepository.beforeCreateSession = () => createGate.future;
+      conversationRepository.beforeAttachmentAdmission = () => admissionGate.future;
+
+      final send = inputCubit.sendMessage('look at this');
+      await Future<void>.delayed(Duration.zero);
+
+      // The user switches to an unrelated existing session while New-conversation
+      // creation is still pending. That session must not capture the upload.
+      messagesCubit.emitState(messagesCubit.state.copyWith(activeSessionId: 'session-other'));
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        inputCubit.draftScope,
+        ConversationInputCubit.draftScopeKey(deviceId: agent.id, sessionId: null),
+        reason: 'an unrelated active session must not become the submission target',
+      );
+
+      createGate.complete();
+      await Future<void>.delayed(Duration.zero);
+      final created = messagesCubit.state.activeSessionId!;
+      expect(created, isNot('session-other'));
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: created);
+      expect(inputCubit.state.draftAttachments, hasLength(1), reason: 'the image follows the send-created session');
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-other');
+      expect(inputCubit.state.draftAttachments, isEmpty, reason: 'the unrelated session never receives the image');
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: created);
+
+      admissionGate.complete();
+      await send;
+      expect(inputCubit.state.draftAttachments, isEmpty);
+      expect(inputCubit.state.isSubmittingMessage, isFalse);
+    });
+
+    test('retryDraftAttachment resets only the requested failed image', () async {
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      await addImage('first.png');
+      await addImage('second.png', const [4, 5, 6]);
+      conversationRepository.failAttachmentAdmission = true;
+
+      await inputCubit.sendMessage('look at these');
+      expect(
+        inputCubit.state.draftAttachments.map((attachment) => attachment.status),
+        everyElement(DraftAttachmentStatus.failed),
+      );
+
+      final first = inputCubit.state.draftAttachments.firstWhere((attachment) => attachment.name == 'first.png');
+      final second = inputCubit.state.draftAttachments.firstWhere((attachment) => attachment.name == 'second.png');
+      inputCubit.retryDraftAttachment(first.id);
+
+      expect(
+        inputCubit.state.draftAttachments.firstWhere((attachment) => attachment.id == first.id).status,
+        DraftAttachmentStatus.ready,
+      );
+      expect(
+        inputCubit.state.draftAttachments.firstWhere((attachment) => attachment.id == second.id).status,
+        DraftAttachmentStatus.failed,
+        reason: 'retryDraftAttachment(id) must not silently re-arm another failed image',
+      );
+    });
+
+    test('admission failure marks only image attachments failed in a mixed draft', () async {
+      await readyRoute();
+      inputCubit.setDraftScope(deviceId: agent.id, sessionId: 'session-1');
+      await addImage('photo.png');
+      await inputCubit.addDraftAttachment(
+        name: 'report.pdf',
+        bytes: Uint8List.fromList(const [0x25, 0x50, 0x44, 0x46]),
+        source: DraftAttachmentSource.picker,
+        capability: capability,
+      );
+      conversationRepository.failAttachmentAdmission = true;
+
+      await inputCubit.sendMessage('look at these');
+
+      final statuses = {
+        for (final attachment in inputCubit.state.draftAttachments) attachment.name: attachment.status,
+      };
+      expect(statuses['photo.png'], DraftAttachmentStatus.failed);
+      expect(
+        statuses['report.pdf'],
+        DraftAttachmentStatus.ready,
+        reason: 'non-image attachments keep today\'s ready state and never get the image upload-failed copy',
+      );
+    });
+  });
 }
 
 SessionRouteSnapshot _route({
@@ -1516,6 +1780,9 @@ class _TestSessionMessagesCubit extends SessionMessagesCubit {
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
     List<Map<String, dynamic>> attachments = const [],
     bool omitThinkingMode = false,
+    SendLatencyStamp? sendStamp,
+    void Function(int fileIndex, double progress)? onAttachmentUploadProgress,
+    void Function(String sessionId)? onSessionCreated,
   }) async {
     if (onSend != null) return onSend!();
     return super.sendMessage(
@@ -1523,6 +1790,9 @@ class _TestSessionMessagesCubit extends SessionMessagesCubit {
       intent: intent,
       attachments: attachments,
       omitThinkingMode: omitThinkingMode,
+      sendStamp: sendStamp,
+      onAttachmentUploadProgress: onAttachmentUploadProgress,
+      onSessionCreated: onSessionCreated,
     );
   }
 

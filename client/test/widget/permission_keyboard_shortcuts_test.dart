@@ -8,6 +8,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/convers
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_state.dart';
 import 'package:sanad_client/utils/app_platform.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 class _TestConversationInputCubit extends Cubit<ConversationInputState> implements ConversationInputCubit {
   @override
@@ -91,6 +92,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: BlocProvider<ConversationInputCubit>.value(
             value: inputCubit,
@@ -121,6 +124,8 @@ void main() {
     final request = _customAnswerRequest();
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: BlocProvider<ConversationInputCubit>.value(
             value: inputCubit,
@@ -146,6 +151,8 @@ void main() {
     final request = _customAnswerRequest();
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: BlocProvider<ConversationInputCubit>.value(
             value: inputCubit,
@@ -175,6 +182,8 @@ void main() {
     final request = _customAnswerRequest();
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: BlocProvider<ConversationInputCubit>.value(
             value: inputCubit,
@@ -220,6 +229,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: BlocProvider<ConversationInputCubit>.value(
             value: inputCubit,

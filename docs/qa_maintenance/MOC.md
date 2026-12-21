@@ -16,9 +16,11 @@ This directory owns the specifications of test cases, manual validation flows, t
 ## Active Specifications
 
 - [Test Suite Performance and Ownership QA](test_suite_performance_qa.md): Package boundaries, deterministic timer/event testing, hotspot thresholds, and subprocess/port integration classification for Agent, Client, and `sanad-dev` suites.
+- [Client Incremental Assistant Markdown Rendering QA](client_incremental_markdown_rendering_qa.md): Block-rendered live Markdown contracts, symmetric probe, red-before evidence, focused verification, fallback/work accounting, and the open measurement merge gate.
+- [Local Test Queue QA](local_test_queue_qa.md): Local merge-gate verification for FIFO state, lock reclaim, lane selection, candidate merge conflicts, CAS advance, flakes, and capacity-based concurrency.
 - [Agent Turn Startup Performance QA](agent_turn_startup_performance_qa.md): Metadata-only admission, atomic root-message append, revision-validated history reuse, and Windows long-session latency coverage.
 - [Flutter VM Driver CLI QA](flutter_vm_driver_cli_qa.md): Static, managed-runtime, live interaction, and platform compatibility coverage for agent-driven Flutter control.
-- [Jev Sanad UI Automation](jev_sanad_ui_automation.md): Safety boundary and verification matrix for the Client Tester-owned conversation runner with narrow Jev verification.
+- [Jev Sanad UI Automation](jev_sanad_ui_automation.md): Safety boundary and verification matrix for the Sanad Tester-owned conversation runner with narrow Jev verification.
 - [Bundled Product Skills QA](bundled_product_skills_qa.md): Deterministic one-file embedding, SANAD_HOME install/update/remove, customization safety, fast startup, and release-artifact coverage.
 - [Third-Party Skills Install QA](third_party_skills_install_qa.md): `sanad skills add/remove/update` source parsing, archive safety, provenance, bundled/hand-copied collisions, and scope precedence for user-installed skills.
 - [Local Gateway and Sanad Home Security QA](local_gateway_and_sanad_home_security_qa.md): Authentication, Host/Origin rejection, secure writes, legacy migration, restart, Windows ACL, and worktree isolation coverage.
@@ -53,7 +55,7 @@ This directory owns the specifications of test cases, manual validation flows, t
 - [Session Title Generation QA](session_title_generation_qa.md): Regression coverage for background first-exchange title generation, atomic placeholder ownership, stale-result rejection, and client synchronization.
 - [Conversation Event Live/History Parity QA](conversation_event_parity_qa.md): Focused coverage for model-step segmentation, tool identity, opaque event IDs, and canonical history hydration.
 - [Conversation Navigation Recovery Matrix](conversation_navigation_recovery_matrix.md): Recovery coverage for history, deep links, atomic loading, deletion fallback, stale responses, and restart restoration.
-- [New Conversation, Composer, and App Bar QA](new_conversation_composer_app_bar_qa.md): Focused validation for Plan 32d composition, device-scoped draft recovery, canonical cleanup, responsive composer controls, tap-outside focus hand-off, and atomic App Bar presentation.
+- [New Conversation, Composer, and App Bar QA](new_conversation_composer_app_bar_qa.md): Focused validation for Plan 32d composition, device-scoped draft recovery, canonical cleanup, responsive composer controls, iOS interactive keyboard dismissal, deliberate mobile tap-outside dismissal with desktop unchanged, keyboard-inset tail pinning, and atomic App Bar presentation.
 - [Device Workspace Sidebar QA](device_workspace_sidebar_qa.md): Focused validation for the Plan 32c device-scoped sidebar including cache-first rendering, pagination, live ordering, responsive drawer behavior, and accessibility expectations.
 - [Plan 29 Provider Setup Regression Matrix](provider_setup_plan29_regression_matrix.md): Regression coverage for instance-first provider setup, model refresh races, default-instance onboarding, shared cache/recent behavior, and runtime-ready signaling.
 - [Plan 30 Runtime Recovery Matrix](plan30_runtime_recovery_matrix.md): Focused coverage for runtime notice hydration, daemon-authoritative provider/model confirmation, multi-client recovery synchronization, and never-trapped-session flows.

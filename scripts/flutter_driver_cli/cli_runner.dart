@@ -49,15 +49,35 @@ class CliRunner {
 
   Future<int> run() async {
     if (args.isEmpty ||
-        args.contains('-h') ||
-        args.contains('--help') ||
-        args.first == 'help') {
+        args.first == 'help' ||
+        args.first == '-h' ||
+        args.first == '--help') {
       _printUsage();
       return 0;
     }
 
     final command = args.first.toLowerCase();
-    final commandArgs = args.sublist(1);
+    var commandArgs = args.sublist(1);
+    var attachPaths = const <String>[];
+    String? attachError;
+
+    // Attach consumes its own option values before any flag interpretation, so
+    // a filename equal to `--help` or `--no-verify` stays a filename.
+    if (command == 'attach') {
+      final parsed = _consumeAttachArgs(commandArgs);
+      commandArgs = parsed.remaining;
+      attachPaths = parsed.paths;
+      attachError = parsed.error;
+    }
+
+    if (commandArgs.contains('-h') || commandArgs.contains('--help')) {
+      _printUsage();
+      return 0;
+    }
+    if (attachError != null) {
+      print('❌ $attachError');
+      return 1;
+    }
     final isJson = _hasFlag(commandArgs, '--json');
     final explicitUrl =
         _getOption(commandArgs, '--vm-url') ?? _getOption(commandArgs, '-u');
@@ -79,6 +99,14 @@ class CliRunner {
 
         case 'hover':
           return await _handleHover(commandArgs, explicitUrl, isJson);
+
+        case 'attach':
+          return await _handleAttach(
+            commandArgs,
+            attachPaths,
+            explicitUrl,
+            isJson,
+          );
 
         case 'enter-text':
         case 'entertext':
@@ -475,6 +503,62 @@ class CliRunner {
         strictVerify: strictVerify,
       );
 
+      if (isJson) {
+        _printJson(res.toJson());
+      } else {
+        print(res.toString());
+      }
+      return res.success ? 0 : 1;
+    } finally {
+      await controller.close();
+    }
+  }
+
+  Future<int> _handleAttach(
+    List<String> cmdArgs,
+    List<String> rawPaths,
+    String? explicitUrl,
+    bool isJson,
+  ) async {
+    if (rawPaths.isEmpty || rawPaths.any((path) => path.isEmpty)) {
+      print('❌ attach requires at least one --path <file>.');
+      return 1;
+    }
+    final callerDir =
+        Platform.environment['SANAD_DEV_CALLER_DIR'] ??
+        Directory.current.path;
+    final separator = Platform.pathSeparator;
+    final paths = [
+      for (final raw in rawPaths)
+        File(raw).isAbsolute
+            ? raw
+            : '$callerDir${callerDir.endsWith(separator) ? '' : separator}$raw',
+    ];
+    final timeoutSec = _getIntOption(
+      cmdArgs,
+      '--timeout',
+      defaultVal: defaultActionTimeoutSeconds,
+    );
+    final delayMs = _getIntOption(cmdArgs, '--delay', defaultVal: 300);
+    final verifyMs = _getIntOption(
+      cmdArgs,
+      '--verify-timeout',
+      defaultVal: 2000,
+    );
+    final verify = !_hasFlag(cmdArgs, '--no-verify');
+
+    final controller = await _connect(
+      explicitUrl: explicitUrl,
+      rpcTimeout: Duration(seconds: timeoutSec),
+    );
+    try {
+      final res = await controller.attach(
+        paths,
+        timeout: Duration(seconds: timeoutSec),
+        postDelay: Duration(milliseconds: delayMs),
+        verify: verify,
+        verifyTimeout: Duration(milliseconds: verifyMs),
+      );
       if (isJson) {
         _printJson(res.toJson());
       } else {
@@ -935,6 +1019,12 @@ Commands:
                  that a failure. The result names the widget the pointer actually
                  landed on when a route or overlay covers the target.
 
+  attach         Attach local file(s) to the composer through the driver hook
+                 Options: --path <file> (repeatable), --no-verify, --verify-timeout <ms>, --timeout <sec>, --delay <ms>, --json
+                 Paths must be local absolute files; relative paths resolve against
+                 the caller directory. Validation rejects missing, directory, symlink,
+                 unsupported, or over-limit files before the draft is touched.
+
   enter-text     Enter text into an input field and verify the effect
                  Options: --key <k>, --text <t>, --no-tap-first, --no-verify, --verify-timeout <ms>, --timeout <sec>, --delay <ms>, --json
                  A field whose value is not exposed is verified by an observable tree change.
@@ -1014,6 +1104,32 @@ JSON Contract:
   `build_ms` appears only on a call that had to compile the driver artifact
   (first run after a source or dependency change).
 ''');
+  }
+
+  /// Consumes every `--path` value (including flag-shaped and whitespace
+  /// values) before flag interpretation. A dangling `--path` is an error.
+  ({List<String> paths, List<String> remaining, String? error}) _consumeAttachArgs(
+    List<String> args,
+  ) {
+    final paths = <String>[];
+    final remaining = <String>[];
+    String? error;
+    for (var index = 0; index < args.length; index++) {
+      final arg = args[index];
+      if (arg == '--path') {
+        if (index + 1 >= args.length) {
+          error ??= 'dangling --path without a file value.';
+          continue;
+        }
+        paths.add(args[index + 1]);
+        index++;
+      } else if (arg.startsWith('--path=')) {
+        paths.add(arg.substring('--path='.length));
+      } else {
+        remaining.add(arg);
+      }
+    }
+    return (paths: paths, remaining: remaining, error: error);
   }
 
   String? _getOption(List<String> args, String flag) {

@@ -239,12 +239,25 @@ name, size, status, and remove action; other files admitted to the rail use
 compact cards with the same controls and the same file-type icon as file
 references. Sent messages and the inline message editor show non-image
 attachments with that file-type icon too. Validation or remote transfer shows
-progress, and Send remains unavailable until every attachment is ready. A failed
-item preserves the draft and offers Retry or Remove. On a remote device, the
-client never sends its local path as runtime input: the file must be admitted on
-the agent first. Missing hosted attachment capability disables remote attachment
-admission with a clear error rather than embedding bytes in the conversation
-command.
+progress, and Send remains unavailable until every attachment is ready. On an
+image send, the composer enters its sending state immediately when Enter or Send
+is pressed, keeps the image visible in the rail with a thin progress indicator,
+and blocks duplicate submission until admission settles; hosted uploads show a
+determinate bar (with percentage text only when real byte progress exists) driven
+by chunk acknowledgements that stay below 100% until the terminal acceptance
+acknowledgement, while the single local admission request shows an
+indeterminate bar. Image-only drafts send without text. A failed item preserves
+the draft, clears the sending state, keeps every image as failed, and offers
+manual Retry or Remove; non-image attachments keep their ready state and never
+show image upload-failed copy. Retry resets the failed images of that failed
+submission and re-dispatches the full retained submission (text and all retained
+attachments) once with the original delivery intent, Enter/Send stays blocked
+while failed, and nothing resends automatically. New-conversation, existing-conversation, and
+steer image sends keep the same retained progress and immediate sending state.
+On a remote device, the client never sends its local path as runtime input: the
+file must be admitted on the agent first. Missing hosted attachment capability
+disables remote attachment admission with a clear error rather than embedding
+bytes in the conversation command.
 
 A workspace created elsewhere in the client appears on the selector's first
 opening; users never need to close and reopen the menu to refresh it.
@@ -263,11 +276,16 @@ safe preview and other files use an authenticated download. Single line breaks
 typed with Shift+Enter stay visible as line breaks in the user message instead
 of collapsing into spaces, and `file://` file references render as inert
 icon-and-name chips (full path in the tooltip) that never navigate, while
-ordinary `http`/`https` links keep their existing style and open behavior. Chips
-and links flow inline with the surrounding paragraph, and the collapsed
-"Read more" measure counts a file reference by its displayed name rather than
-its raw URI. Internal agent
-paths and media credentials are never displayed.
+ordinary `http`/`https` links keep their existing style and open behavior.
+Chips, inline code spans, and links flow inline with the surrounding paragraph.
+Inline code that fits on one line renders as a compact chip, while long code
+spans wrap inline as highlighted monospace text without overlapping following
+lines; in right-to-left messages inline code stays in that inline flow so the
+surrounding sentence keeps its reading order. The collapsed "Read more" measure
+counts a file reference by its displayed name rather than its raw URI. A
+collapsed user message keeps the compact bubble width and start-aligned text
+while clipping vertically, then expands to the full message on demand. Internal
+agent paths and media credentials are never displayed.
 
 A `view_image` tool row is titled `View Image` and places its thumbnail directly
 below the title. It loads only near the viewport and opens the full image on
@@ -290,7 +308,11 @@ shown image to the Downloads folder on macOS, Windows, and Linux under its
 attachment name, or `image-<date>-<time>` for tool images. An existing file is
 never replaced: a ` (1)` style number is added instead. A short localized
 message names the saved file or reports the failure. On Web the browser
-downloads the image; on mobile the button is hidden. Images already seen are
+downloads the image. On iOS and Android the image is saved to the device photo
+library; denying photo access shows a localized message that directs the user
+to enable it in Settings, and storage-full or unsupported-format failures each
+have their own localized message. The button is hidden only when no saver is
+supplied. Images already seen are
 kept in a bounded in-memory cache per device, so returning to a conversation,
 gallery, or lightbox shows them immediately without loading again. Images from
 cloud devices are forgotten on sign-out or when another account signs in. Multiline
@@ -392,6 +414,16 @@ allowances and reset times through this interface.
 Runtime recovery cards let the user retry, choose another provider manually,
 or accept an eligible automatic failover. Route changes remain visible and do
 not silently substitute a different model.
+
+Failed-turn cards are durable terminal error cards in the timeline: they render
+the daemon's message as primary text and any provider message as secondary
+labeled text, with localized action labels. Retry appears on the latest active
+root's card for every failure class and is never gated by the descriptor's
+retryable flag; Change model/provider appears only when that class's existing
+`change_provider` action is present (unchanged per-class `uiActions`
+behavior); older failed cards stay read-only
+with a localized unavailable label. A failed-turn card is never rendered in the
+composer and is removed with its superseded tail after accepted replay.
 
 ## Workspaces and settings
 

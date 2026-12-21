@@ -13,6 +13,7 @@ import 'package:sanad_client/core/navigation/app_routes.dart';
 import 'package:sanad_client/core/navigation/conversation_destination.dart';
 import 'package:sanad_client/core/navigation/nav_trace.dart';
 import 'package:sanad_client/core/navigation/navigation_history_controller.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_workspace_scope.dart';
@@ -35,8 +36,12 @@ import 'package:sanad_client/features/conversations/data/repositories/conversati
 import 'package:sanad_client/features/devices/domain/device_preferences_repository.dart';
 import 'package:sanad_client/features/conversations/presentation/screens/brain_activity_view.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/sidebar_composition.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
+import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
+import 'package:sanad_client/features/auth/presentation/bloc/auth_state.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/conversation_sidebar_scope.dart';
 import 'package:sanad_client/features/home/presentation/widgets/conversation_workspace_layout.dart';
+import 'package:sanad_client/features/home/presentation/widgets/home_keyboard_dismiss_host.dart';
 import 'package:sanad_client/features/home/presentation/widgets/home_shell_scaffold.dart';
 import 'package:sanad_client/features/home/presentation/widgets/sidebar_drawer.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
@@ -47,6 +52,7 @@ import 'package:sanad_client/infrastructure/local_tools/workspace_tool_runtime_c
 import 'package:sanad_client/infrastructure/platform/window_manager_service.dart';
 
 import 'package:sanad_client/features/schedules/presentation/schedules_chrome_scope.dart';
+
 /// The root home screen.  It is an "orchestration screen" that spans the
 /// [auth], [devices], and [conversations] features.  Placed in its own
 /// [home] feature following the Widget Composition rule.
@@ -582,21 +588,24 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
                       )
                     : (deviceContent ?? const _MainContent(isMobile: true));
                 return SchedulesChromeScope(
-                  child: HomeShellScaffold(
-                    scaffoldKey: _scaffoldKey,
-                    drawer: isDesktop ? null : const SidebarDrawer(),
-                    body: Stack(
-                      children: [
-                        Positioned.fill(child: content),
-                        if (_providerSetupDevice != null && deviceContent == null)
-                          _ProviderSetupGate(
-                            device: _providerSetupDevice!,
-                            onReady: (readiness) => _dismissProviderSetupGate(
-                              readiness: readiness,
+                  child: HomeKeyboardDismissHost(
+                    hasDeviceContent: deviceContent != null,
+                    child: HomeShellScaffold(
+                      scaffoldKey: _scaffoldKey,
+                      drawer: isDesktop ? null : const SidebarDrawer(),
+                      body: Stack(
+                        children: [
+                          Positioned.fill(child: content),
+                          if (_providerSetupDevice != null && deviceContent == null)
+                            _ProviderSetupGate(
+                              device: _providerSetupDevice!,
+                              onReady: (readiness) => _dismissProviderSetupGate(
+                                readiness: readiness,
+                              ),
+                              onSkip: () => _dismissProviderSetupGate(skipped: true),
                             ),
-                            onSkip: () => _dismissProviderSetupGate(skipped: true),
-                          ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 );
@@ -663,7 +672,7 @@ class _ProviderSetupGate extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Text(
-                        'Provider setup required',
+                        AppLocalizations.of(context)!.providerSetupRequired,
                         style: theme.textTheme.headlineSmall?.copyWith(
                           fontWeight: FontWeight.w700,
                         ),
@@ -673,13 +682,17 @@ class _ProviderSetupGate extends StatelessWidget {
                       key: const Key('provider_setup_gate_close'),
                       onPressed: onSkip,
                       icon: const Icon(Icons.close),
-                      tooltip: 'Close provider setup',
+                      tooltip: AppLocalizations.of(
+                        context,
+                      )!.closeProviderSetup,
                     ),
                   ],
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  '${device.name} does not have a ready provider yet. Configure one now, or skip and continue to Home.',
+                  AppLocalizations.of(
+                    context,
+                  )!.providerSetupBody(device.name),
                   style: theme.textTheme.bodyMedium?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                     height: 1.45,
@@ -707,9 +720,7 @@ class _ProviderSetupGate extends StatelessWidget {
 class _MainContent extends StatelessWidget {
   final bool isMobile;
 
-  const _MainContent({
-    required this.isMobile,
-  });
+  const _MainContent({required this.isMobile});
 
   @override
   Widget build(BuildContext context) {
@@ -844,50 +855,70 @@ class _MainContent extends StatelessWidget {
     final mediaLoaders = getIt<ConversationMediaLoaderResolver>().resolve(
       presentedDeviceId,
     );
+    final supportsPendingSteerSendNow = context.select<DeviceCapabilitiesCubit, bool>(
+      (cubit) => cubit.state.getForAgent(presentedDeviceId ?? '').supportsPendingSteerSendNow,
+    );
 
-    return BrainActivityView(
-      key: ValueKey('$sessionId:${messagesState.historyOpenRevision}'),
-      messagesStream: null,
-      initialMessages: messagesState.messages,
-      sessionId: sessionId,
-      composerSessionId: composerSessionId,
-      viewImageMediaLoader: mediaLoaders.viewImage,
-      userAttachmentMediaLoader: mediaLoaders.attachment,
-      attachmentCapability: () => context.read<DeviceCapabilitiesCubit>().state.getForAgent(presentedDeviceId ?? ''),
-      initialViewportAnchorEventId: viewportAnchorEventId,
-      followLatestOnOpen: hasActiveWork,
-      activityEligible: activityEligible,
-      executionSnapshot: messagesState.executionSnapshot,
-      onViewportAnchorChanged: presentedDeviceId == null || sessionId == null
-          ? null
-          : (eventId) => cacheRepository.recordSessionViewportAnchor(
-              presentedDeviceId,
-              sessionId,
-              eventId,
-            ),
-      visualState: visualState,
-      pendingSteerCancellationRequestIds: messagesState.pendingSteerCancellationRequestIds,
-      hasOlderHistory: messagesState.hasOlderHistory,
-      isOlderHistoryLoading: messagesState.isOlderHistoryLoading,
-      olderHistoryError: messagesState.olderHistoryError,
-      onLoadOlderHistory: messagesState.isHistoryLoading || messagesState.requestedSessionId != null
-          ? null
-          : messagesCubit.loadOlderHistory,
-      hasNewerHistory: messagesState.hasNewerHistory,
-      isNewerHistoryLoading: messagesState.isNewerHistoryLoading,
-      newerHistoryError: messagesState.newerHistoryError,
-      onLoadNewerHistory: messagesState.isHistoryLoading || messagesState.requestedSessionId != null
-          ? null
-          : messagesCubit.loadNewerHistory,
-      onLoadAnchoredHistory: messagesState.isHistoryLoading || messagesState.requestedSessionId != null
-          ? null
-          : messagesCubit.loadAnchoredHistory,
-      onSendMessage: (text, {intent = MessageDeliveryIntent.auto}) async {
-        await inputCubit.sendMessage(text, intent: intent);
-      },
-      onStop: () async {
-        await inputCubit.stop();
-      },
+    final authOwnershipEpoch = context.select<AuthCubit?, String>((auth) {
+      if (auth == null) return 'anonymous';
+      final ownership = auth.ownershipGeneration;
+      final state = auth.state;
+      return state is AuthAuthenticated
+          ? 'user:${state.userId}:$ownership'
+          : 'anonymous:$ownership';
+    });
+    final markdownScopeKey =
+        '${presentedDeviceId ?? ''}|${sessionId ?? ''}|'
+        '${messagesState.historyOpenRevision}|$authOwnershipEpoch';
+
+    return MarkdownRenderScope(
+      scopeKey: markdownScopeKey,
+      child: BrainActivityView(
+        key: ValueKey('$sessionId:${messagesState.historyOpenRevision}'),
+        messagesStream: null,
+        initialMessages: messagesState.messages,
+        sessionId: sessionId,
+        composerSessionId: composerSessionId,
+        viewImageMediaLoader: mediaLoaders.viewImage,
+        userAttachmentMediaLoader: mediaLoaders.attachment,
+        attachmentCapability: () => context.read<DeviceCapabilitiesCubit>().state.getForAgent(presentedDeviceId ?? ''),
+        initialViewportAnchorEventId: viewportAnchorEventId,
+        followLatestOnOpen: hasActiveWork,
+        activityEligible: activityEligible,
+        executionSnapshot: messagesState.executionSnapshot,
+        onViewportAnchorChanged: presentedDeviceId == null || sessionId == null
+            ? null
+            : (eventId) => cacheRepository.recordSessionViewportAnchor(
+                presentedDeviceId,
+                sessionId,
+                eventId,
+              ),
+        visualState: visualState,
+        pendingSteerCancellationRequestIds: messagesState.pendingSteerCancellationRequestIds,
+        pendingSteerSendNowInFlightMessageIds: messagesState.pendingSteerSendNowInFlightMessageIds,
+        supportsPendingSteerSendNow: supportsPendingSteerSendNow,
+        hasOlderHistory: messagesState.hasOlderHistory,
+        isOlderHistoryLoading: messagesState.isOlderHistoryLoading,
+        olderHistoryError: messagesState.olderHistoryError,
+        onLoadOlderHistory: messagesState.isHistoryLoading || messagesState.requestedSessionId != null
+            ? null
+            : messagesCubit.loadOlderHistory,
+        hasNewerHistory: messagesState.hasNewerHistory,
+        isNewerHistoryLoading: messagesState.isNewerHistoryLoading,
+        newerHistoryError: messagesState.newerHistoryError,
+        onLoadNewerHistory: messagesState.isHistoryLoading || messagesState.requestedSessionId != null
+            ? null
+            : messagesCubit.loadNewerHistory,
+        onLoadAnchoredHistory: messagesState.isHistoryLoading || messagesState.requestedSessionId != null
+            ? null
+            : messagesCubit.loadAnchoredHistory,
+        onSendMessage: (text, {intent = MessageDeliveryIntent.auto, sendStamp}) async {
+          await inputCubit.sendMessage(text, intent: intent, sendStamp: sendStamp);
+        },
+        onStop: () async {
+          await inputCubit.stop();
+        },
+      ),
     );
   }
 }
@@ -915,7 +946,7 @@ class _HistoryTransitionOverlay extends StatelessWidget {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
             child: error == null
-                ? const Row(
+                ? Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       SizedBox.square(
@@ -923,7 +954,9 @@ class _HistoryTransitionOverlay extends StatelessWidget {
                         child: AppProgressIndicator(strokeWidth: 2),
                       ),
                       SizedBox(width: 10),
-                      Text('Loading conversation…'),
+                      Text(
+                        AppLocalizations.of(context)!.loadingConversation,
+                      ),
                     ],
                   )
                 : Row(
@@ -931,12 +964,18 @@ class _HistoryTransitionOverlay extends StatelessWidget {
                     children: [
                       const Icon(Icons.error_outline_rounded, size: 20),
                       const SizedBox(width: 10),
-                      const Flexible(child: Text('Could not load this conversation.')),
+                      Flexible(
+                        child: Text(
+                          AppLocalizations.of(
+                            context,
+                          )!.couldNotLoadConversation,
+                        ),
+                      ),
                       const SizedBox(width: 8),
                       TextButton(
                         key: const Key('retry_history_load_button'),
                         onPressed: onRetry,
-                        child: const Text('Retry'),
+                        child: Text(AppLocalizations.of(context)!.retry),
                       ),
                     ],
                   ),
