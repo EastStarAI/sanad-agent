@@ -42,6 +42,7 @@ Future<void> _admit(Map<String, String> options) async {
     kind: options['kind'] ?? 'runner',
     proposals: const [TestAdmissionProposal(kind: 'probe', ceiling: 1)],
     processGroupId: int.tryParse(options['pgid'] ?? ''),
+    workMarker: options['marker'],
   );
   final grantedAt = DateTime.now().millisecondsSinceEpoch;
   final snapshot = await ledger.snapshot();

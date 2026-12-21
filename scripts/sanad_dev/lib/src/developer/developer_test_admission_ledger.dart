@@ -55,10 +55,8 @@ enum TestAdmissionProcessState { alive, gone, ambiguous }
 /// Only a confirmed `ESRCH` may report [TestAdmissionProcessState.gone];
 /// `EPERM`, a missing probe, or any other failure is
 /// [TestAdmissionProcessState.ambiguous] and keeps the reservation.
-typedef TestAdmissionProcessProbe = TestAdmissionProcessState Function(
-  int target, {
-  bool group,
-});
+typedef TestAdmissionProcessProbe =
+    TestAdmissionProcessState Function(int target, {bool group});
 
 /// Probes a reservation for test work that escaped its recorded group.
 ///
@@ -69,22 +67,84 @@ typedef TestAdmissionProcessProbe = TestAdmissionProcessState Function(
 typedef TestAdmissionEscapedWorkProbe =
     Future<TestAdmissionProcessState> Function(TestAdmissionLedgerEntry entry);
 
-/// Default escaped-work probe: scans the process table for the reservation's
-/// recorded workload marker.
+/// System `lsof` used to list the holders of the workload marker file.
+const String testAdmissionLsofPath = '/usr/sbin/lsof';
+
+/// Probes the workload marker file for surviving holders.
 ///
-/// A reservation without a marker has nothing to scan. The marker scan itself
-/// fails closed: an unreadable process table reports the work as alive.
+/// Every descendant inherits the open descriptor unless it explicitly closes
+/// it, and `lsof` reports holders for every binary class - including macOS
+/// platform binaries whose environment the kernel hides. Absence is proof only
+/// when the file still exists and `lsof` reports no holder without errors.
+Future<TestAdmissionProcessState> probeTestAdmissionMarkerFile(
+  String path,
+) async {
+  if (!Platform.isMacOS) return TestAdmissionProcessState.ambiguous;
+  if (!await File(path).exists()) {
+    // An unlinked descriptor cannot be found by path, so absence is unproven.
+    return TestAdmissionProcessState.ambiguous;
+  }
+  final ProcessResult result;
+  try {
+    result = await Process.run(testAdmissionLsofPath, ['-t', '--', path]);
+  } on Object {
+    return TestAdmissionProcessState.ambiguous;
+  }
+  if (result.exitCode == 0) return TestAdmissionProcessState.alive;
+  // lsof exits 1 both for "no holder" and for scan errors; only a silent
+  // failure is proof that nobody holds the file.
+  if (result.exitCode == 1 && '${result.stderr}'.trim().isEmpty) {
+    return TestAdmissionProcessState.gone;
+  }
+  return TestAdmissionProcessState.ambiguous;
+}
+
+/// Default escaped-work probe.
+///
+/// A descendant may start a new session, so an absent group alone never proves
+/// the work is gone. Two channels are consulted:
+///
+/// * The workload marker file, held open by every descendant that did not
+///   explicitly close it. On macOS `lsof` reports holders for every binary
+///   class, including platform binaries whose environment is hidden.
+/// * The workload environment marker. On Linux `/proc` exposes environments,
+///   so absence there is proof; on macOS the environment scan is trusted only
+///   when it finds the marker.
+///
+/// Only a channel that can actually observe absence may report
+/// [TestAdmissionProcessState.gone]; otherwise the result is
+/// [TestAdmissionProcessState.ambiguous] and the reservation is kept. A group
+/// reservation without any marker is ambiguous too: group absence alone is
+/// never safe.
 Future<TestAdmissionProcessState> probeTestAdmissionEscapedWork(
   TestAdmissionLedgerEntry entry,
 ) async {
   final marker = entry.workMarker;
-  if (marker == null) return TestAdmissionProcessState.gone;
-  return await sharedTestRunnerMarkerProcessAlive(
+  final markerFile = entry.workMarkerFile;
+  if (marker == null && markerFile == null) {
+    return entry.processGroupId == null
+        ? TestAdmissionProcessState.gone
+        : TestAdmissionProcessState.ambiguous;
+  }
+  final fileState = markerFile == null
+      ? null
+      : await probeTestAdmissionMarkerFile(markerFile);
+  final environmentAlive =
+      marker != null &&
+      await sharedTestRunnerMarkerProcessAlive(
         marker,
         variable: testAdmissionWorkMarkerVariable,
-      )
-      ? TestAdmissionProcessState.alive
-      : TestAdmissionProcessState.gone;
+      );
+  if (environmentAlive || fileState == TestAdmissionProcessState.alive) {
+    return TestAdmissionProcessState.alive;
+  }
+  // The descriptor channel is sound on macOS; `/proc` makes the environment
+  // channel sound on Linux. Any other combination is unproven.
+  if (fileState == TestAdmissionProcessState.gone ||
+      (marker != null && Platform.isLinux)) {
+    return TestAdmissionProcessState.gone;
+  }
+  return TestAdmissionProcessState.ambiguous;
 }
 
 /// Default probe: `kill -0` on the pid or the negated process-group id.
@@ -150,6 +210,7 @@ class TestAdmissionLedgerEntry {
     this.processGroupId,
     this.ownerPid,
     this.workMarker,
+    this.workMarkerFile,
   });
 
   final String runId;
@@ -170,6 +231,12 @@ class TestAdmissionLedgerEntry {
   /// surviving marked process proves work escaped the group.
   final String? workMarker;
 
+  /// Descriptor marker held open by the workload and every descendant.
+  ///
+  /// The environment channel cannot observe platform binaries on macOS, while
+  /// an inherited open file descriptor can be listed for every binary class.
+  final String? workMarkerFile;
+
   TestAdmissionLedgerEntry withHeartbeat(DateTime at) =>
       TestAdmissionLedgerEntry(
         runId: runId,
@@ -182,6 +249,7 @@ class TestAdmissionLedgerEntry {
         processGroupId: processGroupId,
         ownerPid: ownerPid,
         workMarker: workMarker,
+        workMarkerFile: workMarkerFile,
       );
 
   Map<String, Object?> toJson() => {
@@ -195,6 +263,7 @@ class TestAdmissionLedgerEntry {
     if (processGroupId != null) 'pgid': processGroupId,
     if (ownerPid != null) 'pid': ownerPid,
     if (workMarker != null) 'marker': workMarker,
+    if (workMarkerFile != null) 'marker_file': workMarkerFile,
   };
 
   static TestAdmissionLedgerEntry? fromJson(Object? raw) {
@@ -215,6 +284,7 @@ class TestAdmissionLedgerEntry {
     final pgid = raw['pgid'];
     final pid = raw['pid'];
     final marker = raw['marker'];
+    final markerFile = raw['marker_file'];
     return TestAdmissionLedgerEntry(
       runId: runId,
       kind: kind,
@@ -226,6 +296,9 @@ class TestAdmissionLedgerEntry {
       processGroupId: pgid is int && pgid > 0 ? pgid : null,
       ownerPid: pid is int && pid > 0 ? pid : null,
       workMarker: marker is String && marker.isNotEmpty ? marker : null,
+      workMarkerFile: markerFile is String && markerFile.isNotEmpty
+          ? markerFile
+          : null,
     );
   }
 }
@@ -498,10 +571,18 @@ class TestAdmissionLedger {
     List<TestAdmissionProposal> proposals = const [],
     int? processGroupId,
     String? workMarker,
+    String? workMarkerFile,
     int? ceiling,
   }) async {
     if (runId.isEmpty) {
       throw const TestAdmissionLedgerException('run-id-required');
+    }
+    // Group absence is never safe on its own, so a group reservation must
+    // carry at least one marker channel that reclaim can verify.
+    if (processGroupId != null &&
+        workMarker == null &&
+        workMarkerFile == null) {
+      throw const TestAdmissionLedgerException('work-marker-required');
     }
     final attempts = _retry.attempts < 1 ? 1 : _retry.attempts;
     String? waitReason;
@@ -513,6 +594,7 @@ class TestAdmissionLedger {
           proposals: proposals,
           processGroupId: processGroupId,
           workMarker: workMarker,
+          workMarkerFile: workMarkerFile,
           ceiling: ceiling,
         );
         final lease = result.lease;
@@ -600,6 +682,7 @@ class TestAdmissionLedger {
     required List<TestAdmissionProposal> proposals,
     required int? processGroupId,
     required String? workMarker,
+    required String? workMarkerFile,
     required int? ceiling,
   }) => _withLock(() async {
     var document = await _readDocumentLocked();
@@ -691,6 +774,7 @@ class TestAdmissionLedger {
       processGroupId: processGroupId,
       ownerPid: pid,
       workMarker: workMarker,
+      workMarkerFile: workMarkerFile,
     );
     document = document
         .withReservations([...document.reservations, entry])
