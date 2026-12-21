@@ -135,6 +135,7 @@
   "devicesLoading": "جارٍ تحميل الأجهزة…",
   "deviceSettings": "إعدادات الجهاز",
   "overview": "نظرة عامة",
+  "mcpServers": "خوادم MCP",
   "capabilities": "القدرات",
   "capabilitiesSubtitle": "المهارات والموصلات والأدوات على {device}.",
   "capabilitiesTabConnectors": "الموصلات",

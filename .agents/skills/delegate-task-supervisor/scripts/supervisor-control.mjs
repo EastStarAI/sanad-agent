@@ -25,6 +25,7 @@ import {
   writeJsonAtomic,
 } from './supervisor-core.mjs';
 import { validateSpec } from './supervisor-spec.mjs';
+import { manualRetryRefusal, planManualRetry } from './supervisor-retry.mjs';
 import { describeQueuedTask, formatQueueOutcome, queueSnapshot } from './supervisor-views.mjs';
 import { TERMINAL_STATUSES } from './supervisor-events.mjs';
 
@@ -131,8 +132,7 @@ export async function addCommand(options) {
   const runDir = singleRun(options, 'add');
   if (!options.spec) fail('add requires --spec');
   const manifest = loadManifest(runDir);
-  const existingIds = new Set(Object.keys(manifest.tasks || {}));
-  const tasks = validateSpec(readJson(resolve(options.spec), 'task spec'), existingIds);
+  const tasks = validateSpec(readJson(resolve(options.spec), 'task spec'), manifest.tasks ?? {});
   try {
     const ack = await sendControlRequest(runDir, {
       type: 'add',
@@ -164,8 +164,7 @@ export async function enqueueCommand(options) {
   let request;
   if (options.spec) {
     const manifest = loadManifest(runDir);
-    const existingIds = new Set(Object.keys(manifest.tasks || {}));
-    const tasks = validateSpec(readJson(resolve(options.spec), 'task spec'), existingIds);
+    const tasks = validateSpec(readJson(resolve(options.spec), 'task spec'), manifest.tasks ?? {});
     request = { type: 'enqueue', spec: true, tasks };
   } else {
     let taskIds = [];
@@ -375,6 +374,8 @@ export async function retryCommand(options) {
   if (!state.sessionId) {
     fail(`task ${options.task} has no recorded session id yet; wait until the session is observable, then retry`);
   }
+  const retryPlan = planManualRetry({ status: state.status, provider, model });
+  if (retryPlan.action === 'refuse') fail(manualRetryRefusal(options.task, state.status));
 
   try {
     const ack = await sendControlRequest(runDir, {

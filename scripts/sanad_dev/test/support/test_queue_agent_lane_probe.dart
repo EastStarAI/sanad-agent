@@ -18,6 +18,7 @@ Future<void> main(List<String> args) async {
   final resultPath = args[1];
   final fakeLogPath = args[2];
   final tmpRoot = args[3];
+  final isolateShards = args.length > 4 && args[4] == 'isolate';
   final context = TestQueueContext(
     workspaceRoot: root,
     primaryRoot: root,
@@ -25,22 +26,38 @@ Future<void> main(List<String> args) async {
   );
   await setTestQueueTmpRoot(context, tmpRoot);
   final logs = <String>[];
-  final outcome = await executeTestQueueLanes(
-    context: context,
-    job: TestQueueJob(
-      id: 11,
-      branch: 'feat',
-      requestedLanes: const ['agent'],
-      status: 'running',
-      enqueuedAt: '',
-    ),
-    candidateWorktree: context.candidateWorktreePath,
-    baseSha: '',
-    candidateSha: '',
-    lanes: const ['agent'],
-    log: logs.add,
-    capacityReader: () => _idleCapacity,
+  // Throwaway ledger root: the live ledger under the real user home is never
+  // touched by a test.
+  final admissionRoot = await Directory.systemTemp.createTemp(
+    'sanad-admission-',
   );
+  final TestQueueLaneOutcome outcome;
+  try {
+    outcome = await executeTestQueueLanes(
+      context: context,
+      job: TestQueueJob(
+        id: 11,
+        branch: 'feat',
+        requestedLanes: const ['agent'],
+        status: 'running',
+        enqueuedAt: '',
+      ),
+      candidateWorktree: context.candidateWorktreePath,
+      baseSha: '',
+      candidateSha: '',
+      lanes: const ['agent'],
+      log: logs.add,
+      isolateShards: isolateShards,
+      admissionLedger: TestAdmissionLedger(
+        root: TestAdmissionLedgerRoot(admissionRoot.path),
+        readCapacity: () => _idleCapacity,
+        retry: const TestAdmissionRetry(attempts: 1),
+        sleep: (_) async {},
+      ),
+    );
+  } finally {
+    await admissionRoot.delete(recursive: true);
+  }
   final invocations = await File(fakeLogPath).exists()
       ? await File(fakeLogPath).readAsLines()
       : const <String>[];

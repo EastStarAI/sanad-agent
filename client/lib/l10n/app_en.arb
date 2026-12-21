@@ -156,6 +156,7 @@
   "devicesLoading": "Loading devices…",
   "deviceSettings": "Device settings",
   "overview": "Overview",
+  "mcpServers": "MCP Servers",
   "capabilities": "Capabilities",
   "capabilitiesSubtitle": "Skills, connectors, and tools on {device}.",
   "@capabilitiesSubtitle": {

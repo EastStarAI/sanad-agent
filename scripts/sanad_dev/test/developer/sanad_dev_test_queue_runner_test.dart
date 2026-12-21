@@ -217,6 +217,43 @@ void main() {
     expect(await mainIntegrationSha(repo), base);
   });
 
+  test('a blocked admission records blocked, not failed, and keeps integration', () async {
+    await queueTestGit(repo.path, ['checkout', '-b', 'feat']);
+    await commitTestQueueChange(repo, 'docs/feat.md', '# feat\n', 'feat change');
+    await detachTestQueueIntegration(repo);
+    final base = await mainIntegrationSha(repo);
+    final context = await resolveTestQueueContext(callerDirectory: repo.path);
+    await enqueueTestQueueJob(
+      context,
+      branch: 'feat',
+      requestedLanes: ['docs'],
+    );
+    final job = await runNextTestQueueJob(
+      context,
+      laneExecutor: ({
+        required context,
+        required job,
+        required candidateWorktree,
+        required baseSha,
+        required candidateSha,
+        required lanes,
+        required log,
+      }) async => const TestQueueLaneOutcome(
+        passed: false,
+        blocked: true,
+        summary: 'capacity-unavailable',
+      ),
+    );
+    expect(job!.status, 'done');
+    expect(job.verdict, 'blocked');
+    expect(job.reason, 'capacity-unavailable');
+    expect(job.failingFiles, isEmpty);
+    expect(job.advanced, isNot(true));
+    expect(await mainIntegrationSha(repo), base);
+    final log = await File(context.logPathFor(job.id)).readAsString();
+    expect(log, contains('job blocked, not failed'));
+  });
+
   test('auto lanes are classified from the candidate changed files', () async {
     final autoRepo = await createTestQueueRepo(
       laneInputs: 'glob client client/*\n',

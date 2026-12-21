@@ -1,0 +1,210 @@
+# Remote Delegation via `sanad-client`
+
+Read this when a task targets a remote machine or worker device instead of the local daemon.
+
+When a task targets a remote machine or worker device rather than the local daemon, external orchestrators drive the installed `sanad-client` CLI tool. `sanad-client` communicates over an authenticated loopback channel with the running desktop Sanad Client, which securely relays commands and streams output to the target remote Agent.
+
+## 6.1. Architectural Topology
+
+```
+┌─────────────────────────────────────────────────────────────┐
+│                 External Orchestrator                       │
+│        (delegate-task-supervisor / agy / scripts)           │
+└──────────────┬──────────────────────────────────────────────┘
+               │
+               ▼
+┌─────────────────────────────────────────────────────────────┐
+│                      sanad-client                           │
+│   `sanad-client -d <device-id> run --brief-file <f> ...`    │
+└──────────────┬──────────────────────────────────────────────┘
+               │ Loopback HTTP / WebSocket (auth token via runtime file)
+               ▼
+┌─────────────────────────────────────────────────────────────┐
+│                   Desktop Sanad Client                      │
+│   - Loopback Host (port dynamic, isolated by SANAD_HOME)    │
+│   - Permission check (Default dialog prompt vs Full Access) │
+│   - Cloud Gateway / Local Socket Relay                      │
+└──────────────┬──────────────────────────────────────────────┘
+               │ End-to-end WebSocket command relay
+               ▼
+┌─────────────────────────────────────────────────────────────┐
+│                    Target Remote Agent                      │
+│   - In-memory `SanadCommandRunner` dispatch (no shell eval) │
+│   - Streamed stdout / stderr / events                       │
+└─────────────────────────────────────────────────────────────┘
+```
+
+## 6.1.1. CLI Channel Resolution (release vs. source build)
+
+Before the first relay command, resolve **which** `sanad-client` executes. A source-development
+bundle and a packaged release report the same `--version` string, so version alone never identifies
+the channel.
+
+Collect evidence in this order:
+
+```bash
+command -v sanad-client                                   # packaged command on PATH
+ls <checkout>/build/cli/bundle/bin/sanad_client 2>/dev/null   # source bundle
+sanad-client --version                                    # informational only
+```
+
+| Evidence | Channel | Invocation |
+|---|---|---|
+| `command -v sanad-client` resolves and no checkout bundle is in use | Release | `sanad-client …` |
+| `<checkout>/build/cli/bundle/bin/sanad_client` exists and is invoked by path | Source-dev | `<checkout>/build/cli/bundle/bin/sanad_client …` |
+| Both resolve | Ambiguous | Ask the user. Default to the release; a source build is justified only when the task needs unreleased behaviour. |
+
+- A source build is a **bundle**: `bin/sanad_client` plus its sibling `lib/` shared libraries
+  (`objective_c.dylib`, `libcnativeapi.dylib` on macOS). Copying the executable alone yields a broken
+  CLI, and the bundle must be run from inside `bundle/bin` (or with that `lib` on the loader path).
+- Build or rebuild a source bundle from the `sanad-agent` checkout with:
+
+  ```bash
+  cd client
+  fvm dart pub get
+  fvm dart build cli --target bin/sanad_client.dart -o ../build/cli
+  ```
+
+  `fvm dart compile exe bin/sanad_client.dart` is rejected: `cnativeapi` and `objective_c` declare
+  build hooks, and `dart compile` refuses hook-bearing packages. A stale bundle silently exercises
+  old behaviour, so rebuild after client or contract changes.
+- `sanad` (the Agent CLI) and `sanad-dev` (the source Agent launcher) are **not** relay tools. Only
+  `sanad-client` forwards a task to another machine.
+- State the detected channel, absolute path, and version in the run report; never report a bundle as
+  an installed CLI, or a PATH command as a source build.
+
+## 6.2. Remote Device Discovery
+
+List all connected remote devices registered under the Client's active account:
+
+```bash
+# Human-readable table format
+sanad-client devices
+
+# Machine-readable JSON output
+sanad-client devices --json
+```
+
+Output JSON example:
+```json
+{
+  "devices": [
+    {
+      "id": "dev-linux-build-node",
+      "name": "Linux Build Node",
+      "platform": "linux",
+      "status": "online",
+      "is_current": false
+    }
+  ]
+}
+```
+
+## 6.3. Remote Workspace Discovery
+
+List workspaces on the remote target device:
+
+```bash
+sanad-client -d dev-linux-build-node ws list --json
+```
+
+`--device` is mandatory for this command too: without it the CLI exits with
+`Error: Missing target device.` and never falls back to the local Client. The JSON payload carries
+the remote identity to pass to `run`:
+
+```json
+[{"id":"7db7e5c5-8797-4fbc-aa4c-c14d8d6d15e1","name":"FasterLink","path":"/var/lib/sanad-agent/workspaces/FasterLink","policy":"full_access","is_active":false}]
+```
+
+Use `id` as `--workspace`, or `path` as `--execution-root`. Both describe the **remote** machine; the
+`path` is never resolved on the caller. When the user names a workspace, prefer the registered `id`
+over a raw path so conversation continuity is preserved.
+
+## 6.4. Remote Task Execution
+
+Delegate a task to the remote device by passing a brief file:
+
+```bash
+sanad-client -d dev-linux-build-node run \
+  --workspace ws-backend-repo \
+  --brief-file briefs/task_migration.md \
+  --events \
+  --json
+```
+
+Key execution guarantees:
+- **Transparent I/O Forwarding:** Standard output, standard error, JSON streams, and exit codes match direct `sanad run` execution.
+- **Brief Transport:** `--brief-file` content is read locally by `sanad-client` and transmitted securely over the authenticated relay, avoiding shell argv size limits or process sniffing on the target host.
+- **Standard Input:** Piped stdin (`cat input.txt | sanad-client -d <device> run ...`) is forwarded to the remote agent.
+
+## 6.5. Remote Session Observation, Intervention, and Cancellation
+
+- **Inspect Running Session:**
+  ```bash
+  sanad-client -d dev-linux-build-node session show <session-id> --json
+  ```
+- **Answer Clarifying Question:**
+  ```bash
+  sanad-client -d dev-linux-build-node session answer <session-id> "Option 2"
+  ```
+- **Stop / Cancel Remote Session:**
+  ```bash
+  # Via session stop command:
+  sanad-client -d dev-linux-build-node session stop <session-id>
+
+  # Via process signal:
+  # Sending SIGINT (Ctrl+C) to `sanad-client` sends a cancellation message
+  # to the Client host, which forwards `device.cli.cancel` to the remote agent.
+  ```
+
+## 6.6. Permission Modes and Configuration
+
+The desktop Sanad Client governs `sanad-client` execution through **Settings > Client CLI**:
+
+1. **Disabled (Default):**
+   `sanad-client` calls fail immediately with exit code 77 (`Client CLI is disabled in Sanad Client settings`).
+2. **Default Mode (Approval Prompt):**
+   Each command invocation displays an approval overlay in the Sanad Client with command arguments, target device, and hotkey choices:
+   - `1`: Allow this time (`allowOnce`)
+   - `2`: Allow for this session (`allowSession`) — subsequent invocations within the same session ID execute without re-prompting.
+   - `3` or `Esc`: Deny (`deny`) — returns non-zero rejected result immediately.
+3. **Full Access Mode:**
+   Commands execute immediately without desktop approval prompts. Recommended for unattended automation and CI environments.
+
+## 6.7. Sanad Home and Client Instance Resolution
+
+`sanad-client` locates the active desktop Client endpoint via the following resolution precedence:
+1. Explicit `--home <path>` flag: `sanad-client --home /path/to/custom_home devices`
+2. Environment variable: `SANAD_HOME`
+3. Default Home: `~/.sanad`
+
+The endpoint record is read from `<SANAD_HOME>/runtime/client_cli.json` and authenticated via the ephemeral token recorded during Client startup. If no live Client is running for that Home, `sanad-client` exits with code 69 (`No live Sanad Client is running for Home ...`).
+
+## 6.8. Supervised Remote Delegation
+
+Orchestrators that use `delegate-task-supervisor` do not run `sanad-client` themselves: the supervisor accepts the remote form as a Sanad task, so remote tasks get the same durable manifest state, live timeline, and event-driven `watch-once` wake-ups as local ones. Register one task per remote run with the canonical prefix:
+
+```json
+{
+  "id": "remote-01",
+  "implementer": "sanad",
+  "workspace": "<caller-side-orchestration-root>",
+  "command": "sanad-client",
+  "args": [
+    "-d", "<remote-device-id>",
+    "run",
+    "--workspace", "<remote-workspace-id>",
+    "--brief-file", "<absolute-local-brief-file>",
+    "--session", "<preallocated-session-id>",
+    "--events",
+    "--json"
+  ]
+}
+```
+
+`-d|--device <device-id> run`, `--brief-file`, `--session`, `--events`, and `--json` are required; `--workspace` (remote workspace id) or `--execution-root` (remote path) selects the target, and `--out-dir` is rejected because remote artifacts stay on the target device. The supervisor closes the worker's stdin so `sanad-client` never waits for EOF, captures the relayed `--json` envelope as the task result, journals relayed lifecycle events as the live timeline, and maps exit codes `0`/`124`/`130`/`69`/`77` to `completed`/`timeout`/`cancelled`/`blocked` (`client_unavailable`)/`blocked` (`client_cli_disabled`). Interventions stay resolvable while the run is active, because the preallocated session id is recorded:
+
+```bash
+sanad-client -d <remote-device-id> session answer <preallocated-session-id> "Option 2"
+sanad-client -d <remote-device-id> session stop <preallocated-session-id>
+```

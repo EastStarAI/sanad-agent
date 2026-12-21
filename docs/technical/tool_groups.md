@@ -131,11 +131,10 @@ Deferral and tool policy compose in one direction. A tool switched off is
 withheld from the payload *and* absent from the deferred set, so the deferred
 path narrows what the model sees but never restores what was disabled:
 
-- `tool_search` does not list or return it, and `tool_call` refuses it with the
-  same named `permission_denied` reason the executor reports;
-- `ToolsRegistry.resolveExecution` returns no resolution for a blocked name, so
-  a call by the tool's own name is refused by policy instead of being wrapped
-  for the bridge.
+- `tool_search` does not list or return it, and `tool_describe` and `tool_call` refuse
+  it with the same named `permission_denied` reason the executor reports;
+- `ToolsRegistry.resolveExecution` returns no resolution for a blocked name, so a call
+  by the tool's own name is refused by policy instead of being wrapped for the bridge.
 
 A plugin tool is the case where both rules meet: plugins are deferred by
 source, and a plugin that declares a core category is subject to that
@@ -226,7 +225,14 @@ in the Client.
   locked-by-global refusals, and serialized writes.
 - `agent/test/capabilities/tool_group_enforcement_test.dart` — a switched-off group
   reaches neither the catalog nor the executor, a rejected call carries
-  `permission_denied`, and connector/skill narrowing never mutates configuration.
+  `permission_denied`, connector enforcement honours a fail-closed document, and
+  connector/skill narrowing never mutates configuration.
+- `agent/test/capabilities/tool_group_deferred_path_test.dart` — group policy and the
+  deferred discovery path compose: a switched-off group removes a deferred tool from
+  search, describe, call, and routing with the named `permission_denied` reason, and
+  switching it back on restores the path in the same registry.
+- `agent/test/capabilities/mcp_runtime_manager_test.dart` — a disabled connector tool
+  stays disabled after the server reconnects.
 - `agent/test/interfaces/tool_groups_command_handler_test.dart` — the protocol
   projection, scope handling, and its refusals.
 - `agent/test/interfaces/platforms/sanad_gateway/tool_groups_local_daemon_dispatch_test.dart` —

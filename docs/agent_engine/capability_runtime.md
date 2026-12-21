@@ -184,6 +184,15 @@ narrowing and never rewrite connector configuration. [Workspace Tool
 Control](../technical/tool_groups.md) owns the design, protocol, and surface
 rules.
 
+The policy and the deferred path compose in one direction. A tool whose group is
+switched off is withheld from the payload *and* absent from the deferred set, so
+the deferred path can narrow what the model sees but never resurrect what was
+disabled: `tool_search` does not list it, `tool_describe` and `tool_call` refuse
+it with the same named permission denial the executor reports, and a call by its
+own name is refused by policy instead of being wrapped for the bridge. Switching
+a group off therefore stays effective whether the model reaches the tool
+directly or through discovery.
+
 ## Tool Output Budgets
 
 The engine tool-execution boundary applies a provider-neutral output guard after
@@ -351,6 +360,17 @@ Install one entry on a machine with the existing installer:
 The installed provenance in `.sanad-skills.json` records the source, the commit
 as `ref`, the sub-path, the declared `license_files`, and the scanner verdict.
 The upstream skill is never edited or copied into the repository.
+
+The local test queue keeps the integration branch's code graph current with
+that same pinned tool: after a green landing advances its target checkout, it
+persists the green result first and refreshes `graphify-out/` in the checkout
+the successful fast-forward advanced (code only, one rebuild at a time, bounded
+and best-effort, verifying the checkout identity and artifact tree under the
+lock and the exact-commit `built_at_commit` stamp after) so task worktrees cut
+from the head reuse an exact-commit graph. The queue never installs the tool; a
+missing prerequisite is a warning.
+[docs/qa_maintenance/local_test_queue_qa.md](../qa_maintenance/local_test_queue_qa.md)
+owns the verification matrix.
 
 ### Repository skill roles manifest
 
