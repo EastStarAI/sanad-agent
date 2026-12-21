@@ -52,6 +52,10 @@ ones.
   overlap.
 - [x] Serialize reclaim, final sampling, fit and durable reservation as one transaction, and
   never wait for a child while holding the lock.
+  - R2 (review warning 2): reopened; an unsafe ledger directory is a denial (`unsafe-ledger-directory`) instead of a leaked `SecureRuntimeFileException`, covered by a symlinked-root test.
+  - R2 (review suggestion 1): an existing but empty ledger file is `ledger-malformed`; only a missing ledger is the empty document.
+  - R2 (review suggestion 3): a proposal whose ceiling is zero or negative never reserves capacity from other requests.
+  - R2 (review suggestion 4): the lock file mode is re-restricted on every acquisition, since a recreated lock starts with the default mode.
 
 ### G2 — Concurrent-process tests
 - [x] Tests with concurrent distinct processes (and same-process callers if applicable): the
@@ -59,6 +63,8 @@ ones.
 - [x] A third runner and a queue contender both fit or wait; hold/release works; the queue
   makes bounded progress against a stream of small runner grants; writer interruption leaves
   atomic state.
+  - R2 (review warning 3): reopened; the killed-writer test waits for one complete transaction before the kill and asserts the surviving document parses, so it can no longer pass vacuously.
+  - R2 (review suggestion 2): heartbeat refresh of `heartbeat_at` and its `false` result for an unknown run id are covered.
 
 ### G3 — Verification and delivery
 - [x] Bounded analyzer, focused `scripts/sanad_dev` tests through `sanad-dev test`,
@@ -67,6 +73,7 @@ ones.
   for the ledger and the cutover.
 - [x] Merge the latest `plan/142-agentic-workflow`, rerun checks, move this task file to
   `docs/plans/tasks/done/`, update `docs/llms.txt`, push the branch to the allowed remote.
+  - R2 (review warning 1): the T22b subplan slice index points at the delivered task and checks its slice box.
 
 ## Acceptance Criteria
 

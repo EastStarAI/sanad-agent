@@ -40,7 +40,7 @@ this page owns the verification evidence.
 | Overlapping same-process callers and concurrent distinct processes never exceed the combined core/memory budget; each process's recorded outstanding charge stays within it | `scripts/sanad_dev/test/developer/sanad_dev_test_admission_ledger_test.dart`, `scripts/sanad_dev/test/support/test_admission_ledger_probe.dart` |
 | A non-head grant never consumes the head reserve, and a queue head is served as soon as the budget reaches its cost even while small runner grants arrive | `scripts/sanad_dev/test/developer/sanad_dev_test_admission_ledger_test.dart` |
 | Reclaim frees a reservation only on a confirmed absent group (an ambiguous or EPERM probe keeps it), a group-less reservation only when stale and its owner is gone, and an expired pending request stops blocking | `scripts/sanad_dev/test/developer/sanad_dev_test_admission_ledger_test.dart` |
-| A malformed or unknown-version ledger is a denial with a reason and is never rewritten, and a writer killed mid-transaction leaves the old or the new complete document | `scripts/sanad_dev/test/developer/sanad_dev_test_admission_ledger_test.dart` |
+| A malformed, unknown-version, or empty ledger file is a denial with a reason and is never rewritten, an unsafe ledger directory is a denial rather than a thrown error, and a writer killed mid-transaction leaves the old or the new complete document | `scripts/sanad_dev/test/developer/sanad_dev_test_admission_ledger_test.dart` |
 | JSON reporter maps failures and requires the `done` event plus every planned suite; retry pass is a flake; persistent failure stays failing; truncated report is `infra-failed` with no selective retry | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
 | Shared state directory across linked worktrees, FIFO ids, `status --json`, worker record liveness | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_state_test.dart` |
 | OS advisory lock: one of two simultaneous processes acquires, process death releases it, release allows reacquire | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_state_test.dart`, `scripts/sanad_dev/test/support/test_queue_lock_probe.dart` |
@@ -360,7 +360,7 @@ the evidence for the owner-only ledger and its cutover state. Owner:
   machine (it is not a deadlock). Retry delays double from the configured base
   and cap at 8 s; a request that exhausts its attempts leaves the order, and an
   abandoned ticket expires after 10 minutes.
-- Fail-closed state: a missing ledger is empty, but a malformed,
+- Fail-closed state: a missing ledger is empty, but a malformed, empty,
   unknown-version, or unsafe ledger is a denial with a reason and is never
   rewritten or read as empty. Atomic writes go through the secure runtime
   boundary (fsync'd temp file plus rename), so a writer killed mid-transaction
