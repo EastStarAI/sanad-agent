@@ -29,7 +29,7 @@ The board has eight statuses: `Backlog`, `To Do`, `In Progress`, `Decision`, `Bl
 - **Run.** Dispatch the work to a sub-agent; the card links its task file, branch, and pull request.
 - **Review, then verify.** When execution finishes, move the card to `Agentic Review`: an independent reviewer checks the change, then the coordinator verifies it. Only after verification route the card to `Owner Review` if it carries the Owner Review flag (a UI-affecting card attaches a screenshot first) or to `Closed` if it is not flagged.
 - **Owner Review closes only by the owner**, with the owner's permission, or under a prior delegation. Keep one coordinator per machine.
-- **Waits.** During execution, when a card waits on an owner decision, set the waiting card to `Decision` and create and link the canonical Decision card as the blocker, using the Decision-card template and linkage contract in `sanad-planner`, then announce it with your badged comment. A card waiting on anything else gets `Blocked` with the reason recorded. When the wait resolves, the Coordinator alone restores the card's prior status and resumes the work.
+- **Waits.** During execution, when a card waits on an owner decision, set the waiting card to `Decision` and create and link the canonical Decision card as the blocker, using the Decision-card template and linkage contract in `sanad-planner`, then announce it with your badged comment. A card waiting on anything else gets `Blocked` with the reason recorded. When an execution wait resolves, the Coordinator restores the card's prior status and resumes the work; the Planner restores a shaping wait (see `sanad-planner`).
 
 ## 3. Communication and evidence
 

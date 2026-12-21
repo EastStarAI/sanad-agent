@@ -39,9 +39,9 @@ Documentation-only changes to `.agents/skills/`; no product code.
 - [ ] Confirm the files in scope exist and nothing outside them is needed for F-01 to F-11.
 
 ### G1 — Planner ↔ Coordinator (25 min)
-- [ ] F-01: one owner for restoring a `Decision` card's prior status. Scope the Coordinator's "alone" to execution waits and state that the Planner restores only a shaping wait it set itself (or hand every restore to the Coordinator). The same rule appears once, with a pointer in the other skill.
-- [ ] F-04: reword the Planner's closure line so it does not contradict "Owner Review closes only by the owner": the Coordinator routes closure, the owner closes.
-- [ ] Re-read both changed sections together and confirm no sentence now contradicts the other skill.
+- [x] F-01: one owner for restoring a `Decision` card's prior status. Scope the Coordinator's "alone" to execution waits and state that the Planner restores only a shaping wait it set itself (or hand every restore to the Coordinator). The same rule appears once, with a pointer in the other skill.
+- [x] F-04: reword the Planner's closure line so it does not contradict "Owner Review closes only by the owner": the Coordinator routes closure, the owner closes.
+- [x] Re-read both changed sections together and confirm no sentence now contradicts the other skill.
 
 ### G2 — Reviewer identity and repair authority (20 min)
 - [ ] F-02: remove "never run on the implementer's model" and the implementer-identity substitution. State instead that independence is a separate session with fresh context (D51), and that with no separate reviewer session configured the review fails closed and reports the gap, matching `sanad-orchestrator` §4.
