@@ -28,8 +28,7 @@ const int sharedTestRunnerLogByteLimit = 64 * 1024;
 const int sharedTestRunnerLogTailByteLimit = 16 * 1024;
 
 /// Environment marker inherited by every descendant of one test workload.
-const String sharedTestRunnerRunMarkerVariable =
-    'SANAD_DEV_TEST_RUNNER_RUN';
+const String sharedTestRunnerRunMarkerVariable = 'SANAD_DEV_TEST_RUNNER_RUN';
 
 /// Bounded record history length.
 const int sharedTestRunnerRecordRetention = 500;
@@ -90,7 +89,10 @@ class SharedTestRunnerSettings {
         limit: limit ?? this.limit,
       );
 
-  Map<String, Object> toJson() => {'queue': queueOn ? 'on' : 'off', 'limit': limit};
+  Map<String, Object> toJson() => {
+    'queue': queueOn ? 'on' : 'off',
+    'limit': limit,
+  };
 }
 
 SharedTestRunnerRoot resolveSharedTestRunnerRoot(
@@ -261,7 +263,9 @@ Future<SharedTestRunnerSlot?> tryAcquireSharedTestRunnerSlot(
   int limit,
 ) async {
   for (var index = 0; index < limit; index++) {
-    final lock = await TestQueueOsLock.tryAcquire(File(root.slotLockFile(index)));
+    final lock = await TestQueueOsLock.tryAcquire(
+      File(root.slotLockFile(index)),
+    );
     if (lock == null) continue;
     return SharedTestRunnerSlot(lock, index);
   }
@@ -427,17 +431,24 @@ Future<void> pruneSharedTestRunnerActiveFiles(SharedTestRunnerRoot root) async {
   }
 }
 
-double _sharedTestRunnerFreeMemoryRatio(TestQueueSystemCapacity capacity) {
-  if (capacity.totalMemoryBytes <= 0) return 0;
-  final ratio = capacity.freeMemoryBytes / capacity.totalMemoryBytes;
+/// Memory headroom as a ratio, or null when the sample is unknown.
+double? _sharedTestRunnerFreeMemoryRatio(TestQueueSystemCapacity capacity) {
+  final total = capacity.totalMemoryBytes;
+  final free = capacity.freeMemoryBytes;
+  if (total == null || free == null || total <= 0) return null;
+  final ratio = free / total;
   return ratio < 0 ? 0 : (ratio > 1 ? 1 : ratio);
 }
 
 Map<String, Object?> sharedTestRunnerCapacityRecord(
   TestQueueSystemCapacity capacity,
-) => {
-  'load': double.parse(capacity.loadAverage.toStringAsFixed(2)),
-  'free_mem_ratio': double.parse(
-    _sharedTestRunnerFreeMemoryRatio(capacity).toStringAsFixed(3),
-  ),
-};
+) {
+  final load = capacity.loadAverage;
+  final ratio = _sharedTestRunnerFreeMemoryRatio(capacity);
+  return {
+    'load': load == null ? null : double.parse(load.toStringAsFixed(2)),
+    'free_mem_ratio': ratio == null
+        ? null
+        : double.parse(ratio.toStringAsFixed(3)),
+  };
+}

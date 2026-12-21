@@ -23,7 +23,7 @@ each with its own task file, gates, evidence and delivery:
 
 | Slice | File | T22 critique gate | Weight |
 | --- | --- | --- | --- |
-| T22b1 Capacity and cost model | `docs/plans/tasks/142-t22b1-capacity-cost-model.md` | gate 3 | 5 |
+| T22b1 Capacity and cost model | `docs/plans/tasks/done/142-t22b1-capacity-cost-model.md` | gate 3 | 5 |
 | T22b2 Admission ledger | `docs/plans/tasks/142-t22b2-admission-ledger.md` | gate 4 | 5 |
 | T22b3 Group lifecycle | `docs/plans/tasks/142-t22b3-group-lifecycle.md` | gate 5 | 5 |
 
@@ -99,7 +99,7 @@ shared by the three slices; each slice file restates the ones it executes.
 
 ## Slices
 
-- [ ] `142-t22b1-capacity-cost-model.md` — pure injectable admission decision, capacity probe
+- [x] `142-t22b1-capacity-cost-model.md` — pure injectable admission decision, capacity probe
   correction, cost table and tester-concurrency charge.
 - [ ] `142-t22b2-admission-ledger.md` — owner-only ledger, stable lock, atomic durable writes,
   reservations, bounded backoff and queue progress.

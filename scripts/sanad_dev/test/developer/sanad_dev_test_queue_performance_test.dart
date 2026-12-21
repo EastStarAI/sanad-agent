@@ -20,6 +20,13 @@ const _loadedCapacity = TestQueueSystemCapacity(
   totalMemoryBytes: 16 * 1024 * 1024 * 1024,
 );
 
+const _grantingCapacity = TestQueueSystemCapacity(
+  cpuCores: 10,
+  loadAverage: 0.1,
+  freeMemoryBytes: 12 * 1024 * 1024 * 1024,
+  totalMemoryBytes: 16 * 1024 * 1024 * 1024,
+);
+
 Future<String> _createSupervisorCandidate({required bool flaky}) async {
   final root = await Directory.systemTemp.createTemp('sanad-queue-supervisor-');
   final testDir = Directory(
@@ -81,7 +88,9 @@ class _AgentLaneFixture {
 }
 
 Future<_AgentLaneFixture> _createAgentLaneFixture() async {
-  final root = await Directory.systemTemp.createTemp('sanad-queue-agent-split-');
+  final root = await Directory.systemTemp.createTemp(
+    'sanad-queue-agent-split-',
+  );
   final tmpRoot = await Directory.systemTemp.createTemp(
     'sanad-queue-agent-tmp-',
   );
@@ -204,13 +213,7 @@ Future<Map<String, dynamic>> _runAgentLaneProbe(
   );
   final result = await Process.run(
     Platform.resolvedExecutable,
-    [
-      probe,
-      fixture.root,
-      fixture.resultPath,
-      fixture.logPath,
-      fixture.tmpRoot,
-    ],
+    [probe, fixture.root, fixture.resultPath, fixture.logPath, fixture.tmpRoot],
     workingDirectory: Directory.current.path,
     environment: {
       'PATH': '${fixture.fakeBin}:${Platform.environment['PATH']}',
@@ -219,11 +222,7 @@ Future<Map<String, dynamic>> _runAgentLaneProbe(
       'FAKE_FVM_FAIL_FILE': 'test/b_test.dart',
     },
   );
-  expect(
-    result.exitCode,
-    0,
-    reason: '${result.stdout}\n${result.stderr}',
-  );
+  expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
   return jsonDecode(await File(fixture.resultPath).readAsString())
       as Map<String, dynamic>;
 }
@@ -268,7 +267,9 @@ class _ClientLaneFixture {
 }
 
 Future<_ClientLaneFixture> _createClientLaneFixture() async {
-  final root = await Directory.systemTemp.createTemp('sanad-queue-client-split-');
+  final root = await Directory.systemTemp.createTemp(
+    'sanad-queue-client-split-',
+  );
   final tmpRoot = await Directory.systemTemp.createTemp(
     'sanad-queue-client-tmp-',
   );
@@ -398,13 +399,7 @@ Future<Map<String, dynamic>> _runClientLaneProbe(
   );
   final result = await Process.run(
     Platform.resolvedExecutable,
-    [
-      probe,
-      fixture.root,
-      fixture.resultPath,
-      fixture.logPath,
-      fixture.tmpRoot,
-    ],
+    [probe, fixture.root, fixture.resultPath, fixture.logPath, fixture.tmpRoot],
     workingDirectory: Directory.current.path,
     environment: {
       'PATH': '${fixture.fakeBin}:${Platform.environment['PATH']}',
@@ -412,11 +407,7 @@ Future<Map<String, dynamic>> _runClientLaneProbe(
       ...environment,
     },
   );
-  expect(
-    result.exitCode,
-    0,
-    reason: '${result.stdout}\n${result.stderr}',
-  );
+  expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
   return jsonDecode(await File(fixture.resultPath).readAsString())
       as Map<String, dynamic>;
 }
@@ -449,20 +440,33 @@ List<String> _testFilesOf(String invocation) {
 }
 
 void main() {
-  test('admission samples capacity once for the whole job', () {
+  test('admission samples capacity once for a granted job', () {
     var reads = 0;
     final admission = TestQueueExecutionAdmission(
       readCapacity: () {
         reads++;
-        return reads == 1 ? _idleCapacity : _loadedCapacity;
+        return reads == 1 ? _grantingCapacity : _loadedCapacity;
       },
     );
     final first = admission.resolve();
     final second = admission.resolve();
     expect(reads, 1);
     expect(identical(first, second), isTrue);
-    expect(first.concurrency, 4);
-    expect(first.useNice, isFalse);
+    expect(first.workers, greaterThan(0));
+    expect(testQueueShardExecutionFromAdmission(first).useNice, isFalse);
+  });
+
+  test('a denied client run is not cached and resamples', () {
+    var reads = 0;
+    final admission = TestQueueExecutionAdmission(
+      readCapacity: () {
+        reads++;
+        return _idleCapacity;
+      },
+    );
+    expect(admission.resolve().admitted, isFalse);
+    expect(admission.resolve().admitted, isFalse);
+    expect(reads, 2);
   });
 
   test('idle admission runs independent lane groups concurrently', () {
@@ -502,18 +506,21 @@ void main() {
       freeMemoryBytes: 16 * 1024 * 1024 * 1024,
       totalMemoryBytes: 32 * 1024 * 1024 * 1024,
     );
-    expect(moderate.concurrency, 10);
+    expect(moderate.concurrency, 2);
     expect(moderate.useNice, isFalse);
     expect(testQueueLanesRunConcurrently(moderate), isFalse);
   });
 
   test('shard listings merge into one union without duplicates', () {
     expect(
-      mergeTestQueueShardFiles([
-        ['test/a_test.dart', 'test/b_test.dart'],
-        ['test/b_test.dart', 'test/c_test.dart'],
-        ['test/d_test.dart'],
-      ], excludeFiles: {'test/c_test.dart'}),
+      mergeTestQueueShardFiles(
+        [
+          ['test/a_test.dart', 'test/b_test.dart'],
+          ['test/b_test.dart', 'test/c_test.dart'],
+          ['test/d_test.dart'],
+        ],
+        excludeFiles: {'test/c_test.dart'},
+      ),
       ['test/a_test.dart', 'test/b_test.dart', 'test/d_test.dart'],
     );
   });
@@ -533,59 +540,63 @@ void main() {
       ],
     );
     expect(
-      parseTestQueueNodeTestFailures([
-        'test at test/b_test.mjs:3:1',
-        'test at test/a_test.mjs:2:1',
-      ], files: ['test/a_test.mjs', 'test/b_test.mjs']),
+      parseTestQueueNodeTestFailures(
+        ['test at test/b_test.mjs:3:1', 'test at test/a_test.mjs:2:1'],
+        files: ['test/a_test.mjs', 'test/b_test.mjs'],
+      ),
       ['test/a_test.mjs', 'test/b_test.mjs'],
     );
     expect(
-      parseTestQueueNodeTestFailures([
-        "  location: '/tmp/work/test/b_test.mjs:9:2'",
-      ], files: ['test/a_test.mjs', 'test/b_test.mjs']),
+      parseTestQueueNodeTestFailures(
+        ["  location: '/tmp/work/test/b_test.mjs:9:2'"],
+        files: ['test/a_test.mjs', 'test/b_test.mjs'],
+      ),
       ['test/b_test.mjs'],
     );
   });
 
-  test('supervisor lane runs one node process at admitted concurrency', () async {
-    final root = await _createSupervisorCandidate(flaky: false);
-    addTearDown(() => Directory(root).delete(recursive: true));
-    final context = TestQueueContext(
-      workspaceRoot: root,
-      primaryRoot: root,
-      commonDir: p.join(root, '.git'),
-    );
-    final logs = <String>[];
-    var capacityReads = 0;
-    final outcome = await executeTestQueueLanes(
-      context: context,
-      job: TestQueueJob(
-        id: 7,
-        branch: 'feat',
-        requestedLanes: const ['supervisor'],
-        status: 'running',
-        enqueuedAt: '',
-      ),
-      candidateWorktree: context.candidateWorktreePath,
-      baseSha: '',
-      candidateSha: '',
-      lanes: const ['supervisor'],
-      log: logs.add,
-      capacityReader: () {
-        capacityReads++;
-        return _idleCapacity;
-      },
-    );
-    expect(outcome.passed, isTrue);
-    expect(capacityReads, 1);
-    final nodeSteps = logs
-        .where((line) => line.startsWith('\$ node --test'))
-        .toList();
-    expect(nodeSteps, hasLength(1));
-    expect(nodeSteps.single, contains('--test-concurrency=4'));
-    expect(nodeSteps.single, contains('test/a_test.mjs'));
-    expect(nodeSteps.single, contains('test/b_test.mjs'));
-  });
+  test(
+    'supervisor lane runs one node process at admitted concurrency',
+    () async {
+      final root = await _createSupervisorCandidate(flaky: false);
+      addTearDown(() => Directory(root).delete(recursive: true));
+      final context = TestQueueContext(
+        workspaceRoot: root,
+        primaryRoot: root,
+        commonDir: p.join(root, '.git'),
+      );
+      final logs = <String>[];
+      var capacityReads = 0;
+      final outcome = await executeTestQueueLanes(
+        context: context,
+        job: TestQueueJob(
+          id: 7,
+          branch: 'feat',
+          requestedLanes: const ['supervisor'],
+          status: 'running',
+          enqueuedAt: '',
+        ),
+        candidateWorktree: context.candidateWorktreePath,
+        baseSha: '',
+        candidateSha: '',
+        lanes: const ['supervisor'],
+        log: logs.add,
+        capacityReader: () {
+          capacityReads++;
+          return _idleCapacity;
+        },
+      );
+      expect(outcome.passed, isTrue);
+      expect(capacityReads, 1);
+      final nodeSteps = logs
+          .where((line) => line.startsWith('\$ node --test'))
+          .toList();
+      expect(nodeSteps, hasLength(1));
+      expect(nodeSteps.single, contains('--test-concurrency=3'));
+      expect(nodeSteps.single, contains('test/a_test.mjs'));
+      expect(nodeSteps.single, contains('test/b_test.mjs'));
+    },
+  );
 
   test('supervisor failure retries only the failed file as a flake', () async {
     final root = await _createSupervisorCandidate(flaky: true);
@@ -620,62 +631,71 @@ void main() {
         .where((line) => line.startsWith('\$ node --test'))
         .toList();
     expect(nodeSteps, hasLength(2));
-    expect(nodeSteps.first, contains('--test-concurrency=4'));
+    expect(nodeSteps.first, contains('--test-concurrency=3'));
     expect(nodeSteps.last, contains('node --test test/b_test.mjs'));
   });
-  test('agent lane invokes each shard separately, covers isolated files, and retries only failed files', () async {
-    final fixture = await _createAgentLaneFixture();
-    addTearDown(() => _deleteAgentLaneFixture(fixture));
-    final result = await _runAgentLaneProbe(fixture, flaky: true);
-    expect(result['passed'], isTrue);
-    expect(result['failingFiles'], isEmpty);
-    expect(result['flakes'], ['agent/test/b_test.dart']);
-    final invocations = _agentTestInvocations(result);
-    final retries = invocations.where((line) {
-      final files = _filesFromAgentInvocation(line);
-      return files.length == 1 && files.single == 'test/b_test.dart';
-    }).toList();
-    expect(retries, hasLength(1));
-    expect(retries.single, contains('--concurrency 4'));
-    final isolated = invocations
-        .where((line) => line.contains('isolated_test.dart'))
-        .toList();
-    expect(isolated, hasLength(1));
-    final regular = invocations
-        .where((line) => !line.contains('isolated_test.dart') && line != retries.single)
-        .toList();
-    expect(regular, hasLength(4));
-    final allFiles = <String>[];
-    final fileSets = <String>[];
-    for (final line in regular) {
-      final files = _filesFromAgentInvocation(line);
-      expect(files, isNotEmpty);
-      expect(files.any((file) => file.contains('isolated_test.dart')), isFalse);
-      expect(line, contains('--concurrency 4'));
-      allFiles.addAll(files);
-      fileSets.add(files.join(','));
-    }
-    expect(allFiles.toSet(), {
-      'test/a_test.dart',
-      'test/b_test.dart',
-      'test/c_test.dart',
-      'test/d_test.dart',
-      'test/e_test.dart',
-      'test/f_test.dart',
-      'test/g_test.dart',
-      'test/h_test.dart',
-    });
-    expect(allFiles, hasLength(8));
-    expect(fileSets.toSet(), hasLength(4));
-    final isolatedFiles = _filesFromAgentInvocation(isolated.single);
-    expect(isolatedFiles, ['test/isolated_test.dart']);
-    expect(isolated.single, contains('--concurrency 1'));
-    final jsonPaths = invocations.map((line) {
-      const marker = '--file-reporter json:';
-      return line.substring(line.indexOf(marker) + marker.length).trim();
-    }).toList();
-    expect(jsonPaths.toSet(), hasLength(jsonPaths.length));
-  });
+  test(
+    'agent lane invokes each shard separately, covers isolated files, and retries only failed files',
+    () async {
+      final fixture = await _createAgentLaneFixture();
+      addTearDown(() => _deleteAgentLaneFixture(fixture));
+      final result = await _runAgentLaneProbe(fixture, flaky: true);
+      expect(result['passed'], isTrue);
+      expect(result['failingFiles'], isEmpty);
+      expect(result['flakes'], ['agent/test/b_test.dart']);
+      final invocations = _agentTestInvocations(result);
+      final retries = invocations.where((line) {
+        final files = _filesFromAgentInvocation(line);
+        return files.length == 1 && files.single == 'test/b_test.dart';
+      }).toList();
+      expect(retries, hasLength(1));
+      expect(retries.single, contains('--concurrency 3'));
+      final isolated = invocations
+          .where((line) => line.contains('isolated_test.dart'))
+          .toList();
+      expect(isolated, hasLength(1));
+      final regular = invocations
+          .where(
+            (line) =>
+                !line.contains('isolated_test.dart') && line != retries.single,
+          )
+          .toList();
+      expect(regular, hasLength(4));
+      final allFiles = <String>[];
+      final fileSets = <String>[];
+      for (final line in regular) {
+        final files = _filesFromAgentInvocation(line);
+        expect(files, isNotEmpty);
+        expect(
+          files.any((file) => file.contains('isolated_test.dart')),
+          isFalse,
+        );
+        expect(line, contains('--concurrency 3'));
+        allFiles.addAll(files);
+        fileSets.add(files.join(','));
+      }
+      expect(allFiles.toSet(), {
+        'test/a_test.dart',
+        'test/b_test.dart',
+        'test/c_test.dart',
+        'test/d_test.dart',
+        'test/e_test.dart',
+        'test/f_test.dart',
+        'test/g_test.dart',
+        'test/h_test.dart',
+      });
+      expect(allFiles, hasLength(8));
+      expect(fileSets.toSet(), hasLength(4));
+      final isolatedFiles = _filesFromAgentInvocation(isolated.single);
+      expect(isolatedFiles, ['test/isolated_test.dart']);
+      expect(isolated.single, contains('--concurrency 1'));
+      final jsonPaths = invocations.map((line) {
+        const marker = '--file-reporter json:';
+        return line.substring(line.indexOf(marker) + marker.length).trim();
+      }).toList();
+      expect(jsonPaths.toSet(), hasLength(jsonPaths.length));
+    },
+  );
 
   test('client lane orders setup before shards, reuses --no-pub, and retries '
       'with a fresh report', () async {
@@ -723,17 +743,20 @@ void main() {
     expect(_clientTestInvocations(result), isEmpty);
   });
 
-  test('client lane runs no test after failed localization generation', () async {
-    final fixture = await _createClientLaneFixture();
-    addTearDown(() => _deleteClientLaneFixture(fixture));
-    final result = await _runClientLaneProbe(
-      fixture,
-      environment: {'FAKE_FLUTTER_GEN_FAIL': '1'},
-    );
-    expect(result['passed'], isFalse);
-    expect(result['failingFiles'], contains('client/gen-l10n'));
-    expect(_clientTestInvocations(result), isEmpty);
-  });
+  test(
+    'client lane runs no test after failed localization generation',
+    () async {
+      final fixture = await _createClientLaneFixture();
+      addTearDown(() => _deleteClientLaneFixture(fixture));
+      final result = await _runClientLaneProbe(
+        fixture,
+        environment: {'FAKE_FLUTTER_GEN_FAIL': '1'},
+      );
+      expect(result['passed'], isFalse);
+      expect(result['failingFiles'], contains('client/gen-l10n'));
+      expect(_clientTestInvocations(result), isEmpty);
+    },
+  );
 
   test('file-shard executor stops starting shards after a failure when '
       'asked', () async {
@@ -759,106 +782,118 @@ void main() {
     expect(outcomes.single.passed, isFalse);
   });
 
-  test('file-shard executor drains a live sibling when a callback throws', () async {
-    final started = <int>[];
-    final siblingStarted = Completer<void>();
-    final release = Completer<void>();
-    final executor = TestShardExecutor(
-      maxConcurrency: 2,
-      runShard: (plan) async {
-        started.add(plan.index);
-        if (plan.index == 0) throw StateError('boom');
-        siblingStarted.complete();
-        await release.future;
-        return const TestQueueShardRetryOutcome(passed: true);
-      },
-    );
-    Object? error;
-    final drained = executor
-        .run([
-          for (var index = 0; index < 3; index++)
-            TestShardPlan(index: index, label: 's$index', files: ['f$index']),
-        ])
-        .then<List<TestQueueShardRetryOutcome>>(
-          (value) => value,
-          onError: (Object caught) {
-            error = caught;
-            return const <TestQueueShardRetryOutcome>[];
-          },
-        );
-    var completed = false;
-    unawaited(drained.whenComplete(() => completed = true));
-    await siblingStarted.future;
-    await Future<void>.delayed(const Duration(milliseconds: 20));
-    expect(completed, isFalse);
-    release.complete();
-    await drained;
-    expect(error, isA<StateError>());
-    expect(started, [0, 1]);
-  });
+  test(
+    'file-shard executor drains a live sibling when a callback throws',
+    () async {
+      final started = <int>[];
+      final siblingStarted = Completer<void>();
+      final release = Completer<void>();
+      final executor = TestShardExecutor(
+        maxConcurrency: 2,
+        runShard: (plan) async {
+          started.add(plan.index);
+          if (plan.index == 0) throw StateError('boom');
+          siblingStarted.complete();
+          await release.future;
+          return const TestQueueShardRetryOutcome(passed: true);
+        },
+      );
+      Object? error;
+      final drained = executor
+          .run([
+            for (var index = 0; index < 3; index++)
+              TestShardPlan(index: index, label: 's$index', files: ['f$index']),
+          ])
+          .then<List<TestQueueShardRetryOutcome>>(
+            (value) => value,
+            onError: (Object caught) {
+              error = caught;
+              return const <TestQueueShardRetryOutcome>[];
+            },
+          );
+      var completed = false;
+      unawaited(drained.whenComplete(() => completed = true));
+      await siblingStarted.future;
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(completed, isFalse);
+      release.complete();
+      await drained;
+      expect(error, isA<StateError>());
+      expect(started, [0, 1]);
+    },
+  );
 
-  test('file-shard executor overlaps shards up to its cap and drains all', () async {
-    final started = <int>[];
-    final active = <int>{};
-    final releases = <int, Completer<void>>{};
-    final twoStarted = Completer<void>();
-    final threeStarted = Completer<void>();
-    var peak = 0;
-    final executor = TestShardExecutor(
-      maxConcurrency: 2,
-      runShard: (plan) async {
-        started.add(plan.index);
-        active.add(plan.index);
-        if (active.length > peak) peak = active.length;
-        if (active.length == 2 && !twoStarted.isCompleted) twoStarted.complete();
-        if (active.length == 2 && started.contains(2) && !threeStarted.isCompleted) {
-          threeStarted.complete();
-        }
-        final release = Completer<void>();
-        releases[plan.index] = release;
-        await release.future;
-        active.remove(plan.index);
-        return const TestQueueShardRetryOutcome(passed: true);
-      },
-    );
-    final future = executor.run([
-      for (var index = 0; index < 3; index++)
-        TestShardPlan(index: index, label: 's$index', files: ['f$index']),
-    ]);
-    await twoStarted.future;
-    expect(started, [0, 1]);
-    releases[1]!.complete();
-    await threeStarted.future;
-    expect(started, [0, 1, 2]);
-    expect(peak, 2);
-    releases[0]!.complete();
-    releases[2]!.complete();
-    final outcomes = await future;
-    expect(outcomes, hasLength(3));
-    expect(active, isEmpty);
-  });
+  test(
+    'file-shard executor overlaps shards up to its cap and drains all',
+    () async {
+      final started = <int>[];
+      final active = <int>{};
+      final releases = <int, Completer<void>>{};
+      final twoStarted = Completer<void>();
+      final threeStarted = Completer<void>();
+      var peak = 0;
+      final executor = TestShardExecutor(
+        maxConcurrency: 2,
+        runShard: (plan) async {
+          started.add(plan.index);
+          active.add(plan.index);
+          if (active.length > peak) peak = active.length;
+          if (active.length == 2 && !twoStarted.isCompleted)
+            twoStarted.complete();
+          if (active.length == 2 &&
+              started.contains(2) &&
+              !threeStarted.isCompleted) {
+            threeStarted.complete();
+          }
+          final release = Completer<void>();
+          releases[plan.index] = release;
+          await release.future;
+          active.remove(plan.index);
+          return const TestQueueShardRetryOutcome(passed: true);
+        },
+      );
+      final future = executor.run([
+        for (var index = 0; index < 3; index++)
+          TestShardPlan(index: index, label: 's$index', files: ['f$index']),
+      ]);
+      await twoStarted.future;
+      expect(started, [0, 1]);
+      releases[1]!.complete();
+      await threeStarted.future;
+      expect(started, [0, 1, 2]);
+      expect(peak, 2);
+      releases[0]!.complete();
+      releases[2]!.complete();
+      final outcomes = await future;
+      expect(outcomes, hasLength(3));
+      expect(active, isEmpty);
+    },
+  );
 
-  test('file-shard executor returns plan order after out-of-order completion', () async {
-    final executor = TestShardExecutor(
-      maxConcurrency: 3,
-      runShard: (plan) async {
-        await Future<void>.delayed(Duration(milliseconds: 3 - plan.index));
-        return TestQueueShardRetryOutcome(
-          passed: true,
-          flakes: ['flake-${plan.index}'],
-        );
-      },
-    );
-    final outcomes = await executor.run([
-      for (var index = 0; index < 3; index++)
-        TestShardPlan(index: index, label: 's$index', files: ['f$index']),
-    ]);
-    expect(outcomes.map((outcome) => outcome.flakes.single), [
-      'flake-0',
-      'flake-1',
-      'flake-2',
-    ]);
-  });
+  test(
+    'file-shard executor returns plan order after out-of-order completion',
+    () async {
+      final executor = TestShardExecutor(
+        maxConcurrency: 3,
+        runShard: (plan) async {
+          await Future<void>.delayed(Duration(milliseconds: 3 - plan.index));
+          return TestQueueShardRetryOutcome(
+            passed: true,
+            flakes: ['flake-${plan.index}'],
+          );
+        },
+      );
+      final outcomes = await executor.run([
+        for (var index = 0; index < 3; index++)
+          TestShardPlan(index: index, label: 's$index', files: ['f$index']),
+      ]);
+      expect(outcomes.map((outcome) => outcome.flakes.single), [
+        'flake-0',
+        'flake-1',
+        'flake-2',
+      ]);
+    },
+  );
 
   test('file-shard executor drains every shard after a failure', () async {
     final started = <int>[];
@@ -878,11 +913,7 @@ void main() {
         TestShardPlan(index: index, label: 's$index', files: ['f$index']),
     ]);
     expect(started, [0, 1, 2]);
-    expect(outcomes.map((outcome) => outcome.passed), [
-      false,
-      true,
-      true,
-    ]);
+    expect(outcomes.map((outcome) => outcome.passed), [false, true, true]);
   });
 
   test('file-shard plans skip empty partitions and keep exact coverage', () {

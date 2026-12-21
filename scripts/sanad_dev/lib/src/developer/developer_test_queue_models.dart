@@ -300,40 +300,91 @@ class TestQueueShardExecution {
     required this.concurrency,
     required this.nice,
     this.runLanesSequentially = false,
+    this.waitReason,
   });
 
   final int concurrency;
   final int nice;
   final bool runLanesSequentially;
 
+  /// Set when admission denied the work: [concurrency] is zero and no test may
+  /// start until a later sample admits.
+  final String? waitReason;
+
   bool get useNice => nice > 0;
+
+  bool get denied => waitReason != null;
 }
 
-/// Samples machine capacity once for a job so a queue's own shards cannot make
-/// later admission decisions look loaded.
+/// Maps an admission decision to the queue's lane execution budget.
+///
+/// [TestQueueShardExecution.concurrency] is the admitted worker count; lanes
+/// run concurrently only when more than one run was admitted, and a denial
+/// carries the wait reason with zero concurrency instead of a forced minimum.
+TestQueueShardExecution testQueueShardExecutionFromAdmission(
+  TestAdmissionDecision decision,
+) {
+  if (!decision.admitted) {
+    return TestQueueShardExecution(
+      concurrency: 0,
+      nice: 0,
+      runLanesSequentially: true,
+      waitReason: decision.waitReason ?? 'no-capacity',
+    );
+  }
+  return TestQueueShardExecution(
+    concurrency: decision.workers,
+    nice: 0,
+    runLanesSequentially: decision.runs < 2,
+  );
+}
+
+/// Samples machine capacity for one job and freezes its admission grant.
+///
+/// Each resolve before a grant samples again, so a waiting request may react
+/// to changed capacity; once admitted, the decision is immutable.
 class TestQueueExecutionAdmission {
   TestQueueExecutionAdmission({
     required TestQueueSystemCapacity Function() readCapacity,
-  }) : _readCapacity = readCapacity;
+    TestAdmissionCostTable costTable = testAdmissionDefaultCostTable,
+    List<TestAdmissionProposal> proposals = const [
+      TestAdmissionProposal(kind: 'client'),
+    ],
+    TestAdmissionReservation reservations = const TestAdmissionReservation(),
+    int? ceiling,
+    void Function(String message)? log,
+  }) : _readCapacity = readCapacity,
+       _costTable = costTable,
+       _proposals = proposals,
+       _reservations = reservations,
+       _ceiling = ceiling,
+       _log = log;
 
   final TestQueueSystemCapacity Function() _readCapacity;
-  TestQueueShardExecution? _decision;
+  final TestAdmissionCostTable _costTable;
+  final List<TestAdmissionProposal> _proposals;
+  final TestAdmissionReservation _reservations;
+  final int? _ceiling;
+  final void Function(String message)? _log;
+  TestAdmissionDecision? _grant;
   int _reads = 0;
 
   int get reads => _reads;
 
-  TestQueueShardExecution resolve() {
-    final existing = _decision;
+  TestAdmissionDecision resolve() {
+    final existing = _grant;
     if (existing != null) return existing;
     _reads++;
     final capacity = _readCapacity();
-    final decision = chooseTestQueueShardExecution(
-      cpuCores: capacity.cpuCores,
-      loadAverage: capacity.loadAverage,
-      freeMemoryBytes: capacity.freeMemoryBytes,
-      totalMemoryBytes: capacity.totalMemoryBytes,
+    final decision = decideTestAdmission(
+      capacity: capacity,
+      costTable: _costTable,
+      reservations: _reservations,
+      proposals: _proposals,
+      ceiling: _ceiling,
     );
-    _decision = decision;
+    _log?.call(decision.describe());
+    if (decision.admitted) _grant = decision;
     return decision;
   }
 }
@@ -451,33 +502,29 @@ List<String> parseTestQueueNodeTestFailures(
   return failed.toList()..sort();
 }
 
-/// Chooses shard concurrency from current machine capacity.
+/// Chooses the queue's lane execution budget from one capacity reading.
 ///
-/// An idle machine runs at full concurrency; a loaded or memory-constrained
-/// machine runs one test worker under `nice 10`.
+/// The admission decision replaces the old load/free-memory thresholds: it
+/// applies the locked reserve formula and the cost table, admits no minimum of
+/// one, and reports a wait reason instead of forcing a worker when nothing
+/// fits.
 TestQueueShardExecution chooseTestQueueShardExecution({
   required int cpuCores,
   required double loadAverage,
   required int freeMemoryBytes,
   required int totalMemoryBytes,
 }) {
-  final cores = cpuCores < 1 ? 1 : cpuCores;
-  final idleLoadThreshold = (cores * 0.5) < 1.0 ? 1.0 : cores * 0.5;
-  final memoryConstrained =
-      totalMemoryBytes > 0 &&
-      (freeMemoryBytes / totalMemoryBytes) < 0.15;
-  final busy = loadAverage >= idleLoadThreshold || memoryConstrained;
-  if (busy) {
-    return const TestQueueShardExecution(concurrency: 1, nice: 10);
-  }
-  if (loadAverage >= 1.0) {
-    return TestQueueShardExecution(
-      concurrency: cores,
-      nice: 0,
-      runLanesSequentially: true,
-    );
-  }
-  return TestQueueShardExecution(concurrency: cores, nice: 0);
+  final decision = decideTestAdmission(
+    capacity: TestQueueSystemCapacity(
+      cpuCores: cpuCores,
+      loadAverage: loadAverage,
+      freeMemoryBytes: freeMemoryBytes,
+      totalMemoryBytes: totalMemoryBytes,
+    ),
+    costTable: testAdmissionDefaultCostTable,
+    proposals: const [TestAdmissionProposal(kind: 'client')],
+  );
+  return testQueueShardExecutionFromAdmission(decision);
 }
 
 class TestQueueFlake {
@@ -493,4 +540,3 @@ class TestQueueFlake {
     file: json['file']?.toString() ?? '',
   );
 }
-
