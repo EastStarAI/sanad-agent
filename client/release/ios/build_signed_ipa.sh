@@ -184,10 +184,16 @@ if granted is None:
         " regenerate it after enabling the App ID capability"
     )
 
-if not signed.get("aps-environment"):
+if signed.get("aps-environment") != "production":
     failures.append(
-        "the signed app claims no aps-environment; enable Push Notifications"
-        " on the App ID and regenerate the provisioning profile"
+        "the signed app must claim aps-environment=production; enable Push"
+        " Notifications on the App ID and export with the App Store profile"
+    )
+
+if embedded.get("Entitlements", {}).get("aps-environment") != "production":
+    failures.append(
+        "the embedded provisioning profile must grant aps-environment=production;"
+        " regenerate the App Store profile after enabling Push Notifications"
     )
 
 embedded_name = embedded.get("Name")

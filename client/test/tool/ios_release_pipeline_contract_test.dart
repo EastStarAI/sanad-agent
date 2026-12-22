@@ -29,15 +29,6 @@ void main() {
     );
     expect(scriptBody, contains('com.apple.developer.associated-domains'));
     expect(scriptBody, contains('ios/Runner/Runner.entitlements'));
-    expect(
-      scriptBody,
-      contains('aps-environment'),
-      reason:
-          'A signed IPA without the Push entitlement can never receive an APNs '
-          'notification, and the export drops it as silently as it drops the '
-          'Associated Domains entitlement.',
-    );
-
     final entitlements = File('ios/Runner/Runner.entitlements').readAsStringSync();
     expect(
       entitlements,
@@ -98,6 +89,54 @@ void main() {
   });
 
   test(
+    'the Store IPA verifier requires production APNs on the app and profile',
+    () async {
+      // Run only the plist verifier, without building or signing anything.
+      final script = File('release/ios/build_signed_ipa.sh').readAsStringSync();
+      final verifier = script.split("\"\$expected_profile\" <<'PY'\n").last.split('\nPY\n').first;
+      const requested = 'ios/Runner/Runner.entitlements';
+      final source = File(requested).readAsStringSync();
+      final fixtures = await Directory.systemTemp.createTemp('ios-push-');
+      addTearDown(() => fixtures.delete(recursive: true));
+      final signed = File('${fixtures.path}/signed.plist');
+      final profile = File('${fixtures.path}/profile.plist');
+      const name = 'Sanad App Store Push';
+      for (final (claim, grant, rejected) in const [
+        ('production', 'production', null),
+        (null, 'production', 'signed app'),
+        ('development', 'production', 'signed app'),
+        ('production', null, 'embedded provisioning profile'),
+        ('production', 'development', 'embedded provisioning profile'),
+      ]) {
+        String withEnvironment(String? environment) => source.replaceFirst(
+          '<key>aps-environment</key>\n\t<string>development</string>',
+          environment == null ? '' : '<key>aps-environment</key><string>$environment</string>',
+        );
+        await signed.writeAsString(withEnvironment(claim));
+        final profileEntitlements = withEnvironment(grant).split('<plist version="1.0">').last.split('</plist>').first;
+        await profile.writeAsString(
+          '<plist version="1.0"><dict><key>Name</key><string>$name</string>'
+          '<key>Entitlements</key>$profileEntitlements</dict></plist>',
+        );
+        final result = await Process.run('python3', [
+          '-c',
+          verifier,
+          signed.path,
+          profile.path,
+          requested,
+          name,
+        ]);
+        expect(result.exitCode, rejected == null ? 0 : 1, reason: 'App: $claim; profile: $grant; ${result.stderr}');
+        if (rejected != null) {
+          expect(result.stderr, contains(rejected));
+          expect(result.stderr, contains('aps-environment'));
+        }
+      }
+    },
+    skip: Platform.isWindows ? 'The iOS verifier runs on POSIX.' : false,
+  );
+
+  test(
     'the shipped builder accepts the key=value form the workflows use',
     () async {
       final result = await Process.run('bash', [
@@ -114,8 +153,6 @@ void main() {
       expect(result.stderr, contains('Missing export options'));
       expect(result.stderr, isNot(contains('Unknown argument')));
     },
-    skip: Platform.isWindows
-        ? 'The builder is a Bash script exercised on POSIX runners.'
-        : false,
+    skip: Platform.isWindows ? 'The builder is a Bash script exercised on POSIX runners.' : false,
   );
 }
