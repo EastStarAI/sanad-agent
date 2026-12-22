@@ -1,8 +1,8 @@
 ---
 title: "721: right panel foundation, phone presentation and Conversation details"
 status: "todo"
-current_gate: "G1"
-remaining_estimate: "100%"
+current_gate: "G2"
+remaining_estimate: "80%"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
 depends_on: "none"
@@ -65,10 +65,10 @@ This task lands alone on `main`.
 ## Gates
 
 ### G1 - Tab model and controller
-- [ ] **Red:** open two tabs of one kind, activate, close the active one, close the last one; ids stable; file tabs dedupe by path.
-- [ ] **Implement:** tab model, controller, registry.
-- [ ] **Green:** controller unit test.
-- [ ] **Commit:** `feat(721): add the right panel tab controller`.
+- [x] **Red:** open two tabs of one kind, activate, close the active one, close the last one; ids stable; file tabs dedupe by path.
+- [x] **Implement:** tab model, controller, registry.
+- [x] **Green:** controller unit test.
+- [x] **Commit:** `feat(721): add the right panel tab controller`.
 
 ### G2 - Host, width budget and boundary
 - [ ] **Red:** with a 300 px pinned sidebar at 1350 px the panel is 380 and the conversation >= 360; at the boundary it is 380, then 320, then the sheet; at 900 the composition owner decides (no host inside a Row that is not built); a closed panel yields exactly today's Row children; RTL puts the dock on the physical left.
