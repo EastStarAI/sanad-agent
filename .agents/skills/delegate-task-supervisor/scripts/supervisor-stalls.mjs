@@ -185,20 +185,27 @@ export function queueStallVerdict({ manifest, state, snapshot, now = Date.now(),
     : (queuedAtMs == null ? launchRetryAtMs : Math.max(queuedAtMs, launchRetryAtMs));
   const queuedForMs = stallReferenceMs == null ? null : Math.max(0, now - stallReferenceMs);
   const thresholdMs = queuedStallThreshold(manifest);
+  // A task waiting for its `startAfter` task is queued by design, not stuck:
+  // no seat is free for it to take, and its position is the honest report.
+  const waitsFor = state?.startAfter ?? null;
   const slotFull = maxConcurrency != null && active >= maxConcurrency;
   const holders = slotHolders(manifest);
   const frozen = slotFull && holders.length > 0 && holders.every((holder) => holderIsGone(holder, isAlive));
-  const reason = scheduledBackoff
-    ? 'launch_backoff'
-    : (frozen ? 'slots_frozen' : (slotFull ? 'awaiting_slot' : 'launch_pending'));
+  const reason = waitsFor
+    ? 'start_after'
+    : (scheduledBackoff
+      ? 'launch_backoff'
+      : (frozen ? 'slots_frozen' : (slotFull ? 'awaiting_slot' : 'launch_pending')));
   const overdue = queuedForMs != null && queuedForMs >= thresholdMs;
-  const reasonText = reason === 'launch_backoff'
-    ? `waiting for scheduled launch backoff until ${launchRetryAt} (${counts})`
-    : (reason === 'slots_frozen'
-      ? `every concurrency slot is held by a task whose process is gone (${counts})`
-      : (reason === 'awaiting_slot'
-        ? `waiting for a concurrency slot (${counts})`
-        : `slot is free but the task is not launched yet (${counts})`));
+  const reasonText = waitsFor
+    ? `waits for ${waitsFor} (${counts})`
+    : (reason === 'launch_backoff'
+      ? `waiting for scheduled launch backoff until ${launchRetryAt} (${counts})`
+      : (reason === 'slots_frozen'
+        ? `every concurrency slot is held by a task whose process is gone (${counts})`
+        : (reason === 'awaiting_slot'
+          ? `waiting for a concurrency slot (${counts})`
+          : `slot is free but the task is not launched yet (${counts})`)));
   return {
     reason,
     reasonText,
@@ -209,8 +216,9 @@ export function queueStallVerdict({ manifest, state, snapshot, now = Date.now(),
     launchRetryAt,
     holdsSlot: slotFull,
     frozen,
-    // A just-queued task is not late yet, waiting for a busy slot never is, and
-    // a scheduled launch backoff is an explicit wait rather than a stuck queue.
-    stalled: overdue && reason !== 'awaiting_slot' && reason !== 'launch_backoff',
+    // A just-queued task is not late yet, waiting for a busy slot never is,
+    // a scheduled launch backoff is an explicit wait rather than a stuck
+    // queue, and a start-after waiter is queued by design.
+    stalled: !waitsFor && overdue && reason !== 'awaiting_slot' && reason !== 'launch_backoff',
   };
 }

@@ -15,6 +15,7 @@
 //    slot from the queue in order and respects a pending launch backoff.
 
 import { closeSync, existsSync, openSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 
 import { TERMINAL_STATUSES } from '../supervisor-events.mjs';
 import { parseIsoMillis, readResultDigest, writeJsonAtomic } from '../supervisor-core.mjs';
@@ -532,6 +533,27 @@ function lastDiagnosticLine(path) {
     }
   };
 
+  // A task that names an earlier task with `startAfter` starts only after it
+  // completed and the first line of its report says READY; the report is the
+  // REPORT.md beside the named task's brief. Any other end starts nothing.
+  const startAfterVerdict = (task) => {
+    if (!task.startAfter) return { ready: true };
+    const named = ctx.manifest.tasks[task.startAfter];
+    if (!named) return { ready: false, ended: true, reason: 'missing_task' };
+    if (!TERMINAL_STATUSES.has(named.status) && named.status !== 'blocked') return { ready: false };
+    if (named.status !== 'completed') return { ready: false, ended: true, reason: named.status };
+    const brief = ctx.taskMap.get(task.startAfter)?.briefPath ?? null;
+    let first = null;
+    if (brief) {
+      try {
+        first = readFileSync(join(dirname(brief), 'REPORT.md'), 'utf8')
+          .split(/\r?\n/).find((line) => line.trim()) ?? null;
+      } catch {}
+    }
+    if (first && /^READY\b/.test(first.trim())) return { ready: true };
+    return { ready: false, ended: true, reason: first ? 'not_ready' : 'no_report' };
+  };
+
   function launchAvailable() {
     if (ctx.handingOver) return;
     for (const task of ctx.taskList) {
@@ -542,6 +564,23 @@ function lastDiagnosticLine(path) {
         // early would turn every other settlement into a retry bypass.
         const retryAt = parseIsoMillis(taskState.launchRetryAt);
         if (retryAt != null && retryAt > clockNowMs()) continue;
+        const verdict = startAfterVerdict(task);
+        if (!verdict.ready) {
+          // One event per end of the named task and per waiter attempt, not one
+          // per settlement: the coordinator is told once and the waiter stays
+          // queued for his call.
+          const attempt = ctx.manifest.tasks[task.startAfter]?.attempt ?? 1;
+          const marker = `${attempt}:${taskState.attempt ?? 1}`;
+          if (verdict.ended && taskState.startAfterWarned !== marker) {
+            taskState.startAfterWarned = marker;
+            ctx.notice(task, 'start_after_unmet', {
+              startAfter: task.startAfter,
+              reason: verdict.reason,
+              attempt,
+            });
+          }
+          continue;
+        }
         launchTask(task);
       }
     }

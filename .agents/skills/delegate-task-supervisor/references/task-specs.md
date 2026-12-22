@@ -199,6 +199,14 @@ short cause. Collected lines are capped at 400 characters and the report at
 
 A spec derived from the writer's task resets every task-specific path (`workspace`, execution root, out-dir, brief, result): the supervisor refuses a reviewer or tester task whose `workspace`, `spawnCwd` or `--execution-root` is the writer's worktree (`belongs to task <id>`, `--execution-root must match task workspace`). Set the reviewer's or tester's `workspace`, `spawnCwd` and `--execution-root` to its own out-dir, and name the writer worktree in its brief by absolute path to read and test; a D56 `review:` repair commits there.
 
+## Starting after another task
+
+A task may carry `startAfter: "<task-id>"`, the id of an earlier task of the same run. The allowed length is one hop - a writer, then one or two reviewers naming it - so the named task must not itself carry `startAfter`; an unknown id, a self reference, or a circle is refused when `start`, `add`, or `enqueue` validates the spec.
+
+The waiter keeps its queue position and takes no concurrency seat until the named task is `completed` and the first non-empty line of its report says `READY`. The report is `REPORT.md` in the directory of the named task's brief (`briefPath`), so a writer's brief and report live together. `status` and `enqueue` report it as `waits for <task>`, and no queued stall is raised for it.
+
+Any other end - failed, cancelled, blocked, no report, or another first line - starts nothing. The waiter stays `queued` and one actionable `start_after_unmet` journal event names the reason; the coordinator can cancel it, change the named task with `continue`, or enqueue a changed spec. Because the gate is read from the persisted task list and manifest, it survives a supervisor restart and a handover. A later `continue` of the named task is judged by its newest attempt, and the waiter starts once.
+
 ## Relay argument validation
 
 Build relay arguments from the loaded delegate skill. The supervisor treats non-Sanad relay arguments as opaque, with one exception: a `claude` task must declare the isolation boundary it already models — `--brief` (an existing absolute file), `--cd` (absolute, canonical equal to the task workspace), and `--out-dir` (absolute) — so a supervised Claude task cannot edit a checkout the run does not own and always publishes `result.json` and `events.jsonl` inside its artifact root. Every other Claude relay flag stays opaque. For Sanad it validates only the required machine-contract flags and workspace boundary. Commands are spawned directly except that Windows `.cmd`/`.bat` wrappers require Node's shell mode after shell metacharacters have been rejected. Keep secrets out of briefs, arguments, specs, and logs.

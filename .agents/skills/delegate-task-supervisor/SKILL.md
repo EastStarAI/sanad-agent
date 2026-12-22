@@ -120,6 +120,15 @@ node "<skill-dir>/scripts/supervisor.mjs" enqueue \
   --spec <additional-tasks.json>
 ```
 
+**Start after another task.** A task spec may set `startAfter` to the id of an
+earlier task of the same run - writer, then one or two reviewers; a task that
+waits cannot be named, and an unknown id or a circle is refused at `start` and
+`enqueue`. It keeps its queue place without taking a seat until that task is
+`completed` with `READY` as the first line of its `REPORT.md` beside its brief;
+status shows `waits for <task>`. Any other end starts nothing and journals one
+actionable `start_after_unmet` event: cancel it, change it, or continue the
+named task. The wait survives a restart or handover.
+
 ### 4.3. Explicit close (`close`)
 
 When all implementation and review tasks are finished, explicitly close the run. Closing stops accepting new tasks and drains running/queued tasks before the worker completes:

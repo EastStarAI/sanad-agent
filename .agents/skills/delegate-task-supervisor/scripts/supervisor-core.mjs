@@ -282,6 +282,9 @@ export function publicTask(task, runDir, initialStatus = 'queued') {
     // forwards them to the machine's card hook and knows nothing else about them.
     cards: task.cards ?? [],
     role: task.role ?? null,
+    // The task whose end this one waits for; `status` reports it as
+    // `waits for <task>` instead of a queued stall.
+    startAfter: task.startAfter ?? null,
     pid: null,
     startedAt: null,
     finishedAt: null,

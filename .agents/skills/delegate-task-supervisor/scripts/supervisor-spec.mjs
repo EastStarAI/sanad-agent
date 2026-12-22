@@ -81,6 +81,13 @@ function validateTask(item, existingIds = new Set()) {
     autoRetry = item.autoRetry;
   }
 
+  // A task may start only after an earlier task of the same run. The id is
+  // checked against the whole submission (and the run) in validateSpec.
+  const startAfter = item.startAfter ?? null;
+  if (startAfter != null && (typeof startAfter !== 'string' || !TASK_ID.test(startAfter))) {
+    fail(`task ${item.id} startAfter must be a task id`);
+  }
+
   // `sourceRoot` is the Sanad source/spawn-root contract: it separates the
   // source checkout that provides the development CLI from the delegated
   // execution root (task.workspace / --execution-root). It is valid only for
@@ -405,6 +412,7 @@ function validateTask(item, existingIds = new Set()) {
     // `null` inherits the run's auto-retry default; `false` opts one task out
     // of a run that enabled it.
     autoRetry,
+    startAfter,
     // Remote `sanad-client` tasks capture their result envelope from the relayed
     // stdout and derive both artifact paths inside the run directory.
     remote: remoteDevice != null,
@@ -442,6 +450,22 @@ export function validateSpec(raw, existingTasks = null, runContext = {}) {
     ids.add(task.id);
     return task;
   });
+  // `startAfter` is one short hop - writer, then reviewer - so the named task
+  // must exist in this run and may not wait itself; a circle is refused by name.
+  const byId = new Map([...owners, ...tasks.map((task) => [task.id, task])]);
+  for (const task of tasks) {
+    if (!task.startAfter) continue;
+    const chain = [];
+    let cursor = byId.get(task.startAfter);
+    if (!cursor) fail(`task ${task.id} startAfter names unknown task ${task.startAfter}`);
+    while (cursor && cursor.startAfter) {
+      if (chain.includes(cursor.id)) break;
+      chain.push(cursor.id);
+      cursor = byId.get(cursor.startAfter);
+    }
+    if (chain.includes(task.id)) fail(`task ${task.id} startAfter forms a circle`);
+    if (chain.length) fail(`task ${task.id} startAfter names task ${task.startAfter}, which itself waits`);
+  }
   // Admission is complete and this stays read-only: the caller's brief must
   // already carry its role's load-first block, and the supervisor never writes
   // one. A refusal leaves every brief byte for byte unchanged.
