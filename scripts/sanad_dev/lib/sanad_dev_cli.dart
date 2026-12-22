@@ -59,6 +59,8 @@ part 'src/developer/developer_test_queue_cli_usage.dart';
 part 'src/developer/developer_test_queue_disk.dart';
 part 'src/developer/developer_test_queue_docs_commands.dart';
 part 'src/developer/developer_test_queue_graph.dart';
+part 'src/developer/developer_test_queue_graph_output_tree.dart';
+part 'src/developer/developer_test_queue_graph_paths.dart';
 part 'src/developer/developer_test_queue_graph_process.dart';
 part 'src/developer/developer_test_queue_job.dart';
 part 'src/developer/developer_test_queue_lane_context.dart';
