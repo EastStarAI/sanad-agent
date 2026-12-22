@@ -17,18 +17,7 @@ class QueuedSendAdmission {
   /// Whether a durable row belongs to this request after the decision.
   final bool durable;
 
-  /// Whether the accepted message was handed to execution (or replaced a
-  /// parked owner), so the caller must not treat it as a queued wait.
-  final bool handedOff;
-
-  const QueuedSendAdmission._(
-    this.outcome, {
-    this.durable = true,
-    this.handedOff = false,
-  });
-
-  QueuedSendAdmission withHandedOff(bool value) =>
-      QueuedSendAdmission._(outcome, durable: durable, handedOff: value);
+  const QueuedSendAdmission._(this.outcome, {this.durable = true});
 
   const QueuedSendAdmission.replaced() : this._(QueuedSendOutcome.replaced);
 
@@ -60,7 +49,6 @@ class SessionSendAdmissionCoordinator {
   final PersistedRuntimeStateRepository? Function() _getPersistedState;
   final SessionCommandOutcomePublisher _outcomePublisher;
   final bool Function(String sessionId) _isSessionBusy;
-  final bool Function(String sessionId) _hasPendingCancellation;
   final void Function(String sessionId) _drainNextQueuedEvent;
 
   SessionSendAdmissionCoordinator({
@@ -70,7 +58,6 @@ class SessionSendAdmissionCoordinator {
     required PersistedRuntimeStateRepository? Function() getPersistedState,
     required SessionCommandOutcomePublisher outcomePublisher,
     required bool Function(String sessionId) isSessionBusy,
-    required bool Function(String sessionId) hasPendingCancellation,
     required void Function(String sessionId) drainNextQueuedEvent,
   }) : _stopCoordinator = stopCoordinator,
        _queueCoordinator = queueCoordinator,
@@ -78,7 +65,6 @@ class SessionSendAdmissionCoordinator {
        _getPersistedState = getPersistedState,
        _outcomePublisher = outcomePublisher,
        _isSessionBusy = isSessionBusy,
-       _hasPendingCancellation = hasPendingCancellation,
        _drainNextQueuedEvent = drainNextQueuedEvent;
 
   /// [publishAccepted] runs inside the chain for an accepted admission, so no
@@ -127,8 +113,7 @@ class SessionSendAdmissionCoordinator {
         if (settled) {
           const admission = QueuedSendAdmission.replaced();
           publishAccepted(admission);
-          _drainNextQueuedEvent(sessionId);
-          return admission.withHandedOff(true);
+          return admission;
         }
         // Request-correlated refusal: nothing was queued, no stopped event.
         _outcomePublisher.steerRejected(
@@ -153,12 +138,7 @@ class SessionSendAdmissionCoordinator {
       );
       final admission = QueuedSendAdmission.enqueued(durable: queued != null);
       publishAccepted(admission);
-      // Hand off only when nothing else owns the session. A run still
-      // cancelling keeps it owned: its settlement drains the queue.
-      final handedOff =
-          !_hasPendingCancellation(sessionId) && !_isSessionBusy(sessionId);
-      if (handedOff) _drainNextQueuedEvent(sessionId);
-      return admission.withHandedOff(handedOff);
+      return admission;
     });
   }
 }

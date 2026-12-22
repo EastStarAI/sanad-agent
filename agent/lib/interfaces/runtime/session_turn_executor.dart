@@ -21,7 +21,6 @@ import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/runtime/session_title_refresher.dart';
-import 'package:sanad_agent/interfaces/runtime/run_stream_cancellation.dart';
 import 'package:sanad_agent/interfaces/runtime/stream_delta_sequencer.dart';
 import 'package:sanad_agent/interfaces/runtime/turn_event_publisher.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
@@ -40,10 +39,6 @@ class ActiveRun {
   String? _turnId;
   final AgentRunner agentRunner;
   final RunCancellationScope cancellationScope;
-  final RunStreamCancellation _streamCancellation = RunStreamCancellation();
-
-  /// The stream-subscription cancellation still in flight, if any.
-  Future<void>? get cancellationSettled => _streamCancellation.pending;
 
   /// Allocates this run's `stream_seq` values.
   ///
@@ -92,7 +87,9 @@ class ActiveRun {
     _subscriptionHandle?.release();
     _subscriptionHandle = cancellationScope.register(
       'turn_stream_subscription',
-      () => _streamCancellation.cancel(subscription),
+      () async {
+        await subscription.cancel();
+      },
     );
   }
 
@@ -120,7 +117,7 @@ class ActiveRun {
     _subscription = null;
     _subscriptionHandle?.release();
     _subscriptionHandle = null;
-    await _streamCancellation.cancel(subscription);
+    await subscription.cancel();
   }
 
   void complete() {

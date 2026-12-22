@@ -412,6 +412,30 @@ to `gitlab`. Tick a gate only in the commit that closes it.
       lane): 5625 tests in 6 m 34 s at concurrency 2; agent analyzer 8 s.
       Both green.
 
+#### G6-6 - Bounded Stop owns "still cancelling" (REVIEW-7)
+
+- [x] Coordinator decision: the bounded Stop is the only owner of "still
+      cancelling". A Send that arrives during a Stop waits on the shared
+      chain, is accepted when that Stop releases it (at settlement or at the
+      existing cleanup deadline), and then starts once.
+- [x] Removed the rejected pending-cancellation tracking
+      (`RunStreamCancellation`, the stop-coordinator map and the admission
+      gate); the executor cancels its subscription plainly again. `claimNext`
+      keeps its durable-head rule.
+- [x] `interfaces_test.dart` `stop A preserves message B received while
+      subscription cancellation waits`: the Send is no longer awaited before
+      the cancellation is released; the test proves B is neither admitted nor
+      started while the Stop owns the chain, then releases and awaits both.
+- [x] Added `a never-settling cancellation still hands off B at the bounded
+      stop deadline`: with a 50 ms stop cleanup timeout (the orchestrator now
+      takes the owner's default as an injectable value), B starts exactly once
+      after the deadline and a late settlement starts nothing.
+- [x] Verification: affected files 180 tests in 91 s wall (runner 37.3 s, 49 s
+      queue wait) with the analyzer in parallel (36 s, clean); whole agent lane
+      5626 tests in 16 m 5 s at concurrency 2 (19 m 28 s wall including 200 s
+      queue wait); net production +13/-8 against `20d41646` excluding main's
+      generated skills file.
+
 ## Live-run defects (card 63 writer round)
 
 The live run on `fix/63-failed-turn-behaviour` found three defects. Each is
