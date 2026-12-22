@@ -1,8 +1,8 @@
 ---
 title: "Supervisor card hook: task cards, role, attempt-start hook, running cards"
 status: active
-current_gate: G0
-remaining: "G0-G5"
+current_gate: G5
+remaining: "G5"
 base_branch: main
 merge_into: main
 size: L
@@ -54,39 +54,39 @@ named here.
 
 ### G0 - Task record
 
-- [ ] Confirm `178-card-hook-supervisor.md` is free with `ruby scripts/ci/check_plan_numbers.rb`.
-- [ ] Write and commit this task file.
+- [x] Confirm `178-card-hook-supervisor.md` is free with `ruby scripts/ci/check_plan_numbers.rb`.
+- [x] Write and commit this task file.
 
 ### G1 - Spec fields
 
-- [ ] `cards` (a positive integer or a list of them) and `role` are optional task fields, validated by the one spec owner: `cards` must hold positive integers (deduplicated, sorted), `role` must be one of the contract roles, and `role` is required when `cards` is set.
-- [ ] A spec without either field validates exactly as before.
-- [ ] `status` shows a task's cards and role (brief line and `--json`).
+- [x] `cards` (a positive integer or a list of them) and `role` are optional task fields, validated by the one spec owner: `cards` must hold positive integers (deduplicated, sorted), `role` must be one of the contract roles, and `role` is required when `cards` is set.
+- [x] A spec without either field validates exactly as before.
+- [x] `status` shows a task's cards and role (brief line and `--json`).
 
 ### G2 - Attempt-start hook
 
-- [ ] `start --card-hook <command>` stores the command in the manifest as the run-level hook, and the worker keeps it across a restart (manifest fallback when the flag is absent).
-- [ ] On every real attempt start (initial launch and a `continue` re-dispatch) of a task with cards, the worker calls the hook once with the contract arguments, asynchronously: never delaying or failing the launch.
-- [ ] The hook call is bounded to 20 seconds with bounded output; on timeout the direct child is killed and its pipes are destroyed, so no inherited pipe can hold the worker.
-- [ ] The hook's lines are journaled in one event; a spawn failure or timeout is recorded, never raised.
-- [ ] `watch` stays quiet for success and unchanged lines; a failed line is one low-priority actionable line naming the card.
-- [ ] Without a configured hook nothing runs and no event is written.
+- [x] `start --card-hook <command>` stores the command in the manifest as the run-level hook, and the worker keeps it across a restart (manifest fallback when the flag is absent).
+- [x] On every real attempt start (initial launch and a `continue` re-dispatch) of a task with cards, the worker calls the hook once with the contract arguments, asynchronously: never delaying or failing the launch.
+- [x] The hook call is bounded to 20 seconds with bounded output; on timeout the direct child is killed and its pipes are destroyed, so no inherited pipe can hold the worker.
+- [x] The hook's lines are journaled in one event; a spawn failure or timeout is recorded, never raised.
+- [x] `watch` stays quiet for success and unchanged lines; a failed line is one low-priority actionable line naming the card.
+- [x] Without a configured hook nothing runs and no event is written.
 
 ### G3 - Running cards
 
-- [ ] The worker writes `<run>/running-cards.txt` itself (one number per line, atomic): the union of the cards of tasks that are running or queued to run, and a card leaves when no such task names it.
-- [ ] `watch --running-cards` keeps reading that same file.
+- [x] The worker writes `<run>/running-cards.txt` itself (one number per line, atomic): the union of the cards of tasks that are running or queued to run, and a card leaves when no such task names it.
+- [x] `watch --running-cards` keeps reading that same file.
 
 ### G4 - Documentation
 
-- [ ] The skill's task-spec and event references document `cards`, `role`, the hook command, its event, and the running-cards file.
-- [ ] Supervisor `HELP` documents `--card-hook`.
-- [ ] `sanad-orchestrator` section 2 no longer makes the coordinator set the start/review statuses by hand when the task names its card and a hook is configured; finishing still never moves or closes the card.
-- [ ] Bundled-skills output regenerated.
+- [x] The skill's task-spec and event references document `cards`, `role`, the hook command, its event, and the running-cards file.
+- [x] Supervisor `HELP` documents `--card-hook`.
+- [x] `sanad-orchestrator` section 2 no longer makes the coordinator set the start/review statuses by hand when the task names its card and a hook is configured; finishing still never moves or closes the card.
+- [x] Bundled-skills output regenerated.
 
 ### G5 - Verification and delivery
 
-- [ ] Tests were written red first, then green: spec validation, hook arguments and parsing, timeout kill, journal event, watch quiet/actionable, running-cards content.
+- [x] Tests were written red first, then green: spec validation, hook arguments and parsing, timeout kill, journal event, watch quiet/actionable, running-cards content.
 - [ ] The supervisor suite runs split into parallel parts; the doc and skill checks pass.
 - [ ] Latest local `main` merged into the branch, focused tests rerun.
 - [ ] Branch pushed to `gitlab`; `REPORT.md` written.

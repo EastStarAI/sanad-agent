@@ -97,6 +97,9 @@ export const WATCH_STATUSES = new Set([
 export function isActionableEvent(event) {
   if (!event || typeof event !== 'object') return false;
   if (event.kind === 'run_completed') return false;
+  // A card hook keeps success and unchanged lines quiet: only a failed card
+  // line is worth a coordinator's attention.
+  if (event.kind === 'card_hook') return Array.isArray(event.failed) && event.failed.length > 0;
   if (event.kind && ACTIONABLE_KINDS.has(event.kind)) return true;
   return ACTIONABLE_STATUSES.has(event.to);
 }

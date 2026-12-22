@@ -29,6 +29,7 @@ import {
   writeJsonAtomic,
 } from './supervisor-core.mjs';
 import { TERMINAL_STATUSES, WATCH_EVENT_VERSION, isActionableEvent } from './supervisor-events.mjs';
+import { writeRunningCards } from './supervisor-cards.mjs';
 import { buildWatchSummaries, formatRoute, parseSizeCaps } from './supervisor-summary.mjs';
 import { createExternalEvents, parseExternalSpec } from './supervisor-external.mjs';
 
@@ -334,6 +335,12 @@ export function reconcileRun(runDir) {
       .length;
     manifest.seq = seq;
     writeJsonAtomic(paths.manifest, manifest);
+    // The running-card list is the same projection as the repaired task set:
+    // a card whose only task was just settled must leave it here too, or a
+    // watcher would keep prioritizing a dead run's cards.
+    try {
+      writeRunningCards(paths.runningCards, Object.values(manifest.tasks || {}));
+    } catch {}
   }
   outcome.changed = changed;
   return outcome;
@@ -362,6 +369,23 @@ function enrichWatchEvent(runDir, event) {
     ...event,
     actionable,
   };
+  // A card hook reports one line per card. Success and unchanged lines stay
+  // quiet; each failed line becomes its own low-priority actionable entry, so a
+  // two-card failure is two lines naming two cards instead of one blob.
+  if (event.kind === 'card_hook') {
+    const failed = Array.isArray(event.failed) ? event.failed : [];
+    if (failed.length === 0) {
+      enriched.line = `${at ?? '[unknown time]'}  ${event.taskId ?? '?'}  card_hook`
+        + `  ${(event.lines ?? []).join('; ') || (event.error ? `error ${event.error}` : 'no output')}`;
+      return enriched;
+    }
+    return failed.map((line) => ({
+      ...enriched,
+      actionable: true,
+      cardHookLine: line,
+      line: `${at ?? '[unknown time]'}  ${event.taskId ?? '?'}  card_hook  ${line}`,
+    }));
+  }
   if (!event.taskId) {
     // A dead supervisor is a run-level fact, so the line names the lost pid and
     // the tasks it left non-terminal instead of pretending a task stalled.
@@ -541,7 +565,9 @@ export async function watchCommand(options) {
         if (event.seq > boundary) boundary = event.seq;
         if (event.seq <= run.handled) continue;
         const enriched = enrichWatchEvent(run.runDir, event);
-        if (includeAll || enriched.actionable) batch.push(enriched);
+        for (const entry of Array.isArray(enriched) ? enriched : [enriched]) {
+          if (includeAll || entry.actionable) batch.push(entry);
+        }
       }
       if (boundary > (pendingCursor.get(run.runDir) ?? 0)) pendingCursor.set(run.runDir, boundary);
     }
