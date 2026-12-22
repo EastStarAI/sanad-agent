@@ -121,6 +121,75 @@ void main() {
     expect(find.text('Remove'), findsOneWidget);
   });
 
+  testWidgets('a blocked save says in one line what is missing', (
+    tester,
+  ) async {
+    await pumpForm(
+      tester,
+      initialConfig: McpServerConfig(
+        name: 'oauth74',
+        serverUrl: 'http://127.0.0.1:59080/mcp',
+        authType: McpAuthType.oauth,
+      ),
+    );
+    final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+    final hint = find.byKey(const Key('mcp_form_save_hint'));
+    // Editing an address clears the inspection, so the form has to say why
+    // Save changes will not do anything instead of only flashing a toast.
+    expect(hint, findsOneWidget);
+    expect(tester.widget<Text>(hint).data, l10n.mcpTestSuccessNote);
+
+    await tester.tap(find.byKey(const Key('mcp_form_save_btn')));
+    await tester.pumpAndSettle();
+    expect(find.byType(AddMcpServerScreen), findsOneWidget);
+    expect(hint, findsOneWidget);
+  });
+
+  testWidgets('a tested connector saves from the add form', (tester) async {
+    final commandClient = _RecordingCommandClient(coordinator);
+    client = McpRuntimeClient(
+      connectionCoordinator: coordinator,
+      defaultDevice: () => device,
+      commandClient: commandClient,
+    );
+    await pumpForm(tester);
+
+    await tester.enterText(
+      find.byKey(const Key('mcp_form_name_input')),
+      'plain74',
+    );
+    await tester.enterText(
+      find.byKey(const Key('mcp_form_url_input')),
+      'http://127.0.0.1:59083/mcp',
+    );
+    await tester.pump();
+
+    final testButton = find.byKey(const Key('mcp_form_test_btn'));
+    await tester.scrollUntilVisible(
+      testButton,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(testButton);
+    await tester.pumpAndSettle();
+
+    final risk = find.byKey(const Key('mcp_form_accept_risks_checkbox'));
+    await tester.scrollUntilVisible(
+      risk,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(risk);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const Key('mcp_form_save_btn')));
+    await tester.pumpAndSettle();
+
+    expect(commandClient.savedName, 'plain74');
+    expect(commandClient.savedUrl, 'http://127.0.0.1:59083/mcp');
+    expect(find.byType(AddMcpServerScreen), findsNothing);
+  });
+
   testWidgets('import is secondary and requires preview before draft use', (
     tester,
   ) async {
@@ -236,6 +305,41 @@ void main() {
       await tester.pumpWidget(const SizedBox());
     }
   });
+}
+
+/// Answers a successful test and records the save the form sends.
+class _RecordingCommandClient extends DeviceCommandClient {
+  _RecordingCommandClient(DeviceConnectionCoordinator coordinator)
+    : super(connectionCoordinator: coordinator);
+
+  String? savedName;
+  String? savedUrl;
+
+  @override
+  Future<Map<String, dynamic>> request({
+    required DeviceConfig device,
+    required String command,
+    required String expectedEvent,
+    Set<String>? acceptedEvents,
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 10),
+    bool Function(Map<String, dynamic> payload)? payloadMatches,
+  }) async {
+    if (command == 'inspect_mcp_server') {
+      return {
+        'name': payload['server_name'] ?? '',
+        'success': true,
+        'tools': const [],
+        'transport': 'streamableHttp',
+        'auth_state': 'not_required',
+        'scope': 'global',
+      };
+    }
+    final config = Map<String, dynamic>.from(payload['config'] as Map);
+    savedName = config['name']?.toString();
+    savedUrl = config['url']?.toString();
+    return {'global': const {}, 'workspace': const {}, 'effective': const {}};
+  }
 }
 
 /// Refuses the OAuth start the way the daemon does when discovery is refused.

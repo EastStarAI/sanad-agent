@@ -541,11 +541,17 @@ class WorkspaceMcpCoordinator {
   }) async {
     final grant = _mcpOAuthService.consumeApproved(flowId);
     final normalized = Map<String, dynamic>.from(config);
+    // The resource this sign-in is for travels with the grant: the token is
+    // attached later only while the server still has that address.
+    final resourceUrl =
+        normalized['url']?.toString() ?? normalized['serverUrl']?.toString();
     normalized['oauth'] = {
       ...Map<String, dynamic>.from(normalized['oauth'] as Map? ?? const {}),
       'clientId': grant.clientId,
       'authorizationUrl': grant.authorizationUrl,
       'tokenUrl': grant.tokenUrl,
+      if (resourceUrl != null && resourceUrl.trim().isNotEmpty)
+        'resourceUrl': resourceUrl.trim(),
       // The scopes the provider reported granting travel as non-secret
       // metadata, so the surface can show what was actually approved. The key
       // is always written, because an empty list means the provider reported

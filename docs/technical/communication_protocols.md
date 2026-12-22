@@ -1750,6 +1750,14 @@ The redactor covers, by shape:
 | Named flag with the value in the next word | `--token abc123` |
 | JSON credential field | `"api_key":"…"` |
 
+Matches are found on the original text and merged: every hit a region
+contains is unioned with the others it intersects, transitively, and the union
+renders once with the leftmost hit's label and mask. A value two rules
+recognize therefore leaves one mask, never a suffix or a reinserted nested
+label (`Authorization: Bearer …` becomes `Authorization: ***`), and a rule
+that matches inside its own hit (`x-api-key: x-api-key: value`) widens the same
+union instead of leaving the inner value visible.
+
 The name/value shapes recognize `api_key`/`apikey`, `secret`, `client_secret`,
 `token`, `access_token`, `refresh_token`, `auth_token`, `password`/`passwd`, and
 `private_key`, with `_`, `-`, or no separator between words. `authorization` and

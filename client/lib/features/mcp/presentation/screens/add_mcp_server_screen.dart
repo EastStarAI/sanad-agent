@@ -747,6 +747,14 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
     final barColor = isCustomBg
         ? (theme.cardTheme.color ?? theme.colorScheme.surface).withValues(alpha: 0.60)
         : theme.colorScheme.surface;
+    final l10n = AppLocalizations.of(context)!;
+    // Why Save changes would do nothing, stated where the button is. Editing an
+    // address clears the inspection, so this is the line the edit form shows.
+    final saveHint = _inspection?.success != true
+        ? l10n.mcpTestSuccessNote
+        : !_acceptedRisks
+        ? l10n.mcpRiskAckSave
+        : null;
 
     final bar = Container(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
@@ -758,9 +766,21 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
           ),
         ),
       ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.end,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
         children: [
+          if (saveHint != null) ...[
+            Text(
+              saveHint,
+              key: const Key('mcp_form_save_hint'),
+              style: TextStyle(fontSize: 12, color: theme.colorScheme.error),
+            ),
+            const SizedBox(height: 6),
+          ],
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
             TextButton(
               onPressed: _isSaving ? null : () => Navigator.pop(context),
               child: Text(AppLocalizations.of(context)!.cancel),
@@ -781,9 +801,11 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
                     : AppLocalizations.of(context)!.mcpAddToList,
               ),
             ),
-          ],
-        ),
-      );
+            ],
+          ),
+        ],
+      ),
+    );
 
     final barWidget = SafeArea(
       top: false,

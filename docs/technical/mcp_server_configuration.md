@@ -337,6 +337,16 @@ are cleaned after the write. The stored client identity and endpoints therefore
 survive an ordinary partial save and do not follow a different connector. A
 stored HTTPS connector is refused when the draft says HTTP.
 
+A saved sign-in is attached only to the address it was given for. The OAuth
+completion records the connector's resource address with the grant
+(`oauth.resourceUrl`), and the runtime compares it with the configured server
+address before it attaches the access token or renews it: a different scheme,
+host, or port is treated as not signed in, for a document edited by hand, the
+CLI, and the form alike. A document written before the record existed falls
+back to the saved authorization endpoints: an endpoint on the server's own
+host must share its origin, while an endpoint on another host is an external
+authorization server and stays valid.
+
 **Unreferenced secret cleanup.** A save that replaces, removes, or resets a connector credential
 deletes only the stored entry's own old references. The entry is the one whose trimmed name
 matches the edited connector case-insensitively. Before the mutation the daemon captures the

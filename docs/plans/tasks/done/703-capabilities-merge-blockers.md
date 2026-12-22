@@ -241,6 +241,25 @@ mask. Neither a shared pattern set nor another pass order is acceptable.
 - [ ] Redactor tests, the suites that pin a masked form (runner, request dump,
       provider, recovery, schedule, notification), analyzer; local commit.
 
+## Round 7 gates (review r3 + live rows 3-5)
+
+- [ ] Redactor, both blockers of review-74-merge-r3: restart a rule inside its
+      own hit (`pre x-api-key: x-api-key: sample post`, `token=token= sample`),
+      and stop at a quote only when it closes a JSON string
+      (`{"token":"--token=abcd,tail","ok":true}` stays valid JSON,
+      `--token="sample"` is masked again). One table test holds the reviewer's,
+      the critic's, and both parents' samples.
+- [ ] Live row 3: a saved sign-in belongs to the address it was given for;
+      compare where the token is attached (file, CLI, and form at once), treat
+      another address as not signed in, and drop any form-path check this makes
+      unnecessary.
+- [ ] Live row 3 / Edit form: "Save changes" with a changed address must save,
+      or say in one localized line what is missing.
+- [ ] Live row 4: a server whose sign-in metadata points to a bad host shows one
+      short localized message (English and Arabic), never the raw error chain.
+- [ ] Focused tests, both analyzers, durations; merge main only if it moved;
+      local commits, no push, no runtime.
+
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |

@@ -927,6 +927,8 @@ class McpRuntimeManager {
   Future<Map<String, String>> _resolvedHeaders(McpServerConfig config) async {
     final headers = _settingsStore.resolveHeaders(config);
     if (config.authType != McpAuthType.oauth) return headers;
+    // A sign-in saved for another address is not renewed for this one.
+    if (!config.oauthSignInMatchesServer) return headers;
     final persistedExpiry = config.tokenExpiry;
     final refreshedExpiry = _refreshedOAuthExpiry[config.name];
     final expiresAt = refreshedExpiry ?? persistedExpiry;

@@ -343,6 +343,7 @@
   "mcpConnection": "Connection",
   "mcpConnectionSucceeded": "Connection succeeded",
   "mcpConnectionFailed": "Connection failed",
+  "mcpSignInUnusable": "This server's sign-in information can't be used. Sign in again or check the server address.",
   "mcpTestSuccessNote": "Test the server successfully before saving.",
   "mcpRiskNote": "Only enable tools and servers you trust.",
   "mcpRiskAck": "I understand this server can access data and perform actions.",

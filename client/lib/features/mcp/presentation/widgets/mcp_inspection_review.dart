@@ -22,6 +22,7 @@ class McpInspectionReview extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final success = result.success;
+    final l10n = AppLocalizations.of(context)!;
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -38,13 +39,10 @@ class McpInspectionReview extends StatelessWidget {
                 Expanded(
                   child: Text(
                     success
-                        ? AppLocalizations.of(
-                            context,
-                          )!.mcpConnectionSucceeded
-                        : result.error ??
-                              AppLocalizations.of(
-                                context,
-                              )!.mcpConnectionFailed,
+                        ? l10n.mcpConnectionSucceeded
+                        : _isSignInFailure(result)
+                        ? l10n.mcpSignInUnusable
+                        : result.error ?? l10n.mcpConnectionFailed,
                   ),
                 ),
               ],
@@ -52,8 +50,7 @@ class McpInspectionReview extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               AppLocalizations.of(context)!.mcpInspectionTransport(
-                result.transport?.displayName ??
-                    AppLocalizations.of(context)!.mcpUnknown,
+                result.transport?.displayName ?? AppLocalizations.of(context)!.mcpUnknown,
               ),
             ),
             Text(
@@ -80,6 +77,16 @@ class McpInspectionReview extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  /// Whether the failure is the server's sign-in, which has one bounded line
+  /// of its own: the raw transport chain names hosts and status codes the user
+  /// cannot act on.
+  static bool _isSignInFailure(McpServerInspection result) {
+    if (result.success) return false;
+    if (result.authState == 'authorization_required') return true;
+    final error = result.error?.toLowerCase() ?? '';
+    return error.contains('401') || error.contains('403') || error.contains('unauthorized');
   }
 }
 

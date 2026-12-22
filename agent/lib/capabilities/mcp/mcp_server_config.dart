@@ -76,6 +76,7 @@ class McpServerConfig {
     this.oauthClientSecretRef,
     this.oauthAuthUrl,
     this.oauthTokenUrl,
+    this.oauthResourceUrl,
     this.oauthAccessTokenRef,
     this.oauthRefreshTokenRef,
     this.oauthGrantedScopes = const [],
@@ -113,6 +114,13 @@ class McpServerConfig {
   final String? oauthClientSecretRef;
   final String? oauthAuthUrl;
   final String? oauthTokenUrl;
+
+  /// The resource address the saved sign-in was obtained for.
+  ///
+  /// Non-secret: it is the server URL at the moment the grant was completed, so
+  /// a later address change can be told apart from the sign-in's own address.
+  /// Older documents may not carry it.
+  final String? oauthResourceUrl;
   final String? oauthAccessTokenRef;
   final String? oauthRefreshTokenRef;
 
@@ -141,6 +149,30 @@ class McpServerConfig {
   bool get hasConfiguredBearer => bearerTokenRef != null;
   bool get hasConfiguredOAuth =>
       oauthAccessTokenRef != null || oauthRefreshTokenRef != null;
+
+  /// Whether the saved sign-in was given for this connector's current address.
+  ///
+  /// A completed sign-in records its resource address; when that record is
+  /// missing (an older document) the saved authorization endpoints are the
+  /// evidence: an endpoint on the server's own host is the server's, so a
+  /// different scheme, host, or port is a different server. An endpoint on
+  /// another host is an external authorization server and does not tie the
+  /// token to this address.
+  bool get oauthSignInMatchesServer {
+    final server = Uri.tryParse(serverUrl);
+    if (server == null || !server.hasAuthority) return true;
+    final recorded = Uri.tryParse(oauthResourceUrl ?? '');
+    if (recorded != null && recorded.hasAuthority) {
+      return _sameOrigin(recorded, server);
+    }
+    final endpoint = Uri.tryParse(oauthTokenUrl ?? oauthAuthUrl ?? '');
+    if (endpoint == null || !endpoint.hasAuthority) return true;
+    if (endpoint.host != server.host) return true;
+    return _sameOrigin(endpoint, server);
+  }
+
+  static bool _sameOrigin(Uri a, Uri b) =>
+      a.scheme == b.scheme && a.host == b.host && a.port == b.port;
 
   Map<String, dynamic> toConfigJson() {
     final json = <String, dynamic>{
@@ -174,6 +206,8 @@ class McpServerConfig {
           'clientSecretRef': oauthClientSecretRef,
         if (oauthAuthUrl?.isNotEmpty == true) 'authUrl': oauthAuthUrl,
         if (oauthTokenUrl?.isNotEmpty == true) 'tokenUrl': oauthTokenUrl,
+        if (oauthResourceUrl?.isNotEmpty == true)
+          'resourceUrl': oauthResourceUrl,
         if (oauthAccessTokenRef != null) 'accessTokenRef': oauthAccessTokenRef,
         if (oauthRefreshTokenRef != null)
           'refreshTokenRef': oauthRefreshTokenRef,
@@ -262,6 +296,8 @@ class McpServerConfig {
           _string(oauth['authorizationUrl']),
       oauthTokenUrl:
           _string(json['oauthTokenUrl']) ?? _string(oauth['tokenUrl']),
+      oauthResourceUrl:
+          _string(json['oauthResourceUrl']) ?? _string(oauth['resourceUrl']),
       oauthAccessTokenRef:
           _string(json['oauthAccessTokenRef']) ??
           _string(oauth['accessTokenRef']),
@@ -306,6 +342,7 @@ class McpServerConfig {
     String? oauthClientSecretRef,
     String? oauthAuthUrl,
     String? oauthTokenUrl,
+    String? oauthResourceUrl,
     String? oauthAccessTokenRef,
     String? oauthRefreshTokenRef,
     List<String>? oauthGrantedScopes,
@@ -343,6 +380,7 @@ class McpServerConfig {
         : oauthClientSecretRef ?? this.oauthClientSecretRef,
     oauthAuthUrl: oauthAuthUrl ?? this.oauthAuthUrl,
     oauthTokenUrl: oauthTokenUrl ?? this.oauthTokenUrl,
+    oauthResourceUrl: oauthResourceUrl ?? this.oauthResourceUrl,
     // A revoked authorization clears every credential the connector held,
     // while its client identity, endpoints, and tool selection stay: the user
     // signs in again instead of recreating the configuration.
@@ -429,9 +467,8 @@ class McpServerConfig {
       : const [];
 
   /// A stored selection this build cannot read fails closed to "no tool".
-  static McpToolSelection? _toolSelection(Object? value) => value == null
-      ? null
-      : McpToolSelection.parseStored(value);
+  static McpToolSelection? _toolSelection(Object? value) =>
+      value == null ? null : McpToolSelection.parseStored(value);
 
   static Map<String, String> _stringMap(Object? value) => value is Map
       ? value.map((key, item) => MapEntry(key.toString(), item.toString()))

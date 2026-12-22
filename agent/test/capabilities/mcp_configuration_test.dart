@@ -209,6 +209,70 @@ void main() {
     },
   );
 
+  test(
+    'a saved sign-in is only attached to the address it was given for',
+    () async {
+      final secrets = McpSecretStore(homeDirectoryPath: home.path);
+      final ref = await secrets.put('oauth-access');
+      McpServerConfig signedIn(
+        String server, {
+        String? tokenUrl,
+        String? resourceUrl,
+      }) => McpServerConfig(
+        name: 'connector',
+        serverUrl: server,
+        authType: McpAuthType.oauth,
+        oauthAuthUrl: tokenUrl,
+        oauthTokenUrl: tokenUrl,
+        oauthResourceUrl: resourceUrl,
+        oauthAccessTokenRef: ref,
+      );
+
+      // The sign-in's own address: the token is attached.
+      expect(
+        settings.resolveHeaders(
+          signedIn(
+            'http://127.0.0.1:59080/mcp',
+            tokenUrl: 'http://127.0.0.1:59080/token',
+          ),
+        )['Authorization'],
+        'Bearer oauth-access',
+      );
+      // The server moved to another port; the saved sign-in was given for the
+      // old address, so the token is not sent to the new one.
+      expect(
+        settings.resolveHeaders(
+          signedIn(
+            'http://127.0.0.1:59082/mcp',
+            tokenUrl: 'http://127.0.0.1:59080/token',
+          ),
+        )['Authorization'],
+        isNull,
+      );
+      // An external authorization server does not tie the token to this host.
+      expect(
+        settings.resolveHeaders(
+          signedIn(
+            'https://drivemcp.googleapis.com/mcp/v1',
+            tokenUrl: 'https://oauth2.googleapis.com/token',
+          ),
+        )['Authorization'],
+        'Bearer oauth-access',
+      );
+      // A recorded resource address is authoritative over the endpoints.
+      expect(
+        settings.resolveHeaders(
+          signedIn(
+            'https://one.test/mcp',
+            tokenUrl: 'https://auth.test/token',
+            resourceUrl: 'https://two.test/mcp',
+          ),
+        )['Authorization'],
+        isNull,
+      );
+    },
+  );
+
   test('draft inspection keeps entered credentials transient', () async {
     final manager = _CapturingMcpRuntimeManager();
     final runtime = LocalWorkspaceRuntimeService(

@@ -317,7 +317,13 @@ class SanadSettingsStore {
         ? config.oauthAccessTokenRef
         : null;
     final token = _secrets.resolve(reference);
-    if (token != null) result['Authorization'] = 'Bearer $token';
+    // A saved sign-in belongs to the address it was given for: another
+    // address is treated as not signed in, for the file, CLI, and form alike.
+    if (token != null &&
+        (config.authType != McpAuthType.oauth ||
+            config.oauthSignInMatchesServer)) {
+      result['Authorization'] = 'Bearer $token';
+    }
     return result;
   }
 
