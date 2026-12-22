@@ -67,3 +67,14 @@ void dismissComposerKeyboardForOverlay(BuildContext context) {
   FocusManager.instance.primaryFocus?.unfocus();
 }
 
+/// Drops the composer focus a closing drawer would restore.
+///
+/// The drawer focuses its own scope on open (at drag start for a swipe) and
+/// hands the remembered focus back on close, which raises the IME again
+/// (#488). The keyboard inset may already be falling by then, so this cannot
+/// gate on it the way an overlay open does.
+void dismissComposerKeyboardForDrawer() {
+  if (!AppPlatform.isMobile) return;
+  FocusManager.instance.primaryFocus?.unfocus();
+}
+

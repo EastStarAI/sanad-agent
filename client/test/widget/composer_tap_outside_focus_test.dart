@@ -1119,6 +1119,12 @@ void main() {
     await tester.pump();
     expect(focusNode.hasFocus, isTrue, reason: 'desktop keeps main focus behavior');
     expect(tester.testTextInput.hasAnyClients, isTrue);
+
+    // The drawer hook shares the same mobile-only gate.
+    dismissComposerKeyboardForDrawer();
+    await tester.pump();
+    expect(focusNode.hasFocus, isTrue, reason: 'desktop keeps main focus behavior');
+    expect(tester.testTextInput.hasAnyClients, isTrue);
   });
 }
 

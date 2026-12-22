@@ -31,6 +31,7 @@ On Android and iOS, opening the thinking-level menu, the model picker, or the at
 
 - Failed-turn picker: `turn_replay_actions.dart:287` keeps `requestFocus: !AppPlatform.isMobile`.
 - Remote workspace browser: `workspace_picker_helper.dart:120` keeps `requestFocus: !AppPlatform.isMobile`.
+- Pushed routes over the conversation (a settings/other page, a dialog from a message, an app bar popup menu) still restore the composer IME on return; one rule would need a navigator observer, which does not exist yet.
 
 ## Gates
 
@@ -90,6 +91,13 @@ Green run: same command - 43 passed, exit 0, 10.8 s (10.0 s after merging `main`
 Rework runs (after merging `main` at `87c1c2c3`): `fvm flutter analyze` - No issues found. Touched files - 97 passed, exit 0, 9.8 s, log `1797906146660-16961-4f087.log`. Client guards (`test/guards`) - 24 passed, exit 0, 4.3 s, log `1797906164552-17394-3edcd.log`.
 
 Known framework limit: with a one-frame inset jump (old Android) the popup keeps its pre-jump anchor; the owner's iPhone check covers it and `MenuAnchor` is the fallback if a device shows it. A menu test therefore proves the animated case, not the instant one.
+
+### G7 - Side drawer (same card, after the owner's iPhone check)
+
+- [x] Red first in `home_keyboard_dismiss_wiring_test.dart`: with the composer field focused and the IME inset up, opening the drawer by its button or by an edge swipe and closing it restored the field focus (2 failures, `Expected: false Actual: true`).
+- [x] `dismissComposerKeyboardForDrawer()` in `composer_helpers.dart`: mobile-only `primaryFocus?.unfocus()`, intentionally without the inset gate because a swipe takes focus at drag start and the IME may already be hiding; called once from `HomeShellScaffold`'s `Scaffold.onDrawerChanged`, which the framework fires for the button and the swipe.
+- [x] Green: same file - 9 passed. The existing desktop no-op test also asserts the drawer helper's gate.
+- Audit of the other exits (throwaway probe, deleted): returning from a pushed page, closing a dialog opened from a message, and closing an app bar popup menu all restore the composer IME. They are pushed routes, so one rule for them needs a navigator observer that does not exist yet - listed as a follow-up instead of building it here.
 
 ## Acceptance Criteria
 
