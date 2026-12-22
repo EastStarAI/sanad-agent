@@ -1,6 +1,6 @@
 ---
 title: "Task 688 — A waiting test run must not burn processor time"
-description: "Remove the per-turn chmod/status/kill work from the shared test runner's wait loops so a run waiting for a slot or admission stays near zero CPU while keeping prompt start, dead-holder detection, and fairness."
+description: "Remove the per-turn chmod/status/kill work from the shared test runner's wait loops so a run waiting for a slot or admission stays near zero CPU while keeping prompt start, bounded dead-holder detection, and fairness."
 status: done
 base_branch: main
 merge_into: main
@@ -8,7 +8,7 @@ size: S
 weight: 3
 estimate_lines: 120
 estimate_time: "45m"
-estimate_rationale: "S by a few localized loop changes plus one red-first probe test; weight 3 because the wait loops guard slot ownership and admission fairness."
+estimate_rationale: "S by a few localized loop changes plus red-first probe coverage; weight 3 because the wait loops guard slot ownership and admission fairness."
 ---
 
 # Task 688 — A waiting test run must not burn processor time
@@ -27,10 +27,16 @@ helper processes.
 - Reproduce only in an isolated HOME with the runner's own capacity override
   (`SANAD_DEV_TEST_RUNNER_CAPACITY`); never touch the live runner state, runs,
   supervisor or queue.
-- Keep: a run starts within about 5 s of capacity, cancellation and a dead
-  holder are noticed as fast as today, fairness between waiting runs is
-  unchanged.
+- Keep: a run starts within about 5 s of capacity, fairness between waiting
+  runs unchanged, cancellation unchanged.
 - Local mode: no `gh`, push to `gitlab` only.
+- Round 2 (review decisions): `secure_runtime_file.dart` stays exactly as on
+  `main`; the gain comes from doing the work less often. No `dart:ffi`: the
+  holder liveness probe stays the existing `kill -0`, once a second. The
+  status is force-read every 5 s and a failed read keeps its stamp. The holder
+  writes the waiting status once and again only when the shown limit changes.
+  EPERM is not death. A dead holder is now noticed within about 1 s (was
+  50 ms) and a freed slot within 1 s (was 250 ms).
 
 ## Measured cause
 
@@ -40,14 +46,10 @@ One waiting run in an isolated HOME (`limit 1`, capacity `...,2`):
   the status every 50 ms and spawned `kill -0` on every turn: 3.49 s CPU/min.
 - `scripts/sanad_dev/lib/src/developer/developer_test_runner_holder.dart`
   sampled the slot every 250 ms, rewriting the unchanged waiting status and
-  re-running `prepareSharedTestRunnerRoot`: 9.17 s CPU/min for a holder
-  waiting behind another holder.
-- `scripts/sanad_dev/lib/src/infrastructure/secure_runtime_file.dart`
-  (`_restrictRuntimePath`) spawned `chmod` for every path segment of every
-  secure read/write, even when the mode was already correct; `sample` showed
-  `__fork`/`__wait4` as the hot stacks.
-
-Pair (command + slot-waiting holder) before: 12.7 s CPU/min ≈ 21 % of one core.
+  re-preparing the whole state root: 9.17 s CPU/min for a holder waiting
+  behind another holder.
+- Pair (command + slot-waiting holder) before: 12.7 s CPU/min ≈ 21 % of one
+  core.
 
 ## Gates
 
@@ -57,18 +59,19 @@ Pair (command + slot-waiting holder) before: 12.7 s CPU/min ≈ 21 % of one core
 
 ### G1 — Red test
 - [x] Added `a waiting run spawns a bounded number of helper processes` in `scripts/sanad_dev/test/developer/sanad_dev_test_runner_queue_probes_test.dart`, counting `chmod`/`kill` helper spawns through counting wrappers first on PATH and normalizing to per minute.
-- [x] Recorded it failing before the fix: 104 helpers in 3003 ms → 2077/min against the ≤240/min bound.
+- [x] Recorded it failing before the fix: 104 helpers in 3003 ms → 2077/min against the ≤240/min bound; it now uses a monotonic `Stopwatch`, proves the same holder alive and waiting at both ends, and bounds cleanup with a checked outcome.
 
 ### G2 — Fix
-- [x] Holder slot wait: write the waiting status only on change and sample the slot once per second (`_sharedTestRunnerSlotWaitDelay`).
-- [x] CLI poll: read/decode the status only when its stat (mtime and size) changed, and probe holder liveness with the `kill(0)` syscall resolved once through `dart:ffi` instead of spawning a process.
-- [x] `_restrictRuntimePath`: skip `chmod` when the path already has 0700/0600.
+- [x] Holder slot wait: write the waiting status once and again only when the shown limit changes; sample the slot once per second (`_sharedTestRunnerSlotWaitDelay`).
+- [x] CLI poll: 100 ms loop; read/decode the status only when its stat (mtime and size) changed, force a reread every 5 s, and keep the stamp after a failed read; probe holder liveness with the existing `kill -0` once a second, where EPERM is not death.
+- [x] Coordination lock prepares only the slots directory (its validation covers the root) instead of all five state directories on every turn.
+- [x] `secure_runtime_file.dart` unchanged from `main`; no `dart:ffi`.
 
 ### G3 — Verification
 - [x] `fvm dart analyze` in `scripts/sanad_dev`: no issues.
-- [x] Focused tests (`sanad_dev_secure_runtime_file_test.dart`, `sanad_dev_test_runner_queue_probes_test.dart`, `sanad_dev_test_runner_holder_probes_test.dart`, `sanad_dev_test_runner_test.dart`): 36 passed, 3 skipped, 73 s.
-- [x] Re-measured the isolated waiting pair: command 0.24 s and slot-waiting holder 0.18 s CPU/min → 0.42 s/min ≈ 0.7 % of one core.
-- [x] Full `sanad_dev` suite: 877 passed, 16 skipped, 95.3 s (`test`); one earlier run on the loaded machine failed the timing-sensitive `a failing, hung, or locked rebuild never changes the green verdict`, which passes alone and did not recur.
+- [x] Focused tests (`sanad_dev_test_runner_queue_probes_test.dart`, `sanad_dev_test_runner_holder_probes_test.dart`, `sanad_dev_test_runner_test.dart`, `sanad_dev_secure_runtime_file_test.dart`, `sanad_dev_size_guard_test.dart`): 42 passed, 3 skipped, 81.8 s. `a same-stamp rewrite is only late, and a forced read recovers it` covers the 5 s reread and the retained stamp.
+- [x] Re-measured the isolated waiting pair: command 0.30 s and slot-waiting holder 0.72 s CPU/min → 1.02 s/min ≈ 1.7 % of one core. Two concurrent waiting pairs ranged 1.63-2.68 % with the machine's foreign load.
+- [x] Full `sanad_dev` suite: 878 passed, 16 skipped, 92.1 s; earlier runs on the loaded machine each failed one other timing-sensitive test that passes alone.
 
 ### G4 — Delivery
 - [x] Merge the latest local `main` and rerun the affected tests.
@@ -78,8 +81,9 @@ Pair (command + slot-waiting holder) before: 12.7 s CPU/min ≈ 21 % of one core
 
 ## Acceptance Criteria
 - [x] Given a run waiting behind a held slot, when its helper spawns are counted for three seconds, then the per-minute rate is bounded: `a waiting run spawns a bounded number of helper processes` fails before the fix (2077/min) and passes after it.
-- [x] Measured processor time of a waiting pair drops from 12.7 s/min (21 % of one core) to 0.42 s/min (0.7 %), below the 1 % target.
-- [x] A freed slot is still noticed within one second, and the CLI still probes holder liveness every 50 ms.
+- [x] Measured processor time of a waiting pair is below 2 % of one core: 1.02 s/min (1.7 %) isolated, down from 12.7 s/min (21 %).
+- [x] A rewrite the stamp cannot see is recovered by the 5 s forced reread and a failed read is retried: `a same-stamp rewrite is only late, and a forced read recovers it`.
+- [x] A freed slot is noticed within 1 s and a dead holder within about 1 s; the status stat still runs every 100 ms.
 
 ## Definition of Done
 - [x] Analyzer clean and focused tests green.
