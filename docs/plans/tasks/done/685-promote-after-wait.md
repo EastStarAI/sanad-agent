@@ -1,7 +1,7 @@
 ---
 title: "Task 685 — Promote tool results after an automatic provider wait"
 description: "Card 212: a turn that waited out a provider usage window resumed in-process, ran its tools, then failed with 'Cannot atomically promote tool result' because the durable work item was left in waiting."
-status: "in_progress"
+status: "done"
 base_branch: main
 merge_into: main
 size: S
