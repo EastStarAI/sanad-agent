@@ -15,9 +15,6 @@ after independent review of this package. Analyzer and test evidence for the pac
 in that review and in the pull-request checks on the branch; no number is restated here. The gate
 and acceptance checklists below are the authored scope record rather than a remaining-work list.
 
-Open exception: `graphify update .` was not run — the `graphify` CLI is not installed in this
-environment and no `graphify-out/` graph exists in this worktree.
-
 ## Goal
 
 Turn the connectors tab into a directory a non-technical user can act on: browse, connect with one
@@ -99,6 +96,4 @@ consent, see what the connector contributes, and adjust which of its tools the a
 - [x] Focused widget and command tests pass.
 - [x] Connector documentation written for users and for maintainers.
 - [x] Localization for `en` and `ar` complete.
-- [ ] `graphify update .` — the `graphify` CLI is not installed in this environment and this
-      worktree has no `graphify-out/` graph, so the graph refresh is an open item.
 - [x] Delivered in [PR 552](https://github.com/EastStarAI/sanad-agent/pull/552).

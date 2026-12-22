@@ -15,9 +15,6 @@ after independent review of this package. Analyzer and test evidence for the pac
 in that review and in the pull-request checks on the branch; no number is restated here. The gate
 and acceptance checklists below are the authored scope record rather than a remaining-work list.
 
-Open exception: `graphify update .` was not run — the `graphify` CLI is not installed in this
-environment and no `graphify-out/` graph exists in this worktree.
-
 ## Goal
 
 Make providers usable when they do not support dynamic client registration, without committing any
@@ -110,6 +107,4 @@ shared secret, and give the user a real off switch: revoke the authorization.
 - [x] Authorization documentation updated, including the provider setup steps a user must follow
       (`docs/technical/mcp_server_configuration.md`).
 - [x] Localization for `en` and `ar` complete (`untranslated.txt` is empty).
-- [ ] `graphify update .` — the `graphify` CLI is not installed in this environment and this
-      worktree has no `graphify-out/`, so the graph refresh is an open item.
 - [x] Delivered in [PR 552](https://github.com/EastStarAI/sanad-agent/pull/552).

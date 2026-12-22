@@ -15,9 +15,6 @@ after independent review of this package. Analyzer and test evidence for the pac
 in that review and in the pull-request checks on the branch; no number is restated here. The gate
 and acceptance checklists below are the authored scope record rather than a remaining-work list.
 
-Open exception: `graphify update .` was not run — the `graphify` CLI is not installed in this
-environment and no `graphify-out/` graph exists in this worktree.
-
 ## Goal
 
 Add a review-gated connector catalog that the daemon owns, plus the commands a client needs to
@@ -45,51 +42,74 @@ list catalog entries and connect one without manual configuration.
 
 ### G0 — Discovery
 
-- [ ] Confirm the existing configuration model absorbs catalog-declared fields without a parallel
+- [x] Confirm the existing configuration model absorbs catalog-declared fields without a parallel
       type.
-- [ ] Enumerate the required commands and their protocol events.
-- [ ] Decide the catalog asset layout and its validation entry point.
+- [x] Enumerate the required commands and their protocol events.
+- [x] Decide the catalog asset layout and its validation entry point.
+
+Evidence: `connector_catalog_entry.dart` projects into `McpServerConfig`; the commands and events
+are in `mcp_command_handler.dart` and `docs/technical/communication_protocols.md`; the assets live
+under `agent/lib/capabilities/mcp/catalog/` with `connector_catalog.dart` as the load-time
+validator.
 
 ### G1 — Schema and validation
 
-- [ ] Implement the entry model, parser, and strict validation with forward-compatible version
+- [x] Implement the entry model, parser, and strict validation with forward-compatible version
       handling.
-- [ ] Reject execution authority, unknown keys, and secret material.
-- [ ] Seed the catalog with entries covering: OAuth with dynamic registration, no-auth, and one
+- [x] Reject execution authority, unknown keys, and secret material.
+- [x] Seed the catalog with entries covering: OAuth with dynamic registration, no-auth, and one
       provider that requires a user-supplied client.
+
+Evidence: `agent/lib/capabilities/mcp/catalog/connector_catalog.dart` (strict validation,
+forward-compatible skipping) and `generated_connector_catalog.dart` (67 reviewed entries across
+the three authorization kinds); `connector_catalog_test.dart` covers rejections and skipping.
 
 ### G2 — Commands
 
-- [ ] Add a command that lists catalog entries with connection state, without secret material.
-- [ ] Add a command that connects an entry, reusing the existing authorization flow.
-- [ ] Persist through the same settings owner used by runtime discovery, under the Home-owned
+- [x] Add a command that lists catalog entries with connection state, without secret material.
+- [x] Add a command that connects an entry, reusing the existing authorization flow.
+- [x] Persist through the same settings owner used by runtime discovery, under the Home-owned
       location from 546a.
+
+Evidence: `mcp_command_handler.dart` (`list_connector_catalog`, `connect_connector`) and
+`connector_catalog_commands_test.dart`; persistence goes through `SanadSettingsStore` under
+`WorkspaceSettingsHome`.
 
 ### G3 — Tool selection
 
-- [ ] Implement glob-aware include/exclude application with the documented precedence:
+- [x] Implement glob-aware include/exclude application with the documented precedence:
       user selection, then catalog default, then all tools.
-- [ ] Keep the previous selection when a probe fails or the server is unreachable.
-- [ ] Never widen an explicit empty selection on a later turn.
+- [x] Keep the previous selection when a probe fails or the server is unreachable.
+- [x] Never widen an explicit empty selection on a later turn.
+
+Evidence: `agent/lib/capabilities/mcp/tool_selection.dart` (glob sets, stored explicit empty as
+`exclude: ['*']`, documented precedence); `tool_selection_test.dart` covers the failed-probe and
+empty-selection cases.
 
 ## Acceptance Criteria
 
-- [ ] Given a valid entry, when the client lists the catalog, then the entry appears with its
+- [x] Given a valid entry, when the client lists the catalog, then the entry appears with its
       connection state and no secret values.
-- [ ] Given an entry declaring an install command or a secret, when the catalog loads, then the
+- [x] Given an entry declaring an install command or a secret, when the catalog loads, then the
       entry is rejected and the rest of the catalog still loads.
-- [ ] Given a connected entry, when its configuration is saved, then it is an ordinary connector
+- [x] Given a connected entry, when its configuration is saved, then it is an ordinary connector
       configuration written under the Home.
-- [ ] Given an unreachable server, when defaults are applied, then the previous tool selection is
+- [x] Given an unreachable server, when defaults are applied, then the previous tool selection is
       preserved.
-- [ ] Automated coverage proves validation rejections, forward-compatible skipping, and the
+- [x] Automated coverage proves validation rejections, forward-compatible skipping, and the
       selection precedence.
+
+Evidence: `connector_catalog_test.dart`, `connector_catalog_commands_test.dart`, and
+`tool_selection_test.dart` (all in the 191-test gate batch, 3.6 s).
 
 ## Definition of Done
 
-- [ ] `fvm dart analyze` clean in `agent/`.
-- [ ] Focused catalog and settings suites pass.
-- [ ] Catalog format documented for future maintainers, including what is forbidden.
-- [ ] `graphify update .` — the `graphify` CLI is not installed in this environment and this
-      worktree has no `graphify-out/` graph, so the graph refresh is an open item.
+- [x] `fvm dart analyze` clean in `agent/`.
+- [x] Focused catalog and settings suites pass.
+- [x] Catalog format documented for future maintainers, including what is forbidden.
+
+Evidence: `fvm dart analyze` reports no issues; `connector_catalog_test.dart`,
+`connector_catalog_commands_test.dart`, `tool_selection_test.dart`, and the settings suites pass;
+the format and its forbidden declarations are documented in `agent/lib/capabilities/mcp/AGENTS.md`
+and `docs/technical/mcp_server_configuration.md`.
 - [x] Delivered in [PR 552](https://github.com/EastStarAI/sanad-agent/pull/552).

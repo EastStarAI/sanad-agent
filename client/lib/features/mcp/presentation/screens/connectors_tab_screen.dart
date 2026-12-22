@@ -17,6 +17,7 @@ import 'package:sanad_client/features/mcp/presentation/widgets/connector_authori
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_detail_dialog.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_directory.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_entry_state.dart';
+import 'package:sanad_client/features/mcp/presentation/widgets/connector_write_scope.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_failure_copy.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_list_item.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_reload_gate.dart';
@@ -98,44 +99,11 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
   @override
   bool get wantKeepAlive => true;
 
-  /// The workspace this surface reads, or null for the device-wide scope.
-  String? get _workspaceId {
-    final id = widget.workspaceId?.trim();
-    return id == null || id.isEmpty ? null : id;
-  }
-
-  /// The scope a new server write belongs to on this surface.
-  McpConfigScope get _defaultWriteScope =>
-      _workspaceId == null ? McpConfigScope.global : McpConfigScope.workspace;
-
-  /// The scope label shown when adding a server.
-  String _scopeLabel(BuildContext context) => _workspaceId == null
-      ? AppLocalizations.of(context)!.mcpScopeDevice
-      : (widget.workspaceName ?? AppLocalizations.of(context)!.workspaceLabel);
-
-  /// Where a write for [serverName] belongs.
-  ///
-  /// A server already configured device-wide is edited there even from a
-  /// workspace surface, so a toggle never copies the device configuration into
-  /// the workspace as an override. Everything else, including a new server,
-  /// belongs to the workspace when this surface is workspace-scoped.
-  ({McpConfigScope scope, String? workspaceId}) _writeTargetFor(
-    String serverName,
-  ) {
-    final workspaceId = _workspaceId;
-    if (workspaceId == null) {
-      return (scope: McpConfigScope.global, workspaceId: null);
-    }
-    final snapshot = _snapshot;
-    bool hasServer(McpRuntimeSection section) =>
-        section.servers.any((server) => server.name == serverName);
-    if (snapshot != null &&
-        !hasServer(snapshot.workspace) &&
-        hasServer(snapshot.global)) {
-      return (scope: McpConfigScope.global, workspaceId: null);
-    }
-    return (scope: McpConfigScope.workspace, workspaceId: workspaceId);
-  }
+  /// Where this surface reads and writes connector configuration.
+  ConnectorWriteScope get _writeScope => ConnectorWriteScope(
+    workspaceId: widget.workspaceId,
+    workspaceName: widget.workspaceName,
+  );
 
   @override
   void initState() {
@@ -202,7 +170,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
     try {
       snapshot = await client.listServers(
         device: device,
-        workspaceId: _workspaceId,
+        workspaceId: _writeScope.workspaceId,
       );
     } catch (_) {
       if (!mounted || widget.device.id != device.id) return;
@@ -237,7 +205,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
     try {
       return await client.listConnectorCatalog(
         device: device,
-        workspaceId: _workspaceId,
+        workspaceId: _writeScope.workspaceId,
       );
     } catch (_) {
       return null;
@@ -335,7 +303,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
     try {
       final result = await context.read<McpRuntimeClient>().listServers(
         device: widget.device,
-        workspaceId: _workspaceId,
+        workspaceId: _writeScope.workspaceId,
       );
       if (!mounted) return;
       setState(() => _applyServerSnapshot(result));
@@ -381,7 +349,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
       (state) => state.copyWith(connecting: true, clearFailure: true),
     );
     try {
-      final target = _writeTargetFor(entry.id);
+      final target = _writeScope.targetFor(entry.id, _snapshot);
       final result = await context.read<McpRuntimeClient>().connectConnector(
         device: widget.device,
         entryId: entry.id,
@@ -461,7 +429,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
   @override
   ({McpConfigScope scope, String? workspaceId}) writeTargetFor(
     String serverName,
-  ) => _writeTargetFor(serverName);
+  ) => _writeScope.targetFor(serverName, _snapshot);
 
   @override
   void updateEntryState(
@@ -543,7 +511,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
     if (!confirmed || !mounted) return false;
     _writingEntries.add(item.key);
     try {
-      final target = _writeTargetFor(entry.id);
+      final target = _writeScope.targetFor(entry.id, _snapshot);
       await context.read<McpRuntimeClient>().revokeConnectorAuthorization(
         device: widget.device,
         entryId: entry.id,
@@ -601,7 +569,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
         device: widget.device,
         serverName: item.serverName,
         scope: McpConfigScope.effective,
-        workspaceId: _workspaceId,
+        workspaceId: _writeScope.workspaceId,
       );
       if (!mounted) return;
       _updateState(
@@ -657,7 +625,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
     );
 
     final client = context.read<McpRuntimeClient>();
-    final target = _writeTargetFor(item.serverName);
+    final target = _writeScope.targetFor(item.serverName, _snapshot);
     _writingEntries.add(item.key);
     try {
       final snapshot = await client.saveServer(
@@ -703,7 +671,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
     if (_writingEntries.contains(item.key)) return;
     final config = _configs[item.key] ?? item.config;
     if (config == null) return;
-    final target = _writeTargetFor(item.serverName);
+    final target = _writeScope.targetFor(item.serverName, _snapshot);
     _writingEntries.add(item.key);
     try {
       final snapshot = await context.read<McpRuntimeClient>().saveServer(
@@ -749,7 +717,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
       ),
     );
     if (confirmed != true || !mounted) return false;
-    final target = _writeTargetFor(item.serverName);
+    final target = _writeScope.targetFor(item.serverName, _snapshot);
     try {
       final snapshot = await context.read<McpRuntimeClient>().deleteServer(
         device: widget.device,
@@ -857,9 +825,9 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
       MaterialPageRoute<dynamic>(
         builder: (_) => AddMcpServerScreen(
           device: widget.device,
-          scopeLabel: _scopeLabel(context),
-          scope: _defaultWriteScope,
-          workspaceId: _workspaceId,
+          scopeLabel: _writeScope.label(context),
+          scope: _writeScope.defaultWriteScope,
+          workspaceId: _writeScope.workspaceId,
         ),
       ),
     );
@@ -872,7 +840,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
       MaterialPageRoute<bool>(
         builder: (_) => McpServerManagementScreen(
           device: widget.device,
-          workspaceId: _workspaceId,
+          workspaceId: _writeScope.workspaceId,
           workspaceName: widget.workspaceName,
           hiddenServerNames: {for (final entry in _entries) entry.id},
           initialSnapshot: _snapshot,
@@ -891,7 +859,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
     try {
       final snapshot = await client.listServers(
         device: device,
-        workspaceId: _workspaceId,
+        workspaceId: _writeScope.workspaceId,
       );
       if (!mounted || widget.device.id != device.id) return;
       final catalogAffected = prepareConnectorStatesForMutation(
@@ -911,12 +879,12 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
   Future<void> _editCustomServer(ConnectorListItem item) async {
     final config = item.config;
     if (config == null) return;
-    final target = _writeTargetFor(item.serverName);
+    final target = _writeScope.targetFor(item.serverName, _snapshot);
     final result = await Navigator.of(context).push<dynamic>(
       MaterialPageRoute<dynamic>(
         builder: (_) => AddMcpServerScreen(
           device: widget.device,
-          scopeLabel: _scopeLabel(context),
+          scopeLabel: _writeScope.label(context),
           scope: target.scope,
           workspaceId: target.workspaceId,
           initialConfig: config,

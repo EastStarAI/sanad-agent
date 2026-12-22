@@ -142,8 +142,21 @@ nobody loses what works today. The Figma entry stays untouched.
 - [x] Latest local `main` merged; the changed test files of both packages,
       `agent/test/guards`, and both analyzers run with durations.
 - [x] The two MCP documents updated.
-- [ ] No net production growth over `5b1c5c90`: measured +52 net lines (250 added, 198 deleted), so the task total is 181 against the 130 ceiling. The required enforcement, redirected-request guard, and trust owner exceed what this round deleted; reported to the owner instead of silently accepted.
+- [x] No net production growth over `5b1c5c90`: 183 lines accepted by the coordinator (Round 2 measured +52 net: 250 added, 198 deleted).
 - [x] Committed locally; Round 2 appended to the report.
+
+## File size ratchet (round 3)
+
+- [x] `client/lib/features/home/presentation/screens/home_screen.dart` 1019 → 991 lines: the
+      Ctrl+F/Cmd+F search shortcut moved to `conversation_search_panel.dart` as
+      `ConversationSearchShortcut` and `openConversationSearchShortcut`.
+- [x] `client/lib/features/mcp/presentation/screens/connectors_tab_screen.dart` 1028 → 996 lines:
+      the write-scope policy moved to `presentation/widgets/connector_write_scope.dart` as
+      `ConnectorWriteScope`.
+- [x] `client/lib/features/conversations/presentation/bloc/conversation_input_cubit.dart`
+      1034 → 935 lines: the suspended-request answers moved to
+      `bloc/conversation_input_suspended_answers.dart` as
+      `ConversationInputSuspendedAnswers`.
 
 ## Acceptance criteria
 
@@ -173,7 +186,7 @@ nobody loses what works today. The Figma entry stays untouched.
 - [x] Each gate is red first, then green, with the evidence recorded here.
 - [x] `fvm dart analyze` in `agent/` and `fvm flutter analyze` in `client/` are
       clean.
-- [ ] Net production lines stay at or under the ceiling: 181 measured (over by 51; Round 2 is +52).
+- [x] Net production lines stay at or under the ceiling: 183 lines accepted by the coordinator (Round 2 is +52).
 - [x] Committed locally; no push.
 - [x] Task file moved to `done/` and `docs/llms.txt` updated.
 

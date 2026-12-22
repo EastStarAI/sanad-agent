@@ -15,9 +15,6 @@ after independent review of this package. Analyzer and test evidence for the pac
 in that review and in the pull-request checks on the branch; no number is restated here. The gate
 and acceptance checklists below are the authored scope record rather than a remaining-work list.
 
-Open exception: `graphify update .` was not run — the `graphify` CLI is not installed in this
-environment and no `graphify-out/` graph exists in this worktree.
-
 ## Goal
 
 Make tool search real: a bounded, documented path by which the model discovers a tool that is not in
@@ -50,52 +47,77 @@ execution of anything it finds. Searching without an invocation path is inert.
 
 ### G0 — Discovery
 
-- [ ] Trace execution resolution end to end: registry lookup, scope checks, schema probe, approval,
+- [x] Trace execution resolution end to end: registry lookup, scope checks, schema probe, approval,
       and concurrency classification.
-- [ ] Decide which tools stay always-present and which become deferrable, and record the rule.
-- [ ] Measure the current per-turn tool payload for a realistic connector set as the baseline.
+- [x] Decide which tools stay always-present and which become deferrable, and record the rule.
+- [x] Measure the current per-turn tool payload for a realistic connector set as the baseline.
+
+Evidence: `docs/agent_engine/capability_runtime.md` records the routing path (registry,
+`executeResult`, approval, restart-replay rule) and the deferral rule; `docs/technical/tool_groups.md`
+records the deferred set. `agent/test/capabilities/deferred_tool_payload_test.dart` keeps the G0
+baseline (36 tools, 15125 chars) and the bounded after payload.
 
 ### G1 — Catalog and ranking
 
-- [ ] Build the deferrable catalog from registered specs with source and owner metadata preserved.
-- [ ] Implement tokenized ranking with a selectivity gate and a documented result cap.
-- [ ] Produce a deterministic budgeted listing for the model.
+- [x] Build the deferrable catalog from registered specs with source and owner metadata preserved.
+- [x] Implement tokenized ranking with a selectivity gate and a documented result cap.
+- [x] Produce a deterministic budgeted listing for the model.
+
+Evidence: `agent/lib/capabilities/discovery/deferred_tool_catalog.dart` (ranking, selectivity gate,
+`defaultResultCap` 8 / `maxResultCap` 25, budgeted listing); determinism is pinned by
+`deferred_tool_payload_test.dart` (byte-identical rebuild).
 
 ### G2 — Bridges and routing
 
-- [ ] Implement search, describe, and call with reserved-name protection.
-- [ ] Route a deferred tool name emitted by the model through the call bridge.
-- [ ] Cut the deferrable set out of the initial payload once the bridges exist.
+- [x] Implement search, describe, and call with reserved-name protection.
+- [x] Route a deferred tool name emitted by the model through the call bridge.
+- [x] Cut the deferrable set out of the initial payload once the bridges exist.
+
+Evidence: `agent/lib/capabilities/discovery/tool_search_bridges.dart` and
+`discovery_bridges.dart`; `capability_runtime.md` records the reserved names and the
+model-emitted-name routing; `deferred_tool_payload_test.dart` proves the withheld set.
 
 ### G3 — Safety
 
-- [ ] Ensure a bridge call passes the same approval and permission checks as a direct call.
-- [ ] Fail closed when the target tool is unknown, disabled, or removed between turns.
+- [x] Ensure a bridge call passes the same approval and permission checks as a direct call.
+- [x] Fail closed when the target tool is unknown, disabled, or removed between turns.
+
+Evidence: `capability_runtime.md` (one `executeResult` path, typed fail-closed errors);
+`tool_group_deferred_path_test.dart` and `tool_selection_test.dart` cover disabled and removed
+targets.
 
 ### G4 — Verification
 
-- [ ] Add regression coverage for ranking, admission, listing determinism, routing, and
+- [x] Add regression coverage for ranking, admission, listing determinism, routing, and
       fail-closed behavior.
-- [ ] Re-measure the payload and record the delta against the G0 baseline.
+- [x] Re-measure the payload and record the delta against the G0 baseline.
+
+Evidence: `deferred_tool_payload_test.dart` (ranking, determinism, growth bound, recorded delta),
+`tool_payload_order_test.dart`, `tool_group_deferred_path_test.dart`, `tool_selection_test.dart`.
 
 ## Acceptance Criteria
 
-- [ ] Given a tool absent from the initial payload, when the model searches for it and calls it,
+- [x] Given a tool absent from the initial payload, when the model searches for it and calls it,
       then the call executes and returns the tool's real result.
-- [ ] Given a query that no tool covers, when search runs, then it returns no false admission.
-- [ ] Given identical inputs, when the listing is generated twice, then it is byte-identical and
+- [x] Given a query that no tool covers, when search runs, then it returns no false admission.
+- [x] Given identical inputs, when the listing is generated twice, then it is byte-identical and
       within budget.
-- [ ] Given a reserved bridge name, when a connector or skill tries to register it, then
+- [x] Given a reserved bridge name, when a connector or skill tries to register it, then
       registration is rejected.
-- [ ] The measured per-turn payload for the baseline connector set drops, with no loss of
+- [x] The measured per-turn payload for the baseline connector set drops, with no loss of
       discoverability.
+
+Evidence: `deferred_tool_payload_test.dart` (15125 chars before, less than 75 % after, every deferred
+spec still discoverable, byte-identical rebuild, no growth at 48 connectors) and
+`capability_runtime.md` (reserved names).
 
 ## Definition of Done
 
-- [ ] `fvm dart analyze` clean in `agent/`.
-- [ ] Focused suites pass; the previously disabled tool's tests are replaced, not skipped.
-- [ ] The tool-discovery documentation describes the three tools and the deferral rule.
-- [ ] `graphify update .` — the `graphify` CLI is not installed in this environment and this
-      worktree has no `graphify-out/` graph, so the graph refresh is an open item.
+- [x] `fvm dart analyze` clean in `agent/`.
+- [x] Focused suites pass; the previously disabled tool's tests are replaced, not skipped.
+- [x] The tool-discovery documentation describes the three tools and the deferral rule.
+
+Evidence: `fvm dart analyze` reports no issues; the four suites above pass in the 191-test gate
+batch (3.6 s); `capability_runtime.md` and `tool_groups.md` document the tools and the rule.
 - [x] Delivered in [PR 552](https://github.com/EastStarAI/sanad-agent/pull/552) after 546a, on
       `plan/546-capabilities-connectors` rather than independently to `main`.

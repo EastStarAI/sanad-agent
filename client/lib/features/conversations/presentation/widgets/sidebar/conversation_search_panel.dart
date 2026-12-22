@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -5,9 +7,12 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../../../../../l10n/app_localizations.dart';
 import '../../../../devices/domain/models/device_config.dart';
+import '../../../../devices/presentation/bloc/device_cubit.dart';
+import '../../../../devices/presentation/bloc/device_state.dart';
 import '../../../domain/models/session_search.dart';
 import '../../bloc/session_search_cubit.dart';
 import '../../bloc/session_search_state.dart';
+import 'conversation_search_actions.dart';
 import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 class ConversationSearchButton extends StatelessWidget {
@@ -129,6 +134,41 @@ Future<void> openConversationSearch(
     );
   }
   cubit.reset();
+}
+
+/// Opens the conversation search for the active device, from a shortcut.
+Future<void> openConversationSearchShortcut(BuildContext context) async {
+  final device = switch (context.read<DeviceCubit>().state) {
+    DeviceActive(:final activeAgent) => activeAgent,
+    _ => null,
+  };
+  if (device == null) return;
+  await openConversationSearch(
+    context,
+    device: device,
+    isDrawerMode: false,
+    onSelected: (hit) => unawaited(
+      selectConversationSearchHit(context, device: device, hit: hit),
+    ),
+  );
+}
+
+/// Binds the search shortcut (Ctrl+F / Cmd+F) around [child].
+class ConversationSearchShortcut extends StatelessWidget {
+  const ConversationSearchShortcut({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => CallbackShortcuts(
+    bindings: <ShortcutActivator, VoidCallback>{
+      const SingleActivator(LogicalKeyboardKey.keyF, control: true): () =>
+          unawaited(openConversationSearchShortcut(context)),
+      const SingleActivator(LogicalKeyboardKey.keyF, meta: true): () =>
+          unawaited(openConversationSearchShortcut(context)),
+    },
+    child: child,
+  );
 }
 
 class ConversationSearchPanel extends StatefulWidget {
