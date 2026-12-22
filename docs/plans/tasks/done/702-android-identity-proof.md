@@ -60,6 +60,11 @@ estimate_rationale: "S by files touched (two workflows, one operations page, tas
 - [x] All local checks run with durations recorded; unproven real-release-build scope stated plainly.
 - [x] Committed locally on `fix/98-android-identity-proof` with no push and no attribution lines.
 
+## Round 2 (coordinator decisions, 2026-12-22)
+- **D1 revised:** This task checks package, version, APK signature integrity, and that the APK and AAB carry the same signer. No expected signer certificate exists in the repository, and Google Play itself refuses a bundle signed with another upload key; do not add a secret, input, or pin.
+- **Guard tightened:** `.github/workflows/ci.yml`'s `client-android` ownership guard must require an uncommented command line calling `bash client/release/android/verify_android_release.sh` (a commented-out call must fail) and include an in-step negative check covering restored inline `apksigner`, missing call, and commented-out call.
+- [x] Reviewer commit `7a2f595b` (`client/release/android/verify_android_release.sh` caller comment) kept.
+
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
