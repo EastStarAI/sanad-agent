@@ -24,9 +24,12 @@ inspected page owns, and no scope can widen another.
 - **Narrowing, not override.** Effective state is global AND local, so there is
   no tri-state value and no override badge. A workspace turning something on
   while the baseline is off is refused as `locked_by_global`.
-- **Version 2 is additive and readable.** Version 1 group sets stay valid;
-  writes always produce version 2; an unreadable or newer document fails closed
-  and refuses writes instead of dropping a newer decision.
+- **Version 3 is additive and readable.** Version 1 group sets and version 2
+  documents stay valid; writes always produce version 3; an unreadable, newer,
+  or malformed document fails closed and refuses writes instead of dropping a
+  newer decision. Version 3 adds `disabled_connector_tools`, a bounded map of
+  exact connector name to sorted exact tool names (omitted when empty). An
+  older build reading version 3 fails closed instead of widening access.
 - **The Agent owns classification.** Ten groups are declared in
   `tool_groups.dart` and membership is derived from the live `LocalToolSpec`
   (name first, category second, `other` as the catch-all). The Client carries
@@ -34,8 +37,29 @@ inspected page owns, and no scope can widen another.
 - **One write command.** `tools.set_group` gained `scope`, `tool_id`,
   `skill_id`, and `connector_id` instead of a family of new commands.
 - **Connector narrowing never mutates connector configuration.** The documents
-  hold only `disabled_connectors`; `enabled`, `disabledTools`, `toolSelection`,
-  credentials, and OAuth stay with the connector.
+  hold connector-level `disabled_connectors` and per-connector-tool
+  `disabled_connector_tools` narrowing; `enabled`, `disabledTools`,
+  `toolSelection`, credentials, and OAuth stay with the connector and are an
+  independent gate. A tool the connector configuration excludes stays off and
+  locked on this surface; the surface never writes connector configuration.
+- **Every connector tool is controllable like an agent member.** Global scope
+  writes the baseline per-tool narrowing and workspace scope writes only local
+  narrowing; global off stays off everywhere and a workspace cannot re-enable
+  it. Turning a connector master off preserves its remembered per-tool states.
+  The Tools connector group detail lists all tools the connector exposes with
+  one writable switch each (device and workspace), keeps the master switch and
+  the `Open Connectors` handoff, and reports disabled/unreachable reads with a
+  bounded error, preserving previously known tools and disabling writes.
+- **Settings reads open no MCP connection.** `tools.groups` stays a settings
+  read and never connects to a server; connector tool discovery uses the
+  existing lazy inspection/cache path with the resolved scope and workspace.
+- **Connector tool writes extend `tools.set_group`.** A connector tool write is
+  addressed by `connector_id` + `tool_id` together (the only allowed two-field
+  target; all other combinations remain rejected) beside `group_id` and
+  `enabled`, with the same `scope`/`workspace_id` rules and typed refusals
+  (`locked_by_global`, `workspace_required`, `forbidden`, `unsupported_document`,
+  `invalid_request`). Projection and result report the member's
+  `enabled/global_enabled/workspace_enabled/locked/editable` state.
 - **Group switches do not rewrite member state.** Turning a group off leaves
   each member's remembered key alone, so turning it back on restores exactly
   the members that were on.
@@ -58,16 +82,53 @@ inspected page owns, and no scope can widen another.
 - **Localization:** group titles and descriptions, scope notes, and skills
   availability strings in `en` and `ar`.
 
+## Gates — connector per-tool control follow-up (owner-approved 2026-12-22)
+
+- [ ] **G1 Policy and store:** version 3 document with
+  `disabled_connector_tools`; v1/v2 migration; fail-closed parsing and bounded
+  entries; global baseline + workspace narrowing; connector-tool toggle,
+  remembered state on master off, owner-config gate, serialized writes.
+- [ ] **G2 Enforcement:** catalog/registry/executor (`McpRuntimeManager.executeTool`)
+  and deferred discovery (search/describe/call/routing) withhold disabled
+  connector tools with named `permission_denied`; config/credentials/OAuth are
+  never mutated; fail-closed holds.
+- [ ] **G3 Protocol:** `tools.groups` projection and `tools.set_group`
+  connector-tool write/refusals; no MCP connection during settings reads;
+  lazy discovery/cache path supports scope/workspace; canonical admission and
+  result events updated; no workspace paths/secrets leaked.
+- [ ] **G4 Client:** connector group detail in Tools shows each connector tool
+  with a writable switch in global and workspace scope, locked/disabled when
+  global or connector config is off, bounded error state, master switch and
+  `Open Connectors` retained; en/ar localization via ARB with no hardcoded
+  strings.
+- [ ] **G5 Docs and contracts:** `docs/technical/tool_groups.md`,
+  `docs/agent_engine/capability_runtime.md`, relevant `AGENTS.md` files, and
+  this task file updated; version 3 shape and connector tool semantics stated.
+- [ ] **G6 Focused verification:** agent and client analyzers + focused tests
+  below pass; no full suite, no allowlist/ratchet raises; commit and push the
+  task branch fast-forward.
+
+### Acceptance criteria
+- Opening any connector group in Tools (device and workspace) lists its tools
+  and lets the user turn each off/on subject to global/owner locks, matching
+  agent group behavior; writing changes only the `tool_groups` document.
+- No mutation of connector config/`disabledTools`/`toolSelection`/OAuth/credentials.
+- Old v1/v2 docs readable; unknown/newer/malformed docs fail closed; settings
+  reads never open MCP connections.
+
 ## Verification
 
 - `agent/test/capabilities/tool_group_policy_test.dart`
 - `agent/test/capabilities/tool_group_store_test.dart`
 - `agent/test/capabilities/tool_group_enforcement_test.dart`
+- `agent/test/capabilities/tool_group_deferred_path_test.dart`
+- `agent/test/capabilities/mcp_runtime_manager_test.dart`
 - `agent/test/interfaces/tool_groups_command_handler_test.dart`
 - `agent/test/interfaces/platforms/sanad_gateway/tool_groups_local_daemon_dispatch_test.dart`
 - `client/test/widget/settings/capabilities_page_test.dart`
 - `client/test/widget/settings/settings_capabilities_round_trip_test.dart`
 - `client/test/guards/computer_use_single_control_guard_test.dart`
+- `client/test/guards/no_hardcoded_ui_strings_guard_test.dart`
 - `fvm dart analyze` in `agent/`, `fvm flutter analyze` in `client/`.
 
 ## Known residual
