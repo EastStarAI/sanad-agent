@@ -197,6 +197,70 @@ void main() {
     );
   });
 
+  test('a plaintext endpoint is refused off loopback', () async {
+    Future<McpOAuthFailureCode?> refusedCode({
+      required String authorization,
+      required String token,
+    }) async {
+      final service = McpOAuthService(
+        client: MockClient((request) async {
+          if (request.url.path == '/.well-known/oauth-authorization-server') {
+            return json({
+              'authorization_endpoint': authorization,
+              'token_endpoint': token,
+            });
+          }
+          return http.Response('not found', 404);
+        }),
+      );
+      addTearDown(service.dispose);
+      try {
+        await service.start(config: config('https://mcp.example/mcp'));
+      } on McpOAuthException catch (error) {
+        return error.code;
+      }
+      return null;
+    }
+
+    expect(
+      await refusedCode(
+        authorization: 'http://auth.example/authorize',
+        token: 'https://auth.example/token',
+      ),
+      McpOAuthFailureCode.metadataUnavailable,
+      reason: 'a credential must not travel to a plaintext authorization URL',
+    );
+    expect(
+      await refusedCode(
+        authorization: 'https://auth.example/authorize',
+        token: 'http://auth.example/token',
+      ),
+      McpOAuthFailureCode.metadataUnavailable,
+      reason: 'the code and verifier must not travel over plaintext',
+    );
+  });
+
+  test('plaintext stays allowed on loopback', () async {
+    final service = McpOAuthService(
+      client: MockClient((request) async {
+        if (request.url.path == '/.well-known/oauth-authorization-server') {
+          return json({
+            'authorization_endpoint': 'http://127.0.0.1:8080/authorize',
+            'token_endpoint': 'http://localhost:8080/token',
+          });
+        }
+        return http.Response('not found', 404);
+      }),
+    );
+    addTearDown(service.dispose);
+
+    final started = await service.start(
+      config: config('https://mcp.example/mcp'),
+    );
+
+    expect(Uri.parse(started['authorization_url'] as String).scheme, 'http');
+  });
+
   test(
     'an entry without the offline capability sends no extra parameter',
     () async {

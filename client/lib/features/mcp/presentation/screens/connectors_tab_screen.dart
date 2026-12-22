@@ -425,6 +425,9 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
   /// take the address, is the same fact for this surface: the browser step has
   /// to happen outside the Client's control.
   Future<bool> _openAuthorizationUrl(Uri url) async {
+    // Only a web address ever reaches the platform: any other scheme could
+    // open an arbitrary local handler.
+    if (url.scheme != 'http' && url.scheme != 'https') return false;
     final launcher = widget.authorizationLauncher ?? _launchInBrowser;
     try {
       return await launcher(url);

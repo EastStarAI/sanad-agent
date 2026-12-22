@@ -744,6 +744,55 @@ void main() {
       expect(client.cancelledFlows, isEmpty);
       await tester.pump(const Duration(seconds: 6));
     });
+
+    testWidgets('an address that is not http or https is never launched', (
+      tester,
+    ) async {
+      final launched = <Uri>[];
+      client.catalog = _catalog([
+        _entry(
+          id: 'linear',
+          state: 'not_connected',
+          authorization: const {'kind': 'oauth_dynamic_registration'},
+        ),
+      ]);
+      client.onConnect = (entryId) => ConnectorConnectResult(
+        entryId: entryId,
+        connectionState: ConnectorConnectionState.authorizationRequired,
+        authorization: ConnectorAuthorizationKind.dynamicRegistration,
+        config: const {'name': 'linear'},
+        oauth: const {
+          'flow_id': 'flow-1',
+          'status': 'authorization_required',
+          'authorization_url': 'file:///etc/passwd',
+        },
+      );
+      client.onStatus = () => McpOAuthFlow.fromJson({
+        'flow_id': 'flow-1',
+        'status': 'pending',
+      });
+
+      await pumpTab(
+        tester,
+        launcher: (url) async {
+          launched.add(url);
+          return true;
+        },
+      );
+      await tester.tap(find.byKey(const Key('connectors_connect_linear')));
+      await _pumpFrames(tester);
+
+      // The platform handler is only ever handed a web address; anything else
+      // stays on screen for the user to read and copy.
+      expect(launched, isEmpty);
+      expect(
+        find.byKey(const Key('connectors_auth_url_dialog_linear')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const Key('connectors_auth_url_cancel')));
+      await _pumpFrames(tester);
+    });
   });
 }
 

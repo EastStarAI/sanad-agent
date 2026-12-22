@@ -369,7 +369,13 @@ class McpOAuthService {
         final error = request.uri.queryParameters['error'];
         final returnedState = request.uri.queryParameters['state'];
         final code = request.uri.queryParameters['code'];
-        if (error != null) {
+        if (returnedState != flow.state) {
+          // The state is this flow's identity: an answer carrying another
+          // value is not this flow's refusal, whatever it says.
+          flow.status = McpOAuthStatus.error;
+          flow.errorCode = McpOAuthFailureCode.callbackInvalid;
+          flow.error = 'OAuth callback validation failed.';
+        } else if (error != null) {
           // A provider that refuses the scopes and a user who declines both
           // end here; the code keeps them distinguishable without echoing the
           // provider's error string.
@@ -380,9 +386,7 @@ class McpOAuthService {
           flow.error = error == 'access_denied' || error == 'invalid_scope'
               ? 'The provider did not grant the requested permissions.'
               : 'Authorization server rejected the request.';
-        } else if (returnedState != flow.state ||
-            code == null ||
-            code.isEmpty) {
+        } else if (code == null || code.isEmpty) {
           flow.status = McpOAuthStatus.error;
           flow.errorCode = McpOAuthFailureCode.callbackInvalid;
           flow.error = 'OAuth callback validation failed.';
@@ -575,6 +579,13 @@ class McpOAuthService {
     if (authorization == null || token == null) {
       throw const FormatException(
         'OAuth discovery omitted required endpoints.',
+      );
+    }
+    // HTTP is a transport for a credential only on this machine's loopback
+    // interface; anywhere else the discovery must offer HTTPS.
+    if (!_isTrustedEndpoint(authorization) || !_isTrustedEndpoint(token)) {
+      throw const FormatException(
+        'OAuth discovery advertised a plaintext endpoint off loopback.',
       );
     }
     final registration = Uri.tryParse(
@@ -933,6 +944,14 @@ class McpOAuthService {
       value != null &&
       value.hasAuthority &&
       (value.scheme == 'http' || value.scheme == 'https');
+
+  /// Whether [value] is an endpoint a credential may be sent to: HTTPS
+  /// anywhere, plaintext HTTP only on the loopback interface of this machine.
+  bool _isTrustedEndpoint(Uri? value) {
+    if (!_isHttpUri(value)) return false;
+    return value!.scheme == 'https' ||
+        McpOAuthRedirect.isLoopbackHost(value.host);
+  }
 }
 
 class _McpOAuthFlow {

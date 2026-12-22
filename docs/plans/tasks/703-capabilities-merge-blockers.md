@@ -78,12 +78,12 @@ OAuth or connector decision.
       way `readEffectiveMcpServers` merges names.
 
 ### G5 — OAuth endpoint trust and callback state
-- [ ] Red test first: a discovered authorization or token endpoint that is
+- [x] Red test first: a discovered authorization or token endpoint that is
       plaintext HTTP on a non-loopback host is rejected where
       `registrationEndpoint` is validated; loopback HTTP stays allowed.
-- [ ] Red test first: the Client opens an authorization address only when its
+- [x] Red test first: the Client opens an authorization address only when its
       scheme is `http` or `https`.
-- [ ] In the callback listener, the returned state is checked before an error
+- [x] In the callback listener, the returned state is checked before an error
       callback is interpreted.
 
 ### G6 — Partial save keeps the RFC 8707 decision

@@ -158,6 +158,37 @@ void main() {
     expect(tokenCalls, 0);
   });
 
+  test('an error callback with a foreign state is not this flow refusal', () async {
+    final service = McpOAuthService(
+      client: MockClient((request) async => http.Response('{}', 500)),
+    );
+    addTearDown(service.dispose);
+    final started = await service.start(
+      config: config(Uri.parse('https://auth.example')),
+    );
+    final authorization = Uri.parse(started['authorization_url'] as String);
+    final callback = Uri.parse(authorization.queryParameters['redirect_uri']!);
+
+    // A provider refusal this flow asked for carries this flow's state. The
+    // attacker-shaped callback is a different flow's answer and must not be
+    // reported as a refused scope.
+    final response = await HttpClient()
+        .getUrl(
+          callback.replace(
+            queryParameters: {
+              'error': 'access_denied',
+              'state': 'attacker-state',
+            },
+          ),
+        )
+        .then((request) => request.close());
+    await response.drain<void>();
+
+    final status = service.status(started['flow_id'] as String);
+    expect(status['status'], 'error');
+    expect(status['error_code'], 'callback_invalid');
+  });
+
   test(
     'cancellation and expiry close flows with typed terminal status',
     () async {
