@@ -35,6 +35,13 @@ At memory pressure level 2, admit exactly one test run at a time when the memory
 ## Definition of Done
 - [x] Latest main merged, tests rerun, gates ticked, file moved to `docs/plans/tasks/done/`; production diff at most 30 lines.
 ## Timing
+
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
-Estimate vs actual: time -; lines -; weight -; review rounds -
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 22.5 | 31.2 | seat wait, rework round | 3 attempts; route terminal-only; seat wait 5.8m; rework round 25.4m |
+| reviewer r1 [review-246-pressure-one-run] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 2.9 | 9.2 | seat wait | route terminal-only |
+| reviewer r2 [review-246-pressure-one-run] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 3.8 | 10.5 | seat wait, rework round | route terminal-only; seat wait 0.9m; rework round 9.6m |
+| reviewer r3 [review-246-pressure-one-run] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 2.7 | 28.3 | seat wait, rework round | route terminal-only; seat wait 14.3m; rework round 14m |
+| critic | gemini-helium-high (terminal) | 1.7 | 5.1 | seat wait | route terminal-only |
+
+Estimate vs actual: time 45m vs 71.2m wall; lines 30 vs 431; weight 2 vs -; review rounds 3
