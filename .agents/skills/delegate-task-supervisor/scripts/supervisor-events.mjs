@@ -58,6 +58,10 @@ export const ACTIONABLE_KINDS = new Set([
   // window can park a task for hours, and only a coordinator can cancel it and
   // continue on the fallback route. Short automatic retries never reach it.
   'provider_wait',
+  // A task waiting for an earlier task will never start on its own: that task
+  // ended without a READY report, so the coordinator must cancel, change, or
+  // start the waiter deliberately.
+  'start_after_unmet',
 ]);
 
 // States an orchestrator must react to: terminal outcomes plus every stop that
@@ -89,6 +93,7 @@ export const WATCH_STATUSES = new Set([
   'retry_exhausted',
   'route_changed',
   'provider_wait',
+  'start_after_unmet',
 ]);
 
 /**

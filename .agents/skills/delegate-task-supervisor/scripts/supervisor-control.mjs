@@ -530,11 +530,12 @@ function observeTaskState(runDir, id) {
   const originalStatus = ['blocked', 'needs_input', 'needs_permission', 'waiting', 'resuming', 'following', 'held', 'retrying'].includes(state.status);
   // A `running` observation is only a launch once a pid exists: a spawn that is
   // about to fail passes through `running` with no pid for one tick, and counting
-  // that as an observed launch reported a failed spawn as a success.
+  // that as an observed launch reported a failed spawn as a success. A task
+  // waiting for its `startAfter` task is resolved too: it is honestly queued.
   const settled = (state.status === 'running' && Number.isInteger(state.pid))
     || TERMINAL_STATUSES.has(state.status)
     || originalStatus
-    || (queued && queue?.reason === 'awaiting_slot');
+    || (queued && (queue?.reason === 'awaiting_slot' || queue?.reason === 'start_after'));
   const observation = {
     id,
     status: state.status,
