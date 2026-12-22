@@ -12,7 +12,6 @@ import 'package:sanad_client/features/home/presentation/widgets/new_chat_view.da
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input_panel.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_tap_dismiss_region.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_bar.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/agent_event_entrance.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/completion_paint_observer.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
@@ -876,19 +875,6 @@ class _BrainActivityViewState extends State<BrainActivityView>
     );
   }
 
-  void _handleConversationActivityDisplayed(String eventId) {
-    if (!mounted) return;
-    if (_isFollowingTail) {
-      if (_reveal.usesContinuousAssistantFollow) {
-        _reveal.advanceFollowFrame();
-      } else {
-        _revealFollowedEvent(eventId);
-      }
-    } else if (_autoFollowEligible) {
-      _reveal.activateTailFollowAtBoundary();
-    }
-  }
-
   void _scheduleEventReveal(
     String eventId, {
     required int generation,
@@ -1251,15 +1237,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
       child: AgentEventEntrance(
         key: ValueKey('agent-event-entrance:${item.id}'),
         animate: animateEntrance,
-        child: item.isActivity
-            ? ConversationActivityTile(
-                activity: item.activity!,
-                executionSnapshot: widget.executionSnapshot,
-                onDisplayed: () => _handleConversationActivityDisplayed(
-                  item.id,
-                ),
-              )
-            : item.isToolGroup
+        child: item.isToolGroup
             ? ToolGroupTile(
                 key: ValueKey('tool-group:${item.id}'),
                 item: item,

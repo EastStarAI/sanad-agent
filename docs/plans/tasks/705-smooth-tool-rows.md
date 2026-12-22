@@ -45,19 +45,40 @@ When the view was already following, `_applyMessages` now always calls the exist
 `_reveal.scheduleFollowAfterFrame()` for appended rows, in-place growth, and user rows
 (keeping `_isFollowingTail` set for the user row). The competing fixed-duration follow
 animation and its takeover bookkeeping were removed because they became unreachable.
-Text speeds, limits, and thresholds (`maxFollowStepPx`, smoothing constants, tolerance)
-are untouched.
 
-Net production lines: 12 added, 114 removed (-102).
+## Locked decisions (round 2)
+
+- **D1 (coordinator decision, locked)**: `followTailStep` keeps its curve and its 12 px cap
+  for the small distances streamed text produces. When the remaining distance is larger,
+  the step is at least a fixed share of that distance (about 15 % a frame), so the speed
+  falls smoothly into the present curve with no jump between the two. One named constant,
+  no second animation, no duration.
+- The measured share is `followCatchUpSharePerFrame = 0.18`: at 15 % a 500 px distance
+  needed 43 frames (0.69 s) and missed the 0.6 s target, so the share was raised and not
+  the text values (`maxFollowStepPx`, smoothing constants, tolerance are unchanged).
+- Targets at 60 Hz, asserted by `a large remaining distance catches up within the declared
+  bounds`: 500 px in 35 frames, 1500 px in 41, 4000 px in 46 (limits 36/54/72), 90 % of every
+  distance in 12 frames (limit 24), each step smaller than the one before once it falls.
+- The user's own sent message uses the same path (a followed user row never takes the
+  direct reveal).
+- Text is unchanged: the stream test keeps its cap and line-height assertions and its
+  largest step was 5.74 px before and 6.41 px after.
+
+Net production lines: 11 added, 112 removed (-101) in round 1, plus 6 added and 14 removed
+for the catch-up and the unreachable activity handler.
 
 ## Test
 
 One table test in `client/test/widget/conversation_follow_continuous_test.dart`
 (`rows that appear or grow at the tail follow in bounded steps`) covers tool start, tool
-result, in-place growth, notice, compaction, user message, and the finished answer: each
-row is added to a followed timeline and the per-frame offset step must stay within
-`maxFollowStepPx`. Red before: the in-place growth moved 289 px in one frame. A collapsed
-tool row is only ~48 px tall, so its old animation step stayed under the cap (10.3 px).
+result, in-place growth, notice, compaction, user message, and the finished answer. Each row
+is added to a followed timeline, and the test asserts that the view arrives at the bottom and
+that no step exceeds the follow curve for the distance moved (`max(12 px, 0.18 × moved)`).
+Red before: the in-place growth moved 289 px in one frame. A collapsed tool row is only
+~48 px tall, so its old animation step stayed under the cap (10.3 px); an expanded tool row
+is capped near 500 px by `ToolGroupTile._maxBodyHeight` and `EventTile._buildEventBody`, so
+the really tall row (1500 px or more) is a user message, the tallest real row the timeline can
+build.
 
 Kept: manual upward scroll still releases follow, opening still lands at the tail without
 animation, reduced motion still pins directly, and the follower schedules no frame when the
@@ -66,7 +87,9 @@ residual is zero.
 ## Definition of Done
 
 - [x] Analyzer clean: `fvm flutter analyze` in `client/`, no issues.
-- [x] `conversation_follow_continuous_test.dart` 16/16 and `brain_activity_view_scroll_test.dart` 40/40.
+- [x] `conversation_follow_continuous_test.dart` 17/17 and `brain_activity_view_scroll_test.dart` 40/40.
+- [x] `client/test/guards`, `ruby scripts/ci/check_plan_numbers.rb`, and
+      `ruby scripts/ci/check_done_gates.rb main` pass.
 - [x] Owning docs corrected: `client/lib/features/conversations/presentation/AGENTS.md`,
       `docs/technical/client_conversation_navigation.md`,
       `docs/qa_maintenance/conversation_navigation_recovery_matrix.md`.

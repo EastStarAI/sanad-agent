@@ -318,7 +318,10 @@ transition. When active tail follow was already set, the viewport follows every
 row that appears or grows at the tail -- assistant text, tool start and result,
 tool-group open/close, notices, compaction rows, user rows, and the
 streaming-to-finished transition -- through the same bounded per-frame pixel
-follower as streamed text, never a fixed-duration scroll. Eligible-but-inactive
+follower as streamed text, never a fixed-duration scroll. Streamed text keeps the 12 px
+step cap; a larger remaining distance is covered by at least `followCatchUpSharePerFrame`
+(0.18) of the distance per frame, meeting the cap continuously at about 67 px, so a tall
+row arrives within about a second instead of crawling. Eligible-but-inactive
 activation and every non-structural placement remain direct.
 The opacity and transform subtree exists only during that interval; completion
 returns the row to its raw child under a non-composited layout measurement box.

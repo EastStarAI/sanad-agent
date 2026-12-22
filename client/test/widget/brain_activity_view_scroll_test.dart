@@ -1605,7 +1605,17 @@ void main() {
       previous = controller.offset;
     }
 
-    expect(maxStep, lessThanOrEqualTo(ConversationTailFollow.maxFollowStepPx + 0.01));
+    final moved = controller.offset - initialOffset;
+    final catchUpBound = ConversationTailFollow.followCatchUpSharePerFrame * moved;
+    expect(
+      maxStep,
+      lessThanOrEqualTo(
+        (catchUpBound > ConversationTailFollow.maxFollowStepPx
+                ? catchUpBound
+                : ConversationTailFollow.maxFollowStepPx) +
+            ConversationTailFollow.revealTolerance,
+      ),
+    );
     expect(controller.offset, moreOrLessEquals(controller.position.maxScrollExtent, epsilon: 1));
     expect(controller.position.isScrollingNotifier.value, isFalse);
   });

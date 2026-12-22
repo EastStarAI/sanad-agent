@@ -21,6 +21,15 @@ class ConversationTailFollow {
   /// followed growth is never presented as a line jump.
   static const double maxFollowStepPx = 12;
 
+  /// Smallest share of the remaining distance one correction covers.
+  ///
+  /// Streamed text keeps the [maxFollowStepPx] cap below
+  /// `maxFollowStepPx / followCatchUpSharePerFrame` (about 67 px). A larger
+  /// remaining distance, such as a tall row appearing at once, is covered by at
+  /// least this share per frame, so the two rules meet continuously and a large
+  /// growth does not crawl at the text cap.
+  static const double followCatchUpSharePerFrame = 0.18;
+
   /// Time constant of the tail-growth velocity estimator.
   ///
   /// Ordinary streaming grows in discrete line-height steps. A longer time
@@ -211,9 +220,10 @@ class ConversationTailFollow {
     final desiredVelocityPxPerSecond =
         _smoothedTailGrowthPxPerSecond + followResidualProportionalGainPerSecond * residual;
     final desiredStep = desiredVelocityPxPerSecond * dtSeconds;
+    final catchUpStep = residual.abs() * followCatchUpSharePerFrame;
     final step = residual >= 0
-        ? desiredStep.clamp(0.0, math.min(residual, maxFollowStepPx)).toDouble()
-        : desiredStep.clamp(math.max(residual, -maxFollowStepPx), 0.0).toDouble();
+        ? math.max(desiredStep.clamp(0.0, maxFollowStepPx), catchUpStep).clamp(0.0, residual).toDouble()
+        : math.min(desiredStep.clamp(-maxFollowStepPx, 0.0), -catchUpStep).clamp(residual, 0.0).toDouble();
     if (step.abs() <= 0.0001) {
       return (moved: false, hasResidual: true);
     }

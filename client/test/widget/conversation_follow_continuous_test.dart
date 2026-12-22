@@ -195,6 +195,71 @@ void main() {
     expect(follow.jumpCount, greaterThanOrEqualTo(3));
   });
 
+  testWidgets('a large remaining distance catches up within the declared bounds', (tester) async {
+    final controller = ScrollController();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: SizedBox(
+          height: 200,
+          child: ListView.builder(
+            controller: controller,
+            itemExtent: 24,
+            itemCount: 400,
+            itemBuilder: (_, __) => const SizedBox(height: 24, child: Text('row')),
+          ),
+        ),
+      ),
+    );
+    const targets = <({double distance, int frames})>[
+      (distance: 500, frames: 36),
+      (distance: 1500, frames: 54),
+      (distance: 4000, frames: 72),
+    ];
+    for (final target in targets) {
+      controller.jumpTo(controller.position.maxScrollExtent - target.distance);
+      await tester.pump();
+      final follow = ConversationTailFollow(controller)..isFollowingTail = true;
+      var stamp = Duration.zero;
+      var frames = 0;
+      var previousStep = double.infinity;
+      var fallsAfterPeak = true;
+      var ninetyFrames = 0;
+      while (follow.tailDistance() > ConversationTailFollow.revealTolerance && frames < 300) {
+        stamp += const Duration(milliseconds: 16);
+        final before = follow.tailDistance();
+        follow.followTailStep(timestamp: stamp);
+        final step = before - follow.tailDistance();
+        frames += 1;
+        if (step > previousStep) fallsAfterPeak = false;
+        previousStep = step;
+        if (ninetyFrames == 0 && follow.tailDistance() <= target.distance * 0.1) {
+          ninetyFrames = frames;
+        }
+      }
+      expect(
+        follow.tailDistance(),
+        lessThanOrEqualTo(ConversationTailFollow.revealTolerance),
+        reason: '${target.distance} px arrives at the bottom',
+      );
+      expect(
+        frames,
+        lessThanOrEqualTo(target.frames),
+        reason: '${target.distance} px within ${target.frames} frames, took $frames',
+      );
+      expect(ninetyFrames, greaterThan(0));
+      expect(
+        ninetyFrames,
+        lessThanOrEqualTo(24),
+        reason: '90% of ${target.distance} px within 0.4 s, took $ninetyFrames frames',
+      );
+      expect(
+        fallsAfterPeak,
+        isTrue,
+        reason: 'each step is smaller than the one before once it falls',
+      );
+    }
+  });
+
   testWidgets('one-line growth at steady streaming is not consumed in two frames', (
     tester,
   ) async {
@@ -428,7 +493,7 @@ void main() {
     }
     expect(controller.offset, greaterThan(before));
     expect(sawScrollingAnimation, isFalse, reason: 'follow writes bounded jumps, not animateTo');
-    expect(maxStep, lessThanOrEqualTo(ConversationTailFollow.maxFollowStepPx + 0.01));
+    expect(maxStep, lessThanOrEqualTo(_maxFollowStepFor(controller.offset - before)));
   });
 
   testWidgets('real upward intent releases follow and near-tail manual release rearms', (
@@ -860,7 +925,7 @@ void main() {
       if (delta > maxStep) maxStep = delta;
       previous = controller.offset;
     }
-    expect(maxStep, lessThanOrEqualTo(ConversationTailFollow.maxFollowStepPx + 0.01));
+    expect(maxStep, lessThanOrEqualTo(_maxFollowStepFor(controller.offset - before)));
     expect(controller.offset, moreOrLessEquals(controller.position.maxScrollExtent, epsilon: 1));
   });
 
@@ -906,7 +971,11 @@ void main() {
       EventKind.informational,
       'compaction summary line\n' * 3,
     ).copyWith(metadata: {'compaction_event': true, 'compaction_status': 'completed'});
-    final userMessage = _event('user-2', EventKind.userMessage, 'follow-up prompt');
+    final userMessage = _event(
+      'user-2',
+      EventKind.userMessage,
+      List.generate(90, (i) => 'follow-up prompt line $i').join('\n'),
+    );
     final completedAnswer = _event(
       'completed-answer',
       EventKind.finalAnswer,
@@ -975,15 +1044,17 @@ void main() {
         if (delta > maxStep) maxStep = delta;
         previous = controller.offset;
       }
+      final moved = previous - startOffset;
+      expect(previous, greaterThan(startOffset), reason: '${entry.name}: the tail moved');
       expect(
-        previous,
-        greaterThan(startOffset),
-        reason: '${entry.name}: the tail moved',
+        controller.position.maxScrollExtent - controller.offset,
+        lessThanOrEqualTo(1),
+        reason: '${entry.name}: arrives at the bottom',
       );
       expect(
         maxStep,
-        lessThanOrEqualTo(ConversationTailFollow.maxFollowStepPx + 0.01),
-        reason: '${entry.name}: tail rows move with the bounded follower, not one-frame jumps',
+        lessThanOrEqualTo(_maxFollowStepFor(moved)),
+        reason: '${entry.name}: no step exceeds the follow curve for the distance',
       );
       await tester.pumpWidget(const SizedBox.shrink());
     }
@@ -1276,6 +1347,17 @@ void main() {
 }
 
 int _pumpCounter = 0;
+
+/// Largest single step the shared follow curve allows for [movedPx]: the text
+/// cap below the catch-up crossover, the catch-up share above it, plus the
+/// tolerated unconsumed residual.
+double _maxFollowStepFor(double movedPx) {
+  final catchUpBound = ConversationTailFollow.followCatchUpSharePerFrame * movedPx;
+  return (catchUpBound > ConversationTailFollow.maxFollowStepPx
+          ? catchUpBound
+          : ConversationTailFollow.maxFollowStepPx) +
+      ConversationTailFollow.revealTolerance;
+}
 
 CanonicalEvent _event(
   String id,
