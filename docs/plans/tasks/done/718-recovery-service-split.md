@@ -112,6 +112,8 @@ allowlist is unchanged.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 20.2 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-307-recovery-split] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 7.7 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 40m vs 28.3m wall; lines 110 vs 442; weight 2 vs -; review rounds 1
