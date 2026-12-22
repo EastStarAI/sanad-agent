@@ -588,18 +588,14 @@ branch test file copied in, never a stash.
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
-| study [run 1] | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 20.9 | 0.0 | - | route terminal-only |
-| critic [run 1] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 2.6 | 0.0 | - | route terminal-only |
-| writer [run 1] | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 198.4 | 15.9 | rework round | 3 attempts; rework round 15.9m |
-| reviewer r1 [run 1] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 5.9 | 0.0 | - | route terminal-only |
-| reviewer r2 [run 1] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 4.4 | 59.9 | rework round | route terminal-only |
-| reviewer r3 [run 1] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 14.1 | 39.2 | rework round | route changed from gpt-6.2-sol |
-| critic | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 4.2 | 0.0 | - | route terminal-only |
-| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 81.6 | 66.7 | rework round | 3 attempts; route terminal-only; rework round 66.7m |
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 208.0 | 95.8 | rework round | 5 attempts; route terminal-only; rework round 95.8m |
 | reviewer r1 [review-63-final] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 6.7 | 0.0 | - | route terminal-only |
 | reviewer r2 [review-63-final] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 6.9 | 90.6 | rework round | route terminal-only |
 | reviewer r3 [review-63-final] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 6.7 | 5.5 | rework round | route terminal-only |
 | reviewer r4 [review-63-final] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 5.6 | 0.3 | rework round | route terminal-only |
-| live | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 56.6 | 53.9 | rework round | 2 attempts; route terminal-only |
+| reviewer r5 [review-63-final] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 3.6 | 108.0 | seat wait, rework round | route changed from 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash to a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol; route terminal-only; seat wait 8.7m; rework round 99.3m |
+| reviewer r6 [review-63-final] | a51b285d-c36d-403f-b7f1-9b8acdbd420f (terminal) | 6.1 | 33.2 | provider limit or slowness, rework round | route terminal-only; provider limit or slowness 1.7m; rework round 31.6m |
+| reviewer r7 [review-63-final] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 2.1 | 0.1 | rework round | route changed from a51b285d-c36d-403f-b7f1-9b8acdbd420f to 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash; route terminal-only |
+| test queue | - | 1.5 | 0.0 | test-queue wait | job #60 (matched by branch) |
 
-Estimate vs actual: time 300m vs 424.1m wall (two supervisor runs: 258.2m + 165.9m); lines 320 vs 4935; weight 5 vs -; review rounds 7
+Estimate vs actual: time 300m vs 314.2m wall; lines 320 vs 5219; weight 5 vs -; review rounds 7
