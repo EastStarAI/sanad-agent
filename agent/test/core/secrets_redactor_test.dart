@@ -194,6 +194,93 @@ void main() {
     });
   });
 
+  group('SecretsRedactor.redact — overlapping rules', () {
+    test('no part of a secret survives, whatever rule matches first', () {
+      // Every sample of both parents' tests, plus the reviewer's synthetic
+      // overlaps: a short GitHub form and an AWS form inside a header, and a
+      // flag next to an assignment. Each entry lists the parts that must never
+      // reach the output, in any rule order.
+      final samples = <(String, List<String>)>[
+        (
+          'Request failed: invalid key sk-proj-AbCdEf1234567890',
+          ['AbCdEf1234567890'],
+        ),
+        (
+          'nvapi-1234567890abcdefghijklmnopqrstuvwxyz',
+          ['1234567890abcdefghijklmnopqrstuvwxyz'],
+        ),
+        (
+          'token ghp_AbCdEf123456789012345678901234567890 rejected',
+          ['AbCdEf123456789012345678901234567890'],
+        ),
+        (
+          'Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig',
+          ['eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9', 'payload'],
+        ),
+        (
+          'x-api-key: my-super-secret-key-value-here1234',
+          ['super-secret-key-value-here1234'],
+        ),
+        (
+          'Authorization: some-opaque-token-1234567890',
+          ['some-opaque-token-1234567890'],
+        ),
+        ('api_key=ABCDEFGHIJKLMNOP123456', ['ABCDEFGHIJKLMNOP123456']),
+        ('{"token": "abc123def456ghi789", "ok": true}', ['abc123def456ghi789']),
+        (
+          '{"api_key":"sk-secretvalue1234", "model":"gpt-4o"}',
+          ['secretvalue1234'],
+        ),
+        ('aws s3 sync failed with AKIAIOSFODNN7EXAMPLE', ['IOSFODNN7EXAMPLE']),
+        ('ASIAY34FZKBOKMUTVV7A', ['Y34FZKBOKMUTVV7A']),
+        (
+          'push rejected: ghp_16C7e42F292c6912E7710c838347Ae178B4a',
+          ['16C7e42F292c6912E7710c838347Ae178B4a'],
+        ),
+        (
+          'github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz',
+          ['11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz'],
+        ),
+        ('glpat-ABCDEFGHIJKLMNOPQRST', ['ABCDEFGHIJKLMNOPQRST']),
+        (
+          'Running: mysql --user=root --password=hunt4 -e "select 1"',
+          ['hunt4'],
+        ),
+        ('curl --token abc123 https://api.example.test/v1', ['abc123']),
+        ('tool --api-key sk-live-9f8e7d6c5b', ['9f8e7d6c5b']),
+        (
+          '401 Unauthorized. Provided key sk-live-AbCdEfGhIjKlMnOpQrStUv was '
+          'rejected.',
+          ['AbCdEfGhIjKlMnOpQrStUv'],
+        ),
+        (
+          'request failed for https://user:pass@host.example/v1/chat: 502',
+          ['user:pass', 'pass@'],
+        ),
+        (
+          'billing failure for acct_123456789012345 on upstream',
+          ['123456789012345'],
+        ),
+        ('Bearer abc.def.ghi', ['abc.def.ghi']),
+        // Reviewer's synthetic overlaps: a prefix rule used to mask first and
+        // leave the rest of the value outside the wider rule.
+        ('x-api-key: ghp_abc123def456.extra', ['abc123def456', 'extra']),
+        ('x-api-key: AKIAIOSFODNN7EXAMPLE.extra', ['IOSFODNN7EXAMPLE', 'extra']),
+        ('--token api_key = hunt4', ['hunt4']),
+      ];
+      for (final (input, parts) in samples) {
+        final out = redactor.redact(input);
+        for (final part in parts) {
+          expect(
+            out,
+            isNot(contains(part)),
+            reason: '"$part" survived in "$out"',
+          );
+        }
+      }
+    });
+  });
+
   group('SecretsRedactor.redactValue — structured payloads', () {
     test('redacts nested maps and lists without changing structure', () {
       final out =

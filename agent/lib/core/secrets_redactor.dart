@@ -99,14 +99,16 @@ class SecretsRedactor {
       _urlCredentials,
       (m) => '${m[1]}***:***@',
     );
+    // The wider rules run before the bare prefix rules: masking a value first
+    // would leave its suffix outside the wider rule's character class.
+    out = out.replaceAllMapped(_authHeader, (m) => '${m[1]}: ***');
+    out = out.replaceAllMapped(_assignment, (m) => '${m[1]}: ***');
+    out = out.replaceAllMapped(_flagSecret, (m) => '${m[1]} ***');
+    out = out.replaceAllMapped(_jsonField, (m) => '"${m[1]}": "***"');
     out = out.replaceAllMapped(_accountId, (m) => '${m[1]}-***');
     out = out.replaceAllMapped(_keyPrefix, (m) => '${m[1]}-***');
     out = out.replaceAllMapped(_awsKeyId, (m) => '${m[1]}***');
     out = out.replaceAllMapped(_sourceHostToken, (m) => '${m[1]}***');
-    out = out.replaceAllMapped(_authHeader, (m) => '${m[1]}: ***');
-    out = out.replaceAllMapped(_flagSecret, (m) => '${m[1]} ***');
-    out = out.replaceAllMapped(_assignment, (m) => '${m[1]}: ***');
-    out = out.replaceAllMapped(_jsonField, (m) => '"${m[1]}": "***"');
     return out;
   }
 

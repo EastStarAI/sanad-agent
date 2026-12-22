@@ -154,19 +154,12 @@
   "noDevicesAvailable": "No devices available.",
   "noDevicesChip": "No devices",
   "devicesLoading": "Loading devices…",
-  "deviceSettings": "{device} Settings",
+  "deviceSettings": "Device settings",
   "overview": "Overview",
   "mcpServers": "MCP Servers",
   "capabilities": "Capabilities",
   "capabilitiesSubtitle": "Skills, connectors, and tools on {device}.",
   "@capabilitiesSubtitle": {
-    "placeholders": {
-      "device": {
-        "type": "String"
-      }
-    }
-  },
-  "@deviceSettings": {
     "placeholders": {
       "device": {
         "type": "String"
