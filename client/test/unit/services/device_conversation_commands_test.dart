@@ -6,6 +6,7 @@ import 'package:fake_async/fake_async.dart';
 import 'package:sanad_client/features/conversations/data/mappers/unified_device_mapper.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_command_gateway.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_commands.dart';
+import 'package:sanad_client/features/conversations/domain/models/compaction_command_rejection.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_history_commands.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
@@ -2599,8 +2600,40 @@ void main() {
         },
       });
       async.flushMicrotasks();
-      expect(rejection, isStateError);
+      expect(rejection, isA<CompactionCommandRejection>());
       expect(socket.capturedCommands, hasLength(2), reason: 'a rejection never resends');
+
+      Object? tileRejection;
+      var tileCompleted = false;
+      unawaited(
+        commands.compactSession(sessionId: 'session-1').then(
+          (_) => tileCompleted = true,
+          onError: (Object error) {
+            tileRejection = error;
+          },
+        ),
+      );
+      async.flushMicrotasks();
+      final failedRequestId =
+          (socket.capturedCommands.last['payload'] as Map<String, dynamic>)['request_id'];
+      socket.eventRouter.routeEvent({
+        'device_id': 'agent-1',
+        'event': 'session.compact_result',
+        'payload': {
+          'session_id': 'session-1',
+          'request_id': failedRequestId,
+          'outcome': 'failed',
+          'failure_reason': 'overflow',
+          'compaction_id': 'cmp-1',
+        },
+      });
+      async.flushMicrotasks();
+      expect(tileCompleted, isTrue);
+      expect(
+        tileRejection,
+        isNull,
+        reason: 'a failed outcome with a compaction id already has its tile',
+      );
 
       var noOpCompleted = false;
       unawaited(commands.compactSession(sessionId: 'session-1').then((_) => noOpCompleted = true));

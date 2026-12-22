@@ -11,6 +11,9 @@ import 'package:sanad_client/features/conversations/domain/diagnostics/conversat
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/conversation_draft.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_conversation_cache_snapshot.dart';
+import 'package:sanad_client/features/conversations/domain/models/compaction_command_rejection.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/compaction_failure_formatter.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/composer_slash_commands_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_state.dart';
@@ -397,6 +400,18 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
 
     try {
       await _inputCubit.compactSession();
+    } on CompactionCommandRejection catch (rejection) {
+      if (!mounted) return;
+      // A pre-claim rejection has no tile of its own, so the generic command
+      // feedback carries its localized explanation.
+      _showValidationError(
+        CompactionFailureFormatter.resolve(
+          stage: rejection.stage,
+          cause: rejection.cause,
+          failureReason: rejection.reason,
+          l10n: AppLocalizations.of(context),
+        ).explanation,
+      );
     } catch (error) {
       if (!mounted) return;
       // Admission and transport failures use the generic command feedback;

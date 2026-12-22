@@ -7,6 +7,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_search
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/compaction_command_rejection.dart';
 import 'package:sanad_client/features/conversations/domain/models/history_hydration_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
@@ -450,12 +451,18 @@ class ConversationCommands {
     if (result == null) return;
     // A real admission rejection answers with a typed `outcome` and no `error`
     // object, so the shared check above stays silent: surface it through the
-    // panel's generic command feedback. Only a completed compaction and the
-    // plan's silent no-op are not rejections.
+    // panel's generic command feedback. A failed outcome that names a
+    // compaction already has its lifecycle tile, and a completed compaction or
+    // the plan's no-op are not rejections.
     final payload = responsePayload(result);
     final outcome = payload['outcome']?.toString();
-    if (outcome != null && outcome != 'accepted' && outcome != 'no_op') {
-      throw StateError(payload['failure_reason']?.toString() ?? outcome);
+    final hasTile = payload['compaction_id']?.toString().trim().isNotEmpty ?? false;
+    if (outcome != null && outcome != 'accepted' && outcome != 'no_op' && !hasTile) {
+      throw CompactionCommandRejection(
+        reason: payload['failure_reason']?.toString() ?? outcome,
+        stage: payload['failure_stage']?.toString(),
+        cause: payload['failure_cause']?.toString(),
+      );
     }
   }
 

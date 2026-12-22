@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:sanad_client/core/di/injection.dart';
+import 'package:sanad_client/features/conversations/domain/models/compaction_command_rejection.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
@@ -308,8 +309,12 @@ void main() {
   });
 
   testWidgets('an admission rejection reaches the generic command feedback once', (tester) async {
-    conversationRepository.compactSessionHandler = () async =>
-        throw StateError('session_busy: Session is busy');
+    conversationRepository.compactSessionHandler = () async => throw
+        CompactionCommandRejection(
+          reason: 'session_busy',
+          stage: 'preparation',
+          cause: 'session_busy',
+        );
     String? validationError;
     ConversationInputPanel.debugOnValidationError = (message) {
       validationError = message;
@@ -333,7 +338,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(conversationRepository.compactSessionCalls, 1);
-    expect(validationError, contains('session_busy'));
+    expect(validationError, 'Session is busy.');
     expect(conversationRepository.stopCalls, 0);
     await tester.pump(ToastUtils.defaultDuration);
     await tester.pump(const Duration(milliseconds: 500));
