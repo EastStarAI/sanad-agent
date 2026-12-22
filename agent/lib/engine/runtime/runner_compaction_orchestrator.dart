@@ -145,15 +145,13 @@ class RunnerCompactionOrchestrator {
   /// Whether the current logical model step belongs to a promoted batch.
   bool get promotedBatchStep => _promotedBatchStepActive;
 
-  /// Starts one logical model step. The bypass covers only the first step of
-  /// the batch, including its retries and reprojection; the next step expires it.
-  void beginLogicalModelStep() {
-    if (_promotedBatchStepArmed) {
-      _promotedBatchStepArmed = false;
-      _promotedBatchStepActive = true;
-      return;
-    }
-    _promotedBatchStepActive = false;
+  /// Claims the bypass for one logical model step. It covers only the first
+  /// step of the batch, including its retries and reprojection; the next step
+  /// gets false and expires it.
+  bool takePromotedBatchStep() {
+    _promotedBatchStepActive = _promotedBatchStepArmed;
+    _promotedBatchStepArmed = false;
+    return _promotedBatchStepActive;
   }
 
   void setConfirmedInputUsageBaseline(ConfirmedInputUsageBaseline? baseline) {

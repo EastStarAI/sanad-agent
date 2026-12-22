@@ -394,6 +394,8 @@ class RunnerStreamCoordinator {
     StreamReservationHolder? streamReservationHolder,
   }) async* {
     continuation ??= ResponseContinuationCoordinator();
+    // Exactly one logical step continues a promoted batch, retries included.
+    final promotedStep = _compaction.takePromotedBatchStep();
     if (!preserveModelStepId || host.currentModelStepId == null) {
       host.beginModelStep();
     }
@@ -418,7 +420,7 @@ class RunnerStreamCoordinator {
     // buffered steer through the existing delivery transaction at this valid
     // boundary before the single ordinary request, then rebuild the projection
     // so it is carried exactly once instead of waiting through an answer.
-    if (_compaction.promotedBatchStep &&
+    if (promotedStep &&
         host.steerCoordinator.hasPendingSteers &&
         host.steerCoordinator.appendPendingSteersAsUserRows(
               host.steerCallbacks,

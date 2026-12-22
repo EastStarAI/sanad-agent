@@ -21,11 +21,6 @@ class QueuedRun {
   final TurnStageTrace? trace;
   final bool restored;
 
-  /// The claimed durable work item is a promoted batch whose Send now
-  /// cancelled a compaction: the runner continues it without a compaction
-  /// bounce on its first logical step.
-  final bool promotedBatchContinuation;
-
   const QueuedRun({
     required this.event,
     required this.request,
@@ -33,7 +28,6 @@ class QueuedRun {
     this.workItemId,
     this.trace,
     this.restored = false,
-    this.promotedBatchContinuation = false,
   });
 
   QueuedRun copyWith({
@@ -43,7 +37,6 @@ class QueuedRun {
     String? workItemId,
     TurnStageTrace? trace,
     bool? restored,
-    bool? promotedBatchContinuation,
   }) {
     return QueuedRun(
       event: event ?? this.event,
@@ -52,8 +45,6 @@ class QueuedRun {
       workItemId: workItemId ?? this.workItemId,
       trace: trace ?? this.trace,
       restored: restored ?? this.restored,
-      promotedBatchContinuation:
-          promotedBatchContinuation ?? this.promotedBatchContinuation,
     );
   }
 }
@@ -189,7 +180,16 @@ class SessionQueueCoordinator {
     return nextRun.copyWith(
       workItemId: claimed?.workItemId,
       trace: trace,
-      promotedBatchContinuation: _isPromotedBatchContinuation(claimed),
+      // Stamped fresh from the claimed durable row, never restored from stored
+      // metadata, so a Client-supplied marker cannot survive a restart.
+      request: _isPromotedBatchContinuation(claimed)
+          ? nextRun.request.copyWith(
+              metadata: {
+                ...nextRun.request.metadata,
+                compactionCancelPromotedKey: true,
+              },
+            )
+          : null,
     );
   }
 

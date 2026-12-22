@@ -14,6 +14,7 @@ import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
+import 'package:sanad_agent/evolution/models/pending_steer_send_now.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
@@ -800,7 +801,10 @@ class SessionRecoveryRestorer {
       thinkingMode: thinkingMode,
       requestId: requestId,
       metadata: CommandAuthority.stampTurnMetadata(
-        eventMetadata,
+        // The promoted-batch marker is stamped again by the queue claim from
+        // the claimed durable row: stored metadata alone never arms a runner.
+        Map<String, dynamic>.from(eventMetadata)
+          ..remove(compactionCancelPromotedKey),
         CommandAuthority.fromStamped(stamped),
       ),
     );

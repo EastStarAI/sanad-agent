@@ -810,8 +810,8 @@ compaction:
             content: 'large request $index ${'x' * 1_000}',
           ),
       ]);
-      runner.armPromotedBatchContinuation();
-      runner.beginModelStep();
+      runner.compactionOrchestrator.armPromotedBatchContinuation();
+      expect(runner.compactionOrchestrator.takePromotedBatchStep(), isTrue);
 
       await runner.debugPrepareProviderHistory();
 
@@ -822,7 +822,7 @@ compaction:
             'the promoted first step must not summarize the batch it continues',
       );
 
-      runner.beginModelStep();
+      expect(runner.compactionOrchestrator.takePromotedBatchStep(), isFalse);
       await runner.debugPrepareProviderHistory();
 
       final pressure = runner.debugLastPreflightPressure;

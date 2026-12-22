@@ -71,15 +71,8 @@ export 'runtime/steer_coordinator.dart'
 export 'runtime/runner_compaction_orchestrator.dart'
     show CompactionProviderSeed;
 
-class PendingSteerDeliveryCommit {
-  final List<Message> history;
-  final List<PendingSteerRecord> records;
-
-  const PendingSteerDeliveryCommit({
-    required this.history,
-    required this.records,
-  });
-}
+export 'runtime/runner_pending_steer_bridge.dart'
+    show PendingSteerDeliveryCommit;
 
 class AgentRunner with ModelStepImagePreparationHost
     implements
@@ -724,7 +717,6 @@ class AgentRunner with ModelStepImagePreparationHost
   );
 
   void _beginModelStep() {
-    _compactionOrchestrator.beginLogicalModelStep();
     currentModelStepId = 'model_step_${const Uuid().v4()}';
     beginModelStepImagePreparation(attachmentStore, cancellationScope);
     _metricsTracker?.beginInvocation();
@@ -1685,11 +1677,6 @@ class AgentRunner with ModelStepImagePreparationHost
 
   @override
   bool get promotedBatchStep => _compactionOrchestrator.promotedBatchStep;
-
-  /// Arms the promoted-batch continuation for the next logical model step.
-  /// Only the daemon-owned promotion dispatch calls this.
-  void armPromotedBatchContinuation() =>
-      _compactionOrchestrator.armPromotedBatchContinuation();
 
   @override
   List<Message> buildEffectiveHistory({String? runtimeSystemPrompt}) =>

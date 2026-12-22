@@ -429,8 +429,8 @@ void main() {
     'a promoted batch step stops on hard overflow instead of re-compacting',
     () async {
       final before = sessions.getMessages('session-overflow');
-      runner.armPromotedBatchContinuation();
-      runner.beginModelStep();
+      runner.compactionOrchestrator.armPromotedBatchContinuation();
+      expect(runner.compactionOrchestrator.takePromotedBatchStep(), isTrue);
 
       final recovered = await runner.debugTryOverflowCompactionRecovery(
         error: const LlmHttpException(
@@ -466,7 +466,7 @@ void main() {
         reason: 'the boundary and the promoted content stay intact',
       );
 
-      runner.beginModelStep();
+      expect(runner.compactionOrchestrator.takePromotedBatchStep(), isFalse);
       final recoveredNext = await runner.debugTryOverflowCompactionRecovery(
         error: const LlmHttpException(
           statusCode: 400,

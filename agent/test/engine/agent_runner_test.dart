@@ -2691,7 +2691,7 @@ void main() {
         final runner = AgentRunner(adapter, registry, sessionManager);
         await runner.streamMessage('First request').toList();
 
-        runner.armPromotedBatchContinuation();
+        runner.compactionOrchestrator.armPromotedBatchContinuation();
         runner.steerEvent(
           'No click delivery',
           requestId: 'steer-no-click-1',

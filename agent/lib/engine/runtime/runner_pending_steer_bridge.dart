@@ -7,6 +7,18 @@ import '../../evolution/models/pending_steer_record.dart';
 import '../agent_runner.dart';
 import 'steer_coordinator.dart' as steer_lib;
 
+/// Committed pending-steer delivery: the resulting history and the delivered
+/// records, returned by the durable delivery transaction.
+class PendingSteerDeliveryCommit {
+  final List<Message> history;
+  final List<PendingSteerRecord> records;
+
+  const PendingSteerDeliveryCommit({
+    required this.history,
+    required this.records,
+  });
+}
+
 /// Bridges pending-steer lifecycle callbacks and attachment admission back to
 /// [AgentRunner] while keeping the runner's public surface and size bounded.
 class RunnerPendingSteerBridge {

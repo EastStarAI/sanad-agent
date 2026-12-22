@@ -11,6 +11,7 @@ import 'package:sanad_agent/engine/runtime/tool_execution_coordinator.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/capabilities/runtime/local_runtime_catalog.dart';
 import 'package:sanad_agent/capabilities/runtime/runtime_context_builder.dart';
+import 'package:sanad_agent/evolution/models/pending_steer_send_now.dart';
 import 'package:sanad_agent/evolution/models/session_workspace_scope.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
@@ -151,6 +152,11 @@ class LocalRuntimeOrchestrator {
   }) {
     final trace = TurnStageTrace.current;
     agentRunner.setTurnRequestId(request.requestId);
+    // The claimed promoted batch continues after a cancelled compaction: the
+    // queue stamped the validated daemon marker on this request.
+    if (request.metadata[compactionCancelPromotedKey] == true) {
+      agentRunner.compactionOrchestrator.armPromotedBatchContinuation();
+    }
     final receivedAt = _readReceivedAt(request);
     final rawAttachmentIds = request.metadata['attachment_ids'];
     final attachmentIds = rawAttachmentIds is List

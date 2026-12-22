@@ -5,6 +5,7 @@
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/models/pending_steer_send_now.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/runtime/session_queue_coordinator.dart';
@@ -75,8 +76,8 @@ void main() {
 
     expect(claimed, isNotNull);
     expect(
-      claimed!.promotedBatchContinuation,
-      isFalse,
+      claimed!.request.metadata[compactionCancelPromotedKey],
+      isNot(true),
       reason: 'event metadata alone is not the daemon promotion',
     );
   });
@@ -93,7 +94,7 @@ void main() {
 
     final claimed = coordinator.claimNext('s-promoted');
 
-    expect(claimed?.promotedBatchContinuation, isTrue);
+    expect(claimed?.request.metadata[compactionCancelPromotedKey], isTrue);
   });
 
   test('an ordinary delivered steer does not arm the continuation', () {
@@ -128,6 +129,6 @@ void main() {
 
     final claimed = coordinator.claimNext('s-promoted');
 
-    expect(claimed?.promotedBatchContinuation, isFalse);
+    expect(claimed?.request.metadata[compactionCancelPromotedKey], isNot(true));
   });
 }
