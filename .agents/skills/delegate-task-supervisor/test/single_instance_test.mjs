@@ -46,6 +46,14 @@ function fixture() {
   return { root, config, emptySpec, env };
 }
 
+// A watcher that never delivers an event is the deterministic stand-in for a
+// dropped filesystem event, which the acknowledgement wait must survive.
+function blindWatchEnv(root, env) {
+  const hook = join(root, 'no-watch.cjs');
+  writeFileSync(hook, "require('node:fs').watch = () => ({ on() {}, once() {}, close() {} });\n", 'utf8');
+  return { ...env, NODE_OPTIONS: `${env.NODE_OPTIONS ?? ''} --require ${hook}`.trim() };
+}
+
 test('start refuses while another supervisor pid is alive and names it', () => {
   const { root, config, emptySpec, env } = fixture();
   const runDir = join(root, 'new-run');
@@ -107,6 +115,46 @@ test('start records its supervisor when no record exists', () => {
     } finally {
       runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env);
     }
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('close is acknowledged and waited out when the requests watcher delivers nothing', () => {
+  const { root, env } = fixture();
+  const runDir = join(root, 'run');
+  const workspace = join(root, 'workspace');
+  mkdirSync(workspace, { recursive: true });
+  // The task outlives the acknowledgement, so `--wait` also has to observe a
+  // completion that no watcher event can announce.
+  const worker = join(root, 'worker.mjs');
+  writeFileSync(worker, `
+    import { mkdirSync, writeFileSync } from 'node:fs';
+    import { dirname } from 'node:path';
+    const [delay, resultPath] = process.argv.slice(2);
+    mkdirSync(dirname(resultPath), { recursive: true });
+    setTimeout(() => {
+      writeFileSync(resultPath, JSON.stringify({ status: 'completed', exitCode: 0 }));
+      process.exit(0);
+    }, Number(delay));
+  `, 'utf8');
+  const resultPath = join(root, 'out', 'result.json');
+  const specPath = join(root, 'tasks.json');
+  writeFileSync(specPath, JSON.stringify({ tasks: [{
+    id: 'slow',
+    implementer: 'opencode',
+    workspace,
+    command: process.execPath,
+    args: [worker, '1500', resultPath],
+    resultPath,
+    timelinePath: join(root, 'out', 'events.jsonl'),
+    timelineFormat: 'jsonl',
+  }] }), 'utf8');
+  const blindEnv = blindWatchEnv(root, env);
+  try {
+    runNode(SUPERVISOR, ['start', '--spec', specPath, '--run-dir', runDir], blindEnv);
+    runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], blindEnv);
+    assert.equal(JSON.parse(readFileSync(join(runDir, 'manifest.json'), 'utf8')).status, 'completed');
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
