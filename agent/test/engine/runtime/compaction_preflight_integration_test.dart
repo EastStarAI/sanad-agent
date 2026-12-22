@@ -624,6 +624,13 @@ compaction:
           .diagnostics
           ?.decisionSnapshot?['fixed_overhead_tokens'] as int?;
       expect(manual['outcome'], 'accepted', reason: '$manual');
+      // The accepted reply precedes summary I/O; the boundary terminal follows.
+      bool hasTerminal(String id) => boundaries
+          .listLifecycleForSession(id)
+          .any((row) => row.status != CompactionStatus.started);
+      for (var i = 0; i < 200 && !hasTerminal(manualId); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
       expect(overhead(autoId), isNotNull);
       expect(overhead(manualId), overhead(autoId));
     },

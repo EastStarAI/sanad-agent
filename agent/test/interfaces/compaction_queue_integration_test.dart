@@ -7,9 +7,13 @@ import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/capabilities/runtime/local_runtime_catalog.dart';
+import 'package:sanad_agent/core/agent_runtime_service.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
+import 'package:sanad_agent/engine/compaction/compaction.dart';
+import 'package:sanad_agent/engine/context/context_compaction_engine.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
@@ -18,6 +22,8 @@ import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
+import 'package:sanad_agent/interfaces/runtime/manual_compaction_reservation.dart';
+import 'package:sanad_agent/interfaces/runtime/session_compact_admission.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:test/test.dart';
 
@@ -329,7 +335,244 @@ void main() {
 
     second.complete('done');
   });
+
+  group('manual compaction reservation', () {
+    late Map<String, ManualCompactionReservation> owners;
+    late Map<String, Future<void>> tails;
+    late int drains;
+    late bool busy;
+    late Object? revision;
+    late int prepareCalls;
+    late int runCalls;
+
+    Future<T> serialize<T>(String sessionId, Future<T> Function() action) {
+      final previous = tails[sessionId];
+      final completer = Completer<void>();
+      tails[sessionId] = completer.future;
+      return () async {
+        if (previous != null) {
+          try {
+            await previous;
+          } catch (_) {}
+        }
+        try {
+          return await action();
+        } finally {
+          completer.complete();
+        }
+      }();
+    }
+
+    SessionCompactAdmission admission({
+      required Completer<void> prepareLatch,
+      required Future<CompactionOutcome?> Function(
+        CompactionEngineRequest request, {
+        void Function()? onClaimed,
+      })
+      run,
+    }) => SessionCompactAdmission(
+      owners: owners,
+      isSessionBusy: (_) => busy,
+      pinInput: (_) => revision,
+      isInputCurrent: (_, pinned) => pinned == revision,
+      serializeOperation: serialize,
+      drainNextQueuedEvent: (_) => drains++,
+      prepare:
+          ({
+            required sessionId,
+            required compactionId,
+            required cancellationScope,
+          }) async {
+            prepareCalls++;
+            await prepareLatch.future;
+            return _engineRequest(
+              sessionId: sessionId,
+              compactionId: compactionId,
+            );
+          },
+      runCompaction: run,
+      hasStartedRow: (_) => false,
+      isAvailable: () => true,
+    );
+
+    setUp(() {
+      owners = {};
+      tails = {};
+      drains = 0;
+      busy = false;
+      revision = 1;
+      prepareCalls = 0;
+      runCalls = 0;
+    });
+
+    test('Send is served while preparation is blocked and a duplicate '
+        '/compact is busy with no second preparation', () async {
+      final prepareLatch = Completer<void>();
+      final admissionUnderTest = admission(
+        prepareLatch: prepareLatch,
+        run: (request, {onClaimed}) async {
+          runCalls++;
+          onClaimed?.call();
+          return null;
+        },
+      );
+
+      final first = admissionUnderTest.admit(
+        sessionId: 'session-manual',
+        requestId: 'compact-1',
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(prepareCalls, 1);
+      expect(owners.containsKey('session-manual'), isTrue);
+
+      // A Send (and any other chain user) settles although preparation runs.
+      final send = serialize(
+        'session-manual',
+        () async => 'send-settled',
+      ).timeout(const Duration(seconds: 1));
+
+      final duplicate = await admissionUnderTest.admit(
+        sessionId: 'session-manual',
+        requestId: 'compact-2',
+      );
+      expect(duplicate['outcome'], 'compaction_in_progress');
+      expect(prepareCalls, 1);
+
+      expect(await send, 'send-settled');
+      prepareLatch.complete();
+      expect((await first)['outcome'], 'accepted');
+      expect(runCalls, 1);
+    });
+
+    test('an immediate Send before claim refuses the reservation', () async {
+      final prepareLatch = Completer<void>();
+      final admissionUnderTest = admission(
+        prepareLatch: prepareLatch,
+        run: (request, {onClaimed}) async {
+          runCalls++;
+          return null;
+        },
+      );
+      final first = admissionUnderTest.admit(
+        sessionId: 'session-manual',
+        requestId: 'compact-1',
+      );
+      await Future<void>.delayed(Duration.zero);
+      busy = true;
+      prepareLatch.complete();
+      expect((await first)['outcome'], 'session_busy');
+      expect(runCalls, 0);
+      expect(owners, isEmpty);
+    });
+
+    test('a changed pinned input is a no-op at claim', () async {
+      final prepareLatch = Completer<void>();
+      final admissionUnderTest = admission(
+        prepareLatch: prepareLatch,
+        run: (request, {onClaimed}) async {
+          runCalls++;
+          return null;
+        },
+      );
+      final first = admissionUnderTest.admit(
+        sessionId: 'session-manual',
+        requestId: 'compact-1',
+      );
+      await Future<void>.delayed(Duration.zero);
+      revision = 2;
+      prepareLatch.complete();
+      expect((await first)['outcome'], 'no_op');
+      expect(runCalls, 0);
+    });
+
+    test('a Stop before claim leaves no row and no accepted id', () async {
+      final prepareLatch = Completer<void>();
+      final admissionUnderTest = admission(
+        prepareLatch: prepareLatch,
+        run: (request, {onClaimed}) async {
+          runCalls++;
+          return null;
+        },
+      );
+      final first = admissionUnderTest.admit(
+        sessionId: 'session-manual',
+        requestId: 'compact-1',
+      );
+      await Future<void>.delayed(Duration.zero);
+      owners['session-manual']!.requestStop();
+      prepareLatch.complete();
+      final result = await first;
+      expect(result['outcome'], 'no_op');
+      expect(result.containsKey('compaction_id'), isFalse);
+      expect(runCalls, 0);
+    });
+
+    test('the accepted id is answered after the claim and before summary '
+        'I/O, and the terminal releases once', () async {
+      final prepareLatch = Completer<void>();
+      final summaryLatch = Completer<void>();
+      final admissionUnderTest = admission(
+        prepareLatch: prepareLatch,
+        run: (request, {onClaimed}) async {
+          runCalls++;
+          onClaimed?.call();
+          await summaryLatch.future;
+          return null;
+        },
+      );
+      final first = admissionUnderTest.admit(
+        sessionId: 'session-manual',
+        requestId: 'compact-1',
+      );
+      prepareLatch.complete();
+      final result = await first.timeout(const Duration(seconds: 1));
+      expect(result['outcome'], 'accepted');
+      expect(result['compaction_id'], isNotEmpty);
+      expect(runCalls, 1);
+      expect(summaryLatch.isCompleted, isFalse);
+      expect(drains, 0);
+      expect(
+        owners.containsKey('session-manual'),
+        isTrue,
+        reason: 'the reply does not release the owner; the terminal does',
+      );
+
+      summaryLatch.complete();
+      await pump();
+      expect(owners, isEmpty);
+      expect(drains, 1);
+    });
+  });
 }
+
+CompactionEngineRequest _engineRequest({
+  required String sessionId,
+  required String compactionId,
+}) => CompactionEngineRequest(
+  compactionId: compactionId,
+  sessionId: sessionId,
+  trigger: CompactionTrigger.manual,
+  sourceRevision: const CompactionHistoryRevision(1),
+  routeSignature: const RouteSignature(
+    providerInstanceId: 'provider',
+    templateId: 'template',
+    protocol: 'openai',
+    normalizedBaseUrl: 'http://127.0.0.1',
+    modelId: 'mock/gpt',
+    configRevision: 1,
+    credentialRevision: 1,
+  ),
+  contextWindowTokens: 128000,
+  timeline: const [],
+  systemPrompt: '',
+  runtimeContext: '',
+  toolSchemas: const [],
+  providerTools: const [],
+  providerRequestOptions: const LLMRequestOptions(),
+  projectionRevision: 1,
+  targetRequestTokens: 1000,
+  thresholdRatio: 0.8,
+);
 
 class _NoopMcpRuntimeManager extends McpRuntimeManager {
   _NoopMcpRuntimeManager()

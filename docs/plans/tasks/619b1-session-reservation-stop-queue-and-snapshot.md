@@ -1,8 +1,8 @@
 ---
 title: "619b1: Session reservation-only admission chain, Stop, queue capture and snapshot authority"
 status: "planned"
-current_gate: "G2"
-remaining_estimate: "80%"
+current_gate: "G3"
+remaining_estimate: "60%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
 depends_on: "619a; #63 failed-turn behaviour; #212 promote-after-wait (both in main before this starts)"
@@ -144,7 +144,7 @@ the expected reason before implementing.
 
 ### G2 — Reservation-only admission and single result
 
-- [ ] **Red:** extend
+- [x] **Red:** extend
       `agent/test/interfaces/compaction_queue_integration_test.dart` with a
       test latch that holds preparation. Prove: Send and Stop both settle while
       preparation is blocked; a duplicate `/compact` is busy with no second row;
@@ -152,12 +152,19 @@ the expected reason before implementing.
       leaves no row and returns no accepted id; the result is returned once,
       after claim/no-op, before summary I/O. It fails because the chain is held
       across preparation and the command awaits the summary.
-- [ ] **Implement:** the reservation-only chain rule above in
+      Done: five cases in the `manual compaction reservation` group; the early
+      result was re-checked red by awaiting the execution again (the case
+      timed out), then restored.
+- [x] **Implement:** the reservation-only chain rule above in
       `session_compact_admission.dart`, with one owner map in
       `session_run_orchestrator.dart`. Prepare outside the chain and recheck at
-      claim.
-- [ ] **Green:** the file passes, plus `agent/test/cli/session_command_test.dart`.
-- [ ] **Commit:** `feat(619b1): reserve the manual owner without holding the chain`.
+      claim. The engine side moved to `manual_compaction_engine.dart` and the
+      owner identity to `manual_compaction_reservation.dart` so the
+      orchestrator shrank (1297 to 1293 lines) instead of growing.
+- [x] **Green:** the file passes, plus `agent/test/cli/session_command_test.dart`.
+      Result: 8 tests in the file (5.4s total with the other compaction owners),
+      137 CLI tests (3.1s).
+- [x] **Commit:** `feat(619b1): reserve the manual owner without holding the chain`.
 
 ### G3 — Snapshot authority and the transaction seam
 

@@ -284,6 +284,7 @@ class _CapturingCoordinator extends CompactionCoordinator {
   Future<CompactionOutcome?> runCompaction({
     required CompactionEngineRequest request,
     bool force = false,
+    void Function()? onClaimed,
   }) async {
     captured = request;
     final thrown = error;
@@ -774,9 +775,23 @@ void main() {
 
           release.completeError(TimeoutException('gated provider failure'));
           final result = await pending;
-          expect(result['outcome'], 'failed');
-          expect(result['failure_stage'], CompactionFailureStage.provider);
-          expect(result['failure_cause'], CompactionFailureCause.timeout);
+          // Admission answers at the durable claim; the provider failure
+          // travels on the lifecycle event of the same compaction id.
+          expect(result['outcome'], 'accepted');
+          expect(result['compaction_id'], isNotEmpty);
+          bool hasTerminal() => boundaryRepo
+              .listLifecycleForSession('session-alpha')
+              .any((row) => row.status != CompactionStatus.started);
+          for (var i = 0; i < 200 && !hasTerminal(); i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 5));
+          }
+          expect(
+            boundaryRepo
+                .listLifecycleForSession('session-alpha')
+                .single
+                .status,
+            CompactionStatus.failed,
+          );
 
           // The stale owner must not clear the newer owner or drain its queue.
           expect(orchestrator.isSessionCompacting('session-alpha'), isTrue);

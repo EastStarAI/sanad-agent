@@ -91,6 +91,7 @@ class _CancelledOutcomeCoordinator extends CompactionCoordinator {
   Future<CompactionOutcome?> runCompaction({
     required CompactionEngineRequest request,
     bool force = false,
+    void Function()? onClaimed,
   }) async {
     calls++;
     return CompactionOutcome.cancelled(

@@ -33,6 +33,8 @@ import 'session_metadata_resolver.dart';
 import 'session_creation_projector.dart';
 import 'session_command_outcome_publisher.dart';
 import 'session_compact_admission.dart';
+import 'manual_compaction_engine.dart';
+import 'manual_compaction_reservation.dart';
 import 'session_input_classifier.dart';
 import 'session_pending_steer_command_coordinator.dart';
 import 'session_send_now_coordinator.dart';
@@ -79,8 +81,10 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   final Map<String, SuspendedRun> _suspendedEvents = {};
   final Set<String> _busySessions = {};
   final Set<String> _sendNowInFlight = {};
-  final Map<String, String> _compactingSessionOwners = {};
+  final Map<String, ManualCompactionReservation> _compactingSessionOwners = {};
   Set<String> get _compactingSessions => _compactingSessionOwners.keys.toSet();
+  static const ManualCompactionEngine _compactionEngine =
+      ManualCompactionEngine();
   final Set<String> _resumingSessions = {};
   bool get _controlledRestartDraining =>
       _restartManager.controlledRestartDraining;
@@ -114,10 +118,16 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       SessionCommandOutcomePublisher(emit: _emitResponse);
   late final SessionCompactAdmission _compactAdmission =
       SessionCompactAdmission(
+        owners: _compactingSessionOwners,
         isSessionBusy: isSessionBusy,
-        isSessionCompacting: isSessionCompacting,
-        beginCompaction: _beginCompaction,
-        releaseCompaction: _releaseCompaction,
+        pinInput: _compactionEngine.pinInput,
+        isInputCurrent: _compactionEngine.isInputCurrent,
+        serializeOperation: _stopCoordinator.serializeSessionOperation,
+        drainNextQueuedEvent: _drainNextQueuedEvent,
+        prepare: _compactionEngine.prepare,
+        runCompaction: _compactionEngine.run,
+        hasStartedRow: _compactionEngine.hasStartedRow,
+        isAvailable: () => _compactionEngine.isAvailable,
       );
 
   /// Optional durable store for suspended runs and queued messages. Wired by
@@ -364,7 +374,8 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
 
   @visibleForTesting
   void debugEnterCompactionBarrier(String sessionId) {
-    _compactingSessionOwners[sessionId] = 'barrier';
+    _compactingSessionOwners[sessionId] =
+        ManualCompactionReservation.debugBarrier(sessionId);
   }
 
   @visibleForTesting
@@ -672,21 +683,6 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
 
   void _emitResponse(GatewayResponse response) {
     _responseController.add(response);
-  }
-
-  void _beginCompaction(String sessionId, String compactionId) {
-    _compactingSessionOwners[sessionId] = compactionId;
-  }
-
-  /// Releases the compaction barrier for one admitted compaction only.
-  ///
-  /// A later compaction that already claimed the barrier keeps it, so draining
-  /// queued work never races a newer owner.
-  void _releaseCompaction(String sessionId, String compactionId) {
-    if (_compactingSessionOwners[sessionId] == compactionId) {
-      _compactingSessionOwners.remove(sessionId);
-      _drainNextQueuedEvent(sessionId);
-    }
   }
 
   /// Plan 53d — manual `/compact` admission when the session is idle.

@@ -222,6 +222,7 @@ class CompactionCoordinator {
   Future<CompactionOutcome?> runCompaction({
     required CompactionEngineRequest request,
     bool force = false,
+    void Function()? onClaimed,
   }) async {
     final compactionId = request.compactionId.isNotEmpty
         ? request.compactionId
@@ -309,6 +310,9 @@ class CompactionCoordinator {
         startedAt: startedAt,
       ),
     );
+    // The row is durable now: admission answers the accepted id from here,
+    // before any summary I/O.
+    onClaimed?.call();
 
     CompactionCandidate candidate;
     try {
