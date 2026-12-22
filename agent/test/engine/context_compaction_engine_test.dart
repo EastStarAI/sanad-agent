@@ -1140,9 +1140,10 @@ void main() {
         () async {
           final engine = ContextCompactionEngine();
           // The complete-request target must leave room for a multi-row tail
-          // next to the summary reservation, so the repeat has a head left.
+          // next to the 4096 summary reservation, so the repeat has a head
+          // left.
           final first = await engine.buildCandidate(
-            _request(timeline: _timeline(), targetRequestTokens: 2_600),
+            _request(timeline: _timeline(), targetRequestTokens: 4_700),
           );
           expect(first, isNotNull);
           // Pressure measures the active projection (previous summary plus the
@@ -1153,7 +1154,7 @@ void main() {
               timeline: _timeline(),
               previousSummary: first!.internalSummary,
               previousSourceRange: first.sourceRange,
-              targetRequestTokens: 2_600,
+              targetRequestTokens: 4_700,
             ),
             force: true,
           );

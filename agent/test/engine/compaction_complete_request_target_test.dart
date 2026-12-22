@@ -56,6 +56,8 @@ CompactionEngineRequest _request({
   required int systemTokens,
   int toolTokens = 2_000,
   List<IndexedConversationMessage>? timeline,
+  int window = _window,
+  int? targetTokens,
 }) {
   final history = timeline ?? _history();
   final system = _text(systemTokens);
@@ -66,7 +68,7 @@ CompactionEngineRequest _request({
     trigger: CompactionTrigger.auto,
     sourceRevision: const CompactionHistoryRevision(1),
     routeSignature: _route(),
-    contextWindowTokens: _window,
+    contextWindowTokens: window,
     timeline: history,
     systemPrompt: system,
     runtimeContext: '',
@@ -76,7 +78,7 @@ CompactionEngineRequest _request({
       for (final entry in history) entry.message,
     ],
     providerTools: [ToolSchema.fromJson(schema)],
-    targetRequestTokens: _target,
+    targetRequestTokens: targetTokens ?? _target,
     thresholdRatio: 0.90,
     targetRatio: 0.10,
   );
@@ -84,11 +86,14 @@ CompactionEngineRequest _request({
 
 class _FixedSummarizer
     implements CompactionSummarizer, ProviderProjectionCompactionSummarizer {
-  _FixedSummarizer({this.remainingWorkTokens = 0});
+  _FixedSummarizer({this.remainingWorkTokens = 0, this.criticalContextTokens = 600});
 
   /// A realistic two-page summary carries most of its text in transmitted
   /// fields such as the remaining work.
   final int remainingWorkTokens;
+
+  /// Size of the required critical-context field (chars/4 estimator).
+  final int criticalContextTokens;
   int calls = 0;
 
   @override
@@ -107,7 +112,7 @@ class _FixedSummarizer
             currentGoal: 'continue the long-running task',
             latestUserRequest: 'keep going',
             activeState: 'in progress',
-            criticalContext: _text(600),
+            criticalContext: _text(criticalContextTokens),
             remainingWork:
                 'finish the remaining steps ${_text(remainingWorkTokens)}',
           ),
@@ -242,6 +247,40 @@ void main() {
         expect(
           candidate.metrics.estimatedRequestTokensAfter,
           lessThan(candidate.metrics.estimatedRequestTokensBefore),
+        );
+      },
+    );
+  });
+
+  // Card 240: the first-summary planning reservation must cover a real
+  // summary, or the selected tail plus the measured summary crosses the
+  // usable input budget and the compaction is refused after the provider
+  // call. 32k window: usable input 26880 (4096 output + 1024 safety), which
+  // also caps the automatic 0.9 W threshold.
+  group('Card 240 first-summary reservation', () {
+    test(
+      'a first summary with 3400 critical-context chars activates below the automatic threshold',
+      () async {
+        final candidate = await ContextCompactionEngine(
+          summarizer: _FixedSummarizer(
+            criticalContextTokens: 850, // about 3400 characters
+            remainingWorkTokens: 3_000,
+          ),
+        ).buildCandidate(
+          _request(
+            systemTokens: 100,
+            window: 32_000,
+            targetTokens: 26_880,
+            timeline: _history(pairs: 50, tokens: 500),
+          ),
+          force: true,
+        );
+
+        expect(candidate, isNotNull);
+        expect(candidate!.metrics.autoThresholdTokens, 26_880);
+        expect(
+          candidate.metrics.estimatedRequestTokensAfter,
+          lessThan(candidate.metrics.autoThresholdTokens!),
         );
       },
     );

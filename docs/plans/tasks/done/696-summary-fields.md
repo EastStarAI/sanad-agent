@@ -51,6 +51,18 @@ After a compaction, the model reads `latestUserRequest` and `criticalContext` wi
 - [x] Owning document and `docs/llms.txt` updated in the same change.
 - [x] Committed locally on `fix/240-summary-fields`; no push.
 
+## Round 2 (review rework)
+
+Reviewer blocker: the 2048 first-summary reservation plans the tail but does not bound the real projection, so remeasurement can refuse the compaction (`projectionStillOverBudget`) or activate above the automatic trigger.
+
+Coordinator decision, from 300 real completed compactions: the summary was 2374 tokens at the median before round 1 (200 of 300 above 2048) and 2939 with the two fields (p90 4825); the request after a compaction was at most 22% of the automatic threshold, and none crosses it with the new fields. The planning number was already too small and is corrected to 4096; the budget logic is not reworked: the tail cannot be cut after the summary is written without losing rows, and an over-budget request is already refused before activation.
+
+- `CompactionTargetPolicy.summaryReservationTokens` is 4096, with the measured reason in its doc comment.
+- Regression in `agent/test/engine/compaction_complete_request_target_test.dart` ("Card 240 first-summary reservation"): 32k window (usable input and 0.9 W threshold both 26,880), first compaction, 3400 critical-context chars. Red before at the reviewer's `projectionStillOverBudget`; after the change the candidate activates and ends below the automatic threshold. The 32k case had a tail choice, so no larger window was needed.
+- The existing repeat-compaction engine test pinned the old reservation through its 2600 target; it now uses 4700 so a multi-row tail remains next to the 4096 reservation.
+- Final focused set (projection, engine, continuity anchors, complete-request target, guards): 98 passed (15.3 s); `fvm dart analyze` clean (4.8 s).
+- No test pinned 2048; `docs/technical/context_compaction.md` and `docs/agent_engine/context_compaction_design.md` now carry the number and its reason.
+
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
