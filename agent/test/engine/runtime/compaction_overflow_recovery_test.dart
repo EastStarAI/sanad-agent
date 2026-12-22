@@ -9,6 +9,7 @@ import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/capabilities/models/tool_schema.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
+import 'package:sanad_agent/core/provider_runtime/runtime_recovery_exception.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
 import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
@@ -57,6 +58,45 @@ class _OverflowAdapter implements LLMAdapter {
     LLMRequestOptions options = const LLMRequestOptions(),
   }) async* {
     throw UnsupportedError('not used');
+  }
+}
+
+/// Models the adapter returning a termination for the owning scope: the
+/// production summarizer converts it into [CompactionCancelled].
+class _CancelledSummarizer
+    implements CompactionSummarizer, ProviderProjectionCompactionSummarizer {
+  @override
+  Future<String> summarize({required String prompt}) async =>
+      throw const CompactionCancelled();
+
+  @override
+  Future<CompactionProviderResult> summarizeProvider(
+    CompactionProviderRequest request,
+  ) async => throw const CompactionCancelled();
+}
+
+/// Models Stop winning the terminal while an overflow pass is in flight: the
+/// coordinator reports the committed cancelled operation.
+class _CancelledOutcomeCoordinator extends CompactionCoordinator {
+  _CancelledOutcomeCoordinator({
+    required super.engine,
+    required super.boundaries,
+    required super.activation,
+    required super.projectionBuilder,
+  });
+
+  int calls = 0;
+
+  @override
+  Future<CompactionOutcome?> runCompaction({
+    required CompactionEngineRequest request,
+    bool force = false,
+  }) async {
+    calls++;
+    return CompactionOutcome.cancelled(
+      compactionId: 'overflow',
+      trigger: CompactionTrigger.overflow,
+    );
   }
 }
 
@@ -269,6 +309,88 @@ void main() {
       expect(options.requestId, startsWith('compaction:overflow:'));
       expect(options.attachmentStore, same(attachmentStore));
       expect(options.routeCapabilityProfile, isNotNull);
+    },
+  );
+
+  test(
+    'an adapter-returned cancellation exits before retry or failure',
+    () async {
+      getIt.registerSingleton<CompactionCoordinator>(
+        CompactionCoordinator(
+          engine: ContextCompactionEngine(
+            summarizer: _CancelledSummarizer(),
+          ),
+          boundaries: boundaries,
+          activation: CompactionActivationService(
+            boundaries: boundaries,
+            projectionRevisions: getIt<SessionProjectionRevisionRepository>(),
+          ),
+          projectionBuilder: getIt<ModelProjectionBuilder>(),
+          onLifecycleEvent: (event) => triggers.add(event.trigger),
+        ),
+      );
+
+      await expectLater(
+        runner.debugTryOverflowCompactionRecovery(
+          error: const LlmHttpException(
+            statusCode: 400,
+            body: 'maximum context length exceeded',
+            headers: {},
+            operation: 'chat.completions',
+          ),
+          providerInstanceId: 'provider-1',
+          modelId: 'gpt-4o',
+          failedProviderProjection: [
+            Message(role: MessageRole.system, content: 'system'),
+            Message(role: MessageRole.user, content: 'the failed request'),
+          ],
+        ),
+        throwsA(isA<RuntimeRecoveryCancelled>()),
+      );
+      expect(
+        boundaries
+            .listLifecycleForSession('session-overflow')
+            .where((operation) => operation.status == CompactionStatus.failed),
+        isEmpty,
+        reason: 'a cancellation is never closed as a failure',
+      );
+    },
+  );
+
+  test(
+    'a cancelled overflow outcome exits before retry or failure',
+    () async {
+      final coordinator = _CancelledOutcomeCoordinator(
+        engine: ContextCompactionEngine(
+          summarizer: StructuredCompactionSummarizer(),
+        ),
+        boundaries: boundaries,
+        activation: CompactionActivationService(
+          boundaries: boundaries,
+          projectionRevisions: getIt<SessionProjectionRevisionRepository>(),
+        ),
+        projectionBuilder: getIt<ModelProjectionBuilder>(),
+      );
+      getIt.registerSingleton<CompactionCoordinator>(coordinator);
+
+      await expectLater(
+        runner.debugTryOverflowCompactionRecovery(
+          error: const LlmHttpException(
+            statusCode: 400,
+            body: 'maximum context length exceeded',
+            headers: {},
+            operation: 'chat.completions',
+          ),
+          providerInstanceId: 'provider-1',
+          modelId: 'gpt-4o',
+          failedProviderProjection: [
+            Message(role: MessageRole.system, content: 'system'),
+            Message(role: MessageRole.user, content: 'the failed request'),
+          ],
+        ),
+        throwsA(isA<RuntimeRecoveryCancelled>()),
+      );
+      expect(coordinator.calls, 1);
     },
   );
 

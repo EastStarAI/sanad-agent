@@ -10,6 +10,7 @@ import 'package:sanad_agent/evolution/compaction/compaction_boundary_change.dart
 import 'package:sanad_agent/engine/llm_request_dumper.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
+import 'package:sanad_agent/evolution/db/schema/compaction_schema.dart';
 import 'package:sanad_agent/evolution/db/session_db.dart';
 import 'package:sanad_agent/evolution/db/session_history_revision_repository.dart';
 import 'package:sanad_agent/evolution/db/session_projection_revision_repository.dart';
@@ -2724,6 +2725,142 @@ void main() {
     );
 
     test(
+      'a child table, an extra index and a trigger survive the rebuild',
+      () {
+        _installLegacyCompactionTable(state.db);
+        state.db.execute(
+          '''
+          INSERT INTO session_compaction_operations (
+            compaction_id, session_id, trigger, status,
+            source_history_revision, source_start_message_id,
+            source_end_message_id, tail_start_message_id,
+            tail_end_message_id, provider_instance_id, model_id,
+            template_id, protocol, normalized_base_url, config_revision,
+            credential_revision, started_at
+          ) VALUES (
+            'cmp-parent', 'session-1', 'manual', 'started',
+            1, 1, 2, 3, 4, 'provider-1', 'gpt-4o', 'openai',
+            'openai_compatible', 'https://api.example.com/v1', 1, 1,
+            '2026-08-29T01:00:00.000Z'
+          )
+          ''',
+        );
+        state.db.execute(
+          'CREATE INDEX idx_extra_started_at '
+          'ON session_compaction_operations(session_id, started_at)',
+        );
+        state.db.execute(
+          "CREATE TABLE compaction_audit (compaction_id TEXT, note TEXT)",
+        );
+        state.db.execute(
+          '''
+          CREATE TRIGGER trg_compaction_audit
+          AFTER UPDATE ON session_compaction_operations
+          BEGIN
+            INSERT INTO compaction_audit (compaction_id, note)
+            VALUES (NEW.compaction_id, 'updated');
+          END
+          ''',
+        );
+        state.db.execute(
+          '''
+          CREATE TABLE compaction_child (
+            id INTEGER PRIMARY KEY,
+            compaction_id TEXT NOT NULL
+              REFERENCES session_compaction_operations (compaction_id)
+              ON DELETE CASCADE
+          )
+          ''',
+        );
+        state.db.execute(
+          "INSERT INTO compaction_child (compaction_id) VALUES ('cmp-parent')",
+        );
+
+        AgentStateDatabase.fromConnection(state.db);
+
+        expect(_compactionTableSql(state.db), contains("'cancelled'"));
+        final objects = {
+          for (final row in state.db.select(
+            "SELECT name, type FROM sqlite_master WHERE name IN "
+            "('idx_extra_started_at', 'trg_compaction_audit')",
+          ))
+            row['name']: row['type'],
+        };
+        expect(objects, {
+          'idx_extra_started_at': 'index',
+          'trg_compaction_audit': 'trigger',
+        });
+        // The restored trigger still fires.
+        state.db.execute(
+          "UPDATE session_compaction_operations SET failure_detail_json = '{}' "
+          "WHERE compaction_id = 'cmp-parent'",
+        );
+        expect(
+          state.db.select('SELECT note FROM compaction_audit').single['note'],
+          'updated',
+        );
+        // The child row survives and its FK still names the parent table.
+        expect(
+          state.db.select('SELECT compaction_id FROM compaction_child').single['compaction_id'],
+          'cmp-parent',
+        );
+        expect(
+          state.db
+              .select('PRAGMA foreign_key_list(compaction_child)')
+              .single['table'],
+          'session_compaction_operations',
+        );
+        // Enforcement is restored after the rebuild's own FK-off window.
+        expect(
+          state.db.select('PRAGMA foreign_keys').single['foreign_keys'],
+          1,
+        );
+        state.db.execute(
+          "UPDATE session_compaction_operations SET status = 'cancelled' "
+          "WHERE compaction_id = 'cmp-parent'",
+        );
+      },
+    );
+
+    test('a second starter copies nothing after the first widened the CHECK', () {
+      _installLegacyCompactionTable(state.db);
+      state.db.execute(
+        '''
+        INSERT INTO session_compaction_operations (
+          compaction_id, session_id, trigger, status,
+          source_history_revision, source_start_message_id,
+          source_end_message_id, tail_start_message_id,
+          tail_end_message_id, provider_instance_id, model_id,
+          template_id, protocol, normalized_base_url, config_revision,
+          credential_revision, started_at
+        ) VALUES (
+          'cmp-twice', 'session-1', 'manual', 'started',
+          1, 1, 2, 3, 4, 'provider-1', 'gpt-4o', 'openai',
+          'openai_compatible', 'https://api.example.com/v1', 1, 1,
+          '2026-08-29T01:00:00.000Z'
+        )
+        ''',
+      );
+
+      CompactionSchema.apply(state.db);
+      expect(_compactionTableSql(state.db), contains("'cancelled'"));
+      final schemaVersion =
+          state.db.select('PRAGMA schema_version').single.values.first;
+      final rows = _compactionRowsById(state.db);
+
+      // The second starter's earlier decision is stale: the recheck under the
+      // writer lock must skip the rebuild instead of copying again.
+      CompactionSchema.apply(state.db);
+
+      expect(
+        state.db.select('PRAGMA schema_version').single.values.first,
+        schemaVersion,
+        reason: 'no rebuild DDL runs a second time',
+      );
+      expect(_compactionRowsById(state.db), rows);
+    });
+
+    test(
       'a forced rebuild failure rolls back and leaves the old table readable',
       () {
         _installLegacyCompactionTable(state.db, uniqueStartedIndex: false);
@@ -2763,7 +2900,7 @@ void main() {
         );
         expect(
           state.db.select(
-            "SELECT name FROM sqlite_master WHERE name = 'session_compaction_operations_legacy'",
+            "SELECT name FROM sqlite_master WHERE name = 'session_compaction_operations_rebuild'",
           ),
           isEmpty,
         );
@@ -2914,6 +3051,52 @@ void main() {
         expect(raceRow.status, CompactionStatus.cancelled);
         expect(raceRow.internalSummary, isNull);
         expect(raceRow.metrics, isNull);
+
+        // The cancelled winner is durable, not in-memory: a restart keeps it
+        // terminal and the prior boundary active.
+        first.dispose();
+        second.dispose();
+        final reopened = AgentStateDatabase.atPath(root.path);
+        addTearDown(reopened.dispose);
+        final reopenedBoundaries = CompactionBoundaryRepository(
+          reopened,
+          SessionHistoryRevisionRepository(reopened),
+        );
+        final reopenedProjections = SessionProjectionRevisionRepository(
+          reopened,
+        );
+        expect(
+          reopenedBoundaries.findById('cmp-race')!.status,
+          CompactionStatus.cancelled,
+        );
+        expect(
+          reopenedBoundaries
+              .findLatestCompletedForSession('session-1')!
+              .compactionId,
+          'cmp-prior',
+        );
+        final reActivated = <CompactionBoundaryActivated>[];
+        final reActivation = CompactionActivationService(
+          boundaries: reopenedBoundaries,
+          projectionRevisions: reopenedProjections,
+          changes: CompactionBoundaryChangeNotifier(
+            onActivated: reActivated.add,
+          ),
+        ).activateCandidate(
+          candidate: _candidate(
+            compactionId: 'cmp-race',
+            sessionId: 'session-1',
+            revision: race.record!.sourceHistoryRevision,
+          ),
+          startedAt: startedAt.add(const Duration(minutes: 2)),
+          completedAt: startedAt.add(const Duration(minutes: 5)),
+        );
+        expect(reActivation.outcome, CompactionTerminalOutcome.staleOperation);
+        expect(reActivated, isEmpty);
+        expect(
+          reopenedProjections.read('session-1')!.value,
+          projectionsBefore,
+        );
       },
     );
 

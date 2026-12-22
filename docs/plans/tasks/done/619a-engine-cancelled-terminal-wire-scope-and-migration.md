@@ -289,9 +289,34 @@ accepts it.
 - [x] Owning documentation updated; any owning `AGENTS.md` contract updated only
       if a durable law changed.
 - [x] Size ratchet passes; no unrelated change.
-- Committed on the task branch; the plan-branch merge follows review; no
+- [x] Committed on the task branch; the plan-branch merge follows review; no
       runtime restarted or switched (live acceptance is 619d).
 - [x] This file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
+
+## Round 2 review rework (accepted findings)
+
+1. Migration: SQLite's documented order (create new, copy, drop old, rename
+   new), every dependent index and trigger captured and restored, FK
+   enforcement switched outside the transaction with `foreign_key_check`
+   before the commit, and the decision rechecked under the writer lock.
+   Recorded limit: the under-lock recheck is proven by the sequential
+   second-starter regression, not by a real concurrent race.
+2. Overflow: a cancelled outcome or typed cancellation leaves through
+   `RuntimeRecoveryCancelled` before any retry, notice or failure branch.
+   The in-flight Stop is represented at that boundary by its two terminal
+   shapes (thrown cancellation, cancelled outcome); the scope closure itself
+   is covered by the coordinator and admission tests, and Session Stop wiring
+   is 619b1.
+3. Scope ownership: the admission closes the manual scope in a finally that
+   spans every exit after allocation; a borrowed turn scope stays open.
+   The prompt-only `CompactionSummarizer.summarize({prompt})` has no options
+   parameter and 11 implementations, so the scope is not threaded into it;
+   the engine checks between attempts and the coordinator before activation
+   are what cover that path.
+4. The new `outcome: cancelled` reply token is removed: cancellation answers
+   the existing `no_op` reply, and the terminal travels only on the lifecycle
+   event.
+5. The cancelled winner is asserted across a close and reopen.
 
 ## Timing
 

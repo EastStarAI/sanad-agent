@@ -145,15 +145,63 @@ class CompactionSchema {
 
   /// Plan 619a: the status CHECK must accept the `cancelled` terminal.
   ///
-  /// SQLite cannot alter a CHECK constraint, so the table is rebuilt in one
-  /// `BEGIN IMMEDIATE` transaction from its own stored DDL with only that
-  /// constraint widened. Every column, default, foreign key and existing
-  /// constraint is carried by the copied DDL, rows are copied by name, and
-  /// the partial indexes are recreated before the commit. A failure (including
-  /// lock contention, which the open-time busy policy retries) rolls back and
-  /// leaves the previous table intact.
+  /// SQLite cannot alter a CHECK constraint, so the table is rebuilt inside
+  /// one `BEGIN IMMEDIATE` transaction following SQLite's documented order:
+  /// create the replacement from the table's own stored DDL with only that
+  /// constraint widened, copy the rows by name, drop the old table, rename the
+  /// replacement, then restore every dependent index and trigger from its
+  /// stored SQL. Foreign-key enforcement is switched off outside the
+  /// transaction (SQLite ignores the pragma inside one) and restored after,
+  /// and `PRAGMA foreign_key_check` must pass before the commit. The decision
+  /// is made again under the writer lock, so two starters cannot both copy.
+  /// A failure (including lock contention, which the open-time busy policy
+  /// retries) rolls back and leaves the previous table intact.
   static void _widenStatusCheck(Database db) {
     if (!tableExists(db, table)) return;
+    if (_statusAcceptsCancelled(db)) return;
+    final foreignKeys =
+        db.select('PRAGMA foreign_keys').single['foreign_keys'] == 1;
+    if (foreignKeys) db.execute('PRAGMA foreign_keys = OFF');
+    try {
+      db.execute('BEGIN IMMEDIATE');
+      try {
+        // Another starter may have widened the CHECK while this one waited
+        // for the writer lock; its whole table is already the new shape.
+        if (_statusAcceptsCancelled(db)) {
+          db.execute('ROLLBACK');
+          return;
+        }
+        _rebuildWithWidenedStatus(db);
+        db.execute('COMMIT');
+      } catch (_) {
+        SqliteTransaction.rollbackQuietly(db);
+        rethrow;
+      }
+    } finally {
+      if (foreignKeys) db.execute('PRAGMA foreign_keys = ON');
+    }
+  }
+
+  /// Whether the stored table DDL already accepts the `cancelled` terminal.
+  ///
+  /// A table without the status CHECK is left alone instead of guessing its
+  /// intended constraints.
+  static bool _statusAcceptsCancelled(Database db) {
+    final rows = db.select(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+      [table],
+    );
+    if (rows.isEmpty) return true;
+    final stored = rows.single['sql'];
+    if (stored is! String) return true;
+    final match = _statusCheck.firstMatch(stored);
+    return match == null || match.group(1)!.contains("'cancelled'");
+  }
+
+  /// The replacement table name used while the old table still exists.
+  static const String _rebuildTable = '${table}_rebuild';
+
+  static void _rebuildWithWidenedStatus(Database db) {
     final stored =
         db
                 .select(
@@ -162,11 +210,7 @@ class CompactionSchema {
                 )
                 .single['sql']
             as String;
-    final match = _statusCheck.firstMatch(stored);
-    if (match != null && match.group(1)!.contains("'cancelled'")) return;
-    // shortcut: every shipped shape carries the status CHECK; a table without
-    // it is left untouched instead of guessing its intended constraints.
-    if (match == null) return;
+    final match = _statusCheck.firstMatch(stored)!;
     final widened = stored.replaceRange(
       match.start,
       match.end,
@@ -174,33 +218,60 @@ class CompactionSchema {
       "status TEXT NOT NULL CHECK (status IN "
       "('started', 'completed', 'failed', 'cancelled')",
     );
-    final legacy = '${table}_legacy_rebuild';
+    // Dependent schema objects die with the old table, so their exact SQL is
+    // captured first and replayed after the rename.
+    final dependents = db
+        .select(
+          "SELECT sql FROM sqlite_master WHERE tbl_name = ? "
+          "AND type IN ('index', 'trigger') AND sql IS NOT NULL",
+          [table],
+        )
+        .map((row) => row['sql'] as String)
+        .toList(growable: false);
 
-    db.execute('BEGIN IMMEDIATE');
-    try {
-      db.execute('ALTER TABLE $table RENAME TO $legacy');
-      db.execute(widened);
-      final copiedColumns = db
-          .select('PRAGMA table_info($table)')
-          .map((row) => row['name'] as String)
-          .where(
-            db
-                .select('PRAGMA table_info($legacy)')
-                .map((row) => row['name'])
-                .toSet()
-                .contains,
-          )
-          .join(', ');
-      db.execute(
-        'INSERT INTO $table ($copiedColumns) '
-        'SELECT $copiedColumns FROM $legacy',
-      );
-      db.execute('DROP TABLE $legacy');
-      _createIndexes(db);
-      db.execute('COMMIT');
-    } catch (_) {
-      SqliteTransaction.rollbackQuietly(db);
-      rethrow;
+    final create = RegExp(
+      '^(\\s*CREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?)'
+      '(?:"$table"|`$table`|\\[$table\\]|$table)',
+      caseSensitive: false,
+    );
+    final replacement = widened.replaceFirstMapped(
+      create,
+      (m) => '${m.group(1)}$_rebuildTable',
+    );
+    if (replacement == widened) {
+      throw StateError('cannot rebuild $table: unexpected stored DDL');
+    }
+    db.execute(replacement);
+
+    final existing = db
+        .select('PRAGMA table_info($table)')
+        .map((row) => row['name'] as String)
+        .toSet();
+    final columns = db
+        .select('PRAGMA table_info($_rebuildTable)')
+        .map((row) => row['name'] as String)
+        .where(existing.contains)
+        .join(', ');
+    final before = db.select('SELECT COUNT(*) AS n FROM $table').single['n'];
+    db.execute(
+      'INSERT INTO $_rebuildTable ($columns) SELECT $columns FROM $table',
+    );
+    final copied =
+        db.select('SELECT COUNT(*) AS n FROM $_rebuildTable').single['n'];
+    if (copied != before) {
+      throw StateError('$table rebuild copied $copied of $before rows');
+    }
+
+    db.execute('DROP TABLE $table');
+    db.execute('ALTER TABLE $_rebuildTable RENAME TO $table');
+    for (final sql in dependents) {
+      db.execute(sql);
+    }
+    // The canonical indexes belong to the widened shape too, so a conflicting
+    // row still rolls the whole rebuild back instead of leaving it committed.
+    _createIndexes(db);
+    if (db.select('PRAGMA foreign_key_check').isNotEmpty) {
+      throw StateError('$table rebuild violates a foreign key');
     }
   }
 

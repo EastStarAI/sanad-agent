@@ -939,14 +939,32 @@ failure notice and does not close the turn as failed.
   writer that committed it.
 - A late provider answer after cancellation is discarded; it cannot activate a
   boundary.
+- Overflow recovery leaves through the existing typed run-cancellation exit
+  (`RuntimeRecoveryCancelled`) before any retry, notice or failure branch.
+- The correlated command reply keeps its legacy shape: a cancellation answers
+  the existing no-change reply, and the terminal travels only on the lifecycle
+  event.
 
 Stop and activation cannot both commit: the first terminal write wins and the
 loser is a stale no-op that emits nothing (§8.3 rule 1). The cancelled row keeps
 no summary, metrics or failure reason, so the prior boundary stays active.
 
+The manual scope is allocated by the admission owner, which closes it on every
+exit; a borrowed turn scope is never closed by compaction. The prompt-only
+`CompactionSummarizer.summarize({prompt})` interface carries no request options,
+so the engine's checks between those passes and the coordinator's check before
+activation cover that path.
+
 Downgrade limit: an older Agent binary's status CHECK rejects `cancelled` rows,
 so there is no in-place downgrade. The migration widens the CHECK in place by a
-transactional table rebuild that preserves every column, constraint and index.
+transactional table rebuild following SQLite's documented order (create the
+replacement from the stored DDL, copy, drop the old table, rename), restoring
+every dependent index and trigger from its stored SQL. Foreign-key enforcement
+is switched off outside the transaction (SQLite ignores the pragma inside one)
+and restored after it; `PRAGMA foreign_key_check` and a copied-row count must
+pass before the commit. The decision is made again under the writer lock, so a
+second starter does not copy the table again. The under-lock recheck is proven
+by a sequential second-starter regression, not by a concurrent race test.
 
 ## 9. Orchestration and Protocol Contract (Task 53d)
 
@@ -956,7 +974,7 @@ transactional table rebuild that preserves every column, constraint and index.
 
 ```text
 idle|running -> compacting (in-memory barrier + durable started row)
-  -> completed|failed terminal disposition
+  -> completed|failed|cancelled terminal disposition
   -> drain FIFO queued work on the active projection
 ```
 
