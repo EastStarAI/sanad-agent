@@ -55,27 +55,28 @@ repository instead of `test-queue is empty.`
       storage 5.0 s); `fvm dart analyze` is clean (4.0 s).
 
 ### G3 — Delivery
-- [ ] Latest local `main` merged, focused tests rerun.
-- [ ] This file moved to `docs/plans/tasks/done/` and its `docs/llms.txt` line
+- [x] Latest local `main` merged (already up to date), focused tests rerun
+      (36 tests, 11.2 s).
+- [x] This file moved to `docs/plans/tasks/done/` and its `docs/llms.txt` line
       added.
-- [ ] Branch pushed to `gitlab`; `REPORT.md` written.
+- [x] Branch pushed to `gitlab`; `REPORT.md` written.
 
 ## Acceptance Criteria
-- [ ] Given a repository root and a nested folder, when `test-queue status`
+- [x] Given a repository root and a nested folder, when `test-queue status`
       runs from each, then both print the same job lines.
-- [ ] Given a linked worktree, when the context resolves from its root or a
+- [x] Given a linked worktree, when the context resolves from its root or a
       subfolder, then it is the primary checkout's shared queue state.
-- [ ] Given a directory outside any repository, when `status` runs, then it
+- [x] Given a directory outside any repository, when `status` runs, then it
       exits nonzero with `sanad-dev test-queue must run inside a Git repository.`
-- [ ] The live queue is only read, never mutated.
+- [x] The live queue is only read, never mutated.
 
 ## Definition of Done
-- [ ] Analyzer clean in `scripts/sanad_dev/`; focused tests green with durations
+- [x] Analyzer clean in `scripts/sanad_dev/`; focused tests green with durations
       recorded.
-- [ ] `scripts/sanad_dev/AGENTS.md` §12 states the folder-independent queue
-      root; no other doc becomes stale.
-- [ ] No secrets, absolute paths, attribution lines, or tracker writes.
-- [ ] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+- [x] `scripts/sanad_dev/AGENTS.md` §12 states the folder-independent queue
+      root; no other doc became stale.
+- [x] No secrets, absolute paths, attribution lines, or tracker writes.
+- [x] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
 
 ## Timing
 
