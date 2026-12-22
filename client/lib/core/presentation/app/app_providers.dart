@@ -80,7 +80,14 @@ class AppProviders extends StatelessWidget {
           ),
         ),
         BlocProvider(create: (_) => ThemeCubit(initialTheme)),
-        BlocProvider(create: (_) => LocaleCubit(initialLocale)),
+        BlocProvider(
+          create: (_) => LocaleCubit(
+            initialLocale,
+            // A language change while connected re-declares locale and
+            // notification_capable on the local socket.
+            onLocaleChanged: () => connectionCoordinator.localSocketService.publishNotificationPreferences(),
+          ),
+        ),
         // What the user is looking at, written by the window lifecycle and the
         // mounted conversation surface. Provided rather than read from the
         // registry by widgets so a surface without the provider stays inert.
@@ -97,13 +104,13 @@ class AppProviders extends StatelessWidget {
               // platform objects exist, so the cold-start probe reports the real
               // answer instead of a race with initialization.
               platformReadiness: getIt<NotificationPlatformReadiness>(),
-              // A change belongs to this device, so it is also re-declared to the
-              // Agent this Client is attached to. It never travels through the
-              // account: no other device's choices change, and the relay only
-              // forwards an opaque registration field.
+              // A change belongs to this device, so it is re-declared to the
+              // locally attached Agent. It never travels through the account:
+              // no other device's choices change, and live cloud declaration
+              // waits for the hosted relay (174e); re-authenticating a cloud
+              // socket is not a safe update path.
               publishPreferences: (_) {
                 connectionCoordinator.localSocketService.publishNotificationPreferences();
-                connectionCoordinator.cloudSocketService.publishNotificationPreferences();
               },
             );
             // The first load is driven by the pipeline, not here: it must run

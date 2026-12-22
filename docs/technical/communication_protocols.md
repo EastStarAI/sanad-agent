@@ -1822,7 +1822,8 @@ instead of arriving silent.
 
 **Declaration on the wire.** A Client declares its choices in its own
 authenticated registration envelope — the local `client.hello`, and the client
-identity the hosted service already relays for a cloud connection:
+identity the hosted service must relay for a cloud connection (`174e`; today's
+hosted service ignores these `app_authenticate` fields):
 
 ```json
 "notifications": {
@@ -1860,9 +1861,11 @@ declaration at the step that names that device:
   composed with the lower of the Agent decision and the device ceiling, so a
   quietened kind selects the quieter channel instead of the default one.
 
-**Relay obligation: none.** The relay carries `notifications` as one opaque
-field of the client identity it already transports. It does not read a choice,
-resolve one, or filter a delivery by one.
+**Relay obligation: none.** Once `174e` carries `notifications` as one opaque
+field of the client identity, the relay does not read a choice, resolve one, or
+filter a delivery by one. Until then a connected Client can re-declare choices
+and locale only on its local socket: a second `app_authenticate` is not an
+update (it replaces the hosted connection registration and its interests).
 
 **OS revocation.** The in-app switch is never rewritten by the Agent or by a
 permission read. When the operating system refuses or revokes permission while

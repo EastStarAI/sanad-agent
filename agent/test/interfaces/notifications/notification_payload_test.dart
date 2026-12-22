@@ -349,4 +349,26 @@ void main() {
       expect(notification.containsKey('actions'), isFalse);
     });
   });
+
+  group('derived identity', () {
+    test(
+      'is stable for one ask and distinct for different asks without the raw session id',
+      () {
+        const session = 'session-alpha-secret-123';
+        final first = NotificationAsk.eventIdFor(session, 'request-1');
+        final same = NotificationAsk.eventIdFor(session, 'request-1');
+        final otherRequest = NotificationAsk.eventIdFor(session, 'request-2');
+        final otherSession = NotificationAsk.eventIdFor(
+          'session-beta',
+          'request-1',
+        );
+
+        expect(first, same);
+        expect(first, startsWith('notif_'));
+        expect(first, isNot(contains(session)));
+        expect(first, isNot(contains('request-1')));
+        expect({first, otherRequest, otherSession}, hasLength(3));
+      },
+    );
+  });
 }

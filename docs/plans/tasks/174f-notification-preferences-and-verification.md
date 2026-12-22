@@ -83,11 +83,16 @@ The Client declares its choice in its own authenticated registration envelope:
 - Locally this is the top-level `notifications` field of `client.hello`
   (`SocketConnectionController.localHelloEnvelope`).
 - On the cloud route it is the same field inside the `app_authenticate` client
-  identity the hosted service already relays; the relay forwards it as one opaque
-  value and reads no choice (plan 174, locked decision 2).
+  identity. Today's hosted service ignores it (and `locale` and
+  `notification_capable`); `174e` must relay the client identity to the Agent as
+  one opaque value and read no choice (plan 174, locked decision 2).
 - A change re-sends the hello on the connected local socket
-  (`publishNotificationPreferences`). While disconnected nothing is sent: the
-  choice is already stored on this device and the next registration carries it.
+  (`publishNotificationPreferences`, also called after a language change). While
+  disconnected nothing is sent: the choice is already stored on this device and
+  the next registration carries it. A live cloud socket is never re-authenticated
+  to declare a change: the hosted service treats a second `app_authenticate` as
+  a fresh registration (rate limit, connection replacement, lost
+  `device_interests`).
 - The Agent parses it in `ClientNotificationPreferences.tryParse`, stores it per
   instance in `ClientInstanceProfiles`, and applies it in
   `NotificationDispatcher`: a `client_instance` step for a kind that device muted
@@ -389,10 +394,13 @@ means it was not executed here, with the reason and the owner.
    applies the choice in the Client before display.
 2. **Cloud registration of the declaration.** The Client writes `locale`,
    `notification_capable`, and `notifications` into both `client.hello` and
-   cloud `app_authenticate`, and re-emits `app_authenticate` when a preference
-   changes while the cloud socket is ready (no reconnect needed). The hosted
-   service must forward those fields to the Agent as part of the client
-   identity it relays. Owner: `174e`.
+   cloud `app_authenticate`, and re-declares them on the connected local socket
+   when a preference or the language changes. Today's hosted service ignores
+   those `app_authenticate` fields and offers no safe live update: a second
+   `app_authenticate` replaces the connection registration (wiping
+   `device_interests`) and spends the per-socket auth rate limit. The hosted
+   service must forward the fields as part of the client identity it relays and
+   provide the live update path. Owner: `174e`.
 3. **Live per-platform passes.** macOS, Windows, Android, iOS, and browser rows
    remain `[!]` with the owners named in the matrix.
 4. **`graphify update .` unexecuted.** No Graphify CLI and no index on this host,

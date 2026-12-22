@@ -467,11 +467,10 @@ class SocketConnectionController {
       if (_clientMetadata != null) 'metadata': _clientMetadata.toJson(),
       if (locale != null && locale.isNotEmpty) 'locale': locale,
       if (canNotify != null) 'notification_capable': canNotify,
-      // The same display declaration the local registration carries. The
-      // hosted service forwards it to the Agent as part of the client identity
-      // it already relays; it never reads a notification choice.
-      if (_notificationDeclaration?.call() case final declaration?)
-        'notifications': declaration,
+      // The same display declaration the local registration carries. Fields
+      // here are ignored until the hosted service relays the client identity
+      // (174e); the relay never reads a notification choice.
+      if (_notificationDeclaration?.call() case final declaration?) 'notifications': declaration,
       if (_clientInstanceId != null)
         'capabilities': const [
           'account_sessions_v1',
@@ -508,19 +507,18 @@ class SocketConnectionController {
     };
   }
 
-  /// Re-declares this device's notification choices to the Agent it is
-  /// connected to, on either the local socket (`client.hello`) or an active
-  /// cloud socket (`app_authenticate`).
+  /// Re-declares this device's display facts and notification choices to the
+  /// locally attached Agent by re-sending `client.hello` on the open socket.
+  ///
+  /// Never re-emits `app_authenticate` on a live cloud socket: the hosted
+  /// service treats every `app_authenticate` as a fresh registration (its
+  /// per-socket rate limit can reject it and disconnect), and the Client's
+  /// `_cloudAuthData` carries no `device_interests`, so re-authenticating wipes
+  /// the interest set the hosted connection already holds. Cloud declaration
+  /// updates wait for the hosted relay (174e).
   void publishNotificationPreferences() {
     if (_localSocket != null) {
       _sendLocalHello();
-    }
-    if (_socket != null &&
-        isConnected &&
-        _authToken != null) {
-      final authData = _cloudAuthData(_authToken);
-      _logOutgoingSocketEvent('app_authenticate', authData);
-      _socket?.emit('app_authenticate', authData);
     }
   }
 

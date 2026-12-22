@@ -6,7 +6,11 @@
 // cannot drift, and they pin that the payload carries no choice the relay would
 // have to read.
 
+import 'dart:ui' show Locale;
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sanad_client/core/presentation/bloc/locale/locale_cubit.dart';
 import 'package:sanad_client/features/auth/domain/client_instance_identity.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_kind.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_preferences.dart';
@@ -154,7 +158,7 @@ void main() {
     expect(controller.publishNotificationPreferences, returnsNormally);
   });
 
-  test('publishing while cloud-ready re-emits app_authenticate with updated preferences', () async {
+  test('publishing while cloud-ready never re-emits app_authenticate', () async {
     var preferences = const NotificationPreferences();
     final socket = _FakeCloudSocket();
     final controller = SocketConnectionController(
@@ -173,18 +177,30 @@ void main() {
     socket.receive('auth_success', <String, dynamic>{'user_id': 'u1'});
     await ready;
     expect(socket.emitted.where((e) => e.$1 == 'app_authenticate'), hasLength(1));
+    final emittedBefore = socket.emitted.length;
 
     preferences = preferences.withKind(NotificationKind.failed, false);
     controller.publishNotificationPreferences();
 
-    final auths = socket.emitted.where((e) => e.$1 == 'app_authenticate').toList();
-    expect(auths, hasLength(2));
-    final second = auths.last.$2 as Map<String, dynamic>;
-    expect(second['locale'], 'ar');
-    expect(second['notification_capable'], isTrue);
-    expect(second['notifications'], <String, dynamic>{
-      'enabled': true,
-      'kinds': <String, String>{'failed': 'off'},
-    });
+    // A second app_authenticate would replace the hosted connection's
+    // registration, wipe its device_interests, and spend the auth rate limit.
+    expect(socket.emitted, hasLength(emittedBefore));
+    expect(socket.emitted.where((e) => e.$1 == 'app_authenticate'), hasLength(1));
+  });
+
+  test('a locale change stores the locale before the re-declaration callback', () async {
+    SharedPreferences.setMockInitialValues(<String, Object>{'app_locale': 'en'});
+    final prefs = await SharedPreferences.getInstance();
+    final declared = <String?>[];
+    final cubit = LocaleCubit(
+      const Locale('en'),
+      onLocaleChanged: () => declared.add(prefs.getString('app_locale')),
+    );
+    addTearDown(cubit.close);
+
+    await cubit.updateLocale(const Locale('ar'));
+
+    expect(cubit.state, const Locale('ar'));
+    expect(declared, ['ar']);
   });
 }
