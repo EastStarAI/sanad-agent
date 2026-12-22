@@ -30,8 +30,8 @@ Raise the Public CI hosting envelope from four to eight concurrent jobs (the two
 - [x] Write this task file with the locked decisions.
 
 ### G1 - Envelope guard (red first)
-- [ ] `scripts/ci/test_hosting_envelope.rb`: ceiling 8, four-wide shard assertion, assertion that only the aggregate needs `sensitive-review`, assertion that no job except the aggregate uses `always()`.
-- [ ] Run it against the unchanged workflows and record the red output.
+- [x] `scripts/ci/test_hosting_envelope.rb`: ceiling 8, four-wide shard assertion, assertion that only the aggregate needs `sensitive-review`, assertion that no job except the aggregate uses `always()`.
+- [x] Run it against the unchanged workflows and record the red output.
 
 ### G2 - Workflow graph
 - [ ] `.github/workflows/ci.yml`: shard `max-parallel: 4`; `docs-governance` and `release-security` need `[classify, history]`; `client-web` needs `[classify, client-tests]`; test lanes drop `sensitive-review`; every lane uses `!cancelled()` except the aggregate.

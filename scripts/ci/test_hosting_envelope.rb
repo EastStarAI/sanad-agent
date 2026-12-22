@@ -3,7 +3,7 @@
 
 # Guard for the D30 hosted-CI envelope across Public CI and the called macOS suite.
 #
-# The safe public-repository envelope is at most four concurrent jobs and at
+# The safe public-repository envelope is at most eight concurrent jobs and at
 # most two concurrent macOS jobs at any point in a run. Public CI sequences its
 # jobs into dependency stages; this test computes each job's worst-case matrix
 # concurrency (full matrix, capped by strategy.max-parallel), groups jobs by
@@ -11,6 +11,12 @@
 # macOS workflow is checked the same way, and the reusable call must be the
 # final CI stage after every other CI job (including its macOS lanes) so the
 # called suite never overlaps CI work on the daily schedule.
+#
+# Two ordering invariants are asserted besides the ceilings: only the aggregate
+# may need the protected-label job (so re-running a label re-runs no lane), and
+# no job except the aggregate may use `always()` (GitHub keeps a job whose
+# condition is still true after a cancel request, which would let a superseded
+# pull-request run keep working).
 #
 # Usage: scripts/ci/test_hosting_envelope.rb
 # Exit:  0 every global invariant holds, 1 an invariant is missing.
@@ -21,7 +27,7 @@ require 'yaml'
 ROOT = File.expand_path('../..', __dir__)
 CI_PATH = File.join(ROOT, '.github/workflows/ci.yml')
 MACOS_PATH = File.join(ROOT, '.github/workflows/macos-full-suite.yml')
-MAX_JOBS = 4
+MAX_JOBS = 8
 MAX_MACOS = 2
 
 def load_jobs(path)
@@ -128,8 +134,29 @@ macos = load_jobs(MACOS_PATH)
 
 %w[agent-tests client-tests].each do |name|
   job = ci[name]
-  check.call(job.is_a?(Hash) && job.dig('strategy', 'max-parallel') == 2,
-             "#{name} must cap its full-matrix shards at max-parallel: 2")
+  check.call(job.is_a?(Hash) && job.dig('strategy', 'max-parallel') == 4,
+             "#{name} must run all four shards at once (max-parallel: 4)")
+end
+
+# Re-running the protected-label job must restart nothing but the aggregate, so
+# no lane may depend on it.
+sensitive_dependents = ci.select { |_name, job| needs_of(job).include?('sensitive-review') }.keys.sort
+check.call(sensitive_dependents == ['all-required'],
+           "only all-required may need sensitive-review; also needed by: #{(sensitive_dependents - ['all-required']).join(', ')}")
+
+# GitHub starts a job whose condition is still true after a cancel request, so
+# `always()` keeps a superseded pull-request run working. Every lane uses
+# `!cancelled()`; the aggregate keeps `always()` so a skipped required check
+# still reports.
+ci.each do |name, job|
+  condition = job['if'].to_s
+  if name == 'all-required'
+    check.call(condition.include?('always()'),
+               'all-required must keep always() so a skipped required check still reports')
+  else
+    check.call(!condition.include?('always()'),
+               "#{name} must use !cancelled() instead of always() so a cancelled run stops")
+  end
 end
 
 # The called workflow's own stages: gate (Ubuntu), sharded agent tests (macOS,
@@ -179,7 +206,11 @@ suite_ancestors = ancestors(ci, 'macos-full-suite')
   check.call(suite_ancestors.include?(lane),
              "the reusable macOS suite must need #{lane} so scheduled macOS work does not overlap")
 end
-expected_ancestors = ci.keys - %w[macos-full-suite all-required]
+# `sensitive-review` is deliberately decoupled: only the aggregate needs it now
+# (re-running a protected label must restart nothing else), and it runs one
+# Ubuntu job in the first stage, so it owns no macOS runner that could overlap
+# the suite. Every other CI job must remain an ancestor.
+expected_ancestors = ci.keys - %w[macos-full-suite all-required sensitive-review]
 missing_ancestors = expected_ancestors - suite_ancestors
 check.call(missing_ancestors.empty?,
            "the reusable macOS suite must run after every other CI job; missing ancestors: #{missing_ancestors.join(', ')}")
