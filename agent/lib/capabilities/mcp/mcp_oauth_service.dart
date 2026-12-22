@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
 
 import 'mcp_oauth_client_auth.dart';
+import 'mcp_oauth_endpoint_trust.dart';
 import 'mcp_oauth_failure.dart';
 import 'mcp_oauth_metadata.dart';
 import 'mcp_oauth_scope.dart';
@@ -283,7 +284,7 @@ class McpOAuthService {
   }) async {
     final tokenEndpoint = Uri.tryParse(config.oauthTokenUrl ?? '');
     final clientId = config.oauthClientId;
-    if (!_isHttpUri(tokenEndpoint) || clientId?.trim().isEmpty != false) {
+    if (!isHttpOAuthUri(tokenEndpoint) || clientId?.trim().isEmpty != false) {
       throw const FormatException('OAuth refresh metadata is incomplete.');
     }
     final authMethod =
@@ -294,21 +295,19 @@ class McpOAuthService {
       clientId: clientId!,
       clientSecret: clientSecret,
     );
-    final response = await _client
-        .post(
-          tokenEndpoint!,
-          headers: auth.headers,
-          body: {
-            ...auth.body,
-            'grant_type': 'refresh_token',
-            'refresh_token': refreshToken,
-            // The stored decision from the flow that obtained this grant: a
-            // provider that never accepted the indicator keeps not seeing it.
-            if (config.oauthResourceIndicatorsSupported)
-              'resource': config.serverUrl,
-          },
-        )
-        .timeout(const Duration(seconds: 20));
+    final response = await _send(
+      http.Request('POST', tokenEndpoint!)
+        ..headers.addAll(auth.headers)
+        ..bodyFields = {
+          ...auth.body,
+          'grant_type': 'refresh_token',
+          'refresh_token': refreshToken,
+          // The stored decision from the flow that obtained this grant: a
+          // provider that never accepted the indicator keeps not seeing it.
+          if (config.oauthResourceIndicatorsSupported)
+            'resource': config.serverUrl,
+        },
+    ).timeout(const Duration(seconds: 20));
     if (response.statusCode < 200 || response.statusCode >= 300) {
       // A provider that withdrew the grant answers `invalid_grant`; that is a
       // revoked authorization, not a transient failure.
@@ -426,24 +425,22 @@ class McpOAuthService {
       clientId: flow.clientId,
       clientSecret: flow.clientSecret,
     );
-    final response = await _client
-        .post(
-          flow.tokenEndpoint,
-          headers: auth.headers,
-          body: {
-            ...auth.body,
-            'grant_type': 'authorization_code',
-            'code': code,
-            'redirect_uri': flow.redirectUri.toString(),
-            'code_verifier': flow.verifier,
-            // Only a flow that decided to send the indicator repeats it here:
-            // a provider that never saw it in the authorization request must
-            // not receive an unknown parameter in the token exchange.
-            if (flow.resourceIndicatorsSupported)
-              'resource': flow.resource.toString(),
-          },
-        )
-        .timeout(const Duration(seconds: 20));
+    final response = await _send(
+      http.Request('POST', flow.tokenEndpoint)
+        ..headers.addAll(auth.headers)
+        ..bodyFields = {
+          ...auth.body,
+          'grant_type': 'authorization_code',
+          'code': code,
+          'redirect_uri': flow.redirectUri.toString(),
+          'code_verifier': flow.verifier,
+          // Only a flow that decided to send the indicator repeats it here:
+          // a provider that never saw it in the authorization request must
+          // not receive an unknown parameter in the token exchange.
+          if (flow.resourceIndicatorsSupported)
+            'resource': flow.resource.toString(),
+        },
+    ).timeout(const Duration(seconds: 20));
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw StateError('Token endpoint rejected the request.');
     }
@@ -547,7 +544,7 @@ class McpOAuthService {
   ) async {
     final explicitAuthorization = Uri.tryParse(config.oauthAuthUrl ?? '');
     final explicitToken = Uri.tryParse(config.oauthTokenUrl ?? '');
-    if (_isHttpUri(explicitAuthorization) && _isHttpUri(explicitToken)) {
+    if (isHttpOAuthUri(explicitAuthorization) && isHttpOAuthUri(explicitToken)) {
       return McpOAuthMetadata(
         authorizationEndpoint: explicitAuthorization!,
         tokenEndpoint: explicitToken!,
@@ -564,10 +561,11 @@ class McpOAuthService {
     final advertised = protected?['authorization_servers'];
     if (advertised is List && advertised.isNotEmpty) {
       final value = Uri.tryParse(advertised.first.toString());
-      if (_isHttpUri(value)) {
+      if (isHttpOAuthUri(value)) {
         authorizationServer = _authorizationServerMetadataUri(value!);
       }
     }
+    requireTrustedOAuthEndpoint(authorizationServer, resource, 'metadata endpoint');
     final metadata = await _getRequiredJson(
       authorizationServer,
       'OAuth discovery',
@@ -581,20 +579,21 @@ class McpOAuthService {
         'OAuth discovery omitted required endpoints.',
       );
     }
-    // HTTP is a transport for a credential only on this machine's loopback
-    // interface; anywhere else the discovery must offer HTTPS.
-    if (!_isTrustedEndpoint(authorization) || !_isTrustedEndpoint(token)) {
-      throw const FormatException(
-        'OAuth discovery advertised a plaintext endpoint off loopback.',
-      );
-    }
+    // HTTP is a transport for a credential only where the user's own connector
+    // already is, or on loopback; a connector typed as HTTPS never falls back.
+    requireTrustedOAuthEndpoint(authorization, resource, 'authorization endpoint');
+    requireTrustedOAuthEndpoint(token, resource, 'token endpoint');
     final registration = Uri.tryParse(
       metadata['registration_endpoint']?.toString() ?? '',
     );
     return McpOAuthMetadata(
       authorizationEndpoint: authorization,
       tokenEndpoint: token,
-      registrationEndpoint: _isHttpUri(registration) ? registration : null,
+      // An untrusted registration address is not used: a registration over it
+      // could hand a freshly issued client secret to an unverified host.
+      registrationEndpoint: isTrustedOAuthEndpoint(registration, resource)
+          ? registration
+          : null,
       // The advertisement for RFC 8707 is the resource identifier itself: an
       // authorization server that publishes `resource` (as the MCP servers that
       // implement resource indicators do) is stating which audience its tokens
@@ -604,7 +603,7 @@ class McpOAuthService {
         metadata['token_endpoint_auth_methods_supported'],
       ),
       resourceIndicatorsSupported:
-          _isHttpUri(Uri.tryParse(metadata['resource']?.toString() ?? '')) ||
+          isHttpOAuthUri(Uri.tryParse(metadata['resource']?.toString() ?? '')) ||
           metadata['resource_indicators_supported'] == true,
       // Only the protected resource's own scopes_supported describes the
       // permissions this endpoint needs; the authorization server's list is
@@ -679,25 +678,23 @@ class McpOAuthService {
   Future<Uri?> _advertisedResourceMetadata(Uri resource) async {
     final String? sessionId;
     try {
-      final response = await _client
-          .post(
-            resource,
-            headers: const {
-              'content-type': 'application/json',
-              'accept': 'application/json, text/event-stream',
+      final response = await _send(
+        http.Request('POST', resource)
+          ..headers.addAll(const {
+            'content-type': 'application/json',
+            'accept': 'application/json, text/event-stream',
+          })
+          ..body = jsonEncode({
+            'jsonrpc': '2.0',
+            'id': 1,
+            'method': 'initialize',
+            'params': {
+              'protocolVersion': '2025-06-18',
+              'capabilities': <String, Object?>{},
+              'clientInfo': {'name': 'Sanad Agent', 'version': '1'},
             },
-            body: jsonEncode({
-              'jsonrpc': '2.0',
-              'id': 1,
-              'method': 'initialize',
-              'params': {
-                'protocolVersion': '2025-06-18',
-                'capabilities': <String, Object?>{},
-                'clientInfo': {'name': 'Sanad Agent', 'version': '1'},
-              },
-            }),
-          )
-          .timeout(const Duration(seconds: 5));
+          }),
+      ).timeout(const Duration(seconds: 5));
       sessionId = _header(response.headers, 'mcp-session-id');
       if (response.statusCode == HttpStatus.unauthorized) {
         return _resourceMetadataUri(
@@ -713,9 +710,10 @@ class McpOAuthService {
 
   Future<void> _closeProbeSession(Uri resource, String sessionId) async {
     try {
-      await _client
-          .delete(resource, headers: {'mcp-session-id': sessionId})
-          .timeout(const Duration(seconds: 5));
+      await _send(
+        http.Request('DELETE', resource)
+          ..headers['mcp-session-id'] = sessionId,
+      ).timeout(const Duration(seconds: 5));
     } catch (_) {
       // A provider that refuses the close leaves one short-lived session; the
       // discovery result is what matters and stays unchanged.
@@ -735,7 +733,7 @@ class McpOAuthService {
     ).firstMatch(challenge);
     if (match == null) return null;
     final value = Uri.tryParse((match.group(1) ?? match.group(2) ?? '').trim());
-    return _isHttpUri(value) ? value : null;
+    return isHttpOAuthUri(value) ? value : null;
   }
 
   /// One response header, matched without regard to case.
@@ -815,21 +813,19 @@ class McpOAuthService {
       );
     }
     final resolvedName = clientName?.trim();
-    final response = await _client
-        .post(
-          endpoint,
-          headers: const {'content-type': 'application/json'},
-          body: jsonEncode({
-            'client_name': resolvedName == null || resolvedName.isEmpty
-                ? 'Sanad Agent'
-                : resolvedName,
-            'redirect_uris': [redirectUri.toString()],
-            'grant_types': ['authorization_code', 'refresh_token'],
-            'response_types': ['code'],
-            'token_endpoint_auth_method': authMethod.wireName,
-          }),
-        )
-        .timeout(const Duration(seconds: 20));
+    final response = await _send(
+      http.Request('POST', endpoint)
+        ..headers['content-type'] = 'application/json'
+        ..body = jsonEncode({
+          'client_name': resolvedName == null || resolvedName.isEmpty
+              ? 'Sanad Agent'
+              : resolvedName,
+          'redirect_uris': [redirectUri.toString()],
+          'grant_types': ['authorization_code', 'refresh_token'],
+          'response_types': ['code'],
+          'token_endpoint_auth_method': authMethod.wireName,
+        }),
+    ).timeout(const Duration(seconds: 20));
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw StateError('OAuth dynamic registration failed.');
     }
@@ -846,11 +842,25 @@ class McpOAuthService {
     );
   }
 
+  /// Sends one OAuth request without following a redirect.
+  ///
+  /// A redirect would move a credential, or the metadata steering one, to a
+  /// destination this daemon never checked, so a 3xx answer is a failure.
+  Future<http.Response> _send(http.Request request) async {
+    final response = await http.Response.fromStream(
+      await _client.send(request..followRedirects = false),
+    );
+    if (response.statusCode >= 300 && response.statusCode < 400) {
+      throw StateError('OAuth endpoint redirected; not followed.');
+    }
+    return response;
+  }
+
   Future<Map<String, dynamic>?> _getOptionalJson(Uri uri) async {
     try {
-      final response = await _client
-          .get(uri)
-          .timeout(const Duration(seconds: 10));
+      final response = await _send(
+        http.Request('GET', uri),
+      ).timeout(const Duration(seconds: 10));
       if (response.statusCode < 200 || response.statusCode >= 300) return null;
       return _jsonObject(response.body, 'OAuth metadata');
     } catch (_) {
@@ -859,9 +869,9 @@ class McpOAuthService {
   }
 
   Future<Map<String, dynamic>> _getRequiredJson(Uri uri, String label) async {
-    final response = await _client
-        .get(uri)
-        .timeout(const Duration(seconds: 10));
+    final response = await _send(
+      http.Request('GET', uri),
+    ).timeout(const Duration(seconds: 10));
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw StateError('$label failed.');
     }
@@ -939,19 +949,6 @@ class McpOAuthService {
 
   int? _int(Object? value) =>
       value is int ? value : int.tryParse(value?.toString() ?? '');
-
-  bool _isHttpUri(Uri? value) =>
-      value != null &&
-      value.hasAuthority &&
-      (value.scheme == 'http' || value.scheme == 'https');
-
-  /// Whether [value] is an endpoint a credential may be sent to: HTTPS
-  /// anywhere, plaintext HTTP only on the loopback interface of this machine.
-  bool _isTrustedEndpoint(Uri? value) {
-    if (!_isHttpUri(value)) return false;
-    return value!.scheme == 'https' ||
-        McpOAuthRedirect.isLoopbackHost(value.host);
-  }
 }
 
 class _McpOAuthFlow {

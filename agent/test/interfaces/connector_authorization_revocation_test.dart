@@ -9,6 +9,7 @@ import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_secret_store.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_server_config.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
+import 'package:sanad_agent/capabilities/mcp/workspace_settings_home.dart';
 import 'package:sanad_agent/core/auth/auth_manager.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/di.dart';
@@ -209,11 +210,11 @@ void main() {
     expect(await catalog.listToolSpecs(), isEmpty);
   });
 
-  test('revocation prunes unreferenced MCP secrets and keeps referenced ones', () async {
+  test('revocation removes only the entry own references', () async {
     registerRuntime();
     await seedConnectedConnector();
     final keepRef = await secrets.put('keep-token-value');
-    final orphanRef = await secrets.put('orphan-token-value');
+    final unrelatedRef = await secrets.put('unrelated-token-value');
     final configFile = File('${tempDir.path}/mcp_config.json');
     final seeded =
         jsonDecode(await configFile.readAsString()) as Map<String, dynamic>;
@@ -231,38 +232,31 @@ void main() {
     );
 
     expect(revoked['event'], CanonicalEventTypes.connectorAuthorizationRevoked);
-    expect(secrets.resolve(orphanRef), isNull);
-    expect(secrets.resolve(keepRef), 'keep-token-value');
+    // The revoked entry's own references are gone ...
     expect(secrets.resolve(accessRef), isNull);
+    expect(secrets.resolve(refreshRef), isNull);
+    expect(secrets.resolve(clientSecretRef), isNull);
+    // ... while another entry and an unreferenced leftover are untouched:
+    // only the replaced entry's references were ever candidates.
+    expect(secrets.resolve(keepRef), 'keep-token-value');
+    expect(secrets.resolve(unrelatedRef), 'unrelated-token-value');
     final persisted =
         jsonDecode(await configFile.readAsString()) as Map<String, dynamic>;
     final servers = (persisted['mcpServers'] as Map).cast<String, dynamic>();
     expect(servers.keys, containsAll(['azure-devops', 'github']));
-    expect(
-      ((servers['github'] as Map)['bearerTokenRef']),
-      keepRef,
-    );
-    expect(
-      ((servers['azure-devops'] as Map)['oauth'] as Map)
-          .containsKey('accessTokenRef'),
-      isFalse,
-    );
+    expect(((servers['github'] as Map)['bearerTokenRef']), keepRef);
   });
 
-  test('cleanup keeps a credential a pending workspace migration still owns', () async {
+  test('an unopened legacy project document keeps its reference and imports it '
+      'later', () async {
     registerRuntime();
     await seedConnectedConnector();
     final pendingRef = await secrets.put('pending-workspace-token');
 
-    // The Home already has a document for this workspace, but no completed
-    // migration marker, and the project folder still holds the legacy
-    // connector document that names [pendingRef]. A later import must not find
-    // a dangling reference because an unrelated connector was removed now.
-    final homeWorkspace = Directory('${tempDir.path}/workspaces/ws-pending')
-      ..createSync(recursive: true);
-    await File(
-      '${homeWorkspace.path}/settings.json',
-    ).writeAsString('{"theme":"dark"}');
+    // No Home document for this workspace yet: only the project folder holds
+    // the legacy connector document that names [pendingRef]. Cleanup reads no
+    // project folder, and that reference is not a candidate of the deleted
+    // entry, so an unrelated deletion cannot reach it.
     final project = Directory('${tempDir.path}/project')..createSync();
     final legacy = File('${project.path}/.sanad/mcp_config.json')
       ..createSync(recursive: true);
@@ -286,14 +280,23 @@ void main() {
     });
 
     expect(deleted['event'], CanonicalEventTypes.mcpServerDeleted);
-    expect(
-      secrets.resolve(pendingRef),
-      'pending-workspace-token',
-      reason: 'a pending migration may still import this reference',
-    );
+    expect(secrets.resolve(pendingRef), 'pending-workspace-token');
+
+    // The first read of that workspace imports the legacy document. The
+    // reference still resolves, so the later import never finds it dangling.
+    await WorkspaceSettingsHome(
+      homeDirectoryPath: tempDir.path,
+    ).migrate(project.path);
+    final homeDocument = Directory('${tempDir.path}/workspaces')
+        .listSync()
+        .whereType<Directory>()
+        .map((directory) => File('${directory.path}/mcp_config.json'))
+        .firstWhere((file) => file.existsSync());
+    expect(await homeDocument.readAsString(), contains(pendingRef));
+    expect(secrets.resolve(pendingRef), 'pending-workspace-token');
   });
 
-  test('deleting a connector prunes its MCP secrets and keeps another server secret', () async {
+  test('deleting a connector keeps a reference another scope still names', () async {
     registerRuntime();
     await seedConnectedConnector();
     final keepRef = await secrets.put('keep-delete-token');
@@ -307,6 +310,24 @@ void main() {
       'bearerTokenRef': keepRef,
     };
     await configFile.writeAsString(jsonEncode(seeded));
+    // A workspace entry names the same access-token reference, as a copied or
+    // shared entry would: it is a candidate but is still owned.
+    final workspaceDoc =
+        File(
+          '${tempDir.path}/workspaces/ws-shared/mcp_config.json',
+        )..createSync(recursive: true);
+    await workspaceDoc.writeAsString(
+      jsonEncode({
+        'mcpServers': {
+          'copied': {
+            'url': 'https://mcp.dev.azure.com/',
+            'transport': 'streamableHttp',
+            'authType': 'oauth',
+            'oauth': {'accessTokenRef': accessRef},
+          },
+        },
+      }),
+    );
 
     final deleted = await send(CanonicalEventTypes.deleteMcpServer, {
       'request_id': 'delete-azure',
@@ -315,7 +336,11 @@ void main() {
     });
 
     expect(deleted['event'], CanonicalEventTypes.mcpServerDeleted);
-    expect(secrets.resolve(accessRef), isNull);
+    expect(
+      secrets.resolve(accessRef),
+      'access-token-value',
+      reason: 'the workspace document still names it',
+    );
     expect(secrets.resolve(refreshRef), isNull);
     expect(secrets.resolve(clientSecretRef), isNull);
     expect(secrets.resolve(keepRef), 'keep-delete-token');
@@ -326,20 +351,16 @@ void main() {
     expect(servers.containsKey('github'), isTrue);
   });
 
-  test('revocation keeps workspace connector references and never scans a managed workspace tree', () async {
+  test('cleanup reads workspace documents and never touches a managed '
+      'workspace tree', () async {
     registerRuntime();
     await seedConnectedConnector();
-    final orphanRef = await secrets.put('orphan-workspace-test');
     final workspaceRef = await secrets.put('workspace-doc-token');
     final workspaceDoc =
         File(
           '${tempDir.path}/workspaces/ws-settings/mcp_config.json',
         )..createSync(recursive: true);
-    // A completed migration, so this document is the whole truth for the
-    // workspace and the prune still runs.
-    await File(
-      '${tempDir.path}/workspaces/ws-settings/migration.json',
-    ).writeAsString('{"version":1}');
+    // No migration marker: the document is read exactly as stored.
     await workspaceDoc.writeAsString(
       jsonEncode({
         'mcpServers': {
@@ -348,6 +369,12 @@ void main() {
             'transport': 'streamableHttp',
             'authType': 'bearer',
             'bearerTokenRef': workspaceRef,
+          },
+          'copied': {
+            'url': 'https://mcp.dev.azure.com/',
+            'transport': 'streamableHttp',
+            'authType': 'oauth',
+            'oauth': {'accessTokenRef': accessRef},
           },
         },
       }),
@@ -369,8 +396,12 @@ void main() {
     );
 
     expect(revoked['event'], CanonicalEventTypes.connectorAuthorizationRevoked);
-    expect(secrets.resolve(orphanRef), isNull);
     expect(secrets.resolve(workspaceRef), 'workspace-doc-token');
+    expect(
+      secrets.resolve(accessRef),
+      'access-token-value',
+      reason: 'the workspace document still names this candidate',
+    );
     if (!Platform.isWindows) {
       expect(notes.statSync().mode & 0x1ff, notesModeBefore);
       expect(Link('${managedWorkspace.path}/linked.txt').existsSync(), isTrue);
@@ -380,13 +411,22 @@ void main() {
   test('cleanup fails closed on a malformed or oversized workspace connector document', () async {
     registerRuntime();
     await seedConnectedConnector();
-    final orphanRef = await secrets.put('orphan-document-test');
+    // A second connector gives the second half its own candidates.
+    final secondRef = await secrets.put('second-entry-token');
+    final configFile = File('${tempDir.path}/mcp_config.json');
+    final seeded =
+        jsonDecode(await configFile.readAsString()) as Map<String, dynamic>;
+    (seeded['mcpServers'] as Map)['github'] = {
+      'url': 'https://api.github.test/mcp',
+      'transport': 'streamableHttp',
+      'authType': 'bearer',
+      'bearerTokenRef': secondRef,
+    };
+    await configFile.writeAsString(jsonEncode(seeded));
+
     final malformed = File(
       '${tempDir.path}/workspaces/ws-bad/mcp_config.json',
     )..createSync(recursive: true);
-    await File(
-      '${tempDir.path}/workspaces/ws-bad/migration.json',
-    ).writeAsString('{"version":1}');
     await malformed.writeAsString('{not valid json');
 
     final revoked = await send(
@@ -395,16 +435,16 @@ void main() {
     );
 
     expect(revoked['event'], CanonicalEventTypes.connectorAuthorizationRevoked);
-    expect(secrets.resolve(accessRef), isNull);
-    expect(secrets.resolve(orphanRef), 'orphan-document-test');
+    // An unreadable document means the surviving reference set is unknown, so
+    // no candidate is deleted.
+    expect(secrets.resolve(accessRef), 'access-token-value');
+    expect(secrets.resolve(refreshRef), 'refresh-token-value');
+    expect(secrets.resolve(clientSecretRef), 'client-secret-value');
 
     malformed.deleteSync();
     final oversized = File(
       '${tempDir.path}/workspaces/ws-big/mcp_config.json',
     )..createSync(recursive: true);
-    await File(
-      '${tempDir.path}/workspaces/ws-big/migration.json',
-    ).writeAsString('{"version":1}');
     await oversized.writeAsString(
       'x' * (SanadSettingsStore.maxReferencedDocumentBytes + 1),
     );
@@ -412,11 +452,11 @@ void main() {
     final deleted = await send(CanonicalEventTypes.deleteMcpServer, {
       'request_id': 'delete-big-doc',
       'scope': 'global',
-      'server_name': 'azure-devops',
+      'server_name': 'github',
     });
 
     expect(deleted['event'], CanonicalEventTypes.mcpServerDeleted);
-    expect(secrets.resolve(orphanRef), 'orphan-document-test');
+    expect(secrets.resolve(secondRef), 'second-entry-token');
   });
 
   test('revocation is a typed failure for a connector with no stored '

@@ -139,23 +139,23 @@ void main() {
     expect(store.read('inst-2'), isNull);
   });
 
-  test('pruning removes only unreferenced MCP secrets in the vault', () async {
+  test('targeted removal deletes only the named MCP references', () async {
     await open();
     final store = McpSecretStore();
-    final orphan = await store.put('orphan-vault-token');
+    final target = await store.put('target-vault-token');
     final keep = await store.put('keep-vault-token');
 
-    expect(await store.pruneUnreferenced({keep}), 1);
-    expect(store.resolve(orphan), isNull);
+    expect(await store.removeReferences({target}), 1);
+    expect(store.resolve(target), isNull);
     expect(store.resolve(keep), 'keep-vault-token');
-    expect(vault.values[AgentSecretNamespaces.mcpKey(orphan)], isNull);
+    expect(vault.values[AgentSecretNamespaces.mcpKey(target)], isNull);
     expect(
       vault.values[AgentSecretNamespaces.mcpKey(keep)],
       'keep-vault-token',
     );
   });
 
-  test('pruning leaves secrets untouched while the vault is opening', () async {
+  test('targeted removal leaves secrets untouched while the vault is opening', () async {
     await SecretVaults.closeAll();
     await SanadHomeBootstrap.identity().writeSecretBytes(
       'mcp_secrets.json',
@@ -165,8 +165,8 @@ void main() {
     final vaults = SecretVaults.beginOpen(store: store);
 
     expect(
-      await McpSecretStore().pruneUnreferenced(const <String>{}),
-      isNull,
+      await McpSecretStore().removeReferences({'mcp-secret://legacy-ref'}),
+      0,
     );
     expect(legacyMcp().existsSync(), isTrue);
     final raw =

@@ -129,33 +129,29 @@ class McpSecretStore {
     };
   }
 
-  /// Removes every secret in this store's MCP namespace that no current
-  /// configuration references. Returns the removed count, or `null` when the
-  /// store cannot safely settle (the Agent vault is unavailable or opening).
+  /// Removes exactly [references] from this store's MCP namespace.
   ///
-  /// Only `mcp-secret://` references are candidates: unrelated vault entries
-  /// and malformed legacy keys stay untouched.
-  Future<int?> pruneUnreferenced(Set<String> referenced) async {
+  /// Returns how many are gone. Nothing else in the vault is enumerated or
+  /// read: the caller decides the candidates from the entry it replaced, so an
+  /// unrelated secret can never be reached. An unavailable vault removes
+  /// nothing.
+  Future<int> removeReferences(Set<String> references) async {
+    final targets = references.where(isReference).toList(growable: false);
+    if (targets.isEmpty) return 0;
     final vault = _vault;
     if (vault != null) {
-      if (!vault.available) return null;
-      final stale = vault.mcp.ids
-          .where((id) => isReference(id) && !referenced.contains(id))
-          .toList(growable: false);
-      if (stale.isEmpty) return 0;
-      await vault.remove(vault.mcp, stale);
-      return stale.where((id) => vault.mcp.read(id) == null).length;
+      if (!vault.available) return 0;
+      await vault.remove(vault.mcp, targets);
+      return targets.where((id) => vault.mcp.read(id) == null).length;
     }
     final secrets = _readAll();
-    final stale = secrets.keys
-        .where((key) => isReference(key) && !referenced.contains(key))
-        .toList(growable: false);
-    if (stale.isEmpty) return 0;
-    for (final key in stale) {
-      secrets.remove(key);
+    final present = targets.where(secrets.containsKey).toList(growable: false);
+    if (present.isEmpty) return 0;
+    for (final reference in present) {
+      secrets.remove(reference);
     }
     await _writeAll(secrets);
-    return stale.length;
+    return present.length;
   }
 
   static bool isReference(String? value) =>

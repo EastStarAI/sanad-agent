@@ -172,7 +172,8 @@ void main() {
   );
 
   test(
-    'secret mutations preserve unrelated secrets and require explicit removal',
+    'secret mutations keep unrelated secrets and allocate a new reference on '
+    'replacement',
     () async {
       var config = McpServerConfig(
         name: 'secure',
@@ -188,7 +189,14 @@ void main() {
       config = await settings.applySecretMutations(config, {
         'bearer_token': 'replacement-token',
       });
-      expect(config.bearerTokenRef, bearerRef);
+      // A replacement never overwrites the old reference in place: another
+      // entry may still name it, and the coordinator deletes it after the
+      // write only when no document does.
+      expect(config.bearerTokenRef, isNot(bearerRef));
+      expect(
+        McpSecretStore(homeDirectoryPath: home.path).resolve(bearerRef),
+        'first-token',
+      );
       expect(config.secretHeaders['X-Key'], headerRef);
       expect(
         settings.resolveHeaders(config)['Authorization'],

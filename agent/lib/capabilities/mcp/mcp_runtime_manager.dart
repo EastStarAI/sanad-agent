@@ -939,12 +939,16 @@ class McpRuntimeManager {
       refreshToken: refreshToken,
       clientSecret: _settingsStore.resolveOAuthClientSecret(config),
     );
-    await _settingsStore.applySecretMutations(config, {
-      'oauth': {
-        'access_token': grant.accessToken,
-        if (grant.refreshToken != null) 'refresh_token': grant.refreshToken!,
+    await _settingsStore.applySecretMutations(
+      config,
+      {
+        'oauth': {
+          'access_token': grant.accessToken,
+          if (grant.refreshToken != null) 'refresh_token': grant.refreshToken!,
+        },
       },
-    });
+      reuseRefs: true,
+    );
     _refreshedOAuthExpiry[config.name] = DateTime.now().add(
       Duration(seconds: grant.expiresIn ?? 3600),
     );

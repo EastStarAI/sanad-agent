@@ -101,6 +101,50 @@ OAuth or connector decision.
 - [x] This task file moved to `docs/plans/tasks/done/` and indexed in
       `docs/llms.txt`.
 
+## Round 2 gates
+
+The critic's remaining points are settled by decision card 74 and, for the
+plain-http question, by decision card 258: plain http sign-in stays allowed, so
+nobody loses what works today. The Figma entry stays untouched.
+
+### G8 — Cleanup is old-entry-only, never a vault sweep
+- [x] Capture the references of the entry stored before the mutation in the
+      edited scope; after a successful write, subtract every reference the
+      resulting Home connector documents still name and delete only what is
+      left.
+- [x] Delete the vault enumeration, the migration-marker veto, and the
+      sweep-only code and tests; cleanup reads documents raw (no read-time
+      migration) and fails closed when a document cannot be read.
+- [x] Removing, replacing, or resetting a credential never deletes a reference
+      another Home connector document still names, and never overwrites a
+      shared old reference in place (refresh rotation keeps its in-place
+      update).
+
+### G9 — One OAuth trust rule in the Agent (decision card 258)
+- [x] One condition in one place: an endpoint the user typed keeps http on any
+      host, and a saved refresh token URL keeps working; a discovered address
+      (issuer metadata, authorization, token, registration) is plain http only
+      on loopback or on the host of a connector the user typed as http.
+- [x] An https connector never falls back to an http address.
+- [x] Redirects are refused, so none is followed to a host that fails the
+      rule.
+- [x] No migration of saved settings, and no new error text beyond one
+      bounded message naming the address and that HTTPS is needed.
+
+### G10 — The Client launches web addresses only
+- [x] The manual add-server flow hands the platform browser only an http or
+      https address, as the connectors tab already does.
+
+### G11 — Deferred
+- [x] The wrong-state callback keeps listening (follow-up), unchanged here.
+
+### G12 — Verification and delivery
+- [x] Latest local `main` merged; the changed test files of both packages,
+      `agent/test/guards`, and both analyzers run with durations.
+- [x] The two MCP documents updated.
+- [ ] No net production growth over `5b1c5c90`: measured +52 net lines (250 added, 198 deleted), so the task total is 181 against the 130 ceiling. The required enforcement, redirected-request guard, and trust owner exceed what this round deleted; reported to the owner instead of silently accepted.
+- [x] Committed locally; Round 2 appended to the report.
+
 ## Acceptance criteria
 
 - [x] Given a legacy workspace connector document that was never imported,
@@ -129,7 +173,7 @@ OAuth or connector decision.
 - [x] Each gate is red first, then green, with the evidence recorded here.
 - [x] `fvm dart analyze` in `agent/` and `fvm flutter analyze` in `client/` are
       clean.
-- [x] Net production lines stay at or under the ceiling.
+- [ ] Net production lines stay at or under the ceiling: 181 measured (over by 51; Round 2 is +52).
 - [x] Committed locally; no push.
 - [x] Task file moved to `done/` and `docs/llms.txt` updated.
 
@@ -138,4 +182,4 @@ OAuth or connector decision.
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
 
-Estimate vs actual: time -; lines 130 vs 129 net production; weight 5; review rounds 2
+Estimate vs actual: time -; lines 130 vs 181 net production (Round 2 +52, over the ceiling); weight 5; review rounds 2

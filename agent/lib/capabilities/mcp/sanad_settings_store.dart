@@ -120,19 +120,26 @@ class SanadSettingsStore {
 
   Future<McpServerConfig> applySecretMutations(
     McpServerConfig config,
-    Map<String, dynamic> mutations,
-  ) async {
+    Map<String, dynamic> mutations, {
+    bool reuseRefs = false,
+  }) async {
     var next = config;
+    // An ordinary save allocates a fresh reference for every replaced value so
+    // a reference shared with another entry is never overwritten in place; the
+    // coordinator deletes the old one after the write. A token rotation keeps
+    // the reference it has.
+    String? kept(String? reference) => reuseRefs ? reference : null;
+    Map<String, String> keptAll(Map<String, String> references) =>
+        reuseRefs ? references : const <String, String>{};
     final bearer = mutations['bearer_token'];
     if (bearer is String && bearer.isNotEmpty) {
       next = next.copyWith(
         bearerTokenRef: await _secrets.put(
           bearer,
-          existingRef: config.bearerTokenRef,
+          existingRef: kept(config.bearerTokenRef),
         ),
       );
     } else if (mutations['remove_bearer'] == true) {
-      await _secrets.remove(config.bearerTokenRef);
       next = next.copyWith(clearBearerToken: true);
     }
 
@@ -140,7 +147,7 @@ class SanadSettingsStore {
     if (secretHeaders.isNotEmpty) {
       final refs = await _secrets.putMany(
         secretHeaders,
-        existingRefs: config.secretHeaders,
+        existingRefs: keptAll(config.secretHeaders),
       );
       next = next.copyWith(secretHeaders: {...config.secretHeaders, ...refs});
     }
@@ -148,7 +155,7 @@ class SanadSettingsStore {
     if (removedHeaders.isNotEmpty) {
       final refs = Map<String, String>.from(next.secretHeaders);
       for (final name in removedHeaders) {
-        await _secrets.remove(refs.remove(name));
+        refs.remove(name);
       }
       next = next.copyWith(secretHeaders: refs);
     }
@@ -157,7 +164,7 @@ class SanadSettingsStore {
     if (secretEnv.isNotEmpty) {
       final refs = await _secrets.putMany(
         secretEnv,
-        existingRefs: config.secretEnv,
+        existingRefs: keptAll(config.secretEnv),
       );
       next = next.copyWith(secretEnv: {...config.secretEnv, ...refs});
     }
@@ -165,27 +172,23 @@ class SanadSettingsStore {
     if (removedEnv.isNotEmpty) {
       final refs = Map<String, String>.from(next.secretEnv);
       for (final name in removedEnv) {
-        await _secrets.remove(refs.remove(name));
+        refs.remove(name);
       }
       next = next.copyWith(secretEnv: refs);
     }
 
     final oauth = _stringMap(mutations['oauth']);
     if (mutations['reset_oauth'] == true) {
-      // Revocation: every OAuth credential this connector held is deleted from
-      // the vault and detached from configuration. The client identity,
-      // endpoints, enablement, and tool selection are untouched, so the entry
-      // reads as needing sign-in instead of becoming a new server.
-      await _secrets.remove(config.oauthClientSecretRef);
-      await _secrets.remove(config.oauthAccessTokenRef);
-      await _secrets.remove(config.oauthRefreshTokenRef);
+      // Revocation detaches every OAuth credential from configuration. The
+      // coordinator deletes the old references after the write, so a value
+      // another document still names is kept.
       next = next.copyWith(clearOAuthCredentials: true);
     }
     if (oauth['client_secret'] case final value?) {
       next = next.copyWith(
         oauthClientSecretRef: await _secrets.put(
           value,
-          existingRef: config.oauthClientSecretRef,
+          existingRef: kept(config.oauthClientSecretRef),
         ),
       );
     }
@@ -193,7 +196,7 @@ class SanadSettingsStore {
       next = next.copyWith(
         oauthAccessTokenRef: await _secrets.put(
           value,
-          existingRef: config.oauthAccessTokenRef,
+          existingRef: kept(config.oauthAccessTokenRef),
         ),
       );
     }
@@ -201,7 +204,7 @@ class SanadSettingsStore {
       next = next.copyWith(
         oauthRefreshTokenRef: await _secrets.put(
           value,
-          existingRef: config.oauthRefreshTokenRef,
+          existingRef: kept(config.oauthRefreshTokenRef),
         ),
       );
     }
@@ -225,11 +228,11 @@ class SanadSettingsStore {
   /// parses) is still protected from cleanup. Only immediate workspace
   /// settings folders are visited — one `mcp_config.json` each — so an
   /// unrelated managed workspace tree is never read or re-permissioned, and
-  /// document count/size bounds fail closed. A workspace directory whose
-  /// migration is not recorded complete throws too, because its project-folder
-  /// document may still name references the Home copy does not hold.
-  /// Unreadable, malformed, or oversized documents throw; callers skip pruning
-  /// rather than risk deleting a live secret.
+  /// document count/size bounds fail closed. Documents are read exactly as
+  /// stored: cleanup must not migrate or create vault entries while deciding
+  /// what to delete.
+  /// Unreadable, malformed, or oversized documents throw; callers skip deleting
+  /// rather than risk removing a live secret.
   Future<Set<String>> collectReferencedMcpSecretRefs() async {
     final references = <String>{};
     void scan(Object? node) {
@@ -251,7 +254,7 @@ class SanadSettingsStore {
       }
     }
 
-    final userDocument = await readUserMcpConfigDocument();
+    final userDocument = await _userConnectorDocument().read();
     if (utf8.encode(jsonEncode(userDocument)).length >
         maxReferencedDocumentBytes) {
       throw const FormatException(
@@ -280,24 +283,6 @@ class SanadSettingsStore {
         directoryName,
       );
       final relative = p.join(directory, fileName);
-      final hasHomeDocument =
-          boundary.fileExists(relative) ||
-          boundary.fileExists(
-            p.join(directory, WorkspaceSettingsHome.settingsDocumentName),
-          );
-      // A workspace whose migration is not recorded complete may still name
-      // references from its project-folder document, which the Home copy does
-      // not hold yet. The reference set is unknowable then, so nothing is
-      // pruned: a leftover secret is acceptable, a lost sign-in is not. An
-      // unrelated managed tree holds no Home document and is left alone.
-      if (hasHomeDocument &&
-          !boundary.fileExists(
-            p.join(directory, WorkspaceSettingsHome.migrationMarkerName),
-          )) {
-        throw const FormatException(
-          'A workspace connector document may still be pending migration.',
-        );
-      }
       if (!boundary.fileExists(relative)) continue;
       final length = boundary.secretFileLength(relative);
       if (length == null) continue;

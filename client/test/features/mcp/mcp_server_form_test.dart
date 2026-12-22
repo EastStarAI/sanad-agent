@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
+import 'package:sanad_client/features/devices/data/device_command_client.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/mcp/data/mcp_runtime_client.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
 import 'package:sanad_client/features/mcp/presentation/screens/add_mcp_server_screen.dart';
+import 'package:sanad_client/utils/toast_utils.dart';
 
 import '../../mocks/mock_socket_service.dart';
 
@@ -129,4 +132,75 @@ void main() {
     );
     expect(useDraft.onPressed, isNull);
   });
+
+  testWidgets('an older Agent answer with a non-web address is not launched', (
+    tester,
+  ) async {
+    final launches = <Object?>[];
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          const MethodChannel('plugins.flutter.io/url_launcher'),
+          (call) async {
+            launches.add(call.arguments);
+            return true;
+          },
+        );
+    final errors = <String>[];
+    ToastUtils.debugOnShowError = errors.add;
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            const MethodChannel('plugins.flutter.io/url_launcher'),
+            null,
+          );
+      ToastUtils.debugOnShowError = null;
+    });
+    client = McpRuntimeClient(
+      connectionCoordinator: coordinator,
+      defaultDevice: () => device,
+      commandClient: _OAuthAnswerCommandClient(coordinator),
+    );
+    await pumpForm(
+      tester,
+      initialConfig: McpServerConfig(
+        name: 'legacy',
+        serverUrl: 'https://example.test/mcp',
+        authType: McpAuthType.oauth,
+      ),
+    );
+
+    final testButton = find.byKey(const Key('mcp_form_test_btn'));
+    await tester.scrollUntilVisible(
+      testButton,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(testButton);
+    await tester.pumpAndSettle();
+
+    expect(launches, isEmpty);
+    expect(errors, isNotEmpty);
+  });
+}
+
+/// Answers the OAuth start with an address the platform handler must refuse.
+class _OAuthAnswerCommandClient extends DeviceCommandClient {
+  _OAuthAnswerCommandClient(DeviceConnectionCoordinator coordinator)
+    : super(connectionCoordinator: coordinator);
+
+  @override
+  Future<Map<String, dynamic>> request({
+    required DeviceConfig device,
+    required String command,
+    required String expectedEvent,
+    Set<String>? acceptedEvents,
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 10),
+    bool Function(Map<String, dynamic> payload)? payloadMatches,
+  }) async => {
+    'flow_id': 'flow-1',
+    'status': 'error',
+    'error': 'provider refused',
+    'authorization_url': 'javascript:alert(1)',
+  };
 }

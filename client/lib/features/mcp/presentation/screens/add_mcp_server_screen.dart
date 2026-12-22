@@ -212,10 +212,15 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
       setState(() => _oauthFlow = flow);
       final authorizationUrl = flow.authorizationUrl;
       if (authorizationUrl != null) {
-        final launched = await launchUrl(
-          authorizationUrl,
-          mode: LaunchMode.externalApplication,
-        );
+        // Only a web address reaches the platform handler, exactly as the
+        // connectors tab already decides for its launcher.
+        final launched =
+            (authorizationUrl.scheme == 'http' ||
+                authorizationUrl.scheme == 'https') &&
+            await launchUrl(
+              authorizationUrl,
+              mode: LaunchMode.externalApplication,
+            );
         if (!launched) throw StateError(AppLocalizations.of(context)!.mcpCouldNotOpenAuthUrl);
       }
       while (mounted && !flow.isTerminal) {

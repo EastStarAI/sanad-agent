@@ -65,34 +65,52 @@ class WorkspaceMcpCoordinator {
     return completer.future;
   }
 
-  /// Removes MCP-owned secrets no connector document references any more.
+  /// Deletes only the credentials the entry this mutation replaced named.
   ///
-  /// Cleanup is best effort and fail-closed: an unreadable document, a
-  /// boundary violation, or an unavailable vault skips it without touching any
-  /// secret. Logs carry a count or a bounded reason only.
-  Future<void> _pruneUnreferencedMcpSecrets(
+  /// [candidates] are the references of the entry stored before the write in
+  /// the edited scope. After the write succeeded, every reference a Home
+  /// connector document still names is subtracted, so a value shared with
+  /// another connector, another workspace, or a copied legacy document
+  /// survives while an orphan is removed. Fail-closed: an unreadable document
+  /// or an unavailable vault deletes nothing. Logs carry a count or a bounded
+  /// reason only.
+  Future<void> _cleanupReplacedMcpSecrets(
     SanadSettingsStore settingsStore,
+    Set<String> candidates,
   ) async {
+    if (candidates.isEmpty) return;
     try {
       final referenced = await settingsStore.collectReferencedMcpSecretRefs();
+      final stale = candidates.difference(referenced);
+      if (stale.isEmpty) return;
       final removed = await McpSecretStore(
         homeDirectoryPath: _sanadHome,
-      ).pruneUnreferenced(referenced);
-      if (removed == null) {
-        _logger.warning(
-          'Skipped unreferenced MCP secret cleanup: Agent vault unavailable.',
-        );
-        return;
-      }
+      ).removeReferences(stale);
       if (removed > 0) {
-        _logger.info('Pruned $removed unreferenced MCP secret(s).');
+        _logger.info('Removed $removed replaced MCP secret(s).');
       }
     } catch (error) {
       _logger.warning(
-        'Skipped unreferenced MCP secret cleanup (${error.runtimeType}).',
+        'Skipped replaced MCP secret cleanup (${error.runtimeType}).',
       );
     }
   }
+
+  /// Every vault reference one stored connector entry names.
+  static Set<String> _secretRefsOf(Iterable<McpServerConfig> servers) => {
+    for (final server in servers) ...[
+      if (McpSecretStore.isReference(server.bearerTokenRef))
+        server.bearerTokenRef!,
+      ...server.secretHeaders.values.where(McpSecretStore.isReference),
+      ...server.secretEnv.values.where(McpSecretStore.isReference),
+      if (McpSecretStore.isReference(server.oauthClientSecretRef))
+        server.oauthClientSecretRef!,
+      if (McpSecretStore.isReference(server.oauthAccessTokenRef))
+        server.oauthAccessTokenRef!,
+      if (McpSecretStore.isReference(server.oauthRefreshTokenRef))
+        server.oauthRefreshTokenRef!,
+    ],
+  };
 
   McpRuntimeManager get mcpRuntimeManager => _mcpRuntimeManager;
   McpOAuthService get mcpOAuthService => _mcpOAuthService;
@@ -234,8 +252,11 @@ class WorkspaceMcpCoordinator {
     final existingIndex = servers.indexWhere(
       (entry) => entry.name.trim().toLowerCase() == serverKey,
     );
-    if (existingIndex >= 0) {
-      final existing = servers[existingIndex];
+    final existing = existingIndex >= 0 ? servers[existingIndex] : null;
+    final replacedRefs = existing == null
+        ? const <String>{}
+        : _secretRefsOf([existing]);
+    if (existing != null) {
       server = server.copyWith(
         bearerTokenRef: existing.bearerTokenRef,
         secretEnv: {...existing.secretEnv, ...server.secretEnv},
@@ -290,9 +311,7 @@ class WorkspaceMcpCoordinator {
       workspacePath: resolvedWorkspacePath,
       document: settingsStore.encodeMcpServersDocument(servers),
     );
-    if (secretMutations['reset_oauth'] == true) {
-      await _pruneUnreferencedMcpSecrets(settingsStore);
-    }
+    await _cleanupReplacedMcpSecrets(settingsStore, replacedRefs);
 
     return readMcpSnapshot(workspaceId: workspaceId);
   }
@@ -337,12 +356,11 @@ class WorkspaceMcpCoordinator {
     final servers =
         settingsStore
             .parseMcpServersDocument(currentDocument)
-            .toList(growable: true)
-          ..removeWhere(
-            (entry) =>
-                entry.name.trim().toLowerCase() ==
-                serverName.trim().toLowerCase(),
-          );
+            .toList(growable: true);
+    bool isTarget(McpServerConfig entry) =>
+        entry.name.trim().toLowerCase() == serverName.trim().toLowerCase();
+    final removedRefs = _secretRefsOf(servers.where(isTarget));
+    servers.removeWhere(isTarget);
 
     await _writeMcpDocumentForScope(
       settingsStore: settingsStore,
@@ -351,7 +369,7 @@ class WorkspaceMcpCoordinator {
       document: settingsStore.encodeMcpServersDocument(servers),
     );
     await _mcpRuntimeManager.forgetServer(serverName);
-    await _pruneUnreferencedMcpSecrets(settingsStore);
+    await _cleanupReplacedMcpSecrets(settingsStore, removedRefs);
 
     return readMcpSnapshot(workspaceId: workspaceId);
   }

@@ -188,9 +188,15 @@ suffix inserted at the host, and from the resource host root when the protected-
 no server. A protected-resource document whose `resource` names another identifier is refused rather than
 used, so an impersonating document cannot redirect a sign-in. Nothing in that order is keyed on a
 hostname; a provider is reachable when it publishes a document, not because it was named in code.
-A discovered authorization or token endpoint is used only when it is HTTPS, or plaintext HTTP on the
-loopback interface (`127.0.0.1` or `localhost`); a plaintext endpoint on any other host is refused in
-the bounded `metadata_unavailable` state before a credential is sent.
+A discovered address - authorization-server issuer metadata, the authorization endpoint, the
+token endpoint, or a registration endpoint - is used only when it is HTTPS, or plaintext HTTP on
+the loopback interface (`127.0.0.1` or `localhost`) or on the host of a connector the user typed
+as plaintext HTTP; an HTTPS connector never falls back to HTTP, and an untrusted address is
+refused in the bounded `metadata_unavailable` state, whose one sentence names only scheme, host,
+and port, before a credential is sent. Addresses the user typed as OAuth endpoints keep their own
+scheme on any host (decision card 258), and a saved refresh-token URL keeps working. No OAuth
+request follows a redirect: a 3xx answer is a failure, so a provider cannot move a credential to
+an address this rule never checked.
 
 **Registration method and confidential clients.** An `oauth_dynamic_registration` entry registers
 with a token endpoint authentication method taken from the authorization server's
@@ -313,22 +319,24 @@ A save that does not mention daemon-owned OAuth metadata keeps what the daemon r
 tool never erases `grantedScopes`, `tokenExpiry`, or `resourceIndicatorsSupported`; an explicit reset
 (revocation) clears them.
 
-**Unreferenced secret cleanup.** After an OAuth revocation save or a connector delete, the daemon
-collects every `mcp-secret://` reference from the user connector document and each Agent Home
-workspace connector document (`<workspaces>/<id>/mcp_config.json`), then removes only
-MCP-namespace secrets no document references. Workspace documents are listed one level below
-`workspaces/` and read individually under document-count, per-document, and total byte bounds;
-managed workspace trees are never scanned recursively and their files are not opened or chmodded.
-Daemon startup runs the one-time workspace-settings migration before serving, so project-folder
-legacy connector documents are reconciled into the Agent Home reference set first. A workspace
-document folder that holds Home documents without a completed migration marker is not final: its
-project-folder document may still name references the Home copy does not hold, so cleanup is
-skipped rather than pruning a credential a later import would need (a leftover secret is
-acceptable, a lost sign-in is not). Cleanup is best effort and fail-closed: a
-malformed/oversized/unreadable document, a Home boundary error, a pending workspace migration, or
-an unavailable/opening Agent vault skips the prune without deleting anything, and logs carry only a
-count or bounded reason, never a secret value or reference. Mutations serialize with cleanup so one
-save cannot prune a reference another concurrent save just wrote.
+**Unreferenced secret cleanup.** A save that replaces, removes, or resets a connector credential
+deletes only the stored entry's own old references. The entry is the one whose trimmed name
+matches the edited connector case-insensitively. Before the mutation the daemon captures the
+`mcp-secret://` references of that entry in the edited scope; after a successful write it
+subtracts every reference the resulting Home connector documents still name - the user connector
+document and each Agent Home workspace connector document
+(`<workspaces>/<id>/mcp_config.json`) - and removes only the remainder. It never enumerates the
+vault, so a reference no document names but that this mutation did not replace is left alone; a
+reference another document still names is never deleted, and a shared old reference is never
+overwritten in place (refresh rotation keeps its in-place update). Workspace documents are listed
+one level below `workspaces/` and read individually under document-count, per-document, and total
+byte bounds; managed workspace trees are never scanned recursively and their files are not
+opened or chmodded. Documents are read exactly as stored, without a read-time migration and
+without a migration-marker veto: a legacy document still names its references, so its secrets
+stay. Cleanup is best effort and fail-closed: a malformed/oversized/unreadable document, a Home
+boundary error, or an unavailable/opening Agent vault deletes nothing, and logs carry only a
+count or bounded reason, never a secret value or reference. Mutations serialize with cleanup so
+one save cannot prune a reference another concurrent save just wrote.
 
 **Shipped catalog inventory.** The shipped catalog contains 67 reviewed entries: all 64 usable
 entries of the curated Hermes connector set (Linear, DeepWiki, and Figma are shared with the earlier
@@ -499,7 +507,10 @@ connector truth of its own:
   sign-in**, which sends `cancel_mcp_oauth` so no pending flow outlives the prompt. Returning to the
   app re-reads the flow too, so an approval completed in an external browser resolves back into the
   running Client exactly as the polling path does. The address is shown on that surface only: it is
-  never logged, never stored in a snapshot or entry state, and never placed in a failure message. A
+  never logged, never stored in a snapshot or entry state, and never placed in a failure message. The
+  manual add-server flow applies the same rule before it launches: only an `http` or `https`
+  authorization address is handed to the platform handler, and an answer with any other scheme is
+  reported as unopenable instead of launched. A
   host that does have a handler keeps the unchanged launch-and-poll behaviour and sees no prompt.
 - **Tool panel.** The detail dialog's Tools section lists the tools the server actually reports,
   each with a plain-language label beside its real name, its declared description, one switch, and
