@@ -48,7 +48,11 @@ void markSessionProbeProcessEntry() => SessionProbeClock.markProcessEntry();
 /// instead of paying the unsupported round trip on every CLI invocation.
 bool _sessionStatusUnsupportedForProcess = false;
 
-const Set<String> _sessionStatusUnsupportedCodes = <String>{
+/// Gateway error codes that mean the daemon does not implement a command.
+///
+/// Shared by the bounded status probe and the CLI provider-usage command so a
+/// version-skew outcome is recognized identically on both surfaces.
+const Set<String> gatewayUnsupportedCommandCodes = <String>{
   'unknown_command',
   'unsupported_command',
   'unsupported',
@@ -59,6 +63,17 @@ const Set<String> _sessionStatusUnsupportedCodes = <String>{
   'not_implemented',
   'not_supported',
 };
+
+/// Response headroom the CLI keeps above the daemon's bounded usage deadline.
+///
+/// The daemon ends a usage attempt at [providerUsageCliDeadline]; the gateway
+/// request must wait long enough for that attempt plus projection and transport
+/// latency, so a successful result is never cut off as a client timeout.
+const Duration providerUsageGatewayHeadroom = Duration(seconds: 2);
+
+/// Minimum time the CLI waits for one usage-enriched gateway request.
+Duration get providerUsageGatewayMinimumWait =>
+    providerUsageCliDeadline + providerUsageGatewayHeadroom;
 
 /// Session query family extracted from [LocalGatewayCliClient].
 ///
@@ -99,7 +114,8 @@ mixin LocalGatewaySessionQueries {
   ///
   /// A typed `error` envelope is thrown as [CliClientException] carrying the
   /// gateway's own code: an unreadable session projection is never returned as
-  /// if it were session state.
+  /// if it were session state. An explicitly usage-enriched history request
+  /// always waits above the daemon's usage deadline with response headroom.
   Future<Map<String, dynamic>> getSessionHistory({
     required String sessionId,
     Duration? timeout,
@@ -113,9 +129,36 @@ mixin LocalGatewaySessionQueries {
         if (includeUsage) 'include_usage': true,
         if (includePersistedContext) 'include_persisted_context': true,
       },
-      timeout: timeout,
+      timeout: _effectiveSessionQueryTimeout(timeout, includeUsage: includeUsage),
     );
     LocalGatewayCliClient._throwIfError(result);
+    return result;
+  }
+
+  /// Reads the daemon's allowlisted CLI provider-usage projection.
+  ///
+  /// `provider.usage.read` is the dedicated CLI usage surface (Task 662 O6);
+  /// the daemon performs the bounded live read, cache fallback, and allowlist.
+  /// The CLI waits above that deadline with response headroom, and the gateway
+  /// response is returned as the projection map verbatim.
+  Future<Map<String, dynamic>> readProviderUsage({
+    required String instanceId,
+    Duration? timeout,
+  }) async {
+    final result = await query(
+      command: 'provider.usage.read',
+      payload: {'provider_instance_id': instanceId},
+      timeout: timeout ?? providerUsageGatewayMinimumWait,
+    );
+    LocalGatewayCliClient._throwIfError(result);
+    final payload = result['payload'];
+    if (payload is Map) {
+      final projection = Map<String, dynamic>.from(payload);
+      // `request_id` is transport correlation, never part of the allowlisted
+      // usage projection shared with `session show`.
+      projection.remove('request_id');
+      return projection;
+    }
     return result;
   }
 
@@ -143,8 +186,11 @@ mixin LocalGatewaySessionQueries {
         includePersistedContext: includePersistedContext,
       );
     }
+    final usageEnriched = includeUsage;
     if (!_sessionStatusUnsupportedForProcess) {
-      final statusTimeout = _statusDetectionTimeout();
+      final statusTimeout = _statusDetectionTimeout(
+        usageEnriched: usageEnriched,
+      );
       if (statusTimeout <= Duration.zero) {
         throw const CliClientException(
           'Gateway session probe timed out before a status request could start.',
@@ -166,7 +212,9 @@ mixin LocalGatewaySessionQueries {
         }
       }
     }
-    final historyTimeout = _historyFallbackTimeout();
+    final historyTimeout = _historyFallbackTimeout(
+      usageEnriched: usageEnriched,
+    );
     if (historyTimeout == null) {
       throw const CliClientException(
         'Gateway session probe timed out before history fallback could start.',
@@ -179,6 +227,16 @@ mixin LocalGatewaySessionQueries {
       includeUsage: includeUsage,
       includePersistedContext: includePersistedContext,
     );
+  }
+
+  Duration? _effectiveSessionQueryTimeout(
+    Duration? timeout, {
+    required bool includeUsage,
+  }) {
+    if (timeout != null || !includeUsage) return timeout;
+    return requestTimeout < providerUsageGatewayMinimumWait
+        ? providerUsageGatewayMinimumWait
+        : requestTimeout;
   }
 
   Future<Map<String, dynamic>> _getSessionStatusWithTimeout(
@@ -254,13 +312,42 @@ mixin LocalGatewaySessionQueries {
         : _maxSessionProbeBudget;
   }
 
+  /// Probe budget for one status probe.
+  ///
+  /// A usage-enriched probe must cover the daemon's bounded live usage read on
+  /// both the status request and a possible history fallback, so it never
+  /// drops below two usage waits (one per attempt).
+  Duration _probeBudgetFor({required bool usageEnriched}) {
+    final base = _probeBudget;
+    if (!usageEnriched) return base;
+    final minimum = providerUsageGatewayMinimumWait * 2;
+    return base < minimum ? minimum : base;
+  }
+
   /// Status detection may consume only what remains after reserving the legacy
   /// history allowance inside the shared probe budget. When startup consumed
   /// that allowance but the outer budget is still live, keep a small positive
   /// status window so a current daemon can still answer status.
-  Duration _statusDetectionTimeout() {
-    final remaining = _probeBudget - _probeElapsed;
+  ///
+  /// A usage-enriched probe keeps at least the usage deadline plus response
+  /// headroom on both the status attempt and the history fallback, so a daemon
+  /// that spends its bounded usage deadline is never cut off early.
+  Duration _statusDetectionTimeout({required bool usageEnriched}) {
+    final budget = _probeBudgetFor(usageEnriched: usageEnriched);
+    final remaining = budget - _probeElapsed;
     if (remaining <= Duration.zero) return Duration.zero;
+    if (usageEnriched) {
+      final minimum = providerUsageGatewayMinimumWait;
+      if (remaining < minimum) return Duration.zero;
+      final reserve = requestTimeout < minimum ? minimum : requestTimeout;
+      var allowance = remaining - reserve;
+      if (allowance < minimum) allowance = minimum;
+      final cap = _statusDetectionCap < minimum
+          ? minimum
+          : _statusDetectionCap;
+      final timeout = allowance < cap ? allowance : cap;
+      return timeout > remaining ? remaining : timeout;
+    }
     final detectionAllowance = remaining - requestTimeout;
     if (detectionAllowance > Duration.zero) {
       return detectionAllowance < _statusDetectionCap
@@ -276,10 +363,18 @@ mixin LocalGatewaySessionQueries {
   /// covers it, otherwise it gets the remaining probe budget. Returns null when
   /// the outer budget is already spent; the caller returns a timeout instead of
   /// forcing history.
-  Duration? _historyFallbackTimeout() {
-    final remaining = _probeBudget - _probeElapsed;
+  ///
+  /// An enriched fallback is only started when the remaining budget still
+  /// covers the usage deadline with the same response headroom.
+  Duration? _historyFallbackTimeout({required bool usageEnriched}) {
+    final budget = _probeBudgetFor(usageEnriched: usageEnriched);
+    final remaining = budget - _probeElapsed;
     if (remaining <= Duration.zero) return null;
-    return remaining < requestTimeout ? remaining : requestTimeout;
+    final timeout = remaining < requestTimeout ? remaining : requestTimeout;
+    if (usageEnriched && timeout < providerUsageGatewayMinimumWait) {
+      return null;
+    }
+    return timeout;
   }
 
   static void _throwIfStatusPayloadError(Map<String, dynamic> result) {
@@ -296,6 +391,6 @@ mixin LocalGatewaySessionQueries {
 
   static bool _isSessionStatusFallbackFailure(CliClientException error) {
     return error.code == 'query_timeout' ||
-        _sessionStatusUnsupportedCodes.contains(error.code);
+        gatewayUnsupportedCommandCodes.contains(error.code);
   }
 }

@@ -131,11 +131,15 @@ List<String> providerUsageLines(Map<String, dynamic>? usage) {
   }
 
   if (status == 'unsupported') {
-    return [
-      template == null || template.isEmpty
-          ? 'Provider usage: unsupported'
-          : 'Provider usage: unsupported ($template)',
-    ];
+    final reason = usage['reason']?.toString();
+    if (template == null || template.isEmpty) {
+      return [
+        reason == null || reason.isEmpty
+            ? 'Provider usage: unsupported'
+            : 'Provider usage: unsupported ($reason)',
+      ];
+    }
+    return ['Provider usage: unsupported ($template)'];
   }
 
   if (status == 'not_fetched') {

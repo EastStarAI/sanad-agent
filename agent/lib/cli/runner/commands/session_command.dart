@@ -3,6 +3,7 @@ import 'dart:async';
 import '../../client/local_gateway_cli_client.dart';
 import '../../oneshot/oneshot_runner.dart';
 import '../sanad_command.dart';
+import 'gateway_command_base.dart';
 import 'session/answer_command.dart';
 import 'session/compact_command.dart';
 import 'session/delete_command.dart';
@@ -27,8 +28,10 @@ export 'session/steer_command.dart';
 export 'session/stop_command.dart';
 
 /// Command to manage and inspect conversation sessions.
-class SessionCommand extends SanadCommand {
+class SessionCommand extends SanadCommand implements GatewayClientHost {
+  @override
   final ClientFactory? clientFactory;
+  @override
   final LocalGatewayCliClient? clientOverride;
 
   SessionCommand({

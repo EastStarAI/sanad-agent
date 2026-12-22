@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:sanad_agent/cli/client/local_gateway_cli_client.dart';
 import 'package:sanad_agent/cli/runner/commands/session/session_resource_projection.dart';
 import 'package:sanad_agent/cli/runner/commands/session_command.dart';
+import 'package:sanad_agent/cli/runner/sanad_command.dart';
 import 'package:sanad_agent/cli/runner/sanad_command_runner.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:test/test.dart';
@@ -24,6 +25,13 @@ class FakeSessionGatewayClient extends LocalGatewayCliClient {
   int historyCallCount = 0;
   bool? lastStatusIncludeUsage;
   bool? lastStatusIncludePersistedContext;
+  bool? lastHistoryIncludeUsage;
+  bool? lastHistoryIncludePersistedContext;
+  int providerUsageCallCount = 0;
+  String? lastProviderUsageInstanceId;
+  Duration? lastProviderUsageTimeout;
+  Map<String, dynamic>? providerUsageToReturn;
+  Object? providerUsageErrorToThrow;
   String? lastStoppedSessionId;
   String? lastStoppedRunId;
   Object? historyErrorToThrow;
@@ -117,9 +125,23 @@ class FakeSessionGatewayClient extends LocalGatewayCliClient {
     bool includePersistedContext = false,
   }) async {
     historyCallCount++;
+    lastHistoryIncludeUsage = includeUsage;
+    lastHistoryIncludePersistedContext = includePersistedContext;
     if (historyErrorToThrow != null) throw historyErrorToThrow!;
     if (errorToThrow != null) throw errorToThrow!;
     return historyToReturn ?? {'messages': []};
+  }
+
+  @override
+  Future<Map<String, dynamic>> readProviderUsage({
+    required String instanceId,
+    Duration? timeout,
+  }) async {
+    providerUsageCallCount++;
+    lastProviderUsageInstanceId = instanceId;
+    lastProviderUsageTimeout = timeout;
+    if (providerUsageErrorToThrow != null) throw providerUsageErrorToThrow!;
+    return providerUsageToReturn ?? const {'status': 'not_fetched'};
   }
 
   @override
@@ -980,6 +1002,195 @@ void main() {
             contains('Provider usage: unsupported (anthropic)'),
           );
           expect(unsupportedOut, isNot(contains('Context:')));
+        },
+      );
+
+      test(
+        'copies provider_usage verbatim for every status with no extra calls',
+        () async {
+          final projections = <String, Map<String, dynamic>>{
+            'available': {
+              'status': 'available',
+              'cached': false,
+              'stale': false,
+              'age_seconds': 0,
+              'provider_instance_id': 'prov-1',
+              'provider_template_id': 'openai-codex',
+              'source': 'chatgpt_usage',
+              'fetched_at': '2026-12-19T02:10:00.000Z',
+              'windows': [
+                {
+                  'type': 'weekly',
+                  'label': 'Weekly',
+                  'used_percent': 41.5,
+                  'remaining_percent': 58.5,
+                },
+              ],
+              'available_resets': 2,
+            },
+            'cached': {
+              'status': 'available',
+              'cached': true,
+              'stale': true,
+              'age_seconds': 120,
+              'attempt_failure': 'timeout',
+              'provider_instance_id': 'prov-1',
+              'provider_template_id': 'opencode-go',
+              'fetched_at': '2026-12-19T02:10:00.000Z',
+              'windows': <Map<String, dynamic>>[],
+              'available_resets': 0,
+            },
+            'not_fetched': {
+              'status': 'not_fetched',
+              'cached': false,
+              'provider_instance_id': 'prov-1',
+              'provider_template_id': 'opencode-go',
+              'attempt_failure': 'auth_required',
+            },
+            'unsupported': {
+              'status': 'unsupported',
+              'provider_instance_id': 'prov-1',
+              'provider_template_id': 'anthropic',
+              'reason': 'no_usage_adapter_for_template',
+            },
+          };
+
+          for (final entry in projections.entries) {
+            stdoutBuf.clear();
+            stderrBuf.clear();
+            client.statusCallCount = 0;
+            client.historyCallCount = 0;
+            client.providerUsageCallCount = 0;
+            client.statusToReturn = {
+              'payload': {
+                'session_id': 'sess-usage',
+                'title': 'Usage session',
+                'created_at': '2026-12-19T02:00:00.000Z',
+                'provider_usage': entry.value,
+              },
+            };
+            final exitCode = await buildRunner().run([
+              'session',
+              'show',
+              'sess-usage',
+              '--json',
+            ]);
+            expect(exitCode, equals(0), reason: entry.key);
+            final decoded =
+                jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+            expect(
+              decoded['provider_usage'],
+              equals(entry.value),
+              reason: entry.key,
+            );
+            expect(client.statusCallCount, equals(1), reason: entry.key);
+            expect(client.historyCallCount, equals(0), reason: entry.key);
+            expect(client.providerUsageCallCount, equals(0), reason: entry.key);
+            expect(stderrBuf.toString(), isEmpty, reason: entry.key);
+          }
+        },
+      );
+
+      test(
+        'include-messages uses the same provider_usage projection and enrichment flags',
+        () async {
+          const projection = <String, dynamic>{
+            'status': 'available',
+            'cached': true,
+            'stale': false,
+            'age_seconds': 15,
+            'provider_instance_id': 'prov-2',
+            'provider_template_id': 'opencode-go',
+            'fetched_at': '2026-12-19T02:10:00.000Z',
+            'windows': <Map<String, dynamic>>[],
+            'available_resets': 1,
+          };
+          client.historyToReturn = {
+            'payload': {
+              'session_id': 'sess-usage-history',
+              'title': 'Usage history',
+              'created_at': '2026-12-19T02:00:00.000Z',
+              'context_usage': {
+                'input_tokens': 50,
+                'context_window_tokens': 100,
+              },
+              'context_usage_source': 'persisted_metadata',
+              'provider_usage': projection,
+              'messages': <Map<String, dynamic>>[],
+            },
+          };
+
+          final exitCode = await buildRunner().run([
+            'session',
+            'show',
+            'sess-usage-history',
+            '--include-messages',
+            '--json',
+          ]);
+          expect(exitCode, equals(0));
+          expect(client.statusCallCount, equals(0));
+          expect(client.historyCallCount, equals(1));
+          expect(client.providerUsageCallCount, equals(0));
+          expect(client.lastHistoryIncludeUsage, isTrue);
+          expect(client.lastHistoryIncludePersistedContext, isTrue);
+          final decoded =
+              jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+          expect(decoded['provider_usage'], equals(projection));
+          expect(decoded['context_percent'], equals(50.0));
+        },
+      );
+
+      test(
+        'human output labels explicit unsupported and not_fetched outcomes',
+        () async {
+          client.statusToReturn = {
+            'payload': {
+              'session_id': 'sess-not-fetched',
+              'title': 'Not fetched',
+              'created_at': '2026-12-19T02:00:00.000Z',
+              'provider_usage': {
+                'status': 'not_fetched',
+                'cached': false,
+                'provider_instance_id': 'prov-1',
+                'provider_template_id': 'openai-codex',
+                'attempt_failure': 'timeout',
+              },
+            },
+          };
+          expect(
+            await buildRunner().run(['session', 'show', 'sess-not-fetched']),
+            equals(0),
+          );
+          expect(
+            stdoutBuf.toString(),
+            contains('Provider usage: not fetched (live read timeout)'),
+          );
+
+          stdoutBuf.clear();
+          client.statusToReturn = {
+            'payload': {
+              'session_id': 'sess-unsupported-deleted',
+              'title': 'Deleted provider',
+              'created_at': '2026-12-19T02:00:00.000Z',
+              'provider_usage': {
+                'status': 'unsupported',
+                'provider_instance_id': 'prov-deleted',
+                'reason': 'provider_instance_not_found',
+              },
+            },
+          };
+          expect(
+            await buildRunner().run([
+              'session',
+              'show',
+              'sess-unsupported-deleted',
+            ]),
+            equals(0),
+          );
+          expect(
+            stdoutBuf.toString(),
+            contains('Provider usage: unsupported (provider_instance_not_found)'),
+          );
         },
       );
 
@@ -3240,6 +3451,214 @@ void main() {
 
         expect(exitCode, equals(SessionRetryCommand.exitAccepted));
         expect(client.lastRetrySessionId, equals('sess-option'));
+      });
+    });
+
+    group('providers usage', () {
+      const availableProjection = <String, dynamic>{
+        'status': 'available',
+        'cached': false,
+        'stale': false,
+        'age_seconds': 0,
+        'provider_instance_id': 'prov-1',
+        'provider_template_id': 'openai-codex',
+        'source': 'chatgpt_usage',
+        'fetched_at': '2026-12-19T02:10:00.000Z',
+        'windows': [
+          {
+            'type': 'weekly',
+            'label': 'Weekly',
+            'used_percent': 41.5,
+            'remaining_percent': 58.5,
+          },
+        ],
+        'available_resets': 2,
+      };
+
+      test(
+        'emits the same allowlisted projection verbatim and reads once',
+        () async {
+          client.providerUsageToReturn = availableProjection;
+          final exitCode = await buildRunner().run([
+            'providers',
+            'usage',
+            'prov-1',
+            '--json',
+          ]);
+          expect(exitCode, equals(0));
+          expect(client.providerUsageCallCount, equals(1));
+          expect(client.lastProviderUsageInstanceId, equals('prov-1'));
+          final decoded =
+              jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+          expect(decoded, equals(availableProjection));
+          expect(stderrBuf.toString(), isEmpty);
+        },
+      );
+
+      test(
+        'human output labels live, cached age, not_fetched, and unsupported outcomes',
+        () async {
+          client.providerUsageToReturn = {
+            ...availableProjection,
+            'extra_details': ['secret-sentinel'],
+          };
+          expect(
+            await buildRunner().run(['providers', 'usage', 'prov-1']),
+            equals(0),
+          );
+          expect(stdoutBuf.toString(), contains('Provider usage: live'));
+          expect(
+            stdoutBuf.toString(),
+            contains('  Weekly: 41.5% used, 58.5% remaining'),
+          );
+          expect(
+            stdoutBuf.toString(),
+            contains('  Reset credits: 2'),
+          );
+          expect(stdoutBuf.toString(), isNot(contains('secret-sentinel')));
+
+          stdoutBuf.clear();
+          client.providerUsageToReturn = const {
+            'status': 'available',
+            'cached': true,
+            'stale': true,
+            'age_seconds': 120,
+            'attempt_failure': 'timeout',
+            'provider_instance_id': 'prov-1',
+            'provider_template_id': 'opencode-go',
+            'fetched_at': '2026-12-19T02:10:00.000Z',
+            'windows': <Map<String, dynamic>>[],
+            'available_resets': 0,
+          };
+          expect(
+            await buildRunner().run(['providers', 'usage', 'prov-1']),
+            equals(0),
+          );
+          expect(
+            stdoutBuf.toString(),
+            contains(
+              'Provider usage: cached (age 120s, stale, live read timeout)',
+            ),
+          );
+
+          stdoutBuf.clear();
+          client.providerUsageToReturn = const {
+            'status': 'not_fetched',
+            'cached': false,
+            'provider_instance_id': 'prov-1',
+            'provider_template_id': 'openai-codex',
+            'attempt_failure': 'auth_required',
+          };
+          expect(
+            await buildRunner().run(['providers', 'usage', 'prov-1']),
+            equals(0),
+          );
+          expect(
+            stdoutBuf.toString(),
+            contains('Provider usage: not fetched (live read auth_required)'),
+          );
+
+          stdoutBuf.clear();
+          client.providerUsageToReturn = const {
+            'status': 'unsupported',
+            'provider_instance_id': 'prov-1',
+            'provider_template_id': 'anthropic',
+            'reason': 'no_usage_adapter_for_template',
+          };
+          expect(
+            await buildRunner().run(['providers', 'usage', 'prov-1']),
+            equals(0),
+          );
+          expect(
+            stdoutBuf.toString(),
+            contains('Provider usage: unsupported (anthropic)'),
+          );
+        },
+      );
+
+      test(
+        'old daemon yields the explicit unsupported-command outcome',
+        () async {
+          for (final code in <String>[
+            'unsupported_command',
+            'unknown_command',
+            'query_timeout',
+          ]) {
+            stdoutBuf.clear();
+            stderrBuf.clear();
+            client.providerUsageCallCount = 0;
+            client.providerUsageErrorToThrow = CliClientException(
+              'raw-secret-sentinel',
+              code: code,
+            );
+            final exitCode = await buildRunner().run([
+              'providers',
+              'usage',
+              'prov-1',
+              '--json',
+            ]);
+            expect(exitCode, equals(1), reason: code);
+            expect(client.providerUsageCallCount, equals(1), reason: code);
+            final decoded =
+                jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+            expect(decoded['error_code'], equals('unsupported_command'));
+            expect(decoded['provider_instance_id'], equals('prov-1'));
+            expect(decoded['exit_code'], equals(1));
+            expect(stderrBuf.toString(), contains('does not support'));
+            expect(decoded.toString(), isNot(contains('secret-sentinel')));
+            expect(stderrBuf.toString(), isNot(contains('secret-sentinel')));
+          }
+        },
+      );
+
+      test('missing instance id exits usage error without a query', () async {
+        final exitCode = await buildRunner().run([
+          'providers',
+          'usage',
+          '--json',
+        ]);
+        expect(exitCode, equals(2));
+        expect(client.providerUsageCallCount, equals(0));
+        final decoded =
+            jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+        expect(decoded['error_code'], equals('invalid_arguments'));
+        expect(stderrBuf.toString(), contains('Provider instance ID'));
+      });
+
+      test('transport failure reports its code without raw exception text', () async {
+        client.providerUsageErrorToThrow = const CliClientException(
+          'raw-secret-sentinel',
+          code: 'connection_failed',
+        );
+        final exitCode = await buildRunner().run([
+          'providers',
+          'usage',
+          'prov-1',
+          '--json',
+        ]);
+        expect(exitCode, equals(1));
+        final decoded =
+            jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+        expect(decoded['error_code'], equals('connection_failed'));
+        expect(decoded.toString(), isNot(contains('secret-sentinel')));
+        expect(stderrBuf.toString(), isNot(contains('secret-sentinel')));
+      });
+
+      test('bare providers --json keeps its standalone listing route', () async {
+        SanadCommand? captured;
+        final runner = SanadCommandRunner(
+          stdoutSink: stdoutBuf,
+          stderrSink: stderrBuf,
+          customHandlers: {
+            'providers': (cmd) {
+              captured = cmd;
+              return 0;
+            },
+          },
+        );
+        expect(await runner.run(['providers', '--json']), equals(0));
+        expect(captured?.name, equals('providers'));
+        expect(captured?.json, isTrue);
       });
     });
 

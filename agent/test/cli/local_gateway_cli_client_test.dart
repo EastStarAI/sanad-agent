@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:test/test.dart';
 import 'package:sanad_agent/cli/cli.dart';
+import 'package:sanad_agent/core/provider_usage/provider_usage_cli_contract.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_identity.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_credentials.dart';
@@ -1418,6 +1419,224 @@ void main() {
             }),
           );
           await historyFuture;
+          await client.dispose();
+        },
+      );
+
+      test(
+        'readProviderUsage sends provider.usage.read and returns the projection without transport identity',
+        () async {
+          final client = createClient();
+          await client.connect();
+
+          final future = client.readProviderUsage(instanceId: 'prov-1');
+          await settle();
+          final request = sentCommands().single;
+          expect(request['command'], 'provider.usage.read');
+          final payload = request['payload'] as Map<String, dynamic>;
+          expect(payload['provider_instance_id'], 'prov-1');
+
+          mockSocket.emitFromServer(
+            jsonEncode({
+              'type': 'event',
+              'event': 'provider.usage.read_result',
+              'request_id': request['request_id'],
+              'payload': {
+                'request_id': request['request_id'],
+                'status': 'available',
+                'cached': false,
+                'stale': false,
+                'age_seconds': 0,
+                'provider_instance_id': 'prov-1',
+                'provider_template_id': 'opencode-go',
+                'fetched_at': '2026-12-19T02:10:00.000Z',
+                'windows': <Map<String, dynamic>>[],
+                'available_resets': 1,
+              },
+            }),
+          );
+          final projection = await future;
+          expect(projection.containsKey('request_id'), isFalse);
+          expect(projection['status'], equals('available'));
+          expect(projection['provider_instance_id'], equals('prov-1'));
+          expect(projection['available_resets'], equals(1));
+          await client.dispose();
+        },
+      );
+
+      test('readProviderUsage surfaces a typed gateway error', () async {
+        final client = createClient();
+        await client.connect();
+
+        final future = client.readProviderUsage(instanceId: 'prov-old');
+        await settle();
+        final request = sentCommands().single;
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'error',
+            'request_id': request['request_id'],
+            'payload': {
+              'code': 'unsupported_command',
+              'message': 'Unknown command: provider.usage.read',
+            },
+          }),
+        );
+        await expectLater(
+          future,
+          throwsA(
+            isA<CliClientException>().having(
+              (e) => e.code,
+              'code',
+              'unsupported_command',
+            ),
+          ),
+        );
+        await client.dispose();
+      });
+
+      test(
+        'usage-enriched status waits above the daemon usage deadline with headroom',
+        () async {
+          final client = createClient(
+            connectTimeout: const Duration(milliseconds: 100),
+            requestTimeout: const Duration(milliseconds: 100),
+          );
+          await client.connect();
+          final future = client.getSessionStatus(
+            sessionId: 'sess-enriched-slow',
+            includeUsage: true,
+            includePersistedContext: true,
+          );
+          unawaited(future.then((_) {}, onError: (_) {}));
+          try {
+            final request = await waitForCommand(
+              'get_session_status',
+              timeout: const Duration(milliseconds: 500),
+            );
+            expect(request, isNotNull);
+            if (request == null) return;
+            // Answer after the daemon's own usage deadline has elapsed on top
+            // of the client's short requestTimeout: only an enriched budget
+            // above deadline + headroom can still accept this response.
+            final delay =
+                providerUsageCliDeadline + const Duration(milliseconds: 400);
+            final reply = Timer(delay, () {
+              mockSocket.emitFromServer(
+                jsonEncode({
+                  'type': 'device_event',
+                  'request_id': request['request_id'],
+                  'payload': {
+                    'session_id': 'sess-enriched-slow',
+                    'title': 'Delayed enriched status',
+                    'created_at': '2026-12-19T02:00:00.000Z',
+                    'provider_usage': {
+                      'status': 'available',
+                      'cached': false,
+                      'provider_instance_id': 'prov-1',
+                    },
+                  },
+                }),
+              );
+            });
+            addTearDown(reply.cancel);
+            final result = await future.timeout(
+              providerUsageGatewayMinimumWait + const Duration(seconds: 1),
+            );
+            expect(
+              (result['payload'] as Map)['title'],
+              'Delayed enriched status',
+            );
+            expect(sentCommands().map((c) => c['command']).toList(), [
+              'get_session_status',
+            ]);
+          } finally {
+            await client.dispose();
+          }
+        },
+      );
+
+      test(
+        'enriched status timeout falls back to an enriched history request',
+        () async {
+          final client = createClient();
+          await client.connect();
+          final future = client.getSessionStatus(
+            sessionId: 'sess-enriched-timeout',
+            timeout: const Duration(milliseconds: 100),
+            includeUsage: true,
+            includePersistedContext: true,
+          );
+          unawaited(future.then((_) {}, onError: (_) {}));
+          try {
+            final historyRequest = await waitForCommand(
+              'get_session_history',
+              timeout: const Duration(milliseconds: 600),
+            );
+            expect(historyRequest, isNotNull);
+            if (historyRequest == null) return;
+            final payload = historyRequest['payload'] as Map<String, dynamic>;
+            expect(payload['include_usage'], isTrue);
+            expect(payload['include_persisted_context'], isTrue);
+            mockSocket.emitFromServer(
+              jsonEncode({
+                'type': 'device_event',
+                'request_id': historyRequest['request_id'],
+                'payload': {
+                  'session_id': 'sess-enriched-timeout',
+                  'title': 'Enriched timeout fallback',
+                  'created_at': '2026-12-19T02:00:00.000Z',
+                  'messages': [],
+                },
+              }),
+            );
+            final result = await future.timeout(
+              const Duration(milliseconds: 500),
+            );
+            expect(
+              (result['payload'] as Map)['title'],
+              'Enriched timeout fallback',
+            );
+          } finally {
+            await client.dispose();
+          }
+        },
+      );
+
+      test(
+        'enriched status transport failure is never masked by history fallback',
+        () async {
+          final client = createClient();
+          await client.connect();
+
+          final future = client.getSessionStatus(
+            sessionId: 'sess-enriched-down',
+            includeUsage: true,
+          );
+          await settle();
+          final statusRequest = sentCommands().single;
+          mockSocket.emitFromServer(
+            jsonEncode({
+              'type': 'error',
+              'request_id': statusRequest['request_id'],
+              'payload': {
+                'code': 'connection_failed',
+                'message': 'transport unavailable',
+              },
+            }),
+          );
+          await expectLater(
+            future,
+            throwsA(
+              isA<CliClientException>().having(
+                (e) => e.code,
+                'code',
+                'connection_failed',
+              ),
+            ),
+          );
+          expect(sentCommands().map((c) => c['command']).toList(), [
+            'get_session_status',
+          ]);
           await client.dispose();
         },
       );

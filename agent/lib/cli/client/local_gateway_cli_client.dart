@@ -9,6 +9,7 @@ import 'package:logging/logging.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/config.dart' show ModelAwareCompactionPolicy;
+import '../../core/provider_usage/provider_usage_cli_contract.dart';
 import '../../interfaces/models/agent_turn_request.dart';
 import 'cli_turn_client.dart';
 import '../models/cli_events.dart';
