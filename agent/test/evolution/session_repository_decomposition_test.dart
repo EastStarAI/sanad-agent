@@ -4,6 +4,7 @@ import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/db/busy_retry_policy.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/scheduled_task_repository.dart';
 import 'package:sanad_agent/evolution/db/session_db.dart' show SessionDB;
@@ -13,6 +14,7 @@ import 'package:sanad_agent/evolution/db/session_repository.dart';
 import 'package:sanad_agent/evolution/db/suspended_checkpoint_repository.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
+import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -283,5 +285,36 @@ void main() {
     // `fromState` borrows the caller's connection and must never close it.
     facade.dispose();
     expect(state.db.select('SELECT 1').isNotEmpty, isTrue);
+  });
+
+  test('the turn-path metadata save retries a busy write under the boundary', () {
+    final messages = SessionMessageRepository(state);
+    final repo = SessionRepository(state, messages);
+    repo.saveSession(
+      SessionState(
+        sessionId: 'decomp-meta-lock',
+        model: 'model-decomp',
+        createdAt: DateTime.utc(2026, 1, 1),
+        updatedAt: DateTime.utc(2026, 1, 1),
+      ),
+    );
+
+    state.db.execute('PRAGMA busy_timeout = 50');
+    final holder = sqlite3.open(state.databasePath!);
+    addTearDown(holder.dispose);
+    holder.execute('PRAGMA busy_timeout = 50');
+    holder.execute('BEGIN IMMEDIATE');
+
+    final waits = <Duration>[];
+    BusyRetryPolicy.defaultWait = (delay) {
+      waits.add(delay);
+      holder.execute('ROLLBACK');
+    };
+    addTearDown(() => BusyRetryPolicy.defaultWait = sleep);
+
+    repo.saveSessionMetadata('decomp-meta-lock', {'key': 'locked'});
+
+    expect(waits, [const Duration(milliseconds: 50)]);
+    expect(repo.getSessionMetadata('decomp-meta-lock'), {'key': 'locked'});
   });
 }
