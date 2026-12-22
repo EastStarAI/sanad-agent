@@ -53,10 +53,7 @@ void main() {
       TimeOfDay.fromDateTime(local),
       alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
     );
-    final sameDay =
-        local.year == now.year &&
-        local.month == now.month &&
-        local.day == now.day;
+    final sameDay = local.year == now.year && local.month == now.month && local.day == now.day;
     return sameDay ? time : '${material.formatMediumDate(local)} $time';
   }
 

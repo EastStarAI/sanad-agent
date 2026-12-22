@@ -90,6 +90,7 @@ TestAdmissionLedger _ledger(Map<String, String> options) {
       loadAverage: double.tryParse(options['load'] ?? '') ?? 0,
       freeMemoryBytes: int.tryParse(options['free'] ?? '') ?? 12 * _gib,
       totalMemoryBytes: int.tryParse(options['total'] ?? '') ?? 16 * _gib,
+      memoryPressureLevel: int.tryParse(options['pressure'] ?? ''),
     ),
     costTable: TestAdmissionCostTable(
       costs: {

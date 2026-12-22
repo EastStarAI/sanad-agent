@@ -132,7 +132,7 @@ class ContextCompactionEngine {
       if (previous != null && request.previousSourceRange != null)
         Message(
           role: MessageRole.user,
-          content: CompactionSummaryProjection.format(previous),
+          content: CompactionSummaryProjection.format(previous, names: true),
         ),
       for (final entry in request.timeline.skip(startIndex)) entry.message,
     ];
@@ -364,7 +364,7 @@ class ContextCompactionEngine {
     final previous = request.previousSummary;
     if (previous == null) return CompactionTargetPolicy.summaryReservationTokens;
     return CompactionTokenEstimator.estimateText(
-      CompactionSummaryProjection.format(previous),
+      CompactionSummaryProjection.format(previous, names: true),
     );
   }
 
@@ -496,7 +496,7 @@ class ContextCompactionEngine {
       ),
     );
 
-    var summary = generated.summary;
+    var summary = SkillReminder.attach(generated.summary, selection);
     var continuity = generated.continuity;
     if (!continuity.passed) {
       throw CompactionEngineFailure(
@@ -517,7 +517,7 @@ class ContextCompactionEngine {
     // projection form, and the retained tail.
     final projectedSummary = Message(
       role: MessageRole.user,
-      content: CompactionSummaryProjection.format(summary),
+      content: CompactionSummaryProjection.format(summary, names: true),
       metadata: const {CompactionSummaryProjection.projectionMetadataKey: true},
     );
     var projectedTail = selection.tailMessages;
@@ -759,7 +759,7 @@ class ContextCompactionEngine {
           diagnostics: failureDiagnostics(),
         );
       }
-      final immutableBase = List<Message>.unmodifiable(base);
+      final immutableBase = summaryPassBase(base, request.previousSummary);
       var instruction = CompactionSummaryPrompt.buildJsonInstruction();
       final presend = await CompactionFullPassFit(
         fallbackOutputReservationTokens:
