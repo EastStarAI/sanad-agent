@@ -4,6 +4,7 @@ import 'package:sanad_agent/core/secrets_redactor.dart';
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'session_run_trace.dart';
 import 'session_turn_request_helpers.dart';
@@ -73,59 +74,98 @@ class SessionQueueCoordinator {
 
   Iterable<String> get sessionIds => _pendingEvents.keys;
 
+  /// Inserts one durable work item and, for the ordinary path, installs its
+  /// in-memory FIFO entry.
+  ///
+  /// With [transaction] the caller owns the aggregate commit, so the FIFO
+  /// entry is deliberately not installed here: the caller appends it through
+  /// [rememberQueuedRun] only after that commit succeeds.
   SessionWorkItem? enqueue(
     String sessionId,
     GatewayEvent event,
     AgentTurnRequest request,
     SessionWorkState state, {
     TurnStageTrace? trace,
+    AgentStateTransaction? transaction,
   }) {
-    final item = _insertDurableWorkItem(event, request, state);
+    final item = _insertDurableWorkItem(
+      event,
+      request,
+      state,
+      transaction: transaction,
+    );
     final admittedState = item?.state ?? state;
-    if (admittedState == SessionWorkState.queued) {
-      _pendingEvents
-          .putIfAbsent(sessionId, () => [])
-          .add(
-            QueuedRun(
-              event: event,
-              request: request,
-              workItemId: item?.workItemId,
-              trace: trace,
-            ),
-          );
+    if (transaction == null && admittedState == SessionWorkState.queued) {
+      rememberQueuedRun(
+        sessionId,
+        event,
+        request,
+        workItemId: item?.workItemId,
+        trace: trace,
+      );
     }
     return item;
   }
 
+  /// Appends an already-committed queued row to the in-memory FIFO.
+  void rememberQueuedRun(
+    String sessionId,
+    GatewayEvent event,
+    AgentTurnRequest request, {
+    String? workItemId,
+    TurnStageTrace? trace,
+  }) {
+    _pendingEvents
+        .putIfAbsent(sessionId, () => [])
+        .add(
+          QueuedRun(
+            event: event,
+            request: request,
+            workItemId: workItemId,
+            trace: trace,
+          ),
+        );
+  }
+
+  /// Bounded re-drive policy for a claim that failed without dequeuing.
+  static const int claimMaxAttempts = 5;
+  static const Duration claimRetryDelay = Duration(milliseconds: 100);
+
+  /// Claims the FIFO head durably, dequeuing it only after a matching claim.
+  ///
+  /// A null or throwing claim changes nothing: the accepted head stays in the
+  /// queue so the caller can re-drive it without another Send.
   QueuedRun? claimNext(String sessionId) {
     final queue = _pendingEvents[sessionId];
     if (queue == null || queue.isEmpty) {
       return null;
     }
-    final nextRun = queue.removeAt(0);
+    final nextRun = queue.first;
+    final trace = startQueuedRunTrace(nextRun.event, nextRun.trace);
+    final claimWatch = trace?.begin();
+    final store = _getPersistedState();
+    SessionWorkItem? claimed;
+    try {
+      claimed = store?.claimNextQueuedWorkItem(
+        sessionId,
+        toState: nextRun.isResume
+            ? SessionWorkState.resuming
+            : SessionWorkState.running,
+        expectedWorkItemId: nextRun.workItemId,
+      );
+    } catch (_) {
+      return null;
+    }
+    // Without a durable queue the in-memory FIFO is the only owner of the
+    // message, so it drains exactly as before the durable claim existed. With
+    // one, a null claim keeps the head: it is never dequeued unclaimed.
+    if (store != null && claimed == null) return null;
+    queue.removeAt(0);
     if (queue.isEmpty) {
       _pendingEvents.remove(sessionId);
     }
-    final trace = startQueuedRunTrace(nextRun.event, nextRun.trace);
-    final claimWatch = trace?.begin();
-    final claimed = _getPersistedState()?.claimNextQueuedWorkItem(
-      sessionId,
-      toState: nextRun.isResume
-          ? SessionWorkState.resuming
-          : SessionWorkState.running,
-    );
-    if (claimed != null &&
-        nextRun.workItemId != null &&
-        claimed.workItemId != nextRun.workItemId) {
-      throw StateError(
-        'FIFO claim mismatch: expected ${nextRun.workItemId}, got ${claimed.workItemId}',
-      );
-    }
     recordQueuedClaimTrace(trace, claimWatch, restored: nextRun.restored);
-    return nextRun.copyWith(
-      workItemId: claimed?.workItemId,
-      trace: trace,
-    );
+    return nextRun.copyWith(workItemId: claimed?.workItemId, trace: trace);
   }
 
   void removePendingEvents(String sessionId) {
@@ -204,15 +244,52 @@ class SessionQueueCoordinator {
   SessionWorkItem? _insertDurableWorkItem(
     GatewayEvent event,
     AgentTurnRequest request,
-    SessionWorkState state,
-  ) {
+    SessionWorkState state, {
+    AgentStateTransaction? transaction,
+  }) {
     final repo = _getPersistedState();
     if (repo == null) return null;
 
-    final arguments = (
+    final arguments = _workItemArguments(event, request);
+    if (state == SessionWorkState.running) {
+      return repo.admitWorkItem(
+        workItemId: arguments.workItemId,
+        sessionId: event.sessionId,
+        requestId: arguments.requestId,
+        providerInstanceId: arguments.providerInstanceId,
+        modelId: arguments.modelId,
+        workspaceId: arguments.workspaceId,
+        payload: arguments.payload,
+        attempt: arguments.attempt,
+      );
+    }
+    return repo.workItems.enqueueWorkItem(
+      workItemId: arguments.workItemId,
+      sessionId: event.sessionId,
+      requestId: arguments.requestId,
+      providerInstanceId: arguments.providerInstanceId,
+      modelId: arguments.modelId,
+      workspaceId: arguments.workspaceId,
+      payload: arguments.payload,
+      attempt: arguments.attempt,
+      state: state,
+      transaction: transaction,
+    );
+  }
+
+  ({
+    String workItemId,
+    String requestId,
+    String? providerInstanceId,
+    String? modelId,
+    String? workspaceId,
+    Map<String, dynamic> payload,
+    int attempt,
+  })
+  _workItemArguments(GatewayEvent event, AgentTurnRequest request) {
+    return (
       workItemId:
           'work_${DateTime.now().millisecondsSinceEpoch}_${javaRandInt()}',
-      sessionId: event.sessionId,
       requestId:
           request.requestId ??
           event.runId ??
@@ -227,29 +304,6 @@ class SessionQueueCoordinator {
         'thinkingMode': request.thinkingMode,
       }),
       attempt: 0,
-    );
-    if (state == SessionWorkState.running) {
-      return repo.admitWorkItem(
-        workItemId: arguments.workItemId,
-        sessionId: arguments.sessionId,
-        requestId: arguments.requestId,
-        providerInstanceId: arguments.providerInstanceId,
-        modelId: arguments.modelId,
-        workspaceId: arguments.workspaceId,
-        payload: arguments.payload,
-        attempt: arguments.attempt,
-      );
-    }
-    return repo.enqueueWorkItem(
-      workItemId: arguments.workItemId,
-      sessionId: arguments.sessionId,
-      requestId: arguments.requestId,
-      providerInstanceId: arguments.providerInstanceId,
-      modelId: arguments.modelId,
-      workspaceId: arguments.workspaceId,
-      payload: arguments.payload,
-      attempt: arguments.attempt,
-      state: state,
     );
   }
 

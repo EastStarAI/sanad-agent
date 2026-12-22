@@ -39,10 +39,7 @@ import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart
 import 'package:test/test.dart';
 
 final class _TestViewImageTool extends BaseTool {
-  _TestViewImageTool({
-    required this.handler,
-    required this.workspacePath,
-  });
+  _TestViewImageTool({required this.handler, required this.workspacePath});
 
   final ViewImageHandler handler;
   final String workspacePath;
@@ -62,7 +59,10 @@ final class _TestViewImageTool extends BaseTool {
   );
 
   @override
-  Future<String> execute(Map<String, dynamic> args, {ToolContext? context}) async {
+  Future<String> execute(
+    Map<String, dynamic> args, {
+    ToolContext? context,
+  }) async {
     final res = await executeResult(args, context: context);
     return res.displayText;
   }
@@ -108,19 +108,79 @@ void main() {
   late RouteCapabilityResolver resolver;
 
   final samplePngBytes = [
-    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
-    0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
-    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
-    0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
-    0x89, 0x00, 0x00, 0x00, 0x0a, 0x49, 0x44, 0x41,
-    0x54, 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00,
-    0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d, 0xb4, 0x00,
-    0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae,
-    0x42, 0x60, 0x82,
+    0x89,
+    0x50,
+    0x4e,
+    0x47,
+    0x0d,
+    0x0a,
+    0x1a,
+    0x0a,
+    0x00,
+    0x00,
+    0x00,
+    0x0d,
+    0x49,
+    0x48,
+    0x44,
+    0x52,
+    0x00,
+    0x00,
+    0x00,
+    0x01,
+    0x00,
+    0x00,
+    0x00,
+    0x01,
+    0x08,
+    0x06,
+    0x00,
+    0x00,
+    0x00,
+    0x1f,
+    0x15,
+    0xc4,
+    0x89,
+    0x00,
+    0x00,
+    0x00,
+    0x0a,
+    0x49,
+    0x44,
+    0x41,
+    0x54,
+    0x78,
+    0x9c,
+    0x63,
+    0x00,
+    0x01,
+    0x00,
+    0x00,
+    0x05,
+    0x00,
+    0x01,
+    0x0d,
+    0x0a,
+    0x2d,
+    0xb4,
+    0x00,
+    0x00,
+    0x00,
+    0x00,
+    0x49,
+    0x45,
+    0x4e,
+    0x44,
+    0xae,
+    0x42,
+    0x60,
+    0x82,
   ];
 
   setUp(() async {
-    scratch = Directory.systemTemp.createTempSync('unsupported-image-recovery-');
+    scratch = Directory.systemTemp.createTempSync(
+      'unsupported-image-recovery-',
+    );
     setSanadHomeOverride(scratch.path);
     db = AgentStateDatabase.inMemory();
     store = AttachmentStore(db, stateHome: scratch.path);
@@ -149,10 +209,7 @@ model_capabilities:
     supports_image_input: true
 ''');
     config = Config(environment: const {});
-    resolver = RouteCapabilityResolver(
-      instances: repo,
-      config: config,
-    );
+    resolver = RouteCapabilityResolver(instances: repo, config: config);
     recovery = RuntimeRecoveryService(repo, ProviderRateLimiter());
 
     await getIt.reset();
@@ -247,15 +304,22 @@ model_capabilities:
         attachmentStore: store,
       );
 
-      final chunks = await runner.streamMessage(
+      final chunks = await runner
+          .streamMessage(
         'Please inspect sample.png',
         requestId: 'req-unsupported-turn-1',
         providerId: 'custom-text-provider-uuid',
         model: 'text-only-model',
-      ).toList();
+          )
+          .toList();
 
       // Verify the turn completed successfully
-      expect(chunks.join(), contains('I understand that image inspection is not supported by this model route.'));
+      expect(
+        chunks.join(),
+        contains(
+          'I understand that image inspection is not supported by this model route.',
+        ),
+      );
       expect(
         runner.history.last.content,
         'I understand that image inspection is not supported by this model route.',
@@ -369,12 +433,14 @@ model_capabilities:
     supports_image_input: true
 ''');
 
-      await runner.streamMessage(
+      await runner
+          .streamMessage(
         'Inspect this',
         requestId: 'req-frozen-turn-1',
         providerId: 'custom-text-provider-uuid',
         model: 'text-only-model',
-      ).toList();
+          )
+          .toList();
 
       // Verify the tool result in history has the text failure for unsupported
       final toolMsg = runner.history.firstWhere(
@@ -489,7 +555,9 @@ model_capabilities:
       expect(recovery.activeNotice(session.sessionId), isNull);
 
       // Session history is preserved and not rewritten/stripped
-      final savedHistory = sessionManager.getSession(session.sessionId)!.messages;
+      final savedHistory = sessionManager
+          .getSession(session.sessionId)!
+          .messages;
       expect(savedHistory.length, 4);
       final legacyToolMessage = savedHistory.firstWhere(
         (m) => m.role == MessageRole.tool && m.toolCallId == 'legacy_call_1',
@@ -549,7 +617,7 @@ model_capabilities:
   );
 
   test(
-    'guard: unrelated HTTP error still closes with the standard failed-turn record and preserves error classification',
+    'guard: unrelated HTTP error still parks with the standard notice and preserves error classification',
     () async {
       final session = sessionManager.createSession(
         'text-only-model',
@@ -576,7 +644,7 @@ model_capabilities:
         attachmentStore: store,
       );
 
-      late final RuntimeTurnFailed failure;
+      late final RuntimeRecoveryRequired failure;
       try {
         await runner
             .streamMessage(
@@ -586,17 +654,20 @@ model_capabilities:
               model: 'text-only-model',
             )
             .toList();
-        fail('expected RuntimeTurnFailed');
-      } on RuntimeTurnFailed catch (error) {
+        fail('expected RuntimeRecoveryRequired');
+      } on RuntimeRecoveryRequired catch (error) {
         failure = error;
       }
 
-      final record = failure.record;
-      expect(record.reason, RuntimeFailureReason.unknown);
-      // Standard record should have provider response text appended
-      expect(record.message, contains('Provider response:'));
-      expect(record.providerMessage, 'Internal Server Error Occurred');
-      expect(recovery.activeNotice(session.sessionId), isNull);
+      expect(failure.reason, RuntimeFailureReason.unknown);
+      final notice = recovery.activeNotice(session.sessionId);
+      expect(notice, isNotNull);
+      expect(notice!.reason, RuntimeFailureReason.unknown);
+      expect(notice.status, RuntimeNoticeStatus.blocked);
+      // Standard notice should have provider response text appended
+      expect(notice.message, contains('Provider response:'));
+      expect(notice.message, contains('Internal Server Error Occurred'));
+      expect(notice.actions, contains(RuntimeNoticeAction.retry));
     },
   );
 
@@ -654,7 +725,18 @@ model_capabilities:
         fileName: 'corrupt-measure.png',
         declaredMime: 'image/png',
       );
-      await store.write(upload, const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x01, 0x02]);
+      await store.write(upload, const [
+        0x89,
+        0x50,
+        0x4E,
+        0x47,
+        0x0D,
+        0x0A,
+        0x1A,
+        0x0A,
+        0x01,
+        0x02,
+      ]);
       final attachment = await store.commit(
         upload,
         sessionId: session.sessionId,
@@ -725,7 +807,18 @@ model_capabilities:
         fileName: 'corrupt-dispatch.png',
         declaredMime: 'image/png',
       );
-      await store.write(upload, const [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x03, 0x04]);
+      await store.write(upload, const [
+        0x89,
+        0x50,
+        0x4E,
+        0x47,
+        0x0D,
+        0x0A,
+        0x1A,
+        0x0A,
+        0x03,
+        0x04,
+      ]);
       final attachment = await store.commit(
         upload,
         sessionId: session.sessionId,
@@ -781,7 +874,6 @@ model_capabilities:
       expect(notice.message, isNot(contains('Provider response')));
     },
   );
-
 }
 
 /// Adapter that fails at the local wire boundary, as a thinking-wire rejection
@@ -820,5 +912,4 @@ final class _ThrowingThinkingWireAdapter implements LLMAdapter {
 
   @override
   Future<List<ModelOption>> getAvailableModels() async => const [];
-
 }
