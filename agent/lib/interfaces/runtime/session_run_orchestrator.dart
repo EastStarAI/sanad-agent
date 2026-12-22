@@ -1039,77 +1039,91 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         'received_at': receivedAt.toUtc().toIso8601String(),
       },
     );
-    final duplicateRequestId = liveTurnRequest.requestId;
-    final existingDuplicate =
-        duplicateRequestId == null || duplicateRequestId.isEmpty
-        ? null
-        : persistedState?.workItems.findByRequestId(
-            event.sessionId,
-            duplicateRequestId,
-          );
-    if (existingDuplicate != null) {
-      _outcomePublisher.messageClassified(
-        event,
-        requestId: duplicateRequestId!,
-        classification: existingDuplicate.state == SessionWorkState.queued
-            ? 'queue'
-            : 'think',
-      );
-      if (!isSessionBusy(event.sessionId)) {
-        _drainNextQueuedEvent(event.sessionId);
-      }
-      return;
-    }
-    final enqueueWatch = trace?.begin();
-    final liveWorkItem = _queueCoordinator.enqueue(
+    // The immediate admission is one session-scoped intent on the same chain
+    // as Stop, Retry, and send-now. The callback starts the turn (which
+    // registers its ActiveRun synchronously) without awaiting it, so the chain
+    // releases before provider execution.
+    Future<void>? startedTurn;
+    await _stopCoordinator.serializeSessionOperation<void>(
       event.sessionId,
-      event,
-      liveTurnRequest,
-      SessionWorkState.running,
-      trace: trace,
-    );
-    recordEnqueueTrace(
-      trace,
-      enqueueWatch,
-      liveWorkItem != null,
-      liveWorkItem?.state == SessionWorkState.queued,
-    );
-    if (liveWorkItem?.state == SessionWorkState.queued) {
-      sessionManager.recordCanonicalUserMessageAccepted(
-        event.sessionId,
-        receivedAt,
-      );
-      final requestId = liveTurnRequest.requestId ?? requestIdForEvent(event);
-      _emitResponse(
-        GatewayResponse(
-          sessionId: event.sessionId,
-          platformId: event.platformId,
-          message: Message(
-            role: MessageRole.user,
-            content: event.message.content,
-            metadata: {
-              'queued': true,
-              'request_id': requestId,
-              'received_at': receivedAt.toUtc().toIso8601String(),
-            },
+      () async {
+        final duplicateRequestId = liveTurnRequest.requestId;
+        final existingDuplicate =
+            duplicateRequestId == null || duplicateRequestId.isEmpty
+            ? null
+            : persistedState?.workItems.findByRequestId(
+                event.sessionId,
+                duplicateRequestId,
+              );
+        if (existingDuplicate != null) {
+          _outcomePublisher.messageClassified(
+            event,
+            requestId: duplicateRequestId!,
+            classification: existingDuplicate.state == SessionWorkState.queued
+                ? 'queue'
+                : 'think',
+          );
+          if (!isSessionBusy(event.sessionId)) {
+            _drainNextQueuedEvent(event.sessionId);
+          }
+          return;
+        }
+        final enqueueWatch = trace?.begin();
+        final liveWorkItem = _queueCoordinator.enqueue(
+          event.sessionId,
+          event,
+          liveTurnRequest,
+          SessionWorkState.running,
+          trace: trace,
+        );
+        recordEnqueueTrace(
+          trace,
+          enqueueWatch,
+          liveWorkItem != null,
+          liveWorkItem?.state == SessionWorkState.queued,
+        );
+        if (liveWorkItem?.state == SessionWorkState.queued) {
+          sessionManager.recordCanonicalUserMessageAccepted(
+            event.sessionId,
+            receivedAt,
+          );
+          final requestId =
+              liveTurnRequest.requestId ?? requestIdForEvent(event);
+          _emitResponse(
+            GatewayResponse(
+              sessionId: event.sessionId,
+              platformId: event.platformId,
+              message: Message(
+                role: MessageRole.user,
+                content: event.message.content,
+                metadata: {
+                  'queued': true,
+                  'request_id': requestId,
+                  'received_at': receivedAt.toUtc().toIso8601String(),
+                },
+              ),
+              isComplete: true,
+              runId:
+                  event.runId ??
+                  'queued_${DateTime.now().millisecondsSinceEpoch}',
+            ),
+          );
+          return;
+        }
+        _busySessions.add(event.sessionId);
+        startedTurn = TurnStageTrace.runIfActive(
+          trace,
+          () => _runTurn(
+            event: event,
+            turnRequest: liveTurnRequest,
+            agentRunner: agentRunner,
+            workItemId: liveWorkItem?.workItemId,
           ),
-          isComplete: true,
-          runId:
-              event.runId ?? 'queued_${DateTime.now().millisecondsSinceEpoch}',
-        ),
-      );
-      return;
-    }
-    _busySessions.add(event.sessionId);
-    await TurnStageTrace.runIfActive(
-      trace,
-      () => _runTurn(
-        event: event,
-        turnRequest: liveTurnRequest,
-        agentRunner: agentRunner,
-        workItemId: liveWorkItem?.workItemId,
-      ),
+        );
+      },
     );
+    final turn = startedTurn;
+    if (turn != null) await turn;
   }
 
   Future<void> _runTurn({
