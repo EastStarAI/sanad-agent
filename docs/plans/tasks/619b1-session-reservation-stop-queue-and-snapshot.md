@@ -168,6 +168,11 @@ the expected reason before implementing.
 
 ### G3 — Snapshot authority and the transaction seam
 
+> Stopped after G2: the remaining gates (G3 snapshot/provider-wait/Change
+> provider, G4 Stop capture and completion-first, G5 docs) clearly exceed the
+> task's 600-line/4h estimate, so the change is not grown further in this
+> session. The G3/G4 items below remain open.
+
 - [ ] **Red:** extend
       `agent/test/evolution/session_execution_state_coordinator_test.dart`:
       a manual compaction publishes `running` with a null work item, the compact
