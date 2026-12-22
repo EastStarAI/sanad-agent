@@ -38,6 +38,26 @@ void main() {
   });
 
   test(
+    'a drain failure releases the restart guard',
+    () async {
+      final orchestrator = _ThrowingDrainOrchestrator();
+      final coordinator = DaemonRestartCoordinator(
+        sessionOrchestrator: orchestrator,
+        exitDaemon: (_) {},
+      );
+
+      final failed = await coordinator.prepareRestart();
+
+      expect(failed.accepted, isFalse);
+      expect(failed.outcome, 'internal_error');
+      expect(orchestrator.drainCancelled, isTrue);
+
+      final retried = await coordinator.prepareRestart();
+      expect(retried.accepted, isTrue);
+    },
+  );
+
+  test(
     'controlled-exit maintenance runs after drain and before exit',
     () async {
       final steps = <String>[];
@@ -547,6 +567,33 @@ void main() {
     expect(orchestrator.stopAllPreserveInteractiveWaits, isTrue);
     expect(exitCodes, [123]);
   });
+}
+
+class _ThrowingDrainOrchestrator extends SessionRunOrchestrator {
+  var calls = 0;
+  bool drainCancelled = false;
+
+  @override
+  Future<void> beginControlledRestartDrain() async {
+    calls++;
+    if (calls == 1) throw StateError('drain failed');
+  }
+
+  @override
+  void cancelControlledRestartDrain() {
+    drainCancelled = true;
+  }
+
+  @override
+  Future<ControlledRestartCheckpointResult> waitForControlledRestartCheckpoint({
+    Duration timeout =
+        SessionRunOrchestrator.controlledRestartCheckpointTimeout,
+    Duration pollInterval =
+        SessionRunOrchestrator.controlledRestartCheckpointPollInterval,
+    String? requesterSessionId,
+    String? requesterToolCallId,
+    bool requireRequesterCompletion = false,
+  }) async => ControlledRestartCheckpointResult.safe;
 }
 
 class _RequesterBoundaryOrchestrator extends SessionRunOrchestrator {
