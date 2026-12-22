@@ -1,7 +1,8 @@
 ---
 title: "619b1w: Provider-wait banner owned by a manual compaction"
-status: "in_progress"
-current_gate: "G2"
+status: "done"
+current_gate: "G2 complete"
+remaining_estimate: "0%"
 priority: "medium"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
 depends_on: "619b1 (stable manual owner and Stop)"
@@ -62,12 +63,12 @@ Split from 619b1 on 2026-12-22 because it is its own write-and-review cycle.
 
 ### G2 - Documentation and archive
 
-- [ ] Update `docs/technical/context_compaction.md` where the contract changed.
-- [ ] Move this file to `done/` and index it in `docs/llms.txt`.
+- [x] Update `docs/technical/context_compaction.md` where the contract changed.
+- [x] Move this file to `done/` and index it in `docs/llms.txt`.
 
 ## Acceptance criteria
 
-- [ ] While a manual compaction waits for the provider, the existing banner is
+- [x] While a manual compaction waits for the provider, the existing banner is
       live; Stop cancels it; Change provider with its owner cancels only it; a
       stale action is a no-op that touches no turn.
 
