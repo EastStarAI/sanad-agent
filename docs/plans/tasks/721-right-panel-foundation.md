@@ -1,8 +1,8 @@
 ---
 title: "721: right panel foundation, phone presentation and Conversation details"
 status: "todo"
-current_gate: "G4"
-remaining_estimate: "45%"
+current_gate: "G5"
+remaining_estimate: "30%"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
 depends_on: "none"
@@ -83,10 +83,10 @@ This task lands alone on `main`.
 - [x] **Commit:** `feat(721): make the right panel work on a phone`.
 
 ### G4 - Conversation details
-- [ ] **Red:** title, state, workspace, device, model and context use each render once from a fake session; missing values are omitted; the usage fraction is clamped; long paths ellipsize.
-- [ ] **Implement:** the details tab.
-- [ ] **Green:** tab widget test, Arabic RTL at 390.
-- [ ] **Commit:** `feat(721): show conversation details`.
+- [x] **Red:** title, state, workspace, device, model and context use each render once from a fake session; missing values are omitted; the usage fraction is clamped; long paths ellipsize.
+- [x] **Implement:** the details tab.
+- [x] **Green:** tab widget test, Arabic RTL at 390.
+- [x] **Commit:** `feat(721): show conversation details`.
 
 ### G5 - Richer details only if it fits
 - [ ] **Red:** if the estimate holds, permission mode, provider, thinking mode and timestamps render; otherwise list them as later.

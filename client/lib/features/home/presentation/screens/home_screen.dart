@@ -43,8 +43,10 @@ import 'package:sanad_client/features/conversations/presentation/widgets/sidebar
 import 'package:sanad_client/features/home/presentation/widgets/conversation_workspace_layout.dart';
 import 'package:sanad_client/features/home/presentation/widgets/home_keyboard_dismiss_host.dart';
 import 'package:sanad_client/features/home/presentation/widgets/home_shell_scaffold.dart';
+import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
+import 'package:sanad_client/features/right_panel/presentation/tabs/conversation_details_connector.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_app_bar_action.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_sheet.dart';
 import 'package:sanad_client/features/notifications/presentation/notification_presence_reporter.dart';
@@ -261,7 +263,13 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
   void initState() {
     super.initState();
     _rightPanelController = RightPanelController();
-    _rightPanelTabRegistry = RightPanelTabRegistry();
+    _rightPanelTabRegistry = RightPanelTabRegistry()
+      ..register(
+        RightPanelTabKind.conversationDetails,
+        builder: (context, tab) => const ConversationDetailsConnector(),
+        label: (context, tab) =>
+            AppLocalizations.of(context)!.rightPanelDetailsTabTitle,
+      );
     _applyInitialSessionSelection();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;

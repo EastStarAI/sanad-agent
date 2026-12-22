@@ -1499,5 +1499,18 @@
   "rightPanelOpenTooltip": "فتح اللوحة",
   "rightPanelCloseTooltip": "إغلاق اللوحة",
   "rightPanelCloseTabTooltip": "إغلاق التبويب",
-  "rightPanelBackTooltip": "رجوع"
+  "rightPanelBackTooltip": "رجوع",
+  "rightPanelDetailsTabTitle": "التفاصيل",
+  "rightPanelDetailsConversation": "المحادثة",
+  "rightPanelDetailsState": "الحالة",
+  "rightPanelDetailsDevice": "الجهاز",
+  "rightPanelDetailsContextUse": "استخدام السياق",
+  "rightPanelDetailsContextTokens": "{used} / {window} توكن",
+  "rightPanelStateIdle": "خامل",
+  "rightPanelStateQueued": "في الانتظار",
+  "rightPanelStateRunning": "قيد التشغيل",
+  "rightPanelStateWaiting": "بانتظار الرد",
+  "rightPanelStateBlocked": "متوقف",
+  "rightPanelStateResuming": "يستأنف",
+  "rightPanelStateStopping": "يتوقف"
 }
