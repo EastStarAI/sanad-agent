@@ -498,9 +498,10 @@ class _ConnectorDetailDialogState extends State<ConnectorDetailDialog> {
           children: [
             MergeSemantics(
               child: Semantics(
-                label: item.enabled
-                    ? l10n.mcpDisableNamed(item.name)
-                    : l10n.mcpEnableNamed(item.name),
+                label: l10n.mcpToggleServerSemantics(
+                  item.enabled ? l10n.mcpDisable : l10n.mcpEnable,
+                  item.name,
+                ),
                 // The Switch keeps its own toggled/enabled state and tap
                 // action; excluding its semantics left a label-only node.
                 child: Switch(

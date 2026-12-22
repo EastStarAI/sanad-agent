@@ -549,6 +549,14 @@ otherwise widen into every tool on a later turn. A stored selection this build c
 closed to "no tool". A failed probe — an unreachable server or a refused authorization start —
 writes nothing, so the previous selection survives untouched.
 
+A separate tool-control narrowing sits above this selection without changing it. The
+global baseline and each workspace's narrowing can switch a connector, or one of its
+tools, off; the effective decision is their AND with the connector's own `enabled`
+flag and this selection. Narrowing never writes `enabled`, `disabledTools`,
+`toolSelection`, credentials, or OAuth state, so removing the narrowing restores exactly
+the connector configuration underneath. [Workspace Tool
+Control](tool_groups.md) owns the documents and the protocol.
+
 ## Form-first product contract
 
 The primary flow is:

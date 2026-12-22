@@ -168,7 +168,8 @@ void main() {
     test('an unknown group is refused instead of stored', () async {
       final store = storeAt(homeDir.path);
       expect(
-        () => store.setGroup(workspaceA.path, groupId: 'memory', enabled: false),
+        () =>
+            store.setGroup(workspaceA.path, groupId: 'retired_group', enabled: false),
         throwsA(isA<UnknownToolGroupException>()),
       );
       expect(await (await documentFor(workspaceA.path)).exists(), isFalse);
@@ -228,6 +229,248 @@ void main() {
       expect(
         ToolGroupPolicy.fromDocument(document).isGroupEnabled(ToolGroups.files),
         isFalse,
+      );
+    });
+
+    test('the global baseline is the agent-level settings document', () async {
+      final store = storeAt(homeDir.path);
+      await store.setGlobalGroup(ToolGroups.shell, enabled: false);
+
+      final file = File(p.join(homeDir.path, 'settings.json'));
+      expect(await file.exists(), isTrue);
+      final document = Map<String, dynamic>.from(
+        jsonDecode(await file.readAsString()) as Map,
+      );
+      final block = Map<String, dynamic>.from(
+        document[ToolGroupPolicy.documentKey] as Map,
+      );
+      expect(block['version'], ToolGroupPolicy.schemaVersion);
+      expect(block['disabled'], [ToolGroups.shell]);
+
+      // No workspace document was written by a global switch.
+      expect(await (await documentFor(workspaceA.path)).exists(), isFalse);
+    });
+
+    test('a workspace can only narrow the global baseline', () async {
+      final store = storeAt(homeDir.path);
+      await store.setGroup(
+        workspaceA.path,
+        groupId: ToolGroups.files,
+        enabled: false,
+      );
+
+      expect(
+        (await store.read(workspaceA.path)).isGroupEnabled(ToolGroups.files),
+        isFalse,
+      );
+      expect(
+        (await store.readGlobalPolicy()).isGroupEnabled(ToolGroups.files),
+        isTrue,
+      );
+
+      // A global switch reaches every workspace.
+      await store.setGlobalGroup(ToolGroups.shell, enabled: false);
+      expect(
+        (await store.read(workspaceB.path)).isGroupEnabled(ToolGroups.shell),
+        isFalse,
+      );
+
+      // A workspace cannot turn on what the baseline turned off.
+      await expectLater(
+        store.setGroup(
+          workspaceA.path,
+          groupId: ToolGroups.shell,
+          enabled: true,
+        ),
+        throwsA(isA<ToolGroupLockedException>()),
+      );
+      expect(
+        (await store.read(workspaceA.path)).isGroupEnabled(ToolGroups.shell),
+        isFalse,
+      );
+    });
+
+    test('a per-tool key is remembered across a group switch', () async {
+      final store = storeAt(homeDir.path);
+      await store.setControl(
+        target: ToolControlTarget.tool,
+        id: 'web_fetch',
+        groupId: ToolGroups.webSearch,
+        enabled: false,
+        scope: ToolControlScope.workspace,
+        workspacePath: workspaceA.path,
+      );
+      await store.setGroup(
+        workspaceA.path,
+        groupId: ToolGroups.webSearch,
+        enabled: false,
+      );
+      await store.setGroup(
+        workspaceA.path,
+        groupId: ToolGroups.webSearch,
+        enabled: true,
+      );
+
+      final policy = await store.readWorkspacePolicy(workspaceA.path);
+      expect(policy.isToolKeyEnabled('web_fetch'), isFalse);
+      expect(policy.isToolKeyEnabled('web_search'), isTrue);
+    });
+
+    test('an all-together group refuses per-tool writes', () async {
+      final store = storeAt(homeDir.path);
+      expect(
+        () => store.setControl(
+          target: ToolControlTarget.tool,
+          id: 'tool_call',
+          groupId: ToolGroups.discovery,
+          enabled: false,
+          scope: ToolControlScope.workspace,
+          workspacePath: workspaceA.path,
+        ),
+        throwsA(isA<ToolGroupNotSplittableException>()),
+      );
+      expect(await (await documentFor(workspaceA.path)).exists(), isFalse);
+    });
+
+    test('a version-1 workspace document keeps its decisions', () async {
+      final file = await documentFor(workspaceA.path);
+      await file.parent.create(recursive: true);
+      await file.writeAsString(
+        jsonEncode({
+          ToolGroupPolicy.documentKey: {
+            'version': ToolGroupPolicy.legacySchemaVersion,
+            'disabled': [ToolGroups.shell],
+          },
+        }),
+      );
+
+      final store = storeAt(homeDir.path);
+      expect(
+        (await store.read(workspaceA.path)).isGroupEnabled(ToolGroups.shell),
+        isFalse,
+      );
+      await store.setGroup(
+        workspaceA.path,
+        groupId: ToolGroups.files,
+        enabled: false,
+      );
+      final rewritten = Map<String, dynamic>.from(
+        jsonDecode(await file.readAsString()) as Map,
+      );
+      final block = Map<String, dynamic>.from(
+        rewritten[ToolGroupPolicy.documentKey] as Map,
+      );
+      expect(block['version'], ToolGroupPolicy.schemaVersion);
+      expect((block['disabled'] as List).toSet(), {
+        ToolGroups.shell,
+        ToolGroups.files,
+      });
+    });
+
+    test('connector tools narrow globally and per workspace', () async {
+      final store = storeAt(homeDir.path);
+      await store.setControl(
+        target: ToolControlTarget.connectorTool,
+        id: 'list_issues',
+        connectorId: 'github',
+        enabled: false,
+        scope: ToolControlScope.global,
+      );
+      expect(
+        (await store.readGlobalPolicy()).isConnectorToolEnabled(
+          'github',
+          'list_issues',
+        ),
+        isFalse,
+      );
+      // Turning a tool on in a workspace is refused while the baseline has it
+      // off: a workspace only narrows.
+      await expectLater(
+        store.setControl(
+          target: ToolControlTarget.connectorTool,
+          id: 'list_issues',
+          connectorId: 'github',
+          enabled: true,
+          scope: ToolControlScope.workspace,
+          workspacePath: workspaceA.path,
+        ),
+        throwsA(isA<ToolGroupLockedException>()),
+      );
+
+      await store.setControl(
+        target: ToolControlTarget.connectorTool,
+        id: 'create_issue',
+        connectorId: 'github',
+        enabled: false,
+        scope: ToolControlScope.workspace,
+        workspacePath: workspaceA.path,
+      );
+      final effective = await store.read(workspaceA.path);
+      expect(effective.connectorToolKeys('github'), {
+        'list_issues',
+        'create_issue',
+      });
+      // Another workspace keeps only the baseline decision.
+      expect(
+        (await store.read(workspaceB.path)).connectorToolKeys('github'),
+        {'list_issues'},
+      );
+
+      final document = Map<String, dynamic>.from(
+        jsonDecode(await (await documentFor(workspaceA.path)).readAsString())
+            as Map,
+      );
+      final block = Map<String, dynamic>.from(
+        document[ToolGroupPolicy.documentKey] as Map,
+      );
+      expect(block['version'], ToolGroupPolicy.schemaVersion);
+      expect(block['disabled_connector_tools'], {
+        'github': ['create_issue'],
+      });
+    });
+
+    test('the connector master switch keeps each remembered tool key', () async {
+      final store = storeAt(homeDir.path);
+      await store.setControl(
+        target: ToolControlTarget.connectorTool,
+        id: 'list_issues',
+        connectorId: 'github',
+        enabled: false,
+        scope: ToolControlScope.global,
+      );
+      await store.setControl(
+        target: ToolControlTarget.connector,
+        id: 'github',
+        enabled: false,
+        scope: ToolControlScope.global,
+      );
+      final off = await store.readGlobalPolicy();
+      expect(off.isConnectorEnabled('github'), isFalse);
+      expect(off.isConnectorToolKeyEnabled('github', 'list_issues'), isFalse);
+      expect(off.isConnectorToolKeyEnabled('github', 'create_issue'), isTrue);
+
+      await store.setControl(
+        target: ToolControlTarget.connector,
+        id: 'github',
+        enabled: true,
+        scope: ToolControlScope.global,
+      );
+      final on = await store.readGlobalPolicy();
+      expect(on.isConnectorEnabled('github'), isTrue);
+      expect(on.isConnectorToolKeyEnabled('github', 'list_issues'), isFalse);
+    });
+
+    test('a connector tool write needs its connector', () {
+      // The pair is validated before any document is read, so the refusal is
+      // immediate rather than a pending write.
+      expect(
+        () => storeAt(homeDir.path).setControl(
+          target: ToolControlTarget.connectorTool,
+          id: 'list_issues',
+          enabled: false,
+          scope: ToolControlScope.global,
+        ),
+        throwsA(isA<ArgumentError>()),
       );
     });
   });

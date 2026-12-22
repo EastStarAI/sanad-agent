@@ -133,9 +133,12 @@ The registry never unregisters a live tool, so `McpRuntimeManager.listToolSpecs`
 — the same per-turn answer the turn registers connector tools from — is recorded
 as that turn's connector offering, and the deferred listing, the search index,
 `tool_describe`, `tool_call`, and call resolution all stop serving a connector
-tool outside it. A call to a withdrawn name fails closed with the ordinary
-`not_found` result, exactly as an unregistered name does, and a plugin tool is
-never withdrawn because no runtime manager owns it.
+tool outside it. A call to a withdrawn or disabled connector tool fails closed
+with a typed `permission_denied` refusal naming the tool and connector, never
+`not_found` — whether the turn registered it before narrowing or withheld it
+before registration — and refusing opens no connector connection. Ordinary
+unknown names still answer `not_found`, and a plugin tool is never withdrawn
+because no runtime manager owns it.
 
 The payload array has one order, and the projection owns it rather than
 registration: `payloadTools` returns names ascending with the three bridges
@@ -166,28 +169,40 @@ wrapped tool is, which the executor takes from the model-emitted target name.
 
 ## Tool Groups
 
-A workspace can switch a whole tool family off. Core groups are derived from the
-category each tool declares (`files`, `shell`, `web_search`, `computer_use`) and
-connector groups from the MCP server namespace; the disabled set is stored per
-workspace in the settings document the Agent Home owns, under the versioned
-`tool_groups` block. `LocalRuntimeCatalog` returns only allowed tools, and
-`ToolsRegistry` plus `ToolExecutionCoordinator` refuse a blocked name, so a group
-that is off reaches neither the model-facing payload nor execution. Connector
-groups keep their own per-server `enabled` and `disabledTools` state instead of
-appearing in that document. A tool whose declared category names no group is
-unproven: it runs while nothing is switched off, and does not run once any group
-is, so a family the build cannot classify is never enabled by omission.
-[Workspace Tool Groups](../technical/tool_groups.md) owns the design, protocol,
-and surface rules.
+A device and each of its workspaces can switch a whole tool family off. The Agent
+declares ten agent-owned groups (`files`, `shell`, `web_search`, `computer_use`,
+`planning_memory`, `skills`, `interaction_secrets`, `host_platform`, `discovery`,
+`other`) and derives membership from the live tool specification, never from a
+Client-side list. The same versioned `tool_groups` block is stored twice: the
+global baseline in the Agent Home's settings, and one workspace's narrowing in
+its settings document. Effective state is the baseline narrowed by the
+workspace, so a workspace can only take capability away.
 
-The two rules compose rather than compete, and only in one direction. A tool
-whose group is switched off is withheld from the payload *and* absent from the
-deferred set, so the deferred path can narrow what the model sees but never
-resurrect what the workspace disabled: `tool_search` does not list it,
-`tool_describe` and `tool_call` refuse it with the same named permission denial
-the executor reports, and a call by its own name is refused by policy instead of
-being wrapped for the bridge. Switching a group off therefore stays effective
-whether the model reaches the tool directly or through discovery.
+`LocalRuntimeCatalog` returns only allowed tools, and `ToolsRegistry` plus
+`ToolExecutionCoordinator` refuse a blocked name, so a group that is off reaches
+neither the model-facing payload nor execution. Skill loading and connector
+execution are enforced at their own owners as well. Connectors keep their own
+per-server `enabled` and `disabledTools` state; the tool documents only add a
+narrowing and never rewrite connector configuration. That narrowing is
+two-level: a connector can be switched off whole, and one of its tools can be
+switched off inside it, in either scope. `McpRuntimeManager.executeTool` is the
+executor boundary for both, refusing a narrowed connector tool before it opens
+or reuses a connection and naming the tool and connector in the denial.
+[Workspace Tool Control](../technical/tool_groups.md) owns the design,
+protocol, and surface rules.
+
+The policy and the deferred path compose in one direction. A tool whose group is
+switched off is withheld from the payload *and* absent from the deferred set, so
+the deferred path can narrow what the model sees but never resurrect what was
+disabled: `tool_search` does not list it, `tool_describe` and `tool_call` refuse
+it with the same named permission denial the executor reports, and a call by its
+own name is refused by policy instead of being wrapped for the bridge. A
+disabled connector tool follows the same rule even when the turn withheld it
+before registration: `tool_search` withholds it, `tool_describe`, `tool_call`,
+and the direct-call rejection refuse it with named `permission_denied`, never
+`not_found`, and the refusal makes zero connector calls. Switching a group or
+connector tool off therefore stays effective whether the model reaches the tool
+directly or through discovery.
 
 ## Tool Output Budgets
 

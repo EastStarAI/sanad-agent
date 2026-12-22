@@ -13,7 +13,9 @@ import 'package:sanad_client/features/mcp/data/mcp_runtime_client.dart';
 import 'package:sanad_client/features/mcp/domain/models/connector_catalog_models.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_runtime_models.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
+import 'package:sanad_client/features/mcp/presentation/screens/add_mcp_server_screen.dart';
 import 'package:sanad_client/features/mcp/presentation/screens/connectors_tab_screen.dart';
+import 'package:sanad_client/features/mcp/presentation/screens/mcp_server_management_screen.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_tool_panel.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_tool_runtime_context.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -78,6 +80,8 @@ void main() {
     WidgetTester tester, {
     Size size = const Size(1100, 1500),
     DeviceConfig? target,
+    String? workspaceId,
+    String? workspaceName,
   }) async {
     tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1;
@@ -91,7 +95,11 @@ void main() {
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: const [Locale('en'), Locale('ar')],
             home: Scaffold(
-              body: ConnectorsTabScreen(device: target ?? device),
+              body: ConnectorsTabScreen(
+                device: target ?? device,
+                workspaceId: workspaceId,
+                workspaceName: workspaceName,
+              ),
             ),
           ),
         ),
@@ -1567,6 +1575,50 @@ void main() {
       expect(client.listServersCalls, greaterThan(listBefore));
       expect(client.inspectCalls, inspectBefore + 1);
     });
+
+    testWidgets('a workspace tab threads its scope into the screens it opens', (
+      tester,
+    ) async {
+      client.serverSnapshot = _serverSnapshot(serverName: 'alpha');
+      await pumpTab(
+        tester,
+        // A wide surface keeps the Add screen's two-pane layout out of its
+        // pre-existing narrow-pane overflow; this test asserts scope threading.
+        size: const Size(1600, 1200),
+        workspaceId: 'ws-1',
+        workspaceName: 'Demo workspace',
+      );
+
+      // Every read resolves the workspace overlay.
+      expect(client.lastCatalogWorkspaceId, 'ws-1');
+      expect(client.lastServersWorkspaceId, 'ws-1');
+
+      final listBefore = client.listServersCalls;
+      await tester.tap(
+        find.byKey(const Key('connectors_manage_custom_servers')),
+      );
+      await _pumpFrames(tester);
+
+      final management = tester.widget<McpServerManagementScreen>(
+        find.byType(McpServerManagementScreen),
+      );
+      expect(management.workspaceId, 'ws-1');
+      expect(management.workspaceName, 'Demo workspace');
+      // The tab's snapshot is already this workspace's projection, so opening
+      // management does not read it again.
+      expect(client.listServersCalls, listBefore);
+
+      await tester.tap(find.byKey(const Key('mcp_server_management_back')));
+      await _pumpFrames(tester);
+      await tester.tap(find.byKey(const Key('connectors_add_custom_server')));
+      await _pumpFrames(tester);
+
+      final add = tester.widget<AddMcpServerScreen>(
+        find.byType(AddMcpServerScreen),
+      );
+      expect(add.scope, McpConfigScope.workspace);
+      expect(add.workspaceId, 'ws-1');
+    });
   });
 }
 
@@ -1743,6 +1795,8 @@ class _StubMcpClient extends McpRuntimeClient {
   int listServersCalls = 0;
   int inspectCalls = 0;
   int statusCalls = 0;
+  String? lastCatalogWorkspaceId;
+  String? lastServersWorkspaceId;
   final List<String> inspectedServers = [];
   final List<({String entryId, String? clientId, String? clientSecret})>
   connectCalls = [];
@@ -1769,6 +1823,7 @@ class _StubMcpClient extends McpRuntimeClient {
     String? workspaceId,
   }) async {
     catalogCalls++;
+    lastCatalogWorkspaceId = workspaceId;
     if (failCatalog) throw StateError('catalog unavailable');
     return catalog;
   }
@@ -1779,6 +1834,7 @@ class _StubMcpClient extends McpRuntimeClient {
     String? workspaceId,
   }) async {
     listServersCalls++;
+    lastServersWorkspaceId = workspaceId;
     return serverSnapshot;
   }
 

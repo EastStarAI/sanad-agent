@@ -162,11 +162,66 @@ class ToolsRegistry {
   String? blockedReason(String name) {
     final spec = _specs[name];
     if (spec == null) return null;
-    if (_toolGroupPolicy.allows(spec)) return null;
-    final group = ToolGroups.coreGroupForCategory(spec.category) ?? 'unknown';
+    if (_toolGroupPolicy.allowsSpec(spec)) return null;
+    final connector = ToolGroups.connectorName(spec);
+    if (connector != null) {
+      if (!_toolGroupPolicy.isConnectorEnabled(connector)) {
+        return 'Tool $name belongs to the $connector connector, which is '
+            'turned off for this workspace.';
+      }
+      return 'Tool ${ToolGroups.connectorToolName(spec) ?? name} of the '
+          '$connector connector is turned off for this workspace.';
+    }
+    final group =
+        ToolGroups.groupForSpec(spec)?.id ?? ToolGroups.other;
     return 'Tool $name belongs to the $group tool group, which is turned off '
         'for this workspace.';
   }
+
+  /// Why [name] is refused in this turn, or `null` when it is an unknown name.
+  ///
+  /// [blockedReason] answers for a registered tool. This owner also classifies
+  /// two connector-tool exclusions the deferred path must report as a named
+  /// policy refusal rather than an ordinary miss: a connector tool the
+  /// tool-control document narrowed off, classified from its namespaced name
+  /// before the turn ever registered it; and a registered connector tool the
+  /// turn's connector offering no longer includes. Ordinary unknown names still
+  /// answer `null`, which the caller reports as not-found.
+  String? refusalReason(String name) {
+    final canonicalName = _aliases[name] ?? name;
+    final blocked = blockedReason(canonicalName);
+    if (blocked != null) return blocked;
+    final spec = _specs[canonicalName];
+    if (spec == null) return _connectorPolicyRefusal(canonicalName);
+    if (_isOfferedThisTurn(canonicalName)) return null;
+    if (spec.source['type']?.toString() != connectorSourceType) return null;
+    final connector = ToolGroups.connectorName(spec) ?? 'connector';
+    return 'Tool ${ToolGroups.connectorToolName(spec) ?? canonicalName} of the '
+        '$connector connector is no longer offered in this turn.';
+  }
+
+  String? _connectorPolicyRefusal(String name) {
+    final ref = ToolGroups.parseConnectorToolName(name);
+    if (ref == null) return null;
+    final connector = ref.connector;
+    final tool = ref.tool;
+    if (!_toolGroupPolicy.isConnectorEnabled(connector)) {
+      return 'Tool $name belongs to the $connector connector, which is '
+          'turned off for this workspace.';
+    }
+    if (!_toolGroupPolicy.isConnectorToolKeyEnabled(connector, tool)) {
+      return 'Tool $tool of the $connector connector is turned off for this '
+          'workspace.';
+    }
+    return null;
+  }
+
+  /// Whether the deferred-tool discovery bridges are enabled.
+  ///
+  /// The bridges are ordinary members of the discovery group, so switching it
+  /// off withholds them from the payload and blocks deferred execution.
+  bool get isDiscoveryEnabled =>
+      _toolGroupPolicy.isGroupEnabled(ToolGroups.discovery);
 
   BaseTool? getTool(String name) {
     final canonicalName = _aliases[name] ?? name;
@@ -329,6 +384,10 @@ class ToolsRegistry {
     if (tool == null) return null;
     final spec = _specs[canonicalName];
     if (spec != null && isDeferrableSpec(spec)) {
+      // A deferred name is only routable while the discovery group that owns
+      // the call bridge is on. Otherwise the bridge itself is blocked and the
+      // name must fail closed like any other switched-off tool.
+      if (isToolBlocked(ReservedToolNames.call)) return null;
       final candidate = _tools[ReservedToolNames.call];
       if (candidate is DeferredCallBridge) {
         return ToolResolution(

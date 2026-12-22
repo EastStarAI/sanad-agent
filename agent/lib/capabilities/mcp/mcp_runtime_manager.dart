@@ -11,9 +11,11 @@ import 'package:sanad_windows_path/windows_path.dart';
 
 import '../../engine/runtime/run_cancellation_scope.dart';
 import '../models/local_tool_spec.dart';
+import '../permissions/permission_manager.dart';
 import '../permissions/workspace_policy.dart';
 import '../permissions/workspace_policy_scope.dart';
 import '../permissions/workspace_policy_store.dart';
+import '../registry/tool_group_store.dart';
 import '../tools/base_tool.dart';
 import 'mcp_call_timeout.dart';
 import 'mcp_elicitation.dart';
@@ -47,6 +49,7 @@ class McpRuntimeManager {
     McpElicitationCanceller? onElicitationCancelled,
     Duration? elicitationTimeout,
     WorkspacePolicyStore? workspacePolicyStore,
+    ToolGroupStore? toolGroupStore,
     Duration? eraProbeTimeout,
     Duration? toolCallTimeout,
   }) : _settingsStore = settingsStore ?? const SanadSettingsStore(),
@@ -58,6 +61,7 @@ class McpRuntimeManager {
        _onElicitationCancelled = onElicitationCancelled,
        _elicitationTimeout = elicitationTimeout,
        _workspacePolicyStore = workspacePolicyStore ?? WorkspacePolicyStore(),
+       _toolGroupStore = toolGroupStore ?? ToolGroupStore(),
        _eraProbeTimeout = eraProbeTimeout ?? managedEraProbeTimeout,
        _toolCallTimeout = toolCallTimeout ?? managedToolCallTimeout;
 
@@ -102,6 +106,7 @@ class McpRuntimeManager {
   final McpElicitationCanceller? _onElicitationCancelled;
   final Duration? _elicitationTimeout;
   final WorkspacePolicyStore _workspacePolicyStore;
+  final ToolGroupStore _toolGroupStore;
   final Duration _eraProbeTimeout;
   final Duration _toolCallTimeout;
   final Map<String, DateTime> _refreshedOAuthExpiry = {};
@@ -142,6 +147,16 @@ class McpRuntimeManager {
   Future<List<LocalToolSpec>> listToolSpecs({String? workspacePath}) =>
       _toolSpecsListing.list(workspacePath: workspacePath);
 
+  /// The tools already discovered for [server] here, or `null` when unknown or
+  /// the cached listing was recorded for a different configuration.
+  ///
+  /// A settings read uses this instead of [listToolSpecs] so it never opens a
+  /// connection; an unknown connector is completed by the lazy inspection path.
+  List<LocalToolSpec>? cachedToolSpecsFor(
+    McpServerConfig server, {
+    String? workspacePath,
+  }) => _toolSpecsListing.cachedFor(server, workspacePath: workspacePath);
+
   Future<List<Tool>> _listServerTools(McpServerConfig server) async {
     var client = await _getOrConnectClient(server);
     try {
@@ -179,6 +194,21 @@ class McpRuntimeManager {
     }
     if (!server.enabled) {
       throw StateError("MCP server '$serverName' is disabled.");
+    }
+    final toolPolicy = await _toolGroupStore.read(workspacePath);
+    if (!toolPolicy.allowsConnector(serverName)) {
+      throw ToolPermissionDeniedException(
+        "MCP server '$serverName' is disabled in this workspace.",
+      );
+    }
+    // The connector's own configuration is a separate gate from the tool
+    // control document: this narrowing never writes `enabled`, `disabledTools`,
+    // `toolSelection`, credentials, or OAuth.
+    if (!toolPolicy.isConnectorToolKeyEnabled(serverName, toolName)) {
+      throw ToolPermissionDeniedException(
+        "Tool '$toolName' of MCP server '$serverName' is disabled in this "
+        'workspace.',
+      );
     }
     if (!server.isToolSelected(toolName)) {
       // The two owners are named separately: an exact-name disable is a user
@@ -424,6 +454,7 @@ class McpRuntimeManager {
     McpServerConfig serverConfig, {
     Map<String, String>? resolvedHeaders,
     Map<String, String>? resolvedEnvironment,
+    String? workspacePath,
   }) async {
     // Inspection always uses a fresh connection and may receive ephemeral
     // credentials that must never be persisted merely to test a draft.
@@ -448,6 +479,14 @@ class McpRuntimeManager {
         final toolsDynamic = await (client as dynamic).listTools();
         final tools = (toolsDynamic as List).cast<Tool>().toList(
           growable: false,
+        );
+        // An explicit inspection already paid for the connection, so its
+        // listing is recorded for the next settings read: `tools.groups` then
+        // serves these tools from the cache instead of connecting again.
+        await _toolSpecsListing.record(
+          serverConfig,
+          tools,
+          workspacePath: workspacePath,
         );
         return (
           success: true,

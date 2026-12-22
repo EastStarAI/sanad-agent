@@ -34,16 +34,22 @@ void main() {
   });
 
   test('only one source renders a switch for computer use', () {
+    // A switch *widget* is what this guard owns. Matching the bare substring
+    // `Switch(` also matched an identifier that merely ends in it (the
+    // one-switch tool count label), which is a false control report.
+    final switchWidget = RegExp(r'\bSwitch(ListTile)?\(');
     final switchSources = sources.where((file) {
       final source = file.readAsStringSync();
       if (!source.contains('computer_use')) return false;
-      return source.contains('SwitchListTile(') || source.contains('Switch(');
+      return switchWidget.hasMatch(source);
     }).map(path).toList();
 
     expect(
       switchSources,
-      ['lib/features/settings/presentation/widgets/settings_pages/capabilities_tools_tab.dart'],
-      reason: 'the group row owns the single computer-use switch',
+      [
+        'lib/features/settings/presentation/widgets/settings_pages/capability_tool_group_detail.dart',
+      ],
+      reason: 'the group detail owns the single computer-use switch',
     );
   });
 
@@ -59,18 +65,18 @@ void main() {
     expect(overview.contains('onOpenToolGroups'), isTrue);
   });
 
-  test('the Tools tab carries exactly one switch key template and one grant action', () {
-    final toolsTab = File(
-      'lib/features/settings/presentation/widgets/settings_pages/capabilities_tools_tab.dart',
+  test('the group detail carries exactly one switch key template and one grant action', () {
+    final detail = File(
+      'lib/features/settings/presentation/widgets/settings_pages/capability_tool_group_detail.dart',
     ).readAsStringSync();
 
     expect(
-      'capabilities_tool_group_switch_'.allMatches(toolsTab).length,
+      'capabilities_tool_group_switch_'.allMatches(detail).length,
       1,
       reason: 'one keyed switch per group, never a second writable control',
     );
     expect(
-      "Key('capabilities_computer_use_grant')".allMatches(toolsTab).length,
+      "Key('capabilities_computer_use_grant')".allMatches(detail).length,
       1,
     );
   });

@@ -386,10 +386,15 @@ class _StubToolGroupsClient extends ToolGroupsClient {
     : super(connectionCoordinator: coordinator);
 
   @override
-  Future<ToolGroupSnapshot> list(DeviceConfig device, {String? workspaceId}) async =>
+  Future<ToolGroupSnapshot> list(
+    DeviceConfig device, {
+    String? workspaceId,
+    ToolControlScope scope = ToolControlScope.workspace,
+  }) async =>
       ToolGroupSnapshot(
         groups: const [],
         workspaceId: workspaceId,
+        scope: scope,
         canWrite: true,
         failClosed: false,
         unresolvedGroupIds: const {},

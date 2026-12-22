@@ -28,6 +28,7 @@ class _CapturingMcpRuntimeManager extends McpRuntimeManager {
     McpServerConfig serverConfig, {
     Map<String, String>? resolvedHeaders,
     Map<String, String>? resolvedEnvironment,
+    String? workspacePath,
   }) async {
     headers = resolvedHeaders;
     environment = resolvedEnvironment;

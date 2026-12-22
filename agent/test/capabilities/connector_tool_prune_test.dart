@@ -9,9 +9,13 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:mcp_client/mcp_client.dart';
 import 'package:sanad_agent/capabilities/discovery/discovery_bridges.dart';
 import 'package:sanad_agent/capabilities/discovery/tool_search_bridges.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
+import 'package:sanad_agent/capabilities/mcp/mcp_server_config.dart';
+import 'package:sanad_agent/capabilities/mcp/mcp_tool_specs_listing.dart';
+import 'package:sanad_agent/capabilities/mcp/tool_selection.dart';
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/capabilities/runtime/local_runtime_catalog.dart';
@@ -165,12 +169,16 @@ void main() {
 
       final described = await session.describe('mcp__github__create_issue');
       expect(described.isError, isTrue);
-      expect(described.errorCode, ToolResultErrorCode.notFound);
+      expect(described.errorCode, ToolResultErrorCode.permissionDenied);
+      expect(described.displayText, contains('no longer offered'));
+      expect(described.displayText, contains('github'));
+      expect(described.displayText, isNot(contains('input_schema')));
 
       final called = await session.call('mcp__github__create_issue');
       expect(called.isError, isTrue);
-      expect(called.errorCode, ToolResultErrorCode.notFound);
-      expect(called.displayText, contains('is not registered in this turn'));
+      expect(called.errorCode, ToolResultErrorCode.permissionDenied);
+      expect(called.displayText, contains('no longer offered'));
+      expect(called.displayText, contains('github'));
       expect(connector.calls, 0);
 
       // A name the registry does not serve is never wrapped for the bridge.
@@ -232,6 +240,74 @@ void main() {
       expect(clone.deferredSpecs, isEmpty);
       expect(clone.getTool('mcp__github__create_issue'), isNull);
     });
+
+    test(
+      'a connector tool excluded by configuration refuses as permission_denied',
+      () async {
+        Future<List<LocalToolSpec>> listingSpecs(McpServerConfig config) {
+          final listing = McpToolSpecsListing(
+            listServers: (_) async => [config],
+            listTools: (_) async => [
+              Tool(
+                name: 'create_issue',
+                description: 'Create a GitHub issue.',
+                inputSchema: const {'type': 'object'},
+              ),
+            ],
+            closeConnection: (_) async {},
+            activeServerNames: () => const [],
+          );
+          return listing.list(workspacePath: null);
+        }
+
+        final allowedConfig = McpServerConfig(
+          name: 'github',
+          enabled: true,
+          serverUrl: 'https://example.test/mcp',
+          transport: McpTransportType.streamableHttp,
+        );
+        final allowedSpecs = await listingSpecs(allowedConfig);
+        expect(
+          allowedSpecs.map((spec) => spec.name),
+          contains('mcp__github__create_issue'),
+        );
+
+        for (final config in [
+          allowedConfig.copyWith(disabledTools: const ['create_issue']),
+          allowedConfig.copyWith(
+            toolSelection: const McpToolSelection(exclude: ['create_issue']),
+          ),
+        ]) {
+          // The connector configuration excludes the tool from this turn's
+          // offering, though the session registered and offered it before.
+          final excludedSpecs = await listingSpecs(config);
+          expect(excludedSpecs, isEmpty);
+
+          final connector = _RecordingTool(_githubSpec);
+          final session = _Session();
+          session.startTurn(
+            [connector],
+            offered: {for (final spec in allowedSpecs) spec.name},
+          );
+          session.startTurn(
+            [connector],
+            offered: {for (final spec in excludedSpecs) spec.name},
+          );
+
+          for (final result in [
+            await session.describe('mcp__github__create_issue'),
+            await session.call('mcp__github__create_issue'),
+          ]) {
+            expect(result.isError, isTrue);
+            expect(result.errorCode, ToolResultErrorCode.permissionDenied);
+            expect(result.displayText, contains('no longer offered'));
+            expect(result.displayText, contains('github'));
+            expect(result.displayText, isNot(contains('is not registered')));
+          }
+          expect(connector.calls, 0);
+        }
+      },
+    );
   });
 
   group('a connector removed between turns', () {
@@ -299,7 +375,9 @@ void main() {
           .getTool(ReservedToolNames.call)!
           .executeResult({'name': 'mcp__github__create_issue'});
       expect(called.isError, isTrue);
-      expect(called.errorCode, ToolResultErrorCode.notFound);
+      expect(called.errorCode, ToolResultErrorCode.permissionDenied);
+      expect(called.displayText, contains('no longer offered'));
+      expect(called.displayText, contains('github'));
     });
 
     test('keeps naming them while the connector is offered', () async {

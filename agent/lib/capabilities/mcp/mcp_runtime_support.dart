@@ -68,10 +68,15 @@ final class McpServerToolSpecsCacheEntry {
   const McpServerToolSpecsCacheEntry({
     required this.fingerprint,
     required this.specs,
+    this.failed = false,
   });
 
   final String fingerprint;
   final List<LocalToolSpec> specs;
+
+  /// True when the last discovery for this configuration failed, so the empty
+  /// [specs] is an error answer rather than a connector exposing no tools.
+  final bool failed;
 }
 
 /// Projects one connector's discovered tools into the per-turn tool specs.

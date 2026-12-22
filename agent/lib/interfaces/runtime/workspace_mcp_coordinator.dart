@@ -701,6 +701,7 @@ class WorkspaceMcpCoordinator {
       server,
       resolvedHeaders: transientHeaders,
       resolvedEnvironment: transientEnvironment,
+      workspacePath: resolvedWorkspacePath,
     );
     return {
       'name': server.name,

@@ -10,6 +10,13 @@ class SkillInventoryEntry {
   final bool active;
   final SkillShadowedBy? shadowedBy;
 
+  /// Whether the effective tool policy lets this skill be loaded.
+  ///
+  /// A globally disabled skill stayed disabled here even when a workspace can
+  /// narrow further: the inventory reports the effective answer, never an
+  /// override.
+  final bool available;
+
   const SkillInventoryEntry({
     required this.name,
     required this.path,
@@ -18,6 +25,7 @@ class SkillInventoryEntry {
     required this.active,
     this.description,
     this.shadowedBy,
+    this.available = true,
   });
 
   Map<String, dynamic> toJson() {
@@ -28,6 +36,7 @@ class SkillInventoryEntry {
       'origin': origin.toJson(),
       'metadata': metadata.toJson(),
       'active': active,
+      'available': available,
       'shadowed_by': shadowedBy?.toJson(),
     };
   }
@@ -71,6 +80,7 @@ class SkillInventoryReport {
         'total': skills.length,
         'active': active,
         'shadowed': skills.length - active,
+        'unavailable': skills.where((skill) => !skill.available).length,
       },
       'skills': skills.map((skill) => skill.toJson()).toList(growable: false),
     };

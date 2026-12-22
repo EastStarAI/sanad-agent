@@ -296,7 +296,8 @@ void main() {
 
       await tester.tap(find.byKey(const Key('capabilities_tab_tools')));
       await _pumpFrames(tester);
-      expect(groupsClient.listCalls, 1);
+      // One read from Skills (its per-skill controls) and one from Tools.
+      expect(groupsClient.listCalls, 2);
       expect(settingsClient.loadCalls, 1);
       expect(mcpClient.listServersCalls, 2);
 
@@ -306,7 +307,8 @@ void main() {
 
       await tester.tap(find.byKey(const Key('capabilities_tab_tools')));
       await _pumpFrames(tester);
-      expect(groupsClient.listCalls, 1);
+      // Revisiting Tools issues no third read: both tabs stayed alive.
+      expect(groupsClient.listCalls, 2);
       expect(settingsClient.loadCalls, 1);
       expect(mcpClient.listServersCalls, 2);
     });
@@ -397,25 +399,25 @@ void main() {
       );
 
       await tester.pumpWidget(
-        _localized(SkillsPage(device: device, workspace: workspaceA)),
+        _localized(SkillsPage(device: device, workspaceId: workspaceA.id)),
       );
       await _pumpFrames(tester);
       expect(skillsClient.listCalls, 1);
 
       await tester.pumpWidget(
-        _localized(SkillsPage(device: device, workspace: workspaceA)),
+        _localized(SkillsPage(device: device, workspaceId: workspaceA.id)),
       );
       await _pumpFrames(tester);
       expect(skillsClient.listCalls, 1);
 
       await tester.pumpWidget(
-        _localized(SkillsPage(device: device, workspace: workspaceB)),
+        _localized(SkillsPage(device: device, workspaceId: workspaceB.id)),
       );
       await _pumpFrames(tester);
       expect(skillsClient.listCalls, 2);
 
       await tester.pumpWidget(
-        _localized(SkillsPage(device: otherDevice, workspace: workspaceB)),
+        _localized(SkillsPage(device: otherDevice, workspaceId: workspaceB.id)),
       );
       await _pumpFrames(tester);
       expect(skillsClient.listCalls, 3);
@@ -431,7 +433,7 @@ void main() {
       );
 
       final l10n = await AppLocalizations.delegate.load(const Locale('en'));
-      expect(find.text(l10n.capabilitiesToolGroupsCore), findsOneWidget);
+      expect(find.text(l10n.capabilitiesToolGroupsAgent), findsOneWidget);
       expect(find.byKey(const Key('capabilities_tool_group_core:files')), findsOneWidget);
       expect(find.byKey(const Key('capabilities_tool_group_core:shell')), findsOneWidget);
       expect(find.byKey(const Key('capabilities_tool_group_core:web_search')), findsOneWidget);
@@ -444,6 +446,92 @@ void main() {
       // A row states the value; the writable control lives in the detail, so the
       // list itself never offers a second one.
       expect(find.byType(Switch), findsNothing);
+    });
+
+    testWidgets('an all-together row shows its count beside the one-switch note', (
+      tester,
+    ) async {
+      groupsClient.extraGroups = const [
+        ToolGroupEntry(
+          id: 'discovery',
+          toolCount: 3,
+          enabled: true,
+          kind: ToolGroupControlKind.allTogether,
+          tools: [
+            ToolGroupMemberEntry(
+              id: 'tool_search',
+              enabled: true,
+              globalEnabled: true,
+              workspaceEnabled: true,
+              locked: false,
+              editable: false,
+            ),
+          ],
+        ),
+      ];
+      await _pumpToolsTab(tester, device);
+
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      expect(
+        find.byKey(const Key('capabilities_tool_group_core:discovery')),
+        findsOneWidget,
+      );
+      // The row carries both facts: the family size and that it is one switch.
+      expect(
+        find.text(l10n.capabilitiesToolGroupToolCountOneSwitch(3)),
+        findsOneWidget,
+      );
+      expect(find.text(l10n.capabilitiesToolGroupOneSwitch), findsNothing);
+
+      await tester.tap(
+        find.byKey(const Key('capabilities_tool_group_core:discovery')),
+      );
+      await _pumpFrames(tester);
+      // The detail still explains the all-together control plainly.
+      expect(
+        find.text(l10n.capabilitiesToolGroupAllTogetherNote),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('an empty group is not a row', (tester) async {
+      groupsClient.extraGroups = const [
+        ToolGroupEntry(id: 'other', toolCount: 0, enabled: true),
+      ];
+      await _pumpToolsTab(tester, device);
+
+      expect(
+        find.byKey(const Key('capabilities_tool_group_core:other')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('an other group with a member is a row', (tester) async {
+      groupsClient.extraGroups = const [
+        ToolGroupEntry(
+          id: 'other',
+          toolCount: 1,
+          enabled: true,
+          tools: [
+            ToolGroupMemberEntry(
+              id: 'unplaced_tool',
+              enabled: true,
+              globalEnabled: true,
+              workspaceEnabled: true,
+              locked: false,
+              editable: true,
+            ),
+          ],
+        ),
+      ];
+      await _pumpToolsTab(tester, device);
+
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      expect(
+        find.byKey(const Key('capabilities_tool_group_core:other')),
+        findsOneWidget,
+      );
+      expect(find.text(l10n.capabilitiesToolGroupToolCount(1)), findsWidgets);
     });
 
     testWidgets('read the workspace they are opened for', (tester) async {
@@ -556,6 +644,95 @@ void main() {
       expect(groupsClient.maxConcurrentWrites, 1);
       expect(tester.widget<SwitchListTile>(switchFinder).onChanged, isNotNull);
     });
+
+    testWidgets('global scope reads and writes the device baseline', (
+      tester,
+    ) async {
+      await _pumpPage(
+        tester,
+        initialTab: CapabilityTab.tools,
+        size: const Size(1200, 1200),
+        scope: ToolControlScope.global,
+      );
+
+      expect(groupsClient.lastScope, ToolControlScope.global);
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      expect(
+        find.text(l10n.capabilitiesToolGroupsGlobalScope),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.byKey(const Key('capabilities_tool_group_core:shell')),
+      );
+      await _pumpFrames(tester);
+      await tester.tap(
+        find.byKey(const Key('capabilities_tool_group_switch_core:shell')),
+      );
+      await _pumpFrames(tester);
+
+      // The device baseline is the document this surface wrote, not a workspace.
+      expect(groupsClient.lastWriteScope, ToolControlScope.global);
+    });
+
+    testWidgets('a group the baseline switched off is locked in a workspace', (
+      tester,
+    ) async {
+      groupsClient.lockedGroups.add('shell');
+      await _pumpPage(
+        tester,
+        initialTab: CapabilityTab.tools,
+        size: const Size(1200, 1200),
+      );
+
+      await tester.tap(
+        find.byKey(const Key('capabilities_tool_group_core:shell')),
+      );
+      await _pumpFrames(tester);
+
+      final switchFinder = find.byKey(
+        const Key('capabilities_tool_group_switch_core:shell'),
+      );
+      // A workspace can only take capability away: the baseline owns the "on".
+      expect(tester.widget<SwitchListTile>(switchFinder).onChanged, isNull);
+      expect(
+        find.byKey(const Key('capabilities_tool_group_locked_note')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('skills report availability and lock a globally disabled skill', (
+      tester,
+    ) async {
+      skillsClient.entries = const [
+        DeviceSkillEntry(
+          name: 'release-notes',
+          origin: 'device',
+          active: true,
+          available: false,
+        ),
+      ];
+      groupsClient.skillControls = const [
+        ToolGroupSkillEntry(
+          id: 'release-notes',
+          enabled: false,
+          globalEnabled: false,
+          workspaceEnabled: true,
+          locked: true,
+        ),
+      ];
+
+      await tester.pumpWidget(
+        _localized(SkillsPage(device: device, workspaceId: 'ws-1')),
+      );
+      await _pumpFrames(tester);
+
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      // Availability is the effective answer the inventory already reports.
+      expect(find.text(l10n.skillsUnavailable), findsOneWidget);
+      final switchFinder = find.byKey(const Key('skill_switch_release-notes'));
+      expect(tester.widget<Switch>(switchFinder).onChanged, isNull);
+    });
   });
 
   group('computer use', () {
@@ -644,6 +821,467 @@ void main() {
         find.byKey(const Key('capabilities_tool_group_connector:demo-server')),
         findsOneWidget,
       );
+    });
+  });
+
+  group('tools tab scope-aware writes', () {
+    testWidgets('a skill member writes the skill key, not a tool key', (
+      tester,
+    ) async {
+      groupsClient.skillMembers = const [
+        ToolGroupMemberEntry(
+          id: 'graphify',
+          kind: ToolGroupMemberKind.skill,
+          enabled: true,
+          globalEnabled: true,
+          workspaceEnabled: true,
+          locked: false,
+          editable: true,
+        ),
+      ];
+      await _pumpToolsTab(tester, device);
+
+      await tester.tap(
+        find.byKey(const Key('capabilities_tool_group_core:skills')),
+      );
+      await _pumpFrames(tester);
+      await tester.tap(
+        find.byKey(
+          const Key('capabilities_tool_member_switch_core:skills_graphify'),
+        ),
+      );
+      await _pumpFrames(tester);
+
+      expect(groupsClient.lastWrittenGroupId, 'skills');
+      expect(groupsClient.lastWrittenSkillId, 'graphify');
+      expect(groupsClient.lastWrittenToolId, isNull);
+    });
+
+    testWidgets('a global connector switch moves before the write lands', (
+      tester,
+    ) async {
+      groupsClient.connectorControls = const [
+        ToolGroupConnectorEntry(
+          id: 'connector:demo-server',
+          name: 'demo-server',
+          enabled: true,
+          globalEnabled: true,
+          workspaceEnabled: true,
+          locked: false,
+        ),
+      ];
+      groupsClient.writeDelay = const Duration(milliseconds: 200);
+      await _pumpPage(
+        tester,
+        initialTab: CapabilityTab.tools,
+        size: const Size(1200, 1200),
+        scope: ToolControlScope.global,
+      );
+
+      await tester.tap(
+        find.byKey(const Key('capabilities_tool_group_connector:demo-server')),
+      );
+      await _pumpFrames(tester);
+      final switchKey = const Key(
+        'capabilities_tool_group_switch_connector:demo-server',
+      );
+      expect(tester.widget<SwitchListTile>(find.byKey(switchKey)).value, isTrue);
+
+      await tester.tap(find.byKey(switchKey));
+      await tester.pump();
+      // The baseline switch moved optimistically: the Agent has not answered.
+      expect(
+        tester.widget<SwitchListTile>(find.byKey(switchKey)).value,
+        isFalse,
+      );
+
+      await tester.pump(const Duration(milliseconds: 300));
+      await _pumpFrames(tester);
+      expect(groupsClient.lastWriteScope, ToolControlScope.global);
+      expect(groupsClient.lastWrittenConnectorId, 'demo-server');
+    });
+
+    testWidgets('a connector detail lists its tools with one switch each', (
+      tester,
+    ) async {
+      groupsClient.connectorControls = const [
+        ToolGroupConnectorEntry(
+          id: 'connector:demo-server',
+          name: 'demo-server',
+          enabled: true,
+          globalEnabled: true,
+          workspaceEnabled: true,
+          locked: false,
+          toolsKnown: true,
+          tools: [
+            ToolGroupMemberEntry(
+              id: 'hello',
+              enabled: true,
+              globalEnabled: true,
+              workspaceEnabled: true,
+              locked: false,
+              editable: true,
+            ),
+            ToolGroupMemberEntry(
+              id: 'excluded',
+              enabled: false,
+              globalEnabled: false,
+              workspaceEnabled: true,
+              locked: true,
+              editable: false,
+            ),
+          ],
+        ),
+      ];
+      await _pumpPage(
+        tester,
+        initialTab: CapabilityTab.tools,
+        size: const Size(1200, 1200),
+      );
+
+      await tester.tap(
+        find.byKey(const Key('capabilities_tool_group_connector:demo-server')),
+      );
+      await _pumpFrames(tester);
+
+      final hello = find.byKey(
+        const Key('capabilities_tool_member_switch_connector:demo-server_hello'),
+      );
+      final excluded = find.byKey(
+        const Key(
+          'capabilities_tool_member_switch_connector:demo-server_excluded',
+        ),
+      );
+      expect(hello, findsOneWidget);
+      expect(excluded, findsOneWidget);
+      // The connector configuration excludes `excluded`: this surface never
+      // offers a switch for it.
+      expect(tester.widget<SwitchListTile>(excluded).onChanged, isNull);
+
+      await tester.tap(hello);
+      await _pumpFrames(tester);
+      expect(groupsClient.lastWrittenGroupId, 'connector:demo-server');
+      expect(groupsClient.lastWrittenConnectorId, 'demo-server');
+      expect(groupsClient.lastWrittenToolId, 'hello');
+    });
+
+    testWidgets('a failed connector inspection keeps known tools', (
+      tester,
+    ) async {
+      mcpClient.failInspection = true;
+      groupsClient.connectorControls = const [
+        ToolGroupConnectorEntry(
+          id: 'connector:demo-server',
+          name: 'demo-server',
+          enabled: true,
+          globalEnabled: true,
+          workspaceEnabled: true,
+          locked: false,
+          toolsKnown: false,
+          tools: [
+            ToolGroupMemberEntry(
+              id: 'hello',
+              enabled: true,
+              globalEnabled: true,
+              workspaceEnabled: true,
+              locked: false,
+              editable: true,
+            ),
+          ],
+        ),
+      ];
+      await _pumpPage(
+        tester,
+        initialTab: CapabilityTab.tools,
+        size: const Size(1200, 1200),
+      );
+
+      await tester.tap(
+        find.byKey(const Key('capabilities_tool_group_connector:demo-server')),
+      );
+      await _pumpFrames(tester);
+
+      // The lazy inspection ran once, failed, and the section kept the tools it
+      // already knew instead of clearing them.
+      expect(mcpClient.inspectServerCalls, 1);
+      expect(
+        find.byKey(const Key('capabilities_connector_tools_error')),
+        findsOneWidget,
+      );
+      final hello = find.byKey(
+        const Key(
+          'capabilities_tool_member_switch_connector:demo-server_hello',
+        ),
+      );
+      expect(hello, findsOneWidget);
+      // A failed inspection disables writes: the inventory is not confirmed.
+      expect(tester.widget<SwitchListTile>(hello).onChanged, isNull);
+      final master = find.byKey(
+        const Key('capabilities_tool_group_switch_connector:demo-server'),
+      );
+      expect(master, findsOneWidget);
+      expect(tester.widget<SwitchListTile>(master).onChanged, isNull);
+      // The master control and its handoff stay visible beside the note.
+      expect(
+        find.byKey(const Key('capabilities_open_connectors_btn')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a connector tool locked by the global baseline offers no write', (
+      tester,
+    ) async {
+      groupsClient.connectorControls = const [
+        ToolGroupConnectorEntry(
+          id: 'connector:demo-server',
+          name: 'demo-server',
+          enabled: false,
+          globalEnabled: false,
+          workspaceEnabled: true,
+          locked: true,
+          toolsKnown: true,
+          tools: [
+            ToolGroupMemberEntry(
+              id: 'hello',
+              enabled: false,
+              globalEnabled: false,
+              workspaceEnabled: true,
+              locked: true,
+              editable: true,
+            ),
+          ],
+        ),
+      ];
+      await _pumpPage(
+        tester,
+        initialTab: CapabilityTab.tools,
+        size: const Size(1200, 1200),
+      );
+
+      await tester.tap(
+        find.byKey(const Key('capabilities_tool_group_connector:demo-server')),
+      );
+      await _pumpFrames(tester);
+
+      final master = find.byKey(
+        const Key('capabilities_tool_group_switch_connector:demo-server'),
+      );
+      final hello = find.byKey(
+        const Key('capabilities_tool_member_switch_connector:demo-server_hello'),
+      );
+      expect(tester.widget<SwitchListTile>(master).onChanged, isNull);
+      expect(tester.widget<SwitchListTile>(hello).onChanged, isNull);
+      expect(tester.widget<SwitchListTile>(hello).value, isFalse);
+      expect(
+        find.byKey(const Key('capabilities_tool_group_locked_note')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a connector inspection error clears when the workspace changes', (
+      tester,
+    ) async {
+      mcpClient.failInspection = true;
+      groupsClient.connectorControls = const [
+        ToolGroupConnectorEntry(
+          id: 'connector:demo-server',
+          name: 'demo-server',
+          enabled: true,
+          globalEnabled: true,
+          workspaceEnabled: true,
+          locked: false,
+          toolsKnown: false,
+          tools: [
+            ToolGroupMemberEntry(
+              id: 'hello',
+              enabled: true,
+              globalEnabled: true,
+              workspaceEnabled: true,
+              locked: false,
+              editable: true,
+            ),
+          ],
+        ),
+      ];
+      await _pumpToolsTab(tester, device, workspaceId: 'ws-1');
+      await tester.tap(
+        find.byKey(const Key('capabilities_tool_group_connector:demo-server')),
+      );
+      await _pumpFrames(tester);
+      expect(
+        find.byKey(const Key('capabilities_connector_tools_error')),
+        findsOneWidget,
+      );
+
+      // The same connector is already known in the next workspace: no new
+      // failure can explain a note left over from the previous one.
+      mcpClient.failInspection = false;
+      groupsClient.connectorControls = const [
+        ToolGroupConnectorEntry(
+          id: 'connector:demo-server',
+          name: 'demo-server',
+          enabled: true,
+          globalEnabled: true,
+          workspaceEnabled: true,
+          locked: false,
+          toolsKnown: true,
+          tools: [
+            ToolGroupMemberEntry(
+              id: 'hello',
+              enabled: true,
+              globalEnabled: true,
+              workspaceEnabled: true,
+              locked: false,
+              editable: true,
+            ),
+          ],
+        ),
+      ];
+      await _pumpToolsTab(tester, device, workspaceId: 'ws-2');
+      await tester.tap(
+        find.byKey(const Key('capabilities_tool_group_connector:demo-server')),
+      );
+      await _pumpFrames(tester);
+      expect(
+        find.byKey(const Key('capabilities_connector_tools_error')),
+        findsNothing,
+      );
+      expect(mcpClient.inspectServerCalls, 1);
+    });
+
+    testWidgets('a failed connector inspection never disables a same-named agent group', (
+      tester,
+    ) async {
+      mcpClient.failInspection = true;
+      mcpClient.serverSnapshot = _snapshot(name: 'shell');
+      groupsClient.connectorControls = const [
+        ToolGroupConnectorEntry(
+          id: 'connector:shell',
+          name: 'shell',
+          enabled: true,
+          globalEnabled: true,
+          workspaceEnabled: true,
+          locked: false,
+          toolsKnown: false,
+          tools: [
+            ToolGroupMemberEntry(
+              id: 'run',
+              enabled: true,
+              globalEnabled: true,
+              workspaceEnabled: true,
+              locked: false,
+              editable: true,
+            ),
+          ],
+        ),
+      ];
+      await _pumpPage(
+        tester,
+        initialTab: CapabilityTab.tools,
+        size: const Size(1200, 1200),
+      );
+
+      await tester.tap(
+        find.byKey(const Key('capabilities_tool_group_connector:shell')),
+      );
+      await _pumpFrames(tester);
+      expect(
+        find.byKey(const Key('capabilities_connector_tools_error')),
+        findsOneWidget,
+      );
+      final connectorMaster = find.byKey(
+        const Key('capabilities_tool_group_switch_connector:shell'),
+      );
+      expect(tester.widget<SwitchListTile>(connectorMaster).onChanged, isNull);
+
+      // The agent group with the same name keeps its own writable switch.
+      await tester.tap(
+        find.byKey(const Key('capabilities_tool_group_core:shell')),
+      );
+      await _pumpFrames(tester);
+      final agentMaster = find.byKey(
+        const Key('capabilities_tool_group_switch_core:shell'),
+      );
+      expect(agentMaster, findsOneWidget);
+      expect(tester.widget<SwitchListTile>(agentMaster).onChanged, isNotNull);
+      expect(
+        find.byKey(const Key('capabilities_connector_tools_error')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('a rejected connector tool write reverts its switch', (
+      tester,
+    ) async {
+      groupsClient.failWrites = true;
+      groupsClient.writeDelay = const Duration(milliseconds: 200);
+      groupsClient.connectorControls = const [
+        ToolGroupConnectorEntry(
+          id: 'connector:demo-server',
+          name: 'demo-server',
+          enabled: true,
+          globalEnabled: true,
+          workspaceEnabled: true,
+          locked: false,
+          toolsKnown: true,
+          tools: [
+            ToolGroupMemberEntry(
+              id: 'hello',
+              enabled: true,
+              globalEnabled: true,
+              workspaceEnabled: true,
+              locked: false,
+              editable: true,
+            ),
+          ],
+        ),
+      ];
+      await _pumpPage(
+        tester,
+        initialTab: CapabilityTab.tools,
+        size: const Size(1200, 1200),
+      );
+
+      await tester.tap(
+        find.byKey(const Key('capabilities_tool_group_connector:demo-server')),
+      );
+      await _pumpFrames(tester);
+      final hello = find.byKey(
+        const Key('capabilities_tool_member_switch_connector:demo-server_hello'),
+      );
+
+      await tester.tap(hello);
+      await tester.pump();
+      // Optimistic: the switch moved before the Agent answered.
+      expect(tester.widget<SwitchListTile>(hello).value, isFalse);
+
+      await tester.pump(const Duration(milliseconds: 300));
+      await _pumpFrames(tester);
+      // The refusal restored the previous value.
+      expect(tester.widget<SwitchListTile>(hello).value, isTrue);
+      expect(groupsClient.writeCalls, 1);
+      // Let the failure toast drain so no timer outlives the test.
+      await tester.pump(const Duration(seconds: 8));
+      await tester.pumpAndSettle();
+    });
+
+    testWidgets('an unreadable device document explains its switches', (
+      tester,
+    ) async {
+      groupsClient.failClosed = true;
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+
+      await _pumpToolsTab(
+        tester,
+        device,
+        workspaceId: null,
+        scope: ToolControlScope.global,
+      );
+      expect(find.text(l10n.capabilitiesToolGroupNewerAgent), findsOneWidget);
+
+      await tester.pumpWidget(_localized(SkillsPage(device: device)));
+      await _pumpFrames(tester);
+      expect(find.text(l10n.capabilitiesToolGroupNewerAgent), findsOneWidget);
     });
   });
   group('capabilities route surface', () {
@@ -781,6 +1419,7 @@ Future<void> _pumpPage(
   WidgetTester tester, {
   CapabilityTab initialTab = CapabilityTab.skills,
   Size size = const Size(1200, 1200),
+  ToolControlScope scope = ToolControlScope.workspace,
 }) async {
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
@@ -806,6 +1445,7 @@ Future<void> _pumpPage(
               initialTab: initialTab,
               workspaceId: 'ws-1',
               workspaceName: 'Demo workspace',
+              scope: scope,
             ),
           ),
         ),
@@ -825,6 +1465,7 @@ Future<void> _pumpToolsTab(
   WidgetTester tester,
   DeviceConfig device, {
   String? workspaceId = 'ws-1',
+  ToolControlScope scope = ToolControlScope.workspace,
 }) async {
   tester.view.physicalSize = const Size(1200, 1200);
   tester.view.devicePixelRatio = 1;
@@ -843,6 +1484,7 @@ Future<void> _pumpToolsTab(
               compact: false,
               workspaceId: workspaceId,
               workspaceName: 'Demo workspace',
+              scope: scope,
             ),
           ),
         ),
@@ -903,6 +1545,9 @@ class _StubMcpClient extends McpRuntimeClient {
   String? lastServersWorkspaceId;
   McpRuntimeSnapshot serverSnapshot = _snapshot();
 
+  /// Makes the next inspection report a connector that cannot be reached.
+  bool failInspection = false;
+
   @override
   Future<McpRuntimeSnapshot> listServers({DeviceConfig? device, String? workspaceId}) async {
     listServersCalls++;
@@ -929,6 +1574,16 @@ class _StubMcpClient extends McpRuntimeClient {
     Map<String, dynamic> secrets = const {},
   }) async {
     inspectServerCalls++;
+    if (failInspection) {
+      return McpServerInspection(
+        name: serverName,
+        success: false,
+        tools: const [],
+        scope: scope,
+        workspaceId: workspaceId,
+        error: 'connector unavailable',
+      );
+    }
     return McpServerInspection(
       name: serverName,
       success: true,
@@ -943,7 +1598,7 @@ class _StubSkillsClient extends DeviceSkillsClient {
   _StubSkillsClient(DeviceConnectionCoordinator coordinator, this.entries)
     : super(DeviceCommandClient(connectionCoordinator: coordinator));
 
-  final List<DeviceSkillEntry> entries;
+  List<DeviceSkillEntry> entries;
   int listCalls = 0;
 
   @override
@@ -961,10 +1616,34 @@ class _StubToolGroupsClient extends ToolGroupsClient {
   int listCalls = 0;
   int writeCalls = 0;
   String? lastWorkspaceId;
+  ToolControlScope? lastScope;
   String? lastWrittenGroupId;
+  ToolControlScope? lastWriteScope;
+  String? lastWrittenSkillId;
+  String? lastWrittenToolId;
+  String? lastWrittenConnectorId;
   final List<String> writtenGroupIds = [];
   final List<bool> writtenValues = [];
   bool failWrites = false;
+
+  /// The document state the projection reports.
+  bool failClosed = false;
+  bool globalFailClosed = false;
+
+  /// Members of the skills group, so a skill write can be exercised.
+  List<ToolGroupMemberEntry> skillMembers = const [];
+
+  /// Extra agent groups a test needs beyond the four core fixtures.
+  List<ToolGroupEntry> extraGroups = const [];
+
+  /// Connector controls reported beside the groups.
+  List<ToolGroupConnectorEntry> connectorControls = const [];
+
+  /// Groups the baseline switched off, so a workspace reports them locked.
+  final Set<String> lockedGroups = {};
+
+  /// The per-skill controls the projection reports.
+  List<ToolGroupSkillEntry> skillControls = const [];
 
   /// How many writes are unanswered right now, and the worst overlap seen.
   ///
@@ -998,11 +1677,26 @@ class _StubToolGroupsClient extends ToolGroupsClient {
           id: entry.key,
           toolCount: _counts[entry.key] ?? 0,
           enabled: entry.value,
+          globalEnabled: !lockedGroups.contains(entry.key),
+          workspaceEnabled: entry.value,
+          locked: lockedGroups.contains(entry.key),
         ),
+      if (skillMembers.isNotEmpty)
+        ToolGroupEntry(
+          id: 'skills',
+          toolCount: skillMembers.length,
+          enabled: true,
+          tools: skillMembers,
+        ),
+      ...extraGroups,
     ],
+    connectors: connectorControls,
+    skills: skillControls,
     workspaceId: lastWorkspaceId,
+    scope: lastScope ?? ToolControlScope.workspace,
     canWrite: true,
-    failClosed: false,
+    failClosed: failClosed,
+    globalFailClosed: globalFailClosed,
     unresolvedGroupIds: const {},
   );
 
@@ -1010,9 +1704,14 @@ class _StubToolGroupsClient extends ToolGroupsClient {
   Completer<ToolGroupSnapshot>? pendingRead;
 
   @override
-  Future<ToolGroupSnapshot> list(DeviceConfig device, {String? workspaceId}) {
+  Future<ToolGroupSnapshot> list(
+    DeviceConfig device, {
+    String? workspaceId,
+    ToolControlScope scope = ToolControlScope.workspace,
+  }) {
     listCalls++;
     lastWorkspaceId = workspaceId;
+    lastScope = scope;
     final pending = pendingRead;
     if (pending != null) return pending.future;
     return Future<ToolGroupSnapshot>.value(_projection());
@@ -1024,6 +1723,10 @@ class _StubToolGroupsClient extends ToolGroupsClient {
     required String groupId,
     required bool enabled,
     String? workspaceId,
+    ToolControlScope scope = ToolControlScope.workspace,
+    String? toolId,
+    String? skillId,
+    String? connectorId,
   }) async {
     writeCalls++;
     inFlightWrites++;
@@ -1032,6 +1735,10 @@ class _StubToolGroupsClient extends ToolGroupsClient {
     }
     lastWrittenGroupId = groupId;
     lastWorkspaceId = workspaceId;
+    lastWriteScope = scope;
+    lastWrittenSkillId = skillId;
+    lastWrittenToolId = toolId;
+    lastWrittenConnectorId = connectorId;
     writtenGroupIds.add(groupId);
     writtenValues.add(enabled);
     try {

@@ -102,12 +102,25 @@ void main() {
     final payload = _payloadOf(envelope);
 
     expect(payload['request_id'], 'req-groups');
+    final groups = (payload['groups'] as List).cast<Map<String, dynamic>>();
+    // A group with no member in this scope is omitted instead of rendering an
+    // empty row, so the assertion is on the groups this runtime can offer.
     expect(
-      (payload['groups'] as List).cast<Map<String, dynamic>>().map(
-        (group) => group['id'],
-      ),
-      containsAll(ToolGroups.coreGroupIds),
+      groups.map((group) => group['id']),
+      containsAll(<String>[
+        ToolGroups.files,
+        ToolGroups.shell,
+        ToolGroups.webSearch,
+        ToolGroups.computerUse,
+        ToolGroups.planningMemory,
+        ToolGroups.skills,
+        ToolGroups.interactionSecrets,
+        ToolGroups.discovery,
+      ]),
     );
+    for (final group in groups) {
+      expect(group['tool_count'], greaterThan(0), reason: '${group['id']}');
+    }
   });
 
   test(

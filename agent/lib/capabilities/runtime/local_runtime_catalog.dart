@@ -1,4 +1,3 @@
-import 'package:sanad_agent/capabilities/discovery/discovery_bridges.dart';
 import 'package:sanad_agent/capabilities/discovery/tool_search_bridges.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
@@ -7,6 +6,7 @@ import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy_store.dart';
 import 'package:sanad_agent/capabilities/registry/tool_group_store.dart';
+import 'package:sanad_agent/capabilities/registry/tool_groups.dart';
 import 'package:sanad_agent/capabilities/secrets/user_secret_vault.dart';
 import 'package:sanad_agent/capabilities/tools/system/host_capability_discovery_tool.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
@@ -136,13 +136,9 @@ class LocalRuntimeCatalog {
     // decision so a name that reaches the executor anyway is rejected there.
     final toolGroupPolicy = await _toolGroupStore.read(workspacePath);
     registry.applyToolGroupPolicy(toolGroupPolicy);
-    // The discovery bridges are exempt from the group filter because they carry
-    // no core group; their `tool_search` spec projects the deferred set on read,
-    // so evaluating it here would simply rebuild the listing for a filter that
-    // always admits them.
-    bool allowed(BaseTool tool) =>
-        tool is DiscoveryBridge ||
-        toolGroupPolicy.allows(registry.specFor(tool));
+    bool allowed(BaseTool tool) => toolGroupPolicy.allowsSpec(
+      registry.specFor(tool),
+    );
     final pendingAttachmentPaths =
         getIt.isRegistered<AttachmentStore>() &&
             pendingAttachmentIds.isNotEmpty &&
@@ -179,7 +175,7 @@ class LocalRuntimeCatalog {
     final tools = <BaseTool>[
       buildWebSearchTool(webSearchService: _webSearchService),
       buildWebFetchTool(webFetchService: _webFetchService),
-      _buildSkillLoadTool(workspacePath),
+      _buildSkillLoadTool(workspacePath, toolGroupPolicy),
       buildAskUserTool(userInput: _userInput),
       ...buildSecretTools(
         request: request,
@@ -248,9 +244,12 @@ class LocalRuntimeCatalog {
       ),
     );
 
-    final mcpSpecs = await _mcpRuntimeManager.listToolSpecs(
+    final mcpSpecs = (await _mcpRuntimeManager.listToolSpecs(
       workspacePath: workspacePath,
-    );
+    )).where((spec) {
+      final connector = ToolGroups.connectorName(spec);
+      return connector == null || toolGroupPolicy.allowsConnector(connector);
+    }).toList(growable: false);
     // The runtime manager owns connector liveness, so its per-turn answer is
     // the authoritative offering: a connector the user removed or disabled is
     // absent from it, and the registry stops serving tools whose connector is
@@ -361,7 +360,10 @@ class LocalRuntimeCatalog {
     return workspace?['path'] as String?;
   }
 
-  BaseTool _buildSkillLoadTool(String? workspacePath) {
+  BaseTool _buildSkillLoadTool(
+    String? workspacePath,
+    ToolGroupPolicy policy,
+  ) {
     return CallbackTool(
       toolSpec: const LocalToolSpec(
         name: 'skill_load',
@@ -385,6 +387,11 @@ class LocalRuntimeCatalog {
       ),
       onExecute: (args, {context}) async {
         final skill = args['skill']?.toString() ?? '';
+        if (!policy.allowsSkill(skill)) {
+          throw StateError(
+            "Skill '${skill.trim()}' is turned off for this workspace.",
+          );
+        }
         return _workspaceRuntimeService.loadSkill(
           skill: skill,
           workspacePath: workspacePath,

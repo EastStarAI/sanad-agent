@@ -40,10 +40,11 @@ class McpServerManagementScreen extends StatefulWidget {
   final String? workspaceName;
   final bool embedded;
 
-  /// An authoritative device snapshot the host already holds.
+  /// An authoritative snapshot the host already holds.
   ///
-  /// The Connectors tab passes its device projection so opening management
-  /// without an active workspace shows the same daemon truth without a second
+  /// The Connectors tab passes its current projection (device-scoped or
+  /// workspace-scoped), read for the same scope this screen opens for, so
+  /// opening management shows the same daemon truth without a second
   /// `list_mcp_servers` round trip.
   final McpRuntimeSnapshot? initialSnapshot;
 
@@ -90,10 +91,15 @@ class _McpServerManagementScreenState extends State<McpServerManagementScreen> {
       _source = _McpConfigSource.workspace;
     }
     final initial = widget.initialSnapshot;
+    // The caller's snapshot was loaded for the same workspace this screen was
+    // opened for, so it is already the projection to show. Re-reading it would
+    // make a plain open-and-back reload the whole connectors surface.
     if (initial != null &&
-        widget.workspaceId == null &&
-        _workspaceRuntimeContext.activeWorkspace == null) {
-      _workspaceId = initial.workspaceId;
+        (widget.workspaceId != null ||
+            _workspaceRuntimeContext.activeWorkspace == null)) {
+      _workspaceId = widget.workspaceId ?? initial.workspaceId;
+      _workspaceName =
+          widget.workspaceName ?? _workspaceRuntimeContext.activeWorkspace?.name;
       _applySnapshot(initial);
       _isLoading = false;
       return;
