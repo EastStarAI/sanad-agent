@@ -1,0 +1,12 @@
+{
+  "steps": [
+    {"action": "snapshot", "fresh": true},
+    {"action": "tap", "key": "sidebar_general_settings_destination", "optional": true},
+    {"action": "tap", "key": "nav_tile_general"},
+    {"action": "wait_for", "key": "language_selector", "timeout_seconds": 10},
+    {"action": "tap", "key": "language_selector"},
+    {"action": "wait_for", "text": "هذا الجهاز", "timeout_seconds": 10},
+    {"action": "tap", "key": "language_selector"},
+    {"action": "wait_for", "text": "This device", "timeout_seconds": 10}
+  ]
+}

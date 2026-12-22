@@ -1,0 +1,16 @@
+{
+  "steps": [
+    {"action": "snapshot", "fresh": true},
+    {"action": "tap", "key": "settings_back_to_conversations_btn", "optional": true},
+    {"action": "tap", "key": "sidebar_new_conversation_btn:{{workspace_id}}", "optional": true},
+    {"action": "wait_for", "key": "chat_input", "timeout_seconds": 10},
+    {"action": "tap", "key": "model_selector_btn"},
+    {"action": "tap", "key": "{{model_option_key}}"},
+    {"action": "wait_for", "key": "chat_input", "timeout_seconds": 10},
+    {"action": "enter_text", "key": "chat_input", "text": "{{message}}"},
+    {"action": "tap", "key": "send_message_btn"},
+    {"action": "wait_for", "key": "stop_message_btn", "timeout_seconds": 60},
+    {"action": "wait_for", "key": "stop_message_btn", "absent": true, "timeout_seconds": 180},
+    {"action": "message_bodies"}
+  ]
+}
