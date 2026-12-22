@@ -972,11 +972,29 @@ owner. A terminal another writer committed first is kept and never emitted
 again, so a completion-first Stop stops only the containing turn. Nothing
 drains inside that interruption chain: a Send after the invalidation stays
 queued and the single FIFO drain at the end runs it once. Only a claimed
-reservation is projected as the running owner, and releasing it always
-recomputes the snapshot to queued or idle. The prompt-only
+reservation is projected as the running owner. An admission release recomputes
+the snapshot to queued or idle; Stop clears and publishes that state itself
+after the stopped acknowledgement. The prompt-only
 `CompactionSummarizer.summarize({prompt})` interface carries no request options,
 so the engine's checks between those passes and the coordinator's check before
 activation cover that path.
+
+The manual provider wait reuses the existing `RuntimeNotice` owner (619b1w).
+While the summary request waits for a provider slot, the waiting notice is
+attributed to the reservation: its `request_id` and `run_id` are the
+`compaction_id`, never the `compaction:<id>:<pass>:<attempt>` attempt id or a
+turn's request/run identity, and it offers `stop` and `changeProvider`. It is
+not persisted, because no turn owns it and a restart must not restore a wait
+nothing can cancel. It parks, wakes or promotes no work item: the execution
+snapshot keeps projecting the manual owner as `running`, so the Client's Stop
+action stays available. Stop cancels it like any other compaction, and the
+terminal that settles the reservation clears only that exact notice.
+`continue_with_provider` is accepted only when the arriving `request_id`
+equals both the live owner and its notice: it rewrites the session route and
+invalidates only that reservation, returning before any suspended-turn resume.
+A mismatched or stale id leaves the notice, the reservation and the route
+unchanged. An automatic compaction inside a turn keeps the turn's owner, so its
+wait and banner remain the turn's.
 
 Downgrade limit: an older Agent binary's status CHECK rejects `cancelled` rows,
 so there is no in-place downgrade. The migration widens the CHECK in place by a
@@ -1002,6 +1020,7 @@ idle|running -> compacting (in-memory barrier + durable started row)
 ```
 
 - Manual `/compact` is admitted only when the session is idle.
+- A waiting manual compaction owns the provider-wait banner (619b1w): its Stop and Change provider act on that compaction only, never on a turn.
 - Busy run returns typed `session_busy`.
 - In-flight compaction returns typed `compaction_in_progress`.
 - Auto preflight and overflow recovery keep the active work item / run authority.

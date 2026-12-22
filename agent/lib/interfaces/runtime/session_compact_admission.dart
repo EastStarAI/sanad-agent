@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:sanad_agent/core/di.dart';
+import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
 import 'package:sanad_agent/engine/context/compaction_summarizer.dart';
@@ -219,6 +220,7 @@ class SessionCompactAdmission {
       'session_id': sessionId,
       'request_id': requestId,
       'outcome': 'accepted',
+      'phase': 'admitted',
       'compaction_id': reserved.compactionId,
     };
   }
@@ -287,9 +289,11 @@ class SessionCompactAdmission {
   void _projectManualOwner(String sessionId) =>
       _executionState()?.recompute(sessionId);
 
-  /// Settles the exact owner once: clears both the owner map and its claimed
-  /// id, projects the released state, and drains only when the settlement won,
-  /// even if the projection throws.
+  /// Settles the exact owner once: clears the owner map, its claimed id and
+  /// its exact wait notice, projects on the admission release path, and drains
+  /// only when the settlement won, even if the projection throws. Stop clears
+  /// and publishes the state itself, so it calls this without draining or
+  /// projecting.
   void settleOwner(ManualCompactionReservation r, {bool drain = false}) {
     if (!identical(_owners[r.sessionId], r)) return;
     final handOff = r.isClaimable;
@@ -297,7 +301,15 @@ class SessionCompactAdmission {
     _claimedCompactionIds.remove(r.compactionId);
     final settled = r.settle();
     try {
-      _projectManualOwner(r.sessionId);
+      if (getIt.isRegistered<RuntimeRecoveryService>()) {
+        getIt<RuntimeRecoveryService>().clear(
+          r.sessionId,
+          runId: r.compactionId,
+          persist: false,
+          exactOwner: true,
+        );
+      }
+      if (drain) _projectManualOwner(r.sessionId);
     } finally {
       // An untouched terminal hands its reserved rows off once, at the normal
       // FIFO position; a Send now or Stop that cancelled first took them.

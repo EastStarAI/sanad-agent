@@ -1,7 +1,8 @@
 ---
 title: "619b1w: Provider-wait banner owned by a manual compaction"
-status: "planned"
-current_gate: "G1"
+status: "done"
+current_gate: "G2 complete"
+remaining_estimate: "0%"
 priority: "medium"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
 depends_on: "619b1 (stable manual owner and Stop)"
@@ -45,35 +46,37 @@ Split from 619b1 on 2026-12-22 because it is its own write-and-review cycle.
 
 ### G1 - Notice and exact Change provider target
 
-- [ ] **Red**, in `agent/test/interfaces/compaction_queue_integration_test.dart`:
+- [x] **Red**, in `agent/test/interfaces/compaction_queue_integration_test.dart`:
       a manual compaction in its provider wait publishes one waiting notice owned
       by the reservation, the snapshot stays `running` with `canStop`, no work
       item is parked or promoted, and the terminal clears the notice. Stop settles
       that reservation cancelled once and clears it. Change provider with its
       request id rewrites the route and cancels only that compaction; a mismatched
       or stale id is refused with notice, reservation and route unchanged.
-- [ ] **Red**, in `agent/test/interfaces/sanad_bridge_provider_test.dart`: a
+- [x] **Red**, in `agent/test/interfaces/sanad_bridge_provider_test.dart`: a
       turn-owned notice still resumes the turn; the compaction-owned path never
       calls that resume.
-- [ ] **Implement** in the existing notice owner and
+- [x] **Implement** in the existing notice owner and
       `session_recovery_command_handler.dart` (`continue_with_provider`).
-- [ ] **Green:** both files, `runtime_recovery_service_test.dart`, the guards and
+- [x] **Green:** both files, `runtime_recovery_service_test.dart`, the guards and
       `fvm dart analyze`.
 
 ### G2 - Documentation and archive
 
-- [ ] Update `docs/technical/context_compaction.md` where the contract changed.
-- [ ] Move this file to `done/` and index it in `docs/llms.txt`.
+- [x] Update `docs/technical/context_compaction.md` where the contract changed.
+- [x] Move this file to `done/` and index it in `docs/llms.txt`.
 
 ## Acceptance criteria
 
-- [ ] While a manual compaction waits for the provider, the existing banner is
+- [x] While a manual compaction waits for the provider, the existing banner is
       live; Stop cancels it; Change provider with its owner cancels only it; a
       stale action is a no-op that touches no turn.
 
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 63.2 | 15.6 | seat wait, rework round | 2 attempts; route terminal-only; seat wait 6.8m; rework round 8.9m |
+| reviewer r1 [review-243-compaction-wait-banner] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 5.9 | 4.5 | seat wait | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 60m vs 89.5m wall; lines 140 vs 704; weight 3 vs -; review rounds 1

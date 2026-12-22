@@ -366,6 +366,10 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   bool isSessionCompacting(String sessionId) =>
       _compactingSessionOwners.containsKey(sessionId);
 
+  /// The exact manual compaction owner for [sessionId], if one is live.
+  ManualCompactionReservation? manualCompactionOwner(String sessionId) =>
+      _compactingSessionOwners[sessionId];
+
   @visibleForTesting
   void debugEnterCompactionBarrier(String sessionId) {
     _compactingSessionOwners[sessionId] = ManualCompactionReservation(

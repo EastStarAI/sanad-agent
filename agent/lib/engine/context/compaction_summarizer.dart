@@ -116,10 +116,14 @@ class ProviderBackedCompactionSummarizer
     CompactionProviderRequest request,
   ) async {
     _assertRoute(request);
+    final scope = request.options.cancellationScope;
     final turnAdapter = _runtime.adapterForTurn(
       request.routeSignature,
       sessionId: request.options.sessionId ?? '',
       requestId: request.options.requestId,
+      // A standalone compaction owns no work item: its reservation run id is
+      // the wait owner, so the banner and its actions address that compaction.
+      runId: scope != null && scope.workItemId == null ? scope.runId : null,
     );
     final stopwatch = Stopwatch()..start();
     late AgentResponse response;
@@ -145,7 +149,6 @@ class ProviderBackedCompactionSummarizer
     stopwatch.stop();
     _assertRoute(request);
     // A late answer after Stop is a cancellation, never an accepted summary.
-    final scope = request.options.cancellationScope;
     if (response.finishReason == LLMFinishReason.cancelled ||
         (scope != null && !scope.isPublicationOpen)) {
       throw const CompactionCancelled();
