@@ -28,10 +28,6 @@ const Duration testAdmissionLedgerLockTimeout = Duration(seconds: 30);
 /// so a crashed waiter can never hold the head forever.
 const Duration testAdmissionLedgerPendingTtl = Duration(minutes: 10);
 
-/// How long a reservation that has not published a process group is kept
-/// before a dead owner may be reclaimed.
-const Duration testAdmissionLedgerStaleTtl = Duration(minutes: 30);
-
 /// Cap on the exponential backoff between bounded admission attempts.
 const Duration testAdmissionLedgerMaxBackoff = Duration(seconds: 8);
 
@@ -476,10 +472,9 @@ class TestAdmissionLedger {
         continue;
       }
       final owner = entry.ownerPid;
-      final stale =
-          at.difference(entry.heartbeatAt) >= testAdmissionLedgerStaleTtl;
-      if (stale &&
-          owner != null &&
+      // shortcut: dead group-less owner frees slot at once (no pgid/marker
+      // recorded); upgrade when runner/queue wire TestAdmissionGroupSupervisor.
+      if (owner != null &&
           _safeProbe(owner, group: false) == TestAdmissionProcessState.gone) {
         changed = true;
         continue;

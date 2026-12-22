@@ -301,12 +301,13 @@ void main() {
     expect(nodeSteps.last, contains('node --test test/b_test.mjs'));
   });
 
-  const pressureCapacity = TestQueueSystemCapacity(
+  // Level 4 (critical) is the level that still refuses everything.
+  const criticalCapacity = TestQueueSystemCapacity(
     cpuCores: 10,
     loadAverage: 0.1,
     freeMemoryBytes: 12 * 1024 * 1024 * 1024,
     totalMemoryBytes: 16 * 1024 * 1024 * 1024,
-    memoryPressureLevel: 2,
+    memoryPressureLevel: 4,
   );
 
   test(
@@ -339,8 +340,8 @@ void main() {
         admissionLedger: await _throwawayLedger(
           capacity: () {
             reads++;
-            // Three pressure samples, then pressure clears.
-            return reads <= 3 ? pressureCapacity : _idleCapacity;
+            // Three critical-pressure samples, then pressure clears.
+            return reads <= 3 ? criticalCapacity : _idleCapacity;
           },
           now: () => clock,
         ),
@@ -356,7 +357,7 @@ void main() {
           .where((line) => line.contains('test admission waiting'))
           .toList();
       expect(waits, isNotEmpty);
-      expect(waits.first, contains('memory-pressure-2'));
+      expect(waits.first, contains('memory-pressure-4'));
     },
   );
 
@@ -373,7 +374,7 @@ void main() {
       final logs = <String>[];
       var clock = DateTime.utc(2026, 12, 22);
       final ledger = await _throwawayLedger(
-        capacity: () => pressureCapacity,
+        capacity: () => criticalCapacity,
         now: () => clock,
       );
       final outcome = await executeTestQueueLanes(
@@ -410,7 +411,7 @@ void main() {
           .where((line) => line.contains('gave up'))
           .toList();
       expect(gaveUp, hasLength(1));
-      expect(gaveUp.single, contains('memory-pressure-2'));
+      expect(gaveUp.single, contains('memory-pressure-4'));
       expect(logs.last, contains('blocking the job instead of failing it'));
       expect(
         (await ledger.snapshot()).pending,
