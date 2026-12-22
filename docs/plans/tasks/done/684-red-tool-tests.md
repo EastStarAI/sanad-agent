@@ -48,10 +48,10 @@ room below the limit and keeps test names and assertions unchanged.
 - [x] G2.4 `lib/src/developer/developer_test_queue_lane_runners.dart` (913): the sharded package lane (dependency resolution, workspace preparation, shard plans, scratch inputs, shard listing/execution and the isolated pass) leaves to `developer_test_queue_sharded_lane.dart`.
 - [x] G2.5 `lib/src/developer/developer_test_admission_ledger.dart` (1073): the durable ledger document model (root, reservation entry, pending request, document codec) leaves to `developer_test_admission_ledger_document.dart`; process evidence probes (process state, marker-file probe, escaped-work probe) leave to `developer_test_admission_process_evidence.dart`.
 - [x] G2.6 `test/developer/sanad_dev_test_queue_performance_test.dart` (1485): each lane behaviour owns its fixture, so no fixture stays shared. The file keeps admission, supervisor and pressure (424); agent lane shards move to `test/developer/sanad_dev_test_agent_lane_shards_test.dart` (320); client lane shards to `test/developer/sanad_dev_test_client_lane_shards_test.dart` (259); sanad-dev lane selection to `test/developer/sanad_dev_test_sanad_dev_lane_selection_test.dart` (287); file-shard executor and plans to `test/developer/sanad_dev_test_shard_executor_test.dart` (229). 24 test names before and after.
-[x] G2.7 `test/developer/sanad_dev_test_runner_test.dart` (1308): the "shared test runner process probes" group leaves to `test/developer/sanad_dev_test_runner_process_probes_test.dart`.
-[x] G2.8 `test/developer/sanad_dev_test_queue_graph_test.dart` (1251): the `rebuildTestQueueGraph` group leaves to `test/developer/sanad_dev_test_queue_graph_rebuild_test.dart`; the post-advance hook group leaves to `test/developer/sanad_dev_test_queue_graph_post_advance_test.dart`.
-[x] G2.9 `test/developer/sanad_dev_test_queue_lanes_test.dart` (901): the "admission decision" group leaves to `test/developer/sanad_dev_test_admission_decision_test.dart`.
-[x] G2.10 `test/developer/sanad_dev_test_admission_ledger_test.dart` (866): shared ledger test helpers leave to `test/support/test_admission_ledger_fixtures.dart`; the fit, order and grant tests leave to `test/developer/sanad_dev_test_admission_ledger_fit_test.dart`.
+- [x] G2.7 `test/developer/sanad_dev_test_runner_test.dart` (1308): argument and state groups stay (258); queue probes leave to `test/developer/sanad_dev_test_runner_queue_probes_test.dart` (568); holder probes to `test/developer/sanad_dev_test_runner_holder_probes_test.dart` (583). Private helpers stay with their users; 27 test names unchanged.
+- [x] G2.8 `test/developer/sanad_dev_test_queue_graph_test.dart` (1251): the `rebuildTestQueueGraph` group leaves to `test/developer/sanad_dev_test_queue_graph_rebuild_test.dart`; the post-advance hook group leaves to `test/developer/sanad_dev_test_queue_graph_post_advance_test.dart`.
+- [x] G2.9 `test/developer/sanad_dev_test_queue_lanes_test.dart` (901): the "admission decision" group leaves to `test/developer/sanad_dev_test_admission_decision_test.dart`.
+- [x] G2.10 `test/developer/sanad_dev_test_admission_ledger_test.dart` (866): shared ledger test helpers leave to `test/support/test_admission_ledger_fixtures.dart`; the fit, order and grant tests leave to `test/developer/sanad_dev_test_admission_ledger_fit_test.dart`.
 
 Each gate closes when its file and every new owner are under the limit and the
 owning test files are green.
@@ -61,20 +61,18 @@ owning test files are green.
 ### G3 - Part 3: lane runs the whole tool suite
 
 - [x] The `sanad-dev` lane runs the whole `scripts/sanad_dev` test suite through the sharded path, the shorter selection is deleted, and `docs/qa_maintenance/local_test_queue_qa.md` is updated.
-- [ ] A lane selection test proves the whole suite runs, red first, with measured lane duration before and after.
-
-Blocked on G2: the whole suite is not green while the size guard fails.
+- [x] A lane selection test proves the whole suite runs, red first (`sanad-dev lane runs the whole package suite, not only the selection`: 2 of 3 fixture files before, 3 of 3 after), with measured lane duration before (137 s, 74 files, card 200) and after (103.2 s non-isolated + 6.4 s isolated, 85 files).
 
 ### G4 - Delivery
 
 - [x] `fvm dart analyze` clean in `scripts/sanad_dev/`.
-- [ ] Latest local `main` merged, tests rerun, task moved to `docs/plans/tasks/done/` with its `docs/llms.txt` line, branch pushed to `gitlab`.
+- [x] Latest local `main` merged (`15ab09f4`), tests rerun, task moved to `docs/plans/tasks/done/` with its `docs/llms.txt` line, branch pushed to `gitlab`.
 
 ## Acceptance Criteria
 
-- [ ] Every test file of `scripts/sanad_dev` is green on the branch.
-- [ ] The lane selection test proves that the whole suite runs, red first.
-- [ ] Measured lane duration before and after.
+- [x] Every test file of `scripts/sanad_dev` is green on the branch (85 files: 872 passed, 16 skipped, plus 5 isolated passed).
+- [x] The lane selection test proves that the whole suite runs, red first.
+- [x] Measured lane duration before and after.
 
 ## Definition of Done
 
