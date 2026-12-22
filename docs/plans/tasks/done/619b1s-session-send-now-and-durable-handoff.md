@@ -270,6 +270,11 @@ the expected reason before implementing.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 102.9 | 59.8 | seat wait, rework round, unclassified | 4 attempts; route terminal-only; seat wait 10.3m; rework round 47.5m; unclassified 2.1m |
+| reviewer r1 [review-224-send-now] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 13.0 | 13.9 | seat wait | route terminal-only |
+| reviewer r2 [review-224-send-now] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 11.6 | 26.1 | seat wait, rework round | route terminal-only; seat wait 0.2m; rework round 25.8m |
+| agy | gemini-helium-high (terminal) | 2.4 | 15.3 | seat wait | route terminal-only |
+| agy | gemini-helium-high (terminal) | 2.1 | 3.1 | seat wait | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 300m vs 174.8m wall; lines 750 vs 1483; weight 5 vs -; review rounds 2
