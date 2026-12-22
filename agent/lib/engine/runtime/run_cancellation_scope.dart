@@ -94,6 +94,9 @@ class RunCancellationScope {
   final String? workItemId;
   final int generation;
 
+  /// The reservation identity, present only for standalone compaction.
+  final String? compactionId;
+
   RunCancellationState _state = RunCancellationState.active;
   bool _publicationOpen = true;
   RunCancellationReason? _reason;
@@ -111,7 +114,15 @@ class RunCancellationScope {
     required this.runId,
     required this.workItemId,
     required this.generation,
-  });
+  }) : compactionId = null;
+
+  RunCancellationScope.manualCompaction({
+    required this.sessionId,
+    required String compactionId,
+  }) : runId = compactionId,
+       compactionId = compactionId,
+       workItemId = null,
+       generation = 0;
 
   RunCancellationState get state => _state;
   RunCancellationReason? get reason => _reason;

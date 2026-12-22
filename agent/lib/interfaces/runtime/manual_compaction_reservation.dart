@@ -12,11 +12,9 @@ class ManualCompactionReservation {
     required this.requestId,
     DateTime? startedAt,
   }) : startedAt = startedAt ?? DateTime.now().toUtc(),
-       cancellationScope = RunCancellationScope(
+       cancellationScope = RunCancellationScope.manualCompaction(
          sessionId: sessionId,
-         runId: compactionId,
-         workItemId: null,
-         generation: 0,
+         compactionId: compactionId,
        );
 
   /// Test seam: a reservation shaped exactly like an admitted manual owner.

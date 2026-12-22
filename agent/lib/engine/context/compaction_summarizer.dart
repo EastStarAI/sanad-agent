@@ -117,16 +117,11 @@ class ProviderBackedCompactionSummarizer
   ) async {
     _assertRoute(request);
     final scope = request.options.cancellationScope;
-    // A standalone compaction owns no work item: its reservation id owns the
-    // wait, so the banner and its actions address that compaction.
-    final compactionId = scope != null && scope.workItemId == null
-        ? scope.runId
-        : null;
     final turnAdapter = _runtime.adapterForTurn(
       request.routeSignature,
       sessionId: request.options.sessionId ?? '',
       requestId: request.options.requestId,
-      compactionId: compactionId,
+      compactionId: scope?.compactionId,
     );
     final stopwatch = Stopwatch()..start();
     late AgentResponse response;

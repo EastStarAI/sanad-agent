@@ -41,9 +41,7 @@ class RuntimeRecoveryService {
   final ProviderRateLimiter _limiter;
   final Random _random;
 
-  /// Sink for emitting notice/cleared events to clients. Called with the
-  /// transport-safe payload. The runtime wires this to the gateway.
-  final _publisher = RuntimeNoticePublisher();
+  late final _publisher = RuntimeNoticePublisher(_logger);
 
   /// Per-session active recovery state.
   final Map<String, RuntimeNotice> _active = {};

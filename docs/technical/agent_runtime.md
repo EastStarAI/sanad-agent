@@ -315,9 +315,9 @@ default notice title, message and action policy derived from the failure
 reason. `RuntimeNoticePublisher` owns delivery of one notice: the daemon log
 line, the transport-safe payload (execution revision and reason override
 included), the durable mirror, and dispatch to the attached sink. A standalone
-compaction is attributed explicitly by its reservation id (`compactionId`),
-never inferred from a partial turn owner, so a run-scoped turn wait keeps the
-session's stop token.
+compaction is attributed explicitly by the reservation id (`compactionId`)
+carried by its cancellation scope. A missing work item is not a compaction
+marker, so a run-scoped turn wait keeps the session's stop token.
 
 Temporary provider failures (`overloaded`, `providerUnavailable`, `timeout`,
 `networkError`) retry through one bounded ladder owned by

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:logging/logging.dart';
 import 'package:test/test.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_dispatch_hold_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
@@ -66,6 +67,26 @@ void main() {
   }
 
   group('RuntimeRecoveryService — notice emission', () {
+    test('runtime notice transitions keep their daemon log category', () {
+      final root = Logger.root;
+      final previousLevel = root.level;
+      root.level = Level.INFO;
+      addTearDown(() => root.level = previousLevel);
+      final records = <LogRecord>[];
+      final subscription = Logger.root.onRecord.listen(records.add);
+      addTearDown(subscription.cancel);
+      recovery.reportRateLimitWait(
+        sessionId: 's1',
+        providerInstanceId: 'p1',
+        retryAfter: const Duration(seconds: 24),
+        limit: 38,
+      );
+      final transition = records.singleWhere(
+        (record) => record.message.startsWith('RuntimeNotice [waiting]'),
+      );
+      expect(transition.loggerName, 'RuntimeRecoveryService');
+    });
+
     test(
       'reportRateLimitWait emits a waiting notice with limit + resume_at',
       () {

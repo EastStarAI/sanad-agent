@@ -11,7 +11,9 @@ import 'runtime_notice.dart';
 /// The recovery service decides *what* a notice says; this owner only decides
 /// where it goes and how it is shaped for transport.
 class RuntimeNoticePublisher {
-  final _logger = Logger('RuntimeNoticePublisher');
+  final Logger _logger;
+
+  RuntimeNoticePublisher(this._logger);
 
   /// Sink for emitting notice/cleared events to clients. Called with the
   /// transport-safe payload. The runtime wires this to the gateway.
