@@ -1,5 +1,6 @@
 import 'package:logging/logging.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
+import 'package:sanad_agent/core/provider_usage/provider_usage_service.dart';
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/capabilities/permissions/workspace_policy.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_route_preference_store.dart';
@@ -28,6 +29,7 @@ import 'package:sanad_agent/interfaces/session_payload_builder.dart';
 import '../sanad_protocol_bridge.dart';
 import 'session_history/history_row_placement.dart';
 import 'session_history/session_history_projector.dart';
+import 'support/session_provider_usage_projection.dart';
 import 'support/session_runtime_projection.dart';
 
 /// Handles session-level queries and lightweight mutations from the Sanad
@@ -51,6 +53,7 @@ class SessionQueryHandler {
   final CompactionBoundaryRepository? _compactionBoundaries;
   final SessionHistoryProjector _historyProjector;
   final SessionSearchExecutor? _searchExecutor;
+  final ProviderUsageService? _usageService;
   final SessionRuntimeProjection _runtimeProjection;
 
   static final Logger _logger = Logger('SessionQueryHandler');
@@ -69,6 +72,7 @@ class SessionQueryHandler {
     ThinkingRouteSessionSync? thinkingRouteSessionSync,
     CompactionBoundaryRepository? compactionBoundaries,
     SessionSearchExecutor? searchExecutor,
+    ProviderUsageService? usageService,
   }) : _sessionManager = sessionManager,
        _bridge = bridge,
        _broadcastFamilyEvent = broadcastFamilyEvent,
@@ -81,6 +85,7 @@ class SessionQueryHandler {
        _thinkingRouteSessionSync = thinkingRouteSessionSync,
        _compactionBoundaries = compactionBoundaries,
        _searchExecutor = searchExecutor,
+       _usageService = usageService,
        _runtimeProjection = SessionRuntimeProjection(
          sessionManager: sessionManager,
          orchestrator: orchestrator,
@@ -119,6 +124,39 @@ class SessionQueryHandler {
         error.message.toString(),
       );
     }
+  }
+
+  /// History envelope with optional explicit CLI usage enrichment.
+  ///
+  /// The plain [buildHistoryEnvelope] path performs zero provider I/O. Only a
+  /// request carrying `include_usage: true` on its runtime-state (tail) page
+  /// resolves the session's authoritative provider route and attaches the
+  /// daemon's allowlisted `provider_usage` projection. A missing session, a
+  /// non-tail page, or an error envelope is returned unchanged.
+  Future<Map<String, dynamic>> buildHistoryEnvelopeAsync(
+    CanonicalEvent event,
+  ) async {
+    final envelope = buildHistoryEnvelope(event);
+    if (event.payload['include_usage'] != true) return envelope;
+    final payload = envelope['payload'];
+    if (payload is! Map) return envelope;
+    // Only the tail page carries the session payload/runtime state; paginated
+    // older/newer pages never trigger a provider read.
+    if (!payload.containsKey('execution_snapshot')) return envelope;
+    final sessionId = event.sessionId ?? payload['session_id']?.toString();
+    if (sessionId == null || sessionId.trim().isEmpty) return envelope;
+    if (_sessionManager.getSessionRecord(sessionId.trim()) == null) {
+      return envelope;
+    }
+    final usage = await projectSessionProviderUsage(
+      usageService: _usageService,
+      sessionPayload: Map<String, dynamic>.from(payload),
+    );
+    if (usage == null) return envelope;
+    return {
+      ...envelope,
+      'payload': {...Map<String, dynamic>.from(payload), 'provider_usage': usage},
+    };
   }
 
   Map<String, dynamic> _buildHistoryErrorEnvelope(
@@ -276,6 +314,11 @@ class SessionQueryHandler {
     );
     final historyMessages = projection.messages;
     final latestContextUsage = projection.latestContextUsage;
+    final includePersistedContext =
+        event.payload['include_persisted_context'] == true;
+    final persistedContextUsage = includePersistedContext && session != null
+        ? persistedContextUsageFor(sessionMetadata)
+        : null;
 
     final placement = HistoryPagePlacement(
       persistedMessages: persistedMessages,
@@ -349,9 +392,22 @@ class SessionQueryHandler {
               ..._runtimeProjection.sessionPayloadFor(
                 session: session,
                 sessionMetadata: sessionMetadata,
-                metadataOverrides: {'context_usage': ?latestContextUsage},
+                metadataOverrides: includePersistedContext
+                    ? {'context_usage': ?persistedContextUsage}
+                    : {'context_usage': ?latestContextUsage},
               ),
-            'context_usage': ?latestContextUsage,
+            // Plain history keeps its existing enriched projection. An explicit
+            // `include_persisted_context` caller (CLI `session show`) receives
+            // the persisted metadata reading and its source marker instead of
+            // a row-derived value, so a history-row fallback can never be
+            // reported as the last persisted reading.
+            if (includePersistedContext) ...{
+              'context_usage': ?persistedContextUsage,
+              if (persistedContextUsage != null)
+                'context_usage_source': persistedContextUsageSource,
+            } else ...{
+              'context_usage': ?latestContextUsage,
+            },
             'queued_messages': queuedEvents
                 .map(
                   (e) => {

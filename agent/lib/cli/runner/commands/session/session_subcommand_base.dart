@@ -3,12 +3,8 @@ import 'dart:convert' hide json;
 import 'dart:io';
 
 import '../../../client/local_gateway_cli_client.dart';
-import '../../../client/local_gateway_client_connector.dart';
-import '../../../discovery/local_gateway_discovery.dart';
 import '../../../models/clarification_answer_payload.dart';
-import '../../../oneshot/oneshot_runner.dart';
-import '../../sanad_command.dart';
-import '../session_command.dart';
+import '../gateway_command_base.dart';
 
 /// Unwraps a correlated gateway response into its canonical payload map.
 ///
@@ -50,64 +46,12 @@ Duration? sessionAcknowledgementTimeout(String? raw) {
   return Duration(seconds: parsed);
 }
 
-abstract class SessionSubcommandBase extends SanadCommand {
-  final ClientFactory? clientFactory;
-  final LocalGatewayCliClient? clientOverride;
-
+abstract class SessionSubcommandBase extends GatewayCommandBase {
   SessionSubcommandBase({
-    this.clientFactory,
-    this.clientOverride,
+    super.clientFactory,
+    super.clientOverride,
     super.customAction,
-  }) {
-    addCommonOptions(argParser);
-  }
-
-  Future<({LocalGatewayCliClient client, bool shouldDispose})>
-  getClient() async {
-    if (clientOverride != null) {
-      return (client: clientOverride!, shouldDispose: false);
-    }
-    final parentCmd = parent;
-    if (parentCmd is SessionCommand) {
-      if (parentCmd.clientOverride != null) {
-        return (client: parentCmd.clientOverride!, shouldDispose: false);
-      }
-      if (parentCmd.clientFactory != null) {
-        final c = await parentCmd.clientFactory!(
-          urlOverride: gatewayUrl,
-          sanadHomeOverride: sanadHome,
-        );
-        return (client: c, shouldDispose: true);
-      }
-    }
-    if (clientFactory != null) {
-      final c = await clientFactory!(
-        urlOverride: gatewayUrl,
-        sanadHomeOverride: sanadHome,
-      );
-      return (client: c, shouldDispose: true);
-    }
-    final c = await LocalGatewayClientConnector.discoverAndConnect(
-      urlOverride: gatewayUrl,
-      sanadHomeOverride: sanadHome,
-    );
-    return (client: c, shouldDispose: true);
-  }
-
-  Future<T> withClient<T>(
-    Future<T> Function(LocalGatewayCliClient client) action,
-  ) async {
-    final handle = await getClient();
-    try {
-      return await action(handle.client);
-    } finally {
-      if (handle.shouldDispose) {
-        try {
-          await handle.client.dispose();
-        } catch (_) {}
-      }
-    }
-  }
+  });
 
   int reportUsage({required String? id, String? message, int exitCode = 2}) {
     if (message != null) {
@@ -182,16 +126,6 @@ abstract class SessionSubcommandBase extends SanadCommand {
       }
     }
     return null;
-  }
-
-  /// Lets endpoint resolution failures reach the top-level runner.
-  ///
-  /// Those failures are environment answers (no live runtime for the selected
-  /// Home, a foreign record, an unreachable recorded endpoint), so the runner
-  /// reports the actionable message and the configuration exit code instead of
-  /// a command-specific "failed to …" wrapper.
-  void rethrowEndpointFailure(Object error) {
-    if (error is GatewayDiscoveryException) throw error;
   }
 
   /// The clarification `answer` payload of one explicit CLI answer.
