@@ -153,3 +153,39 @@ test('a take-over adopts a terminal journal record the manifest lost', () => {
   assert.equal(ctx.manifest.tasks.turn.status, 'completed');
   assert.equal(ctx.manifest.tasks.turn.follow.active, false);
 });
+
+test('handover refuses a task whose cancellation is still in flight', () => {
+  const { runDir, paths } = makeRun([task('turn')]);
+  const ctx = makeWorker(runDir);
+  ctx.children.set('turn', { pid: 4444 });
+  ctx.transition(ctx.taskMap.get('turn'), 'running', { pid: 4444, pgid: null, sessionId: 'ses_1' });
+  ctx.manifest.tasks.turn.cancellationRequested = true;
+
+  const ack = sendHandover(ctx, paths);
+
+  assert.equal(ack.ok, false);
+  assert.match(ack.error, /task turn is still being cancelled/);
+  assert.equal(ctx.manifest.handover, undefined);
+});
+
+test('a take-over keeps a task added after start, from add or enqueue --spec', () => {
+  const { runDir, paths } = makeRun([task('a')]);
+  const ctx = makeWorker(runDir);
+  ctx.maxConcurrency = 1;
+  ctx.active = 1;
+  writeFileSync(join(paths.requests, 'req-add.req.json'), JSON.stringify({
+    id: 'req-add', type: 'add', tasks: [task('added')],
+  }));
+  writeFileSync(join(paths.requests, 'req-enq.req.json'), JSON.stringify({
+    id: 'req-enq', type: 'enqueue', spec: true, tasks: [task('specadded')],
+  }));
+  ctx.processPendingRequests();
+
+  ctx.manifest.handover = { at: '2026-12-22T09:30:00.000Z', fromPid: process.pid };
+  ctx.persist();
+  const next = createWorkerContext({ run: runDir, 'max-concurrency': '1', 'take-over': true });
+
+  assert.deepEqual(Object.keys(next.manifest.tasks).sort(), ['a', 'added', 'specadded']);
+  assert.equal(next.manifest.tasks.added.status, 'held');
+  assert.equal(next.manifest.tasks.specadded.status, 'queued');
+});

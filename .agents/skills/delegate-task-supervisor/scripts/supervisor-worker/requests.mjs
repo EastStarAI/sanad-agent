@@ -741,6 +741,11 @@ function replaceBriefArgument(args, briefPath) {
         return { ok: false, error: `handover refused: relay task ${state.id} (pid ${state.pid ?? 'none'}) owns its turn in its child process; cancel it first` };
       }
       if (!state.sessionId) return { ok: false, error: `handover refused: task ${state.id} has no recorded session id yet` };
+      // A cancellation in flight settles through the child's exit; killing it
+      // here would hand over a turn the operator already stopped.
+      if (state.cancellationRequested === true) {
+        return { ok: false, error: `handover refused: task ${state.id} is still being cancelled; wait for it to settle` };
+      }
     }
     ctx.handingOver = true;
     for (const state of live) {
@@ -782,6 +787,7 @@ function replaceBriefArgument(args, briefPath) {
         ctx.manifest.tasks[task.id] = publicTask(task, ctx.runDir, 'held');
         ctx.transition(task, 'held');
       }
+      ctx.persistTasks();
       ctx.persist();
       const addedIds = newTasks.map((t) => t.id);
       // Held tasks are reported per task too: an added task never starts until
@@ -815,6 +821,9 @@ function replaceBriefArgument(args, briefPath) {
           ctx.manifest.tasks[task.id] = publicTask(task, ctx.runDir, 'queued');
           ctx.transition(task, 'queued');
         }
+        // A take-over restores the task list from this file, so an added task
+        // that is not written here would vanish from the run.
+        ctx.persistTasks();
         ids = newTasks.map((t) => t.id);
       } else {
         ids = req.taskIds || [];
