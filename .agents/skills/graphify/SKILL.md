@@ -190,8 +190,9 @@ a parent graph is an unverified byproduct. Keep `graphify-out/` untracked.
 
 ### Roles
 
-Roles come only from the `graphify` row's `roles` record in
-`agent/external_skills.json` (D35); do not invent or repeat a role list.
+Load every skill your brief lists; this wrapper adds no role list of its own.
+The readiness rules above (pinned CLI, tools root, fresh graph) are the part
+this wrapper owns before code navigation.
 
 ### Authority
 

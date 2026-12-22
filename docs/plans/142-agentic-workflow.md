@@ -152,7 +152,8 @@ holds cards, decisions and status; each machine holds only its own disposable st
 - **D35 — Every skill names its roles.** Every skill in the repository, existing or new, records
   which roles load it (study, critic, writer, reviewer, tester, planner, coordinator, and so on),
   agreed with the owner. A skill that no role loads is removed, never kept unused. The roles table
-  and the role briefs load skills only from that record. (T10, T20)
+  lists every skill of each role and matches that record; the briefs take their list from the
+  table (D59). (T10, T20)
 
 ### Tracker access and events (owner, 2026-12-20)
 - **D36 — Tracker CLI.** Agents reach the tracker through a command-line tool generated from the
@@ -376,6 +377,12 @@ holds cards, decisions and status; each machine holds only its own disposable st
   `Decision`, so the owner sees one card per open question (owner, 2026-12-22: two cards for one decision were
   confusing). The Decision card's title is the question; its first line is a clickable reference to the task card and
   the tracker relation is set, so the owner reaches the task from the decision and back.
+- **D59 — The roles table carries the skills.** Skills are the main part of a role, so the
+  coordinator's roles table lists every skill each role loads. It replaces the earlier rule that
+  forbade a skill list in the table and the briefs. The manifests stay the matching record, and a
+  difference is fixed before dispatch. The coordinator proposes the tables (roles, skills, agents,
+  providers, environments) from the Sanad reference in the template and agrees them with the user at
+  first setup, in both modes. (owner, 2026-12-22)
 
 ## Tasks
 
