@@ -155,11 +155,7 @@ class LocalRuntimeOrchestrator {
   }) {
     final trace = TurnStageTrace.current;
     agentRunner.setTurnRequestId(request.requestId);
-    // The claimed promoted batch continues after a cancelled compaction: the
-    // queue stamped the validated daemon marker on this request.
-    if (request.metadata[compactionCancelPromotedKey] == true) {
-      agentRunner.compactionOrchestrator.armPromotedBatchContinuation();
-    }
+    _armPromotedContinuation(agentRunner, request);
     final receivedAt = _readReceivedAt(request);
     final rawAttachmentIds = request.metadata['attachment_ids'];
     final attachmentIds = rawAttachmentIds is List
@@ -246,6 +242,7 @@ class LocalRuntimeOrchestrator {
     FutureOr<void> Function(String reasoning)? onReasoningDelta,
   }) {
     agentRunner.setTurnRequestId(request.requestId);
+    _armPromotedContinuation(agentRunner, request);
     return Stream.fromFuture(
       _runtimeCatalog.buildTools(
         registry: agentRunner.registry,
@@ -353,6 +350,18 @@ class LocalRuntimeOrchestrator {
       registry: registry,
     );
     return runtimeContext;
+  }
+
+  /// The claimed promoted batch continues after a cancelled compaction: only
+  /// the daemon-validated marker on the request arms the single bypass, on the
+  /// first step and on a resume of that same step.
+  void _armPromotedContinuation(
+    AgentRunner agentRunner,
+    AgentTurnRequest request,
+  ) {
+    if (request.metadata[compactionCancelPromotedKey] == true) {
+      agentRunner.compactionOrchestrator.armPromotedBatchContinuation();
+    }
   }
 
   DateTime? _readReceivedAt(AgentTurnRequest request) {

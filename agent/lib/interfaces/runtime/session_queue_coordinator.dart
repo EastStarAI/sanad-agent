@@ -8,8 +8,8 @@ import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
-import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_send_now.dart';
+import 'promoted_batch_continuation.dart';
 import 'session_run_trace.dart';
 import 'session_turn_request_helpers.dart';
 
@@ -177,7 +177,7 @@ class SessionQueueCoordinator {
       _pendingEvents.remove(sessionId);
     }
     recordQueuedClaimTrace(trace, claimWatch, restored: nextRun.restored);
-    final promoted = _isPromotedBatchContinuation(claimed);
+    final promoted = isPromotedBatchContinuation(claimed, _getPersistedState());
     final requestMetadata =
         Map<String, dynamic>.from(nextRun.request.metadata)
           ..remove(compactionCancelPromotedKey);
@@ -193,25 +193,6 @@ class SessionQueueCoordinator {
         },
       ),
     );
-  }
-
-  /// The promoted-batch marker is trusted only with the durable promotion that
-  /// wrote it: the anchor pending steer was delivered by a Send now. Client
-  /// metadata alone never arms the continuation.
-  bool _isPromotedBatchContinuation(SessionWorkItem? claimed) {
-    if (claimed == null) return false;
-    final eventMetadata = claimed.payload['eventMetadata'];
-    if (eventMetadata is! Map ||
-        eventMetadata[compactionCancelPromotedKey] != true) {
-      return false;
-    }
-    final requestId = claimed.requestId;
-    final store = _getPersistedState();
-    if (requestId == null || store == null) return false;
-    final record = store.pendingInputs.find(claimed.sessionId, requestId);
-    return record != null &&
-        record.state == PendingSteerState.delivered &&
-        record.sendNowRequestId != null;
   }
 
   void removePendingEvents(String sessionId) {

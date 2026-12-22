@@ -19,6 +19,7 @@ import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'interrupted_tool_resolver.dart';
+import 'promoted_batch_continuation.dart';
 import 'session_run_orchestrator.dart';
 import 'session_queue_coordinator.dart';
 
@@ -515,6 +516,12 @@ class SessionRecoveryRestorer {
           metadata: Map<String, dynamic>.from(
             payload['eventMetadata'] as Map? ?? const {},
           ),
+          // A promoted batch interrupted mid-step resumes from its claimed
+          // durable row with the same single compaction bypass.
+          promotedContinuation: isPromotedBatchContinuation(
+            activeWorkItem,
+            store,
+          ),
         );
         _suspendedEvents[sessionId] = SuspendedRun(
           event: reconstructed,
@@ -781,6 +788,7 @@ class SessionRecoveryRestorer {
     String? thinkingMode,
     String? requestId,
     Map<String, dynamic>? metadata,
+    bool promotedContinuation = false,
   }) {
     // The durable event metadata keeps the ingress-stamped authority inside
     // its command payload; restore it so a recovered turn keeps its owner
@@ -792,6 +800,13 @@ class SessionRecoveryRestorer {
         (commandPayload is Map
             ? commandPayload[CommandAuthority.payloadKey]
             : null);
+    final restoredMetadata = Map<String, dynamic>.from(eventMetadata)
+      // The promoted-batch marker is daemon-owned: stored metadata alone
+      // never arms a runner.
+      ..remove(compactionCancelPromotedKey);
+    if (promotedContinuation) {
+      restoredMetadata[compactionCancelPromotedKey] = true;
+    }
     return AgentTurnRequest(
       sessionId: sessionId,
       message: message,
@@ -801,10 +816,7 @@ class SessionRecoveryRestorer {
       thinkingMode: thinkingMode,
       requestId: requestId,
       metadata: CommandAuthority.stampTurnMetadata(
-        // The promoted-batch marker is stamped again by the queue claim from
-        // the claimed durable row: stored metadata alone never arms a runner.
-        Map<String, dynamic>.from(eventMetadata)
-          ..remove(compactionCancelPromotedKey),
+        restoredMetadata,
         CommandAuthority.fromStamped(stamped),
       ),
     );

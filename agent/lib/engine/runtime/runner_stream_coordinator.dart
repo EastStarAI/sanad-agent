@@ -52,6 +52,10 @@ abstract class RunnerStreamHost {
   ToolExecutionCoordinator get toolExecutionCoordinator;
   steer_lib.SteerCoordinator get steerCoordinator;
   steer_lib.SteerCallbacks get steerCallbacks;
+
+  /// Commits buffered steers as plain user rows at a settled boundary; the
+  /// single delivery owner shared with the compaction paths.
+  int deliverPendingSteersAtCompactionBoundary();
   ToolExecutionCallbacks get toolCallbacks;
   RunCancellationScope? get cancellationScope;
   bool shouldParallelizeToolBatch(List<ToolCall> toolCalls);
@@ -420,12 +424,7 @@ class RunnerStreamCoordinator {
     // buffered steer through the existing delivery transaction at this valid
     // boundary before the single ordinary request, then rebuild the projection
     // so it is carried exactly once instead of waiting through an answer.
-    if (promotedStep &&
-        host.steerCoordinator.hasPendingSteers &&
-        host.steerCoordinator.appendPendingSteersAsUserRows(
-              host.steerCallbacks,
-            ) >
-            0) {
+    if (promotedStep && host.deliverPendingSteersAtCompactionBoundary() > 0) {
       effectiveHistory = continuation.withLeakInstruction(
         await host.prepareProviderHistory(
           runtimeSystemPrompt: runtimeSystemPrompt,
@@ -713,14 +712,6 @@ class RunnerStreamCoordinator {
             refreshedRouting.model != previousModel;
         if (routeChanged) {
           finalizeMissingUnlessRecorded('route_failover');
-        }
-        if (host.recoveryCoordinator.overflowCompactionSettled &&
-            host.steerCoordinator.hasPendingSteers) {
-          // A settled overflow compaction is the valid boundary: commit the
-          // buffered steer before the retry's projection is rebuilt.
-          host.steerCoordinator.appendPendingSteersAsUserRows(
-            host.steerCallbacks,
-          );
         }
         try {
           effectiveHistory = continuation.withLeakInstruction(

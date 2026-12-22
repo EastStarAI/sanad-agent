@@ -91,6 +91,10 @@ abstract class RunnerRecoveryHost {
   /// Whether the current logical model step is the first step of a promoted
   /// batch: it is dispatched un-compacted and stops honestly on hard overflow.
   bool get promotedBatchStep;
+
+  /// Commits buffered steers as plain user rows at a settled compaction
+  /// boundary; the single delivery owner shared with preflight compaction.
+  int deliverPendingSteersAtCompactionBoundary();
 }
 
 /// Coordinates runtime error handling, automatic failover, retry budgets,
@@ -99,10 +103,6 @@ class RunnerRecoveryCoordinator {
   final RunnerRecoveryHost host;
   final Logger _logger;
   bool overflowCompactionRetried = false;
-
-  /// Whether the last handled failure settled an overflow compaction: the
-  /// only valid post-compaction boundary for committing pending steers.
-  bool overflowCompactionSettled = false;
 
   RunnerRecoveryCoordinator(this.host, {Logger? logger})
     : _logger = logger ?? Logger('RunnerRecoveryCoordinator');
@@ -402,7 +402,6 @@ class RunnerRecoveryCoordinator {
     List<Message>? failedProviderProjection,
     List<ToolSchema>? failedProviderTools,
   }) async {
-    overflowCompactionSettled = false;
     if (error is RateLimitCancelled ||
         error is ProviderRequestCancelledException ||
         error is ImageProcessingCancelled) {
@@ -578,7 +577,7 @@ class RunnerRecoveryCoordinator {
             );
             if (outcome?.status == CompactionStatus.completed) {
               host.refreshCanonicalHistoryAfterCompaction();
-              overflowCompactionSettled = true;
+              host.deliverPendingSteersAtCompactionBoundary();
               return true;
             }
             if (outcome?.status == CompactionStatus.cancelled) {

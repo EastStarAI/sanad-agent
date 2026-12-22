@@ -1738,6 +1738,10 @@ class AgentRunner with ModelStepImagePreparationHost
   steer_lib.SteerCallbacks get steerCallbacks => RunnerSteerCallbacks(this);
 
   @override
+  int deliverPendingSteersAtCompactionBoundary() =>
+      _steerCoordinator.appendPendingSteersAsUserRows(steerCallbacks);
+
+  @override
   FutureOr<void> Function(Message)? get onRootMessageCommitted =>
       _onRootMessageCommitted;
 
