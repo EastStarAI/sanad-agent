@@ -81,6 +81,8 @@ repository instead of `test-queue is empty.`
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---:|---:|---|---|
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 11.7 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-206-queue-root] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 1.7 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 30m vs 13.8m wall; lines 70 vs 168; weight 2 vs -; review rounds 1
