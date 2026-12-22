@@ -93,29 +93,29 @@ failure shows nothing.
 - [x] Write this task file with `base_branch: main`, `merge_into: main`.
 
 ### G1 - Client repair
-- [ ] `StandaloneDaemonController.restartDaemon` waits for health with a
+- [x] `StandaloneDaemonController.restartDaemon` waits for health with a
       bounded probe schedule whose first probe is past the old process's exit,
       then starts the registered service once, then waits again; it returns the
       final outcome. The restart POST is a test seam.
-- [ ] `SourceDaemonController.restartDaemon` uses the same bounded wait.
-- [ ] `GatewayConnectionCubit.restartLocalGateway` returns that outcome.
-- [ ] Both restart actions show one localized message when it is false.
+- [x] `SourceDaemonController.restartDaemon` uses the same bounded wait.
+- [x] `GatewayConnectionCubit.restartLocalGateway` returns that outcome.
+- [x] Both restart actions show one localized message when it is false.
 
 ### G2 - Tests and docs
-- [ ] Controller tests: accepted restart recovers; no recovery starts the
-      service exactly once; fallback recovers; rejected request fails without a
-      start; failed fallback fails without a loop.
-- [ ] Message tests: shown once on failure, never on success.
-- [ ] Correct `docs/technical/client_local_daemon_control.md`.
+- [x] Controller tests: accepted restart recovers; no recovery starts the
+      service exactly once; fallback recovers; a refused request while the
+      Agent runs is reported as running, without a start (review); failed fallback fails without a loop.
+- [x] Message tests: shown once on failure, never on success.
+- [x] Correct `docs/technical/client_local_daemon_control.md`.
 
 ## Acceptance criteria
 
-- [ ] A Client-requested restart ends with the Agent running or exactly one
+- [x] A Client-requested restart ends with the Agent running or exactly one
       localized message.
-- [ ] A normal stop stays stopped, and a failed start never loops.
-- [ ] The `sanad-dev restart agent` task-continuation path is untouched.
-- [ ] The exit decision stays `0` restart, `123` stop, update unchanged.
-- [ ] Affected tests and analyzers pass once; local commit, no push.
+- [x] A normal stop stays stopped, and a failed start never loops.
+- [x] The `sanad-dev restart agent` task-continuation path is untouched.
+- [x] The exit decision stays `0` restart, `123` stop, update unchanged.
+- [x] Affected tests and analyzers pass once; local commit, no push.
 
 ## Verification
 
