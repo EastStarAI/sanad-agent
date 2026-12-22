@@ -1,8 +1,8 @@
 ---
 title: "619b1p: Runner continuation after a promoted batch — marker consumption, no compaction bounce, hard overflow, in-turn no-click delivery"
-status: "planned"
-current_gate: "Not started"
-remaining_estimate: "100%"
+status: "in progress"
+current_gate: "G2"
+remaining_estimate: "75%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
 depends_on: "619b1s"
@@ -86,15 +86,19 @@ the expected reason before implementing.
 
 ### G1 — Baseline
 
-- [ ] Merge 619b1s into the task branch; confirm the marker key
+- [x] Merge 619b1s into the task branch; confirm the marker key
       `compaction_cancel_promoted`, its durable metadata location, and the
-      claim/restore path.
-- [ ] Run unchanged
+      claim/restore path. (Already an ancestor at 537448e8e: the marker is
+      stamped at `agent/lib/evolution/db/runtime/pending_steer_send_now_coordinator.dart`
+      on the promoted work item's `payload['eventMetadata']`; the queue claims
+      that row and `SessionRecoveryRestorer` restores the request from the same
+      payload.)
+- [x] Run unchanged
       `agent/test/engine/runtime/compaction_preflight_integration_test.dart`,
       `compaction_overflow_recovery_test.dart` and
       `agent/test/engine/steer_coordinator_test.dart`; record the green
-      baseline.
-- [ ] **Commit:** `chore(619b1p): sync the promoted-batch baseline`.
+      baseline. (53 tests passed, 11.4s.)
+- [x] **Commit:** `chore(619b1p): sync the promoted-batch baseline`.
 
 ### G2 — Marker consumption and no compaction bounce
 
