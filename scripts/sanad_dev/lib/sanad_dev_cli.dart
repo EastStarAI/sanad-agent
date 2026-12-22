@@ -45,6 +45,8 @@ part 'src/developer/developer_test_admission.dart';
 part 'src/developer/developer_test_admission_capacity.dart';
 part 'src/developer/developer_test_admission_group.dart';
 part 'src/developer/developer_test_admission_ledger.dart';
+part 'src/developer/developer_test_admission_ledger_document.dart';
+part 'src/developer/developer_test_admission_process_evidence.dart';
 part 'src/developer/developer_test_runner_arguments.dart';
 part 'src/developer/developer_test_runner_cli.dart';
 part 'src/developer/developer_test_runner_holder.dart';
