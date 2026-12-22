@@ -278,6 +278,78 @@ void main() {
     verifyNever(sessions.getSession(any));
   });
 
+  test(
+    'explicit persisted context reports the metadata map, never a row-derived value',
+    () {
+      when(sessions.getPersistedMessagePage(
+        any,
+        limit: anyNamed('limit'),
+        cursor: anyNamed('cursor'),
+        anchorRowId: anyNamed('anchorRowId'),
+      )).thenAnswer((invocation) {
+        return SessionHistoryPage(
+          messages: [
+            PersistedMessage(
+              rowId: 12,
+              message: Message(
+                role: MessageRole.assistant,
+                content: 'row-derived answer',
+                metadata: const {
+                  'message_id': 'm-a2',
+                  'turn_id': 'turn-2',
+                  'context_usage': {
+                    'input_tokens': 999,
+                    'context_window_tokens': 1000,
+                  },
+                },
+              ),
+            ),
+          ],
+          hasMore: false,
+          nextCursor: null,
+          historyRevision: 7,
+        );
+      });
+
+      final plain = history(session.sessionId, payload: {'limit': 1});
+      expect((plain['context_usage'] as Map)['input_tokens'], 120);
+
+      final persisted = history(
+        session.sessionId,
+        payload: {'limit': 1, 'include_persisted_context': true},
+      );
+      final persistedUsage = Map<String, dynamic>.from(
+        persisted['context_usage'] as Map,
+      );
+      expect(persistedUsage['input_tokens'], 120);
+      expect(persistedUsage['total_tokens'], 125);
+      expect(persisted['context_usage_source'], 'persisted_metadata');
+      final metadata = Map<String, dynamic>.from(
+        persisted['metadata'] as Map,
+      );
+      expect(
+        (metadata['context_usage'] as Map)['input_tokens'],
+        120,
+        reason: 'the session metadata override must carry the persisted map',
+      );
+    },
+  );
+
+  test(
+    'explicit persisted context omits the value when metadata has none',
+    () {
+      when(sessions.getSessionMetadata(any)).thenReturn(
+        const <String, dynamic>{'workspace_name': 'Workspace'},
+      );
+      final persisted = history(
+        session.sessionId,
+        payload: {'limit': 1, 'include_persisted_context': true},
+      );
+      expect(persisted.containsKey('context_usage'), isFalse);
+      expect(persisted.containsKey('context_usage_source'), isFalse);
+    },
+  );
+
   test('missing session still answers an empty tail without hydration', () {
     final payload = history('missing-session');
     expect(payload['messages'], isEmpty);

@@ -22,8 +22,11 @@ import 'dart:math';
 import 'package:logging/logging.dart';
 
 import '../provider_runtime/provider_instance_repository.dart';
+import '../provider_runtime/secret_record.dart';
 import '../provider_runtime/secret_store.dart';
 import 'provider_usage_adapter.dart';
+import 'provider_usage_cli_contract.dart';
+import 'provider_usage_cli_reader.dart';
 import 'provider_usage_models.dart';
 
 /// Injectable factory for producing a fresh HTTP client per usage fetch. The
@@ -37,15 +40,35 @@ class ProviderUsageService {
     required SecretStore secretStore,
     required ProviderUsageRegistry registry,
     required UsageHttpClientFactoryFn httpClientFactory,
+    DateTime Function()? now,
+    Duration cliDeadline = providerUsageCliDeadline,
+    Duration freshness = providerUsageCliFreshness,
+    int maxConcurrentCliReads = providerUsageCliMaxConcurrentReads,
+    int maxCachedInstances = providerUsageCliMaxCachedInstances,
   }) : _instanceRepository = instanceRepository,
        _secretStore = secretStore,
        _registry = registry,
-       _httpClientFactory = httpClientFactory;
+       _httpClientFactory = httpClientFactory,
+       cliReader = ProviderUsageCliReader(
+         instanceRepository: instanceRepository,
+         secretStore: secretStore,
+         registry: registry,
+         httpClientFactory: httpClientFactory,
+         now: now,
+         deadline: cliDeadline,
+         freshness: freshness,
+         maxConcurrentReads: maxConcurrentCliReads,
+         maxCachedInstances: maxCachedInstances,
+       );
 
   final ProviderInstanceRepository _instanceRepository;
   final SecretStore _secretStore;
   final ProviderUsageRegistry _registry;
   final UsageHttpClientFactoryFn _httpClientFactory;
+
+  /// Daemon-owned live CLI usage read, last-good cache, and allowlisted
+  /// projection (Task 662). Shared by `session show` and `providers usage`.
+  final ProviderUsageCliReader cliReader;
   final _log = Logger('ProviderUsageService');
   final Map<String, ProviderUsageResetResult> _idempotency = {};
   final Map<String, Future<ProviderUsageResetResult>> _inFlightResets = {};
@@ -75,7 +98,20 @@ class ProviderUsageService {
       return ProviderUsageResult.unsupported(instanceId)..requestId = requestId;
     }
 
-    final credential = _secretStore.read(instanceId);
+    final SecretRecord? credential;
+    try {
+      credential = _secretStore.read(instanceId);
+    } catch (_) {
+      // A credential/config lookup failure is typed and contained; the real
+      // exception value may echo secrets and never reaches a message or log.
+      _log.fine('Usage credential lookup failed for instance $instanceId');
+      return ProviderUsageResult.failed(
+        instanceId,
+        ProviderUsageCliProjection.messageForFailure(
+          ProviderUsageCliProjection.failureFailed,
+        ),
+      )..requestId = requestId;
+    }
     final baseUrl = instance.effectiveBaseUrl ?? '';
 
     final context = ProviderUsageContext(
@@ -94,10 +130,22 @@ class ProviderUsageService {
       )..requestId = requestId;
     }
 
+    final epoch = cliReader.epochOf(instanceId);
+    final sequence = cliReader.beginPublication(instanceId);
     try {
-      final snapshot = await adapter.fetch(context);
+      final snapshot = await cliReader.runClientFetch(
+        () => adapter.fetch(context),
+      );
+      cliReader.publish(
+        instance,
+        snapshot,
+        anchorEpoch: epoch,
+        publicationSequence: sequence,
+      );
       return ProviderUsageResult.available(snapshot)..requestId = requestId;
     } on ProviderUsageAuthException catch (e) {
+      // Typed adapter messages are display-safe by construction; only the
+      // credential lookup and unexpected catches above stay generic.
       return ProviderUsageResult.authRequired(instanceId, e.message)
         ..requestId = requestId;
     } on ProviderUsageUnavailableException catch (e) {
@@ -106,16 +154,25 @@ class ProviderUsageService {
     } on ProviderUsageException catch (e) {
       return ProviderUsageResult.failed(instanceId, e.message)
         ..requestId = requestId;
-    } catch (e) {
-      _log.warning(
-        'Unexpected usage fetch failure for instance $instanceId: $e',
-      );
+    } catch (_) {
+      _log.fine('Usage fetch failed for instance $instanceId');
       return ProviderUsageResult.failed(
         instanceId,
-        'Usage information could not be loaded.',
+        ProviderUsageCliProjection.messageForFailure(
+          ProviderUsageCliProjection.failureFailed,
+        ),
       )..requestId = requestId;
     }
   }
+
+  /// Daemon-owned bounded live usage read for the CLI surfaces (Task 662).
+  ///
+  /// Returns the allowlisted CLI projection: `available` (live or last-good
+  /// cached), `unsupported` (absent/deleted instance or adapter-less
+  /// template), or `not_fetched` (typed live failure with no reading). Never
+  /// throws and never touches instance readiness or model execution.
+  Future<Map<String, dynamic>> readCliUsage(String instanceId) =>
+      cliReader.read(instanceId);
 
   /// Performs a fresh preflight and consumes at most one reset credit.
   ///
@@ -236,7 +293,17 @@ class ProviderUsageService {
       }
     }
 
-    final credential = _secretStore.read(instanceId);
+    final SecretRecord? credential;
+    try {
+      credential = _secretStore.read(instanceId);
+    } catch (_) {
+      return ProviderUsageResetResult(
+        status: ProviderUsageResetStatus.failed,
+        providerInstanceId: instanceId,
+        requestId: requestId,
+        message: 'Reset could not be completed. Please try again.',
+      );
+    }
     final context = ProviderUsageContext(
       instanceId: instanceId,
       templateId: instance.templateId,
@@ -251,6 +318,11 @@ class ProviderUsageService {
         idempotencyKey: idempotencyKey,
         creditId: creditId,
       );
+      if (mutation.status == ProviderUsageResetStatus.reset) {
+        // An effective reset invalidates the pre-reset reading; the refresh
+        // below repopulates it only on a valid success.
+        cliReader.invalidate(instanceId);
+      }
       ProviderUsageSnapshot? refreshed;
       var refreshFailed = false;
       if (mutation.status == ProviderUsageResetStatus.reset ||
