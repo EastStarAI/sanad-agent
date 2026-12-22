@@ -3,17 +3,17 @@ import 'package:sanad_agent/core/models/tool_execution_result.dart';
 
 /// The typed result of a tool call that cannot run.
 ///
-/// Two cases reach this owner: a name the registry does not offer, and a tool
-/// whose group is switched off for the workspace. The second is a policy
-/// rejection, so it is reported as `permission_denied` with the group that
-/// removed the tool instead of a generic failure — the call is refused, not
-/// attempted.
+/// Two cases reach this owner: a name the registry does not know, and a tool
+/// the turn refuses for policy (a group switched off, a connector tool narrowed
+/// off, or a registered connector tool no longer offered). The second is a
+/// policy rejection, so it is reported as `permission_denied` with the named
+/// reason instead of a generic failure — the call is refused, not attempted.
 class ToolRejection {
   const ToolRejection._();
 
   static ToolExecutionResult forCall(ToolsRegistry registry, String name) {
-    final blockedReason = registry.blockedReason(name);
-    if (blockedReason == null) {
+    final refusalReason = registry.refusalReason(name);
+    if (refusalReason == null) {
       return ToolExecutionResult.text(
         'Error: Tool $name not found',
         isError: true,
@@ -21,7 +21,7 @@ class ToolRejection {
       );
     }
     return ToolExecutionResult.text(
-      'Error: $blockedReason',
+      'Error: $refusalReason',
       isError: true,
       errorCode: ToolResultErrorCode.permissionDenied,
     );

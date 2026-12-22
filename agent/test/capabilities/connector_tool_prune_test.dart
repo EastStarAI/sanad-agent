@@ -165,12 +165,16 @@ void main() {
 
       final described = await session.describe('mcp__github__create_issue');
       expect(described.isError, isTrue);
-      expect(described.errorCode, ToolResultErrorCode.notFound);
+      expect(described.errorCode, ToolResultErrorCode.permissionDenied);
+      expect(described.displayText, contains('no longer offered'));
+      expect(described.displayText, contains('github'));
+      expect(described.displayText, isNot(contains('input_schema')));
 
       final called = await session.call('mcp__github__create_issue');
       expect(called.isError, isTrue);
-      expect(called.errorCode, ToolResultErrorCode.notFound);
-      expect(called.displayText, contains('is not registered in this turn'));
+      expect(called.errorCode, ToolResultErrorCode.permissionDenied);
+      expect(called.displayText, contains('no longer offered'));
+      expect(called.displayText, contains('github'));
       expect(connector.calls, 0);
 
       // A name the registry does not serve is never wrapped for the bridge.
@@ -299,7 +303,9 @@ void main() {
           .getTool(ReservedToolNames.call)!
           .executeResult({'name': 'mcp__github__create_issue'});
       expect(called.isError, isTrue);
-      expect(called.errorCode, ToolResultErrorCode.notFound);
+      expect(called.errorCode, ToolResultErrorCode.permissionDenied);
+      expect(called.displayText, contains('no longer offered'));
+      expect(called.displayText, contains('github'));
     });
 
     test('keeps naming them while the connector is offered', () async {

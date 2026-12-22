@@ -262,6 +262,23 @@ class ToolGroups {
     return name;
   }
 
+  /// Splits a namespaced connector tool name (`mcp__<server>__<tool>`) into
+  /// its connector and raw tool names, or `null` when it is not one.
+  ///
+  /// A per-turn registry classifies a connector tool the turn withheld before
+  /// it was ever registered, so this is the same mapping [connectorToolName]
+  /// reads from a live spec without needing one.
+  static ({String connector, String tool})? parseConnectorToolName(String name) {
+    final trimmed = name.trim();
+    if (!trimmed.startsWith('mcp__')) return null;
+    final segments = trimmed.split('__');
+    if (segments.length < 3) return null;
+    final connector = segments[1].trim();
+    final tool = segments.sublist(2).join('__').trim();
+    if (connector.isEmpty || tool.isEmpty) return null;
+    return (connector: connector, tool: tool);
+  }
+
   /// The agent-owned group [spec] belongs to, or `null` for a connector tool.
   ///
   /// A name the Agent recognizes wins over its broad category; otherwise the

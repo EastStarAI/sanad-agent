@@ -161,6 +161,18 @@ path narrows what the model sees but never restores what was disabled:
   it with the same named `permission_denied` reason the executor reports;
 - `ToolsRegistry.resolveExecution` returns no resolution for a blocked name, so a call
   by the tool's own name is refused by policy instead of being wrapped for the bridge.
+-
+A connector tool narrowed off by the tool-control document (global baseline or
+workspace narrowing, including the connector master switch) is refused the same
+way even when the turn withheld it before registration: the registry classifies
+its namespaced `mcp__<connector>__<tool>` name against the policy, so
+`tool_describe`, `tool_call`, and the direct-call rejection return
+`ToolResultErrorCode.permissionDenied` with the tool and connector named, never
+`not_found`. A registered connector tool the turn's connector offering no longer
+offers (removed, disabled, or excluded by configuration) is also refused as a
+named `permission_denied` instead of `not_found`. Ordinary unknown names stay
+`not_found`; refusing opens no connector connection and produces zero connector
+`tools/call` traffic.
 
 A plugin tool is the case where both rules meet: plugins are deferred by
 source, and a plugin that declares a core category is subject to that
@@ -284,7 +296,14 @@ in the Client.
 - `agent/test/capabilities/tool_group_deferred_path_test.dart` — group policy and the
   deferred discovery path compose: a switched-off group removes a deferred tool from
   search, describe, call, and routing with the named `permission_denied` reason, and
-  switching it back on restores the path in the same registry.
+  switching it back on restores the path in the same registry. Connector tools
+  narrowed off globally or per workspace — including a turn that withheld them before
+  registration and a switched-off connector master — refuse `tool_describe`,
+  `tool_call`, and the direct-call rejection with named `permission_denied`, never
+  `not_found`, while unknown names stay `not_found` with zero connector calls.
+- `agent/test/capabilities/connector_tool_prune_test.dart` — a connector tool withdrawn
+  from the turn's connector offering leaves the listing, search, describe, and call
+  with a named `permission_denied` refusal instead of `not_found`.
 - `agent/test/capabilities/mcp_runtime_manager_test.dart` — a disabled connector tool
   stays disabled after the server reconnects.
 - `agent/test/interfaces/tool_groups_command_handler_test.dart` — the protocol

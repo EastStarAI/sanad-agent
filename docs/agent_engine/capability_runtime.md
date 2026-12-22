@@ -133,9 +133,12 @@ The registry never unregisters a live tool, so `McpRuntimeManager.listToolSpecs`
 — the same per-turn answer the turn registers connector tools from — is recorded
 as that turn's connector offering, and the deferred listing, the search index,
 `tool_describe`, `tool_call`, and call resolution all stop serving a connector
-tool outside it. A call to a withdrawn name fails closed with the ordinary
-`not_found` result, exactly as an unregistered name does, and a plugin tool is
-never withdrawn because no runtime manager owns it.
+tool outside it. A call to a withdrawn or disabled connector tool fails closed
+with a typed `permission_denied` refusal naming the tool and connector, never
+`not_found` — whether the turn registered it before narrowing or withheld it
+before registration — and refusing opens no connector connection. Ordinary
+unknown names still answer `not_found`, and a plugin tool is never withdrawn
+because no runtime manager owns it.
 
 The payload array has one order, and the projection owns it rather than
 registration: `payloadTools` returns names ascending with the three bridges
@@ -193,8 +196,12 @@ switched off is withheld from the payload *and* absent from the deferred set, so
 the deferred path can narrow what the model sees but never resurrect what was
 disabled: `tool_search` does not list it, `tool_describe` and `tool_call` refuse
 it with the same named permission denial the executor reports, and a call by its
-own name is refused by policy instead of being wrapped for the bridge. Switching
-a group off therefore stays effective whether the model reaches the tool
+own name is refused by policy instead of being wrapped for the bridge. A
+disabled connector tool follows the same rule even when the turn withheld it
+before registration: `tool_search` withholds it, `tool_describe`, `tool_call`,
+and the direct-call rejection refuse it with named `permission_denied`, never
+`not_found`, and the refusal makes zero connector calls. Switching a group or
+connector tool off therefore stays effective whether the model reaches the tool
 directly or through discovery.
 
 ## Tool Output Budgets

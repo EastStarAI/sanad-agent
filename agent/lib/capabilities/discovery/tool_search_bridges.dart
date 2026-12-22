@@ -42,16 +42,18 @@ ToolExecutionResult? _discoveryDisabled(ToolsRegistry registry) {
 
 /// The bridge result for a [name] the registry does not serve this turn.
 ///
-/// A name a tool group switched off is refused with the group that removed it,
-/// so the model can tell a policy refusal from a mistyped or vanished tool;
-/// every other unserved name stays an ordinary not-found. The registry filters a
-/// blocked name out of its lookups, so this classification has to happen from
-/// the stored reason before the lookup, not from the lookup's absence.
+/// A name a tool group or connector policy switched off, or a registered
+/// connector tool its runtime no longer offers, is refused with the named
+/// permission denial so the model can tell a policy refusal from a mistyped or
+/// vanished tool; every other unserved name stays an ordinary not-found. The
+/// registry filters a blocked name out of its lookups, so this classification
+/// has to happen from the stored reason before the lookup, not from the
+/// lookup's absence.
 ToolExecutionResult _unavailable(String name, ToolsRegistry registry) {
-  final blockedReason = registry.blockedReason(name);
-  if (blockedReason != null) {
+  final refusalReason = registry.refusalReason(name);
+  if (refusalReason != null) {
     return ToolExecutionResult.text(
-      'Error: $blockedReason',
+      'Error: $refusalReason',
       isError: true,
       errorCode: ToolResultErrorCode.permissionDenied,
     );

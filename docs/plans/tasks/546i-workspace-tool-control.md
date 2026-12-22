@@ -63,6 +63,19 @@ inspected page owns, and no scope can widen another.
 - **Group switches do not rewrite member state.** Turning a group off leaves
   each member's remembered key alone, so turning it back on restores exactly
   the members that were on.
+- **Disabled connector tools refuse with named `permission_denied`, never
+  `not_found` (owner decision 2026-12-22, replacing the accepted deviation).**
+  A connector tool disabled by the tool-control document — global baseline
+  narrowing, workspace narrowing, the connector master switch, or a known
+  connector config exclusion — is withheld from `tool_search` listings and
+  results and refused by `tool_describe`, `tool_call`, and the direct-call
+  rejection path with `ToolResultErrorCode.permissionDenied` and a named
+  message. This holds whether the turn registered the tool before narrowing or
+  withheld it before registration. Ordinary unknown tool names stay
+  `not_found`; refusing never opens a connector connection and produces zero
+  connector `tools/call` traffic; connector config, `disabledTools`,
+  `toolSelection`, credentials, and OAuth are never mutated; no config or
+  secret value appears in the refusal.
 
 ## Workstreams
 
@@ -107,6 +120,13 @@ inspected page owns, and no scope can widen another.
 - [x] **G6 Focused verification:** agent and client analyzers + focused tests
   below pass; no full suite, no allowlist/ratchet raises; commit and push the
   task branch fast-forward.
+- [x] **G7 Refusal typing (owner decision 2026-12-22):** disabled connector
+  tools stay withheld from catalog/search and are refused with named
+  `permission_denied` in deferred describe/call and direct rejection — never
+  `not_found` — whether registered before narrowing or withheld before
+  registration; global-off, workspace narrowing, connector master, and known
+  config exclusion all refuse; unknown names stay `not_found`; zero connector
+  calls on refusal; focused tests cover all of these.
 
 ### Acceptance criteria
 - Opening any connector group in Tools (device and workspace) lists its tools
@@ -122,6 +142,8 @@ inspected page owns, and no scope can widen another.
 - `agent/test/capabilities/tool_group_store_test.dart`
 - `agent/test/capabilities/tool_group_enforcement_test.dart`
 - `agent/test/capabilities/tool_group_deferred_path_test.dart`
+- `agent/test/capabilities/connector_tool_prune_test.dart`
+- `agent/test/capabilities/discovery/tool_search_bridges_test.dart`
 - `agent/test/capabilities/mcp_runtime_manager_test.dart`
 - `agent/test/interfaces/tool_groups_command_handler_test.dart`
 - `agent/test/interfaces/platforms/sanad_gateway/tool_groups_local_daemon_dispatch_test.dart`

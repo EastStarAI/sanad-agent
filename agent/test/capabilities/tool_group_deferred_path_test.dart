@@ -84,8 +84,11 @@ class _RecordingTool extends SpecBackedTool {
 }
 
 class _Fixture {
-  _Fixture({ToolGroupPolicy policy = ToolGroupPolicy.empty}) {
-    startTurn(policy);
+  _Fixture({
+    ToolGroupPolicy policy = ToolGroupPolicy.empty,
+    bool registerConnector = true,
+  }) {
+    startTurn(policy, registerConnector: registerConnector);
   }
 
   final ToolsRegistry registry = ToolsRegistry();
@@ -95,10 +98,13 @@ class _Fixture {
   /// One turn, assembled in runtime order: the workspace policy the settings
   /// document produced, then the tools, then the bridges that read the deferred
   /// set this turn withheld.
-  void startTurn(ToolGroupPolicy policy) {
+  ///
+  /// [registerConnector] is false for a fresh turn whose connector tool the
+  /// catalog withheld before registration.
+  void startTurn(ToolGroupPolicy policy, {bool registerConnector = true}) {
     registry.applyToolGroupPolicy(policy);
     registry.registerTool(plugin);
-    registry.registerTool(connector);
+    if (registerConnector) registry.registerTool(connector);
     registry.registerTools(buildToolSearchBridges(registry: registry));
   }
 
@@ -337,6 +343,138 @@ void main() {
       );
       expect(resolution?.isRouted, isTrue);
       expect((await fixture.search('audit page')).isError, isFalse);
+    });
+
+    test(
+      'a globally narrowed connector tool withheld before registration still '
+      'refuses with named permission_denied',
+      () async {
+        final fixture = _Fixture(
+          policy: ToolGroupPolicy.empty.withConnectorTool(
+            'github',
+            'create_issue',
+            enabled: false,
+          ),
+          registerConnector: false,
+        );
+
+        expect(
+          fixture.registry.deferredSpecs.map((spec) => spec.name),
+          isNot(contains(_connectorSpec.name)),
+        );
+        expect(fixture.searchDescription, isNot(contains('create_issue')));
+        final search = await fixture.search('issue');
+        expect(
+          fixture.searchResultNames(search.displayText),
+          isNot(contains(_connectorSpec.name)),
+        );
+
+        for (final result in [
+          await fixture.describe(_connectorSpec.name),
+          await fixture.call(_connectorSpec.name, {'title': 'Never created'}),
+          ToolRejection.forCall(fixture.registry, _connectorSpec.name),
+        ]) {
+          expect(result.isError, isTrue);
+          expect(result.errorCode, ToolResultErrorCode.permissionDenied);
+          expect(result.displayText, contains('create_issue'));
+          expect(result.displayText, contains('github'));
+          expect(result.errorCode, isNot(ToolResultErrorCode.notFound));
+          expect(result.displayText, isNot(contains('is not registered')));
+        }
+        expect(
+          fixture.registry.getSpec(_connectorSpec.name),
+          isNull,
+        );
+        expect(
+          fixture.registry.resolveExecution(_connectorSpec.name, const {}),
+          isNull,
+        );
+        expect(fixture.connector.calls, 0);
+      },
+    );
+
+    test(
+      'a workspace-narrowed connector tool withheld before registration still '
+      'refuses with named permission_denied',
+      () async {
+        final effective = ToolGroupPolicy.empty.narrowedBy(
+          ToolGroupPolicy.empty.withConnectorTool(
+            'github',
+            'create_issue',
+            enabled: false,
+          ),
+        );
+        final fixture = _Fixture(
+          policy: effective,
+          registerConnector: false,
+        );
+
+        final describe = await fixture.describe(_connectorSpec.name);
+        expect(describe.errorCode, ToolResultErrorCode.permissionDenied);
+        expect(describe.displayText, contains('create_issue'));
+        expect(describe.displayText, contains('github'));
+
+        final call = await fixture.call(_connectorSpec.name, {
+          'title': 'Never created',
+        });
+        expect(call.errorCode, ToolResultErrorCode.permissionDenied);
+        expect(call.displayText, contains('github'));
+        expect(fixture.connector.calls, 0);
+      },
+    );
+
+    test(
+      'a connector master switched off refuses its withheld tools with '
+      'permission_denied',
+      () async {
+        final fixture = _Fixture(
+          policy: ToolGroupPolicy.empty.withConnector('github', enabled: false),
+          registerConnector: false,
+        );
+
+        expect(fixture.searchDescription, isNot(contains('create_issue')));
+        final describe = await fixture.describe(_connectorSpec.name);
+        expect(describe.errorCode, ToolResultErrorCode.permissionDenied);
+        expect(describe.displayText, contains('github connector'));
+
+        final call = await fixture.call(_connectorSpec.name, {
+          'title': 'Never created',
+        });
+        expect(call.errorCode, ToolResultErrorCode.permissionDenied);
+        expect(call.displayText, contains('github connector'));
+        expect(
+          ToolRejection.forCall(fixture.registry, _connectorSpec.name).errorCode,
+          ToolResultErrorCode.permissionDenied,
+        );
+        expect(fixture.connector.calls, 0);
+      },
+    );
+
+    test('unknown names stay not_found beside a connector narrowing', () async {
+      final fixture = _Fixture(
+        policy: ToolGroupPolicy.empty.withConnectorTool(
+          'github',
+          'create_issue',
+          enabled: false,
+        ),
+        registerConnector: false,
+      );
+
+      for (final name in ['mcp__github__other_tool', 'totally_unknown']) {
+        final describe = await fixture.describe(name);
+        expect(describe.isError, isTrue);
+        expect(describe.errorCode, ToolResultErrorCode.notFound);
+        expect(describe.displayText, contains('is not registered in this turn'));
+
+        final call = await fixture.call(name, const {});
+        expect(call.isError, isTrue);
+        expect(call.errorCode, ToolResultErrorCode.notFound);
+
+        final rejection = ToolRejection.forCall(fixture.registry, name);
+        expect(rejection.isError, isTrue);
+        expect(rejection.errorCode, ToolResultErrorCode.notFound);
+      }
+      expect(fixture.connector.calls, 0);
     });
   });
 }
