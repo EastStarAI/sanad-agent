@@ -112,6 +112,42 @@ Remote tasks are streamed rather than file-tailed: the supervisor spawns them wi
 
 A Sanad task running against a managed custom Home must declare `home: "<absolute-sanad-home>"`. The supervisor validates the path (absolute, existing directory), injects `--home` into the worker invocation, and spawns the worker with `SANAD_HOME` set to that Home and any inherited `SANAD_STATE_HOME` removed, so a detached worker and everything it starts never fall back to the caller's or the default Home (observed standalone/exit 78 and a migrated default Home). Declaring `--home` inside `args` is rejected as ambiguous, and `home` is valid only for Sanad tasks. Secrets and tokens never belong in `home`, briefs, arguments, or specs.
 
+## Cards, roles, and the card hook
+
+A task may name the card it belongs to and the role it runs as:
+
+- `cards` - a positive integer or a list of them (deduplicated and sorted).
+- `role` - one of `study`, `critic`, `writer`, `reviewer`, `tester`, `browser`,
+  `issue-writer`, `merge`, `ops`; required when `cards` is set.
+
+Both are optional: a spec without them behaves exactly as before, and `status`
+shows them when present.
+
+The hook is run-level, configured once at `start --card-hook <command>` and
+stored in the run manifest, so a restarted worker keeps it. At every real
+attempt start - the first launch and every `continue` re-dispatch - the
+supervisor runs it once, without a shell, as:
+
+```
+<command> --event started --task <task-id> --role <role> --card <n> [--card <n> ...]
+```
+
+The command string splits on whitespace and quotes; a backslash is literal
+except `\"` and `\\` inside double quotes, so a Windows path passes through
+unchanged (quote a path that contains spaces).
+
+It is asynchronous: it never delays or fails the launch, it is bounded to 20
+seconds and to bounded output, and on timeout only its direct child is killed.
+The hook prints exactly one line per card - `card <n>: <old> -> <new>`,
+`card <n>: unchanged <reason>`, or `card <n>: failed <reason>` - and exits 0 when
+no card failed, 1 otherwise. The hook, not the supervisor, decides which status
+a role means; the supervisor knows no tracker, status name, or address. Its
+report is journaled as one `card_hook` event, and `watch` prints one actionable
+line per failed card; a hook that cannot start, times out, or exits non-zero
+without a failed line still prints one actionable line per named card with the
+short cause. Collected lines are capped at 400 characters and the report at
+8 KiB. Without a configured hook nothing runs.
+
 ## Derived specs for review and test tasks
 
 A spec derived from the writer's task resets every task-specific path (`workspace`, execution root, out-dir, brief, result): the supervisor refuses a reviewer or tester task whose `workspace`, `spawnCwd` or `--execution-root` is the writer's worktree (`belongs to task <id>`, `--execution-root must match task workspace`). Set the reviewer's or tester's `workspace`, `spawnCwd` and `--execution-root` to its own out-dir, and name the writer worktree in its brief by absolute path to read and test; a D56 `review:` repair commits there.
