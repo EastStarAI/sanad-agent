@@ -134,6 +134,10 @@ Reopened and re-closed: G0 red tests, G1 envelope/classifier, G2 provider-primar
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 36.6 | 19.4 | rework round | 2 attempts; route terminal-only |
+| reviewer r1 [review-236-provider-message] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 10.5 | 6.3 | seat wait | route terminal-only |
+| reviewer r2 [review-236-provider-message] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 8.6 | 23.8 | rework round | route terminal-only |
+| live | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 28.5 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines +35 production in Round 2; weight -; review rounds 2
+Estimate vs actual: time 120m vs 95.1m wall; lines 160 vs 884; weight 5 vs -; review rounds 2
