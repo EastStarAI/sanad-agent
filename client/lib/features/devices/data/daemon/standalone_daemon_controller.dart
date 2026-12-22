@@ -301,7 +301,9 @@ class StandaloneDaemonController implements LocalDaemonController {
     if (!await isDaemonRunning()) return startDaemon();
     if (!await requestDaemonRestart()) {
       // A failed safe restart must not fall back to an undeclared force kill.
-      return false;
+      // A refused or timed-out request (a task still draining its checkpoint)
+      // leaves a running Agent alone; report it as running, not as lost.
+      return await isDaemonRunning();
     }
     // The supervised child exits and its supervisor starts a replacement;
     // wait for it instead of probing once.

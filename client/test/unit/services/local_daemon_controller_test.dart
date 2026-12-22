@@ -95,12 +95,14 @@ class TestSourceDaemonController extends SourceDaemonController {
   String? versionState;
   bool startDaemonResult = true;
   bool stopDaemonResult = true;
+  bool restartAccepted = true;
 
   int isDaemonRunningCount = 0;
   int getDaemonHealthCount = 0;
   int getDaemonVersionCount = 0;
   int startDaemonCount = 0;
   int stopDaemonCount = 0;
+  int requestRestartCount = 0;
 
   TestSourceDaemonController();
 
@@ -108,6 +110,12 @@ class TestSourceDaemonController extends SourceDaemonController {
   Future<bool> isDaemonRunning() async {
     isDaemonRunningCount++;
     return runningState;
+  }
+
+  @override
+  Future<bool> requestDaemonRestart() async {
+    requestRestartCount++;
+    return restartAccepted;
   }
 
   @override
@@ -228,6 +236,15 @@ void main() {
       expect(controller.startDaemonCount, 0);
     });
 
+    test('restartDaemon does not report a lost agent when a refused restart left it running', () async {
+      controller.runningResults.addAll([true, true]);
+      controller.restartAccepted = false;
+
+      expect(await controller.restartDaemon(), isTrue);
+      expect(controller.requestRestartCount, 1);
+      expect(controller.startDaemonCount, 0);
+    });
+
     test('restartDaemon does not loop when the fallback start fails', () async {
       controller.runningResults.addAll([true, ...List.filled(9, false)]);
       controller.startDaemonResult = false;
@@ -277,6 +294,15 @@ void main() {
     test('install is no-op and returns true', () async {
       final result = await controller.install();
       expect(result, isTrue);
+    });
+
+    test('restartDaemon reports the agent running when a refused restart left it running', () async {
+      controller.runningState = true;
+      controller.restartAccepted = false;
+
+      expect(await controller.restartDaemon(), isTrue);
+      expect(controller.requestRestartCount, 1);
+      expect(controller.startDaemonCount, 0);
     });
   });
 

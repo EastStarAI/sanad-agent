@@ -182,28 +182,37 @@ class SourceDaemonController implements LocalDaemonController {
   Future<bool> restartDaemon() async {
     // Every running source daemon must use the checkpoint-safe endpoint. A
     // direct stop/start would silently turn a safety timeout into a force kill.
-    final running = await isDaemonRunning();
-    if (running) {
-      try {
-        _logger.info(
-          'Requesting manual source restart via HTTP POST /restart...',
-        );
-        final uri = Uri.parse('${LocalDaemonController.defaultUrl}/restart').replace(
-          queryParameters: {
-            'timeout_seconds': LocalDaemonController.restartSafetyTimeout.inSeconds.toString(),
-          },
-        );
-        final response = await _gatewayClient.post(uri).timeout(LocalDaemonController.restartRequestTimeout);
-        if (response.statusCode == 200) {
-          // The supervisor (or a manual runner) starts the replacement; wait
-          // for it instead of probing once.
-          return await waitForDaemonRecovery();
-        }
-      } catch (e) {
-        _logger.severe('Failed to request remote restart: $e');
-      }
+    if (!await isDaemonRunning()) return false;
+    if (!await requestDaemonRestart()) {
+      // A refused or timed-out request (a task still draining its checkpoint)
+      // leaves a running Agent alone; report it as running, not as lost.
+      return await isDaemonRunning();
     }
-    return false;
+    // The supervisor (or a manual runner) starts the replacement; wait
+    // for it instead of probing once.
+    return await waitForDaemonRecovery();
+  }
+
+  /// Posts the controlled restart and reports whether the Agent accepted it.
+  ///
+  /// Overridden in tests so the refusal and recovery wait are the behavior
+  /// under test.
+  Future<bool> requestDaemonRestart() async {
+    try {
+      _logger.info(
+        'Requesting manual source restart via HTTP POST /restart...',
+      );
+      final uri = Uri.parse('${LocalDaemonController.defaultUrl}/restart').replace(
+        queryParameters: {
+          'timeout_seconds': LocalDaemonController.restartSafetyTimeout.inSeconds.toString(),
+        },
+      );
+      final response = await _gatewayClient.post(uri).timeout(LocalDaemonController.restartRequestTimeout);
+      return response.statusCode == 200;
+    } catch (e) {
+      _logger.severe('Failed to request remote restart: $e');
+      return false;
+    }
   }
 
   @override
