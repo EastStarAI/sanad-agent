@@ -225,9 +225,11 @@ class SanadSettingsStore {
   /// parses) is still protected from cleanup. Only immediate workspace
   /// settings folders are visited — one `mcp_config.json` each — so an
   /// unrelated managed workspace tree is never read or re-permissioned, and
-  /// document count/size bounds fail closed. Unreadable, malformed, or
-  /// oversized documents throw; callers skip pruning rather than risk deleting
-  /// a live secret.
+  /// document count/size bounds fail closed. A workspace directory whose
+  /// migration is not recorded complete throws too, because its project-folder
+  /// document may still name references the Home copy does not hold.
+  /// Unreadable, malformed, or oversized documents throw; callers skip pruning
+  /// rather than risk deleting a live secret.
   Future<Set<String>> collectReferencedMcpSecretRefs() async {
     final references = <String>{};
     void scan(Object? node) {
@@ -273,11 +275,29 @@ class SanadSettingsStore {
     final fileName = WorkspaceSettingsHome.connectorDocumentName;
     var totalBytes = 0;
     for (final directoryName in workspaceDirectoryNames) {
-      final relative = p.join(
+      final directory = p.join(
         WorkspaceSettingsHome.documentsDirectoryName,
         directoryName,
-        fileName,
       );
+      final relative = p.join(directory, fileName);
+      final hasHomeDocument =
+          boundary.fileExists(relative) ||
+          boundary.fileExists(
+            p.join(directory, WorkspaceSettingsHome.settingsDocumentName),
+          );
+      // A workspace whose migration is not recorded complete may still name
+      // references from its project-folder document, which the Home copy does
+      // not hold yet. The reference set is unknowable then, so nothing is
+      // pruned: a leftover secret is acceptable, a lost sign-in is not. An
+      // unrelated managed tree holds no Home document and is left alone.
+      if (hasHomeDocument &&
+          !boundary.fileExists(
+            p.join(directory, WorkspaceSettingsHome.migrationMarkerName),
+          )) {
+        throw const FormatException(
+          'A workspace connector document may still be pending migration.',
+        );
+      }
       if (!boundary.fileExists(relative)) continue;
       final length = boundary.secretFileLength(relative);
       if (length == null) continue;

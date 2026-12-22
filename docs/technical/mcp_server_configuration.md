@@ -312,9 +312,13 @@ MCP-namespace secrets no document references. Workspace documents are listed one
 `workspaces/` and read individually under document-count, per-document, and total byte bounds;
 managed workspace trees are never scanned recursively and their files are not opened or chmodded.
 Daemon startup runs the one-time workspace-settings migration before serving, so project-folder
-legacy connector documents are reconciled into the Agent Home reference set first. Cleanup is best
-effort and fail-closed: a malformed/oversized/unreadable document, a Home boundary error, or an
-unavailable/opening Agent vault skips the prune without deleting anything, and logs carry only a
+legacy connector documents are reconciled into the Agent Home reference set first. A workspace
+document folder that holds Home documents without a completed migration marker is not final: its
+project-folder document may still name references the Home copy does not hold, so cleanup is
+skipped rather than pruning a credential a later import would need (a leftover secret is
+acceptable, a lost sign-in is not). Cleanup is best effort and fail-closed: a
+malformed/oversized/unreadable document, a Home boundary error, a pending workspace migration, or
+an unavailable/opening Agent vault skips the prune without deleting anything, and logs carry only a
 count or bounded reason, never a secret value or reference. Mutations serialize with cleanup so one
 save cannot prune a reference another concurrent save just wrote.
 

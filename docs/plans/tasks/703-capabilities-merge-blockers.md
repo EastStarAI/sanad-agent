@@ -50,12 +50,12 @@ OAuth or connector decision.
 - [ ] This task file is written and committed.
 
 ### G1 — Credential cleanup keeps what a pending migration may import
-- [ ] Red test first, on an existing Home and an unopened workspace whose
+- [x] Red test first, on an existing Home and an unopened workspace whose
       legacy connector document still references vault credentials.
-- [ ] Removing an unrelated connector does not delete those credentials.
-- [ ] When it cannot be known that no document still needs a credential, the
+- [x] Removing an unrelated connector does not delete those credentials.
+- [x] When it cannot be known that no document still needs a credential, the
       credential is kept: a leftover is acceptable, a lost sign-in is not.
-- [ ] The fix is at the owner in `sanad_settings_store.dart`.
+- [x] The fix is at the owner in `sanad_settings_store.dart`.
 
 ### G2 — New Client, older Agent
 - [ ] Red widget or controller test first: `list_connector_catalog` fails while

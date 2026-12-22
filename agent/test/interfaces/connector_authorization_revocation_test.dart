@@ -248,6 +248,50 @@ void main() {
     );
   });
 
+  test('cleanup keeps a credential a pending workspace migration still owns', () async {
+    registerRuntime();
+    await seedConnectedConnector();
+    final pendingRef = await secrets.put('pending-workspace-token');
+
+    // The Home already has a document for this workspace, but no completed
+    // migration marker, and the project folder still holds the legacy
+    // connector document that names [pendingRef]. A later import must not find
+    // a dangling reference because an unrelated connector was removed now.
+    final homeWorkspace = Directory('${tempDir.path}/workspaces/ws-pending')
+      ..createSync(recursive: true);
+    await File(
+      '${homeWorkspace.path}/settings.json',
+    ).writeAsString('{"theme":"dark"}');
+    final project = Directory('${tempDir.path}/project')..createSync();
+    final legacy = File('${project.path}/.sanad/mcp_config.json')
+      ..createSync(recursive: true);
+    await legacy.writeAsString(
+      jsonEncode({
+        'mcpServers': {
+          'old-workspace-server': {
+            'url': 'https://old.test/mcp',
+            'transport': 'streamableHttp',
+            'authType': 'bearer',
+            'bearerTokenRef': pendingRef,
+          },
+        },
+      }),
+    );
+
+    final deleted = await send(CanonicalEventTypes.deleteMcpServer, {
+      'request_id': 'delete-unrelated',
+      'scope': 'global',
+      'server_name': 'azure-devops',
+    });
+
+    expect(deleted['event'], CanonicalEventTypes.mcpServerDeleted);
+    expect(
+      secrets.resolve(pendingRef),
+      'pending-workspace-token',
+      reason: 'a pending migration may still import this reference',
+    );
+  });
+
   test('deleting a connector prunes its MCP secrets and keeps another server secret', () async {
     registerRuntime();
     await seedConnectedConnector();
@@ -290,6 +334,11 @@ void main() {
         File(
           '${tempDir.path}/workspaces/ws-settings/mcp_config.json',
         )..createSync(recursive: true);
+    // A completed migration, so this document is the whole truth for the
+    // workspace and the prune still runs.
+    await File(
+      '${tempDir.path}/workspaces/ws-settings/migration.json',
+    ).writeAsString('{"version":1}');
     await workspaceDoc.writeAsString(
       jsonEncode({
         'mcpServers': {
@@ -334,6 +383,9 @@ void main() {
     final malformed = File(
       '${tempDir.path}/workspaces/ws-bad/mcp_config.json',
     )..createSync(recursive: true);
+    await File(
+      '${tempDir.path}/workspaces/ws-bad/migration.json',
+    ).writeAsString('{"version":1}');
     await malformed.writeAsString('{not valid json');
 
     final revoked = await send(
@@ -349,6 +401,9 @@ void main() {
     final oversized = File(
       '${tempDir.path}/workspaces/ws-big/mcp_config.json',
     )..createSync(recursive: true);
+    await File(
+      '${tempDir.path}/workspaces/ws-big/migration.json',
+    ).writeAsString('{"version":1}');
     await oversized.writeAsString(
       'x' * (SanadSettingsStore.maxReferencedDocumentBytes + 1),
     );
