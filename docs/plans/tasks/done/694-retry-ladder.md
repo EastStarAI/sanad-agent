@@ -182,6 +182,14 @@ replaces Round 2's decision 4 and the carry/restore mechanism.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 94.8 | 60.7 | seat wait, rework round, unclassified | 4 attempts; route terminal-only; seat wait 5m; rework round 55.3m; unclassified 0.5m |
+| reviewer r1 [review-237-retry-ladder] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 4.8 | 18.9 | seat wait | route terminal-only |
+| reviewer r2 [review-237-retry-ladder] | a51b285d-c36d-403f-b7f1-9b8acdbd420f (terminal) | 3.7 | 30.5 | provider limit or slowness, rework round | route terminal-only; provider limit or slowness 3.8m; rework round 26.6m |
+| reviewer r3 [review-237-retry-ladder] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 6.0 | 48.3 | seat wait, rework round | route changed from a51b285d-c36d-403f-b7f1-9b8acdbd420f to 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash; route terminal-only; seat wait 0.6m; rework round 47.7m |
+| agy | gemini-helium-high (terminal) | 3.2 | 19.4 | seat wait | route terminal-only |
+| agy | gemini-helium-high (terminal) | 2.0 | 0.0 | - | route terminal-only |
+| critic | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 7.2 | 0.0 | - | route terminal-only |
+| agy | gemini-helium-high (terminal) | 2.8 | 8.5 | seat wait | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 180m vs 155.8m wall; lines 140 vs 1068; weight 5 vs -; review rounds 3
