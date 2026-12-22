@@ -16,9 +16,11 @@ This contract applies to `client/lib/features/notifications/`.
   and the Client presents it.
 - Mobile delivery is a wake-up only. The hosted relay resolves a target to device
   tokens; the Client owns the token lifecycle and the foreground decision. No
-  provider credential, provider SDK, or provider configuration is part of the
-  public dependency graph, and the token never reaches the Agent, a log line, or
-  workspace state.
+  provider credential or `google-services.json` is committed in the public
+  repository (Android compiles `firebase-messaging` and applies
+  `com.google.gms.google-services` only when `google-services.json` exists;
+  without it Firebase stays uninitialized and no device registers), and the token
+  never reaches the Agent, a log line, or workspace state.
 - Web delivery adds a browser wake-up, never a decision. A visible tab receives
   the envelope and decides with the same display policy; with no visible tab the
   owned worker renders the Agent's already-redacted copy from the payload alone.

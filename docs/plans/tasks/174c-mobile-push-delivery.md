@@ -331,10 +331,13 @@ Run from the repository root with `fvm` on `PATH`:
 
 ## Open items
 
-1. **Android provider module.** The platform build must add `firebase-messaging`
-   and a `FirebaseMessagingService` that calls `SanadPushBridge.onToken`,
-   `onDisplay`, and `onInteraction`. Until then Android registers no token and the
-   Client reports no registered device, which is the honest state of the build.
+1. **Android provider module.** Wired in
+   [719-android-push-receive.md](719-android-push-receive.md): `firebase-messaging`
+   and `SanadFirebaseMessagingService` call `SanadPushBridge.onToken`,
+   `onDisplay`, and `onInteraction` (via `MainActivity.handleIntent`).
+   `client/android/app/google-services.json` stays uncommitted and ignored;
+   without it Firebase stays uninitialized and Android reports no registered
+   device. Real Firebase project + emulator verification remains open.
 2. **iOS App ID Push capability and signing profile.** `aps-environment` was
    temporarily removed from `client/ios/Runner/Runner.entitlements` so store
    and TestFlight builds can be signed before the Apple App ID enables Push

@@ -27,9 +27,11 @@ The wire contract is §7 of
 | Hosted relay | Resolves a target to tokens, performs provider delivery, stores the token inventory | Parses, classifies, stores, or rewrites notification content |
 | Client | Device token registration, channel and category inventory, foreground decision, payload parsing, action routing | Invents a notification, derives a decision from a payload alone, or holds a provider credential |
 
-The public dependency graph carries no push provider SDK and no provider
-configuration. The platform provider module is supplied by the platform owner,
-which is what keeps credentials and build configuration out of the repository.
+The public repository ships no push provider credentials and no
+`client/android/app/google-services.json`. Android compiles the official
+`firebase-messaging` SDK and applies the `com.google.gms.google-services` plugin
+only when `google-services.json` is supplied outside Git; without it, Firebase
+stays uninitialized and no device token is registered.
 
 ## Device token lifecycle
 
@@ -224,17 +226,36 @@ command; no new authorization path exists for mobile.
 | iOS Push Notifications capability on the App ID | Release/platform | Required before a build with the `aps-environment` entitlement can be signed |
 | `aps-environment` entitlement | Client source | Present in `client/ios/Runner/Runner.entitlements` |
 | APNs signing key | Hosted service | Stays hosted; never in the Client |
-| Android provider module (`firebase-messaging`) | Platform owner | Not in the public dependency graph; the bridge exposes the seam |
+| Android FCM integration (`firebase-messaging`) | Client source | Compiled in `client/android/app/build.gradle`; `google-services` plugin applies only when `google-services.json` exists |
+| `client/android/app/google-services.json` | Platform owner (outside Git) | Ignored by `client/android/.gitignore`; without it Firebase stays uninitialized and no token registers |
 | FCM sender credentials | Hosted service | Stays hosted; never in the Client |
 
-The Android bridge is dependency-free and always attached. It exposes the token,
-the arrival, and the interaction channel, and a build without a provider module
-answers "no token": the Client then reports that no device is registered instead
-of pretending. The provider module calls `SanadPushBridge.onToken`,
-`onDisplay`, and `onInteraction` from its own service and adds no Dart-side
-surface. `onDisplay` is for an arrival while the process is alive and visible;
-a background delivery is posted by the provider itself, so the Client never
-presents the same notification twice.
+The Android bridge (`SanadPushBridge`) is always attached and exposes the token,
+the arrival, and the interaction channel. `SanadFirebaseMessagingService`
+forwards `onNewToken` and `onMessageReceived` (copying `notification.title` and
+`notification.body` into `data` for foreground parsing). Background and
+terminated notification taps arrive as `MainActivity` intent extras and are
+forwarded through `SanadPushBridge.handleIntent` (`onNewIntent` and
+`configureFlutterEngine`) with `action_id = "open"`. When
+`client/android/app/google-services.json` is absent, `FirebaseApp.getApps` stays
+empty, `ensureRegistration` does nothing, and `currentToken` answers empty so
+the Client reports no registered device instead of pretending.
+
+### Current relay payload mismatch vs §7.11
+
+The hosted relay (`backend/app/services/push_providers.py`, `build_fcm_body`)
+does not yet send `sanad_envelope`, `expires_at`, `device_id`, `hardware_id`, or
+`actions` in FCM `data`. Instead, it sends display copy in `notification`
+(`title`, `body`), flat `routing_data()` keys (`event_id`, `request_id`,
+`session_id`, `kind`, `urgency`, `action_<name>`), and
+`platform_hints["android_channel"]` (whereas Dart's `NotificationPayload` reads
+`platform_hints["android_channel_id"]` when an envelope is present). Foreground
+delivery works via `SanadFirebaseMessagingService` copying `title`/`body` into
+`data` and Dart's flat-key fallback in `MobilePushMessage`; background/terminated
+taps rely on the flat `session_id`/`request_id`/`kind` intent extras. Custom
+relay `action_<name>` labels, expiry filtering, and cross-device `device_id`
+routing require aligning the relay with §7.11 (or updating the Dart contract in
+a separate task).
 
 ## Verification status
 

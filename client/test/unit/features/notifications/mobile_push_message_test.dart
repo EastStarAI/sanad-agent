@@ -95,6 +95,30 @@ void main() {
       expect(live.isInteraction, isFalse);
     });
 
+    test('reads the relay flat FCM routing_data shape with optional notification copy', () {
+      final message = MobilePushMessage.fromData(<String, Object?>{
+        'event_id': 'evt-relay-1',
+        'request_id': 'req-relay-1',
+        'session_id': 'sess-relay-1',
+        'kind': 'permission_request',
+        'urgency': 'high',
+        'action_allow_once': 'Allow once',
+        'action_deny': 'Deny',
+        'title': 'Approval requested',
+        'body': 'Approve the command?',
+      });
+
+      final payload = message.payload;
+      expect(payload, isNotNull);
+      expect(payload!.eventId, 'evt-relay-1');
+      expect(payload.sessionId, 'sess-relay-1');
+      expect(payload.requestId, 'req-relay-1');
+      expect(payload.kind, NotificationKind.permissionRequest);
+      expect(payload.title, 'Approval requested');
+      expect(payload.body, 'Approve the command?');
+      expect(payload.actions.map((action) => action.id), containsAll(<String>['allow_once', 'deny']));
+    });
+
     test('a message without an envelope never parses into a guessed kind', () {
       final message = MobilePushMessage.fromData(<String, Object?>{'unrelated': 'value'});
       expect(message.payload, isNull);

@@ -1,8 +1,12 @@
 package com.eaststarai.sanad
 
 import android.content.Context
+import android.content.Intent
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
+import com.google.firebase.FirebaseApp
+import com.google.firebase.messaging.FirebaseMessaging
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
 import io.flutter.plugin.common.MethodCall
@@ -12,35 +16,57 @@ import io.flutter.plugin.common.MethodChannel
  * The Android half of the mobile push boundary.
  *
  * The Dart side owns every notification rule; this class only moves bytes between
- * a push provider and the Flutter engine, and holds the two facts the engine needs
- * before Dart can be involved: the device token and the message that launched the
- * process.
+ * Firebase Cloud Messaging and the Flutter engine, and holds the two facts the
+ * engine needs before Dart can be involved: the device token and the message that
+ * launched the process.
  *
- * The provider SDK is deliberately absent from this module. Adding one would ship
- * a provider dependency and its build configuration in the public repository,
- * which the release contract forbids; the provider module that the platform owner
- * builds calls [onToken], [onDisplay], and [onInteraction] from its own service.
- * Without it this bridge answers "no token" and the Client simply never registers
- * a device, which is the honest state for a build that cannot receive a push.
+ * `client/android/app/google-services.json` is supplied outside Git. When it is
+ * absent, Firebase never initializes a default [FirebaseApp], this bridge answers
+ * "no token", and the Client never registers a device — the honest state for an
+ * unconfigured build.
  */
-class SanadPushBridge private constructor() :
+class SanadPushBridge private constructor(private val appContext: Context) :
     MethodChannel.MethodCallHandler,
     EventChannel.StreamHandler {
 
     companion object {
         const val methodChannelName = "com.eaststarai.sanad/mobilePush"
         const val eventChannelName = "com.eaststarai.sanad/mobilePushEvents"
+        private const val logTag = "SanadPushBridge"
+        private const val extraPushHandled = "com.eaststarai.sanad.PUSH_HANDLED"
 
+        @Volatile
         private var instance: SanadPushBridge? = null
 
         /** Registers the bridge on [engine]; called once per process. */
-        fun attach(engine: FlutterEngine) {
+        fun attach(engine: FlutterEngine, context: Context) {
             if (instance != null) return
-            val bridge = SanadPushBridge()
+            val bridge = SanadPushBridge(context.applicationContext)
             instance = bridge
             val messenger = engine.dartExecutor.binaryMessenger
             MethodChannel(messenger, methodChannelName).setMethodCallHandler(bridge)
             EventChannel(messenger, eventChannelName).setStreamHandler(bridge)
+        }
+
+        /**
+         * Forwards a push notification tap delivered to [MainActivity] (background
+         * `onNewIntent` or terminated launch in `configureFlutterEngine`).
+         */
+        fun handleIntent(intent: Intent?) {
+            if (intent == null || intent.getBooleanExtra(extraPushHandled, false)) return
+            val extras = intent.extras ?: return
+            val isPushIntent = extras.containsKey("google.message_id") ||
+                extras.containsKey("sanad_envelope")
+            if (!isPushIntent) return
+            val data = mutableMapOf<String, String>()
+            for (key in extras.keySet()) {
+                if (key == extraPushHandled) continue
+                val value = extras.getString(key)
+                if (value != null) data[key] = value
+            }
+            if (data.isEmpty()) return
+            intent.putExtra(extraPushHandled, true)
+            onInteraction(data, actionId = "open")
         }
 
         /**
@@ -85,6 +111,7 @@ class SanadPushBridge private constructor() :
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var events: EventChannel.EventSink? = null
+    @Volatile
     private var deviceToken: String? = null
     private var pendingLaunch: Map<String, String>? = null
     private val pendingMessages = mutableListOf<Map<String, String>>()
@@ -99,9 +126,21 @@ class SanadPushBridge private constructor() :
             )
 
             "ensureRegistration" -> {
-                // Nothing to start here: the provider module owns registration.
-                // A build without one never issues a token, and the Client then
-                // reports that no device is registered instead of pretending.
+                if (FirebaseApp.getApps(appContext).isNotEmpty()) {
+                    FirebaseMessaging.getInstance().token.addOnCompleteListener { task ->
+                        if (!task.isSuccessful) {
+                            Log.w(
+                                logTag,
+                                "FCM token fetch failed: ${task.exception?.javaClass?.simpleName}"
+                            )
+                            return@addOnCompleteListener
+                        }
+                        val token = task.result
+                        if (!token.isNullOrEmpty()) {
+                            onToken(token)
+                        }
+                    }
+                }
                 result.success(null)
             }
 
