@@ -1222,10 +1222,8 @@ class AgentRunner with ModelStepImagePreparationHost
           finalizeMissing('no_provider_usage');
           rethrow;
         }
-        if (provider != null) {
-          attemptsByProviderInstanceId[provider] =
-              _recoveryCoordinator.lastRetryAttempt ?? providerAttempt + 1;
-        }
+        _recoveryCoordinator.recordProviderAttempt(
+            attemptsByProviderInstanceId, provider, providerAttempt);
         final refreshedRouting = _turnRoute.resolveTurnRouting();
         final routeChanged =
             refreshedRouting.providerId != previousProvider ||
@@ -1714,11 +1712,6 @@ class AgentRunner with ModelStepImagePreparationHost
 
   @override
   RunnerRecoveryCoordinator get recoveryCoordinator => _recoveryCoordinator;
-
-  /// Seeds the first handled failure with the saved count of a restored
-  /// automatic retry; null clears it (card 237).
-  void seedRestoredRetry(int? attempt) =>
-      _recoveryCoordinator.seedRestoredRetry(attempt);
 
   @override
   RunnerResumeCoordinator get resumeCoordinator => _resumeCoordinator;

@@ -376,15 +376,43 @@ class RunnerRecoveryCoordinator {
     throw RuntimeRecoveryRequired(host.sessionId, reason);
   }
 
-  /// The retry ordinal the last handled failure scheduled, or null when it did
-  /// not schedule one (card 237).
+  /// The retry ordinal the last handled failure scheduled, if any (card 237).
   int? lastRetryAttempt;
 
   int? _restoredRetry;
 
-  /// Seeds the first handled failure with the saved count of a restored
-  /// automatic retry; null clears it (card 237).
-  void seedRestoredRetry(int? attempt) => _restoredRetry = attempt;
+  /// Seeds the first handled failure from a restored automatic retry: only an
+  /// automatic resume of a temporary ladder wait for the same route continues
+  /// the bound, read before the resume notice replaces the saved counters.
+  void seedRestoredRetry(
+    RuntimeRecoveryService recovery,
+    String sessionId,
+    String? resumeReason,
+    String? requestId,
+  ) {
+    _restoredRetry = null;
+    if (resumeReason != 'auto_resume') return;
+    final saved = recovery.activeNotice(sessionId);
+    if (saved == null ||
+        saved.status != RuntimeNoticeStatus.waiting ||
+        saved.waitKind != null ||
+        saved.retryAttempt == null ||
+        !TransientRetryLadder.isTemporary(saved.reason)) {
+      return;
+    }
+    final provider = host.turnRoute.resolveTurnRouting().providerId;
+    if (saved.providerInstanceId != null &&
+        saved.providerInstanceId != provider) {
+      return;
+    }
+    if (saved.requestId != null && saved.requestId != requestId) return;
+    _restoredRetry = saved.retryAttempt;
+  }
+
+  void recordProviderAttempt(
+      Map<String, int> attempts, String? provider, int attempt) {
+    if (provider != null) attempts[provider] = lastRetryAttempt ?? attempt + 1;
+  }
 
   Future<bool> handleRuntimeFailure(
     Object error, {

@@ -11,7 +11,6 @@ import 'package:sanad_agent/core/provider_thinking/thinking_route_session_sync.d
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart';
-import 'package:sanad_agent/engine/runtime/transient_retry_ladder.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
@@ -486,32 +485,15 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       if (recoveryReason != null &&
           getIt.isRegistered<RuntimeRecoveryService>()) {
         final recovery = getIt<RuntimeRecoveryService>();
-        final resolvedProvider =
-            providerInstanceId ?? resumedRequest.effectiveProviderInstanceId;
-        // Read the saved count before emitResuming replaces the notice: only an
-        // automatic resume of a temporary ladder wait continues its bound.
-        final saved = recoveryReason == 'auto_resume'
-            ? recovery.activeNotice(sessionId)
-            : null;
-        final restored =
-            saved != null &&
-                saved.status == RuntimeNoticeStatus.waiting &&
-                saved.waitKind == null &&
-                saved.retryAttempt != null &&
-                TransientRetryLadder.isTemporary(saved.reason) &&
-                (resolvedProvider == null ||
-                    saved.providerInstanceId == resolvedProvider) &&
-                (saved.requestId == null ||
-                    saved.requestId == resumedRequest.requestId)
-            ? saved.retryAttempt
-            : null;
-        suspended.agentRunner.seedRestoredRetry(restored);
+        suspended.agentRunner.recoveryCoordinator.seedRestoredRetry(
+            recovery, sessionId, recoveryReason, resumedRequest.requestId);
         recovery.abort(sessionId);
         recovery.emitResuming(
           sessionId: sessionId,
           reason: recoveryReason,
           requestId: resumedRequest.requestId,
-          providerInstanceId: resolvedProvider,
+          providerInstanceId:
+              providerInstanceId ?? resumedRequest.effectiveProviderInstanceId,
           message: recoveryMessage,
         );
       }
@@ -540,7 +522,6 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       return ResumeSuspendedResult.claimed;
     } finally {
       _resumingSessions.remove(sessionId);
-      suspended.agentRunner.seedRestoredRetry(null);
     }
   }
 
