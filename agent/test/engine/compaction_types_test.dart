@@ -102,6 +102,11 @@ void main() {
         expect(samples[key], isNotNull, reason: 'no sample value for $key');
         expect(projection, contains(samples[key]), reason: key);
       }
+
+      final placeholder = CompactionSummaryProjection.format(
+        const CompactionInternalSummary(currentGoal: 'goal-only'),
+      );
+      expect(placeholder, isNot(contains('Not recorded.')));
     });
   });
 

@@ -313,6 +313,7 @@ These files are mandatory execution contracts governing subdirectories. Always r
 - [Promote After Wait Task](docs/plans/tasks/done/685-promote-after-wait.md): Card 212 record: an admission wait behind a provider usage window parked the work item in `waiting` and the in-process resume never restored it, so a tool that already ran was refused at promotion; the wait's end now claims the same owner back to `resuming` through the existing compare-and-set, with one and several tools, restart, stop and stale-owner coverage.
 - [Implementation Plans](docs/plans/): Architectural blueprints, milestones, and step-by-step implementation plans for project development phases.
 - [Send-Stop Order Task](docs/plans/tasks/done/691-send-stop-order.md): Card 201 record: the immediate idle Send now admits on the same per-session chain as Stop (duplicate lookup, durable enqueue, acknowledgement, busy projection, active-run registration) and releases it before provider execution; both orders are covered by chain-order tests with one consistent durable outcome and no duplicated row.
+- [Summary Fields Task](docs/plans/tasks/done/696-summary-fields.md): Card 240 record: the only text the model reads after a compaction now transmits the required `latestUserRequest` and `criticalContext` (and every future `requiredSectionKeys` entry), the persisted `Not recorded.` placeholder adds no line, and one projection test driven by the required-key list guards it.
 
 ## Reference Projects
 
