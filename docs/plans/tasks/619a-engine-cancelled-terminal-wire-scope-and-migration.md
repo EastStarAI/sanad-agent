@@ -183,7 +183,7 @@ accepts it.
 
 ### G3 — Stop and activation cannot both commit
 
-- [ ] **Red:** extend
+- [x] **Red:** extend
       `agent/test/evolution/compaction_boundary_repository_test.dart` with a
       second-connection test for both orders (cancel first → activation returns
       `staleOperation`, no summary, metrics or projection bump, prior boundary
@@ -193,14 +193,23 @@ accepts it.
       `agent/test/evolution/compaction_activation_service_test.dart`: a failed
       terminal write publishes nothing. They fail because `cancelStarted` does
       not exist and the failure path emits after an unchecked write.
-- [ ] **Implement:** add `CompactionBoundaryRepository.cancelStarted` with the
+- [x] **Implement:** add `CompactionBoundaryRepository.cancelStarted` with the
       `completeStarted` transaction and started-row guard; emit only from the
       returned terminal outcome (a `staleOperation` emits nothing) in
       `CompactionActivationService` and `CompactionCoordinator`, and map a
-      committed cancelled write to a cancelled outcome.
-- [ ] **Green:** both files pass, plus
+      committed cancelled write to a cancelled outcome. The fence is neutral
+      about who cancels, so no compaction-only cancel entry point is added; the
+      coordinator's cancellation mapping is finalized with the scope checks in
+      G4.
+- [x] **Green:** "cancelled terminal fence" in
+      `agent/test/evolution/compaction_boundary_repository_test.dart` ("cancel
+      first keeps the prior boundary active and blocks activation", "completion
+      first makes the later cancel a stale no-op with no second terminal", "a
+      failed cancel write is never acknowledged as cancelled"),
+      "cancel publishes once for a committed write and never for a stale one"
+      in `agent/test/evolution/compaction_activation_service_test.dart`, plus
       `agent/test/evolution/compaction_rewind_supersession_repository_test.dart`.
-- [ ] **Commit:** `fix(619a): fence Stop against compaction activation`.
+- [x] **Commit:** `fix(619a): fence Stop against compaction activation`.
 
 ### G4 — Scope through every compaction path
 

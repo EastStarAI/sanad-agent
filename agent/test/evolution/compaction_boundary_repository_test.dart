@@ -5,11 +5,14 @@ import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
+import 'package:sanad_agent/evolution/compaction/compaction_activation_service.dart';
+import 'package:sanad_agent/evolution/compaction/compaction_boundary_change.dart';
 import 'package:sanad_agent/engine/llm_request_dumper.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/evolution/db/session_db.dart';
 import 'package:sanad_agent/evolution/db/session_history_revision_repository.dart';
+import 'package:sanad_agent/evolution/db/session_projection_revision_repository.dart';
 import 'package:sanad_agent/evolution/models/compaction_operation_record.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -2779,6 +2782,209 @@ void main() {
         expect(_compactionTableSql(state.db), contains("'cancelled'"));
       },
     );
+  });
+
+  group('cancelled terminal fence', () {
+    late Directory root;
+    late AgentStateDatabase first;
+    late AgentStateDatabase second;
+    late SessionDB firstSessions;
+    late CompactionBoundaryRepository firstBoundaries;
+    late CompactionBoundaryRepository secondBoundaries;
+    late SessionProjectionRevisionRepository firstProjections;
+    late SessionProjectionRevisionRepository secondProjections;
+
+    setUp(() {
+      root = Directory.systemTemp.createTempSync('sanad-compaction-fence-');
+      first = AgentStateDatabase.atPath(root.path);
+      second = AgentStateDatabase.atPath(root.path);
+      firstSessions = SessionDB.fromState(first);
+      firstBoundaries = CompactionBoundaryRepository(
+        first,
+        SessionHistoryRevisionRepository(first),
+      );
+      secondBoundaries = CompactionBoundaryRepository(
+        second,
+        SessionHistoryRevisionRepository(second),
+      );
+      firstProjections = SessionProjectionRevisionRepository(first);
+      secondProjections = SessionProjectionRevisionRepository(second);
+      final now = DateTime.utc(2026, 8, 29);
+      firstSessions.saveSession(
+        SessionState(
+          sessionId: 'session-1',
+          model: 'gpt-4o',
+          createdAt: now,
+          updatedAt: now,
+          lastUserMessageAt: now,
+        ),
+      );
+      firstSessions.replaceMessages('session-1', [
+        Message(role: MessageRole.user, content: 'one'),
+        Message(role: MessageRole.user, content: 'two'),
+        Message(role: MessageRole.assistant, content: 'three'),
+        Message(role: MessageRole.user, content: 'four'),
+      ]);
+    });
+
+    tearDown(() {
+      firstSessions.dispose();
+      first.dispose();
+      second.dispose();
+      root.deleteSync(recursive: true);
+    });
+
+    CompactionClaimResult claim(
+      CompactionBoundaryRepository boundaries,
+      String compactionId,
+      DateTime startedAt,
+    ) => boundaries.tryClaim(
+      compactionId: compactionId,
+      sessionId: 'session-1',
+      trigger: CompactionTrigger.manual,
+      sourceRange: _sourceRange(),
+      retainedTailRange: _tailRange(),
+      routeSignature: _route(),
+      startedAt: startedAt,
+    );
+
+    test(
+      'cancel first keeps the prior boundary active and blocks activation',
+      () {
+        final startedAt = DateTime.utc(2026, 8, 29, 1);
+        final prior = claim(firstBoundaries, 'cmp-prior', startedAt);
+        expect(
+          firstBoundaries
+              .completeStarted(
+                candidate: _candidate(
+                  compactionId: 'cmp-prior',
+                  sessionId: 'session-1',
+                  revision: prior.record!.sourceHistoryRevision,
+                ),
+                startedAt: startedAt,
+                completedAt: startedAt.add(const Duration(minutes: 1)),
+              )
+              .outcome,
+          CompactionTerminalOutcome.completed,
+        );
+        final projectionsBefore = firstProjections.read('session-1')!.value;
+
+        final race = claim(
+          firstBoundaries,
+          'cmp-race',
+          startedAt.add(const Duration(minutes: 2)),
+        );
+        final cancel = secondBoundaries.cancelStarted(
+          compactionId: 'cmp-race',
+          cancelledAt: startedAt.add(const Duration(minutes: 3)),
+        );
+        expect(cancel.outcome, CompactionTerminalOutcome.cancelled);
+        expect(cancel.record!.status, CompactionStatus.cancelled);
+        expect(cancel.record!.internalSummary, isNull);
+        expect(cancel.record!.metrics, isNull);
+        expect(cancel.record!.failureReason, isNull);
+
+        final activated = <CompactionBoundaryActivated>[];
+        final activation = CompactionActivationService(
+          boundaries: firstBoundaries,
+          projectionRevisions: firstProjections,
+          changes: CompactionBoundaryChangeNotifier(
+            onActivated: activated.add,
+          ),
+        ).activateCandidate(
+          candidate: _candidate(
+            compactionId: 'cmp-race',
+            sessionId: 'session-1',
+            revision: race.record!.sourceHistoryRevision,
+          ),
+          startedAt: startedAt.add(const Duration(minutes: 2)),
+          completedAt: startedAt.add(const Duration(minutes: 4)),
+        );
+
+        expect(activation.outcome, CompactionTerminalOutcome.staleOperation);
+        expect(activated, isEmpty);
+        expect(firstProjections.read('session-1')!.value, projectionsBefore);
+        expect(
+          firstBoundaries
+              .findLatestCompletedForSession('session-1')!
+              .compactionId,
+          'cmp-prior',
+        );
+        final raceRow = firstBoundaries.findById('cmp-race')!;
+        expect(raceRow.status, CompactionStatus.cancelled);
+        expect(raceRow.internalSummary, isNull);
+        expect(raceRow.metrics, isNull);
+      },
+    );
+
+    test(
+      'completion first makes the later cancel a stale no-op with no second terminal',
+      () {
+        final startedAt = DateTime.utc(2026, 8, 29, 1);
+        final race = claim(firstBoundaries, 'cmp-done', startedAt);
+        expect(
+          firstBoundaries
+              .completeStarted(
+                candidate: _candidate(
+                  compactionId: 'cmp-done',
+                  sessionId: 'session-1',
+                  revision: race.record!.sourceHistoryRevision,
+                ),
+                startedAt: startedAt,
+                completedAt: startedAt.add(const Duration(minutes: 1)),
+              )
+              .outcome,
+          CompactionTerminalOutcome.completed,
+        );
+
+        final published = <Object>[];
+        final service = CompactionActivationService(
+          boundaries: secondBoundaries,
+          projectionRevisions: secondProjections,
+          changes: CompactionBoundaryChangeNotifier(
+            onActivated: published.add,
+            onFailed: published.add,
+            onCancelled: published.add,
+          ),
+        );
+        final cancel = service.cancelOperation(
+          compactionId: 'cmp-done',
+          cancelledAt: startedAt.add(const Duration(minutes: 2)),
+        );
+
+        expect(cancel.outcome, CompactionTerminalOutcome.staleOperation);
+        expect(cancel.record, isNull);
+        expect(published, isEmpty);
+        expect(
+          first.db
+              .select(
+                "SELECT COUNT(*) AS c FROM session_compaction_operations "
+                "WHERE status = 'cancelled'",
+              )
+              .single['c'],
+          0,
+        );
+        expect(
+          first.db
+              .select(
+                "SELECT COUNT(*) AS c FROM session_compaction_operations "
+                "WHERE compaction_id = 'cmp-done' AND status = 'completed'",
+              )
+              .single['c'],
+          1,
+        );
+      },
+    );
+
+    test('a failed cancel write is never acknowledged as cancelled', () {
+      final cancel = firstBoundaries.cancelStarted(
+        compactionId: 'cmp-absent',
+        cancelledAt: DateTime.utc(2026, 8, 29),
+      );
+
+      expect(cancel.outcome, isNot(CompactionTerminalOutcome.cancelled));
+      expect(cancel.record, isNull);
+    });
   });
 }
 

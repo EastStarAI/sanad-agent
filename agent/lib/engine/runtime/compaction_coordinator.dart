@@ -374,12 +374,21 @@ class CompactionCoordinator {
         'cause': cause,
         'activation_outcome': activation.outcome.name,
       };
-      _activation.failOperation(
+      final terminal = _activation.failOperation(
         compactionId: compactionId,
         failureReason: CompactionFailureReason.persistenceFailed,
         completedAt: DateTime.now().toUtc(),
         failureDetail: detail,
       );
+      if (terminal.outcome != CompactionTerminalOutcome.failed) {
+        return _lostTerminal(
+          compactionId: compactionId,
+          trigger: request.trigger,
+          failureReason: CompactionFailureReason.persistenceFailed,
+          failureStage: CompactionFailureStage.persistence,
+          failureCause: cause,
+        );
+      }
       _emit(
         CompactionLifecycleEvent(
           compactionId: compactionId,
@@ -507,6 +516,32 @@ class CompactionCoordinator {
     onLifecycleEvent?.call(event);
   }
 
+  /// The outcome of a terminal write another owner already committed: the
+  /// stored row decides between cancellation and failure, and nothing is
+  /// emitted twice.
+  CompactionOutcome _lostTerminal({
+    required String compactionId,
+    required CompactionTrigger trigger,
+    required CompactionFailureReason failureReason,
+    String? failureStage,
+    String? failureCause,
+  }) {
+    if (_boundaries.findById(compactionId)?.status ==
+        CompactionStatus.cancelled) {
+      return CompactionOutcome.cancelled(
+        compactionId: compactionId,
+        trigger: trigger,
+      );
+    }
+    return CompactionOutcome.failed(
+      compactionId: compactionId,
+      trigger: trigger,
+      failureReason: failureReason,
+      failureStage: failureStage,
+      failureCause: failureCause,
+    );
+  }
+
   CompactionOutcome _failClaimed({
     required CompactionEngineRequest request,
     required String compactionId,
@@ -523,13 +558,22 @@ class CompactionCoordinator {
       'cause': ?failureCause,
       ...?failureDetail,
     };
-    _activation.failOperation(
+    final terminal = _activation.failOperation(
       compactionId: compactionId,
       failureReason: failureReason,
       completedAt: completedAt,
       failureDetail: detail.isNotEmpty ? detail : null,
       diagnostics: diagnostics,
     );
+    if (terminal.outcome != CompactionTerminalOutcome.failed) {
+      return _lostTerminal(
+        compactionId: compactionId,
+        trigger: request.trigger,
+        failureReason: failureReason,
+        failureStage: failureStage,
+        failureCause: failureCause,
+      );
+    }
     _emit(
       CompactionLifecycleEvent(
         compactionId: compactionId,

@@ -29,6 +29,7 @@ class CompactionClaimResult {
 enum CompactionTerminalOutcome {
   completed,
   failed,
+  cancelled,
   staleOperation,
   sourceRevisionStale,
   supersededByNewerBoundary,
@@ -268,6 +269,59 @@ class CompactionBoundaryRepository {
       );
       return CompactionTerminalResult(
         outcome: CompactionTerminalOutcome.completed,
+        record: CompactionOperationCodec.fromRow(persisted),
+      );
+    });
+  }
+
+  /// Terminates a claimed operation as `cancelled` (Plan 619a).
+  ///
+  /// Mirrors [completeStarted]: one synchronous transaction whose UPDATE is
+  /// guarded by `compaction_id AND status = 'started'`. The first terminal
+  /// write wins, so a cancel that races an activation either commits first
+  /// (leaving no summary, metrics or projection bump) or updates zero rows and
+  /// returns [CompactionTerminalOutcome.staleOperation].
+  CompactionTerminalResult cancelStarted({
+    required String compactionId,
+    required DateTime cancelledAt,
+  }) {
+    return _state.transaction((tx) {
+      final startedRows = tx.db.select(
+        '''
+        SELECT * FROM session_compaction_operations
+        WHERE compaction_id = ? AND status = ?
+        ''',
+        [compactionId, CompactionStatus.started.wireValue],
+      );
+      if (startedRows.isEmpty) {
+        return const CompactionTerminalResult(
+          outcome: CompactionTerminalOutcome.staleOperation,
+        );
+      }
+      tx.db.execute(
+        '''
+        UPDATE session_compaction_operations
+        SET status = ?, completed_at = ?
+        WHERE compaction_id = ? AND status = ?
+        ''',
+        [
+          CompactionStatus.cancelled.wireValue,
+          cancelledAt.toUtc().toIso8601String(),
+          compactionId,
+          CompactionStatus.started.wireValue,
+        ],
+      );
+      if (tx.db.updatedRows != 1) {
+        return const CompactionTerminalResult(
+          outcome: CompactionTerminalOutcome.staleOperation,
+        );
+      }
+      final persisted = tx.db.select(
+        'SELECT * FROM session_compaction_operations WHERE compaction_id = ?',
+        [compactionId],
+      );
+      return CompactionTerminalResult(
+        outcome: CompactionTerminalOutcome.cancelled,
         record: CompactionOperationCodec.fromRow(persisted),
       );
     });
