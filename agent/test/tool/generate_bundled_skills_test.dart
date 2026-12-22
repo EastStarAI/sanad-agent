@@ -105,6 +105,7 @@ void main() {
       expect(nextGeneration(current, 'a'), 5);
       expect(nextGeneration(current, 'b'), 6);
       expect(nextGeneration('', 'a'), 1);
+      expect(nextGeneration("const bundledSkillsRevision = 'a';", 'a'), 1);
       const conflicted =
           '<<<<<<< HEAD\n'
           "const bundledSkillsGeneration = 2;\n"

@@ -348,6 +348,7 @@ int nextGeneration(String previous, String revision) {
   ).allMatches(previous).map((match) => int.parse(match.group(1)!));
   final generation = numbers.fold(0, (a, b) => a > b ? a : b);
   final unchanged =
+      generation > 0 &&
       !previous.contains('<<<<<<<') &&
       previous.contains("const bundledSkillsRevision = '$revision';");
   return unchanged ? generation : generation + 1;

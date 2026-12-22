@@ -7,6 +7,7 @@ import 'package:test/test.dart';
 import 'package:sanad_agent/capabilities/skills/bundled_skill_manager.dart';
 import 'package:sanad_agent/capabilities/skills/generated_bundled_skills.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
+import 'package:sanad_agent/core/sanad_home/sanad_home_boundary.dart';
 
 void main() {
   late Directory home;
@@ -57,6 +58,51 @@ void main() {
     expect(Link('${home.path}/skills/alpha').existsSync(), isTrue);
   });
 
+  test(
+    'matching legacy revision restores generation without scanning skills',
+    () {
+      final alpha = _skill('alpha', {'SKILL.md': '# Alpha'});
+      final current = _manager(boundary, 'v2', [alpha], generation: 2);
+      current.reconcileSync();
+      final stateFile = File('${home.path}/${BundledSkillManager.statePath}');
+      final legacy = jsonDecode(stateFile.readAsStringSync()) as Map;
+      legacy.remove('bundle_generation');
+      stateFile.writeAsStringSync(jsonEncode(legacy));
+      Directory('${home.path}/skills/alpha').deleteSync(recursive: true);
+      Link('${home.path}/skills/alpha').createSync(home.parent.path);
+
+      expect(current.reconcileSync().fastPath, isTrue);
+      expect(Link('${home.path}/skills/alpha').existsSync(), isTrue);
+      expect(jsonDecode(stateFile.readAsStringSync()), {
+        ...legacy,
+        'bundle_generation': 2,
+      });
+      expect(_manager(boundary, 'v1', []).reconcileSync().newerGeneration, 2);
+    },
+  );
+
+  test('interrupted upgrade leaves the older build fenced out', () {
+    final oldAlpha = _skill('alpha', {'SKILL.md': '# Alpha v1'});
+    final old = _manager(boundary, 'v1', [oldAlpha]);
+    old.reconcileSync();
+    Link('${home.path}/skills/beta').createSync(home.parent.path);
+    final current = _manager(boundary, 'v2', [
+      _skill('alpha', {'SKILL.md': '# Alpha v2'}),
+      _skill('beta', {'SKILL.md': '# Beta'}),
+    ], generation: 2);
+
+    expect(current.reconcileSync, throwsA(isA<SanadHomeBoundaryViolation>()));
+    final stateFile = File('${home.path}/${BundledSkillManager.statePath}');
+    final progress = stateFile.readAsStringSync();
+    expect(jsonDecode(progress)['bundle_revision'], isEmpty);
+    expect(old.reconcileSync().newerGeneration, 2);
+    expect(stateFile.readAsStringSync(), progress);
+    expect(
+      File('${home.path}/skills/alpha/SKILL.md').readAsStringSync(),
+      '# Alpha v2',
+    );
+  });
+
   test('new revision updates unchanged skill and installs new skill', () {
     _manager(boundary, 'v1', [
       _skill('alpha', {'SKILL.md': '# Alpha v1'}),
@@ -82,10 +128,13 @@ void main() {
       _skill('beta', {'SKILL.md': '# Beta'}),
     ], generation: 2).reconcileSync();
 
+    final stateFile = File('${home.path}/${BundledSkillManager.statePath}');
+    final before = stateFile.readAsBytesSync();
     final result = _manager(boundary, 'v1', [
       _skill('alpha', {'SKILL.md': '# Alpha v1'}),
     ], generation: 1).reconcileSync();
 
+    expect(stateFile.readAsBytesSync(), before);
     expect(result.newerGeneration, 2);
     expect(
       File('${home.path}/skills/alpha/SKILL.md').readAsStringSync(),
@@ -102,6 +151,36 @@ void main() {
     expect(state['schema_version'], 1);
     expect(state['bundle_revision'], 'v2');
     expect(state['bundle_generation'], 2);
+  });
+
+  test('explicit downgrade keeps user changes and deletions', () {
+    final old = _manager(boundary, 'v1', [
+      _skill('alpha', {'SKILL.md': '# Alpha v1'}),
+      _skill('edited', {'SKILL.md': '# Edited v1'}),
+      _skill('deleted', {'SKILL.md': '# Deleted v1'}),
+    ]);
+    _manager(boundary, 'v2', [
+      _skill('alpha', {'SKILL.md': '# Alpha v2'}),
+      _skill('edited', {'SKILL.md': '# Edited v2'}),
+      _skill('deleted', {'SKILL.md': '# Deleted v2'}),
+      _skill('newer-only', {'SKILL.md': '# New'}),
+    ], generation: 2).reconcileSync();
+    final edited = File('${home.path}/skills/edited/SKILL.md');
+    edited.writeAsStringSync('# User copy');
+    final deleted = Directory('${home.path}/skills/deleted')
+      ..deleteSync(recursive: true);
+
+    final stateFile = File('${home.path}/${BundledSkillManager.statePath}');
+    final state = jsonDecode(stateFile.readAsStringSync()) as Map;
+    state.remove('bundle_generation');
+    stateFile.writeAsStringSync(jsonEncode(state));
+
+    final result = old.reconcileSync();
+    expect(result.updated, 1);
+    expect(result.removed, 1);
+    expect(edited.readAsStringSync(), '# User copy');
+    expect(deleted.existsSync(), isFalse);
+    expect(Directory('${home.path}/skills/newer-only').existsSync(), isFalse);
   });
 
   test('new revision preserves user-modified managed skill', () {

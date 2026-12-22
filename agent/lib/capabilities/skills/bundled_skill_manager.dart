@@ -41,9 +41,6 @@ class BundledSkillManager {
 
   BundledSkillSyncResult reconcileSync() {
     final state = _readState();
-    if (state.bundleRevision == bundleRevision) {
-      return const BundledSkillSyncResult(fastPath: true);
-    }
     // A newer build wrote this state: its bundle may carry skills this one
     // lacks, so reconciling would delete or downgrade them.
     if (state.bundleGeneration > bundleGeneration) {
@@ -53,7 +50,20 @@ class BundledSkillManager {
       );
     }
 
+    if (state.bundleRevision == bundleRevision) {
+      if (state.bundleGeneration < bundleGeneration) {
+        state.bundleGeneration = bundleGeneration;
+        _writeState(state);
+      }
+      return const BundledSkillSyncResult(fastPath: true);
+    }
+
     _home.ensureDirectoryPathSync('skills');
+    if (state.bundleGeneration < bundleGeneration) {
+      // Fence older builds out even if reconciliation stops mid-upgrade.
+      state.bundleGeneration = bundleGeneration;
+      _writeProgress(state);
+    }
     var installed = 0;
     var updated = 0;
     var removed = 0;
@@ -162,7 +172,6 @@ class BundledSkillManager {
     }
 
     state.bundleRevision = bundleRevision;
-    state.bundleGeneration = bundleGeneration;
     _writeState(state);
     return BundledSkillSyncResult(
       fastPath: false,
@@ -197,7 +206,7 @@ class BundledSkillManager {
       final generation = raw['bundle_generation'];
       return _ManagedState(
         bundleRevision: raw['bundle_revision']?.toString() ?? '',
-        bundleGeneration: generation is int ? generation : 0,
+        bundleGeneration: generation is int && generation > 0 ? generation : 0,
         entries: entries,
       );
     } on Object {

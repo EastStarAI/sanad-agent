@@ -50,25 +50,24 @@ mistake, not a normal state.
 
 ## Compatibility
 
-- **No value in the state:** a state written before this guard reads as
-  generation `0`, so it is older and is reconciled exactly as before. The schema
-  stays `schema_version: 1`; an older build ignores the unknown field and can
-  still read the file.
+- **No valid value in the state:** a missing, non-integer, or non-positive
+  field reads as generation `0` and leaves skill ownership intact. A matching
+  revision restores the generation without scanning skill folders; otherwise
+  the manager reconciles normally. The schema stays `schema_version: 1`.
 - **Older build after newer:** it changes nothing in the skills folder, writes
   no state, and prints one line naming the generation it found.
 - **Already released binaries cannot be repaired:** a binary shipped before
-  this change has no guard and still overwrites. Only builds containing this
-  change protect the folder.
-- **Interrupted run:** progress writes clear `bundle_revision` (unchanged), so
-  any build reconciles again.
+  this change has no guard and can still overwrite and drop the generation
+  when it rewrites state. Only builds containing this change protect the folder.
+- **Interrupted run:** progress writes clear `bundle_revision` (unchanged), but
+  keep the upgrading generation so a lower-generation build does not reconcile.
 
 ## Intended downgrade
 
-The guard is not bypassed automatically. A user who deliberately installs an
-older build must delete `<SANAD_HOME>/skills/.sanad-managed.json` (and the
-bundled skill folders to rebuild): without state, mismatching folders are
-preserved as user-owned, so the older bundle only installs skills that are
-absent. User-installed skills are never touched.
+Stop both builds, back up `<SANAD_HOME>/skills/.sanad-managed.json`, and remove
+only `bundle_generation` from that JSON file. Leave the `skills` records and
+folders intact so normal reconciliation respects user edits and deletions.
+Start the intended older build first.
 
 ## Gates
 
