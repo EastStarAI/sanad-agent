@@ -922,6 +922,52 @@ void main() {
         expect((await future)['outcome'], equals('completed'));
       });
 
+      test('reports a disconnect after admission without resending', () async {
+        final client = await connect();
+        addTearDown(client.dispose);
+        final future = client.compactSessionAndSettle(
+          sessionId: sessionId,
+          timeout: const Duration(seconds: 2),
+        );
+        final disconnected = expectLater(
+          future,
+          throwsA(
+            isA<CliClientException>().having(
+              (error) => error.code,
+              'code',
+              'disconnected',
+            ),
+          ),
+        );
+        emitCompactReply({
+          'outcome': 'accepted',
+          'phase': 'admitted',
+          'compaction_id': 'cmp-lost',
+        });
+        await Future<void>.delayed(Duration.zero);
+        mockSocket.simulateClose();
+
+        await disconnected;
+        expect(mockSocket.sentMessages, hasLength(1));
+      });
+
+      test('does not report success for a marked reply with no id', () async {
+        await expectLater(
+          compact({'outcome': 'accepted', 'phase': 'admitted'}),
+          throwsA(isA<CliClientException>()),
+        );
+        expect(mockSocket.sentMessages, hasLength(1));
+      });
+
+      test('returns a failed reply without a compaction id', () async {
+        final reply = {
+          'outcome': 'failed',
+          'failure_reason': 'preparation_failed',
+        };
+        expect(await compact(reply), {'session_id': sessionId, ...reply});
+        expect(mockSocket.sentMessages, hasLength(1));
+      });
+
       test('expires one deadline without resending', () async {
         final client = await connect();
         final future = client.compactSessionAndSettle(

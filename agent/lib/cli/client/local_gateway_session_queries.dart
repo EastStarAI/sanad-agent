@@ -109,29 +109,25 @@ mixin LocalGatewaySessionQueries {
     Duration? timeout,
   });
 
-  /// Runs one `session.compact` and settles an early admission on its terminal.
-  ///
-  /// A new Agent answers an accepted compaction with the additive
-  /// `phase: admitted` marker before the summary work ends, so the reply alone
-  /// is not the outcome. This subscribes first, matches the
-  /// `context_compaction.*` terminal of the same session and compaction id
-  /// (retaining one that arrives before the acknowledgement), keeps one
-  /// deadline for the whole call, and never resends. A reply without the
-  /// marker is final legacy output, even when it carries a compaction id.
-  ///
-  /// An expired deadline raises [CliClientException] with code
-  /// `query_timeout`, the same unconfirmed notice the callers already render.
+  /// Settles a marked admission on its terminal without resending.
+  /// An unmarked reply is already final, even if it contains a compaction id.
   Future<Map<String, dynamic>> compactSessionAndSettle({
     required String sessionId,
     Duration? timeout,
   }) async {
     final client = this as LocalGatewayCliClient;
     final bound = timeout ?? ModelAwareCompactionPolicy.defaultPassTimeout;
-    final deadline = DateTime.now().add(bound);
-    Duration remaining() {
-      final left = deadline.difference(DateTime.now());
-      return left.isNegative ? Duration.zero : left;
+    if (bound <= Duration.zero) {
+      throw CliClientException(
+        'Compaction deadline expired.',
+        code: 'query_timeout',
+      );
     }
+    final elapsed = Stopwatch()..start();
+    final disconnected = CliClientException(
+      'Gateway disconnected before the compaction outcome was confirmed.',
+      code: 'disconnected',
+    );
 
     final terminals = <String, Map<String, dynamic>>{};
     final settled = Completer<Map<String, dynamic>>();
@@ -142,11 +138,12 @@ mixin LocalGatewaySessionQueries {
       final id = terminal['compaction_id'] as String;
       if (id == admittedId) {
         if (!settled.isCompleted) settled.complete(terminal);
-      } else {
-        // The terminal can precede the acknowledgement: retain it by id.
-        terminals[id] = terminal;
+      } else if (admittedId == null) {
+        // Keep the first terminal even if it precedes the acknowledgement.
+        terminals.putIfAbsent(id, () => terminal);
       }
     });
+    StreamSubscription<CliConnectionState>? stateSubscription;
     try {
       final reply = await client.compactSession(
         sessionId: sessionId,
@@ -155,42 +152,42 @@ mixin LocalGatewaySessionQueries {
       );
       if (reply['phase'] != 'admitted') return reply;
       admittedId = reply['compaction_id']?.toString();
-      if (admittedId == null) return reply;
-      final terminal =
-          terminals[admittedId] ??
-          await settled.future.timeout(
-            remaining(),
-            onTimeout: () => throw CliClientException(
-              'Compaction $admittedId was admitted but its outcome did not '
-              'arrive within ${bound.inSeconds}s; it may still be running.',
-              code: 'query_timeout',
-            ),
-          );
+      if (admittedId == null || admittedId.isEmpty) {
+        throw CliClientException('Compaction admission did not provide an id.');
+      }
+      final early = terminals[admittedId];
+      if (early != null) return {...reply, ...early};
+      if (!client.isConnected) throw disconnected;
+      stateSubscription = client.stateStream.listen((state) {
+        if (state != CliConnectionState.connected && !settled.isCompleted) {
+          settled.completeError(disconnected);
+        }
+      });
+      final terminal = await settled.future.timeout(
+        bound - elapsed.elapsed,
+        onTimeout: () => throw CliClientException(
+          'Compaction $admittedId was admitted but its outcome did not '
+          'arrive within ${bound.inSeconds}s; it may still be running.',
+          code: 'query_timeout',
+        ),
+      );
       return {...reply, ...terminal};
     } finally {
+      await stateSubscription?.cancel();
       await subscription.cancel();
     }
   }
 
-  /// The lifecycle terminal of one manual compaction, or null for any other
-  /// event.
-  ///
-  /// Only a terminal frame of [sessionId] with a compaction id qualifies. The
-  /// caller matches that id, so a promoted request id or another session's
-  /// compaction can never settle this command.
   Map<String, dynamic>? _compactTerminalFor(CliEvent event, String sessionId) {
-    if (event.type != 'context_compaction.completed' &&
-        event.type != 'context_compaction.failed') {
+    if (event is! CliRawEvent ||
+        event.sessionId != sessionId ||
+        (event.type != 'context_compaction.completed' &&
+            event.type != 'context_compaction.failed')) {
       return null;
     }
-    final raw = event.raw['payload'];
-    final payload = raw is Map
-        ? Map<String, dynamic>.from(raw)
-        : const <String, dynamic>{};
+    final payload = event.payload;
     final id = payload['compaction_id']?.toString();
-    if (id == null ||
-        id.isEmpty ||
-        payload['session_id']?.toString() != sessionId) {
+    if (id == null || id.isEmpty) {
       return null;
     }
     // A cancelled operation is a failed frame with the additive operation
@@ -282,7 +279,10 @@ mixin LocalGatewaySessionQueries {
         if (includeUsage) 'include_usage': true,
         if (includePersistedContext) 'include_persisted_context': true,
       },
-      timeout: _effectiveSessionQueryTimeout(timeout, includeUsage: includeUsage),
+      timeout: _effectiveSessionQueryTimeout(
+        timeout,
+        includeUsage: includeUsage,
+      ),
     );
     LocalGatewayCliClient._throwIfError(result);
     return result;
@@ -495,9 +495,7 @@ mixin LocalGatewaySessionQueries {
       final reserve = requestTimeout < minimum ? minimum : requestTimeout;
       var allowance = remaining - reserve;
       if (allowance < minimum) allowance = minimum;
-      final cap = _statusDetectionCap < minimum
-          ? minimum
-          : _statusDetectionCap;
+      final cap = _statusDetectionCap < minimum ? minimum : _statusDetectionCap;
       final timeout = allowance < cap ? allowance : cap;
       return timeout > remaining ? remaining : timeout;
     }

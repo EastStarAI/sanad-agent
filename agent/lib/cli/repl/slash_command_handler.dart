@@ -748,9 +748,6 @@ Shortcuts:
     }
 
     try {
-      // Exactly one dispatch: a marked admission is settled on the lifecycle
-      // terminal of its compaction id, and a timeout is ambiguous, so the
-      // settlement never resends.
       final result = await context.client!.compactSessionAndSettle(
         sessionId: context.sessionId,
         timeout: context.compactAcknowledgementTimeout,
@@ -765,7 +762,7 @@ Shortcuts:
           result['payload']?['failure_reason'] ??
           result['event']?['payload']?['failure_reason'];
 
-      // `accepted` is the daemon's completed outcome; `no_op` needed no work.
+      // Only legacy replies can finish as `accepted`.
       if (outcome == 'accepted' ||
           outcome == 'success' ||
           outcome == 'no_op' ||

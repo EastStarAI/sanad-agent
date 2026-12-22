@@ -36,9 +36,8 @@ class SessionCompactCommand extends SessionSubcommandBase {
       return 1;
     }
 
-    // The daemon replies only when its compaction operation ends, so the
-    // wait is bounded by the runtime's own compaction pass timeout unless
-    // the caller sets --timeout (Task 125).
+    // Bound settlement by the runtime's compaction pass timeout unless the
+    // caller sets --timeout.
     final configuredBound =
         ModelAwareRuntimePolicy.compactionPassTimeoutForHome(sanadHome);
     final explicitSeconds = timeoutSeconds == null

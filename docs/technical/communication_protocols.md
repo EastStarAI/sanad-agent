@@ -1523,7 +1523,8 @@ outcome. They settle on the first `context_compaction.completed` or
 `context_compaction.failed` frame of the same session and `compaction_id`,
 reading the additive `operation_status: cancelled` as a distinct `cancelled`
 result that is never success. A terminal that arrives before the
-acknowledgement is retained by id, one deadline bounds the whole call, and an
-expired deadline never resends. A reply without the marker is final legacy
+acknowledgement is retained by id, and one deadline bounds the whole call.
+A disconnect ends the wait with the outcome unknown. Neither a disconnect nor
+an expired deadline resends. A reply without the marker is final legacy
 output even when it carries a `compaction_id`: `accepted` with an id and
 `completed` both exit 0.
