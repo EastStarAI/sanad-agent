@@ -191,4 +191,31 @@ void main() {
       });
     }
   });
+
+  group('restart notice', () {
+    for (final locale in const [Locale('en'), Locale('ar')]) {
+      testWidgets('shows one message when the agent did not come back ($locale)', (tester) async {
+        await tester.pumpWidget(_app(const SizedBox(), locale));
+        final context = tester.element(find.byType(SizedBox));
+
+        await restartLocalAgentWithNotice(context, () async => false);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+
+        final l10n = await AppLocalizations.delegate.load(locale);
+        expect(find.byType(SnackBar), findsOneWidget);
+        expect(find.text(l10n.localAgentRestartFailed), findsOneWidget);
+      });
+
+      testWidgets('shows nothing when the agent came back ($locale)', (tester) async {
+        await tester.pumpWidget(_app(const SizedBox(), locale));
+        final context = tester.element(find.byType(SizedBox));
+
+        await restartLocalAgentWithNotice(context, () async => true);
+        await tester.pump();
+
+        expect(find.byType(SnackBar), findsNothing);
+      });
+    }
+  });
 }

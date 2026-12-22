@@ -65,11 +65,13 @@ class GatewayConnectionCubit extends Cubit<GatewayConnectionStatus> {
     await refresh(probeLocalService: true);
   }
 
-  Future<void> restartLocalGateway() async {
-    if (!AppPlatform.isDesktop) return;
-    await _connectionCoordinator.serviceManager.restartDaemon();
+  /// Restarts the local agent and reports whether it is running afterwards.
+  Future<bool> restartLocalGateway() async {
+    if (!AppPlatform.isDesktop) return true;
+    final restarted = await _connectionCoordinator.serviceManager.restartDaemon();
     await _connectionCoordinator.ensureLocalConnection();
     await refresh(probeLocalService: true);
+    return restarted;
   }
 
   Future<void> stopLocalGateway() async {

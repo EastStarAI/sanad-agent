@@ -172,6 +172,8 @@ export function createScheduler(ctx) {
     // The monitor starts after every handler it calls is initialized, and its
     // first tick is what evaluates retry deadlines.
     armMonitor();
+    // A handed-over run resumes its follows before a queued task takes a slot.
+    for (const task of ctx.taskList) ctx.resumeFollow(task);
     ctx.launchAvailable();
     checkRunCompletion();
     ctx.processPendingRequests();
