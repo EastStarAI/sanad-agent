@@ -46,14 +46,21 @@ leaves the message in its FIFO place for recovery.
 ### G2 — Fix and verification
 - [x] The startup claim re-drives with the shared bounded policy and dispatches
       exactly once (owning file 6 tests, 3.5 s green; 3.96 s after the merge).
+      Reopened in review round 1: the retried claim had no restart-drain/busy
+      guard, so it could start a turn during a controlled restart drain and
+      burn attempts beside a running turn. The one shared `_canDrainQueue`
+      check now gates both the running drain and the startup bootstrap.
+- [x] A pending retry does nothing after dispose (guard reads the closed
+      response controller); red-then-green with the drain test in the owning
+      file, 8 tests in 4.5 s after the merge.
 - [x] A persistent failure keeps the head queued with the recovery warning
       (covered by the retained-head assertions and the exhausted-policy path).
 - [x] The focused test file and the analyzer pass, with durations recorded
-      (`fvm dart analyze`: no issues, 9.2 s).
+      (`fvm dart analyze`: no issues, 9.2 s; 4.7 s after the merge; gates
+      43 tests in 14.2 s, queue-only restore test 2.0 s).
 
 ### G3 — Delivery
-- [x] Latest local `main` merged and the focused tests rerun (queue-only
-      restore test 1.68 s green).
+- [x] Latest local `main` merged (584cab27) and the focused tests rerun.
 - [x] This file moved to `docs/plans/tasks/done/`, and `docs/llms.txt` plus
       `docs/technical/agent_interface_runtime.md` updated.
 - [x] `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main` passes and
