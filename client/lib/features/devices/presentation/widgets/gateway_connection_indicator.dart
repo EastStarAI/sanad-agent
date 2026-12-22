@@ -8,6 +8,7 @@ import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
 import 'package:sanad_client/features/devices/domain/models/gateway_connection_status.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/gateway_connection_cubit.dart';
+import 'package:sanad_client/features/devices/presentation/widgets/local_agent_lifecycle_notice.dart';
 
 class GatewayConnectionIndicator extends StatelessWidget {
   const GatewayConnectionIndicator({super.key});
@@ -93,7 +94,12 @@ class GatewayConnectionIndicator extends StatelessWidget {
       case GatewayConnectionAction.repairLocalAgent:
         unawaited(context.read<GatewayConnectionCubit>().startLocalGateway());
       case GatewayConnectionAction.restartLocalAgent:
-        unawaited(context.read<GatewayConnectionCubit>().restartLocalGateway());
+        unawaited(
+          restartLocalAgentWithNotice(
+            context,
+            context.read<GatewayConnectionCubit>().restartLocalGateway,
+          ),
+        );
       case GatewayConnectionAction.stopLocalAgent:
         unawaited(context.read<GatewayConnectionCubit>().stopLocalGateway());
       case GatewayConnectionAction.addDevice:

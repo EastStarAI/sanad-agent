@@ -1021,6 +1021,7 @@
   "workspacePolicyChangedRetry": "This workspace's permissions changed elsewhere and have been refreshed. Try again.",
   "workspacePermissionModeChangeFailed": "Could not change the permission mode. Try again.",
   "newerAgentInUseNotice": "The installed agent {agentVersion} is newer than this client {clientVersion}. It was kept and is in use; update the client when convenient.",
+  "localAgentRestartFailed": "The local agent did not come back after the restart. Start it again from Settings, or check the agent logs.",
   "@newerAgentInUseNotice": {
     "placeholders": {
       "agentVersion": {
