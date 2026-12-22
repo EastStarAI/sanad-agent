@@ -716,9 +716,14 @@ export async function watchCommand(options) {
   try {
     while (!stopped) {
       if (timedOut) {
-        await cycle({ forceExternal: true });
-        process.stderr.write(`supervisor: watch timed out after ${timeoutMs}ms with no new actionable event\n`);
-        process.exitCode = 4;
+        // The final cycle can still flush a held external batch. An event it
+        // printed is a normal success: the cursor consumed it, so declaring a
+        // timeout would make its reader discard the only copy.
+        const printed = await cycle({ forceExternal: true });
+        if (printed === 0) {
+          process.stderr.write(`supervisor: watch timed out after ${timeoutMs}ms with no new actionable event\n`);
+          process.exitCode = 4;
+        }
         stop();
         return;
       }
