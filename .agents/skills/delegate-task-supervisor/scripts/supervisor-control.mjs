@@ -3,7 +3,7 @@
 // A running supervisor owns its manifest, so a coordinator cannot rewrite it.
 // Every mutation is a request file under `<run>/requests`, answered by the
 // supervisor with a receipt: add, enqueue, continue, steer, retry, cancel,
-// set-concurrency, and close.
+// set-concurrency, close, and handover.
 //
 // The launch observation helpers live with them because a command that claims a
 // task started must prove the task left the queue instead of reporting an
@@ -527,7 +527,7 @@ function observeTaskState(runDir, id) {
   const snapshot = queueSnapshot(manifest);
   const queued = state.status === 'queued';
   const queue = queued ? describeQueuedTask(manifest, id) : null;
-  const originalStatus = ['blocked', 'needs_input', 'needs_permission', 'waiting', 'resuming', 'following'].includes(state.status);
+  const originalStatus = ['blocked', 'needs_input', 'needs_permission', 'waiting', 'resuming', 'following', 'held', 'retrying'].includes(state.status);
   // A `running` observation is only a launch once a pid exists: a spawn that is
   // about to fail passes through `running` with no pid for one tick, and counting
   // that as an observed launch reported a failed spawn as a success.
@@ -731,6 +731,28 @@ function waitForRunCompletion(runDir, timeoutMs = 60_000) {
     // Register first and rescan second to close the read/watch race.
     check();
   });
+}
+
+// The run keeps its state; only the seat changes. The command returns once the
+// old supervisor exited, so the next `start` finds a stale seat, not a live one.
+export async function handoverCommand(options) {
+  const runDir = singleRun(options, 'handover');
+  try {
+    const { supervisorPid } = loadManifest(runDir);
+    const ack = await sendControlRequest(runDir, { type: 'handover' });
+    // A bound on a stuck process, not an expected wait: the worker exits right
+    // after acknowledging.
+    const deadline = Date.now() + 10_000;
+    while (processIsAlive(supervisorPid) && Date.now() < deadline) {
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    if (processIsAlive(supervisorPid)) fail(`the handed-over supervisor (pid ${supervisorPid}) is still running`);
+    process.stdout.write(options.json
+      ? `${JSON.stringify({ runDir, ...ack }, null, 2)}\n`
+      : `Handed over ${runDir}: tasks ${(ack.tasks ?? []).join(', ') || 'none'}\n`);
+  } catch (error) {
+    fail(error.message, 1);
+  }
 }
 
 export async function closeCommand(options) {
