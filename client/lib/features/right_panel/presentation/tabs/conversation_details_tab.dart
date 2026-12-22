@@ -4,8 +4,11 @@ import 'package:intl/intl.dart' as intl;
 import '../../../../features/conversations/domain/models/llm_usage_snapshot.dart';
 import '../../../../features/conversations/domain/models/session.dart';
 import '../../../../features/conversations/domain/models/session_execution_snapshot.dart';
+import '../../../../features/conversations/presentation/widgets/sidebar/sidebar_conversation_row.dart'
+    show formatCompactRelativeTime;
 import '../../../../features/devices/domain/models/device_config.dart';
 import '../../../../features/devices/presentation/utils/device_ui_mapper.dart';
+import '../../../../infrastructure/local_tools/workspace_policy.dart';
 import '../../../../l10n/app_localizations.dart';
 
 /// Presentational conversation details shown in the right panel.
@@ -20,12 +23,14 @@ class ConversationDetailsTab extends StatelessWidget {
     this.device,
     this.execution,
     this.usage,
+    this.permissionMode,
   });
 
   final Session? session;
   final DeviceConfig? device;
   final SessionExecutionSnapshot? execution;
   final LlmUsageSnapshot? usage;
+  final WorkspacePermissionMode? permissionMode;
 
   static String _number(int value) => intl.NumberFormat.decimalPattern().format(value);
 
@@ -61,6 +66,8 @@ class ConversationDetailsTab extends StatelessWidget {
     final l10n = AppLocalizations.of(context)!;
     final title = _text(session?.title);
     final model = _text(session?.modelDisplay) ?? _text(session?.model);
+    final provider = _text(session?.modelProvider);
+    final thinkingMode = _text(session?.thinkingMode);
     final workspace =
         _text(session?.workspacePath) ?? _text(session?.workspaceName);
     final deviceName = device == null ? null : _text(device!.displayName(l10n));
@@ -81,6 +88,16 @@ class ConversationDetailsTab extends StatelessWidget {
               label: l10n.rightPanelDetailsState,
               value: _stateLabel(state, l10n),
             ),
+          if (permissionMode != null)
+            _DetailRow(
+              label: l10n.rightPanelDetailsPermissionMode,
+              value: switch (permissionMode!) {
+                WorkspacePermissionMode.defaultMode =>
+                  l10n.workspacePermissionModeDefault,
+                WorkspacePermissionMode.fullAccess =>
+                  l10n.workspacePermissionModeFullAccess,
+              },
+            ),
           if (workspace != null)
             _DetailRow(
               label: l10n.workspaceLabel,
@@ -96,6 +113,22 @@ class ConversationDetailsTab extends StatelessWidget {
                   : '$deviceName · ${l10n.disconnected}',
             ),
           if (model != null) _DetailRow(label: l10n.model, value: model),
+          if (provider != null)
+            _DetailRow(label: l10n.rightPanelDetailsProvider, value: provider),
+          if (thinkingMode != null)
+            _DetailRow(
+              label: l10n.rightPanelDetailsThinkingMode,
+              value: thinkingMode,
+            ),
+          if (session != null)
+            _DetailRow(
+              label: l10n.rightPanelDetailsUpdated,
+              value: formatCompactRelativeTime(
+                session!.updatedAt,
+                localeOverride: Localizations.maybeLocaleOf(context),
+              ),
+              latin: true,
+            ),
           if (fraction != null && inputTokens != null && contextWindow != null)
             Padding(
               padding: const EdgeInsets.only(top: 10),

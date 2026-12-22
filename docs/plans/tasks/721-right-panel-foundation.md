@@ -1,8 +1,8 @@
 ---
 title: "721: right panel foundation, phone presentation and Conversation details"
 status: "todo"
-current_gate: "G5"
-remaining_estimate: "30%"
+current_gate: "G6"
+remaining_estimate: "20%"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
 depends_on: "none"
@@ -89,10 +89,10 @@ This task lands alone on `main`.
 - [x] **Commit:** `feat(721): show conversation details`.
 
 ### G5 - Richer details only if it fits
-- [ ] **Red:** if the estimate holds, permission mode, provider, thinking mode and timestamps render; otherwise list them as later.
-- [ ] **Implement:** the extra rows.
-- [ ] **Green:** the extended test.
-- [ ] **Commit:** `feat(721): extend conversation details`.
+- [x] **Red:** if the estimate holds, permission mode, provider, thinking mode and timestamps render; otherwise list them as later.
+- [x] **Implement:** the extra rows.
+- [x] **Green:** the extended test.
+- [x] **Commit:** `feat(721): extend conversation details`.
 
 ### G6 - Verification and archive
 - [ ] `fvm flutter analyze`, focused tests, archive the task with timing and UI evidence.
