@@ -9,7 +9,7 @@
 // root inside the workspace, source checkout only for the FVM form) and about
 // the argument surface each implementer owns.
 
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
 
 import { effectiveTaskArgs, fail, getArgValue } from './supervisor-core.mjs';
@@ -18,6 +18,10 @@ import { canonicalWorkspace, identityFor } from './supervisor-registry.mjs';
 import { missingRoleSkillsBlock, parseRolesTable, resolveRoleSkills } from './supervisor-role-skills.mjs';
 
 const SUPPORTED_IMPLEMENTERS = new Set(['opencode', 'agy', 'antigravity', 'sanad', 'claude']);
+// Relays that carry their brief as `--brief` (Claude requires it; agy and
+// opencode fall back to stdin). A Home declared for one of them only locates
+// the user skills a role block may name.
+const RELAY_IMPLEMENTERS = new Set(['agy', 'opencode', 'claude']);
 export const SANAD_CLIENT_COMMAND = /^sanad-client(\.(exe|cmd|bat))?$/;
 const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 const SHELL_META = /[|;&<>$`]/;
@@ -88,12 +92,21 @@ function validateTask(item, existingIds = new Set()) {
 
   // `home` is the explicit custom Sanad Home contract. A detached Sanad worker
   // must never fall back to a default Home (observed standalone/exit 78 when
-  // the managed custom Home was not reachable). Valid only for sanad tasks;
-  // the value is injected as `--home` and duplicate/malformed declarations
-  // fail closed. Credentials never belong in this field.
+  // the managed custom Home was not reachable). Valid for sanad tasks and, as
+  // the role-skills root only, for relay tasks; a Sanad task's value is
+  // injected as `--home` and duplicate/malformed declarations fail closed.
+  // Credentials never belong in this field.
   const customHome = item.home ?? null;
-  if (customHome != null && item.implementer !== 'sanad') {
-    fail(`task ${item.id} home is only valid for sanad tasks`);
+  if (customHome != null && item.implementer !== 'sanad' && !RELAY_IMPLEMENTERS.has(item.implementer)) {
+    fail(`task ${item.id} home is only valid for sanad and relay tasks`);
+  }
+  if (customHome != null) {
+    if (typeof customHome !== 'string' || !isAbsolute(customHome)) {
+      fail(`task ${item.id} home must be an absolute path`);
+    }
+    if (!existsSync(customHome) || !statSync(customHome).isDirectory()) {
+      fail(`task ${item.id} home must be an existing directory: ${customHome}`);
+    }
   }
 
   let resultPath = normalizeOptionalPath(item.resultPath, 'resultPath');
@@ -211,15 +224,6 @@ function validateTask(item, existingIds = new Set()) {
     if (hasHomeArg) {
       fail(`task ${item.id} declare the custom Home via task.home, not a --home argument`);
     }
-    if (customHome != null) {
-      if (typeof customHome !== 'string' || !isAbsolute(customHome)) {
-        fail(`task ${item.id} home must be an absolute path`);
-      }
-      if (!existsSync(customHome) || !statSync(customHome).isDirectory()) {
-        fail(`task ${item.id} home must be an existing directory: ${customHome}`);
-      }
-    }
-
     if (isRemoteClient) {
       // Remote delegation: the brief file is the only caller-side path. Device
       // ids, remote workspace ids, and remote execution roots describe the
@@ -315,8 +319,9 @@ function validateTask(item, existingIds = new Set()) {
   // supervisor therefore validates only the isolation boundary it already
   // models for every implementer — the brief the relay reads, the tree it edits,
   // and the artifact root the run is observed from — and forwards every other
-  // relay flag unchanged. Claude is not a Sanad task: `home`, `sourceRoot`, the
-  // session pin, and the daemon-turn follow remain Sanad-only.
+  // relay flag unchanged. Claude is not a Sanad task: `home` only locates role
+  // skills, and `sourceRoot`, the session pin, and the daemon-turn follow remain
+  // Sanad-only.
   if (item.implementer === 'claude') {
     const briefFile = getArgValue(item.args, item.id, '--brief', '-b');
     if (!briefFile) fail(`task ${item.id} claude task requires --brief`);
@@ -361,6 +366,14 @@ function validateTask(item, existingIds = new Set()) {
     }
   }
 
+  // These relays accept the separated flag, not --brief=<file>.
+  if ((item.implementer === 'agy' || item.implementer === 'opencode') && item.args.includes('--brief')) {
+    const briefFile = getArgValue(item.args, item.id, '--brief');
+    if (!isAbsolute(briefFile)) fail(`task ${item.id} --brief must be an absolute path`);
+    // Resolve the file the relay actually opens, without collapsing symlink/.. lexically.
+    if (existsSync(briefFile) && statSync(briefFile).isFile()) briefPath = realpathSync.native(briefFile);
+  }
+
   return {
     id: item.id,
     implementer: item.implementer,
@@ -373,10 +386,14 @@ function validateTask(item, existingIds = new Set()) {
     spawnCwd,
     command: item.command,
     args: item.args,
-    // The task's declared Home is injected once, after validation, so the
+    // A Sanad task's declared Home is injected once, after validation, so the
     // worker always attaches to the managed custom Home. Nothing else may
-    // pass --home (duplicates fail closed during validation).
-    effectiveArgs: effectiveTaskArgs(item.args, customHome != null ? resolve(customHome) : null),
+    // pass --home (duplicates fail closed during validation). A relay Home is
+    // a role-skills root only, so it is never injected.
+    effectiveArgs: effectiveTaskArgs(
+      item.args,
+      item.implementer === 'sanad' && customHome != null ? resolve(customHome) : null,
+    ),
     briefPath,
     resultPath,
     timelinePath,
