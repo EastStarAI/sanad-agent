@@ -188,20 +188,35 @@ void main() {
       expect(
         sanad_dev.uiDriverApplicationProcessId(
           psOutput: psOutput,
-          ownerPid: 18991,
-          clientDirectory: clientDir,
-        ),
-        18991,
-      );
-      expect(
-        sanad_dev.uiDriverApplicationProcessId(
-          psOutput: psOutput,
           ownerPid: 15575,
           clientDirectory: primaryClientDir,
         ),
         isNull,
       );
     });
+
+    test(
+      'never activates the owner pid, even if it looks like the app',
+      () async {
+        final commands = <String>[];
+        final activated = await sanad_dev.activateUiDriverOwnerWindow(
+          pid: 18991,
+          clientDirectory: clientDir,
+          isMacOS: true,
+          runCommand: (executable, _) async {
+            commands.add(executable);
+            return ProcessResult(
+              0,
+              0,
+              executable == 'ps' ? psOutput : 'true',
+              '',
+            );
+          },
+        );
+        expect(activated, isFalse);
+        expect(commands, ['ps']);
+      },
+    );
 
     test('returns null when no app child or several app children match', () {
       expect(
@@ -239,14 +254,20 @@ void main() {
         ),
         isFalse,
       );
+      final commands = <String>[];
       expect(
         await sanad_dev.activateUiDriverOwnerWindow(
           pid: 15575,
           clientDirectory: clientDir,
           isMacOS: false,
+          runCommand: (executable, _) async {
+            commands.add(executable);
+            return ProcessResult(0, 0, psOutput, '');
+          },
         ),
         isFalse,
       );
+      expect(commands, isEmpty);
     });
 
     test('activates the exact descendant app pid via AppKit', () async {
@@ -307,6 +328,25 @@ void main() {
         );
       },
     );
+
+    test('continues when osascript fails or does not finish', () async {
+      for (final reply in <Future<ProcessResult> Function()>[
+        () async => ProcessResult(0, 1, 'true\n', 'refused'),
+        () => Completer<ProcessResult>().future,
+      ]) {
+        final result = await sanad_dev
+            .activateUiDriverOwnerWindow(
+              pid: 15575,
+              clientDirectory: clientDir,
+              isMacOS: true,
+              runCommand: (executable, _) async => executable == 'ps'
+                  ? ProcessResult(0, 0, psOutput, '')
+                  : reply(),
+            )
+            .timeout(const Duration(seconds: 5));
+        expect(result, isFalse);
+      }
+    });
 
     test('only UI-changing commands may take focus', () {
       for (final command in ['tap', 'enter-text', 'scroll', 'batch']) {

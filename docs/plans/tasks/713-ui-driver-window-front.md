@@ -20,11 +20,13 @@ same bundle id are open — and prints one stderr line when it cannot.
 
 - `selectedClient.pid` is the `flutter run` process; the app executable is its
   descendant under `<clientDirectory>/build/macos/.../*.app/Contents/MacOS/`.
+  Never activate the owner PID itself.
 - Activate by pid with AppKit (`osascript -l JavaScript` +
   `NSRunningApplication.runningApplicationWithProcessIdentifier(pid).activateWithOptions(3)`),
   replacing `open -a <bundle>`.
 - On macOS, when no window could be brought forward, print one line on stderr
-  and still run the UI action.
+  and still run the UI action. Kill a subprocess that exceeds its three-second
+  deadline so it cannot activate a window after dispatch.
 - Update `.agents/skills/sanad-tester/references/interactive-ui-testing.md`
   with the covered-window note (`app.lifecycle state=hidden`).
 
@@ -56,7 +58,7 @@ same bundle id are open — and prints one stderr line when it cannot.
 - [x] Activation calls `osascript -l JavaScript` with `activateWithOptions(3)`
   and returns `false` (no throw) when the app is gone or fails to activate.
 - [x] On macOS failure, one line is written to stderr and the UI action still runs.
-- [x] Net production change is at most 30 lines (+7 net; `developer_ui_driver_activation.dart` is 89 lines vs 90 before).
+- [x] Net production change is at most 30 lines (+17 net after review).
 
 ## Definition of Done
 
@@ -70,6 +72,8 @@ same bundle id are open — and prints one stderr line when it cannot.
 - `sanad-dev test -- test/developer/sanad_dev_ui_driver_lifecycle_test.dart`: 12 passed (duration 1535ms, wait 74ms; first run 4334ms before dart format).
 - `sanad-dev test -- test/developer/sanad_dev_ui_driver_test.dart test/developer/sanad_dev_ui_driver_target_cache_test.dart`: 42 passed (duration 1335ms, wait 85ms).
 - `sanad-dev test -- test/cli/sanad_dev_size_guard_test.dart`: 5 passed (duration 999ms, wait 82ms).
+- Review: the owner-PID regression failed before repair. All four affected files then passed together (61 tests, 4678ms, wait 77ms); analyzer clean (2.13s).
+- One `osascript` call with a verified nonexistent PID returned `false` in 143.5ms; this measures the activation call only, not process discovery or gesture dispatch. Live three-window acceptance was not exercised in review.
 
 ## Timing
 
