@@ -1007,6 +1007,26 @@ void main() {
         );
         final held = base.add(const Duration(seconds: 6593));
         limiter.recordUsageHoldUntil('prov-window', held);
+        // An owned wait requires the durable store that owns the turn.
+        final persisted = PersistedRuntimeStateRepository(state.db);
+        service.attachPersistedState(persisted);
+        _seedSession(state, 's-admit');
+        persisted.insertWorkItem(
+          SessionWorkItem(
+            workItemId: 'work-admit',
+            sessionId: 's-admit',
+            requestId: 'req-admit',
+            sequence: 1,
+            attempt: 0,
+            state: SessionWorkState.running,
+            continuationMetadata: const {
+              'owner_run_id': 'run-admit',
+              'owner_generation': 1,
+            },
+            createdAt: base,
+            updatedAt: base,
+          ),
+        );
 
         service.reportRateLimitWait(
           sessionId: 's-admit',

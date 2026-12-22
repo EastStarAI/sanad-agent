@@ -146,8 +146,9 @@ during the wait and a stale owner are still refused.
 
 ## Definition of Done
 
-- [x] Focused suites and the agent analyzer are green, with durations:
-      163 tests in 16.5 s; `fvm dart analyze` clean in 14.3 s.
+- [x] Focused suites and the agent analyzer are green, with durations
+      (last edits, after merging card 63): 139 tests in 6.5 s;
+      `fvm dart analyze` clean in 5.4 s.
 - [x] No runtime, supervisor, or landing queue is started, stopped, or
       signalled; no tracker write; no secret or environment dump.
 - [x] `REPORT.md` written outside the worktree.
