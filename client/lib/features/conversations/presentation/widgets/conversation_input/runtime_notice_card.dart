@@ -225,17 +225,20 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
               children: [
                 if (widget.notice.actions.contains('stop'))
                   _ActionChip(
+                    actionKey: const Key('runtime_notice_stop'),
                     label: AppLocalizations.of(context)!.stop,
                     onPressed: widget.onStop,
                   ),
                 if (widget.notice.actions.contains('retry'))
                   _ActionChip(
+                    actionKey: const Key('runtime_notice_retry'),
                     label: AppLocalizations.of(context)!.retry,
                     onPressed: widget.onRetry,
                   ),
                 if (widget.notice.actions.contains('change_provider') ||
                     widget.notice.actions.contains('continue_with_provider'))
                   _ActionChip(
+                    actionKey: const Key('runtime_notice_change_provider'),
                     label: AppLocalizations.of(context)!.changeProvider,
                     onPressed: widget.onChangeProvider,
                   ),
@@ -280,10 +283,12 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
 }
 
 class _ActionChip extends StatelessWidget {
+  final Key actionKey;
   final String label;
   final VoidCallback? onPressed;
 
   const _ActionChip({
+    required this.actionKey,
     required this.label,
     required this.onPressed,
   });
@@ -291,6 +296,7 @@ class _ActionChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return OutlinedButton(
+      key: actionKey,
       onPressed: onPressed,
       style: OutlinedButton.styleFrom(
         visualDensity: VisualDensity.compact,
