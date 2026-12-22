@@ -84,5 +84,8 @@ leaves the message in its FIFO place for recovery.
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 31.6 | 11.1 | rework round, unclassified | 2 attempts; route terminal-only; rework round 10.8m; unclassified 0.3m |
+| reviewer r1 [review-202-startup-queue-retry] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 4.9 | 0.3 | unclassified | route terminal-only |
+| reviewer r2 [review-202-startup-queue-retry] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 1.2 | 19.5 | rework round | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 45m vs 48.9m wall; lines 60 vs 330; weight 3 vs -; review rounds 2
