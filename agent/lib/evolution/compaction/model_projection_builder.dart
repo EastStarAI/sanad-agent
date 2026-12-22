@@ -85,7 +85,7 @@ class ModelProjectionBuilder {
     final projected = <Message>[
       Message(
         role: MessageRole.user,
-        content: CompactionSummaryProjection.format(summary),
+        content: CompactionSummaryProjection.format(summary, names: true),
         metadata: const {
           CompactionSummaryProjection.projectionMetadataKey: true,
         },
