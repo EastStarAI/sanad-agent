@@ -732,9 +732,8 @@ function replaceBriefArgument(args, briefPath) {
   // transport may go while the follow record observes the turn; a relay owns its
   // turn inside its child, so there is nothing durable to hand over.
   const handoverTask = () => {
-    const live = [...ctx.children.keys()]
-      .map((id) => ctx.manifest.tasks[id])
-      .filter((state) => state && !TERMINAL_STATUSES.has(state.status));
+    const live = Object.values(ctx.manifest.tasks).filter((state) => state && !TERMINAL_STATUSES.has(state.status)
+      && (ctx.children.has(state.id) || state.follow?.active === true));
     for (const state of live) {
       const task = ctx.taskMap.get(state.id);
       if (task?.implementer !== 'sanad' || task?.remote === true) {
@@ -748,20 +747,20 @@ function replaceBriefArgument(args, briefPath) {
       }
     }
     ctx.handingOver = true;
+    ctx.manifest.handover = { at: new Date().toISOString(), fromPid: process.pid };
     for (const state of live) {
       ctx.stopFollow(state.id);
       // The follow record is the handover record: an existing one keeps its
       // confirmed baseline, a new one is written without an immediate probe.
       if (state.follow?.active !== true) {
-        ctx.beginFollow(ctx.taskMap.get(state.id), { status: state.status, cause: state.cause ?? 'handover' }, { probe: false });
+        ctx.beginFollow(ctx.taskMap.get(state.id), { status: state.status, cause: state.cause ?? 'handover' }, { probe: false, persist: false, handover: true });
       }
     }
-    ctx.manifest.handover = { at: new Date().toISOString(), fromPid: process.pid };
     ctx.persist();
     // The acknowledgement is written before this runs. SIGKILL and never
     // SIGTERM: `sanad run` answers SIGTERM by stopping the daemon turn.
     setImmediate(() => {
-      for (const state of live) signalTaskProcess(ctx.manifest.tasks[state.id], ctx.children.get(state.id) ?? null, 'SIGKILL');
+      for (const state of live) if (ctx.children.get(state.id)) signalTaskProcess(ctx.manifest.tasks[state.id], ctx.children.get(state.id), 'SIGKILL');
       process.exit(0);
     });
     return { ok: true, handover: ctx.manifest.handover, tasks: live.map((state) => state.id) };

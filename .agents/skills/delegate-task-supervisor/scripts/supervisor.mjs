@@ -35,15 +35,17 @@ import {
 import {
   fail,
   integerOption,
+  processIsAlive,
   publicTask,
   readJson,
   runPaths,
   secondsOption,
   writeJsonAtomic,
 } from './supervisor-core.mjs';
+import { TERMINAL_STATUSES } from './supervisor-events.mjs';
 import { identityCommand } from './supervisor-registry.mjs';
 import { splitHookCommand } from './supervisor-cards.mjs';
-import { assertSupervisorSeatFree, recordSupervisorSeat } from './supervisor-seat.mjs';
+import { assertSupervisorSeatFree, claimTakeOver, recordSupervisorSeat } from './supervisor-seat.mjs';
 import { codeIdentity } from './supervisor-provenance.mjs';
 import { validateSpec } from './supervisor-spec.mjs';
 import {
@@ -295,6 +297,9 @@ async function startCommand(options) {
   } else if (takeOver) {
     fail(`--take-over needs an existing run: ${runDir}`);
   }
+  const survivors = takeOver ? Object.values(previous?.tasks ?? {}).filter((state) => state && !TERMINAL_STATUSES.has(state.status) && processIsAlive(state.pid)) : [];
+  if (survivors.length) fail(`--take-over refused: live task process(es) ${survivors.map((state) => `${state.id} (pid ${state.pid})`).join(', ')}; cancel them first`);
+  if (takeOver) claimTakeOver(runDir);
   const spec = options.spec ? readJson(resolve(options.spec), 'task spec') : null;
   // The roles file is run-level state like the card hook: read once here, kept
   // in the manifest, and used by every later add/enqueue against this run.

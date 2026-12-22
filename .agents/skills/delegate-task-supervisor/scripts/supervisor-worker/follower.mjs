@@ -401,7 +401,7 @@ export function createFollower(ctx) {
       definitive: errorCode === SESSION_NOT_FOUND_CODE,
     });
     follow.unreadableForMs = verdict.waitedMs;
-    if (follow.confirmed !== true) {
+    if (follow.confirmed !== true && follow.handover !== true) {
       // The worker's own verdict is the honest answer while the follow has never
       // been readable, and the poll floor still bounds it.
       if (failures >= verdict.minPolls) settleWorkerVerdict(task, 'session_unreadable');
@@ -568,7 +568,8 @@ export function createFollower(ctx) {
         // at all: a session that already reports no in-flight turn leaves the
         // worker verdict untouched.
         if (snapshot.kind === 'ended') {
-          settleWorkerVerdict(task, 'turn_not_in_flight');
+          if (current.follow.handover === true) applyFollowSnapshot(task, snapshot);
+          else settleWorkerVerdict(task, 'turn_not_in_flight');
           return;
         }
         confirmFollow(task, snapshot);
@@ -690,7 +691,7 @@ export function createFollower(ctx) {
 
   // A worker exit that may leave a live turn behind: record the exit, archive the
   // early artifact, and probe the durable session before anything is journaled.
-  const beginFollow = (task, exit, { probe = true } = {}) => {
+  const beginFollow = (task, exit, { probe = true, persist = true, handover = false } = {}) => {
     const state = ctx.manifest.tasks[task.id];
     if (!state) return;
     const since = new Date().toISOString();
@@ -731,7 +732,7 @@ export function createFollower(ctx) {
       lastErrorCode: null,
       lastPollAt: null,
       lastSnapshot: null,
-      lastLive: null,
+      ...(handover ? { handover: true, lastLive: 'live' } : {}),
       lastCause: null,
       lastNoticeReason: null,
       lastNoticeStatus: null,
@@ -748,7 +749,7 @@ export function createFollower(ctx) {
         ...(exit.groupSurvivors ? { groupSurvivors: exit.groupSurvivors } : {}),
       },
     };
-    ctx.persist();
+    if (persist) ctx.persist();
     // The first probe is immediate: the turn may already be over, and making the
     // operator wait a whole interval for a fact already available helps nobody.
     // A handover persists the record without probing: this supervisor is exiting.

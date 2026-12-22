@@ -22,7 +22,7 @@
 //   2026-12-18/continue-keeps-session-route        a pinned continue keeps the session route
 //   2026-12-18/route-changes-reach-the-watcher     a failover emits route_changed with both routes
 //   2026-12-22/handover-reattaches                 a new supervisor settles the turn once
-//   2026-12-22/handover-unconfirmed                an ended session is never "completed"
+//   2026-12-22/handover-unconfirmed                an ended session is read from its counts
 //
 // Modules introduced by these fixes are imported dynamically inside the scenario
 // that needs them, so running this file against older scripts yields a failing
@@ -1701,7 +1701,7 @@ test('2026-12-22/handover-reattaches: a new supervisor settles the handed-over t
 // A session that ended while nobody supervised it is reported as the worker's
 // verdict, never as a completion: only a confirmed follow with a baseline can
 // prove a final reply belongs to this turn.
-test('2026-12-22/handover-unconfirmed: an ended session is never reported completed', async () => {
+test('2026-12-22/handover-unconfirmed: an ended session is read from its durable counts', async () => {
   const root = incidentRoot('delegate-incident-handover-ended-');
   const runDir = join(root, 'run');
   const env = fixtureEnv(root, { MOCK_HOLD_MS: '30000' });
@@ -1734,8 +1734,10 @@ test('2026-12-22/handover-unconfirmed: an ended session is never reported comple
     const task = readJsonFile(manifestPath).tasks.turn;
     return TERMINAL_STATUSES.has(task?.status) ? task : null;
   }, 20_000, 'the unconfirmed follow outcome');
-  assert.equal(settled.status, 'failed');
-  assert.equal(settled.follow.reason, 'turn_not_in_flight');
+  assert.equal(settled.status, 'completed', 'a durable final reply decides, not the missing baseline');
+  assert.equal(settled.follow.outcome, 'completed');
+  assert.equal(settled.follow.evidence.finalAnswers, 1);
+  assert.equal(settled.resultSource, 'daemon_session');
   const terminal = readJournal(runDir).filter((event) => event.taskId === 'turn' && TERMINAL_STATUSES.has(event.to));
   assert.equal(terminal.length, 1);
   closeRun(runDir, env);

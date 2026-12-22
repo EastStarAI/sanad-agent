@@ -103,10 +103,12 @@ timing is journaled exactly once, under the same task id and attempt.
 - [x] Persist the follow record for every non-terminal Sanad task with a
   `sessionId`: `beginFollow(..., { probe: false })` when it was not following
   (so no async probe races the exit); an existing record is kept and its timer
-  cleared, never reset.
+  cleared, never reset. (Reopened and re-closed in Round 2: a second handover
+  also carries follows with no worker left.)
 - [x] Write `handover: { at, fromPid }` into the manifest, acknowledge the
   request, then SIGKILL the Sanad groups (never SIGTERM) and exit. The exit
-  handler ignores the resulting child exits.
+  handler ignores the resulting child exits. (Reopened and re-closed in Round 2:
+  the mark and the follow records are one manifest write.)
 - [x] The command waits (bounded) for the old supervisor pid to exit before
   returning, so the next `start` finds the seat stale instead of live
   (`scripts/supervisor-seat.mjs:30-35`).
@@ -116,7 +118,8 @@ timing is journaled exactly once, under the same task id and attempt.
 - [x] `start --run-dir <same> --take-over` (with `--spec` optional): skip the
   existing-state refusal only when the seat pid is dead and the manifest carries
   `handover`; record the new seat and replay the recorded run configuration to
-  the worker.
+  the worker. (Reopened and re-closed in Round 2: an exclusive claim and a
+  refusal while a recorded task process is alive.)
 - [x] In `createWorkerContext` (`context.mjs:141-181`), restore instead of
   rebuilding: copy the previous manifest and override `supervisorPid`,
   `status: 'running'`, `handover: null` (and clear the reconcile fields) rather
@@ -149,7 +152,9 @@ timing is journaled exactly once, under the same task id and attempt.
   follow applies the snapshot and settles from `followOutcome`
   (`scripts/supervisor-follow.mjs:213-268`); a restored *unconfirmed* follow
   reports the worker verdict through `settleWorkerVerdict`
-  (`follower.mjs:565-575,629-652`) and never invents `completed`.
+  (`follower.mjs:565-575,629-652`) and never invents `completed`. (Reopened by
+  Round 2: an unconfirmed follow written by a handover now reads the durable
+  counts instead, and a session it cannot read is `follow_lost`.)
 - [x] A `queued` task at handover is launched exactly once by the new supervisor
   (assert the mock implementer invocation count).
 
@@ -165,6 +170,59 @@ timing is journaled exactly once, under the same task id and attempt.
 - [x] Run the skill's own test files once with the duration.
 - [x] Merge the latest local `main`, move this plan to `docs/plans/tasks/done/`,
   and update `docs/llms.txt`.
+
+## Round 2 - review repairs
+
+Two reviews asked for changes after G0-G4 were closed (`review-197-supervisor-reattach`
+and `agy-197-supervisor-reattach` under the batch run directory). The reviewer
+commit `19e0b3a9` is kept (tasks added after start, a cancel in flight). Each
+repair below reopens a gate item, carries one test, and is closed again with it;
+every new test was first run against the pre-repair scripts and failed there.
+
+- [x] R1 - a follow written by a handover no longer settles `failed` only
+  because the turn ended before the new supervisor's first poll: it carries
+  `lastLive: live` and `handover: true`, so an ended snapshot goes through
+  `applyFollowSnapshot` (durable counts: `completed` only with a final reply for
+  every user turn) and a session it cannot read reaches `follow_lost`, never
+  `settleWorkerVerdict`. Tests: `handover_test.mjs` "a handed-over follow reads
+  the ended turn instead of failing it, and an unreadable one is lost"; the
+  `2026-12-22/handover-unconfirmed` incident scenario now asserts the durable
+  outcome instead of the old always-failed contract.
+- [x] R2 - the handover mark and the follow states are published in one
+  manifest write: the mark is set first and `beginFollow` runs with
+  `persist: false`, so a crash leaves neither of them, never one without the
+  other. Test: "handover publishes the follow state and the handover mark in one
+  manifest write".
+- [x] R3 - `start --take-over` claims the run exclusively (an `O_EXCL`
+  `take-over.claim` in the run directory, replaced only when its owner is dead)
+  and refuses, naming them, while a recorded task process of the old supervisor
+  is still alive. Tests: "a take-over claim is exclusive while its owner lives
+  and is replaced once it is dead", "a take-over refuses while a recorded child
+  of the old supervisor is still alive".
+- [x] R4 - a second handover carries tasks that are only followed (a follow the
+  previous handover left running): the handover set is every non-terminal task
+  with a child or an active follow, their polling is stopped first, and a task
+  with no live child is never signalled through its recorded pid. Test: "a
+  second handover carries a followed task and stops its polling".
+- [x] R5 - `observeTaskState` treats `held` and `retrying` as settled, so a
+  start without `--verify-ms 0` does not wait out the 15s verify window on them,
+  and a `running` task is mapped to `following` only when a follow record
+  actually observes it. Test: "a held task is already settled, so a take-over
+  does not wait out the verify window".
+
+Not needed, one line each:
+
+- Attempts lost by a crash between the journal record and the manifest write
+  are not repaired further on take-over: an ordinary start today has the same
+  window.
+- Manifests written by older versions without the follow policy fields are not
+  upgraded on take-over: a handover can only be sent by this version running.
+- The 10-second wait for the old supervisor pid stays: a reused pid can make it
+  wait the full window, which is bounded and harmless.
+
+Round 2 is 17 net production lines (the branch is 163 including `19e0b3a9`;
+ceiling 165). Tests after Round 2: 256 tests, 255 pass, 1 pre-existing bootstrap
+failure (`/var` vs `/private/var` realpath on this host), 115813 ms.
 
 ## Acceptance Criteria
 

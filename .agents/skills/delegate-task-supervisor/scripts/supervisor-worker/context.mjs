@@ -215,8 +215,8 @@ export function createWorkerContext(options) {
       tasks: taskStates,
     });
     for (const [id, state] of Object.entries(manifest.tasks)) {
-      // No running worker exists after a handover: only the daemon turn remains.
-      if (state.status === 'running') state.status = 'following';
+      // No running worker exists after a handover: only a followed daemon turn remains.
+      if (state.status === 'running' && state.follow?.active === true) state.status = 'following';
       const terminal = journalState.terminal.get(`${id}:${state.attempt ?? 1}`);
       if (TERMINAL_STATUSES.has(state.status)) ctx.settled.add(id);
       else if (terminal) {

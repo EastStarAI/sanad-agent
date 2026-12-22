@@ -6,7 +6,7 @@
 // commands never consult the seat.
 //
 
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { fail, processIsAlive, writeJsonAtomic } from './supervisor-core.mjs';
@@ -42,4 +42,16 @@ export function recordSupervisorSeat(pid, runDir) {
     runDir,
     startedAt: new Date().toISOString(),
   });
+}
+
+// One take-over of one run at a time: two starts raced on the same handed-over run
+// must not both spawn a worker. O_EXCL picks the winner; a dead owner is stale.
+export function claimTakeOver(runDir) {
+  const claim = JSON.stringify({ pid: process.pid, runDir });
+  try { writeFileSync(join(runDir, 'take-over.claim'), claim, { flag: 'wx' }); } catch (error) {
+    if (error.code !== 'EEXIST') throw error;
+    const holder = (() => { try { return JSON.parse(readFileSync(join(runDir, 'take-over.claim'), 'utf8')); } catch { return null; } })();
+    if (holder && processIsAlive(holder.pid)) fail(`another supervisor is taking over the run (pid ${holder.pid}, run directory ${holder.runDir ?? 'unknown'})`);
+    writeFileSync(join(runDir, 'take-over.claim'), claim);
+  }
 }

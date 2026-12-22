@@ -1,18 +1,19 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, watch, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import test, { beforeEach, mock } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 // The only sanctioned way for a test to signal a process, plus the ownership-
 // proven sweep used by the teardown below. `groupMembers` reads one process
 // group by the id a fixture manifest recorded, never by a name or a pattern.
 import { groupMembers, processCommand, sweepOrphanedFixtures } from './process_guard.mjs';
 import { waitForDurableJournalEvent } from './journal_wait.mjs';
+import { observeLaunch } from '../scripts/supervisor-control.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 // Supervisor seat state lives under the user config directory; this file owns a
@@ -59,6 +60,7 @@ const FIXTURE_PREFIXES = [
   'delegate-brief-test-',
   'delegate-cancel-queued-test-',
   'delegate-cancel-running-test-',
+  'delegate-claim-test-',
   'delegate-collision-test-',
   'delegate-concurrency-test-',
   'delegate-continue-keep-log-',
@@ -95,6 +97,7 @@ const FIXTURE_PREFIXES = [
   'delegate-launch-cancel-test-',
   'delegate-launch-retry-test-',
   'delegate-longlived-test-',
+  'delegate-observe-held-',
   'delegate-path-owner-test-',
   'delegate-progress-resume-test-',
   'delegate-progress-signal-test-',
@@ -117,6 +120,7 @@ const FIXTURE_PREFIXES = [
   'delegate-supervisor-dead-test-',
   'delegate-supervisor-stale-test-',
   'delegate-supervisor-test-',
+  'delegate-take-over-refusal-',
   'delegate-val-test-',
   'delegate-verify-test-',
   'delegate-watch-cursor-test-',
@@ -6166,4 +6170,50 @@ test('an interrupted transport is followed while the daemon still holds its turn
   assert.equal(finished.resultSource, 'daemon_session');
   assert.equal(finished.follow.evidence.finalAnswers, 1);
   runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env);
+});
+
+test('a take-over claim is exclusive while its owner lives and is replaced once it is dead', () => {
+  const runDir = mkdtempSync(join(tmpdir(), 'delegate-claim-test-'));
+  const claimPath = join(runDir, 'take-over.claim');
+  const claimScript = `import(${JSON.stringify(pathToFileURL(join(SKILL, 'scripts', 'supervisor-seat.mjs')).href)}).then((m) => m.claimTakeOver(process.argv[1]))`;
+  const claimInChild = () => spawnSync(process.execPath, ['-e', claimScript, runDir], { encoding: 'utf8' });
+
+  writeFileSync(claimPath, JSON.stringify({ pid: process.pid, runDir }));
+  const refused = claimInChild();
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /another supervisor is taking over the run \(pid \d+/);
+
+  writeFileSync(claimPath, JSON.stringify({ pid: 999_999_999, runDir }));
+  assert.equal(claimInChild().status, 0, 'a claim whose owner is dead never blocks a take-over');
+});
+
+test('a take-over refuses while a recorded child of the old supervisor is still alive', () => {
+  const runDir = mkdtempSync(join(tmpdir(), 'delegate-take-over-refusal-'));
+  writeFileSync(join(runDir, 'manifest.json'), JSON.stringify({
+    version: 'delegate-supervisor.v1',
+    supervisorPid: 999_999,
+    status: 'running',
+    seq: 2,
+    handover: { at: '2026-12-22T09:30:00.000Z', fromPid: 999_999 },
+    tasks: { turn: { id: 'turn', status: 'running', attempt: 1, pid: process.pid, sessionId: 'ses_1' } },
+  }));
+
+  const output = runNodeThrows(SUPERVISOR, ['start', '--run-dir', runDir, '--take-over']);
+
+  assert.match(output, /--take-over refused: live task process\(es\) turn \(pid \d+\)/);
+});
+
+test('a held task is already settled, so a take-over does not wait out the verify window', async () => {
+  const runDir = mkdtempSync(join(tmpdir(), 'delegate-observe-held-'));
+  writeFileSync(join(runDir, 'manifest.json'), JSON.stringify({
+    version: 'delegate-supervisor.v1',
+    supervisorPid: 999_999,
+    status: 'running',
+    tasks: { held: { id: 'held', status: 'held' } },
+  }));
+
+  const result = await observeLaunch(runDir, ['held'], { verifyMs: 500 });
+
+  assert.equal(result.timedOut, false, 'a held task never waits for a launch that cannot happen');
+  assert.equal(result.observed[0].status, 'held');
 });

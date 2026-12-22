@@ -36,8 +36,8 @@ function makeRun(tasks, manifest = null) {
 }
 
 // One composed worker: the context plus the owners the handover request reads.
-function makeWorker(runDir) {
-  const ctx = createWorkerContext({ run: runDir, 'max-concurrency': '1' });
+function makeWorker(runDir, options = {}) {
+  const ctx = createWorkerContext({ run: runDir, 'max-concurrency': '1', ...options });
   Object.assign(ctx, createFollower(ctx));
   Object.assign(ctx, createRequestHandler(ctx));
   return ctx;
@@ -47,6 +47,20 @@ function sendHandover(ctx, paths) {
   writeFileSync(join(paths.requests, 'req-1.req.json'), JSON.stringify({ id: 'req-1', type: 'handover' }));
   ctx.processPendingRequests();
   return JSON.parse(readFileSync(join(paths.requests, 'req-1.ack.json'), 'utf8'));
+}
+
+// A handover that succeeds exits the worker: keep the test process alive, let
+// the deferred signal run, and restore the exit before the test returns.
+async function finishHandover(ctx, paths) {
+  const exit = process.exit;
+  process.exit = () => {};
+  try {
+    const ack = sendHandover(ctx, paths);
+    await new Promise((resolve) => setImmediate(resolve));
+    return ack;
+  } finally {
+    process.exit = exit;
+  }
 }
 
 test('handover refuses a relay child and names the task and pid without signalling it', () => {
@@ -188,4 +202,86 @@ test('a take-over keeps a task added after start, from add or enqueue --spec', (
   assert.deepEqual(Object.keys(next.manifest.tasks).sort(), ['a', 'added', 'specadded']);
   assert.equal(next.manifest.tasks.added.status, 'held');
   assert.equal(next.manifest.tasks.specadded.status, 'queued');
+});
+
+// The follower polls asynchronously (resumeFollow is fire and forget): run the
+// probe to its end without a real wait.
+async function drainFollow(ctx, id) {
+  ctx.resumeFollow(ctx.taskMap.get(id));
+  for (let tick = 0; tick < 100 && ctx.followInFlight.has(id); tick += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.equal(ctx.followInFlight.has(id), false, `the follow ${id} probe finished`);
+}
+
+test('a handed-over follow reads the ended turn instead of failing it, and an unreadable one is lost', async (t) => {
+  const follow = (extra) => ({ active: true, confirmed: false, handover: true, lastLive: 'live', lostAfterPolls: 1, unreadableGraceMs: 1, ...extra });
+  const { runDir } = makeRun([task('read'), task('gone')], {
+    version: 'delegate-supervisor.v1',
+    supervisorPid: 999_999,
+    status: 'running',
+    seq: 2,
+    handover: { at: '2026-12-22T09:30:00.000Z', fromPid: 999_999 },
+    tasks: {
+      read: { id: 'read', status: 'running', attempt: 1, sessionId: 'ses_1', follow: follow() },
+      gone: { id: 'gone', status: 'running', attempt: 1, sessionId: 'ses_2', follow: follow({ firstFailureAt: '2020-01-01T00:00:00.000Z' }) },
+    },
+  });
+  const ctx = makeWorker(runDir, { 'take-over': true });
+  // A follow that does not settle leaves its timer behind: never hang the run.
+  t.after(() => ['read', 'gone'].forEach((id) => ctx.stopFollow(id)));
+  ctx.sessionShowInvocation = () => ({ command: process.execPath, args: ['-e', '0'] });
+  ctx.runAuxiliaryCommand = async (invocation, entry) => (entry.id === 'read'
+    ? { ok: true, stdout: JSON.stringify({ status: 'idle', summary: { final_answers: 1, user_messages: 1 } }) }
+    : { ok: false, stdout: JSON.stringify({ error_code: 'session_not_found' }), stderr: 'session not found' });
+
+  await drainFollow(ctx, 'read');
+  await drainFollow(ctx, 'gone');
+
+  assert.equal(ctx.manifest.tasks.read.status, 'completed', 'the durable reply is the outcome, not a failure');
+  assert.equal(ctx.manifest.tasks.gone.status, 'follow_lost', 'a session that cannot be read is lost, never failed');
+});
+
+test('handover publishes the follow state and the handover mark in one manifest write', async () => {
+  const { runDir, paths } = makeRun([task('turn')]);
+  const ctx = makeWorker(runDir);
+  ctx.children.set('turn', { pid: 4545 });
+  ctx.transition(ctx.taskMap.get('turn'), 'running', { pid: 4545, pgid: null, sessionId: 'ses_1' });
+  let writes = 0;
+  const persist = ctx.persist;
+  ctx.persist = (...args) => { writes += 1; return persist(...args); };
+
+  const ack = await finishHandover(ctx, paths);
+
+  assert.equal(ack.ok, true);
+  assert.equal(writes, 1, 'the handover mark and the follow are written together');
+  const manifest = JSON.parse(readFileSync(paths.manifest, 'utf8'));
+  assert.equal(manifest.handover.fromPid, process.pid);
+  assert.equal(manifest.tasks.turn.follow.active, true);
+});
+
+test('a second handover carries a followed task and stops its polling', async () => {
+  const { runDir, paths } = makeRun([task('turn')], {
+    version: 'delegate-supervisor.v1',
+    supervisorPid: 999_999,
+    status: 'running',
+    seq: 2,
+    handover: { at: '2026-12-22T09:30:00.000Z', fromPid: 999_999 },
+    tasks: {
+      turn: { id: 'turn', status: 'following', attempt: 1, sessionId: 'ses_1', follow: { active: true, confirmed: true, turnBaseline: { finalAnswers: 0 } } },
+    },
+  });
+  const ctx = makeWorker(runDir, { 'take-over': true });
+  const timer = setTimeout(() => {}, 60_000);
+  // Unref'd: a handover that fails to stop it must fail the assertion, not hang
+  // the test process for a minute.
+  timer.unref();
+  ctx.followTimers.set('turn', timer);
+
+  const ack = await finishHandover(ctx, paths);
+
+  assert.deepEqual(ack.tasks, ['turn'], 'the followed task is carried by the next handover');
+  assert.equal(ctx.followTimers.has('turn'), false, 'its polling is stopped before the handover');
+  const manifest = JSON.parse(readFileSync(paths.manifest, 'utf8'));
+  assert.equal(manifest.tasks.turn.follow.confirmed, true, 'an existing follow keeps its baseline');
 });
