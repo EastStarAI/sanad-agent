@@ -1,5 +1,7 @@
 import 'package:sqlite3/sqlite3.dart';
 
+import 'busy_retry_policy.dart';
+
 /// One reusable SQLite write-transaction boundary over a raw [Database].
 ///
 /// SQLite aborts the whole transaction itself for fatal errors such as
@@ -10,27 +12,54 @@ import 'package:sqlite3/sqlite3.dart';
 /// provider error). Every write boundary therefore rolls back only while the
 /// connection still has a transaction, and always lets the original error
 /// escape.
+///
+/// A write boundary takes its lock at `BEGIN IMMEDIATE` and retries only that
+/// `BEGIN` through [BusyRetryPolicy]: once the transaction is open, the
+/// caller's action runs exactly once and is never repeated. [readSnapshot] is
+/// the one deferred, non-retrying boundary, because a read must not take the
+/// write lock.
 class SqliteTransaction {
   SqliteTransaction._();
 
+  /// The policy of a raw write boundary.
+  ///
+  /// It retries the `BEGIN` once: two native waits at the connection's busy
+  /// timeout plus one 50ms delay, a measured 10.5s at 5000ms, below the 15s
+  /// attach budget. No timeout is ever changed on the connection, and
+  /// `AgentStateDatabase` keeps the full three-retry policy for its outer
+  /// transaction.
+  static const BusyRetryPolicy _writeBeginPolicy = BusyRetryPolicy(
+    maxRetries: 1,
+  );
+
   /// Opens the transaction these helpers bracket.
-  static void begin(Database db, {bool immediate = false}) {
+  static void begin(Database db, {bool immediate = true}) {
     db.execute(immediate ? 'BEGIN IMMEDIATE TRANSACTION' : 'BEGIN TRANSACTION');
   }
 
   /// Runs [action] inside one write transaction and returns its result.
   ///
-  /// [action] must be synchronous. A thrown error rolls the transaction back
-  /// when SQLite still has one and rethrows that same error unchanged, so an
-  /// auto-rolled-back transaction can never surface a rollback failure instead
-  /// of the failure that caused it. [abort] exits the callback without
-  /// committing while still returning a value to the caller.
+  /// The write lock is taken at [begin], so a contended database waits and
+  /// retries there instead of failing on the first write after a read (the
+  /// `SQLITE_BUSY_SNAPSHOT` upgrade). [action] must be synchronous and runs at
+  /// most once: a thrown error rolls the transaction back when SQLite still
+  /// has one and rethrows that same error unchanged, so an auto-rolled-back
+  /// transaction can never surface a rollback failure instead of the failure
+  /// that caused it. [abort] exits the callback without committing while still
+  /// returning a value to the caller.
   static T run<T>(
     Database db,
     T Function() action, {
-    bool immediate = false,
+    bool immediate = true,
+  }) => _run(db, action, immediate: immediate, policy: _writeBeginPolicy);
+
+  static T _run<T>(
+    Database db,
+    T Function() action, {
+    required bool immediate,
+    required BusyRetryPolicy policy,
   }) {
-    begin(db, immediate: immediate);
+    policy.run(() => begin(db, immediate: immediate));
     try {
       // Invoked through [Function] so a `void` callback type still shares this
       // single commit/rollback path.
@@ -55,7 +84,7 @@ class SqliteTransaction {
   static void runVoid(
     Database db,
     void Function() action, {
-    bool immediate = false,
+    bool immediate = true,
   }) {
     run<void>(db, action, immediate: immediate);
   }
@@ -65,7 +94,8 @@ class SqliteTransaction {
   ///
   /// A caller that owns an aggregate boundary keeps it; a caller that forgot
   /// one still gets one atomic unit instead of a sequence of autocommit
-  /// statements. [action] must be synchronous, like [run].
+  /// statements, with the busy `BEGIN` retried. [action] must be synchronous,
+  /// like [run].
   static T joinOrRun<T>(Database db, T Function() action) =>
       db.autocommit ? run(db, action) : action();
 
@@ -76,7 +106,12 @@ class SqliteTransaction {
   /// same state even when another connection commits in between (WAL keeps the
   /// writer running while this snapshot stays open). Callers use this to keep a
   /// page's rows and the token that describes them from two different states.
-  static T readSnapshot<T>(Database db, T Function() read) => run<T>(db, read);
+  ///
+  /// It stays deferred and never retries: a read takes no write lock, and a
+  /// busy or locked failure is reported exactly as it happened instead of
+  /// repeating a caller's read.
+  static T readSnapshot<T>(Database db, T Function() read) =>
+      _run<T>(db, read, immediate: false, policy: BusyRetryPolicy.none);
 
   static Object? _invoke(Function action) => action();
 

@@ -374,6 +374,45 @@ a local relative reset time with a full local timestamp tooltip, and an Updated
 footer. Positive reset-credit counts expose the daemon-owned reset flow; zero or
 unknown counts do not render a reset action.
 
+### CLI usage read (Task 662)
+
+`provider.usage.read` → `provider.usage.read_result` is an additive daemon
+command for the Agent CLI: `sanad session show <id>` with the explicit
+enrichment flag and `sanad providers usage <instance-id> [--json]` both consume
+it. The existing `provider.usage.get` wire contract and the Client's usage
+cubit are unchanged.
+
+- **One bounded live attempt per explicit request.** A monotonic ~3 s deadline
+  covers credential resolution, adapter execution, any sequential detail
+  request, and body reads. Expiry aborts the attempt-owned transport, no later
+  request starts, and a late completion cannot publish. The CLI gateway
+  request budget stays above that deadline with response headroom.
+- **In-memory last-good cache only.** No SQLite table or persisted snapshot is
+  added. The daemon cache stores successful readings only, is bounded
+  (64 instances, 4 concurrent attempts), is tagged with the instance's
+  `configRevision` and `credentialRevision`, and is validated before serving a
+  fallback and before publishing a success. Sequence guards keep an older
+  completion from replacing a newer reading; an effective reset, rotation,
+  deletion, or cancellation invalidates the pre-reset entry and never revives
+  it. A failed read never refreshes age.
+- **One allowlisted projection.** `status` (`available`, `unsupported`,
+  `not_fetched`), `provider_instance_id`, `provider_template_id`, `source`,
+  `fetched_at`, `windows`, `available_resets`, optional `applicable_resets`,
+  plus `cached`, `stale`, `age_seconds`, optional `attempt_failure` for a live
+  result, and `reason` for `unsupported`. Opaque credit ids, raw bodies,
+  headers, account ids, and arbitrary exception text never cross it.
+- **Explicit no-data answers.** A template without an adapter answers
+  `unsupported` (`no_usage_adapter_for_template`) with zero credential lookup
+  and zero network I/O; a deleted or absent instance answers `unsupported`
+  (`provider_instance_not_found`) with no fetch and no old data. With no valid
+  reading, a failed attempt is `not_fetched` with a typed failure (`timeout`,
+  `auth_required`, `unavailable`, `failed`) and no invented age or windows.
+- **No new adapters.** Support remains exactly `opencode-go` and
+  `openai-codex` in `ProviderUsageRegistry`; usage success or failure never
+  changes instance readiness. Plain session status/history, session list, and
+  other polling consumers perform zero provider I/O, and an unknown session
+  never fetches.
+
 Legacy provider-wide commands (`provider.list`, `provider.list_configured`,
 `provider.save_api_key`, `provider.save_custom_endpoint`, `provider.remove`,
 `provider.configured_options`, `model.recommended_default`, and

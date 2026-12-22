@@ -2,7 +2,9 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:sanad_agent/cli/client/local_gateway_cli_client.dart';
+import 'package:sanad_agent/cli/runner/commands/session/session_resource_projection.dart';
 import 'package:sanad_agent/cli/runner/commands/session_command.dart';
+import 'package:sanad_agent/cli/runner/sanad_command.dart';
 import 'package:sanad_agent/cli/runner/sanad_command_runner.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:test/test.dart';
@@ -21,6 +23,15 @@ class FakeSessionGatewayClient extends LocalGatewayCliClient {
   Object? statusErrorToThrow;
   int statusCallCount = 0;
   int historyCallCount = 0;
+  bool? lastStatusIncludeUsage;
+  bool? lastStatusIncludePersistedContext;
+  bool? lastHistoryIncludeUsage;
+  bool? lastHistoryIncludePersistedContext;
+  int providerUsageCallCount = 0;
+  String? lastProviderUsageInstanceId;
+  Duration? lastProviderUsageTimeout;
+  Map<String, dynamic>? providerUsageToReturn;
+  Object? providerUsageErrorToThrow;
   String? lastStoppedSessionId;
   String? lastStoppedRunId;
   Object? historyErrorToThrow;
@@ -85,18 +96,55 @@ class FakeSessionGatewayClient extends LocalGatewayCliClient {
     await super.dispose();
   }
 
+  int sessionsCallCount = 0;
+  int? lastSessionsLimit;
+  String? lastSessionsCursor;
+  String? nextCursorToReturn;
+  Map<String, List<Map<String, dynamic>>> sessionsByCursor = {};
+  Map<String, String?> nextCursorByCursor = {};
+
   @override
   Future<List<Map<String, dynamic>>> getSessions({Duration? timeout}) async {
+    sessionsCallCount++;
     if (errorToThrow != null) throw errorToThrow!;
     return sessionsToReturn;
+  }
+
+  @override
+  Future<SessionListPage> getSessionsPage({
+    int? limit,
+    String? cursor,
+    Duration? timeout,
+  }) async {
+    sessionsCallCount++;
+    lastSessionsLimit = limit;
+    lastSessionsCursor = cursor;
+    if (errorToThrow != null) throw errorToThrow!;
+    if (sessionsByCursor.isNotEmpty) {
+      final key = cursor ?? '';
+      return SessionListPage(
+        sessions: sessionsByCursor[key] ?? const [],
+        nextCursor: nextCursorByCursor[key],
+        hasMore: nextCursorByCursor[key] != null,
+      );
+    }
+    return SessionListPage(
+      sessions: sessionsToReturn,
+      nextCursor: nextCursorToReturn,
+      hasMore: nextCursorToReturn != null,
+    );
   }
 
   @override
   Future<Map<String, dynamic>> getSessionStatus({
     required String sessionId,
     Duration? timeout,
+    bool includeUsage = false,
+    bool includePersistedContext = false,
   }) async {
     statusCallCount++;
+    lastStatusIncludeUsage = includeUsage;
+    lastStatusIncludePersistedContext = includePersistedContext;
     if (statusErrorToThrow != null) throw statusErrorToThrow!;
     if (errorToThrow != null) throw errorToThrow!;
     return statusToReturn ?? historyToReturn ?? {'payload': {'messages': []}};
@@ -106,11 +154,27 @@ class FakeSessionGatewayClient extends LocalGatewayCliClient {
   Future<Map<String, dynamic>> getSessionHistory({
     required String sessionId,
     Duration? timeout,
+    bool includeUsage = false,
+    bool includePersistedContext = false,
   }) async {
     historyCallCount++;
+    lastHistoryIncludeUsage = includeUsage;
+    lastHistoryIncludePersistedContext = includePersistedContext;
     if (historyErrorToThrow != null) throw historyErrorToThrow!;
     if (errorToThrow != null) throw errorToThrow!;
     return historyToReturn ?? {'messages': []};
+  }
+
+  @override
+  Future<Map<String, dynamic>> readProviderUsage({
+    required String instanceId,
+    Duration? timeout,
+  }) async {
+    providerUsageCallCount++;
+    lastProviderUsageInstanceId = instanceId;
+    lastProviderUsageTimeout = timeout;
+    if (providerUsageErrorToThrow != null) throw providerUsageErrorToThrow!;
+    return providerUsageToReturn ?? const {'status': 'not_fetched'};
   }
 
   @override
@@ -302,6 +366,310 @@ void main() {
         final exitCode = await runner.run(['session', 'list']);
         expect(exitCode, equals(0));
         expect(stdoutBuf.toString(), contains('(No cached sessions found)'));
+      });
+
+      test('forwards --limit and --cursor to the daemon page query', () async {
+        client.sessionsToReturn = [
+          {'session_id': 'sess-1', 'title': 'Alpha'},
+        ];
+
+        final exitCode = await buildRunner().run([
+          'session',
+          'list',
+          '--json',
+          '--limit',
+          '2',
+          '--cursor',
+          'cursor-1',
+        ]);
+        expect(exitCode, equals(0));
+        expect(client.lastSessionsLimit, equals(2));
+        expect(client.lastSessionsCursor, equals('cursor-1'));
+      });
+
+      test('default --json list stays a bare items array', () async {
+        client.sessionsToReturn = [
+          {'session_id': 'sess-1', 'title': 'Alpha'},
+        ];
+
+        final exitCode = await buildRunner().run(['session', 'list', '--json']);
+        expect(exitCode, equals(0));
+        final decoded = jsonDecode(stdoutBuf.toString().trim());
+        expect(decoded, isA<List>());
+        expect((decoded as List).single['session_id'], equals('sess-1'));
+        expect(client.lastSessionsLimit, isNull);
+        expect(client.lastSessionsCursor, isNull);
+      });
+
+      test('--paged --json returns the daemon page envelope', () async {
+        client.sessionsToReturn = [
+          {'session_id': 'sess-1', 'title': 'Alpha'},
+        ];
+        client.nextCursorToReturn = 'cursor-2';
+
+        final exitCode = await buildRunner().run([
+          'session',
+          'list',
+          '--json',
+          '--paged',
+        ]);
+        expect(exitCode, equals(0));
+        final decoded =
+            jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+        expect((decoded['sessions'] as List).single['session_id'], 'sess-1');
+        expect(decoded['next_cursor'], equals('cursor-2'));
+        expect(decoded['has_more'], isTrue);
+      });
+
+      test('--paged terminal page has a null cursor and has_more false', () async {
+        client.sessionsToReturn = [
+          {'session_id': 'sess-last'},
+        ];
+
+        final exitCode = await buildRunner().run([
+          'session',
+          'list',
+          '--json',
+          '--paged',
+        ]);
+        expect(exitCode, equals(0));
+        final decoded =
+            jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+        expect(decoded['next_cursor'], isNull);
+        expect(decoded['has_more'], isFalse);
+      });
+
+      test('cursor round-trip with a small page reaches an older session', () async {
+        client.sessionsByCursor = {
+          '': [
+            {'session_id': 'sess-new'},
+          ],
+          'cursor-1': [
+            {'session_id': 'sess-old'},
+          ],
+        };
+        client.nextCursorByCursor = {'': 'cursor-1', 'cursor-1': null};
+
+        await buildRunner().run([
+          'session',
+          'list',
+          '--json',
+          '--paged',
+          '--limit',
+          '1',
+        ]);
+        final first =
+            jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+        expect(first['has_more'], isTrue);
+        final cursor = first['next_cursor'] as String;
+        expect((first['sessions'] as List).single['session_id'], 'sess-new');
+
+        stdoutBuf.clear();
+        await buildRunner().run([
+          'session',
+          'list',
+          '--json',
+          '--paged',
+          '--limit',
+          '1',
+          '--cursor',
+          cursor,
+        ]);
+        final second =
+            jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+        expect((second['sessions'] as List).single['session_id'], 'sess-old');
+        expect(second['has_more'], isFalse);
+        expect(second['next_cursor'], isNull);
+      });
+
+      test('invalid --limit is a usage error without a query', () async {
+        final exitCode = await buildRunner().run([
+          'session',
+          'list',
+          '--json',
+          '--limit',
+          '0',
+        ]);
+        expect(exitCode, equals(2));
+        expect(client.sessionsCallCount, equals(0));
+        final decoded =
+            jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+        expect(decoded['error_code'], equals('invalid_arguments'));
+      });
+
+      test('--session does one point lookup and never scans the list', () async {
+        client.statusToReturn = {
+          'payload': {
+            'session_id': 'sess-old',
+            'title': 'Old session',
+            'created_at': '2026-01-01T00:00:00.000Z',
+            'context_usage': {'used_tokens': 10, 'window_tokens': 100},
+            'context_usage_source': 'persisted_metadata',
+          },
+        };
+
+        final exitCode = await buildRunner().run([
+          'session',
+          'list',
+          '--session',
+          'sess-old',
+          '--json',
+        ]);
+        expect(exitCode, equals(0));
+        expect(client.sessionsCallCount, equals(0));
+        expect(client.statusCallCount, equals(1));
+        expect(client.lastStatusIncludeUsage, isFalse);
+        expect(client.lastStatusIncludePersistedContext, isTrue);
+        final decoded = jsonDecode(stdoutBuf.toString().trim()) as List;
+        expect(decoded, hasLength(1));
+        final item = decoded.single as Map<String, dynamic>;
+        expect(item['session_id'], equals('sess-old'));
+        expect(item['title'], equals('Old session'));
+        expect(
+          item['context_usage'],
+          equals({'used_tokens': 10, 'window_tokens': 100}),
+        );
+        expect(item.containsKey('provider_usage'), isFalse);
+        expect(item.containsKey('context_usage_source'), isFalse);
+      });
+
+      test('--session drops a history-row-derived context_usage on an old-daemon history fallback', () async {
+        client.statusToReturn = {
+          'payload': {
+            'session_id': 'sess-old-history',
+            'title': 'Old history session',
+            'created_at': '2026-01-01T00:00:00.000Z',
+            'page_kind': 'tail',
+            'context_usage': {
+              'input_tokens': 1000,
+              'context_window_tokens': 200000,
+            },
+            'metadata': {
+              'context_usage': {
+                'input_tokens': 1000,
+                'context_window_tokens': 200000,
+              },
+              'workspace_name': 'Workspace',
+            },
+          },
+        };
+
+        final exitCode = await buildRunner().run([
+          'session',
+          'list',
+          '--session',
+          'sess-old-history',
+          '--json',
+        ]);
+        expect(exitCode, equals(0));
+        final decoded = jsonDecode(stdoutBuf.toString().trim()) as List;
+        expect(decoded, hasLength(1));
+        final item = decoded.single as Map<String, dynamic>;
+        expect(item.containsKey('context_usage'), isFalse);
+        final metadata = item['metadata'] as Map<String, dynamic>;
+        expect(metadata.containsKey('context_usage'), isFalse);
+        expect(metadata['workspace_name'], equals('Workspace'));
+      });
+
+      test('--session keeps persisted context_usage from a status payload without a source marker', () async {
+        client.statusToReturn = {
+          'payload': {
+            'session_id': 'sess-old-status',
+            'title': 'Old status session',
+            'created_at': '2026-01-01T00:00:00.000Z',
+            'context_usage': {
+              'input_tokens': 1000,
+              'context_window_tokens': 200000,
+            },
+          },
+        };
+
+        final exitCode = await buildRunner().run([
+          'session',
+          'list',
+          '--session',
+          'sess-old-status',
+          '--json',
+        ]);
+        expect(exitCode, equals(0));
+        final decoded = jsonDecode(stdoutBuf.toString().trim()) as List;
+        final item = decoded.single as Map<String, dynamic>;
+        expect(item['context_usage'], {
+          'input_tokens': 1000,
+          'context_window_tokens': 200000,
+        });
+      });
+
+      test('--session unknown id returns an empty result', () async {
+        client.statusToReturn = {
+          'payload': {'session_id': 'missing'},
+        };
+
+        final exitCode = await buildRunner().run([
+          'session',
+          'list',
+          '--session',
+          'missing',
+          '--json',
+        ]);
+        expect(exitCode, equals(0));
+        expect(jsonDecode(stdoutBuf.toString().trim()), isEmpty);
+      });
+
+      test('--session transport failure stays a failure', () async {
+        client.statusErrorToThrow = const CliClientException(
+          'daemon unavailable',
+          code: 'connection_failed',
+        );
+
+        final exitCode = await buildRunner().run([
+          'session',
+          'list',
+          '--session',
+          'sess-down',
+          '--json',
+        ]);
+        expect(exitCode, equals(1));
+        expect(stdoutBuf.toString(), contains('connection_failed'));
+      });
+
+      test('--session with --limit or --cursor is rejected without a query', () async {
+        final exitCode = await buildRunner().run([
+          'session',
+          'list',
+          '--session',
+          'sess-1',
+          '--limit',
+          '2',
+        ]);
+        expect(exitCode, equals(2));
+        expect(client.sessionsCallCount, equals(0));
+        expect(client.statusCallCount, equals(0));
+      });
+
+      test('--paged is allowed with terminal page fields on a point lookup', () async {
+        client.statusToReturn = {
+          'payload': {
+            'session_id': 'sess-old',
+            'title': 'Old session',
+            'created_at': '2026-01-01T00:00:00.000Z',
+          },
+        };
+
+        final exitCode = await buildRunner().run([
+          'session',
+          'list',
+          '--session',
+          'sess-old',
+          '--json',
+          '--paged',
+        ]);
+        expect(exitCode, equals(0));
+        final decoded =
+            jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+        expect((decoded['sessions'] as List), hasLength(1));
+        expect(decoded['next_cursor'], isNull);
+        expect(decoded['has_more'], isFalse);
       });
     });
 
@@ -767,6 +1135,503 @@ void main() {
               jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
           expect(decoded['messages'], hasLength(2));
           expect((decoded['summary'] as Map)['message_count'], equals(2));
+        },
+      );
+
+      test(
+        'copies the persisted context_usage and derives context_percent',
+        () async {
+          client.statusToReturn = {
+            'payload': {
+              'session_id': 'sess-ctx',
+              'title': 'Context session',
+              'created_at': '2026-09-22T00:00:00.000Z',
+              'model': 'deepseek-v4-flash',
+              'context_usage': {
+                'input_tokens': 84210,
+                'output_tokens': 1280,
+                'total_tokens': 85490,
+                'context_window_tokens': 200000,
+              },
+              'context_usage_source': 'persisted_metadata',
+              'provider_usage': {
+                'status': 'not_fetched',
+                'cached': false,
+                'attempt_failure': 'timeout',
+                'provider_instance_id': 'prov-1',
+                'provider_template_id': 'opencode-go',
+              },
+            },
+          };
+
+          final runner = buildRunner();
+          final exitCode = await runner.run([
+            'session',
+            'show',
+            'sess-ctx',
+            '--json',
+          ]);
+          expect(exitCode, equals(0));
+          final decoded =
+              jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+          expect(decoded['context_usage'], {
+            'input_tokens': 84210,
+            'output_tokens': 1280,
+            'total_tokens': 85490,
+            'context_window_tokens': 200000,
+          });
+          expect(decoded['context_percent'], equals(42.1));
+          // The daemon's allowlisted projection is copied verbatim; the CLI
+          // never synthesizes or strips provider usage fields.
+          expect(decoded['provider_usage'], {
+            'status': 'not_fetched',
+            'cached': false,
+            'attempt_failure': 'timeout',
+            'provider_instance_id': 'prov-1',
+            'provider_template_id': 'opencode-go',
+          });
+          expect(decoded.containsKey('context_usage_source'), isFalse);
+        },
+      );
+
+      test(
+        'omits context_percent for invalid or non-positive window values',
+        () async {
+          for (final usage in <Map<String, dynamic>>[
+            {'input_tokens': 100},
+            {'context_window_tokens': 200000},
+            {'input_tokens': 0, 'context_window_tokens': 200000},
+            {'input_tokens': 100, 'context_window_tokens': 0},
+            {'input_tokens': -5, 'context_window_tokens': 200000},
+            {'input_tokens': 100, 'context_window_tokens': null},
+            {'input_tokens': '100', 'context_window_tokens': 200000},
+          ]) {
+            stdoutBuf.clear();
+            client.statusToReturn = {
+              'payload': {
+                'session_id': 'sess-ctx-invalid',
+                'title': 'Invalid context',
+                'created_at': '2026-09-22T00:00:00.000Z',
+                'context_usage': usage,
+                'context_usage_source': 'persisted_metadata',
+              },
+            };
+            final exitCode = await buildRunner().run([
+              'session',
+              'show',
+              'sess-ctx-invalid',
+              '--json',
+            ]);
+            expect(exitCode, equals(0), reason: usage.toString());
+            final decoded =
+                jsonDecode(stdoutBuf.toString().trim())
+                    as Map<String, dynamic>;
+            expect(decoded['context_usage'], usage, reason: usage.toString());
+            expect(
+              decoded.containsKey('context_percent'),
+              isFalse,
+              reason: usage.toString(),
+            );
+          }
+          // JSON cannot carry NaN/Infinity, so the non-finite boundary is
+          // asserted directly against the derivation owner.
+          for (final raw in <Object?>[double.nan, double.infinity, -1, null]) {
+            expect(
+              deriveContextPercent({
+                'input_tokens': raw,
+                'context_window_tokens': 200000,
+              }),
+              isNull,
+              reason: '$raw',
+            );
+          }
+        },
+      );
+
+      test('clamps context_percent to 100 and rounds to one decimal', () async {
+        client.statusToReturn = {
+          'payload': {
+            'session_id': 'sess-ctx-clamp',
+            'title': 'Clamped context',
+            'created_at': '2026-09-22T00:00:00.000Z',
+            'context_usage': {
+              'input_tokens': 250000,
+              'context_window_tokens': 200000,
+            },
+            'context_usage_source': 'persisted_metadata',
+          },
+        };
+        expect(
+          await buildRunner().run(['session', 'show', 'sess-ctx-clamp', '--json']),
+          equals(0),
+        );
+        final decoded =
+            jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+        expect(decoded['context_percent'], equals(100.0));
+
+        stdoutBuf.clear();
+        client.statusToReturn = {
+          'payload': {
+            'session_id': 'sess-ctx-round',
+            'title': 'Rounded context',
+            'created_at': '2026-09-22T00:00:00.000Z',
+            'context_usage': {
+              'input_tokens': 1,
+              'context_window_tokens': 3,
+            },
+            'context_usage_source': 'persisted_metadata',
+          },
+        };
+        expect(
+          await buildRunner().run(['session', 'show', 'sess-ctx-round', '--json']),
+          equals(0),
+        );
+        final rounded =
+            jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+        expect(rounded['context_percent'], equals(33.3));
+      });
+
+      test(
+        'omits context fields when the daemon could not establish a persisted source',
+        () async {
+          // A history envelope on an older daemon (or a history-row-derived
+          // value without the persisted marker) must never be reported as the
+          // persisted reading.
+          client.historyToReturn = {
+            'payload': {
+              'session_id': 'sess-old',
+              'title': 'Old daemon',
+              'created_at': '2026-09-22T00:00:00.000Z',
+              'context_usage': {
+                'input_tokens': 1000,
+                'context_window_tokens': 200000,
+              },
+              'messages': [],
+            },
+          };
+          expect(
+            await buildRunner().run([
+              'session',
+              'show',
+              'sess-old',
+              '--json',
+              '--include-messages',
+            ]),
+            equals(0),
+          );
+          final decoded =
+              jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+          expect(decoded.containsKey('context_usage'), isFalse);
+          expect(decoded.containsKey('context_percent'), isFalse);
+        },
+      );
+
+      test(
+        'requests persisted context and usage enrichment on the status call only',
+        () async {
+          client.statusToReturn = {
+            'payload': {
+              'session_id': 'sess-enrich',
+              'title': 'Enriched status',
+              'created_at': '2026-09-22T00:00:00.000Z',
+              'context_usage': {
+                'input_tokens': 50,
+                'context_window_tokens': 100,
+              },
+              'context_usage_source': 'persisted_metadata',
+              'provider_usage': {
+                'status': 'unsupported',
+                'provider_template_id': 'anthropic',
+                'reason': 'no_usage_adapter_for_template',
+              },
+            },
+          };
+          expect(
+            await buildRunner().run(['session', 'show', 'sess-enrich', '--json']),
+            equals(0),
+          );
+          expect(client.lastStatusIncludeUsage, isTrue);
+          expect(client.lastStatusIncludePersistedContext, isTrue);
+          final decoded =
+              jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+          expect(decoded['context_percent'], equals(50.0));
+          expect(decoded['provider_usage'], {
+            'status': 'unsupported',
+            'provider_template_id': 'anthropic',
+            'reason': 'no_usage_adapter_for_template',
+          });
+        },
+      );
+
+      test(
+        'human output appends context and provider usage lines when available',
+        () async {
+          client.statusToReturn = {
+            'payload': {
+              'session_id': 'sess-human',
+              'title': 'Human session',
+              'created_at': '2026-09-22T00:00:00.000Z',
+              'context_usage': {
+                'input_tokens': 84210,
+                'context_window_tokens': 200000,
+              },
+              'context_usage_source': 'persisted_metadata',
+              'provider_usage': {
+                'status': 'available',
+                'cached': true,
+                'stale': true,
+                'age_seconds': 120,
+                'attempt_failure': 'timeout',
+                'provider_instance_id': 'prov-1',
+                'provider_template_id': 'openai-codex',
+                'fetched_at': '2026-12-19T02:10:00.000Z',
+                'windows': [
+                  {
+                    'type': 'weekly',
+                    'label': 'Weekly',
+                    'used_percent': 41.5,
+                    'remaining_percent': 58.5,
+                    'reset_at': '2026-12-22T00:00:00.000Z',
+                  },
+                ],
+                'available_resets': 0,
+              },
+            },
+          };
+          expect(
+            await buildRunner().run(['session', 'show', 'sess-human']),
+            equals(0),
+          );
+          final out = stdoutBuf.toString();
+          expect(out, contains('Context: 42.1% (84,210 / 200,000 tokens)'));
+          expect(
+            out,
+            contains(
+              'Provider usage: cached (age 120s, stale, live read timeout)',
+            ),
+          );
+          expect(
+            out,
+            contains('  Weekly: 41.5% used, 58.5% remaining'),
+          );
+          expect(out, isNot(contains('credit_id')));
+
+          stdoutBuf.clear();
+          client.statusToReturn = {
+            'payload': {
+              'session_id': 'sess-human-unsupported',
+              'title': 'Unsupported usage',
+              'created_at': '2026-09-22T00:00:00.000Z',
+              'provider_usage': {
+                'status': 'unsupported',
+                'provider_template_id': 'anthropic',
+                'reason': 'no_usage_adapter_for_template',
+              },
+            },
+          };
+          expect(
+            await buildRunner().run([
+              'session',
+              'show',
+              'sess-human-unsupported',
+            ]),
+            equals(0),
+          );
+          final unsupportedOut = stdoutBuf.toString();
+          expect(
+            unsupportedOut,
+            contains('Provider usage: unsupported (anthropic)'),
+          );
+          expect(unsupportedOut, isNot(contains('Context:')));
+        },
+      );
+
+      test(
+        'copies provider_usage verbatim for every status with no extra calls',
+        () async {
+          final projections = <String, Map<String, dynamic>>{
+            'available': {
+              'status': 'available',
+              'cached': false,
+              'stale': false,
+              'age_seconds': 0,
+              'provider_instance_id': 'prov-1',
+              'provider_template_id': 'openai-codex',
+              'source': 'chatgpt_usage',
+              'fetched_at': '2026-12-19T02:10:00.000Z',
+              'windows': [
+                {
+                  'type': 'weekly',
+                  'label': 'Weekly',
+                  'used_percent': 41.5,
+                  'remaining_percent': 58.5,
+                },
+              ],
+              'available_resets': 2,
+            },
+            'cached': {
+              'status': 'available',
+              'cached': true,
+              'stale': true,
+              'age_seconds': 120,
+              'attempt_failure': 'timeout',
+              'provider_instance_id': 'prov-1',
+              'provider_template_id': 'opencode-go',
+              'fetched_at': '2026-12-19T02:10:00.000Z',
+              'windows': <Map<String, dynamic>>[],
+              'available_resets': 0,
+            },
+            'not_fetched': {
+              'status': 'not_fetched',
+              'cached': false,
+              'provider_instance_id': 'prov-1',
+              'provider_template_id': 'opencode-go',
+              'attempt_failure': 'auth_required',
+            },
+            'unsupported': {
+              'status': 'unsupported',
+              'provider_instance_id': 'prov-1',
+              'provider_template_id': 'anthropic',
+              'reason': 'no_usage_adapter_for_template',
+            },
+          };
+
+          for (final entry in projections.entries) {
+            stdoutBuf.clear();
+            stderrBuf.clear();
+            client.statusCallCount = 0;
+            client.historyCallCount = 0;
+            client.providerUsageCallCount = 0;
+            client.statusToReturn = {
+              'payload': {
+                'session_id': 'sess-usage',
+                'title': 'Usage session',
+                'created_at': '2026-12-19T02:00:00.000Z',
+                'provider_usage': entry.value,
+              },
+            };
+            final exitCode = await buildRunner().run([
+              'session',
+              'show',
+              'sess-usage',
+              '--json',
+            ]);
+            expect(exitCode, equals(0), reason: entry.key);
+            final decoded =
+                jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+            expect(
+              decoded['provider_usage'],
+              equals(entry.value),
+              reason: entry.key,
+            );
+            expect(client.statusCallCount, equals(1), reason: entry.key);
+            expect(client.historyCallCount, equals(0), reason: entry.key);
+            expect(client.providerUsageCallCount, equals(0), reason: entry.key);
+            expect(stderrBuf.toString(), isEmpty, reason: entry.key);
+          }
+        },
+      );
+
+      test(
+        'include-messages uses the same provider_usage projection and enrichment flags',
+        () async {
+          const projection = <String, dynamic>{
+            'status': 'available',
+            'cached': true,
+            'stale': false,
+            'age_seconds': 15,
+            'provider_instance_id': 'prov-2',
+            'provider_template_id': 'opencode-go',
+            'fetched_at': '2026-12-19T02:10:00.000Z',
+            'windows': <Map<String, dynamic>>[],
+            'available_resets': 1,
+          };
+          client.historyToReturn = {
+            'payload': {
+              'session_id': 'sess-usage-history',
+              'title': 'Usage history',
+              'created_at': '2026-12-19T02:00:00.000Z',
+              'context_usage': {
+                'input_tokens': 50,
+                'context_window_tokens': 100,
+              },
+              'context_usage_source': 'persisted_metadata',
+              'provider_usage': projection,
+              'messages': <Map<String, dynamic>>[],
+            },
+          };
+
+          final exitCode = await buildRunner().run([
+            'session',
+            'show',
+            'sess-usage-history',
+            '--include-messages',
+            '--json',
+          ]);
+          expect(exitCode, equals(0));
+          expect(client.statusCallCount, equals(0));
+          expect(client.historyCallCount, equals(1));
+          expect(client.providerUsageCallCount, equals(0));
+          expect(client.lastHistoryIncludeUsage, isTrue);
+          expect(client.lastHistoryIncludePersistedContext, isTrue);
+          final decoded =
+              jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+          expect(decoded['provider_usage'], equals(projection));
+          expect(decoded['context_percent'], equals(50.0));
+        },
+      );
+
+      test(
+        'human output labels explicit unsupported and not_fetched outcomes',
+        () async {
+          client.statusToReturn = {
+            'payload': {
+              'session_id': 'sess-not-fetched',
+              'title': 'Not fetched',
+              'created_at': '2026-12-19T02:00:00.000Z',
+              'provider_usage': {
+                'status': 'not_fetched',
+                'cached': false,
+                'provider_instance_id': 'prov-1',
+                'provider_template_id': 'openai-codex',
+                'attempt_failure': 'timeout',
+              },
+            },
+          };
+          expect(
+            await buildRunner().run(['session', 'show', 'sess-not-fetched']),
+            equals(0),
+          );
+          expect(
+            stdoutBuf.toString(),
+            contains('Provider usage: not fetched (live read timeout)'),
+          );
+
+          stdoutBuf.clear();
+          client.statusToReturn = {
+            'payload': {
+              'session_id': 'sess-unsupported-deleted',
+              'title': 'Deleted provider',
+              'created_at': '2026-12-19T02:00:00.000Z',
+              'provider_usage': {
+                'status': 'unsupported',
+                'provider_instance_id': 'prov-deleted',
+                'reason': 'provider_instance_not_found',
+              },
+            },
+          };
+          expect(
+            await buildRunner().run([
+              'session',
+              'show',
+              'sess-unsupported-deleted',
+            ]),
+            equals(0),
+          );
+          expect(
+            stdoutBuf.toString(),
+            contains('Provider usage: unsupported (provider_instance_not_found)'),
+          );
         },
       );
 
@@ -3071,6 +3936,214 @@ void main() {
 
         expect(exitCode, equals(SessionRetryCommand.exitAccepted));
         expect(client.lastRetrySessionId, equals('sess-option'));
+      });
+    });
+
+    group('providers usage', () {
+      const availableProjection = <String, dynamic>{
+        'status': 'available',
+        'cached': false,
+        'stale': false,
+        'age_seconds': 0,
+        'provider_instance_id': 'prov-1',
+        'provider_template_id': 'openai-codex',
+        'source': 'chatgpt_usage',
+        'fetched_at': '2026-12-19T02:10:00.000Z',
+        'windows': [
+          {
+            'type': 'weekly',
+            'label': 'Weekly',
+            'used_percent': 41.5,
+            'remaining_percent': 58.5,
+          },
+        ],
+        'available_resets': 2,
+      };
+
+      test(
+        'emits the same allowlisted projection verbatim and reads once',
+        () async {
+          client.providerUsageToReturn = availableProjection;
+          final exitCode = await buildRunner().run([
+            'providers',
+            'usage',
+            'prov-1',
+            '--json',
+          ]);
+          expect(exitCode, equals(0));
+          expect(client.providerUsageCallCount, equals(1));
+          expect(client.lastProviderUsageInstanceId, equals('prov-1'));
+          final decoded =
+              jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+          expect(decoded, equals(availableProjection));
+          expect(stderrBuf.toString(), isEmpty);
+        },
+      );
+
+      test(
+        'human output labels live, cached age, not_fetched, and unsupported outcomes',
+        () async {
+          client.providerUsageToReturn = {
+            ...availableProjection,
+            'extra_details': ['secret-sentinel'],
+          };
+          expect(
+            await buildRunner().run(['providers', 'usage', 'prov-1']),
+            equals(0),
+          );
+          expect(stdoutBuf.toString(), contains('Provider usage: live'));
+          expect(
+            stdoutBuf.toString(),
+            contains('  Weekly: 41.5% used, 58.5% remaining'),
+          );
+          expect(
+            stdoutBuf.toString(),
+            contains('  Reset credits: 2'),
+          );
+          expect(stdoutBuf.toString(), isNot(contains('secret-sentinel')));
+
+          stdoutBuf.clear();
+          client.providerUsageToReturn = const {
+            'status': 'available',
+            'cached': true,
+            'stale': true,
+            'age_seconds': 120,
+            'attempt_failure': 'timeout',
+            'provider_instance_id': 'prov-1',
+            'provider_template_id': 'opencode-go',
+            'fetched_at': '2026-12-19T02:10:00.000Z',
+            'windows': <Map<String, dynamic>>[],
+            'available_resets': 0,
+          };
+          expect(
+            await buildRunner().run(['providers', 'usage', 'prov-1']),
+            equals(0),
+          );
+          expect(
+            stdoutBuf.toString(),
+            contains(
+              'Provider usage: cached (age 120s, stale, live read timeout)',
+            ),
+          );
+
+          stdoutBuf.clear();
+          client.providerUsageToReturn = const {
+            'status': 'not_fetched',
+            'cached': false,
+            'provider_instance_id': 'prov-1',
+            'provider_template_id': 'openai-codex',
+            'attempt_failure': 'auth_required',
+          };
+          expect(
+            await buildRunner().run(['providers', 'usage', 'prov-1']),
+            equals(0),
+          );
+          expect(
+            stdoutBuf.toString(),
+            contains('Provider usage: not fetched (live read auth_required)'),
+          );
+
+          stdoutBuf.clear();
+          client.providerUsageToReturn = const {
+            'status': 'unsupported',
+            'provider_instance_id': 'prov-1',
+            'provider_template_id': 'anthropic',
+            'reason': 'no_usage_adapter_for_template',
+          };
+          expect(
+            await buildRunner().run(['providers', 'usage', 'prov-1']),
+            equals(0),
+          );
+          expect(
+            stdoutBuf.toString(),
+            contains('Provider usage: unsupported (anthropic)'),
+          );
+        },
+      );
+
+      test(
+        'old daemon yields the explicit unsupported-command outcome',
+        () async {
+          for (final code in <String>[
+            'unsupported_command',
+            'unknown_command',
+            'query_timeout',
+          ]) {
+            stdoutBuf.clear();
+            stderrBuf.clear();
+            client.providerUsageCallCount = 0;
+            client.providerUsageErrorToThrow = CliClientException(
+              'raw-secret-sentinel',
+              code: code,
+            );
+            final exitCode = await buildRunner().run([
+              'providers',
+              'usage',
+              'prov-1',
+              '--json',
+            ]);
+            expect(exitCode, equals(1), reason: code);
+            expect(client.providerUsageCallCount, equals(1), reason: code);
+            final decoded =
+                jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+            expect(decoded['error_code'], equals('unsupported_command'));
+            expect(decoded['provider_instance_id'], equals('prov-1'));
+            expect(decoded['exit_code'], equals(1));
+            expect(stderrBuf.toString(), contains('does not support'));
+            expect(decoded.toString(), isNot(contains('secret-sentinel')));
+            expect(stderrBuf.toString(), isNot(contains('secret-sentinel')));
+          }
+        },
+      );
+
+      test('missing instance id exits usage error without a query', () async {
+        final exitCode = await buildRunner().run([
+          'providers',
+          'usage',
+          '--json',
+        ]);
+        expect(exitCode, equals(2));
+        expect(client.providerUsageCallCount, equals(0));
+        final decoded =
+            jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+        expect(decoded['error_code'], equals('invalid_arguments'));
+        expect(stderrBuf.toString(), contains('Provider instance ID'));
+      });
+
+      test('transport failure reports its code without raw exception text', () async {
+        client.providerUsageErrorToThrow = const CliClientException(
+          'raw-secret-sentinel',
+          code: 'connection_failed',
+        );
+        final exitCode = await buildRunner().run([
+          'providers',
+          'usage',
+          'prov-1',
+          '--json',
+        ]);
+        expect(exitCode, equals(1));
+        final decoded =
+            jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+        expect(decoded['error_code'], equals('connection_failed'));
+        expect(decoded.toString(), isNot(contains('secret-sentinel')));
+        expect(stderrBuf.toString(), isNot(contains('secret-sentinel')));
+      });
+
+      test('bare providers --json keeps its standalone listing route', () async {
+        SanadCommand? captured;
+        final runner = SanadCommandRunner(
+          stdoutSink: stdoutBuf,
+          stderrSink: stderrBuf,
+          customHandlers: {
+            'providers': (cmd) {
+              captured = cmd;
+              return 0;
+            },
+          },
+        );
+        expect(await runner.run(['providers', '--json']), equals(0));
+        expect(captured?.name, equals('providers'));
+        expect(captured?.json, isTrue);
       });
     });
 
