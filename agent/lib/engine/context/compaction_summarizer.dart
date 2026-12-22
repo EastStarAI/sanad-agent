@@ -6,6 +6,7 @@ import 'package:sanad_agent/core/provider_runtime/runtime_failure_reason.dart';
 import 'package:sanad_agent/core/secrets_redactor.dart';
 import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/adapters/llm_http_exception.dart';
+import 'package:sanad_agent/engine/adapters/provider_request_cancelled_exception.dart';
 import 'package:sanad_agent/engine/compaction/compaction_diagnostics.dart';
 
 import 'compaction_summary_prompt.dart';
@@ -82,6 +83,15 @@ class CompactionRouteChanged implements Exception {
   const CompactionRouteChanged();
 }
 
+/// Typed cancellation of a compaction pass (Plan 619a).
+///
+/// Stop closed the owning [RunCancellationScope], or the adapter terminated the
+/// request for it. It is never a provider failure: no circuit breaker, failure
+/// notice or failed-turn closure may be opened for it.
+class CompactionCancelled implements Exception {
+  const CompactionCancelled();
+}
+
 class CompactionProviderOverflow implements Exception {
   const CompactionProviderOverflow();
 }
@@ -120,6 +130,8 @@ class ProviderBackedCompactionSummarizer
         modelOverride: request.routeSignature.modelId,
         options: request.options,
       );
+    } on ProviderRequestCancelledException {
+      throw const CompactionCancelled();
     } on LlmHttpException catch (error) {
       final reason = RuntimeFailureReason.classify(
         statusCode: error.statusCode,
@@ -132,6 +144,12 @@ class ProviderBackedCompactionSummarizer
     }
     stopwatch.stop();
     _assertRoute(request);
+    // A late answer after Stop is a cancellation, never an accepted summary.
+    final scope = request.options.cancellationScope;
+    if (response.finishReason == LLMFinishReason.cancelled ||
+        (scope != null && !scope.isPublicationOpen)) {
+      throw const CompactionCancelled();
+    }
     final invalidReason = _invalidResponseReason(response);
     if (invalidReason != null) {
       throw CompactionInvalidProviderResponse(

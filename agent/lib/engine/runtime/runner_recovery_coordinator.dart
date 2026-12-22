@@ -565,9 +565,20 @@ class RunnerRecoveryCoordinator {
               host.refreshCanonicalHistoryAfterCompaction();
               return true;
             }
+            if (outcome?.status == CompactionStatus.cancelled) {
+              // Stop owns the turn: leave through the typed cancellation exit
+              // before any retry, notice or failure branch.
+              throw RuntimeRecoveryCancelled(host.sessionId);
+            }
             if (outcome?.status == CompactionStatus.failed) {
               host.markCompactionFailure();
             }
+          } on CompactionCancelled {
+            throw RuntimeRecoveryCancelled(host.sessionId);
+          } on RuntimeRecoveryCancelled {
+            // The cancelled terminal above leaves through the typed exit; the
+            // surrounding containment must not turn it into a failure.
+            rethrow;
           } catch (_) {
             host.markCompactionFailure();
           }

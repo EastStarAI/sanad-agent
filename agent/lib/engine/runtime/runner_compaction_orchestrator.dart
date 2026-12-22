@@ -591,6 +591,10 @@ class RunnerCompactionOrchestrator {
         );
       }
       return false;
+    } on CompactionCancelled {
+      // Stop owns the turn: a cancelled compaction is not a failure and must
+      // not block the run or raise a notice.
+      return false;
     } catch (error) {
       autoCompactionBlockedForRun = true;
       CompactionFailureNotice.report(

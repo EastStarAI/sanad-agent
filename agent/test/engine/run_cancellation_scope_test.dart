@@ -23,6 +23,19 @@ void main() {
       expect(scope.state, RunCancellationState.active);
     });
 
+    test('invalidate completes whenCancelled once and cancel stays terminal', () async {
+      var completions = 0;
+      scope.whenCancelled.then((_) => completions++);
+
+      scope.invalidate();
+      await scope.whenCancelled;
+      final report = await scope.cancel();
+
+      expect(completions, 1);
+      expect(report.finalState, RunCancellationState.cancelled);
+      expect(scope.isPublicationOpen, isFalse);
+    });
+
     test('first cancel runs cleanup once for registered resources', () async {
       var cleanupCount = 0;
       scope.register('resource-a', () async {

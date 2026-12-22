@@ -219,6 +219,51 @@ void main() {
     );
   });
 
+  test('cancel publishes once for a committed write and never for a stale one', () {
+    final cancelled = <CompactionBoundaryCancelled>[];
+    final service = CompactionActivationService(
+      boundaries: boundaries,
+      projectionRevisions: projectionRevisions,
+      changes: CompactionBoundaryChangeNotifier(
+        onCancelled: cancelled.add,
+      ),
+    );
+    final startedAt = DateTime.utc(2026, 8, 29, 1);
+    boundaries.tryClaim(
+      compactionId: 'cmp-cancel',
+      sessionId: 'session-1',
+      trigger: CompactionTrigger.manual,
+      sourceRange: CompactionMessageRange(
+        start: const CompactionMessageIdentity(1),
+        end: const CompactionMessageIdentity(1),
+      ),
+      retainedTailRange: CompactionMessageRange(
+        start: const CompactionMessageIdentity(2),
+        end: const CompactionMessageIdentity(3),
+      ),
+      routeSignature: _route(),
+      startedAt: startedAt,
+    );
+
+    final result = service.cancelOperation(
+      compactionId: 'cmp-cancel',
+      cancelledAt: DateTime.utc(2026, 8, 29, 2),
+    );
+
+    expect(result.outcome, CompactionTerminalOutcome.cancelled);
+    expect(cancelled, hasLength(1));
+    expect(cancelled.single.boundary.status, CompactionStatus.cancelled);
+    expect(projectionRevisions.read('session-1')!.value, 0);
+
+    // A failed terminal write publishes nothing.
+    final again = service.cancelOperation(
+      compactionId: 'cmp-cancel',
+      cancelledAt: DateTime.utc(2026, 8, 29, 3),
+    );
+    expect(again.outcome, CompactionTerminalOutcome.staleOperation);
+    expect(cancelled, hasLength(1));
+  });
+
   test('missing message rows reject activation without mutation', () {
     final startedAt = DateTime.utc(2026, 8, 29, 1);
     boundaries.tryClaim(

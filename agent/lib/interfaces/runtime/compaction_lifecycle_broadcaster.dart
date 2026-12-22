@@ -17,7 +17,9 @@ class CompactionLifecycleBroadcaster {
       CompactionStatus.started => CanonicalEventTypes.contextCompactionStarted,
       CompactionStatus.completed =>
         CanonicalEventTypes.contextCompactionCompleted,
-      CompactionStatus.failed => CanonicalEventTypes.contextCompactionFailed,
+      CompactionStatus.failed ||
+      CompactionStatus.cancelled =>
+        CanonicalEventTypes.contextCompactionFailed,
     };
 
     final metrics = event.metrics;
@@ -33,7 +35,9 @@ class CompactionLifecycleBroadcaster {
               'session_id': event.sessionId,
               'compaction_id': event.compactionId,
               'trigger': event.trigger.wireValue,
-              'status': event.status.wireValue,
+              'status': event.status.legacyWireValue,
+              if (event.status.operationStatusWireValue != null)
+                'operation_status': event.status.operationStatusWireValue,
               if (event.providerInstanceId != null)
                 'provider_instance_id': event.providerInstanceId,
               if (event.modelId != null) 'model_id': event.modelId,

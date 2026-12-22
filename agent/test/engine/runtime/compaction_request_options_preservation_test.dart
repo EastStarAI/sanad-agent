@@ -12,6 +12,7 @@ import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/adapters/provider_watchdog_config.dart';
 import 'package:sanad_agent/engine/adapters/tool_result_wire_codec.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
+import 'package:sanad_agent/engine/context/compaction_summarizer.dart';
 import 'package:sanad_agent/engine/runtime/compaction_request_factory.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
@@ -173,7 +174,7 @@ void main() {
     );
 
     test(
-      'cancellationScope is cleared when expired or terminal instead of blindly copied',
+      'a closed scope is rejected before normalization can drop it',
       () {
         final expiredScope = RunCancellationScope(
           sessionId: 'test-session',
@@ -198,14 +199,44 @@ void main() {
           credentialRevision: 1,
         );
 
-        final derived = CompactionRequestFactory.buildCompactionRequestOptions(
+        expect(
+          () => CompactionRequestFactory.buildCompactionRequestOptions(
+            sessionId: 'test-session',
+            compactionId: 'cmp-scope-test',
+            routeSignature: route,
+            baseOptions: base,
+          ),
+          throwsA(isA<CompactionCancelled>()),
+          reason: 'a stopped operation never proceeds uncancellable',
+        );
+      },
+    );
+
+    test(
+      'forSession preserves the exact open cancellation scope instance',
+      () async {
+        final scope = RunCancellationScope(
           sessionId: 'test-session',
-          compactionId: 'cmp-scope-test',
-          routeSignature: route,
-          baseOptions: base,
+          runId: 'cmp-scope',
+          workItemId: null,
+          generation: 0,
         );
 
-        expect(derived.cancellationScope, isNull);
+        final engineRequest = await CompactionRequestFactory.forSession(
+          sessionId: 'test-session',
+          trigger: CompactionTrigger.manual,
+          compactionId: 'cmp-scope',
+          providerRequestOptions: LLMRequestOptions(
+            sessionId: 'test-session',
+            cancellationScope: scope,
+          ),
+        );
+
+        expect(engineRequest, isNotNull);
+        expect(
+          engineRequest!.providerRequestOptions.cancellationScope,
+          same(scope),
+        );
       },
     );
 

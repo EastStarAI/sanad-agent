@@ -18,6 +18,7 @@ import 'package:sanad_agent/engine/adapters/ollama_adapter.dart';
 import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
 import 'package:sanad_agent/engine/context/context.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart';
 import 'package:test/test.dart';
@@ -283,6 +284,10 @@ Future<CompactionProviderResult> _summarizeThroughAdapter({
   required LLMAdapter adapter,
   required RouteSignature route,
   required String instruction,
+  LLMRequestOptions options = const LLMRequestOptions(
+    sessionId: 'session-adapter-contract',
+    requestId: 'compaction:adapter-contract',
+  ),
 }) {
   final repo = ProviderInstanceRepository.fromDatabase(state.db);
   return ProviderBackedCompactionSummarizer(
@@ -292,10 +297,7 @@ Future<CompactionProviderResult> _summarizeThroughAdapter({
       baseProjection: _adapterBaseProjection(),
       tools: _adapterTools,
       routeSignature: route,
-      options: const LLMRequestOptions(
-        sessionId: 'session-adapter-contract',
-        requestId: 'compaction:adapter-contract',
-      ),
+      options: options,
       instruction: instruction,
     ),
   );
@@ -599,6 +601,93 @@ void main() {
         final content = lastMessage['content'] as List;
         expect(content.last['type'], 'text');
         expect(content.last['text'], instruction);
+      },
+    );
+
+    test(
+      'an adapter-returned cancellation is a cancellation, not a summary failure',
+      () async {
+        const baseUrl = 'https://openai.example/v1';
+        final route = _adapterRoute(
+          templateId: 'openai',
+          protocol: 'openai_compatible',
+          baseUrl: baseUrl,
+        );
+        final adapter = BaseOpenAIAdapter(
+          config,
+          ProviderRegistry.findByNameOrAlias('openai')!,
+          baseUrlOverride: baseUrl,
+          apiKeyOverride: 'test-key',
+          defaultModelOverride: route.modelId,
+          client: MockClient((request) async {
+            return http.Response(
+              jsonEncode({
+                'choices': [
+                  {
+                    'message': {'role': 'assistant', 'content': 'late answer'},
+                    'finish_reason': 'cancelled',
+                  },
+                ],
+                'usage': {'prompt_tokens': 120, 'completion_tokens': 20},
+              }),
+              200,
+              headers: {'content-type': 'application/json; charset=utf-8'},
+            );
+          }),
+        );
+
+        await expectLater(
+          _summarizeThroughAdapter(
+            state: state,
+            adapter: adapter,
+            route: route,
+            instruction: instruction,
+          ),
+          throwsA(isA<CompactionCancelled>()),
+        );
+      },
+    );
+
+    test(
+      'a closed scope cancels before the provider is dispatched',
+      () async {
+        const baseUrl = 'https://openai.example/v1';
+        final route = _adapterRoute(
+          templateId: 'openai',
+          protocol: 'openai_compatible',
+          baseUrl: baseUrl,
+        );
+        final scope = RunCancellationScope(
+          sessionId: 'session-adapter-contract',
+          runId: 'run-1',
+          workItemId: 'work-1',
+          generation: 1,
+        )..invalidate();
+        final adapter = BaseOpenAIAdapter(
+          config,
+          ProviderRegistry.findByNameOrAlias('openai')!,
+          baseUrlOverride: baseUrl,
+          apiKeyOverride: 'test-key',
+          defaultModelOverride: route.modelId,
+          client: MockClient(
+            (request) async => fail('a stopped scope must not dispatch'),
+          ),
+        );
+
+        await expectLater(
+          _summarizeThroughAdapter(
+            state: state,
+            adapter: adapter,
+            route: route,
+            instruction: instruction,
+            options: LLMRequestOptions(
+              sessionId: 'session-adapter-contract',
+              requestId: 'compaction:adapter-contract',
+              cancellationScope: scope,
+            ),
+          ),
+          throwsA(isA<CompactionCancelled>()),
+        );
       },
     );
 
