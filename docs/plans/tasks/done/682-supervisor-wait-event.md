@@ -166,5 +166,7 @@ The wait is not parsed from provider prose: only the structured
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 21.2 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-198-wait-event] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 10.7 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 120m vs 32.2m wall; lines 320 vs 716; weight 3 vs -; review rounds 1
