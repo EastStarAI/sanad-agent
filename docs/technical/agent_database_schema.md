@@ -633,6 +633,7 @@ Every non-`cleared` row is projected into a session-history query, so the durabl
 | `retry_attempt` | `INTEGER` | | 1-based automatic-retry attempt the notice describes. Null for a row written before the counter existed, which reads as "unknown budget" |
 | `retry_budget` | `INTEGER` | | Automatic-retry budget for the notice's reason. With `retry_attempt` it keeps `retrying (n/N)` and the blocked-vs-retrying decision intact across a daemon restart |
 | `wait_kind` | `TEXT` | | How the deadline reads (Issue 442). Nullable; `usage_reset` marks a validated provider usage-window reset; null is an ordinary wait, and a row written before the column existed keeps that meaning |
+| `provider_message` | `TEXT` | | The card body without the English retry sentence appended to `message` (card 248). Nullable; a row written before the column existed keeps only `message`, which a Client renders as-is with no second retry sentence |
 | `actions` | `TEXT` | Not-null, default `'[]'` | JSON array of UI action names |
 | `created_at` | `TEXT` | Not-null | ISO8601 |
 | `updated_at` | `TEXT` | Not-null | ISO8601 |
@@ -1064,7 +1065,7 @@ After readiness:
 | `attachments_schema.dart` | `user_attachments`, the v2 rebuild, and the message-ownership trigger |
 | `scheduling_schema.dart` | `scheduled_tasks`, its additive Task 112 and Task 139 migrations, and `scheduled_task_runs` with its `(schedule_id, run_at DESC)` index |
 | `workspaces_schema.dart` | `workspaces`, plus the additively created `workspace_security_policies` table |
-| `runtime_work_schema.dart` | `suspended_checkpoints`, persisted runtime state, work items, pending steers and send-now receipts, stop-recovery outcomes, execution snapshots, route transitions, and the additive notice columns (`session_runtime_notices.wait_kind`) |
+| `runtime_work_schema.dart` | `suspended_checkpoints`, persisted runtime state, work items, pending steers and send-now receipts, stop-recovery outcomes, execution snapshots, route transitions, and the additive notice columns (`session_runtime_notices.wait_kind`, `session_runtime_notices.provider_message`) |
 | `provider_schema.dart` | `provider_instances`, `provider_model_cache`, `recent_model_selections`, and the additive `provider_dispatch_holds` table |
 | `compaction_schema.dart` | session projection revisions and `session_compaction_operations` |
 | `maintenance_schema.dart` | `agent_maintenance_state` |
@@ -1095,6 +1096,8 @@ Plan 566 extends all four snapshots additively in `runtime_work_schema.dart`: th
 Plan 622 extends all four snapshots by one additive nullable column in `runtime_work_schema.dart`: `session_pending_steers.attachment_ids` appended after `send_now_request_id`. No existing object, row, or snapshot field otherwise moves; text-only and legacy rows keep it null.
 
 Issue 442 extends all four snapshots by one additive object and one additive nullable column: `provider_dispatch_holds` (`provider_instance_id TEXT PRIMARY KEY`, `hold_until TEXT NOT NULL`) with its primary-key autoindex, created in `provider_schema.dart`, and `session_runtime_notices.wait_kind` (`TEXT`, nullable) appended after `retry_budget` through `safeAddColumn` in `runtime_work_schema.dart`. No existing object, column order, index, trigger, row, or foreign key otherwise moves; `sqlite_master` object count moves from 54 to 55 in every snapshot.
+
+Card 248 (task 706) extends all four snapshots by one additive nullable column: `session_runtime_notices.provider_message` (`TEXT`), appended after `wait_kind` through `safeAddColumn` in `runtime_work_schema.dart`. An existing row keeps it null and therefore only `message`, which an older Client and this Client's fallback both render as-is; no backfill, rewrite, or column move is required, and an old Agent opening the wider table ignores the extra column.
 
 Committed snapshots live in `agent/test/evolution/fixtures/agent_state/*.schema.txt`; the legacy inputs are the sibling `*.sql.txt` files and contain synthetic placeholders only — no user data or secrets. The legacy payloads carry a trailing `.txt` so no final path component ends in `.sql`: the private Production deploy archives this repository and its host-side artifact check rejects archive members ending in `pem`, `key`, `p12`, `pfx`, `dump`, or `sql`. `agent/test/guards/deploy_artifact_suffix_guard_test.dart` enforces that naming rule over every tracked file, with only `client/release/shared/dsa_pub.pem` allowlisted because both clients embed it.
 

@@ -521,6 +521,14 @@ that instant with no automatic continuation promised). The field is absent for
 ordinary throttle waits, and `resume_at` is omitted when no deadline was proven,
 so a rejected reset never renders a fabricated time.
 
+A `session.runtime_notice` also carries the additive `provider_message` (card
+248): the card body without the English retry sentence appended to `message`.
+`message` stays unchanged for the CLI, an old Client and saved rows; a Client
+that writes the retry sentence itself from `reason` and the counters renders
+`provider_message` and, when the field is absent, renders `message` as-is with
+no second retry sentence. The field is built and redacted by the same notice
+body owner as `message`.
+
 Actual changes to `(state, work_item_id, request_id, turn_started_at)` advance
 the per-session revision once. An idempotent recomputation neither advances the
 revision nor publishes another event. A later query may return a greater

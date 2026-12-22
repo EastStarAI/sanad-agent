@@ -13,7 +13,6 @@ import 'package:sanad_client/features/conversations/presentation/widgets/convers
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/pinned_interactive_cards.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_tap_dismiss_region.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_bar.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/agent_event_entrance.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/completion_paint_observer.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
@@ -509,9 +508,6 @@ class _BrainActivityViewState extends State<BrainActivityView>
     final previousMessages = _messages;
     final previousWasEmpty = previousMessages.isEmpty;
     final wasFollowingTail = _isFollowingTail;
-    final previousById = <String, CanonicalEvent>{
-      for (final message in previousMessages) message.id: message,
-    };
     final previousIds = previousMessages.map((message) => message.id).toSet();
     final lastExistingIndex = previousIds.isEmpty
         ? -1
@@ -572,10 +568,11 @@ class _BrainActivityViewState extends State<BrainActivityView>
           _openingTailAnchorPixels = null;
           _hasResolvedOpeningTailAlignment = true;
         }
-        // Sending reveals only the user row, but grants follow eligibility for
-        // subsequent streamed growth until the user manually scrolls away.
+        // Sending keeps active follow when the view was already following, and
+        // otherwise grants follow eligibility for subsequent streamed growth
+        // until the user manually scrolls away.
         _autoFollowEligible = true;
-        _isFollowingTail = false;
+        _isFollowingTail = wasFollowingTail;
       }
       // A refreshed snapshot can be shorter than the previous timeline, so the
       // anchor is normalized after every replacement, including an empty list.
@@ -595,37 +592,20 @@ class _BrainActivityViewState extends State<BrainActivityView>
       _awaitingLocalUserMessage = false;
       if (previousWasEmpty) {
         _scrollGeneration++;
+      } else if (wasFollowingTail) {
+        _reveal.scheduleFollowAfterFrame();
       } else {
         _revealUserMessage(messages[newUserIndex].id);
       }
       return;
     }
 
-    // In-place stream growth never performs an unconditional tail jump. A
-    // paced assistant row drives continuous pixel follow through its committed
-    // layout callback; non-paced growth keeps the minimum direct reveal.
+    // In-place growth never performs an unconditional tail jump: while the view
+    // follows the tail, every row that appears or grows moves through the same
+    // bounded pixel follower as streamed text.
     if (!containsNewAgentEvent) {
-      var completedAssistantInPlace = false;
       if (wasFollowingTail) {
-        for (final message in messages) {
-          final previous = previousById[message.id];
-          if (previous != null &&
-              _reveal.isRunningAssistant(previous) &&
-              _reveal.isAssistantKind(message) &&
-              message.status != EventStatus.running) {
-            completedAssistantInPlace = true;
-            break;
-          }
-        }
-      }
-      if (wasFollowingTail) {
-        if (_reveal.usesContinuousAssistantFollow || completedAssistantInPlace) {
-          // Same-ID completion flushes text on this frame, but its offset must
-          // still converge through the bounded follower rather than a jump.
-          _reveal.scheduleFollowAfterFrame();
-        } else {
-          _revealFollowedEvent(_timelineItems.last.id);
-        }
+        _reveal.scheduleFollowAfterFrame();
       } else if (_autoFollowEligible) {
         _reveal.activateTailFollowAtBoundary();
       } else {
@@ -635,13 +615,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
     }
 
     if (wasFollowingTail) {
-      final newPacedAssistant = appendedNewEvents.any((event) => _reveal.isRunningAssistant(event)) &&
-          _reveal.usesContinuousAssistantFollow;
-      if (newPacedAssistant) {
-        _reveal.scheduleFollowAfterFrame();
-      } else {
-        _reveal.animateToBottomForNewAgentEvent();
-      }
+      _reveal.scheduleFollowAfterFrame();
       return;
     }
     if (_autoFollowEligible) {
@@ -900,19 +874,6 @@ class _BrainActivityViewState extends State<BrainActivityView>
       remainingFrames: 3,
       probedForLayout: false,
     );
-  }
-
-  void _handleConversationActivityDisplayed(String eventId) {
-    if (!mounted) return;
-    if (_isFollowingTail) {
-      if (_reveal.usesContinuousAssistantFollow) {
-        _reveal.advanceFollowFrame();
-      } else {
-        _revealFollowedEvent(eventId);
-      }
-    } else if (_autoFollowEligible) {
-      _reveal.activateTailFollowAtBoundary();
-    }
   }
 
   void _scheduleEventReveal(
@@ -1284,15 +1245,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
       child: AgentEventEntrance(
         key: ValueKey('agent-event-entrance:${item.id}'),
         animate: animateEntrance,
-        child: item.isActivity
-            ? ConversationActivityTile(
-                activity: item.activity!,
-                executionSnapshot: widget.executionSnapshot,
-                onDisplayed: () => _handleConversationActivityDisplayed(
-                  item.id,
-                ),
-              )
-            : item.isToolGroup
+        child: item.isToolGroup
             ? ToolGroupTile(
                 key: ValueKey('tool-group:${item.id}'),
                 item: item,
