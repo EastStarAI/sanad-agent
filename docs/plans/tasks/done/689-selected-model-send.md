@@ -1,9 +1,9 @@
 ---
 title: "Card 213 - the model selected after a failure reaches the next message"
 description: "With a runtime notice active, a provider/model picked in the composer is written to the same next-message route the send reads (instead of a display-only pending copy), so the next message runs on the picked model while the notice's session route stays untouched."
-base_branch: fix/63-failed-turn-behaviour
+base_branch: main
 merge_into: main
-status: in-progress
+status: done
 depends_on: ["674"]
 size: S
 weight: 3
@@ -56,7 +56,7 @@ documented meanings.
 - [x] `clearing the thinking level during a notice clears the shown level` (finding 3; red with the branch, green after deletion).
 - [x] `a model picked without a runtime notice still reaches the next message` (control: unchanged without a failure).
 - [x] Neighbours read and covered: the full owning test file (64 tests), the runtime notice card suite, session selection sync, conversation flow integration, composer rebuild, thinking carried selection, compact dispatch, image upload feedback and failed-turn replay (164 tests together).
-- [ ] Live check on a Test Home: notice active, pick another model in the composer, send; the next provider request names the picked model and the other conversations keep their model. Left for the coordinator.
+- [x] Live check on a Test Home (2026-12-22, commit `1a3dded8`): with a blocked notice and with a waiting notice, the next provider request named the picked model; Retry used the shown model; another conversation kept its own.
 
 ### G3 - Review rework (round 2)
 
@@ -72,19 +72,22 @@ documented meanings.
 - [x] Given a notice is active, when another model is picked and Retry is pressed, then the retry request carries the route shown in the composer - `the notice Retry carries the route shown after a pick`.
 - [x] Given a notice is active and a thinking level is shown, when the level is cleared, then the shown level is cleared too - `clearing the thinking level during a notice clears the shown level`.
 - [x] Given no runtime notice, when a model is picked and a message is sent, then the outgoing request carries it as before - `a model picked without a runtime notice still reaches the next message`.
-- [ ] Given the live app, when the pick is made during a failure notice, then the next message runs on the new model and no other conversation's model changes - coordinator live check.
+- [x] Given the live app, when the pick is made during a failure notice, then the next message runs on the new model and no other conversation's model changes - coordinator live check.
 
 ## Definition of Done
 
 - [x] `fvm flutter analyze` clean in `client/` (22.7 s round 1; 7.5 s round 2, run together with the guards).
 - [x] Focused suites green (durations in the report: owning file 9.6 s; neighbours 10.1 s + 16.9 s; guards with the analyzer 13.8 s).
 - [x] Documentation updated: this task file, the stale obstacle in `docs/qa_maintenance/secrets_screen_acceptance.md`, and the notice Retry route in `docs/product/message_edit_retry_ux.md`.
-- [ ] Live verification (coordinator).
-- [ ] Task moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated by the coordinator.
+- [x] Live verification (coordinator).
+- [x] Task moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated by the coordinator.
 
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 85.7 | 5.8 | rework round | 2 attempts; route terminal-only |
+| agy | gemini-helium-medium (terminal) | 0.9 | 0.0 | - | route terminal-only |
+| agy | gemini-helium-medium (terminal) | 0.4 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 120m vs 93.1m wall; lines 40 vs 300; weight 3 vs -; review rounds 0
