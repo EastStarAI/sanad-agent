@@ -178,8 +178,18 @@ Future<void> _handleSharedTestRunnerRun(
   String? announcedWait;
   SharedTestRunnerStatus? last;
   var statusStamp = '';
+  final clock = Stopwatch()..start();
+  var probeAt = Duration.zero;
+  var rereadAt = Duration.zero;
   while (true) {
-    final observed = readChangedSharedTestRunnerStatus(statusPath, statusStamp);
+    final elapsed = clock.elapsed;
+    final forced = elapsed >= rereadAt;
+    if (forced) rereadAt = elapsed + const Duration(seconds: 5);
+    final observed = readChangedSharedTestRunnerStatus(
+      statusPath,
+      statusStamp,
+      force: forced,
+    );
     statusStamp = observed.stamp;
     final status = observed.status;
     if (status != null) {
@@ -190,46 +200,29 @@ Future<void> _handleSharedTestRunnerRun(
         stdout.writeln(_sharedTestRunnerWaitLine(status));
       }
       if (status.state == 'done') {
-        await _reportSharedTestRunnerDone(status, logPath, runId);
+        await reportSharedTestRunnerDone(status, logPath, runId);
         exitCode = status.exit ?? sharedTestRunnerStateErrorExit;
         return;
       }
     }
-    if (!sharedTestRunnerProcessAlive(holderPid)) {
-      final finalStatus = readSharedTestRunnerStatusSync(statusPath);
-      if (finalStatus != null && finalStatus.state == 'done') {
-        await _reportSharedTestRunnerDone(finalStatus, logPath, runId);
-        exitCode = finalStatus.exit ?? sharedTestRunnerStateErrorExit;
-        return;
+    if (elapsed >= probeAt) {
+      probeAt = elapsed + const Duration(seconds: 1);
+      if (!sharedTestRunnerProcessAlive(holderPid)) {
+        final finalStatus = readSharedTestRunnerStatusSync(statusPath);
+        if (finalStatus != null && finalStatus.state == 'done') {
+          await reportSharedTestRunnerDone(finalStatus, logPath, runId);
+          exitCode = finalStatus.exit ?? sharedTestRunnerStateErrorExit;
+          return;
+        }
+        throw SharedTestRunnerException(
+          'Shared test runner holder exited before reporting a result.'
+          '${last?.failure != null ? ' ${last!.failure}' : ''}',
+          exitStatus: sharedTestRunnerStateErrorExit,
+        );
       }
-      throw SharedTestRunnerException(
-        'Shared test runner holder exited before reporting a result.'
-        '${last?.failure != null ? ' ${last!.failure}' : ''}',
-        exitStatus: sharedTestRunnerStateErrorExit,
-      );
     }
-    await Future<void>.delayed(const Duration(milliseconds: 50));
+    await Future<void>.delayed(const Duration(milliseconds: 100));
   }
-}
-
-Future<void> _reportSharedTestRunnerDone(
-  SharedTestRunnerStatus status,
-  String logPath,
-  String runId,
-) async {
-  final tail = await readSharedTestRunnerLogTail(logPath);
-  for (final line in tail) {
-    stdout.writeln(line);
-  }
-  if (status.failure != null) {
-    stderr.writeln(status.failure);
-  }
-  final exit = status.exit ?? sharedTestRunnerStateErrorExit;
-  stdout.writeln(
-    'test [${status.queueOn ? 'queue on' : 'queue off'}] '
-    'exit=$exit wait=${status.waitMs}ms duration=${status.durationMs}ms '
-    'log=$logPath',
-  );
 }
 
 Future<ProcessResult> _sharedTestRunnerGit(

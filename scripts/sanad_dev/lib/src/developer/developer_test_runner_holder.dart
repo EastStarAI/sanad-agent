@@ -129,6 +129,7 @@ Future<int> runSharedTestRunnerHolderCommand(
   var settings = SharedTestRunnerSettings.defaultOff;
   try {
     var announcedWaiting = false;
+    var announcedLimit = -1;
     while (true) {
       final admission = await withSharedTestRunnerCoordinationLock(
         root,
@@ -149,8 +150,9 @@ Future<int> runSharedTestRunnerHolderCommand(
         slot = admission.slot;
         break;
       }
-      if (!announcedWaiting) {
+      if (!announcedWaiting || announcedLimit != settings.limit) {
         announcedWaiting = true;
+        announcedLimit = settings.limit;
         await writeSharedTestRunnerStatus(
           root,
           request.statusPath,
@@ -667,4 +669,18 @@ Future<int> startSharedTestRunnerHolderProcess(String requestPath) async {
     mode: ProcessStartMode.detached,
   );
   return process.pid;
+}
+
+/// True while [target] is a live process.
+///
+/// Only a reported absence proves death: EPERM means the process exists.
+bool sharedTestRunnerProcessAlive(int target) {
+  if (target <= 0) return false;
+  try {
+    final result = Process.runSync('kill', ['-0', '$target']);
+    return result.exitCode == 0 ||
+        !'${result.stderr}'.toLowerCase().contains('no such process');
+  } on Object {
+    return false;
+  }
 }
