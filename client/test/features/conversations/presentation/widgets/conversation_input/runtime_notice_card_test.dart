@@ -388,6 +388,55 @@ void main() {
     ]);
   });
 
+  testWidgets('an attempt beyond its budget shows no attempt text', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      host(
+        RuntimeNotice(
+          sessionId: 'session-1',
+          status: 'waiting',
+          reason: 'rate_limit',
+          title: 'Too many requests',
+          resumeAt: DateTime.now().add(const Duration(seconds: 45)),
+          retryAttempt: 6,
+          retryBudget: 5,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byKey(const Key('runtime_notice_attempt')), findsNothing);
+  });
+
+  testWidgets('an English message stays LTR inside the Arabic card', (
+    tester,
+  ) async {
+    const message =
+        'The provider rejected this request because the model does not exist. '
+        'Check the model identifier in your settings, then choose another model '
+        'or provider and try again.';
+    await tester.pumpWidget(
+      host(
+        const RuntimeNotice(
+          sessionId: 'session-1',
+          status: 'blocked',
+          reason: 'model_not_found',
+          title: 'Model not found',
+          message: message,
+        ),
+        locale: const Locale('ar'),
+      ),
+    );
+    await tester.pump();
+
+    final text = tester.widget<SelectableText>(
+      find.byKey(const Key('runtime_notice_message')),
+    );
+    expect(text.textDirection, TextDirection.ltr);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Arabic RTL renders the localized hint and attempt', (
     tester,
   ) async {

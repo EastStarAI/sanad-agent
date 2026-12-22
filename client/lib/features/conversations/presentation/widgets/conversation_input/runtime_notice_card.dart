@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
 
 class RuntimeNoticeCard extends StatefulWidget {
   final RuntimeNotice notice;
@@ -229,6 +230,7 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
             SelectableText(
               widget.notice.message!,
               key: const Key('runtime_notice_message'),
+              textDirection: TextUtils.getTextDirection(widget.notice.message),
               style: AppTypography.text(context,
                 color: colorScheme.onSurface,
                 fontSize: 13,
@@ -346,7 +348,8 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
         attempt == null ||
         budget == null ||
         attempt < 1 ||
-        budget < 1) {
+        budget < 1 ||
+        attempt > budget) {
       return null;
     }
     return AppLocalizations.of(context)!.runtimeRetryAttempt(attempt, budget);
