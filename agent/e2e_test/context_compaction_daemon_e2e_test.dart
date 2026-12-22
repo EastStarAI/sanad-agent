@@ -31,6 +31,7 @@ import 'package:test/test.dart';
 
 import 'support/local_gateway_test_support.dart';
 import '../test/support/isolated_sanad_test_home.dart';
+import '../tool/scripted_provider.dart';
 
 const _template = 'openai';
 const _authMethod = 'api_key';
@@ -927,6 +928,97 @@ void main() {
       }
     },
   );
+
+  test(
+    'F.53.12 Send now against a held summary dispatches the promoted steer once',
+    () async {
+      final fixture = await ScriptedProviderFixture.start(holdSummary: true);
+      final h = await _CompactionHarness.create(
+        providerBaseUrl: fixture.baseUrl,
+      );
+      try {
+        final sessionId = 'plan53-send-now-${_unique()}';
+        await h.seedSession(
+          sessionId: sessionId,
+          providerInstanceId: h.providerInstanceId,
+        );
+        final client = await h.startDaemon();
+        try {
+          final compact = client.executeCompact(
+            sessionId: sessionId,
+            requestId: 'compact-held-${_unique()}',
+            timeout: const Duration(seconds: 90),
+          );
+          await fixture.waitForSummaryHold();
+          Map<String, dynamic> think(String requestId, String message, {String deliveryIntent = 'auto'}) => {
+            'type': 'execute_command',
+            'command': 'think',
+            'payload': <String, dynamic>{
+              'request_id': requestId,
+              'session_id': sessionId,
+              'message': message,
+              'provider_instance_id': h.providerInstanceId,
+              'model': 'test-model',
+              'delivery_intent': deliveryIntent,
+            },
+          };
+          client._send(think('steer-send-now-a', 'STEER_A promoted once'));
+          client._send(
+            think('fifo-b', 'FIFO_B after the batch', deliveryIntent: 'queue'),
+          );
+          final messageId = await h.waitForPendingSteerMessageId(
+            'steer-send-now-a',
+          );
+          client._send(<String, dynamic>{
+            'type': 'protocol_event',
+            'event': <String, dynamic>{
+              'type': CanonicalEventTypes.sessionPendingSteerSendNow,
+              'session_id': sessionId,
+              'payload': <String, dynamic>{
+                'session_id': sessionId,
+                'request_id': 'send-now-a',
+                'message_id': messageId,
+              },
+            },
+          });
+          final receipt = await h.waitForSendNowReceipt('send-now-a');
+          expect(receipt['outcome'], 'promoted');
+          final promoted = (receipt['promoted'] as List).single as Map;
+          expect(promoted['message_id'], messageId);
+          expect(promoted['turn_id'], isNot(receipt['interrupted_turn_id']));
+
+          await compact;
+          await fixture.waitForRequest('STEER_A');
+          fixture.releaseSummary();
+          await fixture.waitForRequest('FIFO_B');
+          final lines = fixture.requests;
+          final summaryIndex = lines.indexWhere(
+            (line) => line.contains(' summary '),
+          );
+          final steerIndex = lines.indexWhere((line) => line.contains('STEER_A'));
+          final fifoIndex = lines.indexWhere((line) => line.contains('FIFO_B'));
+          expect(summaryIndex, greaterThanOrEqualTo(0));
+          expect(steerIndex, greaterThan(summaryIndex));
+          expect(fifoIndex, greaterThan(steerIndex));
+          expect(
+            lines.where((line) => line.contains('STEER_A')),
+            hasLength(1),
+          );
+          expect(
+            lines.sublist(summaryIndex + 1, steerIndex).where(
+              (line) => line.contains(' summary '),
+            ),
+            isEmpty,
+          );
+        } finally {
+          await client.close();
+        }
+      } finally {
+        await h.dispose();
+        await fixture.stop();
+      }
+    },
+  );
 }
 
 List<Map<String, dynamic>> _compactionRows(Map<String, dynamic> history) {
@@ -946,6 +1038,7 @@ class _CompactionHarness {
     required this.gatewayPort,
     required this.providerInstanceId,
     required this.worktreeDir,
+    required this.providerBaseUrl,
   });
 
   final Directory sanadHome;
@@ -953,12 +1046,19 @@ class _CompactionHarness {
   final int gatewayPort;
   final String providerInstanceId;
   final Directory worktreeDir;
+
+  /// Non-null when the daemon talks to a local scripted HTTP provider instead
+  /// of the in-process E2E fixture adapter.
+  final String? providerBaseUrl;
+  bool get _e2eFixtureMode => providerBaseUrl == null;
   Process? _daemon;
   bool _disposed = false;
 
   static const _baseGatewayPort = 58980;
 
-  static Future<_CompactionHarness> create() async {
+  static Future<_CompactionHarness> create({
+    String? providerBaseUrl,
+  }) async {
     final worktreeDir = Directory.current;
     final sanadHome = await Directory.systemTemp.createTemp('sanad-53-home-');
     final sanadStateHome = await Directory.systemTemp.createTemp(
@@ -974,6 +1074,7 @@ class _CompactionHarness {
       gatewayPort: gatewayPort,
       providerInstanceId: providerInstanceId,
       worktreeDir: worktreeDir,
+      providerBaseUrl: providerBaseUrl,
     );
     await harness._writeEnv();
     await harness._seedProviderInstance();
@@ -985,7 +1086,7 @@ class _CompactionHarness {
     await envFile.writeAsString('''
 SANAD_HOME=${sanadHome.path}
 SANAD_STATE_HOME=${sanadStateHome.path}
-SANAD_E2E_TEST_MODE=true
+${_e2eFixtureMode ? 'SANAD_E2E_TEST_MODE=true' : ''}
 ENABLE_LOCAL_GATEWAY=true
 ENABLE_GATEWAY=false
 LOCAL_GATEWAY_PORT=$gatewayPort
@@ -994,8 +1095,8 @@ ACTIVE_PROVIDER=$_template
 LLM_API_KEY=fake-plan53-test-key
 OPENAI_API_KEY=fake-plan53-test-key
 OPENAI_MODEL=test-model
-OPENAI_API_BASE=http://127.0.0.1:9/v1
-LLM_BASE_URL=http://127.0.0.1:9/v1
+OPENAI_API_BASE=${providerBaseUrl ?? 'http://127.0.0.1:9/v1'}
+LLM_BASE_URL=${providerBaseUrl ?? 'http://127.0.0.1:9/v1'}
 LLM_MODEL=test-model
 LOG_LEVEL=INFO
 ''');
@@ -1012,7 +1113,7 @@ LOG_LEVEL=INFO
           templateId: _template,
           authMethod: _authMethod,
           protocol: _protocol,
-          baseUrl: 'http://127.0.0.1:9/v1',
+          baseUrl: providerBaseUrl ?? 'http://127.0.0.1:9/v1',
           displayName: 'Plan 53 E2E Provider',
           defaultModel: 'test-model',
           status: 'ready',
@@ -1270,6 +1371,50 @@ model_capabilities:
     }
   }
 
+  Future<String> waitForPendingSteerMessageId(String requestId) =>
+      _poll<String>(() {
+        final stateDb = AgentStateDatabase.atPath(sanadStateHome.path);
+        try {
+          final rows = stateDb.db.select(
+            'SELECT message_id FROM session_pending_steers WHERE request_id = ?',
+            [requestId],
+          );
+          return rows.isEmpty ? null : rows.first['message_id'] as String?;
+        } finally {
+          stateDb.dispose();
+        }
+      });
+
+  Future<Map<String, dynamic>> waitForSendNowReceipt(String requestId) =>
+      _poll<Map<String, dynamic>>(() {
+        final stateDb = AgentStateDatabase.atPath(sanadStateHome.path);
+        try {
+          final rows = stateDb.db.select(
+            'SELECT outcome, interrupted_turn_id, promoted_json '
+            'FROM session_pending_steer_send_now_receipts WHERE request_id = ?',
+            [requestId],
+          );
+          if (rows.isEmpty) return null;
+          return {
+            'outcome': rows.first['outcome'],
+            'interrupted_turn_id': rows.first['interrupted_turn_id'],
+            'promoted': jsonDecode(rows.first['promoted_json'] as String),
+          };
+        } finally {
+          stateDb.dispose();
+        }
+      });
+
+  static Future<T> _poll<T>(T? Function() read) async {
+    final deadline = DateTime.now().add(const Duration(seconds: 30));
+    while (DateTime.now().isBefore(deadline)) {
+      final value = read();
+      if (value != null) return value;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    throw TimeoutException('durable row did not appear');
+  }
+
   Future<bool> daemonStillRunning() async {
     final proc = _daemon;
     if (proc == null) return false;
@@ -1307,7 +1452,7 @@ model_capabilities:
         ...Platform.environment,
         'SANAD_HOME': sanadHome.path,
         'SANAD_STATE_HOME': sanadStateHome.path,
-        'SANAD_E2E_TEST_MODE': 'true',
+        if (_e2eFixtureMode) 'SANAD_E2E_TEST_MODE': 'true',
         'ENABLE_LOCAL_GATEWAY': 'true',
         'ENABLE_GATEWAY': 'false',
         'LOCAL_GATEWAY_PORT': '$gatewayPort',
