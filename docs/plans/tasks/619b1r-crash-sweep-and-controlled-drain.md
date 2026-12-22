@@ -1,8 +1,8 @@
 ---
 title: "619b1r: Crash sweep of stale compaction snapshots and controlled-drain accounting"
 status: "in_progress"
-current_gate: "G2"
-remaining_estimate: "60%"
+current_gate: "G3"
+remaining_estimate: "30%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
 depends_on: "619b1s (its restart evidence runs with the Send now changes)"
@@ -86,17 +86,17 @@ the expected reason before implementing.
 
 ### G2 — Controlled drain and Stop-all accounting
 
-- [ ] **Red:** extend
+- [x] **Red:** extend
       `agent/test/interfaces/runtime/session_restart_checkpoint_test.dart`: a
       controlled drain rejects a new `/compact`, settles or stops an existing
       manual owner through the existing policy, and Stop-all includes the
       reservation without clearing a newer owner. It fails because the
       reservation is invisible to both.
-- [ ] **Implement:** include manual reservations in the controlled-drain and
+- [x] **Implement:** include manual reservations in the controlled-drain and
       Stop-all decisions using the existing chain; no new drain.
-- [ ] **Green:** the file passes, plus
+- [x] **Green:** the file passes, plus
       `agent/test/interfaces/runtime/daemon_restart_coordinator_test.dart`.
-- [ ] **Commit:** `fix(619b1r): account for manual owners in controlled drain`.
+- [x] **Commit:** `fix(619b1r): account for manual owners in controlled drain`.
 
 ### G3 — Documentation, verification, archive
 

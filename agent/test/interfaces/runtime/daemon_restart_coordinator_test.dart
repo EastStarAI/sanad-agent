@@ -557,7 +557,7 @@ class _RequesterBoundaryOrchestrator extends SessionRunOrchestrator {
   var calls = 0;
 
   @override
-  void beginControlledRestartDrain() {}
+  Future<void> beginControlledRestartDrain() async {}
 
   @override
   Future<ControlledRestartCheckpointResult> waitForControlledRestartCheckpoint({
@@ -604,7 +604,7 @@ class _BoundaryOrchestrator extends SessionRunOrchestrator {
   }
 
   @override
-  void beginControlledRestartDrain() {
+  Future<void> beginControlledRestartDrain() async {
     drainStarted = true;
   }
 
@@ -640,7 +640,7 @@ class _SequencedBoundaryOrchestrator extends SessionRunOrchestrator {
   bool drainCancelled = false;
 
   @override
-  void beginControlledRestartDrain() {}
+  Future<void> beginControlledRestartDrain() async {}
 
   @override
   void cancelControlledRestartDrain() {
@@ -678,7 +678,7 @@ class _StopBoundaryOrchestrator extends SessionRunOrchestrator {
   bool stopAllPreserveInteractiveWaits = false;
 
   @override
-  void beginControlledRestartDrain() {}
+  Future<void> beginControlledRestartDrain() async {}
 
   @override
   void cancelControlledRestartDrain() {

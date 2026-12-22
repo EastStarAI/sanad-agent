@@ -26,12 +26,14 @@ class SessionCompactAdmission {
   SessionCompactAdmission({
     required Map<String, ManualCompactionReservation> owners,
     required bool Function(String sessionId) isSessionBusy,
+    required bool Function() isControlledRestartDraining,
     required SessionOperationSerializer serializeOperation,
     required void Function(String sessionId) drainNextQueuedEvent,
     required SessionExecutionStateCoordinator? Function() executionState,
     void Function(ManualCompactionReservation reservation)? handOffPending,
   }) : _owners = owners,
        _isSessionBusy = isSessionBusy,
+       _isControlledRestartDraining = isControlledRestartDraining,
        _serializeOperation = serializeOperation,
        _drainNextQueuedEvent = drainNextQueuedEvent,
        _executionState = executionState,
@@ -43,6 +45,7 @@ class SessionCompactAdmission {
   /// one never reaches the snapshot.
   final Set<String> _claimedCompactionIds = <String>{};
   final bool Function(String sessionId) _isSessionBusy;
+  final bool Function() _isControlledRestartDraining;
   final SessionOperationSerializer _serializeOperation;
   final void Function(String sessionId) _drainNextQueuedEvent;
   final SessionExecutionStateCoordinator? Function() _executionState;
@@ -93,6 +96,7 @@ class SessionCompactAdmission {
         ? getIt<CompactionCoordinator>()
         : null;
     final reserved = await _serializeOperation<Object>(sessionId, () async {
+      if (_isControlledRestartDraining()) return _busy(sessionId, requestId);
       if (_isSessionBusy(sessionId)) return _busy(sessionId, requestId);
       if (_owners.containsKey(sessionId)) {
         return _inProgress(sessionId, requestId);

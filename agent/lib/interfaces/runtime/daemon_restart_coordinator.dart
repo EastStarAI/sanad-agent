@@ -110,7 +110,7 @@ class DaemonRestartCoordinator {
     _restartInProgress = true;
     final restartEpoch = ++_restartEpoch;
     final orchestrator = _sessionOrchestrator;
-    orchestrator?.beginControlledRestartDrain();
+    await orchestrator?.beginControlledRestartDrain();
     late ControlledRestartCheckpointResult checkpoint;
     while (true) {
       try {

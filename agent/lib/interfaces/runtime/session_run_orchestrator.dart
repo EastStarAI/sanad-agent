@@ -116,6 +116,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       SessionCompactAdmission(
         owners: _compactingSessionOwners,
         isSessionBusy: isSessionBusy,
+        isControlledRestartDraining: () => _controlledRestartDraining,
         serializeOperation: _stopCoordinator.serializeSessionOperation,
         drainNextQueuedEvent: _drainNextQueuedEvent,
         executionState: () => persistedState?.executionState,
@@ -636,6 +637,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       ..._suspendedEvents.keys,
       ..._queueCoordinator.sessionIds,
       ..._turnExecutor.activeSessionIds,
+      ..._compactingSessionOwners.keys,
     };
     await Future.wait(
       sessionIds.map(
@@ -656,8 +658,17 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   /// causing startup to classify the turn as an interrupted non-idempotent
   /// tool. A controlled restart therefore waits until every running/resuming
   /// durable owner is at a recognized checkpoint with no executing tools.
-  void beginControlledRestartDrain() =>
-      _restartManager.beginControlledRestartDrain();
+  /// Begins the controlled-restart drain and stops live manual compaction
+  /// owners through [requestStop], the same policy as Stop-all: the claimed row
+  /// is cancelled and the exact reservation settled before the checkpoint wait.
+  Future<void> beginControlledRestartDrain() async {
+    _restartManager.beginControlledRestartDrain();
+    for (final sessionId in _compactingSessionOwners.keys.toList(
+      growable: false,
+    )) {
+      await requestStop(sessionId);
+    }
+  }
 
   void cancelControlledRestartDrain() =>
       _restartManager.cancelControlledRestartDrain();
