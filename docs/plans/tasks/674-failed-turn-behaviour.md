@@ -222,24 +222,25 @@ reopened items say why.
       failed turn survive replacement` proves content survives the fake
       adapter boundary. Reopened by REVIEW-2 #6 for non-terminal hydration and
       real ordered wire validity: see G6-4.
-- [ ] Crash around the replacement commit: reopened. REVIEW-2: the ordinary
-      restart case is not a commit-window test; the G5 claim was not proven.
-      G6-2 requires fresh-database images before and after the commit.
-- [ ] Failing replacement transaction: reopened. REVIEW-2: the repository
-      rollback test is not replacement rollback. G6-2 requires a SQLite fault
-      in the aggregate.
-- [ ] Send racing Stop in both orders: reopened, required for landing. G6-1
-      replaces the sequential Stop test with overlapping orderings.
+- [x] Crash around the replacement commit: proven by `fresh database images
+      before and after the replacement commit` (fresh connections at both
+      sides; before image dispatches nothing, after image drains once).
+- [x] Failing replacement transaction: proven by `replacement rollback retains
+      Retry; same-ID resend carries once` (SQLite fault in the aggregate).
+- [x] Send racing Stop in both orders: `Stop-first starts the later Send` and
+      `Send-first receives explicit Stop outcome` (queued acknowledgement
+      before `stopped`, req-2 cancelled once, no carrying dispatch).
+      Immediate/idle-path serialization is baseline follow-up card 201.
 - [ ] Post-stream overload live and after restart: reopened as a pair. The
       live unit path is `a terminal overload after streaming parks blocked with
-      no deadline`; the restart case is G6-4.
-- [ ] Live and hydrated Retry actions follow D3: reopened as a group. The
-      persisted fallback still leaks a stored action; G6-4 closes it.
+      no deadline`; the restart case is G6-4. The restart image still reuses
+      in-memory state and a 100 ms real wait (critic finding 4 follow-up).
+- [x] Live and hydrated Retry actions follow D3: `scheduled legacy Retry absent
+      live, hydrated and in fallback` plus the projection tests.
 - [ ] Focused suites, guards and analyzers with durations: rerun in G6-4 with
       the previous numbers beside them (223 in 25 s; 89 in 60 s).
-- [ ] Append the rework report to the delegate `REPORT.md`: reopened, the
-      worktree copy is not the required delegate report. Closed at the end of
-      this round.
+- [x] Append the rework report to the delegate `REPORT.md`: written in
+      `write-63-final/REPORT.md` for this round.
 
 ### G6 - Rework 2 (critic re-scope, binding)
 
@@ -252,18 +253,24 @@ to `gitlab`. Tick a gate only in the commit that closes it.
       the post-chain drain condition).
 - [x] Red: `Send-first receives explicit Stop outcome` (pinned to the observed
       deterministic outcome: no carrying dispatch, one `stopped` for req-2, the
-      durable row cancelled, empty FIFO).
+      durable row cancelled, empty FIFO, and the queued acknowledgement before
+      `stopped`; microtask hops instead of a fixed wait). The ordering assertion
+      is not red-provable in this harness: the old code and a deferred
+      publication mutation both pass it.
 - [x] Red: `concurrent same-ID Send admits once` (red proven by bypassing the
       in-chain duplicate lookup).
 - [x] Both Retry winners pinned and older FIFO order pinned (round-2 sequences
       plus `O2a: messages queued before the failure keep their order ...`).
-- [x] Implementation: existing-session Send lookup, owner/disposition re-read,
-      duplicate-ID result and durable admission/claim handoff all run on the
-      Stop chain; the chain is held only through reservation/publication, not
-      provider execution. A Stop winner still starts or hands off FIFO with no
-      owner; no `replaced == false` escape outside the chain. Retry keeps its
-      synchronous claim fence: no await between winning the parked-owner check
-      and commit. Preserve explicit session-Stop semantics.
+- [x] Implementation: on the parked/queue path, the existing-session Send
+      lookup, owner/disposition re-read, duplicate-ID result, durable
+      admission/claim handoff and the accepted/queued/classified publication
+      all run on the Stop chain; the chain is held only through
+      reservation/publication, not provider execution. The immediate/idle path
+      keeps its baseline outside-chain lookup and enqueue (follow-up card 201).
+      A Stop winner still starts or hands off FIFO with no owner; no
+      `replaced == false` escape outside the chain. Retry keeps its synchronous
+      claim fence: no await between winning the parked-owner check and commit.
+      Preserve explicit session-Stop semantics.
 - [x] Replace the sequential `Stop then a new message starts a fresh turn`
       test with the two overlapping orderings, using the public chain barrier
       (`stopCoordinatorForTesting`, the existing coordinator at the composition
@@ -275,9 +282,14 @@ to `gitlab`. Tick a gate only in the commit that closes it.
       pair`.
 - [x] Red: `replacement rollback retains Retry; same-ID resend carries once`
       (SQLite fault).
-- [x] Red: `reopen before/after commit` (fresh DB and owners; exact IDs, no
-      dispatch before Send in the pre-commit image, queue-only auto-drain in
-      the post-commit image).
+- [x] Test: `fresh database images before and after the replacement commit`
+      (file-backed disposable state home and fresh connections at both sides
+      of the commit: the before image restores owner, notice and history and
+      dispatches nothing; the after-commit image, held by a claim fault right
+      after the settlement, has the old owner cancelled, the notice gone and
+      exactly one queued carrying row that a new connection dispatches once
+      with both inputs in order). `reopen before/after commit` remains the
+      in-memory orchestrator reopen.
 - [x] Replace `blocked_request_replacement_coordinator.dart` with the narrow
       settlement body, not a second admission coordinator.
 - [x] Restore `session_stop_coordinator.dart` to baseline except a small
@@ -302,10 +314,12 @@ to `gitlab`. Tick a gate only in the commit that closes it.
       another Send.`
 - [x] Validate the expected durable head before mutation; dequeue only after a
       matching claim; never dispatch on a null or throwing claim.
-- [x] Orchestrator drain and restorer: retain the accepted FIFO on failure and
-      re-drive a transient failure without another Send, bounded. On an
-      exhausted storage failure keep the queue and expose recovery instead of
-      a Send rejection.
+- [x] Orchestrator drain: retain the accepted FIFO on failure and re-drive a
+      transient failure without another Send, bounded. On an exhausted storage
+      failure keep the queue and expose recovery instead of a Send rejection.
+- [ ] Restorer re-drive: the startup restorer still claims once and only logs
+      a transient failure, so the queued head can wait for the next Send or
+      restart. Follow-up card 202.
 
 #### G6-4 - Keep the narrow behavior changes (critic order 4)
 

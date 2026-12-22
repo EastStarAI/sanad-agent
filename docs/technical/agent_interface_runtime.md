@@ -90,7 +90,9 @@ message and the new one. A failed transaction changes nothing and reports the
 message as not accepted, exactly like a storage failure. Completed tool results
 and the partial streamed answer of the failed turn stay in history as an
 interrupted turn keeps them. A crash after the commit leaves only the queued
-row, which startup recovery drains; a crash before it leaves the parked owner
+row, which startup recovery claims and drains; a transient claim failure at
+startup leaves that row for the next Send or restart instead of re-driving it.
+A crash before it leaves the parked owner
 and notice intact. A waiting request keeps its wake-and-resume semantics
 instead of being replaced, and Retry without a new message resumes the parked
 request. A daemon restart preserves the parked owner and notice.

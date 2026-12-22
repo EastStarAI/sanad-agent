@@ -50,6 +50,7 @@ import 'package:test/test.dart';
 /// exact history each call was given.
 class _ScriptedAdapter implements LLMAdapter {
   int calls = 0;
+  bool failFirstCall = true;
   final List<List<Message>> histories = [];
 
   /// When set, the next provider call waits until the test releases it.
@@ -126,7 +127,7 @@ class _ScriptedAdapter implements LLMAdapter {
     final hold = holdNext;
     holdNext = null;
     if (hold != null) await hold.future;
-    if (calls == 1) {
+    if (calls == 1 && failFirstCall) {
       throw const LlmHttpException(
         statusCode: 401,
         body: 'Unauthorized',
@@ -190,33 +191,35 @@ void main() {
   late List<GatewayResponse> responses;
   late StreamSubscription<GatewayResponse> responseSub;
 
-  setUp(() async {
-    tempDir = Directory.systemTemp.createTempSync('g2_blocked_replace_');
-    Directory('${tempDir.path}/memories').createSync(recursive: true);
-    setSanadHomeOverride(tempDir.path);
+  /// Registers one runtime over [opened]. Called by [setUp] and again by the
+  /// fresh-database image test, which reopens the same state file with a new
+  /// connection.
+  Future<void> boot(AgentStateDatabase opened) async {
     await getIt.reset();
     SessionManager.resetForTesting();
     getIt.allowReassignment = true;
 
-    state = AgentStateDatabase.inMemory();
+    state = opened;
     getIt.registerSingleton<AgentStateDatabase>(state);
     runtime = PersistedRuntimeStateRepository.fromState(state);
     getIt.registerSingleton<PersistedRuntimeStateRepository>(runtime);
     final repo = ProviderInstanceRepository.fromDatabase(state.db);
     getIt.registerSingleton<ProviderInstanceRepository>(repo);
-    repo.createInstance(
-      ProviderInstance(
-        id: providerId,
-        templateId: kCustomProviderTemplateId,
-        displayName: 'G2 provider',
-        protocol: ProviderProtocol.openaiCompatible,
-        authMethod: ProviderAuthMethod.apiKey,
-        defaultModel: modelId,
-        status: InstanceStatus.ready,
-        createdAt: DateTime.now(),
-        updatedAt: DateTime.now(),
-      ),
-    );
+    if (repo.findById(providerId) == null) {
+      repo.createInstance(
+        ProviderInstance(
+          id: providerId,
+          templateId: kCustomProviderTemplateId,
+          displayName: 'G2 provider',
+          protocol: ProviderProtocol.openaiCompatible,
+          authMethod: ProviderAuthMethod.apiKey,
+          defaultModel: modelId,
+          status: InstanceStatus.ready,
+          createdAt: DateTime.now(),
+          updatedAt: DateTime.now(),
+        ),
+      );
+    }
     sessions = SessionManager();
     getIt.registerSingleton<SessionManager>(sessions);
     getIt.registerSingleton<Config>(Config());
@@ -251,6 +254,13 @@ void main() {
     getIt.registerSingleton<SessionRunOrchestrator>(orchestrator);
     responses = [];
     responseSub = orchestrator.responses.listen(responses.add);
+  }
+
+  setUp(() async {
+    tempDir = Directory.systemTemp.createTempSync('g2_blocked_replace_');
+    Directory('${tempDir.path}/memories').createSync(recursive: true);
+    setSanadHomeOverride(tempDir.path);
+    await boot(AgentStateDatabase.inMemory());
   });
 
   tearDown(() async {
@@ -393,6 +403,20 @@ void main() {
     responseSub = reopened.responses.listen(responses.add);
     await reopened.restorePersistedState();
     orchestrator = reopened;
+  }
+
+  /// Closes the current connection and opens [stateHome] again, the way a new
+  /// daemon process would.
+  Future<void> reopenFromDisk(
+    String stateHome, {
+    bool failFirstProviderCall = true,
+  }) async {
+    await responseSub.cancel();
+    orchestrator.dispose();
+    state.dispose();
+    await boot(AgentStateDatabase.atPath(stateHome));
+    adapter.failFirstCall = failFirstProviderCall;
+    await orchestrator.restorePersistedState();
   }
 
   test(
@@ -796,9 +820,20 @@ void main() {
     final hold = Completer<void>();
     adapter.holdNext = hold;
     final send = orchestrator.handleEvent(think(sessionId, 'req-2', 'second'));
-    // Let the Send reach the chain (all its pre-chain work is microtasks) so
-    // Stop is queued behind it deterministically.
-    await Future<void>.delayed(Duration.zero);
+    // The Send handler only awaits microtasks before it registers on the
+    // chain; flush them so Stop is queued behind it without a timer.
+    for (var i = 0; i < 16; i++) {
+      await Future<void>.value();
+    }
+    // One chain operation between Send and Stop: whatever it observes ran
+    // after the Send's chain callback returned and before the next intent.
+    var acceptedHandledInChain = false;
+    final observer = orchestrator.stopCoordinatorForTesting
+        .serializeSessionOperation(sessionId, () async {
+          acceptedHandledInChain =
+              runtime.workItems.findByRequestId(sessionId, 'req-2')?.state ==
+              SessionWorkState.running;
+        });
     final stop = orchestrator.requestStop(
       sessionId,
       forceEmitStopped: true,
@@ -811,20 +846,46 @@ void main() {
     if (!hold.isCompleted) hold.complete();
     adapter.holdNext = null;
     await stop;
+    await observer;
+
+    expect(
+      acceptedHandledInChain,
+      isTrue,
+      reason:
+          'the accepted message is claimed inside the chain, so Stop can never '
+          'observe a released chain before the handoff',
+    );
 
     // The Send's row is durable, then Stop explicitly cancels it before the
     // drain dispatches it: no carrying provider call, nothing removed silently.
     expect(adapter.calls, 1);
+    final ackIndex = responses.indexWhere(
+      (response) =>
+          response.message.metadata?['queued'] == true &&
+          response.message.metadata?['request_id'] == 'req-2',
+    );
+    final stoppedIndex = responses.indexWhere(
+      (response) =>
+          response.message.metadata?['canonical_event_type'] == 'stopped' &&
+          (response.message.metadata?['canonical_payload']
+              as Map?)?['run_id'] ==
+              'req-2',
+    );
+    expect(ackIndex, isNonNegative);
+    expect(stoppedIndex, isNonNegative);
     expect(
-      responses.where(
-        (response) =>
-            response.message.metadata?['canonical_event_type'] == 'stopped' &&
-            (response.message.metadata?['canonical_payload']
-                as Map?)?['run_id'] ==
-                'req-2',
-      ),
-      isNotEmpty,
-      reason: 'the Send gets an explicit Stop outcome for its request',
+      ackIndex,
+      lessThan(stoppedIndex),
+      reason:
+          'the accepted acknowledgement is published inside the chain, so '
+          'Stop never observes a released chain before it',
+    );
+    expect(
+      runtime.workItems
+          .findAllWorkItems(sessionId)
+          .where((item) => item.requestId == 'req-2'),
+      hasLength(1),
+      reason: 'the row is cancelled once, never duplicated',
     );
     expect(
       runtime.workItems.findByRequestId(sessionId, 'req-2')?.state,
@@ -1107,6 +1168,69 @@ void main() {
     expect(
       runtime.workItems.findByRequestId(sessionId, 'req-parked')?.state,
       SessionWorkState.cancelled,
+    );
+  });
+
+  test('fresh database images before and after the replacement commit',
+      () async {
+    const sessionId = 's-63-images';
+    final stateHome = '${tempDir.path}/state-images';
+    Directory(stateHome).createSync(recursive: true);
+    state.dispose();
+    await boot(AgentStateDatabase.atPath(stateHome));
+    await createSession(sessionId);
+    await seedParkedOwnerWithUnresolvedTool(sessionId);
+
+    // Before image: a fresh connection restores the park and dispatches
+    // nothing; the owner, notice and history are exactly as committed.
+    await reopenFromDisk(stateHome);
+    await pumpEventQueue();
+    expect(adapter.calls, 0);
+    expect(
+      runtime.findActiveWorkItem(sessionId)?.state,
+      SessionWorkState.blocked,
+    );
+    expect(runtime.findNotice(sessionId), isNotNull);
+    expect(runtime.workItems.findByRequestId(sessionId, 'req-2'), isNull);
+
+    // Commit image: a storage fault stops the drain right after the settlement
+    // commits - the exact picture of a crash between commit and drain.
+    state.db.execute('CREATE TABLE claim_fault (id INTEGER PRIMARY KEY)');
+    state.db.execute('INSERT INTO claim_fault (id) VALUES (1)');
+    state.db.execute('''
+      CREATE TRIGGER fail_claim
+      BEFORE UPDATE ON session_work_items
+      WHEN NEW.state = 'running' AND OLD.state = 'queued'
+        AND (SELECT COUNT(*) FROM claim_fault) > 0
+      BEGIN
+        SELECT RAISE(ABORT, 'claim blocked');
+      END;
+    ''');
+    await orchestrator.handleEvent(think(sessionId, 'req-2', 'second'));
+    state.db.execute('DELETE FROM claim_fault');
+    expect(adapter.calls, 0, reason: 'the drain could not claim');
+    expect(
+      runtime.workItems.findByRequestId(sessionId, 'req-parked')?.state,
+      SessionWorkState.cancelled,
+    );
+    expect(runtime.findNotice(sessionId), isNull);
+    final carrying = runtime.workItems
+        .findAllWorkItems(sessionId)
+        .where((item) => item.requestId == 'req-2');
+    expect(carrying, hasLength(1));
+    expect(carrying.single.state, SessionWorkState.queued);
+
+    // After image: another fresh connection drains that queued row once.
+    await reopenFromDisk(stateHome, failFirstProviderCall: false);
+    final terminal = await terminalFor('req-2');
+    expect(terminal.message.metadata?['error_code'], isNull);
+    expect(adapter.calls, 1, reason: 'exactly one carrying dispatch');
+    expect(userContents(adapter.histories.last), ['first', 'second']);
+    expect(
+      runtime.workItems
+          .findAllWorkItems(sessionId)
+          .where((item) => item.requestId == 'req-2'),
+      hasLength(1),
     );
   });
 }

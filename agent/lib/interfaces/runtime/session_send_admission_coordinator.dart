@@ -67,10 +67,13 @@ class SessionSendAdmissionCoordinator {
        _isSessionBusy = isSessionBusy,
        _drainNextQueuedEvent = drainNextQueuedEvent;
 
+  /// [publishAccepted] runs inside the chain for an accepted admission, so no
+  /// other intent can observe the released chain before the acknowledgement.
   Future<QueuedSendAdmission> admit({
     required GatewayEvent event,
     required AgentTurnRequest request,
     TurnStageTrace? trace,
+    required void Function(QueuedSendAdmission admission) publishAccepted,
   }) {
     final sessionId = event.sessionId;
     return _stopCoordinator.serializeSessionOperation(sessionId, () async {
@@ -107,7 +110,11 @@ class SessionSendAdmissionCoordinator {
           owner: owner!,
           trace: trace,
         );
-        if (settled) return const QueuedSendAdmission.replaced();
+        if (settled) {
+          const admission = QueuedSendAdmission.replaced();
+          publishAccepted(admission);
+          return admission;
+        }
         // Request-correlated refusal: nothing was queued, no stopped event.
         _outcomePublisher.steerRejected(
           event: event,
@@ -129,7 +136,9 @@ class SessionSendAdmissionCoordinator {
         SessionWorkState.queued,
         trace: trace,
       );
-      return QueuedSendAdmission.enqueued(durable: queued != null);
+      final admission = QueuedSendAdmission.enqueued(durable: queued != null);
+      publishAccepted(admission);
+      return admission;
     });
   }
 }

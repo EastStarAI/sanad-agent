@@ -830,58 +830,58 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
           },
         );
         final enqueueWatch = trace?.begin();
-        // One Send decision under the chain shared with Stop and Retry: the
-        // duplicate lookup, the owner re-read, and either the parked-owner
-        // settlement or the ordinary durable enqueue. See _admitQueuedSend.
+        final requestId =
+            queuedTurnRequest.requestId ?? requestIdForEvent(event);
+        var handedOff = false;
+        // One Send decision under the chain shared with Stop and Retry. The
+        // accepted acknowledgement is published inside that chain, so Stop
+        // cannot observe a released chain before it. See _admitQueuedSend.
         final admission = await _sendAdmission.admit(
           event: event,
           request: queuedTurnRequest,
           trace: trace,
+          publishAccepted: (accepted) {
+            recordEnqueueTrace(trace, enqueueWatch, accepted.durable, true);
+            sessionManager.recordCanonicalUserMessageAccepted(
+              event.sessionId,
+              receivedAt,
+            );
+            _emitResponse(
+              GatewayResponse(
+                sessionId: event.sessionId,
+                platformId: event.platformId,
+                message: Message(
+                  role: MessageRole.user,
+                  content: event.message.content,
+                  metadata: {
+                    'queued': true,
+                    'request_id': requestId,
+                    'received_at': receivedAt.toUtc().toIso8601String(),
+                  },
+                ),
+                isComplete: true,
+                runId: event.runId,
+              ),
+            );
+            if (requestId != null) {
+              _outcomePublisher.messageClassified(
+                event,
+                requestId: requestId,
+                classification: 'queue',
+                receivedAt: receivedAt,
+              );
+            }
+            // The queued acknowledgement above is now the first observable
+            // effect: the durable handoff is committed. A Stop that won the
+            // chain leaves no active owner, so the accepted message must start
+            // instead of waiting for a drain that will never come.
+            handedOff =
+                accepted.outcome == QueuedSendOutcome.replaced ||
+                !isSessionBusy(event.sessionId);
+            if (handedOff) _drainNextQueuedEvent(event.sessionId);
+          },
         );
-        recordEnqueueTrace(trace, enqueueWatch, admission.durable, true);
-        if (!admission.accepted) return;
-        sessionManager.recordCanonicalUserMessageAccepted(
-          event.sessionId,
-          receivedAt,
-        );
-
-        final requestId =
-            queuedTurnRequest.requestId ?? requestIdForEvent(event);
-        _emitResponse(
-          GatewayResponse(
-            sessionId: event.sessionId,
-            platformId: event.platformId,
-            message: Message(
-              role: MessageRole.user,
-              content: event.message.content,
-              metadata: {
-                'queued': true,
-                'request_id': requestId,
-                'received_at': receivedAt.toUtc().toIso8601String(),
-              },
-            ),
-            isComplete: true,
-            runId: event.runId,
-          ),
-        );
-        if (requestId != null) {
-          _outcomePublisher.messageClassified(
-            event,
-            requestId: requestId,
-            classification: 'queue',
-            receivedAt: receivedAt,
-          );
-        }
-
-        // The queued acknowledgement above is now the first observable
-        // effect: the durable handoff is committed. A Stop that won the chain
-        // leaves no active owner, so the accepted message must start instead
-        // of waiting for a drain that will never come.
-        if (admission.outcome == QueuedSendOutcome.replaced ||
-            !isSessionBusy(event.sessionId)) {
-          _drainNextQueuedEvent(event.sessionId);
-          return;
-        }
+        if (!admission.accepted || handedOff) return;
 
         // Plan 30 Phase H \u00a74: a Send during recovery updates the route and
         // aborts the wait, except on a provider held for a closed usage window.
