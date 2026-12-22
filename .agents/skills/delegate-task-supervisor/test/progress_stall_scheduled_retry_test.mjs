@@ -13,10 +13,12 @@
 // keeps a lost wake-up reportable.
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 const { evaluateProgress, retryDeadlineMs } = await import(
   new URL('../scripts/supervisor-stalls.mjs', import.meta.url)
@@ -378,5 +380,48 @@ test('a long provider wait is journaled once and wakes a watcher', () => {
     else process.env[TEST_CLOCK_ENV] = previousClock;
     rmSync(runDir, { recursive: true, force: true });
     rmSync(clockDir, { recursive: true, force: true });
+  }
+});
+
+test('a provider wait watch line names the resume time when the daemon stated one', () => {
+  const root = mkdtempSync(join(tmpdir(), 'delegate-provider-wait-watch-'));
+  try {
+    const runDir = join(root, 'run');
+    mkdirSync(runDir, { recursive: true });
+    const resumeAt = '2026-12-22T04:20:00.000Z';
+    writeFileSync(join(runDir, 'manifest.json'), JSON.stringify({
+      version: 'delegate-supervisor.v1',
+      status: 'completed',
+      seq: 1,
+      tasks: { 'task-1': { id: 'task-1', status: 'completed' } },
+    }));
+    writeFileSync(join(runDir, 'events.jsonl'), `${JSON.stringify({
+      seq: 1,
+      taskId: 'task-1',
+      implementer: 'sanad',
+      workspace: root,
+      from: 'retrying',
+      to: 'provider_wait',
+      kind: 'provider_wait',
+      at: '2026-12-22T04:17:00.000Z',
+      provider: 'inst-1',
+      model: 'model-1',
+      cause: 'rate_limit',
+      waitedMs: 180_000,
+      resumeAt,
+    })}\n`);
+    const output = execFileSync(process.execPath, [
+      fileURLToPath(new URL('../scripts/supervisor.mjs', import.meta.url)),
+      'watch', '--run', runDir, '--cursor', join(root, 'cursor.json'), '--once', '--json', '--timeout-sec', '5',
+    ], { encoding: 'utf8' });
+    const printed = output.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    const watched = printed.find((entry) => entry.kind === 'provider_wait');
+    assert.ok(watched, 'watch must print the provider wait');
+    assert.equal(watched.actionable, true);
+    assert.equal(watched.resumeAt, resumeAt);
+    assert.match(watched.line, /provider_wait {2}inst-1\/model-1 \(rate_limit\)/);
+    assert.match(watched.line, /resume 2026-12-22T04:20:00\.000Z/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
