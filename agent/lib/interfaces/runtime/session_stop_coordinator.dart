@@ -5,6 +5,7 @@ import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_exception.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
+import 'package:sanad_agent/engine/runtime/compaction_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/tool_terminalization_service.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
@@ -33,6 +34,7 @@ class SessionStopCoordinator {
     required void Function(GatewayResponse) emitResponse,
     required void Function(String sessionId) drainNextQueuedEvent,
     required Map<String, ManualCompactionReservation> manualOwners,
+    required this.settleManualOwner,
     this.runStopCleanupTimeout = defaultRunStopCleanupTimeout,
     Logger? logger,
   }) : _manualOwners = manualOwners,
@@ -63,6 +65,9 @@ class SessionStopCoordinator {
   /// The orchestrator's one manual compaction owner map: the Stop decision
   /// invalidates and releases the matching owner instead of a second path.
   final Map<String, ManualCompactionReservation> _manualOwners;
+
+  /// Settles one exact owner through the admission's single settlement point.
+  final void Function(ManualCompactionReservation owner) settleManualOwner;
   final Duration runStopCleanupTimeout;
   final Logger _logger;
 
@@ -453,7 +458,7 @@ class SessionStopCoordinator {
     }
     // The manual owner is invalidated synchronously with the run, so a summary
     // that has not committed cannot activate after this decision.
-    final manualStopped = manualOwner?.requestStop() ?? false;
+    manualOwner?.requestStop();
     // The partial-stream projection belongs to the stopped owner. Releasing it
     // here (synchronously with the invalidation) keeps `get_session_history` /
     // `session show` from reporting a stopped session as `running` forever
@@ -518,12 +523,15 @@ class SessionStopCoordinator {
         );
       }
     }
-    // Release only the owner this decision invalidated, before the durable
-    // cleanup recomputes the snapshot, and never drain here: one FIFO drain
-    // follows after the acknowledgement.
-    if (manualStopped && identical(_manualOwners[sessionId], manualOwner)) {
-      _manualOwners.remove(sessionId);
-      manualOwner!.settle();
+    // The exact owner stays mapped until its row is terminal: commit the
+    // cancellation of the claimed summary before the acknowledgement and the
+    // drain. A terminal another writer committed first is kept and is never
+    // emitted again.
+    if (manualOwner != null) {
+      if (getIt.isRegistered<CompactionCoordinator>()) {
+        getIt<CompactionCoordinator>().cancelClaimed(manualOwner.compactionId);
+      }
+      settleManualOwner(manualOwner);
     }
     final hasNewerDurableWork =
         persistedState

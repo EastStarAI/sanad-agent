@@ -186,6 +186,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       emitResponse: _emitResponse,
       drainNextQueuedEvent: _drainNextQueuedEvent,
       manualOwners: _compactingSessionOwners,
+      settleManualOwner: (owner) => _compactAdmission.settleOwner(owner),
       runStopCleanupTimeout: runStopCleanupTimeout,
       logger: _logger,
     );
@@ -226,6 +227,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       getPersistedState: () => persistedState,
       outcomePublisher: _outcomePublisher,
       isSessionBusy: isSessionBusy,
+      isSessionCompacting: isSessionCompacting,
       drainNextQueuedEvent: _drainNextQueuedEvent,
       busySessions: _busySessions,
       recordUserMessageAccepted: (sessionId, receivedAt) =>

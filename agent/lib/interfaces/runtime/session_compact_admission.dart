@@ -36,6 +36,10 @@ class SessionCompactAdmission {
        _executionState = executionState;
 
   final Map<String, ManualCompactionReservation> _owners;
+
+  /// Only a claimed reservation is a running owner; an admitted but unclaimed
+  /// one never reaches the snapshot.
+  final Set<String> _claimedCompactionIds = <String>{};
   final bool Function(String sessionId) _isSessionBusy;
   final SessionOperationSerializer _serializeOperation;
   final void Function(String sessionId) _drainNextQueuedEvent;
@@ -141,14 +145,14 @@ class SessionCompactAdmission {
     } on CompactionCancelled {
       // The terminal travels on the lifecycle event only; the correlated reply
       // keeps its legacy shape.
-      _release(reserved);
+      settleOwner(reserved, drain: true);
       return _noOp(sessionId, requestId);
     } catch (error) {
       final diagnostics = CompactionDiagnostics.classify(
         error,
         stageHint: CompactionFailureStage.preparation,
       );
-      _release(reserved);
+      settleOwner(reserved, drain: true);
       return {
         'session_id': sessionId,
         'request_id': requestId,
@@ -159,7 +163,7 @@ class SessionCompactAdmission {
       };
     }
     if (engineRequest == null) {
-      _release(reserved);
+      settleOwner(reserved, drain: true);
       return {
         'session_id': sessionId,
         'request_id': requestId,
@@ -182,7 +186,7 @@ class SessionCompactAdmission {
       },
     );
     if (refusal != null) {
-      _release(reserved);
+      settleOwner(reserved, drain: true);
       return refusal;
     }
 
@@ -229,6 +233,7 @@ class SessionCompactAdmission {
         request: request,
         force: true,
         onClaimed: () {
+          _claimedCompactionIds.add(request.compactionId);
           _projectManualOwner(request.sessionId);
           if (!claimed.isCompleted) claimed.complete();
         },
@@ -238,8 +243,7 @@ class SessionCompactAdmission {
       return (outcome: null, error: error);
     } finally {
       await reservation.cancellationScope.cancel();
-      _release(reservation);
-      _projectManualOwner(reservation.sessionId);
+      settleOwner(reservation, drain: true);
     }
   }
 
@@ -272,7 +276,7 @@ class SessionCompactAdmission {
 
   ActiveManualOwner? _activeManualOwner(String sessionId) {
     final owner = _owners[sessionId];
-    return owner == null
+    return owner == null || !_claimedCompactionIds.contains(owner.compactionId)
         ? null
         : (requestId: owner.requestId, startedAt: owner.startedAt);
   }
@@ -281,18 +285,26 @@ class SessionCompactAdmission {
   void _projectManualOwner(String sessionId) =>
       _executionState()?.recompute(sessionId);
 
-  /// Releases only the matching owner; drains once when it settled it.
-  void _release(ManualCompactionReservation r) {
+  /// Settles the exact owner once: clears the owner map, its claimed id and
+  /// its exact wait notice, projects the released state, and drains only when
+  /// the settlement won, even if the projection throws.
+  void settleOwner(ManualCompactionReservation r, {bool drain = false}) {
     if (!identical(_owners[r.sessionId], r)) return;
     _owners.remove(r.sessionId);
-    if (getIt.isRegistered<RuntimeRecoveryService>()) {
-      getIt<RuntimeRecoveryService>().clear(
-        r.sessionId,
-        runId: r.compactionId,
-        persist: false,
-        exactOwner: true,
-      );
+    _claimedCompactionIds.remove(r.compactionId);
+    final settled = r.settle();
+    try {
+      if (getIt.isRegistered<RuntimeRecoveryService>()) {
+        getIt<RuntimeRecoveryService>().clear(
+          r.sessionId,
+          runId: r.compactionId,
+          persist: false,
+          exactOwner: true,
+        );
+      }
+      _projectManualOwner(r.sessionId);
+    } finally {
+      if (drain && settled) _drainNextQueuedEvent(r.sessionId);
     }
-    if (r.settle()) _drainNextQueuedEvent(r.sessionId);
   }
 }
