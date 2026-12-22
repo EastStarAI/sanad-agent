@@ -13,4 +13,4 @@ key.properties
 **/*.jks
 
 # Firebase configuration is supplied outside Git.
-app/google-services.json
+google-services.json

@@ -227,7 +227,7 @@ command; no new authorization path exists for mobile.
 | `aps-environment` entitlement | Client source | Present in `client/ios/Runner/Runner.entitlements` |
 | APNs signing key | Hosted service | Stays hosted; never in the Client |
 | Android FCM integration (`firebase-messaging`) | Client source | Compiled in `client/android/app/build.gradle`; `google-services` plugin applies only when `google-services.json` exists |
-| `client/android/app/google-services.json` | Platform owner (outside Git) | Ignored by `client/android/.gitignore`; without it Firebase stays uninitialized and no token registers |
+| `client/android/app/google-services.json` | Platform owner (outside Git) | Ignored throughout `client/android/` and checked for tracked copies by the Client guards; without it Firebase stays uninitialized and no token registers |
 | FCM sender credentials | Hosted service | Stays hosted; never in the Client |
 
 The Android bridge (`SanadPushBridge`) is always attached and exposes the token,
@@ -243,19 +243,16 @@ the Client reports no registered device instead of pretending.
 
 ### Current relay payload mismatch vs §7.11
 
-The hosted relay (`backend/app/services/push_providers.py`, `build_fcm_body`)
-does not yet send `sanad_envelope`, `expires_at`, `device_id`, `hardware_id`, or
-`actions` in FCM `data`. Instead, it sends display copy in `notification`
-(`title`, `body`), flat `routing_data()` keys (`event_id`, `request_id`,
-`session_id`, `kind`, `urgency`, `action_<name>`), and
-`platform_hints["android_channel"]` (whereas Dart's `NotificationPayload` reads
-`platform_hints["android_channel_id"]` when an envelope is present). Foreground
-delivery works via `SanadFirebaseMessagingService` copying `title`/`body` into
-`data` and Dart's flat-key fallback in `MobilePushMessage`; background/terminated
-taps rely on the flat `session_id`/`request_id`/`kind` intent extras. Custom
-relay `action_<name>` labels, expiry filtering, and cross-device `device_id`
-routing require aligning the relay with §7.11 (or updating the Dart contract in
-a separate task).
+Neither FCM nor APNs currently carries the required unmodified `sanad_envelope`
+JSON string. The relay puts flat routing keys in FCM `data` but nests them under
+`sanad` for APNs, so APNs also lacks the required top-level `session_id`. FCM's
+native `notification.channel_id` is sourced from `android_channel`, not the
+canonical instruction's `platform_hints.android_channel_id`. Provider TTL and
+flat `action_<name>` labels are not substitutes for preserving the canonical
+`expires_at` and `actions` in the envelope. §7.11 does not require a separate
+`device_id` provider key; preserve it when the event contains it. If routing
+cannot resolve a session without it, require the originating canonical
+`device_id` in the envelope for session-targeted pushes.
 
 ## Verification status
 
