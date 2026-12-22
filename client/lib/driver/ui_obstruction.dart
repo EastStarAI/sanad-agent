@@ -34,19 +34,6 @@ HitTestResult? hitTestElementAt(Element element, Offset position) {
   return result;
 }
 
-/// Whether the first receiving hit-test entry belongs to [root]'s subtree.
-bool hitPathIncludesRenderSubtree(HitTestResult hitPath, RenderObject? root) {
-  final first = _firstHitRenderObject(hitPath);
-  return root != null && first != null && _renderSubtreeContains(first, root);
-}
-
-/// The first render object that receives the pointer instead of [root].
-RenderObject? topmostHitObstruction(HitTestResult hitPath, RenderObject? root) {
-  if (root == null) return null;
-  final first = _firstHitRenderObject(hitPath);
-  return (first == null || _renderSubtreeContains(first, root)) ? null : first;
-}
-
 /// Bounded element lookup by the render object it owns.
 typedef RenderObjectElementProbe = ({Element? element, bool truncated});
 
@@ -102,13 +89,6 @@ bool _isGestureWrapper(RenderObject node) =>
     node is RenderMouseRegion ||
     node is RenderSemanticsAnnotations;
 
-bool _inEllipse(Rect rect, Offset local) {
-  if (rect.isEmpty) return false;
-  final dx = (local.dx - rect.center.dx) / (rect.width / 2);
-  final dy = (local.dy - rect.center.dy) / (rect.height / 2);
-  return dx * dx + dy * dy <= 1.0;
-}
-
 bool _insideClip(RenderObject node, Offset position) {
   if (node is! RenderBox || !node.hasSize) return true;
   final local = node.globalToLocal(position);
@@ -129,12 +109,6 @@ bool _insideClip(RenderObject node, Offset position) {
                   .resolve(textDirection ?? TextDirection.ltr)
                   .toRRect(bounds))
           .contains(local),
-    RenderClipOval(:final clipBehavior, :final clipper)
-        when clipBehavior != Clip.none =>
-      _inEllipse(clipper?.getClip(node.size) ?? bounds, local),
-    RenderClipPath(:final clipBehavior, :final clipper)
-        when clipBehavior != Clip.none =>
-      clipper?.getClip(node.size).contains(local) ?? bounds.contains(local),
     RenderAbstractViewport() => bounds.contains(local),
     _ => true,
   };
@@ -213,11 +187,12 @@ Map<String, dynamic>? describeObstruction(Element target, Offset position) {
   if (hitPath == null) return null;
 
   final blocker = _firstHitRenderObject(hitPath);
+  // shortcut: an owning first hit does not prove exclusive delivery; tighten
+  // when a real selector center reproduces a second actionable hit.
   final ownsPointer =
       blocker != null &&
       (_renderSubtreeContains(blocker, renderObject) ||
           (_isGestureWrapper(blocker) &&
-              blocker.parent != null &&
               _renderSubtreeContains(renderObject, blocker)));
   if (ownsPointer && !_isBlockedByAncestor(renderObject, position)) {
     return null;

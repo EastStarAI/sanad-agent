@@ -1,6 +1,5 @@
 import 'dart:async';
 
-import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/driver/interaction_extensions.dart';
@@ -69,36 +68,26 @@ void main() {
       ),
     );
 
-    testWidgets('a covered target is outside the hit-test path', (
+    testWidgets('a covered target is reported as obstructed', (
       tester,
     ) async {
       await tester.pumpWidget(scene(covered: true));
 
       final target = tester.element(find.byKey(const ValueKey('target_btn')));
       final position = tester.getCenter(find.byKey(const ValueKey('target_btn')));
-      final hitPath = hitTestElementAt(target, position)!;
 
-      expect(
-        hitPathIncludesRenderSubtree(hitPath, target.renderObject),
-        isFalse,
-      );
-      expect(topmostHitObstruction(hitPath, target.renderObject), isNotNull);
+      expect(describeObstruction(target, position), isNotNull);
     });
 
-    testWidgets('an uncovered target is inside the hit-test path', (
+    testWidgets('an uncovered target is reported as ready', (
       tester,
     ) async {
       await tester.pumpWidget(scene(covered: false));
 
       final target = tester.element(find.byKey(const ValueKey('target_btn')));
       final position = tester.getCenter(find.byKey(const ValueKey('target_btn')));
-      final hitPath = hitTestElementAt(target, position)!;
 
-      expect(
-        hitPathIncludesRenderSubtree(hitPath, target.renderObject),
-        isTrue,
-      );
-      expect(topmostHitObstruction(hitPath, target.renderObject), isNull);
+      expect(describeObstruction(target, position), isNull);
     });
 
     testWidgets('an empty hit path is treated as obscured', (tester) async {
@@ -322,7 +311,7 @@ void main() {
       expect(blockage!['obscured'], isTrue);
     });
 
-    testWidgets('a point outside the actual ClipOval inside a gesture wrapper is refused', (
+    testWidgets('a point outside the actual rounded clip inside a gesture wrapper is refused', (
       tester,
     ) async {
       await tester.pumpWidget(
@@ -332,9 +321,10 @@ void main() {
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
                 onTap: () {},
-                child: const ClipOval(
-                  child: SizedBox(
-                    key: ValueKey('clipped_oval_target'),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(32),
+                  child: const SizedBox(
+                    key: ValueKey('clipped_rounded_target'),
                     width: 100,
                     height: 100,
                   ),
@@ -345,13 +335,13 @@ void main() {
         ),
       );
 
-      final finder = find.byKey(const ValueKey('clipped_oval_target'));
+      final finder = find.byKey(const ValueKey('clipped_rounded_target'));
       final target = tester.element(finder);
       final topLeftCorner = tester.getTopLeft(finder) + const Offset(2, 2);
 
-      // Inside bounding box, outside oval clip.
+      // Inside the bounding box, outside the rounded corner.
       expect(describeObstruction(target, topLeftCorner), isNotNull);
-      // Inside oval clip.
+      // Inside the rounded clip.
       expect(describeObstruction(target, tester.getCenter(finder)), isNull);
     });
 
@@ -387,9 +377,7 @@ void main() {
       final finder = find.byKey(const ValueKey('under_translucent_btn'));
       final target = tester.element(finder);
       final position = tester.getCenter(finder);
-      final hitPath = hitTestElementAt(target, position)!;
 
-      expect(hitPathIncludesRenderSubtree(hitPath, target.renderObject), isFalse);
       final blockage = describeObstruction(target, position);
       expect(blockage, isNotNull);
       expect(blockage!['obscured'], isTrue);
@@ -767,13 +755,6 @@ void main() {
 
       expect(hovered, isFalse);
       expect(globalBoundsOf(tester.renderObject(menu)), hiddenBounds);
-    });
-  });
-
-  group('hit-path ancestry', () {
-    test('a null render root is never satisfied', () {
-      expect(hitPathIncludesRenderSubtree(HitTestResult(), null), isFalse);
-      expect(topmostHitObstruction(HitTestResult(), null), isNull);
     });
   });
 

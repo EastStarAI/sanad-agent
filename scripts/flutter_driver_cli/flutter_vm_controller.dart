@@ -51,6 +51,14 @@ String _rpcErrorMessage(Object? error) {
   return error?.toString() ?? 'Unknown VM service error';
 }
 
+/// Only the absence marker from a result payload, never other details.
+Map<String, dynamic>? _absentOnly(Map<String, dynamic>? payload) =>
+    payload?['target_absent'] == true ? const {'target_absent': true} : null;
+
+/// The absence marker carried by a selector-miss error, when the Client set it.
+Map<String, dynamic>? _targetAbsentData(Object? error) =>
+    error is _DriverException ? _absentOnly(error.payload) : null;
+
 /// One inspected widget tree plus its change-detection signature.
 class UiTreeCapture {
   const UiTreeCapture(this.elements, this.signature, {this.settled = true});
@@ -579,6 +587,7 @@ class FlutterVmController {
         action: 'tap',
         message:
             'Failed to tap $targetDesc$withinDesc: ${extensionError == null ? "extension returned no result" : _conciseError(extensionError)}',
+        data: _targetAbsentData(extensionError),
         duration: stopwatch.elapsed,
         targetKey: key,
         verification: UiVerification.none,
@@ -772,6 +781,7 @@ class FlutterVmController {
         action: 'hover',
         message:
             'Failed to hover $targetDesc$withinDesc: ${_conciseError(enterError)}',
+        data: _targetAbsentData(enterError),
         duration: stopwatch.elapsed,
         targetKey: key,
         verification: UiVerification.none,
@@ -993,6 +1003,7 @@ class FlutterVmController {
           success: false,
           action: 'enter_text',
           message: 'Failed to focus $key: ${focusResult.message}',
+          data: _absentOnly(focusResult.data),
           duration: stopwatch.elapsed,
           targetKey: key,
           verification: UiVerification.none,
@@ -1040,6 +1051,7 @@ class FlutterVmController {
         action: 'enter_text',
         message:
             'Failed entering text${key == null ? '' : ' into $key'}: ${_conciseError(extensionError)}',
+        data: _targetAbsentData(extensionError),
         duration: stopwatch.elapsed,
         targetKey: key,
         verification: UiVerification.none,
@@ -1466,6 +1478,7 @@ class FlutterVmController {
         success: false,
         action: 'scroll',
         message: 'Scroll failed: ${_conciseError(error)}',
+        data: _targetAbsentData(error),
         duration: stopwatch.elapsed,
         targetKey: key,
         verification: UiVerification.none,
@@ -1563,6 +1576,20 @@ class FlutterVmController {
       }
     } catch (error) {
       stopwatch.stop();
+      if (_targetAbsentData(error) != null) {
+        return DriverActionResult(
+          success: true,
+          skipped: true,
+          action: 'scroll',
+          message:
+              'Skipped scroll: no scrollable source was found for $targetKey',
+          data: _targetAbsentData(error),
+          duration: stopwatch.elapsed,
+          targetKey: targetKey,
+          verification: UiVerification.none,
+          generation: _nextGeneration(),
+        );
+      }
       return DriverActionResult(
         success: false,
         action: 'scroll',
@@ -2034,7 +2061,8 @@ class FlutterVmController {
 
       if (step.optional &&
           results.isNotEmpty &&
-          _isOptionalTargetAbsent(action, results.last)) {
+          !results.last.success &&
+          results.last.data?['target_absent'] == true) {
         final failed = results.removeLast();
         final targetDesc = step.key ?? step.text ?? step.type ?? 'target';
         results.add(
@@ -2043,6 +2071,7 @@ class FlutterVmController {
             skipped: true,
             action: action,
             message: 'Skipped optional $action: $targetDesc is absent',
+            data: failed.data,
             duration: failed.duration,
             targetKey: failed.targetKey,
             verification: UiVerification.none,
@@ -2170,21 +2199,4 @@ class _PostConditionOutcome {
 
   final bool passed;
   final UiVerification verification;
-}
-
-bool _isOptionalTargetAbsent(String action, DriverActionResult res) {
-  if (res.success || res.verification == UiVerification.obscured) return false;
-  final msg = res.message;
-  return switch (action) {
-    'tap' => msg.contains('No matching element found for tap'),
-    'hover' => msg.contains('No matching element found to hover'),
-    'enter_text' || 'entertext' =>
-      msg.contains('No matching element found for tap') ||
-          msg.contains('Text input key not found:') ||
-          msg.contains('No focused editable text field found'),
-    'scroll' =>
-      msg.contains('Scrollable target key not found:') ||
-          msg.contains('No Scrollable found'),
-    _ => false,
-  };
 }

@@ -160,6 +160,13 @@ TapHoldRequest parseTapHoldMs(
   return (holdMs: parsed, error: null);
 }
 
+/// Error details for a selector miss that means the target is absent.
+///
+/// The marker travels in the VM Service error details so the host CLI can
+/// skip an optional step from structured data instead of message text.
+String _absentTargetError(String message) =>
+    json.encode({'error': message, 'target_absent': true});
+
 /// Collects tap targets for a selector in render order.
 ///
 /// Shared by `ext.sanad_client.tap` and `ext.sanad_client.reveal` so the
@@ -247,7 +254,7 @@ void registerEnterTextExtension() {
         if (keyedElement == null) {
           return developer.ServiceExtensionResponse.error(
             developer.ServiceExtensionResponse.extensionError,
-            json.encode({'error': 'Text input key not found: $targetKey'}),
+            _absentTargetError('Text input key not found: $targetKey'),
           );
         }
       }
@@ -267,13 +274,14 @@ void registerEnterTextExtension() {
 
       findEditableState(keyedElement ?? root);
       if (editableState == null) {
+        final unkeyed = targetKey == null || targetKey.isEmpty;
         return developer.ServiceExtensionResponse.error(
           developer.ServiceExtensionResponse.extensionError,
-          json.encode({
-            'error': targetKey == null || targetKey.isEmpty
-                ? 'No focused editable text field found'
-                : 'No editable text field found for key: $targetKey',
-          }),
+          unkeyed
+              ? _absentTargetError('No focused editable text field found')
+              : json.encode({
+                  'error': 'No editable text field found for key: $targetKey',
+                }),
         );
       }
 
@@ -346,9 +354,7 @@ void registerScrollExtension() {
         if (matchedElement == null) {
           return developer.ServiceExtensionResponse.error(
             developer.ServiceExtensionResponse.extensionError,
-            json.encode({
-              'error': 'Scrollable target key not found: $targetKey',
-            }),
+            _absentTargetError('Scrollable target key not found: $targetKey'),
           );
         }
         scrollableState = Scrollable.maybeOf(matchedElement!);
@@ -360,9 +366,12 @@ void registerScrollExtension() {
       }
 
       if (scrollableState == null) {
+        // A matched key without a scrollable is a real failure, not absence.
         return developer.ServiceExtensionResponse.error(
           developer.ServiceExtensionResponse.extensionError,
-          json.encode({'error': 'No Scrollable found'}),
+          targetKey == null
+              ? _absentTargetError('No Scrollable found')
+              : json.encode({'error': 'No Scrollable found'}),
         );
       }
 
@@ -467,7 +476,7 @@ void registerTapExtension() {
         if (matchingElements.isEmpty) {
           return developer.ServiceExtensionResponse.error(
             developer.ServiceExtensionResponse.extensionError,
-            json.encode({'error': 'No matching element found for tap'}),
+            _absentTargetError('No matching element found for tap'),
           );
         }
 
@@ -722,7 +731,7 @@ void registerHoverExtension() {
         if (matchingElements.isEmpty) {
           return developer.ServiceExtensionResponse.error(
             developer.ServiceExtensionResponse.extensionError,
-            json.encode({'error': 'No matching element found to hover'}),
+            _absentTargetError('No matching element found to hover'),
           );
         }
         final targetIndex = int.tryParse(parameters['index'] ?? '0') ?? 0;

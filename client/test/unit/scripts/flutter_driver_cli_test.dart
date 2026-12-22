@@ -1997,6 +1997,7 @@ void main() {
         expect(payload['results'][0]['success'], isTrue);
         expect(payload['results'][0]['skipped'], isTrue);
         expect(payload['results'][0]['verification'], 'none');
+        expect(payload['results'][0]['data']['target_absent'], isTrue);
         expect(payload['results'][1]['success'], isTrue);
         expect(fake.tapCalls.map((c) => c['key']), [
           'maybe_missing_btn',
@@ -2113,6 +2114,81 @@ void main() {
         expect(payload['skipped'], isNull);
         expect(payload['results'][0]['skipped'], isNot(true));
         expect(fake.scrollCalls, greaterThanOrEqualTo(1));
+      } finally {
+        await fake.close();
+      }
+    });
+
+    test('batch optional until_visible skips a missing scroll source and continues',
+        () async {
+      final fake = await _FakeDriverVm.start(
+        elements: [
+          {'type': 'Text', 'key': 'next_btn', 'text': 'Next'},
+        ],
+        requirePresentTargets: true,
+      );
+      try {
+        final result = await _runCli([
+          'batch',
+          '--json-steps',
+          json.encode([
+            {
+              'action': 'scroll',
+              'key': 'missing_list',
+              'until_visible_key': 'row_99',
+              'optional': true,
+              'timeout_seconds': 2,
+            },
+            {'action': 'tap', 'key': 'next_btn', 'no_verify': true},
+          ]),
+          '--json',
+          '--vm-url',
+          fake.httpUrl,
+        ], store: generationStore);
+
+        expect(result.code, 0);
+        final payload = json.decode(result.lines.single);
+        expect(payload['results'][0]['success'], isTrue);
+        expect(payload['results'][0]['skipped'], isTrue);
+        expect(payload['results'][0]['data']['target_absent'], isTrue);
+        expect(payload['results'][1]['success'], isTrue);
+      } finally {
+        await fake.close();
+      }
+    });
+
+    test('batch optional until_visible does not skip an unmarked scroll failure',
+        () async {
+      final fake = await _FakeDriverVm.start(
+        elements: [
+          {'type': 'Text', 'key': 'plain_text', 'text': 'Plain'},
+        ],
+        requirePresentTargets: true,
+        noScrollableKeys: {'plain_text'},
+      );
+      try {
+        final result = await _runCli([
+          'batch',
+          '--json-steps',
+          json.encode([
+            {
+              'action': 'scroll',
+              'key': 'plain_text',
+              'until_visible_key': 'row_99',
+              'optional': true,
+              'timeout_seconds': 2,
+            },
+          ]),
+          '--json',
+          '--vm-url',
+          fake.httpUrl,
+        ], store: generationStore);
+
+        expect(result.code, 1);
+        final payload = json.decode(result.lines.single);
+        expect(payload['results'][0]['success'], isFalse);
+        expect(payload['results'][0]['skipped'], isNot(true));
+        expect(payload['results'][0]['message'], contains('No Scrollable found'));
       } finally {
         await fake.close();
       }
@@ -3096,6 +3172,10 @@ class _FakeDriverVm {
   Map<String, dynamic>? scrollAdds;
   bool requirePresentTargets = false;
 
+  /// Keys that exist but are not inside any Scrollable, modelling the Client's
+  /// ordinary (unmarked) scroll failure.
+  final Set<String> noScrollableKeys = {};
+
   /// Overrides the `ext.sanad_client.enter_text` response when set.
   Map<String, dynamic>? enterTextResult;
 
@@ -3155,6 +3235,7 @@ class _FakeDriverVm {
     Map<String, dynamic>? hoverEnterResult,
     Map<String, dynamic>? scrollAdds,
     bool requirePresentTargets = false,
+    Set<String>? noScrollableKeys,
   }) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final fake = _FakeDriverVm._(
@@ -3170,6 +3251,7 @@ class _FakeDriverVm {
     fake.tapAdds = tapAdds;
     fake.scrollAdds = scrollAdds;
     fake.requirePresentTargets = requirePresentTargets;
+    if (noScrollableKeys != null) fake.noScrollableKeys.addAll(noScrollableKeys);
     fake.appearAfterInspectCalls = appearAfterInspectCalls;
     fake.appearElement = appearElement;
     fake.revealScrollsTo = revealScrollsTo;
@@ -3190,6 +3272,15 @@ class _FakeDriverVm {
     server.listen(fake._handleRequest);
     return fake;
   }
+
+  /// A VM Service error whose details mark the selector target as absent.
+  static Map<String, dynamic> _absentError(String message) => {
+    'code': -32000,
+    'message': message,
+    'data': {
+      'details': json.encode({'error': message, 'target_absent': true}),
+    },
+  };
 
   Future<void> _handleRequest(HttpRequest request) async {
     if (!WebSocketTransformer.isUpgradeRequest(request)) {
@@ -3301,10 +3392,7 @@ class _FakeDriverVm {
           if (requirePresentTargets &&
               key != null &&
               !_elements.any((element) => element['key'] == key)) {
-            response['error'] = {
-              'code': -32000,
-              'message': 'No matching element found for tap',
-            };
+            response['error'] = _absentError('No matching element found for tap');
             break;
           }
           if (key != null && key == mutateOnTapKey) {
@@ -3336,10 +3424,7 @@ class _FakeDriverVm {
           if (requirePresentTargets &&
               hoverKey != null &&
               !_elements.any((element) => element['key'] == hoverKey)) {
-            response['error'] = {
-              'code': -32000,
-              'message': 'No matching element found to hover',
-            };
+            response['error'] = _absentError('No matching element found to hover');
             break;
           }
           if (hoverKey != null && hoverKey == mutateOnHoverKey) {
@@ -3363,10 +3448,7 @@ class _FakeDriverVm {
           if (requirePresentTargets &&
               key != null &&
               !_elements.any((element) => element['key'] == key)) {
-            response['error'] = {
-              'code': -32000,
-              'message': 'Text input key not found: $key',
-            };
+            response['error'] = _absentError('Text input key not found: $key');
             break;
           }
           final text = params['text'] as String? ?? '';
@@ -3390,9 +3472,17 @@ class _FakeDriverVm {
           if (requirePresentTargets &&
               scrollKey != null &&
               !_elements.any((element) => element['key'] == scrollKey)) {
+            response['error'] = _absentError(
+              'Scrollable target key not found: $scrollKey',
+            );
+            break;
+          }
+          if (scrollKey != null && noScrollableKeys.contains(scrollKey)) {
+            // The key matched but has no Scrollable: an ordinary failure with
+            // the same message shape, never marked as absence.
             response['error'] = {
               'code': -32000,
-              'message': 'Scrollable target key not found: $scrollKey',
+              'message': 'No Scrollable found',
             };
             break;
           }
