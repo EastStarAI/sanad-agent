@@ -6,14 +6,19 @@ import 'package:flutter_test/flutter_test.dart';
 /// Placeholder syntax supported by `sanad-dev ui batch --var`.
 final RegExp _placeholderPattern = RegExp(r'\{\{(\w+)\}\}');
 
-/// Dynamic key prefixes constructed via Dart string interpolation in `client/lib`.
-const Map<String, String> _dynamicKeyOwners = {
-  'nav_tile_': 'lib/features/settings/presentation/widgets/settings_navigation.dart',
-  'provider_card_item_': 'lib/features/provider_setup/presentation/widgets/provider_picker_view.dart',
-  'model_option_': 'lib/features/provider_setup/presentation/widgets/model_selection_view.dart',
-  'sidebar_new_conversation_btn:':
-      'lib/features/conversations/presentation/widgets/sidebar/sidebar_workspace_group_tile.dart',
-};
+/// Exact `Key('...')` / `ValueKey('...')` literal constructions in Dart source.
+final RegExp _fixedKeyPattern = RegExp(
+  r"""\b(?:ValueKey(?:<[^>]+>)?|Key)\(\s*(['"])([^'"$]+)\1\s*\)""",
+);
+
+/// Interpolated `Key('prefix$...')` / `ValueKey('prefix$...')` prefix constructions.
+final RegExp _prefixedKeyPattern = RegExp(
+  r"""\b(?:ValueKey(?:<[^>]+>)?|Key)\(\s*(['"])([^'"$]+)\$""",
+);
+
+/// Settings navigation tile owner for `nav_tile_<navKey>` keys.
+const String _settingsNavPath =
+    'lib/features/settings/presentation/widgets/settings_navigation.dart';
 
 /// Fixed key fields checked inside every declarative batch step.
 const List<String> _keyFields = [
@@ -47,13 +52,21 @@ void main() {
       reason: 'Expected at least one recipe JSON file under ${recipesDir.path}',
     );
 
-    final libSources = <String, String>{};
+    final fixedKeys = <String>{};
+    final keyPrefixes = <String>{};
+    String settingsNavSource = '';
     for (final entity in Directory('lib').listSync(recursive: true)) {
-      if (entity is File && entity.path.endsWith('.dart')) {
-        libSources[entity.path.replaceAll('\\', '/')] = entity.readAsStringSync();
+      if (entity is! File || !entity.path.endsWith('.dart')) continue;
+      final path = entity.path.replaceAll('\\', '/');
+      final content = entity.readAsStringSync();
+      if (path == _settingsNavPath) settingsNavSource = content;
+      for (final match in _fixedKeyPattern.allMatches(content)) {
+        fixedKeys.add(match.group(2)!);
+      }
+      for (final match in _prefixedKeyPattern.allMatches(content)) {
+        keyPrefixes.add(match.group(2)!);
       }
     }
-    final allLibText = libSources.values.join('\n');
 
     final missing = <String>[];
     var checkedKeys = 0;
@@ -84,45 +97,33 @@ void main() {
           final placeholderMatch = _placeholderPattern.firstMatch(key);
           if (placeholderMatch != null) {
             final prefix = key.substring(0, placeholderMatch.start);
-            if (prefix.isNotEmpty && !allLibText.contains("'$prefix")) {
-              missing.add('${file.path}[$i].$field: prefix "$prefix" not found in lib/');
-            }
-            continue;
-          }
-
-          if (allLibText.contains("'$key'") || allLibText.contains('"$key"')) {
-            continue;
-          }
-
-          // Dynamic keys built via string interpolation must match their owner prefix
-          // and (for `nav_tile_*`) the exact navKey literal in that owner file.
-          String? matchedPrefix;
-          for (final prefix in _dynamicKeyOwners.keys) {
-            if (key.startsWith(prefix)) {
-              matchedPrefix = prefix;
-              break;
-            }
-          }
-          if (matchedPrefix == null) {
-            missing.add('${file.path}[$i].$field: fixed key "$key" not found in lib/');
-            continue;
-          }
-          final ownerPath = _dynamicKeyOwners[matchedPrefix]!;
-          final ownerSource = libSources[ownerPath] ?? '';
-          if (!ownerSource.contains("'$matchedPrefix")) {
-            missing.add(
-              '${file.path}[$i].$field: dynamic prefix "$matchedPrefix" missing in $ownerPath',
-            );
-            continue;
-          }
-          if (matchedPrefix == 'nav_tile_') {
-            final suffix = key.substring(matchedPrefix.length);
-            if (!ownerSource.contains("'$suffix'")) {
+            if (prefix.isNotEmpty && !keyPrefixes.contains(prefix)) {
               missing.add(
-                '${file.path}[$i].$field: navKey "$suffix" missing in $ownerPath',
+                '${file.path}[$i].$field: key prefix "$prefix" is not constructed in lib/',
               );
             }
+            continue;
           }
+
+          if (fixedKeys.contains(key)) continue;
+
+          if (key.startsWith('nav_tile_')) {
+            final suffix = key.substring('nav_tile_'.length);
+            final hasBuilder = settingsNavSource.contains("Key('nav_tile_\$navKey')");
+            final navKeyPattern = RegExp(
+              "(?:navKey:\\s*|\\bSettingsDestination\\.[^;\\n]*,\\s*)'${RegExp.escape(suffix)}'",
+            );
+            if (!hasBuilder || !navKeyPattern.hasMatch(settingsNavSource)) {
+              missing.add(
+                '${file.path}[$i].$field: navKey "$suffix" missing in $_settingsNavPath',
+              );
+            }
+            continue;
+          }
+
+          missing.add(
+            '${file.path}[$i].$field: fixed key "$key" is not constructed as a Key/ValueKey in lib/',
+          );
         }
       }
     }

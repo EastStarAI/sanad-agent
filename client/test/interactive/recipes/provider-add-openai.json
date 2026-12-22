@@ -6,12 +6,12 @@
     {"action": "tap", "key": "nav_tile_providers"},
     {"action": "wait_for", "text": "Configured Providers", "timeout_seconds": 10},
     {"action": "tap", "key": "add_provider_btn"},
-    {"action": "tap", "key": "provider_card_item_custom"},
+    {"action": "tap", "key": "provider_card_item_{{provider_id}}"},
     {"action": "enter_text", "key": "provider_display_name_field", "text": "{{provider_name}}"},
     {"action": "enter_text", "key": "provider_base_url_field", "text": "{{base_url}}"},
     {"action": "tap", "key": "provider_form_submit"},
-    {"action": "wait_for", "key": "model_option_scripted-test", "timeout_seconds": 30},
-    {"action": "tap", "key": "model_option_scripted-test"},
+    {"action": "wait_for", "key": "model_option_{{model_id}}", "timeout_seconds": 30},
+    {"action": "tap", "key": "model_option_{{model_id}}"},
     {"action": "tap", "key": "confirm_model_button"},
     {"action": "wait_for", "text": "{{provider_name}}", "timeout_seconds": 15}
   ]

@@ -1975,6 +1975,7 @@ void main() {
         elements: [
           {'type': 'Text', 'key': 'next_btn', 'text': 'Next'},
         ],
+        requirePresentTargets: true,
       );
       try {
         final result = await _runCli([
@@ -1997,7 +1998,121 @@ void main() {
         expect(payload['results'][0]['skipped'], isTrue);
         expect(payload['results'][0]['verification'], 'none');
         expect(payload['results'][1]['success'], isTrue);
-        expect(fake.tapCalls.map((c) => c['key']), ['next_btn']);
+        expect(fake.tapCalls.map((c) => c['key']), [
+          'maybe_missing_btn',
+          'next_btn',
+        ]);
+      } finally {
+        await fake.close();
+      }
+    });
+
+    test('batch optional tap still fails when target is disabled', () async {
+      final fake = await _FakeDriverVm.start(
+        elements: [
+          {'type': 'FilledButton', 'key': 'disabled_btn'},
+        ],
+        tapResult: const {
+          'status': 'obscured',
+          'reason': 'disabled',
+          'blocker': {'type': 'disabled'},
+        },
+      );
+      try {
+        final result = await _runCli([
+          'batch',
+          '--json-steps',
+          json.encode([
+            {'action': 'tap', 'key': 'disabled_btn', 'optional': true},
+          ]),
+          '--json',
+          '--vm-url',
+          fake.httpUrl,
+        ], store: generationStore);
+
+        expect(result.code, 1);
+        final payload = json.decode(result.lines.single);
+        expect(payload['results'][0]['success'], isFalse);
+        expect(payload['results'][0]['skipped'], isNot(true));
+        expect(payload['results'][0]['verification'], 'obscured');
+      } finally {
+        await fake.close();
+      }
+    });
+
+    test('batch optional enter_text does not filter by text to type', () async {
+      final fake = await _FakeDriverVm.start(
+        elements: [
+          {'type': 'TextField', 'key': 'chat_input'},
+        ],
+        requirePresentTargets: true,
+        enterTextResult: const {'status': 'ok', 'controller_matched': true},
+      );
+      try {
+        final result = await _runCli([
+          'batch',
+          '--json-steps',
+          json.encode([
+            {
+              'action': 'enter_text',
+              'key': 'chat_input',
+              'text': 'hello',
+              'optional': true,
+              'no_verify': true,
+            },
+          ]),
+          '--json',
+          '--vm-url',
+          fake.httpUrl,
+        ], store: generationStore);
+
+        expect(result.code, 0);
+        final payload = json.decode(result.lines.single);
+        expect(payload['skipped'], isNull);
+        expect(payload['results'][0]['skipped'], isNot(true));
+        expect(fake.enteredTexts, ['hello']);
+      } finally {
+        await fake.close();
+      }
+    });
+
+    test('batch optional scroll with until_visible scrolls before deciding',
+        () async {
+      final fake = await _FakeDriverVm.start(
+        elements: [
+          {'type': 'ListView', 'key': 'list_view'},
+        ],
+        requirePresentTargets: true,
+        scrollAdds: {
+          'type': 'Text',
+          'key': 'row_99',
+          'text': 'Row 99',
+          'bounds': {'x': 0, 'y': 200, 'width': 100, 'height': 40},
+        },
+      );
+      try {
+        final result = await _runCli([
+          'batch',
+          '--json-steps',
+          json.encode([
+            {
+              'action': 'scroll',
+              'key': 'list_view',
+              'until_visible_key': 'row_99',
+              'optional': true,
+              'timeout_seconds': 2,
+            },
+          ]),
+          '--json',
+          '--vm-url',
+          fake.httpUrl,
+        ], store: generationStore);
+
+        expect(result.code, 0);
+        final payload = json.decode(result.lines.single);
+        expect(payload['skipped'], isNull);
+        expect(payload['results'][0]['skipped'], isNot(true));
+        expect(fake.scrollCalls, greaterThanOrEqualTo(1));
       } finally {
         await fake.close();
       }
@@ -2978,6 +3093,8 @@ class _FakeDriverVm {
 
   String? mutateOnTapKey;
   Map<String, dynamic>? tapAdds;
+  Map<String, dynamic>? scrollAdds;
+  bool requirePresentTargets = false;
 
   /// Overrides the `ext.sanad_client.enter_text` response when set.
   Map<String, dynamic>? enterTextResult;
@@ -3036,6 +3153,8 @@ class _FakeDriverVm {
     String? mutateOnHoverKey,
     Map<String, dynamic>? hoverAdds,
     Map<String, dynamic>? hoverEnterResult,
+    Map<String, dynamic>? scrollAdds,
+    bool requirePresentTargets = false,
   }) async {
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final fake = _FakeDriverVm._(
@@ -3049,6 +3168,8 @@ class _FakeDriverVm {
     );
     fake.mutateOnTapKey = mutateOnTapKey;
     fake.tapAdds = tapAdds;
+    fake.scrollAdds = scrollAdds;
+    fake.requirePresentTargets = requirePresentTargets;
     fake.appearAfterInspectCalls = appearAfterInspectCalls;
     fake.appearElement = appearElement;
     fake.revealScrollsTo = revealScrollsTo;
@@ -3177,6 +3298,15 @@ class _FakeDriverVm {
           rpcOrder.add('tap');
           tapCalls.add(Map<String, dynamic>.from(params));
           final key = params['key'] as String?;
+          if (requirePresentTargets &&
+              key != null &&
+              !_elements.any((element) => element['key'] == key)) {
+            response['error'] = {
+              'code': -32000,
+              'message': 'No matching element found for tap',
+            };
+            break;
+          }
           if (key != null && key == mutateOnTapKey) {
             final adds = tapAdds;
             if (adds != null &&
@@ -3203,6 +3333,15 @@ class _FakeDriverVm {
             break;
           }
           final hoverKey = params['key'] as String?;
+          if (requirePresentTargets &&
+              hoverKey != null &&
+              !_elements.any((element) => element['key'] == hoverKey)) {
+            response['error'] = {
+              'code': -32000,
+              'message': 'No matching element found to hover',
+            };
+            break;
+          }
           if (hoverKey != null && hoverKey == mutateOnHoverKey) {
             final adds = hoverAdds;
             if (adds != null &&
@@ -3221,6 +3360,15 @@ class _FakeDriverVm {
               };
         case 'ext.sanad_client.enter_text':
           final key = params['key'] as String?;
+          if (requirePresentTargets &&
+              key != null &&
+              !_elements.any((element) => element['key'] == key)) {
+            response['error'] = {
+              'code': -32000,
+              'message': 'Text input key not found: $key',
+            };
+            break;
+          }
           final text = params['text'] as String? ?? '';
           enteredTexts.add(text);
           if (key != null && !obscuredKeys.contains(key)) {
@@ -3238,6 +3386,21 @@ class _FakeDriverVm {
           response['result'] = enterTextResult ?? {'status': 'ok'};
         case 'ext.sanad_client.scroll':
           scrollCalls++;
+          final scrollKey = params['key'] as String?;
+          if (requirePresentTargets &&
+              scrollKey != null &&
+              !_elements.any((element) => element['key'] == scrollKey)) {
+            response['error'] = {
+              'code': -32000,
+              'message': 'Scrollable target key not found: $scrollKey',
+            };
+            break;
+          }
+          final adds = scrollAdds;
+          if (adds != null &&
+              !_elements.any((element) => element['key'] == adds['key'])) {
+            _elements.add(Map<String, dynamic>.from(adds));
+          }
           response['result'] = {
             'status': 'ok',
             'offset': 0.0,

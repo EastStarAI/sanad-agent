@@ -1,21 +1,7 @@
-import 'package:flutter/gestures.dart' show HitTestResult;
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart'
-    show
-        RenderAbsorbPointer,
-        RenderAbstractViewport,
-        RenderClipOval,
-        RenderClipPath,
-        RenderClipRRect,
-        RenderClipRect,
-        RenderIgnorePointer,
-        RenderMouseRegion,
-        RenderOffstage,
-        RenderPointerListener,
-        RenderSemanticsAnnotations,
-        RenderSemanticsGestureHandler,
-        RendererBinding;
+import 'package:flutter/rendering.dart';
 import 'package:sanad_client/driver/ui_bounds.dart';
+import 'package:sanad_client/driver/ui_inspection_state.dart';
 
 /// Deepest render-object ancestor chain walked when matching a hit to a target.
 const int maxHitTestAncestorDepth = 256;
@@ -23,7 +9,6 @@ const int maxHitTestAncestorDepth = 256;
 /// Most elements probed when naming the widget that covers a tap target.
 const int maxObstructionProbeElements = 4000;
 
-/// Whether [candidate] is [root] or one of its render descendants.
 bool _renderSubtreeContains(RenderObject? candidate, RenderObject root) {
   var node = candidate;
   for (var depth = 0; node != null && depth <= maxHitTestAncestorDepth; depth++) {
@@ -33,11 +18,14 @@ bool _renderSubtreeContains(RenderObject? candidate, RenderObject root) {
   return false;
 }
 
+RenderObject? _firstHitRenderObject(HitTestResult hitPath) {
+  for (final entry in hitPath.path) {
+    if (entry.target is RenderObject) return entry.target as RenderObject;
+  }
+  return null;
+}
+
 /// Hit-tests [position] inside the view that owns [element].
-///
-/// Returns null when the owning view cannot be resolved, so a caller can skip
-/// the obstruction check instead of reporting a false obstruction for every
-/// tap in an unusual embedding.
 HitTestResult? hitTestElementAt(Element element, Offset position) {
   final view = View.maybeOf(element);
   if (view == null) return null;
@@ -46,44 +34,23 @@ HitTestResult? hitTestElementAt(Element element, Offset position) {
   return result;
 }
 
-/// Whether a hit-test path reaches [root] or something inside it.
+/// Whether the first receiving hit-test entry belongs to [root]'s subtree.
 bool hitPathIncludesRenderSubtree(HitTestResult hitPath, RenderObject? root) {
-  if (root == null) return false;
-  for (final entry in hitPath.path) {
-    final target = entry.target;
-    if (target is RenderObject && _renderSubtreeContains(target, root)) {
-      return true;
-    }
-  }
-  return false;
+  final first = _firstHitRenderObject(hitPath);
+  return root != null && first != null && _renderSubtreeContains(first, root);
 }
 
-/// The render object that would receive a pointer event instead of the target.
-///
-/// Only meaningful when [hitPathIncludesRenderSubtree] is false: the first path
-/// entry is then whatever is painted above the target at that point. Returns
-/// null when the path already reaches the target or is empty.
-RenderObject? topmostHitObstruction(
-  HitTestResult hitPath,
-  RenderObject? root,
-) {
-  if (root == null || hitPathIncludesRenderSubtree(hitPath, root)) {
-    return null;
-  }
-  for (final entry in hitPath.path) {
-    final target = entry.target;
-    if (target is RenderObject) return target;
-  }
-  return null;
+/// The first render object that receives the pointer instead of [root].
+RenderObject? topmostHitObstruction(HitTestResult hitPath, RenderObject? root) {
+  if (root == null) return null;
+  final first = _firstHitRenderObject(hitPath);
+  return (first == null || _renderSubtreeContains(first, root)) ? null : first;
 }
 
 /// Bounded element lookup by the render object it owns.
 typedef RenderObjectElementProbe = ({Element? element, bool truncated});
 
-/// Finds the element whose own render object is [renderObject].
-///
-/// Reaching the probe bound without a match reports truncation, so a caller
-/// never presents an unsearched tree as a widget without a blocker.
+/// Finds the element owning [renderObject], visiting topmost painted children first.
 RenderObjectElementProbe probeElementForRenderObject(
   Element root,
   RenderObject renderObject, {
@@ -91,7 +58,6 @@ RenderObjectElementProbe probeElementForRenderObject(
 }) {
   Element? found;
   var visited = 0;
-
   void visit(Element element) {
     if (found != null || visited >= maxVisited) return;
     visited++;
@@ -100,7 +66,11 @@ RenderObjectElementProbe probeElementForRenderObject(
       found = element;
       return;
     }
-    element.visitChildren(visit);
+    final children = <Element>[];
+    element.visitChildren(children.add);
+    for (var i = children.length - 1; i >= 0; i--) {
+      visit(children[i]);
+    }
   }
 
   visit(root);
@@ -109,8 +79,8 @@ RenderObjectElementProbe probeElementForRenderObject(
 
 /// Nearest key carried by [element] or one of its ancestors.
 String? nearestKeyedLabel(Element element) {
-  String? labelOf(Widget widget) {
-    final key = widget.key;
+  String? labelOf(Widget w) {
+    final key = w.key;
     if (key == null) return null;
     final value = key is ValueKey ? key.value.toString() : key.toString();
     return value.isEmpty ? null : value;
@@ -118,131 +88,154 @@ String? nearestKeyedLabel(Element element) {
 
   final own = labelOf(element.widget);
   if (own != null) return own;
-
   String? found;
   element.visitAncestorElements((ancestor) {
-    final label = labelOf(ancestor.widget);
-    if (label == null) return true;
-    found = label;
-    return false;
+    found = labelOf(ancestor.widget);
+    return found == null;
   });
   return found;
 }
 
-/// True when [blocker] is a gesture/semantics/hover ancestor wrapping [target]
-/// with no absorbing, ignoring, offstage, or clipping-out wrapper in between.
-bool _ancestorOwnsTarget(
-  RenderObject target,
-  RenderObject blocker,
-  Offset position,
-) {
-  if (blocker.parent == null) return false;
-  if (blocker is! RenderPointerListener &&
-      blocker is! RenderSemanticsGestureHandler &&
-      blocker is! RenderMouseRegion &&
-      blocker is! RenderSemanticsAnnotations) {
-    return false;
-  }
+bool _isGestureWrapper(RenderObject node) =>
+    node is RenderPointerListener ||
+    node is RenderSemanticsGestureHandler ||
+    node is RenderMouseRegion ||
+    node is RenderSemanticsAnnotations;
+
+bool _inEllipse(Rect rect, Offset local) {
+  if (rect.isEmpty) return false;
+  final dx = (local.dx - rect.center.dx) / (rect.width / 2);
+  final dy = (local.dy - rect.center.dy) / (rect.height / 2);
+  return dx * dx + dy * dy <= 1.0;
+}
+
+bool _insideClip(RenderObject node, Offset position) {
+  if (node is! RenderBox || !node.hasSize) return true;
+  final local = node.globalToLocal(position);
+  final bounds = Offset.zero & node.size;
+  return switch (node) {
+    RenderClipRect(:final clipBehavior, :final clipper)
+        when clipBehavior != Clip.none =>
+      (clipper?.getClip(node.size) ?? bounds).contains(local),
+    RenderClipRRect(
+      :final clipBehavior,
+      :final clipper,
+      :final borderRadius,
+      :final textDirection,
+    )
+        when clipBehavior != Clip.none =>
+      (clipper?.getClip(node.size) ??
+              borderRadius
+                  .resolve(textDirection ?? TextDirection.ltr)
+                  .toRRect(bounds))
+          .contains(local),
+    RenderClipOval(:final clipBehavior, :final clipper)
+        when clipBehavior != Clip.none =>
+      _inEllipse(clipper?.getClip(node.size) ?? bounds, local),
+    RenderClipPath(:final clipBehavior, :final clipper)
+        when clipBehavior != Clip.none =>
+      clipper?.getClip(node.size).contains(local) ?? bounds.contains(local),
+    RenderAbstractViewport() => bounds.contains(local),
+    _ => true,
+  };
+}
+
+bool _isBlockedByAncestor(RenderObject target, Offset position) {
   RenderObject? node = target;
   for (var depth = 0; node != null && depth <= maxHitTestAncestorDepth; depth++) {
     if ((node is RenderAbsorbPointer && node.absorbing) ||
         (node is RenderIgnorePointer && node.ignoring) ||
-        (node is RenderOffstage && node.offstage)) {
-      return false;
+        (node is RenderOffstage && node.offstage) ||
+        !_insideClip(node, position)) {
+      return true;
     }
-    if (node is RenderClipRect ||
-        node is RenderClipRRect ||
-        node is RenderClipOval ||
-        node is RenderClipPath ||
-        node is RenderAbstractViewport) {
-      final bounds = globalBoundsOf(node);
-      if (bounds != null) {
-        final rect = Rect.fromLTWH(
-          (bounds['x'] as num).toDouble(),
-          (bounds['y'] as num).toDouble(),
-          (bounds['width'] as num).toDouble(),
-          (bounds['height'] as num).toDouble(),
-        );
-        if (!rect.contains(position)) return false;
-      }
-    }
-    if (identical(node, blocker)) return true;
     node = node.parent;
   }
   return false;
 }
 
-/// Nearest page, dialog, or overlay widget covering [blocker] but not [target].
+const Set<String> _pageExactNames = {
+  'Dialog',
+  'AlertDialog',
+  'SimpleDialog',
+  'BottomSheet',
+  'ModalBarrier',
+  'PopupMenu',
+};
+
+bool _isPageLike(String name) =>
+    _pageExactNames.contains(name) ||
+    name.endsWith('Screen') ||
+    name.endsWith('Page') ||
+    name.endsWith('Dialog') ||
+    name.endsWith('Sheet') ||
+    name.endsWith('Overlay') ||
+    name.endsWith('Drawer');
+
 String? _coveringPageName(Element blocker, Element target) {
   final targetAncestors = <Element>{};
   target.visitAncestorElements((ancestor) {
     targetAncestors.add(ancestor);
     return true;
   });
-  bool isPageLike(String name) =>
-      name == 'Dialog' ||
-      name == 'AlertDialog' ||
-      name == 'SimpleDialog' ||
-      name == 'BottomSheet' ||
-      name == 'ModalBarrier' ||
-      name == 'PopupMenu' ||
-      name.endsWith('Screen') ||
-      name.endsWith('Page') ||
-      name.endsWith('Dialog') ||
-      name.endsWith('Sheet') ||
-      name.endsWith('Overlay') ||
-      name.endsWith('Drawer');
   final ownType = blocker.widget.runtimeType.toString();
-  if (!targetAncestors.contains(blocker) && isPageLike(ownType)) return ownType;
+  if (!targetAncestors.contains(blocker) && _isPageLike(ownType)) return ownType;
   String? found;
   blocker.visitAncestorElements((ancestor) {
     if (targetAncestors.contains(ancestor)) return false;
     final name = ancestor.widget.runtimeType.toString();
-    if (isPageLike(name)) {
-      found = name;
-      return false;
-    }
-    return true;
+    if (!_isPageLike(name)) return true;
+    found = name;
+    return false;
   });
   return found;
 }
 
-/// Describes what covers [target] at [position].
-///
-/// Returns null when the hit test reaches the target itself or its own
-/// enclosing gesture/semantics wrapper.
+/// Describes why [target] cannot receive a tap at [position], or null when ready.
 Map<String, dynamic>? describeObstruction(Element target, Offset position) {
   final renderObject = target.renderObject;
   if (renderObject == null) return null;
 
+  final resolvedAt = {'x': position.dx.round(), 'y': position.dy.round()};
+  final targetBounds = globalBoundsOf(renderObject);
+
+  if (inspectableElementEnabled(target) == false) {
+    return {
+      'obscured': true,
+      'reason': 'disabled',
+      'resolved_at': resolvedAt,
+      if (targetBounds != null) 'target_bounds': targetBounds,
+      'blocker': {'type': 'disabled'},
+    };
+  }
+
   final hitPath = hitTestElementAt(target, position);
   if (hitPath == null) return null;
-  if (hitPathIncludesRenderSubtree(hitPath, renderObject)) return null;
 
-  final blocker = topmostHitObstruction(hitPath, renderObject);
-  if (blocker != null && _ancestorOwnsTarget(renderObject, blocker, position)) {
+  final blocker = _firstHitRenderObject(hitPath);
+  final ownsPointer =
+      blocker != null &&
+      (_renderSubtreeContains(blocker, renderObject) ||
+          (_isGestureWrapper(blocker) &&
+              blocker.parent != null &&
+              _renderSubtreeContains(renderObject, blocker)));
+  if (ownsPointer && !_isBlockedByAncestor(renderObject, position)) {
     return null;
   }
+
   final root = WidgetsBinding.instance.rootElement;
   final probe = blocker == null || root == null
       ? (element: null, truncated: false)
       : probeElementForRenderObject(root, blocker);
   final blockerElement = probe.element;
-  final blockerKey = blockerElement == null
-      ? null
-      : nearestKeyedLabel(blockerElement);
-  final blockerPage = blockerElement == null
-      ? null
-      : _coveringPageName(blockerElement, target);
+  final blockerKey = blockerElement == null ? null : nearestKeyedLabel(blockerElement);
+  final blockerPage =
+      blockerElement == null ? null : _coveringPageName(blockerElement, target);
 
   return {
     'obscured': true,
-    'resolved_at': {
-      'x': position.dx.round(),
-      'y': position.dy.round(),
-    },
-    if (globalBoundsOf(renderObject) case final bounds?)
-      'target_bounds': bounds,
+    'resolved_at': resolvedAt,
+    if (targetBounds != null) 'target_bounds': targetBounds,
     if (blocker != null)
       'blocker': {
         'type':

@@ -1840,39 +1840,6 @@ class FlutterVmController {
           : defaultVerifyTimeout;
 
       final action = step.action.toLowerCase();
-      final hasSelector =
-          step.key != null || step.text != null || step.type != null;
-      if (step.optional &&
-          hasSelector &&
-          (action == 'tap' ||
-              action == 'hover' ||
-              action == 'enter_text' ||
-              action == 'entertext' ||
-              action == 'scroll')) {
-        final targetKey = action == 'scroll' ? (step.untilVisibleKey ?? step.key) : step.key;
-        final matches = await findElements(
-          key: targetKey,
-          text: action == 'scroll' ? null : step.text,
-          type: action == 'scroll' ? null : step.type,
-          within: step.within,
-        );
-        if (matches.isEmpty) {
-          final targetDesc = targetKey ?? step.text ?? step.type ?? 'target';
-          results.add(
-            DriverActionResult(
-              success: true,
-              skipped: true,
-              action: action,
-              message: 'Skipped optional $action: $targetDesc is absent',
-              duration: Duration.zero,
-              targetKey: targetKey,
-              verification: UiVerification.none,
-            ),
-          );
-          onProgress?.call(List.unmodifiable(results));
-          continue;
-        }
-      }
 
       switch (action) {
         case 'tap':
@@ -2065,6 +2032,25 @@ class FlutterVmController {
           );
       }
 
+      if (step.optional &&
+          results.isNotEmpty &&
+          _isOptionalTargetAbsent(action, results.last)) {
+        final failed = results.removeLast();
+        final targetDesc = step.key ?? step.text ?? step.type ?? 'target';
+        results.add(
+          DriverActionResult(
+            success: true,
+            skipped: true,
+            action: action,
+            message: 'Skipped optional $action: $targetDesc is absent',
+            duration: failed.duration,
+            targetKey: failed.targetKey,
+            verification: UiVerification.none,
+            generation: failed.generation,
+          ),
+        );
+      }
+
       onProgress?.call(List.unmodifiable(results));
 
       if (results.isNotEmpty &&
@@ -2184,4 +2170,21 @@ class _PostConditionOutcome {
 
   final bool passed;
   final UiVerification verification;
+}
+
+bool _isOptionalTargetAbsent(String action, DriverActionResult res) {
+  if (res.success || res.verification == UiVerification.obscured) return false;
+  final msg = res.message;
+  return switch (action) {
+    'tap' => msg.contains('No matching element found for tap'),
+    'hover' => msg.contains('No matching element found to hover'),
+    'enter_text' || 'entertext' =>
+      msg.contains('No matching element found for tap') ||
+          msg.contains('Text input key not found:') ||
+          msg.contains('No focused editable text field found'),
+    'scroll' =>
+      msg.contains('Scrollable target key not found:') ||
+          msg.contains('No Scrollable found'),
+    _ => false,
+  };
 }
