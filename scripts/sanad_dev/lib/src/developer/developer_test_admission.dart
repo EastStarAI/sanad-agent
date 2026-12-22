@@ -583,6 +583,47 @@ TestAdmissionDecision decideTestAdmission({
   );
 }
 
+/// Outstanding charges seen by one request, with at most one focused exception.
+///
+/// A landing job keeps its lease while its shards run, and available memory
+/// already reflects what those shards use. Charging the whole lease again can
+/// deny a short focused run that fits. One focused run at a time - no other
+/// focused reservation exists - may set aside the memory of at most one landing
+/// lease. Its cores, the reserve, every other reservation and the landing grant
+/// stay unchanged, so the accepted overcommit is the unused part of that lease
+/// for one short run.
+TestAdmissionReservation testAdmissionChargedReservations({
+  required Iterable<TestAdmissionLedgerEntry> reservations,
+  required String runId,
+}) {
+  var cores = 0;
+  var memoryBytes = 0;
+  for (final entry in reservations) {
+    cores += entry.cores;
+    memoryBytes += entry.memoryBytes;
+  }
+  final outstanding = TestAdmissionReservation(
+    cores: cores,
+    memoryBytes: memoryBytes,
+  );
+  if (!runId.startsWith(testAdmissionFocusedRunIdPrefix)) return outstanding;
+  if (reservations.any(
+    (entry) => entry.runId.startsWith(testAdmissionFocusedRunIdPrefix),
+  )) {
+    return outstanding;
+  }
+  var landingMemory = 0;
+  for (final entry in reservations) {
+    if (!entry.runId.startsWith(testAdmissionLandingRunIdPrefix)) continue;
+    if (entry.memoryBytes > landingMemory) landingMemory = entry.memoryBytes;
+  }
+  if (landingMemory == 0) return outstanding;
+  return TestAdmissionReservation(
+    cores: cores,
+    memoryBytes: max(0, memoryBytes - landingMemory),
+  );
+}
+
 /// Bounded retry policy for a waiting admission request.
 class TestAdmissionRetry {
   const TestAdmissionRetry({

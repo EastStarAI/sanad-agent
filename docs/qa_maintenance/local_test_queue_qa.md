@@ -611,5 +611,5 @@ already reflected what its shards used.
   removed ARB do not; a failed generation fails fast with its output tail.
 - Verification: 134 tests across the seven touched suites in 1 m 29.0 s;
   `fvm dart analyze` clean. The package size guard keeps its pre-existing
-  failures (ledger 1074, queue performance 1207 lines) and gains no new one
+  failures (ledger 1046, queue performance 1207 lines) and gains no new one
   (`developer_test_runner_cli.dart` is 241 of 250).
