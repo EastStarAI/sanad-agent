@@ -3,7 +3,7 @@
 // A running supervisor owns its manifest, so a coordinator cannot rewrite it.
 // Every mutation is a request file under `<run>/requests`, answered by the
 // supervisor with a receipt: add, enqueue, continue, steer, retry, cancel,
-// set-concurrency, and close.
+// set-concurrency, close, and handover.
 //
 // The launch observation helpers live with them because a command that claims a
 // task started must prove the task left the queue instead of reporting an

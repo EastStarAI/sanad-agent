@@ -759,7 +759,6 @@ export function createFollower(ctx) {
   const resumeFollow = (task) => {
     const state = ctx.manifest.tasks[task.id];
     if (!state || !isFollowing(state) || ctx.settled.has(task.id)) return;
-    state.follow.restored = true;
     pollFollow(task).catch((error) => ctx.notice(task, 'follow_poll_error', { error: String(error?.message ?? error).slice(0, 400) }));
   };
 
