@@ -72,10 +72,10 @@ for a Sanad task.
 
 ### G4 - Verification and delivery
 
-- [ ] Focused supervisor suites green with durations; full supervisor suite green.
-- [ ] Latest local `main` merged into the branch; tests rerun.
-- [ ] This file moved to `docs/plans/tasks/done/` with its `docs/llms.txt` line.
-- [ ] Branch pushed to `gitlab`; `REPORT.md` written outside the worktree.
+- [x] Focused supervisor suites green with durations; full supervisor suite green (focused 29 passed, 5.9s; full 238 passed, 230.5s).
+- [x] Latest local `main` merged into the branch; tests rerun (already up to date; full suite 238 passed).
+- [x] This file moved to `docs/plans/tasks/done/` with its `docs/llms.txt` line.
+- [x] Branch pushed to `gitlab`; `REPORT.md` written outside the worktree.
 
 ## Acceptance Criteria
 
