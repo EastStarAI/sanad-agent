@@ -1,0 +1,83 @@
+---
+base_branch: main
+merge_into: main
+size: S
+weight: 2
+estimate_lines: 70
+estimate_time: 30m
+estimate_rationale: "S by one resolved-path line plus focused tests; weight 2 because a wrong queue root can make an agent believe a landing finished."
+---
+
+# Task 683 — Queue status from any folder of the repository
+
+## Goal
+
+`sanad-dev test-queue status` reports the same jobs from every folder inside a
+checkout and from a linked worktree, and fails with a clear message outside a
+repository instead of `test-queue is empty.`
+
+## Locked decisions and scope
+
+- **Recorded defect (card 206).** From `scripts/sanad_dev`,
+  `status` printed `test-queue is empty.` while the repository root listed
+  three jobs at the same moment.
+- **Cause.** `resolveTestQueueContext` runs `git rev-parse --git-common-dir`
+  with `-C <caller folder>`, but Git prints a relative answer `.git` or
+  `../../.git` relative to that folder; the result was joined to the worktree
+  toplevel instead, producing a nonexistent state directory.
+- **One owner.** Every `test-queue` subcommand already resolves through
+  `resolveTestQueueContext`; fix that path, add no second resolver.
+- **Outside a repository** the existing `TestQueueException` message is kept
+  and proved, so no "empty" line can be printed.
+- Only the live queue is read: no enqueue, cancel, or worker start.
+- Local mode: no `gh`, no tracker writes, push only to `gitlab`.
+
+## Gates
+
+### G0 — Discovery
+- [x] Read `resolveTestQueueContext`, its callers, and the existing queue
+      context tests; reproduce the wrong state directory from a subfolder
+      (probe: `commonDir` became `<projects>/.git`, not `<repo>/.git`).
+
+### G1 — Red-first tests
+- [ ] `CLI status from a subfolder reports the same jobs as from the root`
+      fails before the fix with `test-queue is empty.` on the subfolder run.
+- [ ] `CLI status outside a repository fails with a clear message` never
+      prints `test-queue is empty.`
+- [ ] The existing linked-worktree context test is extended to a subfolder of
+      the linked worktree (it already shares the main queue state).
+
+### G2 — Fix and verification
+- [ ] `resolveTestQueueContext` resolves the relative common directory from the
+      directory Git ran in.
+- [ ] The three queue context/storage suites pass; `fvm dart analyze` is clean.
+
+### G3 — Delivery
+- [ ] Latest local `main` merged, focused tests rerun.
+- [ ] This file moved to `docs/plans/tasks/done/` and its `docs/llms.txt` line
+      added.
+- [ ] Branch pushed to `gitlab`; `REPORT.md` written.
+
+## Acceptance Criteria
+- [ ] Given a repository root and a nested folder, when `test-queue status`
+      runs from each, then both print the same job lines.
+- [ ] Given a linked worktree, when the context resolves from its root or a
+      subfolder, then it is the primary checkout's shared queue state.
+- [ ] Given a directory outside any repository, when `status` runs, then it
+      exits nonzero with `sanad-dev test-queue must run inside a Git repository.`
+- [ ] The live queue is only read, never mutated.
+
+## Definition of Done
+- [ ] Analyzer clean in `scripts/sanad_dev/`; focused tests green with durations
+      recorded.
+- [ ] `scripts/sanad_dev/AGENTS.md` §12 states the folder-independent queue
+      root; no other doc becomes stale.
+- [ ] No secrets, absolute paths, attribution lines, or tracker writes.
+- [ ] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---|---:|---:|---|---|
+
+Estimate vs actual: time -; lines -; weight -; review rounds -
