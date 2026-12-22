@@ -415,6 +415,20 @@ Future<void> writeSanadDevApplyBaseline(
   await restrictRuntimePath(file.path);
 }
 
+/// The commit `apply` diffs against.
+///
+/// It stays the runtime launch commit even after a healthy Agent restart
+/// records [RuntimeLauncherRecord.agentSourceCommit]: the running Client may
+/// not have loaded that range, and no fingerprint covers a committed change it
+/// never applied.
+String sanadDevApplyStartCommit({
+  required RuntimeLauncherRecord record,
+  SanadDevApplyBaseline? baseline,
+}) {
+  final launch = record.sourceCommit.trim();
+  return launch.isEmpty ? (baseline?.commit ?? '') : launch;
+}
+
 /// Inspects the runtime, decides the lightest correct action, and runs it.
 Future<void> handleRuntimeApply({
   required bool dryRun,
@@ -460,9 +474,10 @@ Future<void> handleRuntimeApply({
       selectManagedUiDriverClients(ownership).isNotEmpty;
   final baselinePath = sanadDevApplyBaselinePath(runtime);
   final appliedBaseline = await readSanadDevApplyBaseline(baselinePath);
-  final startCommit = record.sourceCommit.trim().isEmpty
-      ? (appliedBaseline?.commit ?? '')
-      : record.sourceCommit;
+  final startCommit = sanadDevApplyStartCommit(
+    record: record,
+    baseline: appliedBaseline,
+  );
   final inspected = await inspectChangedPaths(
     repositoryRoot: runtime.repositoryRoot,
     startCommit: startCommit,

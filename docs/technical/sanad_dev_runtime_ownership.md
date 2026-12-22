@@ -686,7 +686,11 @@ The documentation row deliberately runs before the asset row and matches
 `none`. A requested driver-mode change (the running pair has no
 `lib/driver_main.dart` Client) also selects `stop + run`. The start commit is the
 `source_commit` recorded in the launcher lease at launch; a lease that predates
-that field yields a note and inspects the working tree only.
+that field yields a note and inspects the working tree only. A proved-healthy
+Agent restart records `agent_source_commit` instead of moving `source_commit`:
+the running Client may not have loaded that range yet, and no fingerprint covers
+a committed change it never applied, so `apply` keeps diffing from the launch
+commit.
 
 After a successful `apply`, the command records a per-path content snapshot in
 `<runtime directory>/apply-baseline.json`: the repository-relative path of every
@@ -735,7 +739,9 @@ artifact, and with no prepared artifact at all every command asks for `setup`.
 product version (`Runtime version:`) from the Client pubspec. When the launcher
 lease records a commit that value wins; a lease that predates the field, or no
 lease at all, falls back to the worktree `HEAD`, so the line always names a commit
-instead of a placeholder.
+instead of a placeholder. After a proved-healthy Agent restart the lease's
+`agent_source_commit` wins, so the line names the commit the running Agent
+started from while `source_commit` stays the launch commit `apply` uses.
 
 ### `sanad-dev inventory` is one read-only view
 
@@ -901,6 +907,10 @@ A `pull_request` object carries `number`, `state` (`OPEN`, `CLOSED`, `MERGED`),
 `skipped`, or `missing`; `upstream_state` is `none`, `tracking`, or `gone`;
 `removal` is `safe` or `keep`; `pull_request_lookup` is `not_requested`, `ok`,
 `unavailable`, or `timeout`.
+
+The `source_commit` of a runtime row is the reported commit: the recorded Agent
+restart commit when the lease has one, otherwise the launch commit (or the
+worktree `HEAD` when the lease records neither).
 
 The document is stable: a key is added rather than renamed or removed, and the
 `class`, `state`, `kind`, and `removal` values are the lowercase names used by

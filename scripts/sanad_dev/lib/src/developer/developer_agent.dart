@@ -197,6 +197,19 @@ Future<bool> handleAgentRestart(
         timeout: Duration(seconds: timeoutSeconds),
       );
       if (probe.matched) {
+        try {
+          await recordAgentRestartSourceCommit(
+            record: record,
+            commit: await readRuntimeSourceCommit(runtime.repositoryRoot),
+          );
+        } on Object catch (error) {
+          // The restart is already proved; an unwritable lease only leaves the
+          // reported commit stale until the next successful write.
+          stderr.writeln(
+            'Warning: the restarted Agent source commit was not recorded: '
+            '$error',
+          );
+        }
         print('✓ Agent daemon restarted and healthy on port ${instance.port}.');
         return true;
       }

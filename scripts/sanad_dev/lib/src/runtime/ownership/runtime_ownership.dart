@@ -32,6 +32,7 @@ class RuntimeLauncherRecord {
     required this.status,
     required this.updatedAt,
     this.sourceCommit = '',
+    this.agentSourceCommit = '',
   });
 
   final String launcherId;
@@ -55,12 +56,28 @@ class RuntimeLauncherRecord {
   /// evidence, and an older lease without it stays valid.
   final String sourceCommit;
 
+  /// Commit the running Agent process was started from after a proved-healthy
+  /// restart; empty while it still runs [sourceCommit].
+  ///
+  /// [sourceCommit] stays the runtime launch commit `sanad-dev apply` diffs
+  /// against, so an Agent-only restart never hides Client changes that the
+  /// running Client never loaded. Reported by `status` and `inventory`, never
+  /// ownership evidence.
+  final String agentSourceCommit;
+
+  /// Commit to report for the running Agent.
+  String get reportedSourceCommit {
+    final agent = agentSourceCommit.trim();
+    return agent.isEmpty ? sourceCommit : agent;
+  }
+
   RuntimeLauncherRecord copyWith({
     String? workspaceHash,
     String? sourceRoot,
     List<int>? clientPids,
     List<int>? vmServicePorts,
     String? status,
+    String? agentSourceCommit,
   }) {
     return RuntimeLauncherRecord(
       launcherId: launcherId,
@@ -77,6 +94,7 @@ class RuntimeLauncherRecord {
       status: status ?? this.status,
       updatedAt: DateTime.now().toUtc(),
       sourceCommit: sourceCommit,
+      agentSourceCommit: agentSourceCommit ?? this.agentSourceCommit,
     );
   }
 
@@ -96,6 +114,7 @@ class RuntimeLauncherRecord {
     'status': status,
     'updated_at': updatedAt.toUtc().toIso8601String(),
     'source_commit': sourceCommit,
+    'agent_source_commit': agentSourceCommit,
   };
 
   static RuntimeLauncherRecord fromJson(Map<String, dynamic> json) {
@@ -120,6 +139,7 @@ class RuntimeLauncherRecord {
       status: _requiredString(json, 'status'),
       updatedAt: DateTime.parse(_requiredString(json, 'updated_at')).toUtc(),
       sourceCommit: json['source_commit']?.toString().trim() ?? '',
+      agentSourceCommit: json['agent_source_commit']?.toString().trim() ?? '',
     );
   }
 }
@@ -146,6 +166,32 @@ Future<void> writeRuntimeLauncherRecord(RuntimeLauncherRecord record) async {
     record.sanadHome,
     path,
     '${jsonEncode(record.toJson())}\n',
+  );
+}
+
+/// Records the commit a proved-healthy Agent restart started from.
+///
+/// The lease is re-read so the live launcher's concurrent Client and status
+/// updates survive, and it is written only while [record]'s launcher identity
+/// still owns it. An empty [commit] or a replaced launcher changes nothing.
+Future<void> recordAgentRestartSourceCommit({
+  required RuntimeLauncherRecord record,
+  required String commit,
+}) async {
+  final trimmed = commit.trim();
+  if (trimmed.isEmpty) return;
+  final latest = await readRuntimeLauncherRecord(
+    record.sanadHome,
+    record.agentPort,
+  );
+  if (latest == null ||
+      latest.launcherId != record.launcherId ||
+      latest.runtimeNonce != record.runtimeNonce ||
+      latest.agentSourceCommit == trimmed) {
+    return;
+  }
+  await writeRuntimeLauncherRecord(
+    latest.copyWith(agentSourceCommit: trimmed),
   );
 }
 

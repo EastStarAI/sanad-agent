@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import 'package:sanad_dev/sanad_dev_cli.dart' as sanad_dev;
 import 'package:sanad_dev/src/infrastructure/foreign_worktree_activity.dart'
     as activity;
+import 'package:sanad_dev/src/runtime/ownership/runtime_ownership.dart';
 import 'package:test/test.dart';
 
 import '../../support/sanad_dev_test_fixtures.dart';
@@ -591,6 +592,50 @@ void main() {
       );
 
       expect(refused, isFalse);
+    });
+  });
+
+  group('apply start commit', () {
+    RuntimeLauncherRecord lease({String launch = '', String agent = ''}) =>
+        RuntimeLauncherRecord(
+          launcherId: 'launcher-1',
+          runtimeNonce: 'nonce-1',
+          launcherPid: 901,
+          launcherProcessIdentity: 'identity',
+          workspaceHash: 'abcdef12',
+          sourceRoot: '/repo',
+          agentPort: 58091,
+          sanadHome: '/tmp/home',
+          preferencesPrefix: 'sanad.test.',
+          clientPids: const [],
+          vmServicePorts: const [],
+          status: 'running',
+          updatedAt: DateTime.utc(2026, 7, 29),
+          sourceCommit: launch,
+          agentSourceCommit: agent,
+        );
+
+    test('an Agent restart commit never moves the start commit', () {
+      final record = lease(launch: 'aaaa1111', agent: 'bbbb2222');
+
+      expect(sanad_dev.sanadDevApplyStartCommit(record: record), 'aaaa1111');
+      expect(
+        sanad_dev.sanadDevApplyStartCommit(
+          record: record,
+          baseline: const sanad_dev.SanadDevApplyBaseline(commit: 'cccc3333'),
+        ),
+        'aaaa1111',
+      );
+    });
+
+    test('a lease without a launch commit falls back to the baseline', () {
+      expect(
+        sanad_dev.sanadDevApplyStartCommit(
+          record: lease(agent: 'bbbb2222'),
+          baseline: const sanad_dev.SanadDevApplyBaseline(commit: 'cccc3333'),
+        ),
+        'cccc3333',
+      );
     });
   });
 }
