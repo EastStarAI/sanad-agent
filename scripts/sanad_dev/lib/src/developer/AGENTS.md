@@ -12,6 +12,13 @@ This contract governs developer observability, interactive controls, and UI auto
 * `developer_ui_driver_target.dart` owns managed driver Client resolution: cached-target revalidation and the full discovery fallback.
 * `developer_ui_driver_target_cache.dart` owns the per-worktree/Home target entry, its bounded file I/O, and its pure validation rules.
 * `developer_test_runner_state.dart` owns the machine-local shared test runner state root, settings, coordination lock, slot locks, bounded records/logs, and capacity fields; `developer_test_runner_arguments.dart` owns the two command forms, package resolution, and FVM resolution; `developer_test_runner_holder.dart` owns the detached holder lifecycle and workload wait; `developer_test_runner_holder_protocol.dart` owns the request/status protocol and bounded log tail; `developer_test_runner_cli.dart` owns the `sanad-dev test` dispatch and reporting.
+* `developer_test_admission_capacity.dart` owns machine capacity sampling: the capacity model, platform parsers, macOS available-memory computation, and the capacity reader.
+* `developer_test_admission_ledger_document.dart` owns the durable ledger document: ledger root, reservation entry, pending request, and the document codec.
+* `developer_test_admission_process_evidence.dart` owns process evidence probes: process and process-group state, the marker-file probe, and the escaped-work probe.
+* `developer_test_queue_graph_output_tree.dart` owns `graphify-out` output-tree inspection: the tree model, symlink/partial-destination refusal, and the root-marker check.
+* `developer_test_queue_graph_paths.dart` owns code-only path classification and the pinned Graphify extension and manifest sets.
+* `developer_test_queue_sharded_lane.dart` owns one package lane run as shards: dependency resolution, workspace preparation, shard plans, scratch inputs, shard listing and execution, and the isolated pass.
+* `developer_test_shard_scratch_inventory.dart` owns the shard scratch input inventory: the scanned-node model, Git tracked inventory, source-ancestor validation, recursive scan, and included-byte accounting.
 
 ---
 
