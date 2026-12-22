@@ -15,6 +15,7 @@ import 'package:sanad_client/features/conversations/presentation/bloc/session_cu
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
 import 'package:sanad_client/features/conversations/presentation/screens/brain_activity_view.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/secret_request_card.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
@@ -218,7 +219,10 @@ void main() {
       status: EventStatus.running,
       timestamp: DateTime.utc(2026, 12, 22, 10, 0, 1),
       sessionId: 'session-1',
-      tool: const {'name': 'shell_execute', 'input': {'command': 'echo perm-1'}},
+      tool: const {
+        'name': 'shell_execute',
+        'input': {'command': 'echo perm-1'},
+      },
     ),
   ];
 
@@ -288,11 +292,13 @@ void main() {
 
   testWidgets('announces pending cards through a live region', (tester) async {
     final semantics = tester.ensureSemantics();
-    await pumpView(tester, initialMessages: sampleMessages, pending: [permissionRequest(id: 'perm-1')]);
+    await pumpView(
+      tester,
+      initialMessages: sampleMessages,
+      pending: [permissionRequest(id: 'perm-1')],
+    );
 
-    final data = tester
-        .getSemantics(find.byKey(const Key('pending_interactive_cards_live_region')))
-        .getSemanticsData();
+    final data = tester.getSemantics(find.byKey(const Key('pending_interactive_cards_live_region'))).getSemanticsData();
     expect(data.flagsCollection.isLiveRegion, isTrue);
     expect(data.label, contains('Allow Sanad to run this command?'));
     semantics.dispose();
@@ -365,7 +371,9 @@ void main() {
     expect(cardFinder, findsOneWidget);
     expect(tester.getBottomLeft(cardFinder).dy, lessThan(composerTop));
 
-    final controller = tester.widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll'))).controller!;
+    final controller = tester
+        .widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll')))
+        .controller!;
     controller.jumpTo(controller.position.minScrollExtent);
     await tester.pumpAndSettle();
     expect(cardFinder, findsNothing);
@@ -374,6 +382,48 @@ void main() {
     await tester.pumpAndSettle();
     expect(cardFinder, findsOneWidget);
     expect(tester.getBottomLeft(cardFinder).dy, lessThan(composerTop));
+  });
+
+  testWidgets('keeps an unfocused secret draft while scrolling and discards it on resolution', (tester) async {
+    final many = longMessages();
+    await pumpView(tester, initialMessages: many, pending: [secretRequest()]);
+    await tester.pumpAndSettle();
+
+    final input = find.byKey(const Key('secret_input_TOKEN_0'));
+    await tester.enterText(input, 'widget-test draft');
+    await tester.tap(find.byKey(const Key('chat_input')));
+    await tester.pumpAndSettle();
+
+    final controller = tester
+        .widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll')))
+        .controller!;
+    controller.jumpTo(controller.position.minScrollExtent);
+    await tester.pumpAndSettle();
+    expect(input, findsNothing);
+
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(input).controller!.text, 'widget-test draft');
+
+    messagesController.add([
+      ...many,
+      many.first.copyWith(id: 'appended', timestamp: DateTime.utc(2026, 12, 22, 11)),
+    ]);
+    await tester.pumpAndSettle();
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(input).controller!.text, 'widget-test draft');
+
+    final card = tester.state(find.byType(SecretRequestCard));
+    controller.jumpTo(controller.position.minScrollExtent);
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      final resolved = inputCubit.stream.firstWhere((state) => state.effectivePendingSuspendedRequests.isEmpty);
+      sessionMessagesCubit.emitState(sessionMessagesCubit.state.copyWith(clearPendingSuspendedRequest: true));
+      await resolved;
+    });
+    await tester.pumpAndSettle();
+    expect(card.mounted, isFalse);
   });
 
   testWidgets('opens a conversation with a waiting card showing it', (tester) async {
@@ -391,8 +441,18 @@ void main() {
     expect(tester.getBottomLeft(cardFinder).dy, lessThan(tester.getTopLeft(find.byKey(const Key('chat_input'))).dy));
   });
 
+  testWidgets('opens an empty conversation with a waiting card', (tester) async {
+    await pumpView(tester, initialMessages: [], pending: [permissionRequest()]);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('permission_option_once')).hitTestable(), findsOneWidget);
+  });
+
   testWidgets('stays last after a newer message arrives', (tester) async {
-    await pumpView(tester, initialMessages: sampleMessages, pending: [permissionRequest(id: 'perm-last')]);
+    await pumpView(
+      tester,
+      initialMessages: sampleMessages,
+      pending: [permissionRequest(id: 'perm-last')],
+    );
     messagesController.add([
       ...sampleMessages,
       CanonicalEvent(
@@ -422,7 +482,9 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    final controller = tester.widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll'))).controller!;
+    final controller = tester
+        .widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll')))
+        .controller!;
     final req1 = permissionRequest(id: 'perm-follow');
     sessionMessagesCubit.emitState(
       SessionMessagesState(
@@ -468,7 +530,10 @@ void main() {
     await pumpView(
       tester,
       initialMessages: longMessages(),
-      pending: [tallSecret, permissionRequest(id: 'perm-2')],
+      pending: [
+        tallSecret,
+        permissionRequest(id: 'perm-2'),
+      ],
       size: const Size(390, 320),
     );
     await tester.pumpAndSettle();
@@ -477,6 +542,18 @@ void main() {
     expect(find.byKey(const Key('chat_input')), findsOneWidget);
     final composerRect = tester.getRect(find.byKey(const Key('chat_input')));
     expect(composerRect.bottom, lessThanOrEqualTo(320));
+    final scroll = find.byKey(const Key('conversation_timeline_scroll'));
+    final controller = tester.widget<CustomScrollView>(scroll).controller!;
+    final reason = find.byKey(const Key('secret_request_reason'));
+    final save = find.byKey(const Key('secret_request_save_btn'));
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(reason);
+    await tester.pumpAndSettle();
+    expect(reason.hitTestable(), findsOneWidget);
+    await tester.ensureVisible(save);
+    await tester.pumpAndSettle();
+    expect(save.hitTestable(), findsOneWidget);
   });
 
   testWidgets('renders waiting cards and composer in Arabic RTL without overflow', (tester) async {

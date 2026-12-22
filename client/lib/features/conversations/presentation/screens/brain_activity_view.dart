@@ -142,6 +142,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
   final GlobalKey _conversationAnchorKey = GlobalKey();
   final GlobalKey _scrollViewportKey = GlobalKey();
   final GlobalKey _composerKey = GlobalKey();
+  static const _pendingCardsItemKey = ValueKey('pending-cards-tail');
   final GlobalKey _pendingCardsKey = GlobalKey();
   bool _hasPendingCards = false;
   bool _syncedInitialPending = false;
@@ -238,6 +239,22 @@ class _BrainActivityViewState extends State<BrainActivityView>
 
   bool _pendingChanged(ConversationInputState p, ConversationInputState c) =>
       !listEquals(p.effectivePendingSuspendedRequests, c.effectivePendingSuspendedRequests);
+
+  Widget _buildPendingCards() => NotificationListener<SizeChangedLayoutNotification>(
+    onNotification: (_) {
+      _reveal.scheduleFollowAfterFrame();
+      return false;
+    },
+    child: SizeChangedLayoutNotifier(
+      child: BlocBuilder<ConversationInputCubit, ConversationInputState>(
+        buildWhen: _pendingChanged,
+        builder: (context, state) => PendingInteractiveCards(
+          key: _pendingCardsKey,
+          requests: state.effectivePendingSuspendedRequests,
+        ),
+      ),
+    ),
+  );
 
   RenderBox? get _latestTailBox {
     final pending = _pendingCardsKey.currentContext?.findRenderObject() as RenderBox?;
@@ -1075,184 +1092,184 @@ class _BrainActivityViewState extends State<BrainActivityView>
       child: Container(
         color: Colors.transparent,
         padding: ConversationTimelineGeometry.outerPadding,
-        child: BlocConsumer<ConversationInputCubit, ConversationInputState>(
+        child: BlocListener<ConversationInputCubit, ConversationInputState>(
           listenWhen: _pendingChanged,
-          buildWhen: _pendingChanged,
           listener: (context, state) {
             final hasPending = state.effectivePendingSuspendedRequests.isNotEmpty;
             if (_hasPendingCards != hasPending) setState(() => _hasPendingCards = hasPending);
-            if (hasPending) _reveal.scheduleFollowAfterFrame();
+            _reveal.scheduleFollowAfterFrame();
           },
-          builder: (context, inputState) {
-            final pendingRequests = inputState.effectivePendingSuspendedRequests;
-            return Stack(
-          children: [
-            Positioned.fill(
-              child: !_hasMeasuredComposer || (_timelineItems.isEmpty && !_hasPendingCards)
-                  ? const SizedBox.shrink()
-                  : Opacity(
-                      opacity: !_openAtTail || _hasResolvedOpeningTailAlignment ? 1 : 0,
-                      child: Container(
-                        key: const Key('chat_messages_list'),
-                        child: ShaderMask(
-                          shaderCallback: (Rect rect) {
-                            return const LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                Colors.transparent,
-                                Colors.black,
-                                Colors.black,
-                                Colors.transparent,
-                              ],
-                              stops: [0.0, 0.03, 0.97, 1.0],
-                            ).createShader(rect);
-                          },
-                          blendMode: BlendMode.dstIn,
-                          child: LayoutBuilder(
-                            builder: (context, constraints) {
-                              final viewportHeight = constraints.maxHeight;
-                              final anchorPixels = _openAtTail
-                                  ? _openingTailAnchorPixels ?? viewportHeight - bottomPadding
-                                  : topPadding;
-                              final anchor = viewportHeight > 0
-                                  ? (anchorPixels / viewportHeight).clamp(0.0, 1.0).toDouble()
-                                  : 0.0;
-                              final anchorIndex = _timelineItems.isEmpty
-                                  ? 0
-                                  : _openAnchorIndex.clamp(0, _timelineItems.length - 1).toInt();
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: !_hasMeasuredComposer || (_timelineItems.isEmpty && !_hasPendingCards)
+                    ? const SizedBox.shrink()
+                    : Opacity(
+                        opacity: !_openAtTail || _hasResolvedOpeningTailAlignment ? 1 : 0,
+                        child: Container(
+                          key: const Key('chat_messages_list'),
+                          child: ShaderMask(
+                            shaderCallback: (Rect rect) {
+                              return const LinearGradient(
+                                begin: Alignment.topCenter,
+                                end: Alignment.bottomCenter,
+                                colors: [
+                                  Colors.transparent,
+                                  Colors.black,
+                                  Colors.black,
+                                  Colors.transparent,
+                                ],
+                                stops: [0.0, 0.03, 0.97, 1.0],
+                              ).createShader(rect);
+                            },
+                            blendMode: BlendMode.dstIn,
+                            child: LayoutBuilder(
+                              builder: (context, constraints) {
+                                final viewportHeight = constraints.maxHeight;
+                                final anchorPixels = _openAtTail
+                                    ? _openingTailAnchorPixels ?? viewportHeight - bottomPadding
+                                    : topPadding;
+                                final anchor = viewportHeight > 0
+                                    ? (anchorPixels / viewportHeight).clamp(0.0, 1.0).toDouble()
+                                    : 0.0;
+                                final anchorIndex = _timelineItems.isEmpty
+                                    ? 0
+                                    : _openAnchorIndex.clamp(0, _timelineItems.length - 1).toInt();
 
-                              return SizedBox.expand(
-                                key: _scrollViewportKey,
-                                child: NotificationListener<Notification>(
-                                  onNotification: _handleScrollNotification,
-                                  child: ComposerTapDismissRegion(
-                                    key: ValueKey(
-                                      'conversation-timeline:${widget.sessionId ?? 'new'}',
-                                    ),
-                                    child: CustomScrollView(
-                                      key: const Key('conversation_timeline_scroll'),
-                                      controller: _scrollController,
-                                      center: _conversationAnchorKey,
-                                      anchor: anchor,
-                                      slivers: [
-                                        SliverPadding(
-                                          padding: ConversationTimelineGeometry.sliverPadding(
-                                            top: topPadding,
-                                            bottom: 0,
-                                          ),
-                                          sliver: SliverList.builder(
-                                            itemCount: anchorIndex,
-                                            itemBuilder: (context, index) {
-                                              final itemIndex = anchorIndex - index - 1;
-                                              final item = _timelineItems[itemIndex];
-                                              return Center(
-                                                child: ConstrainedBox(
-                                                  constraints: const BoxConstraints(
-                                                    maxWidth: ConversationTimelineGeometry.maxContentWidth,
+                                return SizedBox.expand(
+                                  key: _scrollViewportKey,
+                                  child: NotificationListener<Notification>(
+                                    onNotification: _handleScrollNotification,
+                                    child: ComposerTapDismissRegion(
+                                      key: ValueKey(
+                                        'conversation-timeline:${widget.sessionId ?? 'new'}',
+                                      ),
+                                      child: CustomScrollView(
+                                        key: const Key('conversation_timeline_scroll'),
+                                        controller: _scrollController,
+                                        center: _conversationAnchorKey,
+                                        anchor: anchor,
+                                        slivers: [
+                                          SliverPadding(
+                                            padding: ConversationTimelineGeometry.sliverPadding(
+                                              top: topPadding,
+                                              bottom: 0,
+                                            ),
+                                            sliver: SliverList.builder(
+                                              itemCount: anchorIndex,
+                                              itemBuilder: (context, index) {
+                                                final itemIndex = anchorIndex - index - 1;
+                                                final item = _timelineItems[itemIndex];
+                                                return Center(
+                                                  child: ConstrainedBox(
+                                                    constraints: const BoxConstraints(
+                                                      maxWidth: ConversationTimelineGeometry.maxContentWidth,
+                                                    ),
+                                                    child: _buildViewportTrackedItem(item),
                                                   ),
-                                                  child: _buildViewportTrackedItem(item),
-                                                ),
-                                              );
-                                            },
+                                                );
+                                              },
+                                            ),
                                           ),
-                                        ),
-                                        SliverPadding(
-                                          key: _conversationAnchorKey,
-                                          padding: ConversationTimelineGeometry.sliverPadding(
-                                            top: ConversationTimelineGeometry.anchorSliverTopGap,
-                                            bottom: bottomPadding,
-                                          ),
-                                          sliver: SliverList.builder(
-                                            itemCount: (_timelineItems.length - anchorIndex) + (_hasPendingCards ? 1 : 0),
-                                            itemBuilder: (context, index) {
-                                              final itemIndex = anchorIndex + index;
-                                              final child = itemIndex == _timelineItems.length
-                                                  ? PendingInteractiveCards(key: _pendingCardsKey, requests: pendingRequests)
-                                                  : _buildViewportTrackedItem(_timelineItems[itemIndex]);
-                                              return Center(
-                                                child: ConstrainedBox(
-                                                  constraints: const BoxConstraints(
-                                                    maxWidth: ConversationTimelineGeometry.maxContentWidth,
+                                          SliverPadding(
+                                            key: _conversationAnchorKey,
+                                            padding: ConversationTimelineGeometry.sliverPadding(
+                                              top: ConversationTimelineGeometry.anchorSliverTopGap,
+                                              bottom: bottomPadding,
+                                            ),
+                                            sliver: SliverList.builder(
+                                              itemCount: _timelineItems.length - anchorIndex + (_hasPendingCards ? 1 : 0),
+                                              findChildIndexCallback: (key) => key == _pendingCardsItemKey && _hasPendingCards
+                                                  ? _timelineItems.length - anchorIndex
+                                                  : null,
+                                              itemBuilder: (context, index) {
+                                                final itemIndex = anchorIndex + index;
+                                                final isPending = itemIndex == _timelineItems.length;
+                                                return Center(
+                                                  key: isPending ? _pendingCardsItemKey : null,
+                                                  child: ConstrainedBox(
+                                                    constraints: const BoxConstraints(
+                                                      maxWidth: ConversationTimelineGeometry.maxContentWidth,
+                                                    ),
+                                                    child: isPending
+                                                        ? _buildPendingCards()
+                                                        : _buildViewportTrackedItem(_timelineItems[itemIndex]),
                                                   ),
-                                                  child: child,
-                                                ),
-                                              );
-                                            },
+                                                );
+                                              },
+                                            ),
                                           ),
-                                        ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
                                   ),
-                                ),
-                              );
-                            },
+                                );
+                              },
+                            ),
                           ),
                         ),
                       ),
-                    ),
-            ),
-            Positioned(
-              bottom: 0,
-              left: 0,
-              right: 0,
-              child: SizeChangedLayoutNotifier(
-                child: NotificationListener<SizeChangedLayoutNotification>(
-                  onNotification: (notification) {
-                    WidgetsBinding.instance.addPostFrameCallback((_) {
-                      _updateComposerHeight();
-                    });
-                    return true;
-                  },
-                  child: Container(
-                    key: _composerKey,
-                    child: Center(
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(
-                          maxWidth: ConversationTimelineGeometry.maxContentWidth,
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (_activityEligible)
-                              SizedBox(
-                                height: 38,
-                                child: OverflowBox(
-                                  minHeight: 52,
-                                  maxHeight: 52,
-                                  alignment: Alignment.topCenter,
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(horizontal: 24),
-                                    child: ConversationActivityBar(
-                                      key: const Key('fixed_conversation_activity_bar'),
-                                      clock: _clockNotifier,
-                                      activity: resolveCurrentActivity(
-                                        _messages,
-                                        activityEligible: _activityEligible,
+              ),
+              Positioned(
+                bottom: 0,
+                left: 0,
+                right: 0,
+                child: SizeChangedLayoutNotifier(
+                  child: NotificationListener<SizeChangedLayoutNotification>(
+                    onNotification: (notification) {
+                      WidgetsBinding.instance.addPostFrameCallback((_) {
+                        _updateComposerHeight();
+                      });
+                      return true;
+                    },
+                    child: Container(
+                      key: _composerKey,
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(
+                            maxWidth: ConversationTimelineGeometry.maxContentWidth,
+                          ),
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (_activityEligible)
+                                SizedBox(
+                                  height: 38,
+                                  child: OverflowBox(
+                                    minHeight: 52,
+                                    maxHeight: 52,
+                                    alignment: Alignment.topCenter,
+                                    child: Padding(
+                                      padding: const EdgeInsets.symmetric(horizontal: 24),
+                                      child: ConversationActivityBar(
+                                        key: const Key('fixed_conversation_activity_bar'),
+                                        clock: _clockNotifier,
+                                        activity: resolveCurrentActivity(
+                                          _messages,
+                                          activityEligible: _activityEligible,
+                                        ),
+                                        latestDescription: resolveLatestToolDescription(_messages),
+                                        executionSnapshot: widget.executionSnapshot,
+                                        isRtl: resolveConversationIsRtl(_messages),
                                       ),
-                                      latestDescription: resolveLatestToolDescription(_messages),
-                                      executionSnapshot: widget.executionSnapshot,
-                                      isRtl: resolveConversationIsRtl(_messages),
                                     ),
                                   ),
                                 ),
+                              ConversationInputPanel(
+                                onSendMessage: _handleSendMessage,
+                                onStop: widget.onStop == null ? null : _handleStopRequested,
+                                sessionId: widget.composerSessionId ?? widget.sessionId,
                               ),
-                            ConversationInputPanel(
-                              onSendMessage: _handleSendMessage,
-                              onStop: widget.onStop == null ? null : _handleStopRequested,
-                              sessionId: widget.composerSessionId ?? widget.sessionId,
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),
                   ),
                 ),
               ),
-            ),
-          ],
-        );
-          },
+            ],
+          ),
         ),
       ),
     );
