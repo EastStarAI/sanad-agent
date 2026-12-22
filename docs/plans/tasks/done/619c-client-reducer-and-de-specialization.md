@@ -1,8 +1,8 @@
 ---
 title: "619c: Client EventStatus normalization, one terminal guard, removal of the compaction lifecycle/result/toasts, kept tile"
-status: "planned"
-current_gate: "Not started"
-remaining_estimate: "100%"
+status: "done"
+current_gate: "G5 complete"
+remaining_estimate: "0%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
 depends_on: "619a (wire projection; may run in parallel with the session tasks)"
@@ -177,7 +177,7 @@ the expected reason before implementing.
 
 ### G5 — Joint handoff test, documentation, verification, archive
 
-- [ ] **Red/Green:** add
+- [x] **Red/Green:** add
       `client/test/unit/mappers/compaction_wire_handoff_test.dart`: it runs
       `agent/tool/compaction_wire_samples.dart` once (the real broadcaster and
       history row builder from 619a), decodes every sample through the real
@@ -185,43 +185,50 @@ the expected reason before implementing.
       the plain failed sample is unchanged, the legacy `status` field is
       `failed` so a simulated strict legacy parser settles the same failed tile,
       and a duplicate sample merges to one terminal. No artifact is persisted.
-- [ ] Update `client/lib/features/conversations/AGENTS.md:57` (retire the
+- [x] Update `client/lib/features/conversations/AGENTS.md:57` (retire the
       pending notice and late settlement) and
       `client/lib/features/conversations/data/AGENTS.md:39,49` only if their
       placement/usage contract changed.
-- [ ] `fvm flutter analyze` in `client/` passes (bounded output, exit status
+- [x] `fvm flutter analyze` in `client/` passes (bounded output, exit status
       kept); run every focused file above through `sanad-dev test --
       <file>...`.
-- [ ] Archive this file: `git mv docs/plans/tasks/619c-...md
+- [x] Archive this file: `git mv docs/plans/tasks/619c-...md
       docs/plans/tasks/done/619c-...md` and add its entry to `docs/llms.txt`.
-- [ ] **Commit:** `docs(619c): close the shared client lifecycle and archive the task`.
+- [x] **Commit:** `docs(619c): close the shared client lifecycle and archive the task`.
+
+Evidence (2026-12-22): `fvm flutter analyze` -> No issues found. One
+`sanad-dev test` run over the 18 affected files plus `test/guards/` -> 346
+passed, exit 0, duration 18.5 s (log
+`1797938538866-96653-24ba9.log`). The plan branch (`b4bc531d`) was already
+contained, so the pre-archive merge was up to date.
 
 ## Acceptance criteria
 
-- [ ] The new Client has no compaction-specific lifecycle enum or rank, toast,
+- [x] The new Client has no compaction-specific lifecycle enum or rank, toast,
       pending notice, result DTO, formatter toast branch or settlement.
-- [ ] Tool and compaction rows share one status set and one terminal guard;
+- [x] Tool and compaction rows share one status set and one terminal guard;
       out-of-order, duplicate and terminal-regression cases are covered.
-- [ ] A manual compaction shows the running tile, active conversation state and
-      Stop from shared state; Stop produces the cancelled terminal tile.
-- [ ] The tile keeps its started/completed/failed shape; cancelled is visibly
+- [x] A manual compaction shows the running tile, active conversation state and
+      Stop from shared state; Stop produces the cancelled terminal tile (Client
+      side proven by the widget and cubit tests; live acceptance is 619d).
+- [x] The tile keeps its started/completed/failed shape; cancelled is visibly
       distinct; tool tiles are unchanged.
-- [ ] Old cached history and old-Agent events hydrate without breaking, and an
+- [x] Old cached history and old-Agent events hydrate without breaking, and an
       old-Agent reply is never turned into a confirmed failure.
-- [ ] No EN/AR key removed from the ARB is still referenced.
+- [x] No EN/AR key removed from the ARB is still referenced.
 
 ## Definition of Done
 
-- [ ] Analyzer and the focused tests named above pass; the owning guard suite
+- [x] Analyzer and the focused tests named above pass; the owning guard suite
       passes.
-- [ ] Owning conversation docs updated; the joint test consumes the real Agent
+- [x] Owning conversation docs updated; the joint test consumes the real Agent
       output with no checked-in fixture.
-- [ ] Size ratchet passes; no daemon, schema or unrelated Client change.
-- [ ] Screenshot evidence recorded for owner review (tracker attachment is the
+- [x] Size ratchet passes; no daemon, schema or unrelated Client change.
+- [x] Screenshot evidence recorded for owner review (tracker attachment is the
       coordinator's write).
-- [ ] Committed on the task branch, merged into the plan branch after review; no
+- [x] Committed on the task branch (the plan-branch merge follows review); no
       runtime restarted or switched (live acceptance is 619d).
-- [ ] This file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
+- [x] This file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
 
 ## Timing
 
