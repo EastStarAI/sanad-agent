@@ -40,7 +40,7 @@ Verification matrix for durable goal-preserving context compaction across agent 
 | Pre-send fit and overhead parity (Task 118b round 5) | `cd agent && fvm dart test test/engine/compaction_summary_shapes_test.dart test/engine/runtime/compaction_output_reservation_test.dart test/engine/compaction_bounded_recovery_test.dart test/engine/runtime/compaction_preflight_integration_test.dart` | A full pass that cannot fit `W` with its output reservation is skipped with no provider call; reservation from settings, provider metadata, models.dev, then fallback; manual and auto `fixed_overhead_tokens` equal for the same session state (red under a seeded mutation that drops the manual idle-request preparation) |
 | Non-ASCII text estimation (Task 118b round 5) | `cd agent && fvm dart test test/engine/compaction_token_estimator_test.dart` | ASCII chars/4; Arabic by UTF-8 bytes/4; CJK/Hangul 1 per code point; mixed text; lone surrogate safe |
 | Calibration hygiene (Task 118b round 5) | `cd agent && fvm dart test test/engine/runtime/compaction_preflight_integration_test.dart test/engine/compaction_replay_aware_tail_test.dart` | Zero input usage never becomes the baseline; usage from a failed or cancelled response neither replaces the live baseline nor restores as a receipt |
-| Slow acknowledgement (Task 119) | `cd client && fvm flutter test test/unit/services/compact_session_delayed_result_test.dart test/widget/compact_command_dispatch_test.dart` | RPC timeout is pending (never failed) with one dispatch; late success, late failure and late busy/in-progress settle once by session + request; unconfirmed after the settlement window; neutral en/ar notice; late outcome not shown in another session |
+| Manual compact acknowledgement (619c) | `cd client && fvm flutter test test/widget/compact_command_dispatch_test.dart` | One dispatch with the 10-second gateway window; a slow dispatch shows no pending notice and awaits no late result; an old-Agent reply is one dispatch with no special toast and no synthetic Stop; typed admission rejections keep their localized explanation while lifecycle tiles own the real outcome |
 
 ### Stage3B pressure coverage (Task 118)
 
@@ -69,6 +69,27 @@ Live observability: with `LOG_LEVEL=FINE`, every automatic pressure decision log
 5. Context overflow before first provider token triggers one compaction retry.
 6. Timeline tile shows started → completed/failed without exposing internal summary.
 
+## Live Send now matrix (619d)
+
+Run on an isolated Test Home of the merged plan branch, with an explicit `--home`, driver mode, and this environment's own worktree. Never the primary user Home.
+
+1. Fixture: `cd agent && fvm dart run tool/scripted_provider.dart --port 58999 --log /tmp/compaction-fixture.jsonl --hold-summary`. It prints the base URL and the release path; every request appends `<seq> <kind> messages=<n> latest=<first 160 chars>`.
+2. Provider: Settings → Providers → add an OpenAI-compatible instance with base URL `http://127.0.0.1:58999/v1`, any non-empty fixture API key, and model `scripted-model`.
+3. A held summary writes `/tmp/compaction-fixture.jsonl.summary-ready`; release it with `touch /tmp/compaction-fixture.jsonl.summary-release`.
+4. Seed an eligible boundary and enough history for soft preflight pressure while an ordinary request still fits.
+
+| # | Action | Expected screen | Expected fixture log |
+|---|---|---|---|
+| 1 | `/compact` on the idle conversation; while the started tile is visible send steer A (auto, optionally with a sibling or attachment), then FIFO B (queue) | Started compaction tile; the provider-wait banner with Stop and Change provider; A's tile pending with Send now; B queued | One `summary` line and no `ordinary` line for A: the held summary excludes A |
+| 2 | Click Send now once; never press Stop | One cancelled compaction tile; the old turn interrupted with no subsequent dispatch; queue and draft intact; A's same row becomes a canonical root of the new batch | Exactly one `ordinary ... latest=STEER_A`, then `ordinary ... latest=FIFO_B`, with no `summary` line between them; A's siblings appear once |
+| 3 | `touch /tmp/compaction-fixture.jsonl.summary-release`, then reload | No boundary or revision activation from the loser, no duplicate row, and no compaction toast | One `released` line; no second `summary` before A |
+| 4 | Repeat 1–3 on an idle `/compact` with no previous turn | Same as 2–3 | Same ordering as 2–3 |
+| 5 | Forced hard overflow: send `__SANAD_E2E_OVERFLOW__` | A persists; the honest existing context-limit feedback; no fabricated answer | One `overflow` line, no repeat `summary`, and no `ordinary` answer |
+| 6 | Settle without clicking: release the summary and let the compaction complete | Completed tile; the pending row stays out of the summary and no duplicate appears | It reaches the first following in-turn request or the overflow retry, or a FIFO batch after manual settlement |
+| 7 | Optional rate limit: send `__SANAD_E2E_RATE_LIMIT__` | The existing rate-limit feedback | One `rate_limit` line (HTTP 429, `Retry-After: 30`) |
+| 8 | Skew 1, new Client + old Agent | One dispatch, no special toast, no synthetic Stop; old events and history accepted | One summary request and no `ordinary` resend for A; automated citation: `client/test/widget/compact_command_dispatch_test.dart` "an old-Agent compact reply is one dispatch with no special toast and no synthetic Stop" |
+| 9 | Skew 2, old Client + new Agent | The old Client shows a terminal failed tile for a cancelled compaction | If no old Client build exists in the Test environment, record the live gap and cite `agent/test/interfaces/compaction_lifecycle_broadcaster_test.dart` ("an old Client must render a terminal failed tile") and `client/test/unit/mappers/compaction_wire_handoff_test.dart` ("the legacy status field keeps an old Client on the failed tile") |
+
 ## Evidence checklist
 
 - [x] Queue-during-compaction FIFO drain (53d D3 / 53f F3) — `compaction_queue_integration_test.dart` (2026-08-29).
@@ -81,7 +102,7 @@ Live observability: with `LOG_LEVEL=FINE`, every automatic pressure decision log
 - [x] Live compaction lifecycle events remain isolated by explicit `session_id`; a background conversation cannot add or replace a tile in the active timeline — `device_conversation_event_handler_test.dart` (2026-09-01 regression repair).
 - [x] Overflow recovery one retry before visible stream (53d D4) — `compaction_overflow_recovery_test.dart` + 400 classify fix (2026-08-29).
 - [x] Client `/compact` dispatch and validation outcomes (53e E5) — `compact_command_dispatch_test.dart` (2026-08-29).
-- [x] Slow manual compaction on Test Home shows the neutral still-running notice, no failure toast, and the completed tile (Task 119 live acceptance, 2026-10-21: 16.4 s summary, info toast at +10.0 s, completion at +16.5 s, 0 error toasts, 1 dispatch; CLI REPL `/compact` neutral notice at +10.0 s with 1 dispatch; late failure/busy are deterministic only, in `compact_session_delayed_result_test.dart` + `compact_command_dispatch_test.dart`).
+- [x] Slow manual compaction on Test Home shows the neutral still-running notice, no failure toast, and the completed tile (Task 119 live acceptance, 2026-10-21: 16.4 s summary, info toast at +10.0 s, completion at +16.5 s, 0 error toasts, 1 dispatch; CLI REPL `/compact` neutral notice at +10.0 s with 1 dispatch; late failure/busy are deterministic only, in `compact_session_delayed_result_test.dart` + `compact_command_dispatch_test.dart`). **Superseded by 619c (2026-12-22):** the pending notice and the late-result settlement were removed; a timeout now shows nothing and the lifecycle tile is the surface (`compact_command_dispatch_test.dart`).
 - [x] Typed composer selection keeps leading-only `runtime_action` separate from anywhere-insertable `skill`, executes partial Enter/click immediately, coalesces duplicate Enter, and rejects stale slash-search responses after the action closes the surface — focused client suites (2026-08-31 remediation).
 - [x] Restart reopens compaction boundary rows (53f F2 partial) — `compaction_restart_persistence_test.dart` (2026-08-29).
 - [x] Preflight rebuilds provider history from activated projection (53d D1/D7) — `compaction_preflight_integration_test.dart` (2026-08-29).
