@@ -91,17 +91,27 @@ The wait is not parsed from provider prose: only the structured
 
 ### G1 - Part 1 (card 198): one event per long provider wait
 
-- [ ] `planProviderWait` in `supervisor-retry.mjs` decides from status, episode
-      start, structured deadline, threshold, and an injected `now`.
-- [ ] A wait episode is kept across retry attempts and cleared when the task
-      leaves `retrying`/`waiting`.
-- [ ] The monitor tick journals at most one `provider_wait` notice per episode,
-      with provider/model, cause, waited time, and `resumeAt` when known.
-- [ ] `provider_wait` is actionable in `supervisor-events.mjs`, and `watch`
-      prints it with provider and resume time.
-- [ ] Red-first tests with a fake clock: a wait over three minutes wakes once;
+- [x] `planProviderWait` in `supervisor-retry.mjs` decides from status, episode
+      start, structured deadline, threshold, and an injected `now`
+      (`retry_policy_test.mjs`: "a provider wait is reported once, and only
+      after it is long", "a stated provider deadline beyond the window is
+      reported at once", "only a daemon wait state is a provider wait").
+- [x] A wait episode is kept across retry attempts and cleared when the task
+      leaves `retrying`/`waiting` (`progress_stall_scheduled_retry_test.mjs`:
+      "one wait keeps its start across attempts and a later wait is a new
+      episode").
+- [x] The monitor tick journals at most one `provider_wait` notice per episode,
+      with provider/model, cause, waited time, and `resumeAt` when known
+      (`progress_stall_scheduled_retry_test.mjs`: "a long provider wait is
+      journaled once and wakes a watcher").
+- [x] `provider_wait` is actionable in `supervisor-events.mjs`, and `watch`
+      prints it with provider and resume time (`supervisor_test.mjs`: "a long
+      provider wait is journaled once and wakes the watcher", 1.3 s).
+- [x] Red-first tests with a fake clock: a wait over three minutes wakes once;
       a few seconds wakes not at all; a second separate wait wakes again; a
-      stated long deadline wakes without waiting for the clock.
+      stated long deadline wakes without waiting for the clock (red run: the
+      base code fails with `flagProviderWait is not a function` and the missing
+      `planProviderWait` export).
 
 ### G2 - Part 2 (card 199): each attempt's own model
 

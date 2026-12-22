@@ -236,7 +236,13 @@ export function createWorkerContext(options) {
         retryExhaustedAt: null,
       }
       : {};
-    Object.assign(state, queueFields, progressFields, retryFields, extra, { status: to });
+    // One provider-wait episode runs from entering a wait state until the task
+    // leaves it: repeated retry attempts keep the first start so the wait is
+    // reported once, and a later separate wait starts a new episode.
+    const waitFields = to === 'retrying' || to === 'waiting'
+      ? (state.providerWait ? {} : { providerWait: { since: extra.stateSince ?? clockNowIso() } })
+      : { providerWait: null };
+    Object.assign(state, queueFields, progressFields, retryFields, waitFields, extra, { status: to });
     // The pinned session is a projection of the task's own arguments, so
     // `--new-session` clears it in the same transition that clears the live
     // session id and no writer can leave the two disagreeing.

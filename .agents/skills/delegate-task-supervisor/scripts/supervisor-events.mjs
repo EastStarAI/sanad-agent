@@ -54,6 +54,10 @@ export const ACTIONABLE_KINDS = new Set([
   // example, a provider hit its usage limit). The coordinator has to know so
   // new sessions are not sent to the exhausted provider.
   'route_changed',
+  // A daemon wait that has lasted long enough to matter: a provider usage
+  // window can park a task for hours, and only a coordinator can cancel it and
+  // continue on the fallback route. Short automatic retries never reach it.
+  'provider_wait',
 ]);
 
 // States an orchestrator must react to: terminal outcomes plus every stop that
@@ -84,6 +88,7 @@ export const WATCH_STATUSES = new Set([
   'supervisor_dead',
   'retry_exhausted',
   'route_changed',
+  'provider_wait',
 ]);
 
 /**

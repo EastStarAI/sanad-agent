@@ -424,6 +424,21 @@ function enrichWatchEvent(runDir, event) {
       + `  ${fromLine ?? '?'} -> ${toLine ?? '?'}`;
     return enriched;
   }
+  if (event.kind === 'provider_wait') {
+    // The wait is the event: name who is waiting and, when the daemon stated
+    // it, the time the next attempt returns, so the coordinator can decide
+    // without a second read.
+    const who = [event.provider, event.model].filter(Boolean).join('/') || 'provider ?';
+    const waited = Number(event.waitedMs);
+    enriched.provider = event.provider ?? null;
+    enriched.model = event.model ?? null;
+    enriched.resumeAt = event.resumeAt ?? null;
+    enriched.line = `${at ?? '[unknown time]'}  ${event.taskId}  provider_wait  ${who}`
+      + (event.cause ? ` (${event.cause})` : '')
+      + (Number.isFinite(waited) ? `  waited ${formatDuration(waited)}` : '')
+      + (event.resumeAt ? `  resume ${event.resumeAt}` : '');
+    return enriched;
+  }
   const terminal = TERMINAL_STATUSES.has(event.to);
   const startedAt = task?.startedAt ?? null;
   const finishedAt = task?.finishedAt ?? at;
