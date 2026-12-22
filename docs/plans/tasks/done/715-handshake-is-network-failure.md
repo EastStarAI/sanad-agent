@@ -88,6 +88,8 @@ no issues; `git diff --check` is clean.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 7.4 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-299-handshake] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 4.1 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 20m vs 11.7m wall; lines 25 vs 119; weight 1 vs -; review rounds 1
