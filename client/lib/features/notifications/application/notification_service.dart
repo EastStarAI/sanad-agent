@@ -402,22 +402,29 @@ class NotificationService {
     };
   }
 
-  /// Withdraws the ask notification of [sessionId] once the ask is resolved.
+  /// Withdraws every ask notification of [sessionId] once the ask is resolved.
   ///
-  /// A platform without package identity (unpackaged Windows) cannot cancel a
-  /// presented toast; the call is still made so a packaged build withdraws it,
-  /// and the stale interaction is rejected separately.
+  /// An ask is notified as either kind (a permission request or a user
+  /// question), and each kind has its own collapse identity, so the session
+  /// prefix withdraws whichever one was shown. A platform without package
+  /// identity (unpackaged Windows) cannot cancel a presented toast; the call is
+  /// still made so a packaged build withdraws it, and the stale interaction is
+  /// rejected separately.
   Future<void> _withdrawAsk(String sessionId) async {
-    final key = NotificationCollapseKey.forAsk(
-      sessionId: sessionId,
-      kind: NotificationKind.permissionRequest,
-    );
-    if (!_presented.remove(key)) return;
-    try {
-      await _adapter.cancel(NotificationCollapseKey.notificationId(key));
-      _logger.fine('withdrew resolved ask notification');
-    } catch (error) {
-      _logger.fine('could not withdraw resolved ask notification: $error');
+    final prefix = 'ask\u0000$sessionId\u0000';
+    final keys = _presented.where((key) {
+      if (!key.startsWith(prefix)) return false;
+      final kind = NotificationKind.fromWire(key.substring(prefix.length));
+      return kind == NotificationKind.permissionRequest || kind == NotificationKind.userQuestion;
+    }).toList();
+    for (final key in keys) {
+      _presented.remove(key);
+      try {
+        await _adapter.cancel(NotificationCollapseKey.notificationId(key));
+        _logger.fine('withdrew resolved ask notification');
+      } catch (error) {
+        _logger.fine('could not withdraw resolved ask notification: $error');
+      }
     }
   }
 

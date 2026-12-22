@@ -1423,7 +1423,7 @@
   "notificationsOpenSettings": "فتح إعدادات النظام",
   "notificationsWebSubtitle": "تنبيهات المتصفح عندما تحتاجك جلسة، حتى بعد إغلاق هذا التبويب.",
   "notificationsWebInstallRequiredBody": "على iPhone وiPad، تعمل إشعارات المتصفح فقط في تطبيق سند المثبَّت. افتح قائمة المشاركة في Safari، واختر إضافة إلى الشاشة الرئيسية، ثم شغّل الإشعارات من هناك.",
-  "notificationsWebUnconfiguredBody": "إشعارات المتصفح غير مهيأة في هذا الإصدار. سيظل سند ينبهك ما دام هذا التبويب مفتوحًا.",
+  "notificationsWebUnconfiguredBody": "إشعارات المتصفح غير مهيأة في هذا الإصدار. يمكن لسند تنبيهك داخل هذا التبويب إذا سمح المتصفح بالإشعارات لهذا الموقع.",
   "notificationsWebUnsupportedBody": "هذا المتصفح لا يستطيع عرض إشعارات سند. جرّب إصدارًا حديثًا من Chrome أو Edge أو Firefox أو Safari، أو ثبّت تطبيق سند لسطح المكتب.",
   "notificationsWebEnabledBody": "سيعرض هذا المتصفح إشعارات سند حتى عند إغلاق التبويب.",
   "notificationsWebDisabledBody": "إشعارات المتصفح متوقفة لسند. شغّلها ليتم تنبيهك أثناء إغلاق هذا التبويب.",
@@ -1467,7 +1467,6 @@
   "notificationAuthRequiredBody": "سجّل الدخول مجددًا لمواصلة تلقي التحديثات.",
   "notificationActionOpen": "فتح",
   "notificationActionAllowOnce": "السماح مرة واحدة",
-  "notificationActionAnswer": "إجابة",
   "notificationActionAllowSession": "السماح لهذه الجلسة",
   "notificationActionDeny": "رفض"
 }

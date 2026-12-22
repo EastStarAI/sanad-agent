@@ -2513,7 +2513,7 @@
   "notificationsOpenSettings": "Open system settings",
   "notificationsWebSubtitle": "Browser alerts when a session needs you, even after you close this tab.",
   "notificationsWebInstallRequiredBody": "On iPhone and iPad, browser notifications work only in the installed Sanad app. Open the Safari share menu, choose Add to Home Screen, then turn notifications on from there.",
-  "notificationsWebUnconfiguredBody": "Browser notifications are not configured for this build. Sanad will still alert you while this tab is open.",
+  "notificationsWebUnconfiguredBody": "Browser notifications are not configured for this build. Sanad can still alert you inside this tab if your browser allows notifications for this site.",
   "notificationsWebUnsupportedBody": "This browser cannot show Sanad notifications. Try a recent Chrome, Edge, Firefox, or Safari, or install the Sanad desktop app.",
   "notificationsWebEnabledBody": "This browser will show Sanad notifications even when the tab is closed.",
   "notificationsWebDisabledBody": "Browser notifications are off for Sanad. Turn them on to be alerted while this tab is closed.",
@@ -2606,7 +2606,6 @@
   "notificationAuthRequiredBody": "Sign in again to keep receiving updates.",
   "notificationActionOpen": "Open",
   "notificationActionAllowOnce": "Allow once",
-  "notificationActionAnswer": "Answer",
   "notificationActionAllowSession": "Allow for this session",
   "notificationActionDeny": "Deny"
 }

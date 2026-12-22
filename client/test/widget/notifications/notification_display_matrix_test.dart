@@ -109,6 +109,7 @@ Map<String, dynamic> _ask({
   String sessionId = 's1',
   String requestId = 'r1',
   String? name = 'notification',
+  String kind = 'permission_request',
 }) {
   return <String, dynamic>{
     'type': 'device_event',
@@ -117,7 +118,7 @@ Map<String, dynamic> _ask({
     'session_id': sessionId,
     'request_id': requestId,
     'payload': <String, dynamic>{
-      'kind': 'permission_request',
+      'kind': kind,
       'urgency': 'high',
       'title': 'Approve the command?',
       'body': 'shell wants to run ls',
@@ -361,6 +362,25 @@ void main() {
       await mount(tester);
       await service.handleEvent(_permissionRequest());
       final decision = await service.handleEvent(_ask());
+      expect(decision!.outcome.name, 'display');
+      final presentedId = adapter.shown.single.id;
+
+      await service.handleEvent(<String, dynamic>{
+        'type': 'device_event',
+        'event': 'tool_permission_resolved',
+        'event_id': 'evt-resolved',
+        'session_id': 's1',
+        'request_id': 'r1',
+        'payload': <String, dynamic>{'request_id': 'r1', 'session_id': 's1'},
+      });
+
+      expect(adapter.cancelled, <int>[presentedId]);
+    });
+
+    testWidgets('withdraws a user-question ask notification once the request resolves', (tester) async {
+      await mount(tester);
+      await service.handleEvent(_permissionRequest());
+      final decision = await service.handleEvent(_ask(kind: 'user_question'));
       expect(decision!.outcome.name, 'display');
       final presentedId = adapter.shown.single.id;
 
