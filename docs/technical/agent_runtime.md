@@ -329,7 +329,10 @@ cannot claim.
 The notice's `retry_attempt`/`retry_budget` count the automatic retries received
 (the first request is not a retry), and a restored waiting notice keeps its
 `resume_at` and counters so a restart continues the bound instead of restarting
-it. The temporary ladder is seeded once on an automatic resume and dropped for
+it. `provider_message` carries the card body without the English retry sentence
+appended to `message`, so a Client can write that sentence in the interface
+language; `message` is unchanged for the CLI, an old Client and saved rows.
+The temporary ladder is seeded once on an automatic resume and dropped for
 any other class: a usage-window or rate-limit wait, a manual Retry, a new
 message or a model-not-found failure starts at zero.
 

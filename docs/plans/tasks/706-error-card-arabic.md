@@ -62,32 +62,40 @@ ends.
 ## Gates
 
 ### G0 — Plan
-- [ ] Write and commit this task file before any code.
+- [x] Write and commit this task file before any code.
 
 ### G1 — Wire
-- [ ] Red: a waiting notice payload carries `provider_message` equal to the body while `message` keeps the retry sentence; a restored notice keeps it.
-- [ ] Add `providerMessage` to `RuntimeNotice`, persist it in `session_runtime_notices`, restore it, and set it in `RunnerRecoveryCoordinator`.
+- [x] Red: a waiting notice payload carries `provider_message` equal to the body while `message` keeps the retry sentence; a restored notice keeps it.
+- [x] Add `providerMessage` to `RuntimeNotice`, persist it in `session_runtime_notices`, restore it, and set it in `RunnerRecoveryCoordinator`.
 
 ### G2 — Card
-- [ ] Red: the reason table in `en` and `ar`; an old payload; countdown, last attempt, gave-up and restored `5 of 5` in both locales.
-- [ ] Localize the title from `reason` + provider name, render `provider_message ?? message`, and build the retry sentence from `retry_attempt`/`retry_budget`/`resume_at` with ICU plurals in the ARB files.
+- [x] Red: the reason table in `en` and `ar`; an old payload; countdown, last attempt, gave-up and restored `5 of 5` in both locales.
+- [x] Localize the title from `reason` + provider name, render `provider_message ?? message`, and build the retry sentence from `retry_attempt`/`retry_budget`/`resume_at` with ICU plurals in the ARB files.
 
 ### G3 — Verification and delivery
-- [ ] Affected tests and `fvm dart analyze` / `fvm flutter analyze` with durations.
-- [ ] `client/AGENTS.md` corrected; task file kept active; local commit only.
+- [x] Affected tests and `fvm dart analyze` / `fvm flutter analyze` with durations.
+- [x] `client/lib/features/conversations/presentation/AGENTS.md` and `docs/technical/agent_runtime.md` corrected; task file kept active for the coordinator's landing; local commit only.
 
 ## Acceptance criteria
 
-- [ ] Arabic: every card string is Arabic except the provider's message and name.
-- [ ] English: the retry sentence appears once.
-- [ ] `unknown`/unmapped reason keeps the Agent's title; an old payload shows its text as-is.
-- [ ] Countdown, last attempt, gave-up and restored `5 of 5` have en and ar forms with correct Arabic plurals.
+- [x] Arabic: every card string is Arabic except the provider's message and name.
+- [x] English: the retry sentence appears once.
+- [x] `unknown`/unmapped reason keeps the Agent's title; an old payload shows its text as-is.
+- [x] Countdown, last attempt, gave-up and restored `5 of 5` have en and ar forms with correct Arabic plurals.
 
 ## Definition of Done
 
-- [ ] Analyzers clean; focused tests recorded with durations.
-- [ ] Owning document updated.
-- [ ] Commit author `Sanad Agent <sanad-agent@eaststarai.com>`, no attribution lines, no push.
+- [x] Analyzers clean; focused tests recorded with durations.
+- [x] Owning document updated.
+- [x] Commit author `Sanad Agent <sanad-agent@eaststarai.com>`, no attribution lines, no push.
+
+## Verification
+
+- `fvm dart analyze` (agent): clean, 10.0 s.
+- `fvm flutter analyze` (client): clean, 4.5 s.
+- Agent: `runtime_recovery_service_test` + `runner_recovery_coordinator_test` 78 tests, 48.3 s; schema snapshot + notice projection 17 tests, 1.9 s; `test/guards` 43 tests, 12.6 s.
+- Client: notice card 23 tests, 4.8 s; ARB parity 10 tests, 3.2 s; `test/guards` 24 tests, 3.7 s.
+- Net production lines: 84 (ceiling 90), ARB entries excluded.
 
 ## Timing
 

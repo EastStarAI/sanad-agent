@@ -247,6 +247,7 @@ class PersistedRuntimeStateRepository {
     String severity = 'warning',
     required String title,
     required String message,
+    String? providerMessage,
     String? providerInstanceId,
     String? providerDisplayName,
     int? retryAfterMs,
@@ -266,6 +267,7 @@ class PersistedRuntimeStateRepository {
     severity: severity,
     title: title,
     message: message,
+    providerMessage: providerMessage,
     providerInstanceId: providerInstanceId,
     providerDisplayName: providerDisplayName,
     retryAfterMs: retryAfterMs,
@@ -782,6 +784,10 @@ class PersistedRuntimeNotice {
   final String severity;
   final String title;
   final String message;
+
+  /// The card body without the English retry sentence; null on an older row.
+  final String? providerMessage;
+
   final String? providerInstanceId;
   final String? providerDisplayName;
   final int? retryAfterMs;
@@ -813,6 +819,7 @@ class PersistedRuntimeNotice {
     this.severity = 'warning',
     required this.title,
     required this.message,
+    this.providerMessage,
     this.providerInstanceId,
     this.providerDisplayName,
     this.retryAfterMs,
@@ -836,6 +843,7 @@ class PersistedRuntimeNotice {
       severity: row['severity'] as String? ?? 'warning',
       title: row['title'] as String,
       message: row['message'] as String,
+      providerMessage: row['provider_message'] as String?,
       providerInstanceId: row['provider_instance_id'] as String?,
       providerDisplayName: row['provider_display_name'] as String?,
       retryAfterMs: row['retry_after_ms'] as int?,
@@ -871,6 +879,7 @@ class PersistedRuntimeNotice {
     'severity': severity,
     'title': title,
     'message': message,
+    if (providerMessage != null) 'provider_message': providerMessage,
     if (providerInstanceId != null) 'provider_instance_id': providerInstanceId,
     if (providerDisplayName != null)
       'provider_display_name': providerDisplayName,
