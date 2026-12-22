@@ -133,8 +133,10 @@ test('a claude task cannot redirect its artifacts or its credentials', () => {
     claudeTask({ args: [...claudeTask().args, '--api-key=secret123'] }),
     /must not pass credentials via command args/,
   );
-  // `home` stays a Sanad contract; declaring it here must fail closed.
-  assertRejected(claudeTask({ home: root }), /home is only valid for sanad tasks/);
+  // `home` on a relay only locates role skills: it is never injected as --home.
+  const withHome = runValidate(claudeTask({ home: root }));
+  assert.equal(withHome.status, 0, withHome.stderr);
+  assert.deepEqual(JSON.parse(withHome.stdout)[0].effectiveArgs, claudeTask().args);
 });
 
 test('the workspace registry remembers the Claude session and defaults it to null', async () => {
