@@ -89,18 +89,27 @@ class RecoveryNoticeCopy {
 
   /// Waiting, blocked and fatal notices always offer Stop; other statuses keep
   /// the caller's actions as given.
+  ///
+  /// [retryAvailable] states the turn can be resumed by the user, so Retry is
+  /// offered for every failure class instead of being a side effect of the
+  /// reason's default actions (O3). A failure that already has an automatic
+  /// attempt scheduled passes `false`: a manual Retry would target a request
+  /// that is about to run again on its own.
   static List<RuntimeNoticeAction> normalizeActions(
     List<RuntimeNoticeAction> actions, {
     required RuntimeNoticeStatus status,
+    bool retryAvailable = false,
   }) {
     if (status != RuntimeNoticeStatus.waiting &&
         status != RuntimeNoticeStatus.blocked &&
         status != RuntimeNoticeStatus.fatal) {
       return actions;
     }
-    if (actions.contains(RuntimeNoticeAction.stop)) {
-      return actions;
-    }
-    return [RuntimeNoticeAction.stop, ...actions];
+    return [
+      if (!actions.contains(RuntimeNoticeAction.stop)) RuntimeNoticeAction.stop,
+      ...actions,
+      if (retryAvailable && !actions.contains(RuntimeNoticeAction.retry))
+        RuntimeNoticeAction.retry,
+    ];
   }
 }

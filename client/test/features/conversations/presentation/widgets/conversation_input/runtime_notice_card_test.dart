@@ -5,7 +5,12 @@ import 'package:sanad_client/features/conversations/presentation/widgets/convers
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 void main() {
-  Widget host(RuntimeNotice notice) => MaterialApp(
+  Widget host(
+    RuntimeNotice notice, {
+    VoidCallback? onRetry,
+    VoidCallback? onStop,
+    VoidCallback? onChangeProvider,
+  }) => MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     home: Scaffold(
@@ -15,6 +20,9 @@ void main() {
           borderColor: const Color(0xFF888888),
           inputBgColor: const Color(0xFFFFFFFF),
           dimTextColor: const Color(0xFF555555),
+          onRetry: onRetry,
+          onStop: onStop,
+          onChangeProvider: onChangeProvider,
         ),
       ),
     ),
@@ -116,6 +124,48 @@ void main() {
     expect(find.textContaining('Limit resets at'), findsNothing);
     expect(find.textContaining('Retry scheduled for'), findsNothing);
   });
+
+  testWidgets(
+    'every provider-failure class renders Retry and it dispatches',
+    (tester) async {
+      // The action lists the Agent publishes for each failure class after the
+      // O3 rule: Retry is present for every class while the turn is parked.
+      const actionSets = <String, List<String>>{
+        'auth': ['stop', 'changeProvider', 'openProviderSettings', 'retry'],
+        'billing': ['stop', 'changeProvider', 'openProviderSettings', 'retry'],
+        'rate_limit': ['stop', 'changeProvider', 'retry'],
+        'invalid_request': ['stop', 'changeProvider', 'retry'],
+        'timeout': ['stop', 'retry', 'changeProvider'],
+        'unknown': ['stop', 'retry', 'changeProvider'],
+        'content_policy': ['stop', 'retry'],
+      };
+      for (final entry in actionSets.entries) {
+        var retries = 0;
+        await tester.pumpWidget(
+          host(
+            RuntimeNotice(
+              sessionId: 'session-1',
+              requestId: 'req-1',
+              status: 'blocked',
+              reason: entry.key,
+              title: 'Failure',
+              actions: entry.value,
+            ),
+            onRetry: () => retries++,
+          ),
+        );
+        await tester.pump();
+
+        expect(
+          find.text('Retry'),
+          findsOneWidget,
+          reason: '${entry.key} must show Retry',
+        );
+        await tester.tap(find.text('Retry'));
+        expect(retries, 1, reason: '${entry.key} Retry dispatches once');
+      }
+    },
+  );
 
   testWidgets('an ordinary retry wait keeps its continuing countdown', (
     tester,

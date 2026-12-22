@@ -25,6 +25,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.da
 import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
 import 'package:sanad_agent/core/provider_runtime/route_capability_resolver.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_failure_reason.dart';
+import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_wire_vocabulary.dart';
 import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
@@ -117,6 +118,13 @@ LlmHttpException _authFailure() => LlmHttpException(
   headers: const {},
   operation: 'chat.completions',
 );
+
+// A local, non-provider failure keeps exercising the failed-turn closure path
+// that terminal provider failures no longer take.
+ThinkingWireSerializationException _localFailure() =>
+    const ThinkingWireSerializationException(
+      'Unsupported thinking budget for this model',
+    );
 
 void main() {
   const providerId = 'inst-460a';
@@ -299,48 +307,46 @@ void main() {
       .where((message) => message.metadata?['display_kind'] == 'failed_turn')
       .toList();
 
-  test('a terminal provider failure closes the turn, commits one durable '
-      'failed_turn row stripped from the next provider request, and the next '
-      'message runs immediately', () async {
-    const sessionId = 's-failed-closes';
+  Future<void> waitForParked(String sessionId, String requestId) async {
+    for (var i = 0; i < 400; i++) {
+      final item = runtime.workItems.findByRequestId(sessionId, requestId);
+      if (item != null &&
+          (item.state == SessionWorkState.blocked ||
+              item.state == SessionWorkState.waiting) &&
+          runtime.findNotice(sessionId) != null) {
+        return;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    fail('request $requestId was never parked');
+  }
+
+  test('a terminal provider failure parks the turn with a blocked work item '
+      'and notice, commits no failed_turn row, and the next message replaces '
+      'it', () async {
+    const sessionId = 's-failed-parks';
     await createSession(sessionId);
     adapter.enqueueFailure(_authFailure());
 
     await orchestrator.handleEvent(
       think(sessionId, 'req-fails', message: 'first prompt'),
     );
-    final failed = await terminalFor('req-fails');
+    await waitForParked(sessionId, 'req-fails');
 
-    final metadata = failed.message.metadata!;
-    expect(metadata['display_kind'], 'failed_turn');
-    expect(metadata['error_code'], isNull);
-    expect(metadata['reason'], 'auth');
-    expect(metadata['retryable'], isFalse);
-    expect(metadata['provider_message'], 'Invalid API key');
-    expect(metadata['message'], contains('Invalid API key'));
-    expect(metadata['title'], isNotEmpty);
+    final notice = runtime.findNotice(sessionId);
+    expect(notice, isNotNull);
+    expect(notice!.reason, 'auth');
+    expect(notice.status, 'blocked');
+    expect(notice.requestId, 'req-fails');
+    expect(notice.actions, contains('retry'));
+    expect(recovery.activeNotice(sessionId)?.requestId, 'req-fails');
+
     expect(
-      metadata['actions'],
-      ['change_provider', 'open_provider_settings', 'retry'],
+      runtime.workItems.findByRequestId(sessionId, 'req-fails')?.state,
+      SessionWorkState.blocked,
     );
-    expect(metadata['actions'], isNot(contains('stop')));
-    expect(metadata['actions'], isNot(contains('continue_with_provider')));
-    expect(metadata['request_id'], 'req-fails');
-    expect(metadata['replies_to_message_id'], isNotEmpty);
-
-    final workItem = runtime.workItems.findByRequestId(sessionId, 'req-fails');
-    expect(workItem?.state, SessionWorkState.cancelled);
-    expect(runtime.findActiveWorkItem(sessionId), isNull);
-    expect(runtime.findNotice(sessionId), isNull);
-    expect(recovery.activeNotice(sessionId), isNull);
-    expect(orchestrator.isSessionBusy(sessionId), isFalse);
-    expect(orchestrator.hasSuspendedEvent(sessionId), isFalse);
-
-    final rows = failedRows(sessionId);
-    expect(rows, hasLength(1));
-    expect(rows.single.metadata?['request_id'], 'req-fails');
-    expect(rows.single.metadata?['turn_id'], isNotEmpty);
-    expect(rows.single.toolCalls, isNull);
+    expect(failedRows(sessionId), isEmpty);
+    expect(orchestrator.hasSuspendedEvent(sessionId), isTrue);
 
     await orchestrator.handleEvent(
       think(sessionId, 'req-next', message: 'after failure'),
@@ -348,11 +354,15 @@ void main() {
     final next = await terminalFor('req-next');
     expect(next.message.metadata?['error_code'], isNull);
     expect(next.message.content, contains('ok'));
-    expect(classifications('req-next'), ['think']);
+    expect(classifications('req-next'), ['queue']);
     expect(adapter.calls, 2);
     expect(
       runtime.workItems.findByRequestId(sessionId, 'req-next')?.state,
       SessionWorkState.completed,
+    );
+    expect(
+      runtime.workItems.findByRequestId(sessionId, 'req-fails')?.state,
+      SessionWorkState.cancelled,
     );
 
     final providerRequest = adapter.histories.last;
@@ -373,7 +383,7 @@ void main() {
     );
   });
 
-  test('duplicate delivery of the failed request_id yields one turn and one '
+  test('duplicate delivery of a parked request_id yields one turn and no '
       'failed_turn row', () async {
     const sessionId = 's-duplicate';
     await createSession(sessionId);
@@ -381,19 +391,19 @@ void main() {
     await orchestrator.handleEvent(
       think(sessionId, 'req-duplicate', message: 'once'),
     );
-    await terminalFor('req-duplicate');
+    await waitForParked(sessionId, 'req-duplicate');
     expect(adapter.calls, 1);
-    expect(failedRows(sessionId), hasLength(1));
+    expect(failedRows(sessionId), isEmpty);
 
     await orchestrator.handleEvent(
       think(sessionId, 'req-duplicate', message: 'once'),
     );
     await Future<void>.delayed(const Duration(milliseconds: 50));
     expect(adapter.calls, 1, reason: 'duplicate request_id is one turn');
-    expect(failedRows(sessionId), hasLength(1));
+    expect(failedRows(sessionId), isEmpty);
     expect(
       runtime.workItems.findByRequestId(sessionId, 'req-duplicate')?.state,
-      SessionWorkState.cancelled,
+      SessionWorkState.blocked,
     );
   });
 
@@ -423,7 +433,7 @@ void main() {
           eventLog.add('snapshot_idle');
         }
       });
-      adapter.enqueueFailure(_authFailure());
+      adapter.enqueueFailure(_localFailure());
       await orchestrator.handleEvent(
         think(sessionId, 'req-fails', message: 'will fail'),
       );
@@ -459,7 +469,7 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(classifications('req-fails'), ['queue']);
     expect(classifications('req-next'), ['queue']);
-    adapter.enqueueFailure(_authFailure());
+    adapter.enqueueFailure(_localFailure());
     orchestrator.debugClearSessionBusy(sessionId);
     orchestrator.debugExitCompactionBarrier(sessionId);
 
@@ -483,21 +493,21 @@ void main() {
     );
   });
 
-  test('a daemon restart leaves the failed turn closed and idle and admits the '
-      'next message immediately', () async {
+  test('a daemon restart preserves the parked turn and its blocked work item, '
+      'and the next message replaces it', () async {
     const sessionId = 's-restart';
     await createSession(sessionId);
     adapter.enqueueFailure(_authFailure());
     await orchestrator.handleEvent(
       think(sessionId, 'req-restart-fail', message: 'fails before restart'),
     );
-    await terminalFor('req-restart-fail');
-    expect(runtime.findActiveWorkItem(sessionId), isNull);
-    expect(runtime.findNotice(sessionId), isNull);
+    await waitForParked(sessionId, 'req-restart-fail');
     expect(
-      runtime.executionSnapshots.getSnapshot(sessionId).state,
-      SessionExecutionState.idle,
+      runtime.workItems.findByRequestId(sessionId, 'req-restart-fail')?.state,
+      SessionWorkState.blocked,
     );
+    expect(runtime.findNotice(sessionId), isNotNull);
+    expect(failedRows(sessionId), isEmpty);
 
     final restored = SessionRunOrchestrator();
     await responseSub.cancel();
@@ -507,8 +517,11 @@ void main() {
     eventLog.clear();
     responseSub = restored.responses.listen(responses.add);
     await restored.restorePersistedState();
-    expect(restored.hasSuspendedEvent(sessionId), isFalse);
-    expect(runtime.findActiveWorkItem(sessionId), isNull);
+    expect(restored.hasSuspendedEvent(sessionId), isTrue);
+    expect(
+      runtime.workItems.findByRequestId(sessionId, 'req-restart-fail')?.state,
+      SessionWorkState.blocked,
+    );
 
     await restored.handleEvent(
       think(sessionId, 'req-after-restart', message: 'new turn'),
@@ -516,7 +529,8 @@ void main() {
     final next = await terminalFor('req-after-restart');
     expect(next.message.metadata?['error_code'], isNull);
     expect(next.message.content, contains('ok'));
-    expect(classifications('req-after-restart'), ['think']);
+    expect(classifications('req-after-restart'), ['queue']);
+    expect(failedRows(sessionId), isEmpty);
   });
 
   test(
@@ -557,7 +571,7 @@ void main() {
         },
         payload: const {'message': 'run the tool'},
       );
-      adapter.enqueueFailure(_authFailure());
+      adapter.enqueueFailure(_localFailure());
       final executor = SessionTurnExecutor(
         emitResponse: responses.add,
         getPersistedState: () => runtime,
@@ -594,7 +608,9 @@ void main() {
     },
   );
 
-  test('a resumed turn failure closes instead of parking blocked', () async {
+  test(
+    'a resumed turn provider failure parks blocked instead of closing',
+    () async {
     final session = sessions.createSession(modelId, providerId: providerId);
     final sessionId = session.sessionId;
     sessions.saveSessionHistory(sessionId, [
@@ -623,27 +639,35 @@ void main() {
       'req-resume-fail',
       message: 'resume me',
     );
+      String? parkedWorkItemId;
     await executor.runTurn(
       event: think(sessionId, 'req-resume-fail', message: 'resume me'),
       turnRequest: turnRequest,
       agentRunner: getIt<AgentRunner>(param1: sessionId),
       workItemId: 'work-resume-fail',
       isResume: true,
-      onRecoveryRequired: (_, _, _, _) => fail('must not park blocked'),
+        onRecoveryRequired: (_, _, _, workItemId) {
+          parkedWorkItemId = workItemId;
+        },
       onTurnComplete: () {},
     );
 
+      expect(parkedWorkItemId, 'work-resume-fail');
     expect(
-      runtime.findWorkItem('work-resume-fail')?.state,
-      SessionWorkState.cancelled,
+        recovery.activeNotice(sessionId)?.status,
+        RuntimeNoticeStatus.blocked,
     );
-    expect(runtime.findNotice(sessionId), isNull);
-    expect(failedRows(sessionId), hasLength(1));
     expect(
-      failedRows(sessionId).single.metadata?['request_id'],
-      'req-resume-fail',
+        recovery.activeNotice(sessionId)?.reason,
+        RuntimeFailureReason.auth,
+      );
+      expect(
+        runtime.findWorkItem('work-resume-fail')?.state,
+        isNot(SessionWorkState.cancelled),
+      );
+      expect(failedRows(sessionId), isEmpty);
+    },
     );
-  });
 
   test(
     'display-only failed_turn rows are excluded from terminal classification, '
@@ -731,13 +755,11 @@ void main() {
     }
   });
 
-  test(
-    'a restart reconciles an old-schema blocked provider notice and drains '
-    'its queued message',
-    () async {
+  test('a restart preserves an old-schema blocked provider notice instead of '
+      'reconciling it into a failed turn', () async {
       final session = sessions.createSession(modelId, providerId: providerId);
       final sessionId = session.sessionId;
-      final rootCommit = sessions.appendRootUserMessage(
+    sessions.appendRootUserMessage(
         sessionId,
         Message(
           role: MessageRole.user,
@@ -745,7 +767,6 @@ void main() {
           metadata: const {'request_id': 'req-legacy'},
         ),
       );
-      final root = rootCommit.message;
       runtime.enqueueWorkItem(
         workItemId: 'work-legacy',
         sessionId: sessionId,
@@ -799,32 +820,21 @@ void main() {
       eventLog.clear();
       responseSub = restored.responses.listen(responses.add);
       await restored.restorePersistedState();
+    await Future<void>.delayed(Duration.zero);
 
-      final next = await terminalFor('req-next-legacy');
-      expect(next.message.content, contains('ok'));
       expect(
         runtime.workItems.findByRequestId(sessionId, 'req-legacy')?.state,
-        SessionWorkState.cancelled,
+      SessionWorkState.blocked,
       );
-      expect(runtime.findActiveWorkItem(sessionId), isNull);
-      expect(runtime.findNotice(sessionId), isNull);
-      expect(restored.hasSuspendedEvent(sessionId), isFalse);
-      final failed = failedRows(sessionId);
-      expect(failed, hasLength(1));
-      expect(failed.single.metadata?['request_id'], 'req-legacy');
-      expect(failed.single.metadata?['reason'], 'invalid_request');
+    expect(runtime.findNotice(sessionId)?.reason, 'invalidRequest');
+    expect(runtime.findNotice(sessionId)?.requestId, 'req-legacy');
+    expect(failedRows(sessionId), isEmpty);
+    expect(adapter.calls, 0);
       expect(
-        failed.single.metadata?['replies_to_message_id'],
-        root.metadata?['message_id'],
-      );
-      expect(failed.single.metadata?['turn_id'], root.metadata?['turn_id']);
-      expect(adapter.calls, 1);
-      expect(
-        adapter.histories.single.map((message) => message.content),
-        contains('queued after legacy'),
-      );
-    },
+      runtime.workItems.findByRequestId(sessionId, 'req-next-legacy')?.state,
+      SessionWorkState.queued,
   );
+  });
 
   test('a restart preserves an ambiguous legacy blocked owner', () async {
     final session = sessions.createSession(modelId, providerId: providerId);
@@ -852,8 +862,8 @@ void main() {
       continuationMetadata: {
         'owner_run_id': 'run-ambiguous',
         'owner_generation': 1,
-        'checkpoint_kind':
-            ContinuationCheckpointCoordinator.checkpointKindModelRequestInFlight,
+        'checkpoint_kind': ContinuationCheckpointCoordinator
+            .checkpointKindModelRequestInFlight,
         'currently_executing_tools': const <String>[],
       },
     );
@@ -899,9 +909,7 @@ void main() {
     expect(failedRows(sessionId), isEmpty);
     expect(adapter.calls, 0);
     expect(
-      runtime.workItems
-          .findByRequestId(sessionId, 'req-ambiguous-next')
-          ?.state,
+      runtime.workItems.findByRequestId(sessionId, 'req-ambiguous-next')?.state,
       SessionWorkState.queued,
     );
   });

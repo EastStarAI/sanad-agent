@@ -21,6 +21,7 @@ import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 
+import 'blocked_request_replacement_coordinator.dart';
 import 'session_queue_coordinator.dart';
 import 'session_turn_executor.dart';
 import 'session_recovery_send_router.dart';
@@ -93,6 +94,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   late final SessionTurnExecutor _turnExecutor;
   late final SessionRestartCheckpointManager _restartManager;
   late final SessionStopCoordinator _stopCoordinator;
+  late final BlockedRequestReplacementCoordinator _blockedRequestReplacement;
   late final SessionPendingSteerCommandCoordinator _pendingSteerCommands;
   late final SessionSendNowCoordinator _sendNowCoordinator;
   late final SessionSteerAdmissionCoordinator _steerAdmission;
@@ -198,6 +200,19 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       busySessions: _busySessions,
       sendNowInFlight: _sendNowInFlight,
       getPersistedState: () => persistedState,
+      drainNextQueuedEvent: _drainNextQueuedEvent,
+    );
+    _blockedRequestReplacement = BlockedRequestReplacementCoordinator(
+      stopCoordinator: _stopCoordinator,
+      turnExecutor: _turnExecutor,
+      outcomePublisher: _outcomePublisher,
+      busySessions: _busySessions,
+      suspendedEvents: _suspendedEvents,
+      getPersistedState: () => persistedState,
+      getRecovery: () => getIt.isRegistered<RuntimeRecoveryService>()
+          ? getIt<RuntimeRecoveryService>()
+          : null,
+      resumeInFlight: _isResumeAlreadyInFlight,
       drainNextQueuedEvent: _drainNextQueuedEvent,
     );
     _steerAdmission = SessionSteerAdmissionCoordinator(
@@ -858,6 +873,14 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
             classification: 'queue',
             receivedAt: receivedAt,
           );
+        }
+
+        // O2: a new message while a provider failure is parked replaces the
+        // failed request instead of resuming it first.
+        if (await _blockedRequestReplacement.replaceForNewMessage(
+          sessionId: event.sessionId,
+        )) {
+          return;
         }
 
         // Plan 30 Phase H \u00a74: a Send during recovery updates the route and

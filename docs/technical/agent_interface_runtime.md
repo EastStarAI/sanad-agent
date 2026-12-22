@@ -66,20 +66,26 @@ result. The repair is persisted as `initial_model_request` with an audit marker.
 Every other missing or unknown checkpoint remains ambiguous and controllably
 blocked. A failed resume publishes no `final_answer`.
 
-Before rebuilding suspended runs, startup reconciles the narrow legacy upgrade
-trap where an old-schema `blocked` work item persists behind a positively
-identified terminal provider notice: status `blocked` or `fatal`, matching root
-request id, owner run id/generation and provider instance, a known non-`unknown`
-reason, a settled checkpoint (not `model_request_in_flight`), and no
-unresolved/unpaired tool calls. It commits the display-only `failed_turn` row
-anchored to the existing root through `FailedTurnCommitRepository`'s explicit
-legacy path, cancels that owner, deletes the notice, publishes the idle snapshot,
-and lets restored FIFO queued messages drain. Ambiguous checkpoints and
-interactive waits remain untouched.
+Before rebuilding suspended runs, startup preserves an old-schema `blocked`
+work item that persists behind a terminal provider notice instead of
+reconciling it into a failed turn: the blocked owner, its notice, and its
+queued FIFO messages remain intact, so Retry or a new message decides the
+parked request. Ambiguous checkpoints and interactive waits remain untouched.
 
-A terminal provider failure or deterministic local runner failure
-(`RuntimeTurnFailed`) is never an ambiguous checkpoint and never parks a
-blocked notice. `FailedTurnCloser` validates the exact work/run ownership,
+A terminal provider failure parks the request: it is never treated as a
+closed turn. The recovery service publishes the `blocked`, `waiting`, or
+`fatal` notice (Retry is always among a parked notice's actions; an automatic
+retry in progress is not manually retryable), the owned work item becomes
+`blocked` or `waiting`, and the suspended run stays resumable. No
+`failed_turn` row is written. A new message while parked replaces the failed
+request: the parked request is cancelled exactly once, its notice and
+checkpoints are cleared, and the new turn starts immediately carrying both the
+failed user message and the new one; Retry without a new message resumes the
+parked request. A daemon restart preserves the parked owner and notice.
+
+A deterministic local runner failure (image capability, history projection,
+thinking-wire rejection, storage full) throws `RuntimeTurnFailed` instead and
+closes the turn. `FailedTurnCloser` validates the exact work/run ownership,
 closes interrupted or unrecorded tools with neutral unknown-outcome terminal
 results through the shared `InterruptedToolResolver`, and commits through
 `FailedTurnCommitRepository` in one SQLite transaction: transition the work
@@ -89,8 +95,8 @@ display-only assistant `failed_turn` row
 Publication order is notice cleared, authoritative idle execution snapshot,
 canonical `failed_turn`, then FIFO drain. The closed turn registers no
 suspended run and emits no `final_answer`. A new message is admitted
-immediately before and after daemon restart; manual Retry is always present on
-the `failed_turn` row for every failure class and is a new turn through
+immediately before and after daemon restart; manual Retry remains available on
+the `failed_turn` row and is a new turn through
 latest-root `session.turn_replay` with the `require_latest_root` precondition;
 the daemon revalidates latest-root on initial, post-idle, and revision-retry
 admission and rejects a stale card as `not_latest_turn` without Stop or

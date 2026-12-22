@@ -574,6 +574,9 @@ class RuntimeRecoveryService {
     final effectiveActions = RecoveryNoticeCopy.normalizeActions(
       baseActions,
       status: effectiveStatus,
+      // O3: a parked failure always offers Retry, for every failure class. An
+      // automatic attempt that is already scheduled owns the turn instead.
+      retryAvailable: !waitingForAutomaticRetry,
     );
     final notice = RuntimeNotice(
       sessionId: sessionId,

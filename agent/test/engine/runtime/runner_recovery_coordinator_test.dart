@@ -339,12 +339,12 @@ void main() {
     );
 
     test(
-      'an exhausted retry budget closes the turn with RuntimeTurnFailed',
+      'an exhausted retry budget parks the turn with RuntimeRecoveryRequired',
       () async {
         final coordinator = RunnerRecoveryCoordinator(_RetryHost());
 
-        try {
-          await coordinator.handleRuntimeFailure(
+        await expectLater(
+          coordinator.handleRuntimeFailure(
             httpFailure(504, 'gateway timeout'),
             providerInstanceId: 'provider-1',
             modelId: 'gpt-4o',
@@ -352,64 +352,100 @@ void main() {
             attempt: 1,
             streamStarted: false,
             failedProviderInstanceIds: <String>{},
-          );
-          fail('expected RuntimeTurnFailed');
-        } on RuntimeTurnFailed catch (error) {
-          final record = error.record;
-          expect(record.reason, RuntimeFailureReason.timeout);
-          expect(record.retryable, isTrue);
-          expect(record.providerMessage, 'gateway timeout');
-          expect(record.message, contains('gave up after 1 attempt'));
-          expect(record.title, isNotEmpty);
-          expect(
-            record.actions,
-            containsAll(<String>['retry', 'change_provider']),
-          );
-          expect(record.actions, isNot(contains('stop')));
-          expect(record.actions, isNot(contains('continue_with_provider')));
-        }
-
-        expect(
-          recovery.activeNotice('session-1'),
-          isNull,
-          reason: 'a closed turn leaves no blocked notice behind',
+          ),
+          throwsA(isA<RuntimeRecoveryRequired>()),
         );
+
+        final notice = recovery.activeNotice('session-1');
+        expect(
+          notice,
+          isNotNull,
+          reason: 'the turn stays parked with its recovery notice',
+        );
+        expect(notice!.status, RuntimeNoticeStatus.blocked);
+        expect(notice.reason, RuntimeFailureReason.timeout);
+        expect(notice.message, contains('gave up after 1 attempt'));
+        expect(notice.requestId, 'turn-1');
+        expect(notice.actions, contains(RuntimeNoticeAction.stop));
+        expect(notice.actions, contains(RuntimeNoticeAction.retry));
       },
     );
 
-    test('a non-retryable failure closes the turn immediately', () async {
+    test('a non-retryable failure parks the turn instead of closing it',
+        () async {
       final coordinator = RunnerRecoveryCoordinator(_RetryHost());
 
-      try {
-        await coordinator.handleRuntimeFailure(
+      await expectLater(
+        coordinator.handleRuntimeFailure(
           httpFailure(401, 'Invalid API key'),
           providerInstanceId: 'provider-1',
           modelId: 'gpt-4o',
           attempt: 0,
           streamStarted: false,
           failedProviderInstanceIds: <String>{},
-        );
-        fail('expected RuntimeTurnFailed');
-      } on RuntimeTurnFailed catch (error) {
-        final record = error.record;
-        expect(record.reason, RuntimeFailureReason.auth);
-        expect(record.retryable, isFalse);
-        expect(record.title, isNotEmpty);
-        expect(record.providerMessage, 'Invalid API key');
-        expect(record.message, contains('Invalid API key'));
-        expect(
-          record.actions,
-          ['change_provider', 'open_provider_settings', 'retry'],
-        );
-        expect(record.actions, isNot(contains('stop')));
-        expect(record.actions, isNot(contains('continue_with_provider')));
-      }
-
-      expect(
-        recovery.activeNotice('session-1'),
-        isNull,
-        reason: 'a closed turn leaves no blocked notice behind',
+        ),
+        throwsA(isA<RuntimeRecoveryRequired>()),
       );
+
+      final notice = recovery.activeNotice('session-1');
+      expect(notice, isNotNull);
+      expect(notice!.status, RuntimeNoticeStatus.blocked);
+      expect(notice.reason, RuntimeFailureReason.auth);
+      expect(notice.message, contains('Invalid API key'));
+      expect(
+        notice.actions,
+        contains(RuntimeNoticeAction.retry),
+        reason: 'O3: Retry is always shown while the conversation is blocked',
+      );
+    });
+
+    test('a bare provider 500 parks the turn with Retry', () async {
+      final coordinator = RunnerRecoveryCoordinator(_RetryHost());
+
+      await expectLater(
+        coordinator.handleRuntimeFailure(
+          httpFailure(500, 'internal server error'),
+          providerInstanceId: 'provider-1',
+          modelId: 'gpt-4o',
+          attempt: 0,
+          streamStarted: false,
+          failedProviderInstanceIds: <String>{},
+        ),
+        throwsA(isA<RuntimeRecoveryRequired>()),
+      );
+
+      final notice = recovery.activeNotice('session-1');
+      expect(notice, isNotNull);
+      expect(notice!.status, RuntimeNoticeStatus.blocked);
+      expect(notice.reason, RuntimeFailureReason.unknown);
+      expect(notice.actions, contains(RuntimeNoticeAction.retry));
+    });
+
+    test('an invalid request parks the turn and still shows Retry', () async {
+      final coordinator = RunnerRecoveryCoordinator(_RetryHost());
+
+      await expectLater(
+        coordinator.handleRuntimeFailure(
+          httpFailure(400, 'bad request'),
+          providerInstanceId: 'provider-1',
+          modelId: 'gpt-4o',
+          attempt: 0,
+          streamStarted: false,
+          failedProviderInstanceIds: <String>{},
+        ),
+        throwsA(isA<RuntimeRecoveryRequired>()),
+      );
+
+      final notice = recovery.activeNotice('session-1');
+      expect(notice, isNotNull);
+      expect(notice!.status, RuntimeNoticeStatus.blocked);
+      expect(notice.reason, RuntimeFailureReason.invalidRequest);
+      expect(
+        notice.actions,
+        contains(RuntimeNoticeAction.retry),
+        reason: 'O3: Retry presence is a rule, not a reason side effect',
+      );
+      expect(notice.actions, contains(RuntimeNoticeAction.stop));
     });
 
     test('a usage-window wall with no trusted reset is blocked honestly',
