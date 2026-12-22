@@ -87,8 +87,8 @@ named here.
 ### G5 - Verification and delivery
 
 - [x] Tests were written red first, then green: spec validation, hook arguments and parsing, timeout kill, journal event, watch quiet/actionable, running-cards content.
-- [ ] The supervisor suite runs split into parallel parts; the doc and skill checks pass.
-- [ ] Latest local `main` merged into the branch, focused tests rerun.
+- [x] The supervisor suite runs split into parallel parts; the doc and skill checks pass.
+- [x] Latest local `main` merged into the branch, focused tests rerun.
 - [ ] Branch pushed to `gitlab`; `REPORT.md` written.
 
 ## Acceptance Criteria
