@@ -351,6 +351,47 @@ void main() {
     },
   );
 
+  test('level 2 pressure admits one run at a time from the ledger', () async {
+    final admission = admissionLedger(root, pressure: 2);
+
+    // Two requests at the same instant: the lock and the durable reservation
+    // leave exactly one admitted.
+    final racing = await Future.wait([
+      admission.admit(
+        runId: 'race-a',
+        kind: 'probe',
+        proposals: const [admissionProposal],
+      ),
+      admission.admit(
+        runId: 'race-b',
+        kind: 'probe',
+        proposals: const [admissionProposal],
+      ),
+    ]);
+    final granted = racing.where((outcome) => outcome.admitted).toList();
+    expect(granted, hasLength(1));
+    final waiting = racing.firstWhere((outcome) => !outcome.admitted);
+    expect(waiting.waitReason, contains('memory-pressure-2'));
+    expect(waiting.waitReason, contains('one run at a time'));
+
+    // The second starts only after the first ends.
+    final held = granted.single.lease!;
+    final blocked = await admission.admit(
+      runId: 'blocked',
+      kind: 'probe',
+      proposals: const [admissionProposal],
+    );
+    expect(blocked.admitted, isFalse);
+    await held.release();
+    final next = await admission.admit(
+      runId: 'blocked',
+      kind: 'probe',
+      proposals: const [admissionProposal],
+    );
+    expect(next.admitted, isTrue);
+    await next.lease!.release();
+  });
+
   test('concurrent processes never hold more than the budget', () async {
     final ledgerRoot = TestAdmissionLedgerRoot(root.path);
     final startAt = DateTime.now()
