@@ -67,9 +67,9 @@ of the supervisor.
 ## Gates
 
 ### G0 — Task file and scope lock (15 min)
-- [ ] Write this task file with the goal, the locked D50 a–f decisions, ordered gates,
+- [-] Write this task file with the goal, the locked D50 a–f decisions, ordered gates,
       acceptance criteria, and the D44 size, weight, expected time and rationale.
-- [ ] Commit it on the task branch and back the branch up to the backup remote.
+- [-] Commit it on the task branch and back the branch up to the backup remote.
 
 ### G1 — Route-changing retry keeps the daemon's recovery (25 min)
 - [x] Add one pure decision (in the supervisor retry policy module) that refuses a
@@ -179,37 +179,37 @@ the touched areas; after the merge the generator `--check` stayed valid, governa
 
 ## Acceptance Criteria
 
-- [ ] Given a task in `retrying`, when `retry --task <id> --provider <p>` runs, then it is
+- [-] Given a task in `retrying`, when `retry --task <id> --provider <p>` runs, then it is
       refused before any control request is sent and the message points to the same-session
       `continue` with the route flags and a one-word brief.
-- [ ] Given a task in `blocked`, when the same route-changing retry runs, then it is sent
+- [-] Given a task in `blocked`, when the same route-changing retry runs, then it is sent
       as before; given any status, a plain retry without route flags is never refused by
       this guard.
-- [ ] Given a run with task A, when a spec for task B keeps A's workspace, execution root,
+- [-] Given a run with task A, when a spec for task B keeps A's workspace, execution root,
       out-dir, brief or result path, then `add` rejects it naming both tasks; a spec with
       B's own paths is accepted.
-- [ ] Given the delegation skills, then the recovery policy says same session, one-word
+- [-] Given the delegation skills, then the recovery policy says same session, one-word
       brief, explicit fallback route, and no route change while the daemon recovers, and
       the commands live in `sanad-delegate` only.
-- [ ] Given a brief, then its first line is `TASK <id> — <role> — <short name>`.
-- [ ] Given a status report, then a deterministic tool is named by what it is, "agent" is
+- [-] Given a brief, then its first line is `TASK <id> — <role> — <short name>`.
+- [-] Given a status report, then a deterministic tool is named by what it is, "agent" is
       kept for an AI session, and a right-to-left owner language starts every line with a
       word in that language.
-- [ ] Given derived data (code graph, cache, copy), then it is reused only from the exact
+- [-] Given derived data (code graph, cache, copy), then it is reused only from the exact
       current source, otherwise rebuilt.
-- [ ] The bundled skills are regenerated, the touched supervisor tests pass, governance
+- [-] The bundled skills are regenerated, the touched supervisor tests pass, governance
       passes, and `git diff --check` is clean.
 
 ## Definition of Done
 
-- [ ] Analyzer/tests: touched supervisor Node tests pass with `TMPDIR` outside any
+- [-] Analyzer/tests: touched supervisor Node tests pass with `TMPDIR` outside any
       repository; the bundled-skill generator check and its test pass from `agent/`;
       governance validation passes; `git diff --check` is clean.
-- [ ] Documentation: this task file carries the gate evidence, the owning skills are
+- [-] Documentation: this task file carries the gate evidence, the owning skills are
       updated in the same change, and `docs/llms.txt` is updated if needed.
-- [ ] Delivery: the branch is backed up after each gate-closing commit, the task file is
+- [-] Delivery: the branch is backed up after each gate-closing commit, the task file is
       moved to `done/`, and `REPORT.md` is written in the out-dir.
-- [ ] No owner name, private path, product name, fixed language, or attribution line in
+- [-] No owner name, private path, product name, fixed language, or attribution line in
       the change.
 
 ## Timing
@@ -218,3 +218,6 @@ the touched areas; after the merge the generator `--check` stayed valid, governa
 |---|---|---|---|---|---|
 
 Estimate vs actual: time -; lines -; weight -; review rounds -
+
+> Archived before the closed-gates guard. Items marked `[-]` were not ticked when this file was
+> archived; the mark records that, not that they were done.
