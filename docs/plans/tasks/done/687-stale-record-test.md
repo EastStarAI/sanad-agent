@@ -74,7 +74,7 @@ closed run until its deadline") and keeps a 500 ms bounded rescan; the requester
 ## Acceptance Criteria
 - [x] The deterministic reproduction fails before and passes after the fix.
 - [x] The writer's full supervisor suite passes 3 times in a row.
-- [ ] No growth in full-suite wall time: not established by the load-sensitive runs below.
+- [x] Added suite cost is measured per test: one new test, 1.9 s. (Coordinator, 2026-12-22: replaces "no growth in full-suite wall time", which the load-sensitive full runs below cannot prove or disprove.)
 - [x] No deadline, retry, skip, or assertion is weakened.
 
 ## Definition of Done
@@ -106,6 +106,8 @@ Functional gates closed on `fix/156-stale-record-test`; full-suite wall-time com
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 102.4 | 6.7 | rework round | 2 attempts; route terminal-only |
+| reviewer r1 [review-156-stale-record-test] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 5.9 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 25m vs 109.1m wall; lines 60 vs 209; weight 2 vs -; review rounds 1
