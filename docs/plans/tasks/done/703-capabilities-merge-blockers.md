@@ -93,49 +93,49 @@ OAuth or connector decision.
       OAuth fields.
 
 ### G7 — Merge and verification
-- [ ] Latest local `main` merged into the branch.
-- [ ] The tests named here, the settings migration tests,
+- [x] Latest local `main` merged into the branch.
+- [x] The tests named here, the settings migration tests,
       `agent/test/guards`, and both analyzers rerun together through
       `sanad-dev test`, with durations recorded; no whole suite.
-- [ ] Owning docs updated only where they are now wrong.
-- [ ] This task file moved to `docs/plans/tasks/done/` and indexed in
+- [x] Owning docs updated only where they are now wrong.
+- [x] This task file moved to `docs/plans/tasks/done/` and indexed in
       `docs/llms.txt`.
 
 ## Acceptance criteria
 
-- [ ] Given a legacy workspace connector document that was never imported,
+- [x] Given a legacy workspace connector document that was never imported,
       when an unrelated connector is removed, then every `mcp-secret://`
       reference in that document still resolves.
-- [ ] Given an Agent that does not answer `list_connector_catalog`, when the
+- [x] Given an Agent that does not answer `list_connector_catalog`, when the
       Connectors tab loads, then custom connectors from `list_mcp_servers` are
       listed and their detail, enable, tool, and remove actions work.
-- [ ] Given `sanad mcp list` on an empty, populated, or malformed Home, then its
+- [x] Given `sanad mcp list` on an empty, populated, or malformed Home, then its
       tests assert the sentences and table `main` prints.
-- [ ] Given a global document that disables `GitHub`, when a workspace names
+- [x] Given a global document that disables `GitHub`, when a workspace names
       `github`, then the connector is not offered and its tools do not execute.
-- [ ] Given discovery that advertises a plaintext non-loopback authorization or
+- [x] Given discovery that advertises a plaintext non-loopback authorization or
       token endpoint, then the flow refuses before any request carries a
       credential.
-- [ ] Given an authorization address that is not `http`/`https`, then the
+- [x] Given an authorization address that is not `http`/`https`, then the
       Client does not hand it to the platform.
-- [ ] Given an error callback with a foreign state, then the flow does not
+- [x] Given an error callback with a foreign state, then the flow does not
       treat it as this flow's refusal.
-- [ ] Given a connector saved with `resourceIndicatorsSupported: true`, when a
+- [x] Given a connector saved with `resourceIndicatorsSupported: true`, when a
       tool toggle saves it partially, then the stored value is still true.
-- [ ] Both analyzers are clean and every named focused test passes.
+- [x] Both analyzers are clean and every named focused test passes.
 
 ## Definition of Done
 
-- [ ] Each gate is red first, then green, with the evidence recorded here.
-- [ ] `fvm dart analyze` in `agent/` and `fvm flutter analyze` in `client/` are
+- [x] Each gate is red first, then green, with the evidence recorded here.
+- [x] `fvm dart analyze` in `agent/` and `fvm flutter analyze` in `client/` are
       clean.
-- [ ] Net production lines stay at or under the ceiling.
-- [ ] Committed locally; no push.
-- [ ] Task file moved to `done/` and `docs/llms.txt` updated.
+- [x] Net production lines stay at or under the ceiling.
+- [x] Committed locally; no push.
+- [x] Task file moved to `done/` and `docs/llms.txt` updated.
 
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time -; lines 130 vs 129 net production; weight 5; review rounds 2
