@@ -70,6 +70,9 @@ class CapabilityToolGroupDetail extends StatelessWidget {
 
   bool get _isComputerUse => row.id == 'core:computer_use';
 
+  /// Only a connector row is affected by a failed connector-tool inspection.
+  bool get _connectorToolsFailed => row.isConnector && toolsError;
+
   /// The value of the one switch this surface owns.
   bool get _switchValue =>
       workspaceScope ? row.enabled : row.globalEnabled;
@@ -79,7 +82,7 @@ class CapabilityToolGroupDetail extends StatelessWidget {
   /// Whether the one switch of this row may write, whichever owner it has.
   bool get _canToggleRow =>
       _switchEnabled &&
-      !toolsError &&
+      !_connectorToolsFailed &&
       (!row.isConnector || onConnectorToggle != null);
 
   @override
@@ -226,7 +229,7 @@ class CapabilityToolGroupDetail extends StatelessWidget {
                     onChanged:
                         row.canWrite &&
                             !busy &&
-                            !toolsError &&
+                            !_connectorToolsFailed &&
                             !member.locked &&
                             member.editable &&
                             !row.locked &&

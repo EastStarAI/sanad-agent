@@ -91,9 +91,11 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
   bool _groupsLoading = false;
   bool _groupsFailed = false;
 
-  /// Connectors whose tool inspection failed. One bounded flag per connector:
-  /// its previously known tools stay on screen, writes stay disabled, and the
-  /// missing part is explained. Cleared when the scope changes.
+  /// Connectors whose tool inspection failed, keyed by connector row id
+  /// (`connector:<name>`) so a same-named agent group never shares an error.
+  /// One bounded flag per connector: its previously known tools stay on screen,
+  /// writes stay disabled, and the missing part is explained. Cleared when the
+  /// scope changes.
   final Set<String> _connectorToolErrors = <String>{};
 
   DeviceSettingsSnapshot? _settings;
@@ -458,7 +460,7 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
           row: current,
           busy: _busyRows.contains(current.id),
           workspaceScope: _workspaceScope,
-          toolsError: _connectorToolErrors.contains(current.daemonId),
+          toolsError: _connectorToolErrors.contains(current.id),
           onToggle: (value) => _writeGroup(current, value),
           onMemberToggle: current.isAllTogether
               ? null
@@ -499,12 +501,12 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
         workspaceId: widget.workspaceId,
       );
       if (inspection.success) {
-        _connectorToolErrors.remove(row.daemonId);
+        _connectorToolErrors.remove(row.id);
       } else {
-        _connectorToolErrors.add(row.daemonId);
+        _connectorToolErrors.add(row.id);
       }
     } catch (_) {
-      _connectorToolErrors.add(row.daemonId);
+      _connectorToolErrors.add(row.id);
     }
     await _fetchGroups();
     if (!mounted) return row;
@@ -644,7 +646,7 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
                     row: selected,
                     busy: _busyRows.contains(selected.id),
                     workspaceScope: _workspaceScope,
-                    toolsError: _connectorToolErrors.contains(selected.daemonId),
+                    toolsError: _connectorToolErrors.contains(selected.id),
                     onToggle: (value) => _writeGroup(selected, value),
                     onMemberToggle: selected.isAllTogether
                         ? null

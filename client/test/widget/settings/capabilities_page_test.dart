@@ -1143,6 +1143,67 @@ void main() {
       expect(mcpClient.inspectServerCalls, 1);
     });
 
+    testWidgets('a failed connector inspection never disables a same-named agent group', (
+      tester,
+    ) async {
+      mcpClient.failInspection = true;
+      mcpClient.serverSnapshot = _snapshot(name: 'shell');
+      groupsClient.connectorControls = const [
+        ToolGroupConnectorEntry(
+          id: 'connector:shell',
+          name: 'shell',
+          enabled: true,
+          globalEnabled: true,
+          workspaceEnabled: true,
+          locked: false,
+          toolsKnown: false,
+          tools: [
+            ToolGroupMemberEntry(
+              id: 'run',
+              enabled: true,
+              globalEnabled: true,
+              workspaceEnabled: true,
+              locked: false,
+              editable: true,
+            ),
+          ],
+        ),
+      ];
+      await _pumpPage(
+        tester,
+        initialTab: CapabilityTab.tools,
+        size: const Size(1200, 1200),
+      );
+
+      await tester.tap(
+        find.byKey(const Key('capabilities_tool_group_connector:shell')),
+      );
+      await _pumpFrames(tester);
+      expect(
+        find.byKey(const Key('capabilities_connector_tools_error')),
+        findsOneWidget,
+      );
+      final connectorMaster = find.byKey(
+        const Key('capabilities_tool_group_switch_connector:shell'),
+      );
+      expect(tester.widget<SwitchListTile>(connectorMaster).onChanged, isNull);
+
+      // The agent group with the same name keeps its own writable switch.
+      await tester.tap(
+        find.byKey(const Key('capabilities_tool_group_core:shell')),
+      );
+      await _pumpFrames(tester);
+      final agentMaster = find.byKey(
+        const Key('capabilities_tool_group_switch_core:shell'),
+      );
+      expect(agentMaster, findsOneWidget);
+      expect(tester.widget<SwitchListTile>(agentMaster).onChanged, isNotNull);
+      expect(
+        find.byKey(const Key('capabilities_connector_tools_error')),
+        findsNothing,
+      );
+    });
+
     testWidgets('a rejected connector tool write reverts its switch', (
       tester,
     ) async {
