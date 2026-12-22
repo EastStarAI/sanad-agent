@@ -81,29 +81,32 @@ requeue itself, and never fail for transient pressure.
 - [x] Tests: limit 3 with a resource budget for one → one runs and peers wait; budget for four with limit 2 → two; queue and runner see each other both ways; CLI death does not release; the off switch and settings interlock are tested; argv and the result/log contract are preserved.
 
 ### G3 — Comparable Mac evidence and docs (15–30 min plus runs)
-- [ ] In disposable scratch on the 10-core/16 GiB M4, run matched sequential and admitted client lanes at the same SHA, inventory and cache condition; record capacity, ledger debits, fan-out, queue wait, setup/copy, retries, per-shard time, whole-tree peak/pressure, and both lane durations.
+- [-] In disposable scratch on the 10-core/16 GiB M4, run matched sequential and admitted client lanes at the same SHA, inventory and cache condition; record capacity, ledger debits, fan-out, queue wait, setup/copy, retries, per-shard time, whole-tree peak/pressure, and both lane durations.
 - [x] Run the bounded synthetic-foreign-load plus queue/runner overlap comparison and the injected low-memory denial/re-admission proof; record the actual load.
-- [ ] Update `scripts/sanad_dev/AGENTS.md` §12 and `docs/qa_maintenance/local_test_queue_qa.md` with the evidence and the final numbers.
+- [-] Update `scripts/sanad_dev/AGENTS.md` §12 and `docs/qa_maintenance/local_test_queue_qa.md` with the evidence and the final numbers.
 
 ### G4 — Verification and delivery (15–30 min)
-- [ ] Bounded analyzer, focused tests through `sanad-dev test`, `git diff --check`.
-- [ ] Merge the latest `plan/142-agentic-workflow`, rerun checks, move only this task file to `docs/plans/tasks/done/`, update `docs/llms.txt`, push the branch to the allowed remote.
+- [-] Bounded analyzer, focused tests through `sanad-dev test`, `git diff --check`.
+- [-] Merge the latest `plan/142-agentic-workflow`, rerun checks, move only this task file to `docs/plans/tasks/done/`, update `docs/llms.txt`, push the branch to the allowed remote.
 
 ## Acceptance Criteria
 
-- [ ] Given four shards are safely granted on the M4, when the full client lane runs, then it finishes at the ~300 s target and passes at ≤330 s with full coverage, complete reports, no build race and no pressure-induced thrash; 360 s is diagnostic only.
-- [ ] Given a loaded or memory-constrained machine, when admission runs, then it grants fewer runs and the lane remains correct rather than faster at the cost of build corruption.
-- [ ] Given queue and runner contenders, then both admit from the same ledger and neither exceeds the combined budget; a queue job does not starve behind small runner grants.
-- [ ] Given `--limit 3` with budget for one, then one runner workload runs and peers wait; given budget for four with limit 2, then two run.
-- [ ] Given the admitted lane, then its results still refer to original relative test files and the candidate SHA, and promotion semantics are unchanged.
-- [ ] Given the evidence, then matched sequential and admitted runs at the same SHA/inventory/cache condition are recorded with capacity, fan-out, queue wait, setup/copy, per-shard time and whole-tree peak.
+- [-] Given four shards are safely granted on the M4, when the full client lane runs, then it finishes at the ~300 s target and passes at ≤330 s with full coverage, complete reports, no build race and no pressure-induced thrash; 360 s is diagnostic only.
+- [-] Given a loaded or memory-constrained machine, when admission runs, then it grants fewer runs and the lane remains correct rather than faster at the cost of build corruption.
+- [-] Given queue and runner contenders, then both admit from the same ledger and neither exceeds the combined budget; a queue job does not starve behind small runner grants.
+- [-] Given `--limit 3` with budget for one, then one runner workload runs and peers wait; given budget for four with limit 2, then two run.
+- [-] Given the admitted lane, then its results still refer to original relative test files and the candidate SHA, and promotion semantics are unchanged.
+- [-] Given the evidence, then matched sequential and admitted runs at the same SHA/inventory/cache condition are recorded with capacity, fan-out, queue wait, setup/copy, per-shard time and whole-tree peak.
 
 ## Definition of Done
 
-- [ ] Focused tests through `sanad-dev test`; analyzer clean; `git diff --check` clean.
-- [ ] Evidence recorded in the QA doc, contracts updated, no live runtime restarted or foreign process signaled.
-- [ ] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+- [-] Focused tests through `sanad-dev test`; analyzer clean; `git diff --check` clean.
+- [-] Evidence recorded in the QA doc, contracts updated, no live runtime restarted or foreign process signaled.
+- [-] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
 
 ## Follow-ups
 
 - Cross-job cache retention in the queue candidate, test packing, and timing-weighted shard balancing if measured stragglers justify them.
+
+> Archived before the closed-gates guard. Items marked `[-]` were not ticked when this file was
+> archived; the mark records that, not that they were done.

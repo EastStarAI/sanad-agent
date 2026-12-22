@@ -208,7 +208,7 @@ overlap and inflate under host load. Every recorded measurement in
   cannot be preserved without an incompatible rewrite or a new production test
   hook, so the file was left unchanged and the helper-only test at `:2039` was
   not substituted.
-- [ ] Follow-up (out of this branch): decide whether a clock/transport seam is
+- [-] Follow-up (out of this branch): decide whether a clock/transport seam is
   worth the production-test-hook cost for the fake VM harness.
 
 ### G8 — D1 executable move-only manifest
@@ -217,7 +217,7 @@ overlap and inflate under host load. Every recorded measurement in
   metadata/fixture dependency; each recorded as **Move** per
   `test-pruning.md:9-18`). Skipped conversation-area files are listed as
   follow-up D1b, not deleted.
-- [ ] For every pack gate below: capture per-pack before/after discovery (full
+- [-] For every pack gate below: capture per-pack before/after discovery (full
   test names and counts, including skips) from the affected sources and the
   pack, run only the affected sources/pack with external `TMPDIR`, and exercise
   the packed cases together in a second order (randomized order seed) to catch
@@ -398,7 +398,7 @@ Excluded because the conversations area is owned by the active session-list and
 `client/test/unit/utils/provider_route_label_test.dart`.
 
 ### G18 — Follow-up gate after 660c: C2 `--no-pub` on Client test commands
-- [ ] Not executed in this branch. After 660c lands on local `main`, re-anchor
+- [-] Not executed in this branch. After 660c lands on local `main`, re-anchor
   against it: add `--no-pub` to the Client **test** commands (shards and both
   Chrome attempt commands), not the shared base used by explicit `pub get` /
   `gen-l10n`; keep explicit dependency setup ordering; leave Agent `dart test`
@@ -410,7 +410,7 @@ Excluded because the conversations area is owned by the active session-list and
 - [x] Focused before/after runs and gate measurements recorded in
   `docs/qa_maintenance/test_suite_performance_qa.md` under the measurement
   contract (C3a–C3c repeated, D1 discovery/count/timing table, R1/R2/D2 proofs).
-- [ ] Coordinator diagnostic job NOT ENQUEUED — pending coordinator. Writer is
+- [-] Coordinator diagnostic job NOT ENQUEUED — pending coordinator. Writer is
   in LOCAL MODE and cannot enqueue; no full suite/lane was run and the QA doc
   marks the final queue comparison as non-claimed, with remaining top cause
   stated from the G0 baseline.
@@ -499,7 +499,7 @@ findings (`/Users/ahmedattia/.sanad-delegate/runs/live-tooling/batch-20261215-p1
   named pack (or recorded as follow-up if it is conversation-owned), with
   before/after discovery names/counts, second-order verification, and Move
   disposition evidence.
-- [ ] `docs/qa_maintenance/test_suite_performance_qa.md` holds the G0 baseline,
+- [-] `docs/qa_maintenance/test_suite_performance_qa.md` holds the G0 baseline,
   the measurement contract, per-gate before/after numbers, and the final
   diagnostic/baseline comparison and remaining top cause (final diagnostic
   comparison stays pending coordinator; unmeasured fields marked not claimed).
@@ -517,7 +517,7 @@ findings (`/Users/ahmedattia/.sanad-delegate/runs/live-tooling/batch-20261215-p1
   updated with baseline, measurement contract, and before/after numbers.
 - [x] `docs/llms.txt` updated if a documentation page is added or moved.
 - [x] Task plan moved to `docs/plans/tasks/done/test-speed-and-pruning.md`.
-- [ ] Coordinator diagnostic job NOT ENQUEUED — pending coordinator (absence
+- [-] Coordinator diagnostic job NOT ENQUEUED — pending coordinator (absence
   recorded as a marked, non-claimed result in the QA doc and final report).
 
 ## Current status
@@ -530,3 +530,6 @@ packs) → G18 follow-up (after 660c, not this branch) → G19 → G20 review fi
 Each gate is verified against its focused files/pack and the owning package
 analyzer before commit; each gate-closing commit is backed up with
 `git push gitlab chore/test-speed-pruning` (warning on failure, not a stop).
+
+> Archived before the closed-gates guard. Items marked `[-]` were not ticked when this file was
+> archived; the mark records that, not that they were done.
