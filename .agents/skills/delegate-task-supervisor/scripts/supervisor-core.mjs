@@ -22,6 +22,7 @@
 //
 // Nothing here knows a command name, so every other script may import it.
 
+import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -508,6 +509,31 @@ export function processIsAlive(pid) {
   try {
     process.kill(pid, 0);
     return true;
+  } catch {
+    return false;
+  }
+}
+
+// A group id is reusable once its last member exits: it belongs to the attempt
+// only while its oldest member began with it (2s covers spawn-to-record, the
+// old take-over tolerance). An unverifiable group (Windows, empty, no start) is
+// never ownership, so callers refuse or signal nothing instead of trusting it.
+export function groupBelongsToAttempt(pgid, startedAt) {
+  const group = Number(pgid);
+  const recorded = parseIsoMillis(startedAt);
+  if (process.platform === 'win32' || !Number.isInteger(group) || group <= 1 || recorded == null) return false;
+  try {
+    const listing = execFileSync('ps', ['-A', '-o', 'pgid=,lstart='], {
+      encoding: 'utf8',
+      env: { ...process.env, LC_ALL: 'C' },
+      stdio: ['ignore', 'pipe', 'ignore'],
+    });
+    const starts = listing.split(/\r?\n/)
+      .map((line) => /^\s*(\d+)\s+(.+)$/.exec(line))
+      .filter((match) => match && Number(match[1]) === group)
+      .map((match) => Date.parse(match[2]))
+      .filter(Number.isFinite);
+    return starts.length > 0 && Math.min(...starts) <= recorded + 2000;
   } catch {
     return false;
   }

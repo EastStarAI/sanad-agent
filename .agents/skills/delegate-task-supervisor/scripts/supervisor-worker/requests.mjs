@@ -25,6 +25,7 @@ import { basename, isAbsolute, join, resolve } from 'node:path';
 import { TERMINAL_STATUSES } from '../supervisor-events.mjs';
 import {
   effectiveTaskArgs,
+  groupBelongsToAttempt,
   parseIsoMillis,
   publicTask,
   routeArguments,
@@ -210,12 +211,16 @@ function replaceBriefArgument(args, briefPath) {
     // worker running after the cancel was reported as delivered.
     const signalled = child ? signalTaskProcess(state, child, 'SIGTERM') : null;
     if (signalled) {
+      // Attempt-scoped like the signal that armed it: never target a later attempt.
+      const attempt = state.attempt ?? 1;
+      const group = Number(state.pgid);
+      const groupStartedAt = state.startedAt ?? null;
       const timer = setTimeout(() => {
         if (ctx.settled.has(id)) return;
-        const current = ctx.manifest.tasks[id] ?? null;
+        if ((ctx.manifest.tasks[id]?.attempt ?? 1) !== attempt || !groupBelongsToAttempt(group, groupStartedAt)) return;
         // Same target for the forced kill: the group, not the leader that may
         // already be gone while its members ignore SIGTERM.
-        signalTaskProcess(current, ctx.children.get(id) ?? null, 'SIGKILL');
+        signalTaskProcess({ pgid: group }, ctx.children.get(id) ?? null, 'SIGKILL');
       }, ctx.cancelForceKillMs);
       if (typeof timer.unref === 'function') timer.unref();
       ctx.forceKillTimers.set(id, timer);
@@ -266,6 +271,14 @@ function replaceBriefArgument(args, briefPath) {
       return {
         ok: false,
         error: `task ${id} still has a live worker process (pid ${workerPid}); stop it before continuing`,
+      };
+    }
+    // The group is the second owner of this task id: a wrapper may exit while
+    // its group lives on. A number that fails the trace is a reused stranger id.
+    if (groupBelongsToAttempt(state.pgid, state.startedAt)) {
+      return {
+        ok: false,
+        error: `task ${id} still has a live process group (pgid ${state.pgid}) from attempt ${state.attempt ?? 1}; stop it before continuing`,
       };
     }
     if (state.pid != null) {
@@ -367,6 +380,8 @@ function replaceBriefArgument(args, briefPath) {
     ctx.settled.delete(id);
     ctx.transition(task, 'queued', {
       pid: null,
+      // The next attempt gets its own group.
+      pgid: null,
       startedAt: null,
       finishedAt: null,
       exitCode: null,
