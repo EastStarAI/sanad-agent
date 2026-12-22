@@ -287,21 +287,19 @@ void main() {
     expect(state.db.select('SELECT 1').isNotEmpty, isTrue);
   });
 
-  test('suspended checkpoint decisions retry a busy write under the boundary', () {
+  test('suspended checkpoint writes retry a busy write under the boundary', () {
     final repo = SuspendedCheckpointRepository(state);
-    repo.saveSuspendedCheckpoint(
-      SuspendedCheckpoint(
-        checkpointId: 'ckpt-lock-1',
-        sessionId: 'sess-lock-1',
-        requestId: 'req-lock-1',
-        toolCallId: 'call-lock-1',
-        toolName: 'shell_exec',
-        status: 'awaiting_permission',
-        toolArguments: const {'command': 'ls'},
-        permissionPayload: const {'type': 'shell'},
-        createdAt: DateTime.utc(2026, 1, 1),
-        updatedAt: DateTime.utc(2026, 1, 1),
-      ),
+    final checkpoint = SuspendedCheckpoint(
+      checkpointId: 'ckpt-lock-1',
+      sessionId: 'sess-lock-1',
+      requestId: 'req-lock-1',
+      toolCallId: 'call-lock-1',
+      toolName: 'shell_exec',
+      status: 'awaiting_permission',
+      toolArguments: const {'command': 'ls'},
+      permissionPayload: const {'type': 'shell'},
+      createdAt: DateTime.utc(2026, 1, 1),
+      updatedAt: DateTime.utc(2026, 1, 1),
     );
     state.db.execute('PRAGMA busy_timeout = 50');
 
@@ -322,6 +320,16 @@ void main() {
       }
     }
 
+    contend(() => repo.saveSuspendedCheckpoint(checkpoint));
+    expect(repo.getSuspendedCheckpointByRequestId('req-lock-1'), isNotNull);
+    contend(() => repo.deleteSuspendedCheckpointByToolCallId('call-lock-1'));
+    expect(repo.getSuspendedCheckpointByRequestId('req-lock-1'), isNull);
+
+    repo.saveSuspendedCheckpoint(checkpoint);
+    contend(() => repo.deleteSuspendedCheckpointsForSession('sess-lock-1'));
+    expect(repo.getSuspendedCheckpointByRequestId('req-lock-1'), isNull);
+
+    repo.saveSuspendedCheckpoint(checkpoint);
     final claimed = contend(
       () => repo.claimSuspendedCheckpointDecision(
         requestId: 'req-lock-1',
@@ -337,11 +345,7 @@ void main() {
     contend(() => repo.deleteSuspendedCheckpointByRequestId('req-lock-1'));
 
     expect(claimed, isTrue, reason: 'the conditional claim keeps its result');
-    expect(waits, const [
-      Duration(milliseconds: 50),
-      Duration(milliseconds: 50),
-      Duration(milliseconds: 50),
-    ]);
+    expect(waits, List.filled(6, const Duration(milliseconds: 50)));
     expect(repo.getSuspendedCheckpointByRequestId('req-lock-1'), isNull);
   });
 

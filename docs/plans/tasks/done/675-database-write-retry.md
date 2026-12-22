@@ -68,8 +68,10 @@ Decision 3 is superseded by the owner's rework decision (2026-12-22):
   conditional claim and its `updatedRows` result.
 - "Original error" means the native exception of the **last** failed `BEGIN`,
   never an earlier attempt's exception.
-- Other turn-path autocommit writes found by the sweep are inventoried in the
-  delivery report; only the named ones change here.
+- The reviewer confirmed three more autocommit checkpoint writes on the turn
+  path (save before interactive input, delete after a tool result, and delete
+  for the session on Stop/send-now) and put them under the same boundary.
+  The notice repository remains with card 63.
 
 ## Gates
 

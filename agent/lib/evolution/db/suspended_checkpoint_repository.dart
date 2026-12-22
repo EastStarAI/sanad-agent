@@ -14,7 +14,9 @@ class SuspendedCheckpointRepository {
 
   void saveSuspendedCheckpoint(SuspendedCheckpoint checkpoint) {
     final row = checkpoint.toRow();
-    final stmt = _db.prepare('''
+    SqliteTransaction.joinOrRun(_db, () {
+      _db.execute(
+        '''
       INSERT INTO suspended_checkpoints (
         checkpoint_id,
         session_id,
@@ -39,21 +41,22 @@ class SuspendedCheckpointRepository {
         permission_payload = excluded.permission_payload,
         resolved_decision = excluded.resolved_decision,
         updated_at = excluded.updated_at;
-    ''');
-    stmt.execute([
-      row['checkpoint_id'],
-      row['session_id'],
-      row['request_id'],
-      row['tool_call_id'],
-      row['tool_name'],
-      row['status'],
-      row['tool_arguments'],
-      row['permission_payload'],
-      row['resolved_decision'],
-      row['created_at'],
-      row['updated_at'],
-    ]);
-    stmt.dispose();
+    ''',
+        [
+          row['checkpoint_id'],
+          row['session_id'],
+          row['request_id'],
+          row['tool_call_id'],
+          row['tool_name'],
+          row['status'],
+          row['tool_arguments'],
+          row['permission_payload'],
+          row['resolved_decision'],
+          row['created_at'],
+          row['updated_at'],
+        ],
+      );
+    });
   }
 
   SuspendedCheckpoint? getSuspendedCheckpointByRequestId(String requestId) {
@@ -125,9 +128,11 @@ class SuspendedCheckpointRepository {
   }
 
   void deleteSuspendedCheckpointByToolCallId(String toolCallId) {
-    _db.execute('DELETE FROM suspended_checkpoints WHERE tool_call_id = ?', [
-      toolCallId,
-    ]);
+    SqliteTransaction.joinOrRun(_db, () {
+      _db.execute('DELETE FROM suspended_checkpoints WHERE tool_call_id = ?', [
+        toolCallId,
+      ]);
+    });
   }
 
   /// Deletes every checkpoint of [sessionId].
@@ -137,8 +142,10 @@ class SuspendedCheckpointRepository {
   /// projection would keep reporting `pending_permission_request` for a
   /// session that is already stopped.
   void deleteSuspendedCheckpointsForSession(String sessionId) {
-    _db.execute('DELETE FROM suspended_checkpoints WHERE session_id = ?', [
-      sessionId,
-    ]);
+    SqliteTransaction.joinOrRun(_db, () {
+      _db.execute('DELETE FROM suspended_checkpoints WHERE session_id = ?', [
+        sessionId,
+      ]);
+    });
   }
 }
