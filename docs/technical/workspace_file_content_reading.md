@@ -28,16 +28,16 @@ the envelope:
    is refused as ambiguous because it is a path identity, not a registered
    workspace;
 4. the workspace id must resolve through the daemon's trusted-workspace lookup
-   to a root that canonicalizes. In production that lookup is
-   `WorkspacePolicyStore.resolveBinding`
-   (`agent/lib/capabilities/permissions/workspace_policy_store.dart`), which
-   returns null for an unknown or unregistered record and resolves only the
-   registered path.
+   to a root that canonicalizes. Explicit registration by the owner in the
+   Client or CLI is the trust decision; there is no second trust flag.
 
-A null registration, a missing folder or an unreadable root is
-`workspace_unavailable`, refused before any file I/O. There is no separate trust
-flag, and the workspace record's path is never a fallback. No model or turn
-state is consulted, no approval is raised and no session state is written.
+An unknown id, missing folder or unreadable root is `workspace_unavailable`.
+Legacy migration can register session paths without an explicit owner action
+(`agent/lib/evolution/db/migrations/workspace_identity_migration.dart:138–188`).
+`WorkspacePolicyStore.resolveBinding` does not distinguish those records, so
+727 must not wire it directly until their provenance is resolved. There is no
+fallback to the workspace record's path, model policy or turn state, and no
+approval or session mutation.
 
 ## Static confinement
 
@@ -50,11 +50,12 @@ The wire path is workspace-relative. Before any bytes:
   `followLinks: false`: a link is refused, intermediate components must be
   directories, the last must be a regular file (a FIFO, socket or device is
   `not_a_regular_file`);
-- a path whose first segment is `.sanad`, or that resolves under one of the
-  protected roots (default: the Sanad state home), is `protected_path`;
-  protected roots are compared canonically, so an alias of the same location
-  matches;
-- the walked path must stay inside the canonical root;
+- the walked path is canonicalized before open and must stay inside the
+  canonical workspace root;
+- the canonical target is refused as `protected_path` if it is within the
+  workspace's `.sanad` or a canonical protected root (default: Sanad state
+  home). These names are case-folded on all volumes to avoid relying on the
+  mount's case sensitivity;
 - one best-effort recheck after the read compares the resolved path and the
   size, modification and change time of the file; a visible difference is
   refused.
@@ -97,11 +98,16 @@ model tool and this reader share the same line rules:
 `extractLines` keeps the model's exact output including the total line count,
 while `extractPage` skips that count.
 
-`revision` is the path plus size, modification and change time of the file the
+`revision` is the path plus size and the full Dart `FileStat` precision of the
+modification and change times of the file the
 page was read from; a request that carries `expected_revision` is refused
 `stale_revision` when the file moved on.
 
 ## Redaction and refusals
+
+The shared env redactor processes the whole file once per page, before slicing,
+so multiline state crosses page boundaries. The admitted input stays capped at
+10 MiB.
 
 - A project environment file (`.env`, `.envrc`, `*.env`, `.env.*`, exact
   templates exempt) is redacted with the shared `ProjectEnvRedactor` before

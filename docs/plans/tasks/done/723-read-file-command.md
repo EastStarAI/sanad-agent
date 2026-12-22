@@ -36,7 +36,13 @@ authorizing the caller (not the model) and enforcing one file-content policy.
   registered to that session and trusted. The model's permission mode neither
   grants nor blocks this command: no approval prompt is raised, no session state
   is mutated, and no external-root grant or full-access mode is inherited. No
-  new policy engine.
+  new policy engine. An explicit registration by the owner in the Client or CLI
+  is the trust decision; no second flag is planned. Unknown ids and unavailable
+  roots are refused. Registration alone is not yet proof: the legacy workspace
+  identity migration can register session paths without an owner action
+  (`agent/lib/evolution/db/migrations/workspace_identity_migration.dart:138–188`).
+  Do not enable 727 on a lookup that also admits those records until their
+  provenance is resolved.
 - **Path identity.** Workspace-relative on the wire. Before bytes or metadata,
   static confinement of a regular file: refuse symlinks/reparse points,
   traversal, out-of-workspace paths, special files and protected Agent state,
@@ -44,7 +50,8 @@ authorizing the caller (not the model) and enforcing one file-content policy.
   Agent: no operating-system-bound open, no snapshot guarantee, and hard links
   or swaps by a program with the owner's own rights are a written limit. Refuse
   where static policy cannot be enforced.
-- **Secrets.** Apply the shared `.env` redaction before paging; refuse known
+- **Secrets.** Apply the shared `.env` redaction to the whole capped file once
+  per page, before slicing; refuse known
   private-key and credential files. Filename rules alone are not a guarantee:
   content is never logged, persisted or published to history; replies are
   private and request-correlated.

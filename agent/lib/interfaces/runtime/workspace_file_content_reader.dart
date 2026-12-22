@@ -110,11 +110,8 @@ class WorkspaceFileContent {
 /// Resolves the root of a registered, trusted workspace, or null when the
 /// daemon holds no trusted registration for [workspaceId].
 ///
-/// Production backs this with `WorkspacePolicyStore.resolveBinding`
-/// (`agent/lib/capabilities/permissions/workspace_policy_store.dart`), which
-/// returns null for an unknown or unregistered record and resolves only the
-/// registered path. The reader adds no trust flag, and never falls back to a
-/// workspace record's path when this returns null.
+/// The caller supplies the daemon-owned lookup. A bare registration lookup is
+/// insufficient for legacy rows created by the workspace identity migration.
 typedef TrustedWorkspaceRoot = Future<String?> Function(String workspaceId);
 
 typedef SessionWorkspaceLookup = String? Function(String sessionId);
@@ -212,11 +209,6 @@ class WorkspaceFileContentReader {
     try {
       final root = await _authorizedRoot(workspaceId, caller);
       final relativePath = _normalizeRelativePath(path);
-      if (_isWorkspaceAgentState(relativePath)) {
-        throw const WorkspaceFileReadException(
-          WorkspaceFileReadErrorCode.protectedPath,
-        );
-      }
       if (WorkspaceFileContentPolicy.isCredentialFile(relativePath)) {
         throw const WorkspaceFileReadException(
           WorkspaceFileReadErrorCode.credentialFile,
@@ -376,9 +368,6 @@ class WorkspaceFileContentReader {
     return normalized;
   }
 
-  bool _isWorkspaceAgentState(String relativePath) =>
-      p.split(relativePath).first == '.sanad';
-
   /// A Windows drive prefix (`C:`) is rooted or drive-relative, never a
   /// workspace-relative name.
   static bool _hasDrivePrefix(String value) =>
@@ -420,20 +409,33 @@ class WorkspaceFileContentReader {
         );
       }
     }
-    await _refuseProtected(cursor);
-    if (!_isWithin(root, cursor)) {
+    final target = await File(cursor).resolveSymbolicLinks();
+    if (!p.isWithin(root, target)) {
       throw const WorkspaceFileReadException(
         WorkspaceFileReadErrorCode.outsideWorkspace,
       );
     }
-    return cursor;
+    // Fold protected names even on sensitive volumes; do not guess the mount's rules.
+    if (_isWithin(p.join(root, '.sanad').toLowerCase(), target.toLowerCase())) {
+      throw const WorkspaceFileReadException(
+        WorkspaceFileReadErrorCode.protectedPath,
+      );
+    }
+    await _refuseProtected(target.toLowerCase());
+    if (cursor.toLowerCase() != target.toLowerCase()) {
+      throw const WorkspaceFileReadException(
+        WorkspaceFileReadErrorCode.symlinkRefused,
+      );
+    }
+    return target;
   }
 
-  Future<void> _refuseProtected(String path) async {
+  Future<void> _refuseProtected(String foldedPath) async {
     for (final root in _protectedRoots()) {
       final trimmed = root.trim();
       if (trimmed.isEmpty) continue;
-      if (_isWithin(await _canonicalRoot(trimmed), path)) {
+      final canonical = await _canonicalRoot(trimmed);
+      if (_isWithin(canonical.toLowerCase(), foldedPath)) {
         throw const WorkspaceFileReadException(
           WorkspaceFileReadErrorCode.protectedPath,
         );
@@ -503,6 +505,7 @@ class WorkspaceFileContentReader {
     }
     final redacted =
         text != null && ProjectEnvRedactor.isProjectEnvFile(relativePath);
+    // shortcut: redact the whole capped file once per page; stream if the 10 MiB cap grows.
     final page = text == null
         ? null
         : WorkspaceFileContentPolicy.extractPage(
@@ -546,8 +549,8 @@ class WorkspaceFileContentReader {
   }
 
   static String _revision(String relativePath, FileStat stat) =>
-      '$relativePath|${stat.size}|${stat.modified.millisecondsSinceEpoch}|'
-      '${stat.changed.millisecondsSinceEpoch}';
+      '$relativePath|${stat.size}|${stat.modified.microsecondsSinceEpoch}|'
+      '${stat.changed.microsecondsSinceEpoch}';
 
   static Future<String> _canonicalRoot(String path) async {
     try {

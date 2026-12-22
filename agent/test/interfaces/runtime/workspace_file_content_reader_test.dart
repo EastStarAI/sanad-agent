@@ -231,6 +231,17 @@ void main() {
       });
     });
 
+    group('protected names', () {
+      test('refuses case variants of the workspace state directory', () async {
+        await harness.write('.SANAD/settings.json', '{}');
+        await expectLater(
+          harness.read(harness.buildReader(), '.SANAD/settings.json'),
+          _refusedWith(WorkspaceFileReadErrorCode.protectedPath),
+        );
+        expect(harness.opened, 0);
+      });
+    });
+
     group('bounded I/O', () {
       test('refuses a file over the read ceiling before opening it', () async {
         final file = File(harness.pathOf('huge.bin'));
@@ -427,6 +438,22 @@ void main() {
           _refusedWith(WorkspaceFileReadErrorCode.staleRevision),
         );
       });
+
+      test(
+        'revision retains the full available stat timestamp precision',
+        () async {
+          await harness.write('rev.txt', 'one');
+          final stat = await File(harness.pathOf('rev.txt')).stat();
+          final page = await harness.read(harness.buildReader(), 'rev.txt');
+          expect(
+            page.revision.split('|').skip(2),
+            [
+              stat.modified.microsecondsSinceEpoch,
+              stat.changed.microsecondsSinceEpoch,
+            ].map((time) => time.toString()),
+          );
+        },
+      );
 
       test('clips a long line and counts it separately', () async {
         await harness.write('long.txt', '${'x' * 3000}\nshort\n');
