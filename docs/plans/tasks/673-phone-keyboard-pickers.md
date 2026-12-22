@@ -1,0 +1,93 @@
+---
+base_branch: main
+merge_into: main
+size: S
+weight: 3
+estimate_lines: 140
+estimate_time: 2h
+estimate_rationale: "S by one mobile-only keyboard rule at three composer entry points plus one helper and docs; weight 3 by flipped widget tests, an existing desktop-parity suite to keep green, and a physical iOS/Android check no widget test can replace."
+---
+
+# Card 64 - hide the phone keyboard when a composer picker opens
+
+## Goal
+
+On Android and iOS, opening the thinking-level menu, the model picker, or the attachment source sheet from the composer hides the software keyboard; taps on the composer itself keep it. Desktop and web behaviour does not change.
+
+## Locked decisions and scope
+
+- The introducing change is `010d3aa6` (#571); `bf4da6a5` (#494) is not the cause (evidence: the study 64 report on the card).
+- The keyboard does not return when the picker closes; only an explicit composer tap raises it again (the #488 rule).
+- After a file is attached, focus returns as today: `attachFiles` requests focus, so the keyboard comes back once the native picker hands files over.
+- The fix is gated by `AppPlatform.isMobile`; web is not mobile (`kIsWeb` is excluded), so web keeps the desktop branch.
+- Keep #571's `requestFocus: false` on the covered mobile overlays and #571's `ComposerTapDismissRegion` classifier unchanged.
+- The dismissal is one reusable helper, `dismissComposerKeyboardForOverlay()`, called at each composer entry point, so any other composer overlay the owner later includes reuses the same call instead of a second rule.
+- In scope: thinking selector, composer model chip picker, attachment source sheet.
+- Out of scope: permission/workspace/agent menus, full-access and dictation dialogs, the remote workspace browser, the failed-turn picker (`turn_replay_actions.dart`), and whether `attachFiles` should re-request focus after a file is chosen. The owner is being asked whether the other composer overlays join now; a steer decides that.
+- Physical verification is the owner's iPhone check. This task runs no simulator, emulator, or device.
+
+## Gates
+
+### G0 - Discovery
+
+- [ ] Read `client/AGENTS.md` and the keyboard row of `client/lib/features/conversations/presentation/AGENTS.md`.
+- [ ] Confirm the lines to change still belong to `010d3aa6` (`git blame` / `git log -L` on `composer_container.dart`, `composer_model_chip.dart`, `route_thinking_mode_selector.dart`, `attachment_source_sheet.dart`).
+
+### G1 - Red tests first
+
+- [ ] Flip the three expectations in `client/test/widget/composer_tap_outside_focus_test.dart` (model `:377`, thinking `:402`, attachment `:531`) to `chatFocusNode.hasFocus == false` and `tester.testTextInput.hasAnyClients == false` while open and after close.
+- [ ] Add `after a picker closes, only an explicit composer tap raises the keyboard again`.
+- [ ] Run the file and record that the new expectations fail on current main because the input connection is still attached.
+
+### G2 - Implementation
+
+- [ ] Add `dismissComposerKeyboardForOverlay()` to `composer_helpers.dart`: mobile-only `FocusManager.instance.primaryFocus?.unfocus()`.
+- [ ] Call it in `composer_container.dart` `_handleAddAttachment` before `showAttachmentSourceSheet`.
+- [ ] Call it in `composer_model_chip.dart` `_openModelPicker` before `showDialog`, and in `conversation_input_composer.dart` `_showProviderSelection` before its `showDialog`.
+- [ ] Add `onOpened: AppPlatform.isMobile ? dismissComposerKeyboardForOverlay : null` to the thinking `PopupMenuButton` in `route_thinking_mode_selector.dart`.
+
+### G3 - Desktop and web parity
+
+- [ ] Keep `desktop outside pointer-down still dismisses through onTapOutside`, `desktop Send pointer-down unfocuses before dispatch exactly like main`, and `desktop model chip pointer-down unfocuses like main and still opens the dialog` green.
+- [ ] Keep `the card blank area keeps composer focus` and the mobile timeline tap/drag classifier tests green.
+- [ ] Confirm the new calls are unreachable when `AppPlatform.isMobile` is false, and state in the report that web shares that branch (no chrome run by default).
+
+### G4 - Documentation
+
+- [ ] Update the keyboard row of `client/lib/features/conversations/presentation/AGENTS.md`: the model/thinking/attachment overlays now dismiss the IME on mobile; the rest keep the live connection.
+- [ ] Update `docs/qa_maintenance/new_conversation_composer_app_bar_qa.md` rows 84 and 86 and the `composer_tap_outside_focus_test.dart` automated-coverage line.
+- [ ] Update `docs/llms.txt` only if a page is added or renamed.
+
+### G5 - Verification and owner check
+
+- [ ] `fvm flutter analyze` in `client/` is clean.
+- [ ] `sanad-dev test test/widget/composer_tap_outside_focus_test.dart` passes.
+- [ ] Owner's iPhone check (recorded on the card): keyboard hides on open, surfaces are not covered, it stays hidden on close, field tap restores it, iOS interactive pull still works, Android back closes without restoring.
+
+## Acceptance Criteria
+
+- [ ] Given the mobile composer holds focus, when the thinking selector opens, then the `EditableText` input connection is closed and the menu is not behind the keyboard.
+- [ ] Given the mobile composer holds focus, when the model picker opens, then the input connection is closed and the keyboard is hidden.
+- [ ] Given the mobile composer holds focus, when the attachment source sheet opens, then the input connection is closed and the sheet is fully visible.
+- [ ] Given a picker was opened and then closed without a selection, when nothing else is tapped, then focus and the keyboard stay down; tapping the composer field raises them again.
+- [ ] Given desktop or web, when the same controls are used, then behaviour is identical to main: pointer-down `onTapOutside` dismissal, default route focus, no `TextFieldTapRegion` on the composer.
+- [ ] Given Send, Stop, the dictation mic, a non-overlay chip, or the card blank area is tapped on mobile, then the keyboard stays up.
+- [ ] The analyzer is clean and the targeted widget test file passes.
+
+## Definition of Done
+
+- [ ] All acceptance criteria checked with evidence.
+- [ ] No change outside the three brief surfaces; any adjacent finding is a one-line follow-up.
+- [ ] `client/AGENTS.md`-owned docs updated as in G4 (code and docs in the same change).
+- [ ] Desktop parity tests unchanged and green; no mobile gate removed.
+- [ ] Owner's iPhone check recorded on the card.
+- [ ] Task file moved from `docs/plans/tasks/` to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---|---|---|---|
+
+Roles with no seat in this task: browser, issue writer (out of scope).
+
+Estimate vs actual: time -; lines -; weight -; review rounds -
