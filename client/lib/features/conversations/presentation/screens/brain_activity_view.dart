@@ -10,6 +10,7 @@ import 'package:sanad_client/features/conversations/domain/diagnostics/conversat
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_visual_state.dart';
 import 'package:sanad_client/features/home/presentation/widgets/new_chat_view.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input_panel.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/pinned_interactive_cards.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_tap_dismiss_region.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_bar.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_tile.dart';
@@ -1091,7 +1092,8 @@ class _BrainActivityViewState extends State<BrainActivityView>
       child: Container(
         color: Colors.transparent,
         padding: ConversationTimelineGeometry.outerPadding,
-        child: Stack(
+        child: LayoutBuilder(
+          builder: (context, viewportConstraints) => Stack(
           children: [
             Positioned.fill(
               child: !_hasMeasuredComposer || _timelineItems.isEmpty
@@ -1241,6 +1243,11 @@ class _BrainActivityViewState extends State<BrainActivityView>
                                   ),
                                 ),
                               ),
+                            PinnedInteractiveCards(
+                              maxHeight: PinnedInteractiveCards.maxHeightFor(
+                                viewportConstraints.maxHeight,
+                              ),
+                            ),
                             ConversationInputPanel(
                               onSendMessage: _handleSendMessage,
                               onStop: widget.onStop == null ? null : _handleStopRequested,
@@ -1255,6 +1262,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
               ),
             ),
           ],
+        ),
         ),
       ),
     );
@@ -1322,9 +1330,15 @@ class _BrainActivityViewState extends State<BrainActivityView>
         );
     final canReplay = !widget.hasNewerHistory && event.isReplayableRootTurn;
     final canFork = event.isForkableFinalAnswer;
-    return BlocSelector<ConversationInputCubit, ConversationInputState, String?>(
-      selector: (state) => state.pendingSuspendedRequest?.toolName,
-      builder: (context, pendingToolName) => EventTile(
+    return BlocSelector<ConversationInputCubit, ConversationInputState, ToolWaitingIndicator>(
+      selector: (state) {
+        if (event.status != EventStatus.running ||
+            !state.effectivePendingSuspendedRequests.any((r) => r.toolName == event.toolName)) {
+          return ToolWaitingIndicator.none;
+        }
+        return event.toolName == 'system_ask_user' ? ToolWaitingIndicator.question : ToolWaitingIndicator.permission;
+      },
+      builder: (context, waitingIndicator) => EventTile(
         key: ValueKey(event.id),
         event: event,
         streamRevealBypassed: _reveal.isAssistantStreamBypassed(event),
@@ -1332,9 +1346,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
         sessionId: widget.sessionId,
         viewImageMediaLoader: widget.viewImageMediaLoader,
         userAttachmentMediaLoader: widget.userAttachmentMediaLoader,
-        waitingIndicator: event.status == EventStatus.running && pendingToolName == event.toolName
-            ? (event.toolName == 'system_ask_user' ? ToolWaitingIndicator.question : ToolWaitingIndicator.permission)
-            : ToolWaitingIndicator.none,
+        waitingIndicator: waitingIndicator,
         isExpanded: _isEventExpanded(event),
         onToggleExpanded: (expanded) {
           _explicitlyInteractedEventIds.add(event.id);

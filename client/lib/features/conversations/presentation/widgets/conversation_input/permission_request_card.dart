@@ -137,13 +137,15 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
           children: [
             Icon(Icons.shield_outlined, size: 16, color: colorScheme.tertiary),
             const SizedBox(width: 8),
-            Text(
-              presentation.title,
-              style: AppTypography.text(
-                context,
-                color: colorScheme.onSurface,
-                fontSize: 15,
-                fontWeight: FontWeight.w600,
+            Expanded(
+              child: Text(
+                presentation.title,
+                style: AppTypography.text(
+                  context,
+                  color: colorScheme.onSurface,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ],

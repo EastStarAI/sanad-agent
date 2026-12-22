@@ -194,22 +194,27 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Row(
-              children: [
-                Icon(Icons.help_outline, size: 16, color: colorScheme.secondary),
-                const SizedBox(width: 8),
-                Text(
-                  AppLocalizations.of(context)!.clarifyingQuestionHeader(
-                    _currentQuestionIndex + 1,
-                    questionsList.length,
+            Expanded(
+              child: Row(
+                children: [
+                  Icon(Icons.help_outline, size: 16, color: colorScheme.secondary),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      AppLocalizations.of(context)!.clarifyingQuestionHeader(
+                        _currentQuestionIndex + 1,
+                        questionsList.length,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.text(context,
+                        color: colorScheme.onSurface,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ),
-                  style: AppTypography.text(context,
-                    color: colorScheme.onSurface,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
             TextButton(
               key: const Key('dismiss_all_clarifying_questions_btn'),

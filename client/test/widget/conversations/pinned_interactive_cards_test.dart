@@ -1,0 +1,344 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
+import 'package:sanad_client/features/conversations/domain/models/session.dart';
+import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
+import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/conversation_visual_state.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
+import 'package:sanad_client/features/conversations/presentation/screens/brain_activity_view.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
+
+import '../../helpers/fake_conversation_repository.dart';
+import '../../helpers/fake_device_preferences_repository.dart';
+import '../../helpers/fake_device_repository.dart';
+import '../../helpers/fake_socket.dart';
+import '../../helpers/pump_app.dart';
+
+class _TestSessionMessagesCubit extends SessionMessagesCubit {
+  _TestSessionMessagesCubit({
+    required super.agentCubit,
+    required super.sessionCubit,
+    required super.conversationRepository,
+    required super.preferencesRepository,
+  });
+
+  void emitState(SessionMessagesState next) => emit(next);
+}
+
+void main() {
+  late FakeSanadSocketService socket;
+  late FakeDeviceRepository agentRepository;
+  late FakeDeviceClientRegistry agentClientRegistry;
+  late TestDeviceCubit agentCubit;
+  late DeviceCapabilitiesStore capabilities;
+  late FakeConversationRepository conversationRepository;
+  late SessionCubit sessionCubit;
+  late _TestSessionMessagesCubit sessionMessagesCubit;
+  late ConversationInputCubit inputCubit;
+  late DeviceConfig agent;
+  late StreamController<List<CanonicalEvent>> messagesController;
+
+  DeviceSuspendedRequest permissionRequest({String id = 'perm-1', DateTime? createdAt}) => DeviceSuspendedRequest(
+    requestId: id,
+    sessionId: 'session-1',
+    toolName: 'shell_execute',
+    permissionClass: 'shell_execution',
+    scope: 'once',
+    workspaceId: 'ws-1',
+    workspaceName: 'repo',
+    workspacePath: '/repo',
+    toolInput: {'command': 'echo $id'},
+    tool: const {'name': 'shell_execute'},
+    createdAt: createdAt,
+  );
+
+  DeviceSuspendedRequest questionRequest({String id = 'ask-1', DateTime? createdAt}) => DeviceSuspendedRequest(
+    requestId: id,
+    sessionId: 'session-1',
+    toolName: 'system_ask_user',
+    permissionClass: 'clarification',
+    scope: 'session',
+    workspaceId: 'ws-1',
+    workspaceName: 'repo',
+    workspacePath: '/repo',
+    toolInput: {
+      'questions': [
+        {
+          'question': 'Which mode?',
+          'options': ['Fast', 'Safe'],
+        },
+      ],
+    },
+    tool: const {'name': 'system_ask_user'},
+    createdAt: createdAt,
+  );
+
+  DeviceSuspendedRequest secretRequest({String id = 'sec-1', DateTime? createdAt, int fieldCount = 1}) =>
+      DeviceSuspendedRequest(
+        requestId: id,
+        sessionId: 'session-1',
+        toolName: DeviceSuspendedRequest.secretRequestToolName,
+        permissionClass: 'secret_request',
+        scope: 'once',
+        workspaceId: 'ws-1',
+        workspaceName: 'repo',
+        workspacePath: '/repo',
+        toolInput: {
+          'reason': 'Need credentials for deploy',
+          'fields': [
+            for (var i = 0; i < fieldCount; i++)
+              {'name': 'TOKEN_$i', 'label': 'API Token $i', 'masked': true, 'required': true},
+          ],
+        },
+        tool: const {'name': DeviceSuspendedRequest.secretRequestToolName},
+        createdAt: createdAt,
+      );
+
+  setUp(() {
+    socket = FakeSanadSocketService()..setConnected(true);
+    agentRepository = FakeDeviceRepository();
+    agentClientRegistry = FakeDeviceClientRegistry();
+    agentCubit = TestDeviceCubit(
+      socketService: socket,
+      agentRepository: agentRepository,
+      agentClientRegistry: agentClientRegistry,
+    );
+    final resolver = createTestResolver(cloudSocket: socket, localSocket: socket);
+    capabilities = DeviceCapabilitiesStore(resolver);
+    conversationRepository = FakeConversationRepository();
+    agent = DeviceConfig(id: 'agent-1', name: 'SanadAgent', isOnline: true);
+    agentRepository.seedAgents([agent], activeAgentId: agent.id);
+    agentCubit.emitState(DeviceActive(activeAgent: agent, agents: [agent]));
+    sessionCubit = SessionCubit(
+      agentCubit: agentCubit,
+      socketService: socket,
+      conversationRepository: conversationRepository,
+    );
+    sessionMessagesCubit = _TestSessionMessagesCubit(
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      conversationRepository: conversationRepository,
+      preferencesRepository: FakeDevicePreferencesRepository(),
+    );
+    inputCubit = ConversationInputCubit(messagesCubit: sessionMessagesCubit);
+    messagesController = StreamController<List<CanonicalEvent>>.broadcast();
+    final session = Session(
+      id: 'session-1',
+      title: 'Session 1',
+      deviceId: agent.id,
+      model: 'm1',
+      modelProvider: 'p1',
+      createdAt: DateTime.utc(2026, 12, 22),
+      updatedAt: DateTime.utc(2026, 12, 22),
+    );
+    conversationRepository.seedSessions(agent, [session]);
+  });
+
+  tearDown(() async {
+    await messagesController.close();
+    await inputCubit.close();
+    await sessionMessagesCubit.close();
+    await sessionCubit.close();
+    await agentCubit.close();
+    capabilities.dispose();
+    await conversationRepository.dispose();
+    socket.dispose();
+  });
+
+  Future<void> pumpView(
+    WidgetTester tester, {
+    required List<CanonicalEvent> initialMessages,
+    List<DeviceSuspendedRequest> pending = const [],
+    Locale locale = const Locale('en'),
+    Size size = const Size(1280, 800),
+    ValueChanged<String>? onSendMessage,
+  }) async {
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+
+    sessionMessagesCubit.emitState(
+      SessionMessagesState(
+        activeSessionId: 'session-1',
+        messages: initialMessages,
+        nextMessageProviderId: 'p1',
+        nextMessageModel: 'm1',
+        pendingSuspendedRequest: pending.firstOrNull,
+        pendingSuspendedRequests: pending,
+      ),
+    );
+    await pumpTestApp(
+      tester,
+      locale: locale,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      conversationInputCubit: inputCubit,
+      capabilities: capabilities,
+      child: BrainActivityView(
+        sessionId: 'session-1',
+        visualState: ConversationVisualState.activeSession,
+        messagesStream: messagesController.stream,
+        initialMessages: initialMessages,
+        onSendMessage: (text, {intent = MessageDeliveryIntent.auto, sendStamp}) => onSendMessage?.call(text),
+      ),
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+
+  final sampleMessages = [
+    CanonicalEvent(
+      id: 'u1',
+      kind: EventKind.userMessage,
+      status: EventStatus.done,
+      timestamp: DateTime.utc(2026, 12, 22, 10),
+      sessionId: 'session-1',
+      text: 'Run task',
+    ),
+    CanonicalEvent(
+      id: 't1',
+      kind: EventKind.toolCall,
+      status: EventStatus.running,
+      timestamp: DateTime.utc(2026, 12, 22, 10, 0, 1),
+      sessionId: 'session-1',
+      tool: const {'name': 'shell_execute', 'input': {'command': 'echo perm-1'}},
+    ),
+  ];
+
+  for (final kind in const ['permission', 'question', 'secret']) {
+    testWidgets('keeps composer visible and usable with $kind card', (tester) async {
+      final request = switch (kind) {
+        'permission' => permissionRequest(),
+        'question' => questionRequest(),
+        _ => secretRequest(),
+      };
+      final sent = <String>[];
+      final messages = [
+        sampleMessages.first,
+        CanonicalEvent(
+          id: 't-$kind',
+          kind: EventKind.toolCall,
+          status: EventStatus.running,
+          timestamp: DateTime.utc(2026, 12, 22, 10, 0, 1),
+          sessionId: 'session-1',
+          tool: {'name': request.toolName},
+        ),
+      ];
+      await pumpView(tester, initialMessages: messages, pending: [request], onSendMessage: sent.add);
+      expect(find.byKey(ValueKey('pinned_card:${request.requestId}')), findsOneWidget);
+      expect(find.byKey(const Key('chat_input')), findsOneWidget);
+      await tester.enterText(find.byKey(const Key('chat_input')), 'hello $kind');
+      await tester.pump();
+      await tester.tap(find.byKey(const Key('send_message_btn')));
+      await tester.pump();
+      expect(sent, ['hello $kind']);
+    });
+  }
+
+  testWidgets('renders two cards in request order and closing one updates its row outcome', (tester) async {
+    final oldReq = permissionRequest(id: 'perm-old', createdAt: DateTime.utc(2026, 12, 22, 10, 1));
+    final newReq = questionRequest(id: 'ask-new', createdAt: DateTime.utc(2026, 12, 22, 10, 2));
+    await pumpView(tester, initialMessages: sampleMessages, pending: [oldReq, newReq]);
+
+    final oldTop = tester.getTopLeft(find.byKey(const ValueKey('pinned_card:perm-old'))).dy;
+    final newTop = tester.getTopLeft(find.byKey(const ValueKey('pinned_card:ask-new'))).dy;
+    expect(oldTop, lessThan(newTop));
+    expect(find.byKey(const Key('tool_waiting_permission_icon')), findsOneWidget);
+
+    // Resolve perm-old and finish its tool row.
+    sessionMessagesCubit.emitState(
+      SessionMessagesState(
+        activeSessionId: 'session-1',
+        nextMessageProviderId: 'p1',
+        nextMessageModel: 'm1',
+        pendingSuspendedRequest: newReq,
+        pendingSuspendedRequests: [newReq],
+        attentionState: SessionAttentionState(
+          sessionId: 'session-1',
+          executionSnapshot: SessionExecutionSnapshot.virtualIdle('session-1'),
+          runtimeNotice: null,
+          pendingSuspendedRequests: [newReq],
+        ),
+      ),
+    );
+    messagesController.add([
+      sampleMessages.first,
+      sampleMessages.last.copyWith(status: EventStatus.done, tool: const {'name': 'shell_execute', 'output': 'ok'}),
+    ]);
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(inputCubit.state.effectivePendingSuspendedRequests.map((r) => r.requestId).toList(), ['ask-new']);
+    expect(find.byKey(const ValueKey('pinned_card:perm-old')), findsNothing);
+    expect(find.byKey(const ValueKey('pinned_card:ask-new')), findsOneWidget);
+    expect(find.byKey(const Key('tool_waiting_permission_icon')), findsNothing);
+  });
+
+  testWidgets('stays pinned when scrolled up and scrolls cards while keeping composer usable on phone keyboard height', (
+    tester,
+  ) async {
+    final manyMessages = [
+      for (var i = 0; i < 40; i++)
+        CanonicalEvent(
+          id: 'm-$i',
+          kind: i.isEven ? EventKind.userMessage : EventKind.finalAnswer,
+          status: EventStatus.done,
+          timestamp: DateTime.utc(2026, 12, 22, 10, i),
+          sessionId: 'session-1',
+          text: 'Line $i ' * 8,
+        ),
+    ];
+    final tallSecret = secretRequest(id: 'sec-tall', fieldCount: 6);
+    await pumpView(
+      tester,
+      initialMessages: manyMessages,
+      pending: [tallSecret, permissionRequest(id: 'perm-2')],
+      size: const Size(390, 320),
+    );
+    expect(tester.takeException(), isNull);
+
+    await tester.dragFrom(const Offset(195, 20), const Offset(0, 200));
+    await tester.pumpAndSettle();
+
+    final cardsScroll = tester.widget<SingleChildScrollView>(
+      find.byKey(const Key('pinned_interactive_cards_scroll')),
+    );
+    expect(cardsScroll.child, isA<Column>());
+    await tester.drag(find.byKey(const Key('pinned_interactive_cards_scroll')), const Offset(0, -300));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('chat_input')), findsOneWidget);
+    final composerRect = tester.getRect(find.byKey(const Key('chat_input')));
+    expect(composerRect.bottom, lessThanOrEqualTo(320));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('renders pinned cards and composer in Arabic RTL without overflow', (tester) async {
+    await pumpView(
+      tester,
+      locale: const Locale('ar'),
+      size: const Size(390, 844),
+      initialMessages: sampleMessages,
+      pending: [permissionRequest(), questionRequest(), secretRequest()],
+    );
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const Key('chat_input')), findsOneWidget);
+    expect(find.byKey(const ValueKey('pinned_card:perm-1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('pinned_card:ask-1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('pinned_card:sec-1')), findsOneWidget);
+  });
+}

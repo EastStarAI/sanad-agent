@@ -548,6 +548,70 @@ void main() {
     expect(store.currentPendingSuspendedRequest, isNull);
   });
 
+  test('keys pending requests by request id, orders by created_at, deduplicates reconnect, and resolves individually', () async {
+    socket.eventRouter.routeEvent(
+      _envelope('tool_permission_request', {
+        'session_id': 'session-1',
+        'request_id': 'req-new',
+        'tool_name': 'shell_execute',
+        'created_at': '2026-12-22T10:02:00Z',
+      }),
+    );
+    socket.eventRouter.routeEvent(
+      _envelope('tool_permission_request', {
+        'session_id': 'session-1',
+        'request_id': 'req-old',
+        'tool_name': 'system_ask_user',
+        'created_at': '2026-12-22T10:01:00Z',
+      }),
+    );
+    // Reconnect re-delivering an existing id without timestamp keeps one entry and its timestamp.
+    socket.eventRouter.routeEvent(
+      _envelope('tool_permission_request', {
+        'session_id': 'session-1',
+        'request_id': 'req-old',
+        'tool_name': 'system_ask_user',
+      }),
+    );
+    // Old Agent request with no created_at appends after timestamped requests in arrival order.
+    socket.eventRouter.routeEvent(
+      _envelope('tool_permission_request', {
+        'session_id': 'session-1',
+        'request_id': 'req-legacy-1',
+        'tool_name': 'system_request_secret',
+      }),
+    );
+    socket.eventRouter.routeEvent(
+      _envelope('tool_permission_request', {
+        'session_id': 'session-1',
+        'request_id': 'req-legacy-2',
+        'tool_name': 'shell_execute',
+      }),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(
+      store.attentionStateFor('session-1').pendingSuspendedRequests.map((r) => r.requestId).toList(),
+      ['req-old', 'req-new', 'req-legacy-1', 'req-legacy-2'],
+    );
+    expect(store.currentPendingSuspendedRequest?.requestId, 'req-old');
+
+    socket.eventRouter.routeEvent(
+      _envelope('tool_permission_resolved', {
+        'session_id': 'session-1',
+        'request_id': 'req-old',
+        'outcome': 'allowed',
+      }),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(
+      store.attentionStateFor('session-1').pendingSuspendedRequests.map((r) => r.requestId).toList(),
+      ['req-new', 'req-legacy-1', 'req-legacy-2'],
+    );
+    expect(store.currentPendingSuspendedRequest?.requestId, 'req-new');
+  });
+
   test('runtime blocked notice does not change authoritative execution', () async {
     socket.eventRouter.routeEvent(
       _executionEnvelope('session-1', state: 'running', revision: 1),

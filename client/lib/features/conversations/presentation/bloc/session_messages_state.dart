@@ -31,6 +31,7 @@ class SessionMessagesState extends Equatable {
   final WorkspacePermissionMode permissionMode;
   final bool isLoadingPermissionMode;
   final DeviceSuspendedRequest? pendingSuspendedRequest;
+  final List<DeviceSuspendedRequest> pendingSuspendedRequests;
   final RuntimeNotice? runtimeNotice;
   final SessionExecutionSnapshot? executionSnapshot;
   final SessionAttentionState? attentionState;
@@ -69,6 +70,7 @@ class SessionMessagesState extends Equatable {
     this.permissionMode = WorkspacePermissionMode.defaultMode,
     this.isLoadingPermissionMode = false,
     this.pendingSuspendedRequest,
+    this.pendingSuspendedRequests = const [],
     this.runtimeNotice,
     this.executionSnapshot,
     this.attentionState,
@@ -117,6 +119,7 @@ class SessionMessagesState extends Equatable {
     WorkspacePermissionMode? permissionMode,
     bool? isLoadingPermissionMode,
     DeviceSuspendedRequest? pendingSuspendedRequest,
+    List<DeviceSuspendedRequest>? pendingSuspendedRequests,
     bool clearPendingSuspendedRequest = false,
     RuntimeNotice? runtimeNotice,
     bool clearRuntimeNotice = false,
@@ -176,6 +179,7 @@ class SessionMessagesState extends Equatable {
       pendingSuspendedRequest: clearPendingSuspendedRequest
           ? null
           : pendingSuspendedRequest ?? this.pendingSuspendedRequest,
+      pendingSuspendedRequests: pendingSuspendedRequests ?? (clearPendingSuspendedRequest ? const [] : this.pendingSuspendedRequests),
       runtimeNotice: clearRuntimeNotice ? null : runtimeNotice ?? this.runtimeNotice,
       executionSnapshot: clearExecutionSnapshot ? null : executionSnapshot ?? this.executionSnapshot,
       attentionState: clearAttentionState ? null : attentionState ?? this.attentionState,
@@ -203,6 +207,10 @@ class SessionMessagesState extends Equatable {
     return ConversationVisualState.newConversation;
   }
 
+  List<DeviceSuspendedRequest> get effectivePendingSuspendedRequests => pendingSuspendedRequests.isNotEmpty
+      ? pendingSuspendedRequests
+      : (pendingSuspendedRequest != null ? [pendingSuspendedRequest!] : const []);
+
   @override
   List<Object?> get props => [
     messages,
@@ -227,6 +235,7 @@ class SessionMessagesState extends Equatable {
     permissionMode,
     isLoadingPermissionMode,
     pendingSuspendedRequest,
+    pendingSuspendedRequests,
     runtimeNotice,
     executionSnapshot,
     attentionState,

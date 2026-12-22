@@ -101,8 +101,7 @@ class ComposerSendStopButton extends StatelessWidget {
         agentSlice.isOnline &&
         (hasContent || dictating) &&
         attachmentsReady &&
-        hasWorkspace &&
-        inputSlice.pendingSuspendedRequest == null;
+        hasWorkspace;
 
     final executionSnapshot = inputSlice.executionSnapshot;
     final isStopping = executionSnapshot?.isStopping ?? false;
