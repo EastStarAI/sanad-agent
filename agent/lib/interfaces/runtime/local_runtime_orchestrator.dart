@@ -38,7 +38,10 @@ class LocalRuntimeOrchestrator {
   Future<Map<String, dynamic>> buildSessionMetadata(
     AgentTurnRequest request,
   ) async {
-    final metadata = Map<String, dynamic>.from(request.toMetadata());
+    // The runner consumes the daemon-owned marker; it never persists with the
+    // session's turn metadata.
+    final metadata = Map<String, dynamic>.from(request.toMetadata())
+      ..remove(compactionCancelPromotedKey);
     final existingSessionMetadata = getIt.isRegistered<SessionManager>()
         ? getIt<SessionManager>().getSessionMetadata(request.sessionId)
         : null;

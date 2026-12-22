@@ -131,4 +131,25 @@ void main() {
 
     expect(claimed?.request.metadata[compactionCancelPromotedKey], isNot(true));
   });
+
+  test('a client-supplied marker on the queued request is stripped', () {
+    final coordinator = queue();
+    coordinator.enqueue(
+      's-promoted',
+      event(metadata: const {}),
+      request('req-client-request-marker').copyWith(
+        metadata: const {'compaction_cancel_promoted': true},
+      ),
+      SessionWorkState.queued,
+    );
+
+    final claimed = coordinator.claimNext('s-promoted');
+
+    expect(claimed, isNotNull);
+    expect(
+      claimed!.request.metadata[compactionCancelPromotedKey],
+      isNot(true),
+      reason: 'only the validated durable promotion may arm the runner',
+    );
+  });
 }

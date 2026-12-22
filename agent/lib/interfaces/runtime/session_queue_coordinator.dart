@@ -177,19 +177,21 @@ class SessionQueueCoordinator {
       _pendingEvents.remove(sessionId);
     }
     recordQueuedClaimTrace(trace, claimWatch, restored: nextRun.restored);
+    final promoted = _isPromotedBatchContinuation(claimed);
+    final requestMetadata =
+        Map<String, dynamic>.from(nextRun.request.metadata)
+          ..remove(compactionCancelPromotedKey);
     return nextRun.copyWith(
       workItemId: claimed?.workItemId,
       trace: trace,
       // Stamped fresh from the claimed durable row, never restored from stored
-      // metadata, so a Client-supplied marker cannot survive a restart.
-      request: _isPromotedBatchContinuation(claimed)
-          ? nextRun.request.copyWith(
-              metadata: {
-                ...nextRun.request.metadata,
-                compactionCancelPromotedKey: true,
-              },
-            )
-          : null,
+      // metadata, so a Client-supplied marker cannot survive the claim.
+      request: nextRun.request.copyWith(
+        metadata: {
+          ...requestMetadata,
+          if (promoted) compactionCancelPromotedKey: true,
+        },
+      ),
     );
   }
 

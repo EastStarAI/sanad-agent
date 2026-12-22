@@ -559,6 +559,7 @@ class _AutoFailoverAdapter implements LLMAdapter {
 class _RateLimitOnceAdapter implements LLMAdapter {
   int callCount = 0;
   final List<LLMRequestOptions> capturedOptions = [];
+  final List<List<Message>> capturedHistories = [];
 
   @override
   Future<int> getContextLimit([String? modelOverride]) async => 4096;
@@ -575,6 +576,7 @@ class _RateLimitOnceAdapter implements LLMAdapter {
   }) async {
     callCount += 1;
     capturedOptions.add(options);
+    capturedHistories.add(List<Message>.from(history));
     if (callCount == 1) {
       throw const LlmHttpException(
         statusCode: 429,
@@ -2456,6 +2458,44 @@ void main() {
       expect(resetProvider.capturedOptions, hasLength(2));
       expect(resetProvider.capturedOptions[0].requestId, 'test-turn-retry-123');
       expect(resetProvider.capturedOptions[1].requestId, 'test-turn-retry-123:retry_1');
+    });
+
+    test('a pending steer does not enter a plain 429 retry request', () async {
+      final state = AgentStateDatabase.inMemory();
+      addTearDown(state.dispose);
+      final repo = ProviderInstanceRepository.fromDatabase(state.db);
+      final resetProvider = _RateLimitOnceAdapter();
+      final runtime = _GenericRuntimeService(resetProvider);
+      GetIt.I.registerSingleton<AgentRuntimeService>(runtime);
+      GetIt.I.registerSingleton<ProviderInstanceRepository>(repo);
+      GetIt.I.registerSingleton<RuntimeRecoveryService>(
+        RuntimeRecoveryService(
+          repo,
+          ProviderRateLimiter(),
+          autoFailoverEnabled: true,
+          random: Random(1),
+        ),
+      );
+
+      final session = sessionManager.createSession('model-a');
+      sessionManager.updateSessionProviderId(session.sessionId, 'provider-a');
+      final runner = AgentRunner(
+        MockAdapter(const []),
+        registry,
+        sessionManager,
+        existingSessionId: session.sessionId,
+      );
+      runner.setTurnRequestId('test-turn-retry-steer');
+      runner.steerEvent('Steer during retry', requestId: 'steer-retry-1');
+
+      await runner.streamMessage('Try this').join();
+
+      final retryHistory = resetProvider.capturedHistories[1];
+      expect(
+        retryHistory.any((message) => message.content == 'Steer during retry'),
+        isFalse,
+        reason: 'a retry without a settled compaction is no post-compaction boundary',
+      );
     });
 
     test('should handle tool call loop', () async {

@@ -100,6 +100,10 @@ class RunnerRecoveryCoordinator {
   final Logger _logger;
   bool overflowCompactionRetried = false;
 
+  /// Whether the last handled failure settled an overflow compaction: the
+  /// only valid post-compaction boundary for committing pending steers.
+  bool overflowCompactionSettled = false;
+
   RunnerRecoveryCoordinator(this.host, {Logger? logger})
     : _logger = logger ?? Logger('RunnerRecoveryCoordinator');
 
@@ -398,6 +402,7 @@ class RunnerRecoveryCoordinator {
     List<Message>? failedProviderProjection,
     List<ToolSchema>? failedProviderTools,
   }) async {
+    overflowCompactionSettled = false;
     if (error is RateLimitCancelled ||
         error is ProviderRequestCancelledException ||
         error is ImageProcessingCancelled) {
@@ -573,6 +578,7 @@ class RunnerRecoveryCoordinator {
             );
             if (outcome?.status == CompactionStatus.completed) {
               host.refreshCanonicalHistoryAfterCompaction();
+              overflowCompactionSettled = true;
               return true;
             }
             if (outcome?.status == CompactionStatus.cancelled) {

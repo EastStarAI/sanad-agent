@@ -714,8 +714,9 @@ class RunnerStreamCoordinator {
         if (routeChanged) {
           finalizeMissingUnlessRecorded('route_failover');
         }
-        if (host.steerCoordinator.hasPendingSteers) {
-          // A settled overflow compaction is a valid boundary: commit the
+        if (host.recoveryCoordinator.overflowCompactionSettled &&
+            host.steerCoordinator.hasPendingSteers) {
+          // A settled overflow compaction is the valid boundary: commit the
           // buffered steer before the retry's projection is rebuilt.
           host.steerCoordinator.appendPendingSteersAsUserRows(
             host.steerCallbacks,
