@@ -22,6 +22,18 @@ class NotificationCollapseKey {
     return 'ask\u0000$sessionId\u0000${kind.wire}';
   }
 
+  /// The Android tray tag shared with FCM `android.notification.tag`.
+  ///
+  /// Uses the §7.7 wire `collapse_key` form (`<session_id>:<kind>`) without
+  /// internal null separators; paired with notification id `0`, a socket copy
+  /// and an FCM-painted copy replace the same tray entry.
+  static String androidTag({
+    required String sessionId,
+    required NotificationKind kind,
+  }) {
+    return '$sessionId:${kind.wire}';
+  }
+
   /// True when an Agent-supplied collapse key agrees with the canonical one.
   ///
   /// The Agent derives the same value from `session_id + kind`; a disagreeing

@@ -88,4 +88,5 @@ dependencies {
     // Official FCM SDK. Without google-services.json, FirebaseApp stays
     // uninitialized and SanadPushBridge reports no token.
     implementation "com.google.firebase:firebase-messaging:24.1.1"
+    testImplementation "junit:junit:4.12"
 }

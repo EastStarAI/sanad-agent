@@ -48,9 +48,9 @@ This contract applies to `client/lib/features/notifications/`.
   surface.
 
 ## Mobile Delivery Ownership
-- `MobilePushMessage` rebuilds the canonical envelope from the provider payload so
+- `MobilePushMessage` reads only the canonical `sanad_envelope` JSON (§7.11) so
   `NotificationPayload.fromEvent` remains the only parser on every transport; a
-  second parser is a drift risk and is not allowed.
+  second parser or flat-key fallback is not allowed.
 - `MobilePushTransport` is the only push platform boundary. It carries messages,
   interactions, and the device token, and it decides nothing. A build with no
   provider resolves a total no-op.
@@ -71,8 +71,12 @@ This contract applies to `client/lib/features/notifications/`.
 - `MobilePushService` adds sequencing only: an arrival goes through the existing
   display pipeline (so preferences, permission, collapse, quiet window, and
   `event_id` dedupe against the socket copy apply unchanged), and an interaction
-  goes through the existing action router. A terminated Client renders from the
-  payload alone and answers nothing until the replayed ask state arrives.
+  requires an authenticated session and goes through the existing action router.
+  A terminated Client renders from the payload alone and answers nothing until
+  the replayed ask state arrives. On Android, launcher intents pass only
+  `sanad_envelope` with `action_id = "open"` (ignored when Firebase is
+  unconfigured), and `NotificationSessionOpener.openSession` refuses sessions
+  absent from the signed-in account's cached devices.
 
 ## Presentation and Platform
 - `NotificationPlatformAdapter` is the only platform boundary. The native
@@ -82,6 +86,9 @@ This contract applies to `client/lib/features/notifications/`.
   transport.
 - Android channel importance is fixed at creation, so the adapter creates every
   channel at high importance at initialization and never recreates one lower.
+  Android posts and cancels tagged notifications with `id = 0` and
+  `tag = "<session_id>:<kind>"` so a socket copy and an FCM-painted copy with
+  the matching `android.notification.tag` replace one tray entry.
 - iOS fixes a notification's buttons in the registered category, so the categories
   are registered at initialization with the payload contract's action set.
 - The iOS foreground hook is a notification-center delegate that answers per

@@ -120,7 +120,6 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     _opener = NotificationSessionOpener(
       readDevices: _readDevices,
       sessionsForDevice: _cache.sessionsForDevice,
-      activeDeviceId: () => _cache.activeDeviceId,
       openDestination: _openDestination,
       showWindow: _showWindow,
     );
@@ -233,6 +232,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       actionRouter: _actionRouter,
       readPresence: () => _presence.presence,
       isAppInForeground: () => _presence.presence.windowVisible,
+      isAuthenticated: () => mounted && context.read<AuthCubit>().state is AuthAuthenticated,
       awaitReady: _awaitAuthoritativeState,
     );
     unawaited(_mobilePushService!.start());

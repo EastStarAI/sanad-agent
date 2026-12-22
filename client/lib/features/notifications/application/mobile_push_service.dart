@@ -25,6 +25,7 @@ class MobilePushService {
     required NotificationActionRouter actionRouter,
     required NotificationPresence Function() readPresence,
     required bool Function() isAppInForeground,
+    bool Function()? isAuthenticated,
     Future<void> Function()? awaitReady,
     Duration readinessTimeout = const Duration(seconds: 8),
     DateTime Function()? clock,
@@ -33,15 +34,19 @@ class MobilePushService {
         _actionRouter = actionRouter,
         _readPresence = readPresence,
         _isAppInForeground = isAppInForeground,
+        _isAuthenticated = isAuthenticated ?? _notAuthenticated,
         _awaitReady = awaitReady,
         _readinessTimeout = readinessTimeout,
         _clock = clock ?? DateTime.now;
+
+  static bool _notAuthenticated() => false;
 
   final MobilePushTransport _transport;
   final NotificationService _notifications;
   final NotificationActionRouter _actionRouter;
   final NotificationPresence Function() _readPresence;
   final bool Function() _isAppInForeground;
+  final bool Function() _isAuthenticated;
 
   /// Waits for the authoritative state an interaction needs.
   ///
@@ -130,12 +135,20 @@ class MobilePushService {
       _logger.fine('dropped an unreadable push interaction');
       return null;
     }
+    if (!_isAuthenticated()) {
+      _logger.info('dropped a push interaction while signed out');
+      return NotificationActionOutcome.dropped;
+    }
     if (payload.isExpiredAt(_clock())) {
       _logger.info('dropped an interaction with an expired ask');
       return NotificationActionOutcome.stale;
     }
 
     await _awaitAuthoritativeState();
+    if (!_isAuthenticated()) {
+      _logger.info('dropped a push interaction after sign-out');
+      return NotificationActionOutcome.dropped;
+    }
     final outcome = await _actionRouter.handle(payload, message.actionId);
     _logger.info('push interaction handled: ${outcome.name}');
     return outcome;

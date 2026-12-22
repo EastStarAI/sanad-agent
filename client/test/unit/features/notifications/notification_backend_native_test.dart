@@ -225,6 +225,23 @@ void main() {
         isNull,
       );
     });
+
+    test('android details carry the shared tag paired with FCM notification id 0', () {
+      const tagged = NotificationPresentationRequest(
+        id: 42,
+        title: 'Approve?',
+        body: 'shell wants to run ls',
+        urgency: NotificationUrgency.high,
+        payload: '{}',
+        androidChannelId: 'sanad_permission_request_high',
+        androidTag: 's1:permission_request',
+      );
+
+      final details = FlutterLocalNotificationsAdapter.androidDetailsFor(tagged);
+
+      expect(details.tag, 's1:permission_request');
+      expect(FlutterLocalNotificationsAdapter.androidTaggedNotificationId, 0);
+    });
   });
 
   group('native adapter launch interaction', () {

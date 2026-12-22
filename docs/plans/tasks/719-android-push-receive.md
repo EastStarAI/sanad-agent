@@ -40,6 +40,10 @@ Receive Firebase Cloud Messaging (FCM) push messages on Android through the exis
 - [x] Update `docs/technical/mobile_push_delivery.md`, `client/lib/features/notifications/AGENTS.md`, and `docs/plans/tasks/174c-mobile-push-delivery.md`.
 - [x] Build debug APK without `google-services.json` (`303s`, no Google Services resources) and with a temporary dummy `google-services.json` (`32s`, generated `google_app_id`/`gcm_defaultSenderId`/`project_id`), then delete the dummy file.
 - [x] Run `fvm flutter analyze` (no issues), notification tests (`267 passed`), `client/test/guards` (`27 passed`), `check_plan_numbers.rb`, and `check_done_gates.rb main`.
+- [x] Drop flat FCM fallback from `MobilePushMessage` (§7.11 requires `sanad_envelope`).
+- [x] Bind/unbind `SanadPushBridge` channels per `FlutterEngine` (`MainActivity.cleanUpFlutterEngine`) with JVM lifecycle tests covering cold, warm, recreated, overlapping, and forged-intent guards.
+- [x] Pair Android local notifications with `tag = "<session_id>:<kind>"` and `id = 0` to match FCM `CommonNotificationBuilder`.
+- [x] Gate launcher intents on configured Firebase, forward only `sanad_envelope` with `action_id = "open"`, require `AuthAuthenticated` in `MobilePushService.handleInteraction`, and refuse unknown sessions in `NotificationSessionOpener.openSession` (removing `activeDeviceId` fallback).
 - [!] Live Android emulator check with real Firebase project (owner-run).
 
 ## Acceptance Criteria

@@ -189,19 +189,31 @@ void main() {
       expect(agent?.id, 'agent-1');
     });
 
-    test('falls back to the active device as a last resort', () {
+    test('returns null for an unknown session without device identity', () {
       final opener = _opener(opened: <ConversationDestination>[]);
 
       final agent = opener.resolveAgent(sessionId: 'unknown-session');
 
-      expect(agent?.id, 'agent-1');
+      expect(agent, isNull);
+    });
+
+    test('refuses to open an unknown session even when device identity matches', () async {
+      final opened = <ConversationDestination>[];
+      final opener = _opener(opened: opened);
+
+      final result = await opener.openSession(
+        sessionId: 'forged-unknown-session',
+        deviceId: 'cloud-1',
+      );
+
+      expect(result, isFalse);
+      expect(opened, isEmpty);
     });
 
     test('fails closed when no device is known', () {
       final opener = NotificationSessionOpener(
         readDevices: () => const [],
         sessionsForDevice: (_) => const [],
-        activeDeviceId: () => null,
         openDestination: (_) async {},
         showWindow: () async {},
       );
@@ -215,7 +227,6 @@ void main() {
       final opener = NotificationSessionOpener(
         readDevices: _devices,
         sessionsForDevice: _sessionsForDevice,
-        activeDeviceId: () => 'agent-1',
         openDestination: (destination) async {
           steps.add('open');
           opened.add(destination);
@@ -223,12 +234,12 @@ void main() {
         showWindow: () async => steps.add('show'),
       );
 
-      await opener.open(_payload());
+      await opener.open(_payload(sessionId: 'session-of-agent-1'));
 
       expect(steps, <String>['show', 'open']);
       expect(opened.single.kind, ConversationDestinationKind.session);
       expect(opened.single.deviceId, 'agent-1');
-      expect(opened.single.sessionId, 's1');
+      expect(opened.single.sessionId, 'session-of-agent-1');
     });
   });
 }
@@ -237,7 +248,6 @@ NotificationSessionOpener _opener({required List<ConversationDestination> opened
   return NotificationSessionOpener(
     readDevices: _devices,
     sessionsForDevice: _sessionsForDevice,
-    activeDeviceId: () => 'agent-1',
     openDestination: (destination) async => opened.add(destination),
     showWindow: () async {},
   );

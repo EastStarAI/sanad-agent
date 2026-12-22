@@ -69,12 +69,17 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
   /// The launcher icon Android uses for a notification this Client raises.
   static const String androidIconName = '@mipmap/ic_launcher';
 
+  /// Notification id FCM's `CommonNotificationBuilder` always passes when
+  /// painting a tagged notification, so matching `(tag, 0)` replaces it in place.
+  static const int androidTaggedNotificationId = 0;
+
   /// The runner's channel; accessibility already answers on it.
   static const MethodChannel _permissionsChannel =
       MethodChannel('com.eaststarai.sanad/permissions');
 
   NotificationPlatformResponseCallback? _onResponse;
   String? _lastFailure;
+  final Map<int, String> _androidTagsById = <int, String>{};
 
   /// Localized channel names, keyed by channel id, captured when the channels
   /// are created. Android shows the name in the system settings, so it is read
@@ -462,12 +467,18 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
     if (!isSupported || !_initialized) {
       throw StateError('notification platform is not initialized');
     }
+    final androidTag = AppPlatform.isAndroid ? _nonEmptyTag(request.androidTag) : null;
+    final osNotificationId =
+        androidTag != null ? androidTaggedNotificationId : request.id;
+    if (androidTag != null) {
+      _androidTagsById[request.id] = androidTag;
+    }
     await _plugin.show(
-      id: request.id,
+      id: osNotificationId,
       title: request.title,
       body: request.body,
       notificationDetails: NotificationDetails(
-        android: _androidDetails(request),
+        android: androidDetailsFor(request, channelLabels: _channelLabels),
         iOS: DarwinNotificationDetails(
           presentAlert: true,
           presentBanner: true,
@@ -530,9 +541,13 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
   /// high importance; the delivery repeats the same identity and importance so a
   /// build that somehow reaches `show` before the channel exists still cannot
   /// create a quieter channel than the product default.
-  AndroidNotificationDetails _androidDetails(NotificationPresentationRequest request) {
+  @visibleForTesting
+  static AndroidNotificationDetails androidDetailsFor(
+    NotificationPresentationRequest request, {
+    Map<String, String> channelLabels = const <String, String>{},
+  }) {
     final channelId = request.androidChannelId;
-    final channelName = channelId == null ? null : _channelLabels[channelId];
+    final channelName = channelId == null ? null : channelLabels[channelId];
     return AndroidNotificationDetails(
       channelId ?? request.threadId ?? 'sanad_default_high',
       channelName ?? appDisplayName,
@@ -543,6 +558,7 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
       autoCancel: true,
       category: AndroidNotificationCategory.message,
       groupKey: request.threadId,
+      tag: _nonEmptyTag(request.androidTag),
       actions: <AndroidNotificationAction>[
         for (final action in request.actions)
           AndroidNotificationAction(
@@ -553,6 +569,11 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
           ),
       ],
     );
+  }
+
+  static String? _nonEmptyTag(String? tag) {
+    final trimmed = tag?.trim();
+    return trimmed == null || trimmed.isEmpty ? null : trimmed;
   }
 
   static LinuxNotificationUrgency _linuxUrgency(NotificationUrgency urgency) {
@@ -569,7 +590,12 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
   Future<bool> cancel(int notificationId) async {
     if (!isSupported || !_initialized) return false;
     try {
-      await _plugin.cancel(id: notificationId);
+      final androidTag =
+          AppPlatform.isAndroid ? _androidTagsById.remove(notificationId) : null;
+      await _plugin.cancel(
+        id: androidTag != null ? androidTaggedNotificationId : notificationId,
+        tag: androidTag,
+      );
       return true;
     } catch (error) {
       _lastFailure = error.toString();
@@ -604,6 +630,7 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
   @override
   Future<void> dispose() async {
     _onResponse = null;
+    _androidTagsById.clear();
     _initialized = false;
   }
 }

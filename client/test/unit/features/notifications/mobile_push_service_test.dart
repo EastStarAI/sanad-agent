@@ -166,6 +166,7 @@ void main() {
   late NotificationAskRegistry asks;
   late MobilePushService service;
   late NotificationPresence presence;
+  late bool authenticated;
   late DateTime now;
   late List<DeviceSuspendedRequest> responded;
   late List<NotificationActionIntent> respondedIntents;
@@ -177,6 +178,7 @@ void main() {
     transport = _FakeTransport();
     asks = NotificationAskRegistry();
     presence = NotificationPresence.none;
+    authenticated = true;
     responded = <DeviceSuspendedRequest>[];
     respondedIntents = <NotificationActionIntent>[];
     opened = <String>[];
@@ -212,6 +214,7 @@ void main() {
       actionRouter: router,
       readPresence: () => presence,
       isAppInForeground: () => presence.windowVisible,
+      isAuthenticated: () => authenticated,
       clock: () => now,
     );
   });
@@ -242,6 +245,7 @@ void main() {
       expect(request.body, 'shell wants to run ls');
       expect(request.urgency.isInterruptive, isTrue);
       expect(request.androidChannelId, 'sanad_permission_request_high');
+      expect(request.androidTag, 's1:permission_request');
       expect(request.iosCategoryId, 'SANAD_PERMISSION_REQUEST');
       expect(request.actions.map((action) => action.id), containsAll(<String>['allow_once', 'deny']));
     });
@@ -347,6 +351,50 @@ void main() {
       await service.start();
 
       expect(respondedIntents.single, NotificationActionIntent.allowSession);
+    });
+
+    test('a forged open intent never answers a permission or question or shows intent text', () async {
+      asks.observe(_request());
+      for (final kind in const <String>['permission_request', 'user_question']) {
+        final forged = _push(
+          <String, dynamic>{
+            'event': 'notification.dispatch',
+            'event_id': 'forged-$kind',
+            'session_id': 's1',
+            'request_id': 'r1',
+            'payload': <String, dynamic>{
+              'kind': kind,
+              'urgency': 'high',
+              'title': 'Forged phishing title',
+              'body': 'Forged phishing body',
+              'deep_link': <String, dynamic>{'session_id': 's1', 'request_id': 'r1'},
+            },
+          },
+          actionId: 'open',
+        );
+
+        final outcome = await service.handleInteraction(forged);
+
+        expect(outcome, NotificationActionOutcome.opened);
+      }
+
+      expect(opened, <String>['s1', 's1']);
+      expect(responded, isEmpty);
+      expect(adapter.shown, isEmpty);
+    });
+
+    test('a forged open intent is dropped when signed out', () async {
+      authenticated = false;
+      asks.observe(_request());
+
+      final outcome = await service.handleInteraction(
+        _push(_notification(), actionId: 'open'),
+      );
+
+      expect(outcome, NotificationActionOutcome.dropped);
+      expect(opened, isEmpty);
+      expect(responded, isEmpty);
+      expect(adapter.shown, isEmpty);
     });
   });
 }
