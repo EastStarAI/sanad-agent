@@ -1,7 +1,7 @@
 ---
 title: "619b1w: Provider-wait banner owned by a manual compaction"
-status: "planned"
-current_gate: "G1"
+status: "in_progress"
+current_gate: "G2"
 priority: "medium"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
 depends_on: "619b1 (stable manual owner and Stop)"
@@ -45,19 +45,19 @@ Split from 619b1 on 2026-12-22 because it is its own write-and-review cycle.
 
 ### G1 - Notice and exact Change provider target
 
-- [ ] **Red**, in `agent/test/interfaces/compaction_queue_integration_test.dart`:
+- [x] **Red**, in `agent/test/interfaces/compaction_queue_integration_test.dart`:
       a manual compaction in its provider wait publishes one waiting notice owned
       by the reservation, the snapshot stays `running` with `canStop`, no work
       item is parked or promoted, and the terminal clears the notice. Stop settles
       that reservation cancelled once and clears it. Change provider with its
       request id rewrites the route and cancels only that compaction; a mismatched
       or stale id is refused with notice, reservation and route unchanged.
-- [ ] **Red**, in `agent/test/interfaces/sanad_bridge_provider_test.dart`: a
+- [x] **Red**, in `agent/test/interfaces/sanad_bridge_provider_test.dart`: a
       turn-owned notice still resumes the turn; the compaction-owned path never
       calls that resume.
-- [ ] **Implement** in the existing notice owner and
+- [x] **Implement** in the existing notice owner and
       `session_recovery_command_handler.dart` (`continue_with_provider`).
-- [ ] **Green:** both files, `runtime_recovery_service_test.dart`, the guards and
+- [x] **Green:** both files, `runtime_recovery_service_test.dart`, the guards and
       `fvm dart analyze`.
 
 ### G2 - Documentation and archive

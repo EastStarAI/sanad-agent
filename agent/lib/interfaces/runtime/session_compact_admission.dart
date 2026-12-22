@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:sanad_agent/core/di.dart';
+import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
 import 'package:sanad_agent/engine/context/compaction_summarizer.dart';
@@ -284,6 +285,14 @@ class SessionCompactAdmission {
   void _release(ManualCompactionReservation r) {
     if (!identical(_owners[r.sessionId], r)) return;
     _owners.remove(r.sessionId);
+    if (getIt.isRegistered<RuntimeRecoveryService>()) {
+      getIt<RuntimeRecoveryService>().clear(
+        r.sessionId,
+        runId: r.compactionId,
+        persist: false,
+        exactOwner: true,
+      );
+    }
     if (r.settle()) _drainNextQueuedEvent(r.sessionId);
   }
 }

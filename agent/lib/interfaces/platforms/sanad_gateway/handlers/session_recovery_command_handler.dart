@@ -195,6 +195,15 @@ class SessionRecoveryCommandHandler {
       return;
     }
 
+    // A manual compaction's wait acts only for its exact owner id and never
+    // resumes a turn.
+    final manualOwner = _orchestrator.manualCompactionOwner(sessionId);
+    if (manualOwner != null &&
+        (requestId != manualOwner.compactionId ||
+            _recovery.activeNotice(sessionId)?.requestId != requestId)) {
+      return;
+    }
+
     final resolvedModel = _resolveRouteModel(
       providerInstanceId: newProviderInstanceId,
       modelId: modelId,
@@ -208,6 +217,19 @@ class SessionRecoveryCommandHandler {
         message:
             'The selected provider has no default model. Please choose a model to continue.',
       );
+      return;
+    }
+
+    if (manualOwner != null) {
+      await _confirmSessionRoute(
+        sessionId: sessionId,
+        requestId: requestId,
+        providerInstanceId: newProviderInstanceId,
+        modelId: resolvedModel,
+        reason: 'provider_changed',
+        emitEnvelope: emitEnvelope,
+      );
+      manualOwner.requestStop();
       return;
     }
 

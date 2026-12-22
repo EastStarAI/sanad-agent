@@ -392,6 +392,8 @@ class RuntimeRecoveryService {
   /// attached: the caller must then cancel before any provider call. Without an
   /// owner (debug notice fixtures only) it publishes the notice but never
   /// parks or claims a turn.
+  ///
+  /// [compactionId] attributes a standalone compaction's wait to its reservation.
   bool reportRateLimitWait({
     required String sessionId,
     required String providerInstanceId,
@@ -400,9 +402,10 @@ class RuntimeRecoveryService {
     int? limit,
     DateTime? usageHoldUntil,
     String? requestId,
+    String? compactionId,
   }) {
-    final runId = owner?.runId;
-    if (!_acceptsRun(sessionId, runId)) return false;
+    final runId = owner?.runId ?? compactionId;
+    if (!_acceptsRun(sessionId, owner?.runId)) return false;
     if (owner != null) {
       final store = _persistedState;
       if (store == null ||
@@ -416,7 +419,7 @@ class RuntimeRecoveryService {
         return false;
       }
     }
-    if (runId != null) _currentRunIds[sessionId] = runId;
+    if (owner != null) _currentRunIds[sessionId] = owner.runId;
     _lastClearReason.remove(_runKey(sessionId, runId));
     final name = _providerDisplayName(providerInstanceId);
     final now = _now().toUtc();
@@ -426,7 +429,7 @@ class RuntimeRecoveryService {
     final resumeAt = holdUntil ?? now.add(retryAfter);
     final notice = RuntimeNotice(
       sessionId: sessionId,
-      requestId: requestId,
+      requestId: compactionId ?? requestId,
       runId: runId,
       status: RuntimeNoticeStatus.waiting,
       reason: RuntimeFailureReason.rateLimit,
@@ -451,8 +454,8 @@ class RuntimeRecoveryService {
       updatedAt: now,
     );
     _active[sessionId] = notice;
-    _ensureCancelToken(sessionId, runId: runId);
-    _emit(notice);
+    if (owner != null) _ensureCancelToken(sessionId, runId: runId);
+    _emit(notice, persist: owner != null);
     _logger.info(
       'Rate-limit wait for session $sessionId on $name: ${retryAfter.inSeconds}s',
     );
@@ -751,16 +754,19 @@ class RuntimeRecoveryService {
   }
 
   /// Clears the active notice for [sessionId] and emits a `cleared` event.
+  ///
+  /// [exactOwner] clears only the notice owned by exactly [runId].
   void clear(
     String sessionId, {
     bool emit = true,
     String? reasonOverride,
     String? runId,
     bool persist = true,
+    bool exactOwner = false,
   }) {
-    if (!_acceptsRun(sessionId, runId)) return;
-    final current = _active[sessionId];
-    final existing = runId == null || current?.runId == runId
+    if (!exactOwner && !_acceptsRun(sessionId, runId)) return;
+    if (exactOwner && _active[sessionId]?.runId != runId) return;
+    final existing = runId == null || _active[sessionId]?.runId == runId
         ? _active.remove(sessionId)
         : null;
     _scheduler.forgetSession(sessionId);

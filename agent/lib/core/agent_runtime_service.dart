@@ -211,9 +211,9 @@ class AgentRuntimeService {
   /// the wait.
   ///
   /// The turn owner is the identity the caller already holds for this turn
-  /// ([workItemId], [runId], [generation]). Without it (every compaction
-  /// summary today) the request still waits on the same limiter but never
-  /// parks, wakes, or claims a turn, and writes no turn notice.
+  /// ([workItemId], [runId], [generation]). Without it the request still waits
+  /// on the same limiter but never parks, wakes, or claims a turn; a standalone
+  /// compaction passes only [runId] and is attributed to that compaction.
   ///
   /// When no rate limiter or recovery service is configured (e.g. isolated
   /// unit tests), this returns the raw cached adapter unchanged.
@@ -239,6 +239,9 @@ class AgentRuntimeService {
       ),
       _ => null,
     };
+    // A standalone compaction owns no work item: its reservation id owns the
+    // wait, never a turn's request or run identity.
+    final compactionId = owner == null && workItemId == null ? runId : null;
     // Resolve the instance to read its configured rate limit. The wrapper is
     // retained even at RPM 0: a durable provider usage-window hold is enforced
     // at admission regardless of local throughput, and the no-hold unlimited
@@ -252,8 +255,11 @@ class AgentRuntimeService {
       limiter: limiter,
       // Cancellation is not ownership: an unowned request still observes the
       // session's stop/provider change, but never parks or wakes a turn.
-      cancelToken: () => recovery.cancelToken(sessionId, runId: runId),
-      onRateLimited: owner == null
+      // A compaction wait is cancelled by its reservation scope alone.
+      cancelToken: compactionId == null
+          ? () => recovery.cancelToken(sessionId, runId: runId)
+          : null,
+      onRateLimited: owner == null && compactionId == null
           ? null
           : ({
               required providerInstanceId,
@@ -268,6 +274,7 @@ class AgentRuntimeService {
               usageHoldUntil: usageHoldUntil,
               requestId: requestId,
               owner: owner,
+              compactionId: compactionId,
             ),
       // The wait ended in-process: the exact parked owner is claimed back to
       // `resuming`; a refused claim cancels before the provider call.
