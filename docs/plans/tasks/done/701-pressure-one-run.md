@@ -24,14 +24,14 @@ At memory pressure level 2, admit exactly one test run at a time when the memory
 - Out of scope: budgets, reserve formula, cost table, level 1/4 behavior.
 
 ## Gates
-- [ ] G0: task file committed.
-- [ ] G1 tests first, injected readings: level 2 idle admits one; a second waits then starts after the first ends; two at one instant admit one; level 2 without enough memory refuses; level 4 refuses; level 1 unchanged.
-- [ ] G2: shared decision caps level 2 to one run from ledger reservations.
-- [ ] G3: QA doc level-2 text and `docs/llms.txt` updated; changed test files and package analyzer pass with durations.
+- [x] G0: task file committed.
+- [x] G1 tests first, injected readings: level 2 idle admits one; a second waits then starts after the first ends; two at one instant admit one; level 2 without enough memory refuses; level 4 refuses; level 1 unchanged.
+- [x] G2: shared decision caps level 2 to one run from ledger reservations.
+- [x] G3: QA doc level-2 text and `docs/llms.txt` updated; changed test files and package analyzer pass with durations.
 
 ## Definition of Done
-- [ ] Latest main merged, tests rerun, gates ticked, file moved to `docs/plans/tasks/done/`.
-- [ ] Production diff at most 30 lines.
+- [x] Latest main merged, tests rerun, gates ticked, file moved to `docs/plans/tasks/done/`.
+- [x] Production diff at most 30 lines.
 
 ## Timing
 | Role | Model | Active min | Waiting min | Wait reason | Note |
