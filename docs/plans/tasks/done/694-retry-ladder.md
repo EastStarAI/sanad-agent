@@ -39,11 +39,12 @@ the existing replacement coordinator.
    received. The first request is not a retry: 5 retries are 6 requests, and
    the card counts 1 of 5 through 5 of 5 (the retry being waited for is the
    number shown while waiting; the final failure shows 5 of 5).
-4. A normal `auto` message during the countdown cancels the wait and the
+4. ~~A normal `auto` message during the countdown cancels the wait and the
    active turn and starts at once as a new request, exactly as task 674 does
    for a stopped conversation. An explicit `queue` message still queues.
    Usage-window waits are excluded. The existing replacement coordinator is
-   extended; there is no second path.
+   extended; there is no second path.~~ **Moved to card 254 in round 2**: removed
+   from this branch; a Send during the wait behaves as on `main`.
 5. After a restart the countdown keeps its original time and the spent
    retries; the bound never starts again.
 6. Reuse `session_runtime_notices` (`resume_at`, `retry_attempt`,
@@ -111,6 +112,43 @@ the existing replacement coordinator.
 - [x] Commit author `Sanad Agent <sanad-agent@eaststarai.com>`; local commits
       only, no remote push.
 - [x] Task file moved to `docs/plans/tasks/done/`.
+
+## Round 2 (coordinator decisions, after two reviews)
+
+The reviews are `review-237-retry-ladder/REVIEW.md` and
+`agy-237-retry-ladder/REVIEW.md`. These decisions supersede any earlier bullet
+they contradict.
+
+1. **Replacement by a new message leaves this task.** It becomes card 254.
+   `blocked_request_replacement_coordinator.dart` and
+   `session_send_admission_coordinator.dart` return to `main`, with their tests
+   and docs. A Send during the wait behaves as on `main`. The draft is kept on
+   branch `keep/237-replacement-draft`.
+2. **Automatic failover stays before the ladder, as on `main`.** Another
+   provider that can answer now is better than waiting, so a transient failure
+   first tries failover. The retry count is per provider instance: each
+   provider's own sequence is bounded separately.
+3. **The ladder owns its delays.** A `Retry-After` on a temporary failure is
+   used only when it is longer than the ladder step. The Ollama tools fallback
+   is unchanged.
+4. **The saved count seeds only the same automatic sequence.** It applies only
+   when the same failure class resumes automatically. A usage-window or
+   rate-limit wait, a manual Retry, or another class starts from zero.
+5. **A runner without a durable owner keeps `main`'s short path.** Delegated
+   tool runs have no durable owner, so they never enter a ladder wait; they
+   park at once.
+6. **A local admission wait between two retries after a restart** is fixed only
+   if decision 4 closes it without extra code; otherwise it is a follow-up.
+7. **Removed pieces the review named:** the attachment store passed to the
+   finalizer (removed with the replacement draft) and the duplicated
+   `maxRetries` constant beside the delay list.
+
+### Round 2 gates
+
+- [ ] R1 Record these decisions and remove the replacement draft (the copy stays on `keep/237-replacement-draft`).
+- [ ] R2 Red tests first for decisions 3, 4 and 5; decision 4 goes through restore, wake and the next failure.
+- [ ] R3 Implement the smallest change; focused test files, guards and analyzer with durations.
+- [ ] R4 Merge local `main`, rerun, update docs and `docs/llms.txt`, append the report.
 
 ## Timing
 
