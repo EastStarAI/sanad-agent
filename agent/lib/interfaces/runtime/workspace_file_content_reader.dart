@@ -48,6 +48,8 @@ enum WorkspaceFileReadErrorCode {
   tooLarge('too_large'),
   staleRevision('stale_revision'),
   fileChanged('file_changed'),
+  ioError('io_error'),
+  busy('busy'),
   timeout('timeout');
 
   const WorkspaceFileReadErrorCode(this.wireValue);
@@ -108,63 +110,70 @@ class WorkspaceFileContent {
   final int clippedLines;
 }
 
-/// The daemon-owned facts one workspace file read is authorized against.
-typedef WorkspaceRecordLookup = Map<String, dynamic>? Function(String id);
-typedef WorkspaceRootLookup = Future<String?> Function(String id);
+/// Resolves the root of a registered, trusted workspace, or null when the
+/// daemon holds no trusted registration for [workspaceId].
+///
+/// Production backs this with `WorkspacePolicyStore.resolveBinding`
+/// (`agent/lib/capabilities/permissions/workspace_policy_store.dart`), which
+/// returns null for an unknown or unregistered record and resolves only the
+/// registered path. The reader adds no trust flag, and never falls back to a
+/// workspace record's path when this returns null.
+typedef TrustedWorkspaceRoot = Future<String?> Function(String workspaceId);
+
 typedef SessionWorkspaceLookup = String? Function(String sessionId);
 typedef AcceptedDeviceIds = Set<String> Function();
 
 /// The one owner of a Client-addressable workspace file read.
 ///
 /// It authorizes the caller - never the model: the transport authority, the
-/// device bound to the caller and the session's registered, trusted workspace
-/// are the only inputs. It never consults a model permission mode, raises an
-/// approval, mutates session state, or inherits an external-root grant or a
-/// full-access mode.
+/// device bound to the caller, the session named by the envelope and the
+/// session's registered, trusted workspace are the only inputs. It never
+/// consults a model permission mode, raises an approval, mutates session
+/// state, or inherits an external-root grant or a full-access mode.
 ///
-/// The path is workspace-relative and opened root-bound: every component is
-/// checked without following links, the resolved path must stay inside the
-/// canonical workspace root, and it is resolved again immediately before and
-/// after the read. Content is bounded by [WorkspaceFileContentPolicy], `.env`
-/// values are redacted before paging, and known credential files are refused.
+/// Protection is static confinement plus one best-effort change check: the
+/// path is workspace-relative, every component is checked without following
+/// links, special files and protected Agent roots are refused, the canonical
+/// path must stay inside the canonical workspace root, and a final path/stat
+/// recheck refuses visible changes. Content is bounded by
+/// [WorkspaceFileContentPolicy], `.env` values are redacted before paging, and
+/// known credential files or private-key markers are refused - a rule for this
+/// viewer only, not an assurance that arbitrary text carries no secret.
 ///
-/// Remaining risk (no FFI, no package): Dart has no no-follow open
-/// (`O_NOFOLLOW`/`openat`) on macOS, Linux or Windows, so a writer that can
-/// change the workspace can swap a path between the last check and the read.
-/// The before/after root compares and the size/mtime/ctime identity narrow
-/// that window but cannot prove it empty; a hard link inside the workspace to
-/// content outside it is served because its path is inside; an in-place
-/// overwrite that keeps size and timestamps can slip past the growth check.
+/// There is no operating-system-bound open and no snapshot guarantee: the
+/// reader serves the owner on his own Agent, so a program running with the
+/// owner's rights can swap a path between the check and the read, and a hard
+/// link inside the workspace to outside content is served. Those are written
+/// limits, revisited if less-trusted local writers become in scope.
+///
+/// One admitted job owns one handle from open through close, at most
+/// [maxConcurrentReads] jobs run at once, and a job that outlives [deadline]
+/// replies with a timeout while its slot stays held until it settles.
 class WorkspaceFileContentReader {
   WorkspaceFileContentReader({
-    required this.getWorkspaceById,
-    required this.resolveWorkspacePath,
+    required this.resolveTrustedRoot,
     required this.sessionWorkspaceId,
     required this.acceptedDeviceIds,
     Iterable<String> Function()? protectedRoots,
-    DateTime Function()? clock,
     Future<RandomAccessFile> Function(String path)? openFile,
     this.maxConcurrentReads = 4,
     this.deadline = const Duration(seconds: 10),
   }) : _protectedRoots =
            protectedRoots ?? (() => <String>[getSanadStateHome()]),
-       _clock = clock ?? DateTime.now,
        _openFile = openFile ?? _openPath;
 
-  final WorkspaceRecordLookup getWorkspaceById;
-  final WorkspaceRootLookup resolveWorkspacePath;
+  final TrustedWorkspaceRoot resolveTrustedRoot;
   final SessionWorkspaceLookup sessionWorkspaceId;
   final AcceptedDeviceIds acceptedDeviceIds;
   final Iterable<String> Function() _protectedRoots;
-  final DateTime Function() _clock;
   final Future<RandomAccessFile> Function(String path) _openFile;
   final int maxConcurrentReads;
   final Duration deadline;
 
   static const _chunkBytes = 64 * 1024;
+  static const _sniffBytes = 4096;
 
   int _activeReads = 0;
-  final List<Completer<void>> _waitingReads = [];
 
   static Future<RandomAccessFile> _openPath(String path) => File(path).open();
 
@@ -172,7 +181,7 @@ class WorkspaceFileContentReader {
   /// [caller].
   ///
   /// Throws [WorkspaceFileReadException] for every refusal; a binary file is a
-  /// result with [WorkspaceFileContent.binary] set and no content.
+  /// result with [WorkspaceFileContent.binary] set and no text.
   Future<WorkspaceFileContent> read({
     required String workspaceId,
     required String path,
@@ -193,14 +202,49 @@ class WorkspaceFileContentReader {
         'limit must be positive.',
       );
     }
-    final deadlineAt = _clock().add(deadline);
-    final permit = await _acquirePermit(deadlineAt);
-    _ReadLease? lease;
-    try {
-      final workspace = await _authorize(
-        workspaceId: workspaceId,
-        caller: caller,
+    if (_activeReads >= maxConcurrentReads) {
+      throw const WorkspaceFileReadException(
+        WorkspaceFileReadErrorCode.busy,
+        'Too many workspace file reads are in flight.',
       );
+    }
+    _activeReads++;
+    final job = _readJob(
+      workspaceId: workspaceId,
+      path: path,
+      caller: caller,
+      offset: offset,
+      limit: limit,
+      expectedRevision: expectedRevision,
+    );
+    // The slot is held until the job settles and closes its handle, even when
+    // the deadline below already produced the reply.
+    unawaited(
+      job.then<void>((_) {}, onError: (Object _) {}).whenComplete(_releaseRead),
+    );
+    return job.timeout(
+      deadline,
+      onTimeout: () => throw const WorkspaceFileReadException(
+        WorkspaceFileReadErrorCode.timeout,
+      ),
+    );
+  }
+
+  void _releaseRead() {
+    _activeReads--;
+  }
+
+  Future<WorkspaceFileContent> _readJob({
+    required String workspaceId,
+    required String path,
+    required WorkspaceFileReadCaller caller,
+    required int offset,
+    required int? limit,
+    required String? expectedRevision,
+  }) async {
+    RandomAccessFile? handle;
+    try {
+      final root = await _authorizedRoot(workspaceId, caller);
       final relativePath = _normalizeRelativePath(path);
       if (_isWorkspaceAgentState(relativePath)) {
         throw const WorkspaceFileReadException(
@@ -212,29 +256,22 @@ class WorkspaceFileContentReader {
           WorkspaceFileReadErrorCode.credentialFile,
         );
       }
+      final target = await _confine(root, relativePath);
 
-      final opened = await _openBound(
-        workspace: workspace,
-        relativePath: relativePath,
-        deadlineAt: deadlineAt,
-        onAbandonedOpen: (pendingOpen) {
-          permit.handOff(
-            pendingOpen.then<void>((late) => late.close(), onError: (_) {}),
-          );
-        },
-      );
-      lease = _ReadLease(handle: opened.handle, permit: permit);
-
-      final statBefore = opened.stat;
+      final statBefore = await File(target).stat();
+      if (statBefore.type == FileSystemEntityType.notFound) {
+        throw const WorkspaceFileReadException(
+          WorkspaceFileReadErrorCode.notFound,
+        );
+      }
+      if (statBefore.type != FileSystemEntityType.file) {
+        throw const WorkspaceFileReadException(
+          WorkspaceFileReadErrorCode.notARegularFile,
+        );
+      }
       if (statBefore.size > WorkspaceFileContentPolicy.maxReadBytes) {
         throw const WorkspaceFileReadException(
           WorkspaceFileReadErrorCode.tooLarge,
-        );
-      }
-      final openedLength = await lease.handle.length();
-      if (openedLength != statBefore.size) {
-        throw const WorkspaceFileReadException(
-          WorkspaceFileReadErrorCode.fileChanged,
         );
       }
       final revision = _revision(relativePath, statBefore);
@@ -244,75 +281,47 @@ class WorkspaceFileContentReader {
         );
       }
 
-      final bytes = await _readChunks(
-        lease: lease,
-        ceiling: statBefore.size,
-        deadlineAt: deadlineAt,
-      );
-      if (bytes == null) {
+      handle = await _openFile(target);
+      final admitted = statBefore.size;
+      if (await handle.length() != admitted) {
         throw const WorkspaceFileReadException(
-          WorkspaceFileReadErrorCode.timeout,
+          WorkspaceFileReadErrorCode.fileChanged,
         );
       }
-
-      await _recheckUnchanged(
-        path: opened.path,
-        resolvedBefore: opened.resolvedPath,
-        statBefore: statBefore,
-        workspaceRoot: workspace.root,
-      );
-
-      final text = utf8.decode(bytes, allowMalformed: true);
-      final head = bytes.length > 4096 ? bytes.sublist(0, 4096) : bytes;
-      if (WorkspaceToolsUtils.looksBinaryBytes(head)) {
-        return WorkspaceFileContent(
-          path: relativePath,
-          content: '',
-          size: statBefore.size,
-          modifiedAt: statBefore.modified,
-          binary: true,
-          redacted: false,
-          truncated: false,
-          nextOffset: null,
-          revision: revision,
-        );
-      }
-      if (WorkspaceFileContentPolicy.containsPrivateKey(text)) {
-        throw const WorkspaceFileReadException(
-          WorkspaceFileReadErrorCode.credentialFile,
-        );
-      }
-      final redacted = ProjectEnvRedactor.isProjectEnvFile(relativePath);
-      final content = redacted
-          ? ProjectEnvRedactor.redact(text)
-          : text;
-      final page = WorkspaceFileContentPolicy.extractLines(
-        content,
-        offset,
-        limit,
-      );
-      return WorkspaceFileContent(
-        path: relativePath,
-        content: page.lines.join('\n'),
-        size: statBefore.size,
-        modifiedAt: statBefore.modified,
-        binary: false,
-        redacted: redacted,
-        truncated: page.truncated,
-        nextOffset: page.truncated ? page.nextOffset : null,
+      final bytes = await _readExactly(handle, admitted);
+      await _recheck(target, statBefore);
+      return _project(
+        relativePath: relativePath,
+        bytes: bytes,
+        stat: statBefore,
         revision: revision,
-        clippedLines: page.clippedLines,
+        offset: offset,
+        limit: limit,
+      );
+    } on WorkspaceFileReadException {
+      rethrow;
+    } on FileSystemException {
+      // A filesystem failure is a typed refusal: its message may name a path
+      // and is never forwarded.
+      throw const WorkspaceFileReadException(
+        WorkspaceFileReadErrorCode.ioError,
+        'The workspace file could not be read.',
       );
     } finally {
-      await lease?.settle();
-      permit.release();
+      if (handle != null) {
+        try {
+          await handle.close();
+        } on FileSystemException {
+          // The job is already typed; a close failure cannot change the reply.
+        }
+      }
     }
   }
 
-  Future<_AuthorizedWorkspace> _authorize({
-    required String workspaceId,
-    required WorkspaceFileReadCaller caller,
-  }) async {
+  Future<String> _authorizedRoot(
+    String workspaceId,
+    WorkspaceFileReadCaller caller,
+  ) async {
     if (!caller.authority.isOwner) {
       throw const WorkspaceFileReadException(
         WorkspaceFileReadErrorCode.callerNotAuthorized,
@@ -335,7 +344,6 @@ class WorkspaceFileContentReader {
         WorkspaceFileReadErrorCode.wrongDevice,
       );
     }
-
     final sessionId = caller.sessionId?.trim() ?? '';
     if (sessionId.isEmpty) {
       throw const WorkspaceFileReadException(
@@ -361,19 +369,20 @@ class WorkspaceFileContentReader {
         WorkspaceFileReadErrorCode.wrongSession,
       );
     }
-    if (getWorkspaceById(id) == null) {
+
+    final registeredRoot = (await resolveTrustedRoot(id))?.trim() ?? '';
+    if (registeredRoot.isEmpty) {
       throw const WorkspaceFileReadException(
         WorkspaceFileReadErrorCode.workspaceUnavailable,
       );
     }
-    final root = await resolveWorkspacePath(id);
-    if (root == null || root.trim().isEmpty) {
+    try {
+      return await Directory(registeredRoot).resolveSymbolicLinks();
+    } on FileSystemException {
       throw const WorkspaceFileReadException(
         WorkspaceFileReadErrorCode.workspaceUnavailable,
       );
     }
-    final canonicalRoot = await Directory(root).resolveSymbolicLinks();
-    return _AuthorizedWorkspace(root: canonicalRoot);
   }
 
   String _normalizeRelativePath(String raw) {
@@ -383,7 +392,10 @@ class WorkspaceFileContentReader {
         WorkspaceFileReadErrorCode.invalidPath,
       );
     }
-    if (p.isAbsolute(value)) {
+    if (_hasDrivePrefix(value) ||
+        p.posix.isAbsolute(value) ||
+        p.windows.isAbsolute(value) ||
+        p.windows.rootPrefix(value).isNotEmpty) {
       throw const WorkspaceFileReadException(
         WorkspaceFileReadErrorCode.outsideWorkspace,
       );
@@ -395,7 +407,9 @@ class WorkspaceFileContentReader {
       );
     }
     final normalized = p.normalize(value);
-    if (normalized == '.' || normalized == '..' || normalized.startsWith('..')) {
+    if (normalized == '.' ||
+        normalized == '..' ||
+        normalized.startsWith('..${p.separator}')) {
       throw const WorkspaceFileReadException(
         WorkspaceFileReadErrorCode.invalidPath,
       );
@@ -406,15 +420,24 @@ class WorkspaceFileContentReader {
   bool _isWorkspaceAgentState(String relativePath) =>
       p.split(relativePath).first == '.sanad';
 
-  Future<_OpenedFile> _openBound({
-    required _AuthorizedWorkspace workspace,
-    required String relativePath,
-    required DateTime deadlineAt,
-    required void Function(Future<RandomAccessFile> pendingOpen)
-    onAbandonedOpen,
-  }) async {
+  /// A Windows drive prefix (`C:`) is rooted or drive-relative, never a
+  /// workspace-relative name.
+  static bool _hasDrivePrefix(String value) =>
+      value.length >= 2 &&
+      _isAsciiLetter(value.codeUnitAt(0)) &&
+      value.codeUnitAt(1) == 0x3A;
+
+  static bool _isAsciiLetter(int unit) =>
+      (unit >= 0x41 && unit <= 0x5A) || (unit >= 0x61 && unit <= 0x7A);
+
+  /// Checks every component of [relativePath] under [root] without following a
+  /// link, refuses protected roots and proves containment.
+  ///
+  /// [root] is already canonical and no component may be a link, so the
+  /// returned path is canonical too.
+  Future<String> _confine(String root, String relativePath) async {
+    var cursor = root;
     final segments = p.split(relativePath);
-    var cursor = workspace.root;
     for (var index = 0; index < segments.length; index++) {
       cursor = p.join(cursor, segments[index]);
       final type = await FileSystemEntity.type(cursor, followLinks: false);
@@ -438,68 +461,20 @@ class WorkspaceFileContentReader {
         );
       }
     }
-
-    _refuseProtected(cursor);
-    if (!_isWithin(workspace.root, cursor)) {
+    await _refuseProtected(cursor);
+    if (!_isWithin(root, cursor)) {
       throw const WorkspaceFileReadException(
         WorkspaceFileReadErrorCode.outsideWorkspace,
       );
     }
-    final resolvedBefore = await File(cursor).resolveSymbolicLinks();
-    if (resolvedBefore != cursor ||
-        !_isWithin(workspace.root, resolvedBefore)) {
-      throw const WorkspaceFileReadException(
-        WorkspaceFileReadErrorCode.symlinkRefused,
-      );
-    }
-    final statBefore = await File(cursor).stat();
-    if (statBefore.type != FileSystemEntityType.file) {
-      throw const WorkspaceFileReadException(
-        WorkspaceFileReadErrorCode.notARegularFile,
-      );
-    }
-
-    final pendingOpen = _openFile(cursor);
-    final RandomAccessFile handle;
-    try {
-      handle = await pendingOpen.timeout(_remaining(deadlineAt));
-    } on TimeoutException {
-      onAbandonedOpen(pendingOpen);
-      throw const WorkspaceFileReadException(
-        WorkspaceFileReadErrorCode.timeout,
-      );
-    }
-
-    final resolvedAfterOpen = await File(cursor).resolveSymbolicLinks();
-    final statAfterOpen = await File(cursor).stat();
-    if (resolvedAfterOpen != resolvedBefore) {
-      await handle.close();
-      throw const WorkspaceFileReadException(
-        WorkspaceFileReadErrorCode.symlinkRefused,
-      );
-    }
-    if (statAfterOpen.size != statBefore.size ||
-        statAfterOpen.modified != statBefore.modified ||
-        statAfterOpen.changed != statBefore.changed) {
-      await handle.close();
-      throw const WorkspaceFileReadException(
-        WorkspaceFileReadErrorCode.fileChanged,
-      );
-    }
-    return _OpenedFile(
-      handle: handle,
-      path: cursor,
-      resolvedPath: resolvedBefore,
-      stat: statBefore,
-    );
+    return cursor;
   }
 
-  void _refuseProtected(String path) {
+  Future<void> _refuseProtected(String path) async {
     for (final root in _protectedRoots()) {
       final trimmed = root.trim();
       if (trimmed.isEmpty) continue;
-      final canonical = _canonicalRoot(trimmed);
-      if (_isWithin(canonical, path)) {
+      if (_isWithin(await _canonicalRoot(trimmed), path)) {
         throw const WorkspaceFileReadException(
           WorkspaceFileReadErrorCode.protectedPath,
         );
@@ -507,20 +482,22 @@ class WorkspaceFileContentReader {
     }
   }
 
-  Future<void> _recheckUnchanged({
-    required String path,
-    required String resolvedBefore,
-    required FileStat statBefore,
-    required String workspaceRoot,
-  }) async {
-    final resolvedAfter = await File(path).resolveSymbolicLinks();
-    if (resolvedAfter != resolvedBefore ||
-        !_isWithin(workspaceRoot, resolvedAfter)) {
+  /// The one best-effort recheck: visible path and stat changes are refused.
+  ///
+  /// It is not proof about the open handle - a swap that is reverted inside
+  /// the window is invisible, and a hard link never changes the path.
+  Future<void> _recheck(String target, FileStat statBefore) async {
+    if (await File(target).resolveSymbolicLinks() != target) {
       throw const WorkspaceFileReadException(
         WorkspaceFileReadErrorCode.symlinkRefused,
       );
     }
-    final statAfter = await File(path).stat();
+    final statAfter = await File(target).stat();
+    if (statAfter.type != FileSystemEntityType.file) {
+      throw const WorkspaceFileReadException(
+        WorkspaceFileReadErrorCode.notARegularFile,
+      );
+    }
     if (statAfter.size != statBefore.size ||
         statAfter.modified != statBefore.modified ||
         statAfter.changed != statBefore.changed) {
@@ -530,161 +507,103 @@ class WorkspaceFileContentReader {
     }
   }
 
-  /// Reads at most [ceiling] bytes from [lease]'s handle.
+  /// Reads exactly [admitted] bytes from [handle].
   ///
-  /// Returns `null` at the deadline. A read still in flight at that moment is
-  /// handed to the lease, which closes the handle and releases the permit only
-  /// when it settles, so a timeout never accumulates abandoned I/O.
-  Future<Uint8List?> _readChunks({
-    required _ReadLease lease,
-    required int ceiling,
-    required DateTime deadlineAt,
-  }) async {
+  /// The request never exceeds the admitted size, so a growing file cannot make
+  /// this read past the cap; a short read means the file shrank.
+  Future<Uint8List> _readExactly(RandomAccessFile handle, int admitted) async {
     final builder = BytesBuilder(copy: false);
-    while (builder.length < ceiling) {
-      final remaining = deadlineAt.difference(_clock());
-      if (remaining <= Duration.zero) return null;
-      final want = ceiling - builder.length < _chunkBytes
-          ? ceiling - builder.length
-          : _chunkBytes;
-      final pending = lease.handle.read(want);
-      try {
-        final chunk = await pending.timeout(remaining);
-        if (chunk.isEmpty) break;
-        builder.add(chunk);
-      } on TimeoutException {
-        lease.handOff(pending.then<void>((_) {}));
-        return null;
+    while (builder.length < admitted) {
+      final remaining = admitted - builder.length;
+      final chunk = await handle.read(
+        remaining < _chunkBytes ? remaining : _chunkBytes,
+      );
+      if (chunk.isEmpty) {
+        throw const WorkspaceFileReadException(
+          WorkspaceFileReadErrorCode.fileChanged,
+        );
       }
+      builder.add(chunk);
     }
     return builder.takeBytes();
   }
 
-  Duration _remaining(DateTime deadlineAt) {
-    final remaining = deadlineAt.difference(_clock());
-    return remaining.isNegative ? Duration.zero : remaining;
+  WorkspaceFileContent _project({
+    required String relativePath,
+    required Uint8List bytes,
+    required FileStat stat,
+    required String revision,
+    required int offset,
+    required int? limit,
+  }) {
+    final text = _admittedText(bytes);
+    if (text == null) {
+      return WorkspaceFileContent(
+        path: relativePath,
+        content: '',
+        size: stat.size,
+        modifiedAt: stat.modified,
+        binary: true,
+        redacted: false,
+        truncated: false,
+        nextOffset: null,
+        revision: revision,
+      );
+    }
+    if (WorkspaceFileContentPolicy.containsPrivateKey(text)) {
+      throw const WorkspaceFileReadException(
+        WorkspaceFileReadErrorCode.credentialFile,
+      );
+    }
+    final redacted = ProjectEnvRedactor.isProjectEnvFile(relativePath);
+    final content = redacted ? ProjectEnvRedactor.redact(text) : text;
+    final page = WorkspaceFileContentPolicy.extractPage(content, offset, limit);
+    return WorkspaceFileContent(
+      path: relativePath,
+      content: page.lines.join('\n'),
+      size: stat.size,
+      modifiedAt: stat.modified,
+      binary: false,
+      redacted: redacted,
+      truncated: page.truncated,
+      nextOffset: page.truncated ? page.nextOffset : null,
+      revision: revision,
+      clippedLines: page.clippedLines,
+    );
+  }
+
+  /// Strict UTF-8 text, or null when the bytes are binary.
+  ///
+  /// A NUL anywhere is decisive, the control-character share is judged on the
+  /// leading sample, and malformed UTF-8 is binary rather than replacement
+  /// text.
+  static String? _admittedText(Uint8List bytes) {
+    for (final byte in bytes) {
+      if (byte == 0) return null;
+    }
+    final head = bytes.length > _sniffBytes
+        ? Uint8List.sublistView(bytes, 0, _sniffBytes)
+        : bytes;
+    if (WorkspaceToolsUtils.looksBinaryBytes(head)) return null;
+    try {
+      return utf8.decode(bytes);
+    } on FormatException {
+      return null;
+    }
   }
 
   static String _revision(String relativePath, FileStat stat) =>
       '$relativePath|${stat.size}|${stat.modified.millisecondsSinceEpoch}|'
       '${stat.changed.millisecondsSinceEpoch}';
 
-  static String _canonicalRoot(String path) {
+  static Future<String> _canonicalRoot(String path) async {
     try {
-      final directory = Directory(path);
-      if (directory.existsSync()) return directory.resolveSymbolicLinksSync();
+      return await Directory(path).resolveSymbolicLinks();
     } on FileSystemException {
-      // Fall through to the lexical form.
+      return p.normalize(p.absolute(path));
     }
-    return p.normalize(p.absolute(path));
   }
 
   static bool _isWithin(String root, String target) =>
       p.equals(root, target) || p.isWithin(root, target);
-
-  Future<_Permit> _acquirePermit(DateTime deadlineAt) async {
-    if (_activeReads < maxConcurrentReads) {
-      _activeReads++;
-      return _Permit(_releasePermit);
-    }
-    final waiter = Completer<void>();
-    _waitingReads.add(waiter);
-    try {
-      await waiter.future.timeout(_remaining(deadlineAt));
-    } on TimeoutException {
-      if (_waitingReads.remove(waiter)) {
-        throw const WorkspaceFileReadException(
-          WorkspaceFileReadErrorCode.timeout,
-        );
-      }
-      // The permit was granted just before the deadline fired.
-    }
-    return _Permit(_releasePermit);
-  }
-
-  void _releasePermit() {
-    if (_waitingReads.isNotEmpty) {
-      final next = _waitingReads.removeAt(0);
-      if (!next.isCompleted) next.complete();
-      return;
-    }
-    _activeReads--;
-  }
-}
-
-class _AuthorizedWorkspace {
-  const _AuthorizedWorkspace({required this.root});
-
-  final String root;
-}
-
-class _OpenedFile {
-  const _OpenedFile({
-    required this.handle,
-    required this.path,
-    required this.resolvedPath,
-    required this.stat,
-  });
-
-  final RandomAccessFile handle;
-  final String path;
-  final String resolvedPath;
-  final FileStat stat;
-}
-
-/// One read's file handle and concurrency permit.
-///
-/// [settle] closes both; [handOff] moves that duty to a pending I/O future so
-/// an abandoned read keeps its permit until it actually finishes.
-class _ReadLease {
-  _ReadLease({required this.handle, required _Permit permit})
-    : _permit = permit;
-
-  final RandomAccessFile handle;
-  final _Permit _permit;
-  bool _settled = false;
-
-  Future<void> settle() async {
-    if (_settled) return;
-    _settled = true;
-    try {
-      await handle.close();
-    } finally {
-      _permit.release();
-    }
-  }
-
-  void handOff(Future<void> pending) {
-    if (_settled) return;
-    _settled = true;
-    unawaited(
-      pending.whenComplete(() async {
-        try {
-          await handle.close();
-        } finally {
-          _permit.release();
-        }
-      }),
-    );
-  }
-}
-
-/// A concurrency permit released exactly once.
-class _Permit {
-  _Permit(this._release);
-
-  final void Function() _release;
-  bool _released = false;
-
-  void release() {
-    if (_released) return;
-    _released = true;
-    _release();
-  }
-
-  void handOff(Future<void> pending) {
-    if (_released) return;
-    _released = true;
-    unawaited(pending.whenComplete(_release));
-  }
 }

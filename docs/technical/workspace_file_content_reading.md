@@ -1,6 +1,6 @@
 ---
 title: "Workspace File Content Reading"
-description: "The bounded, caller-authorized workspace file reader: trust inputs, root-bound open, limits, paging and revision, redaction and refusal rules, and the remaining swap risk."
+description: "The bounded, caller-authorized workspace file reader: trust inputs, static confinement, admitted jobs, limits, paging and revision, redaction and refusal rules, and the written limits."
 ---
 
 # Workspace File Content Reading
@@ -27,29 +27,52 @@ the envelope:
    the same id the request names. An execution-root identity (`exec_root:<path>`)
    is refused as ambiguous because it is a path identity, not a registered
    workspace;
-4. the workspace record must exist, its folder must be available, and its root
-   canonicalizes.
+4. the workspace id must resolve through the daemon's trusted-workspace lookup
+   to a root that canonicalizes. In production that lookup is
+   `WorkspacePolicyStore.resolveBinding`
+   (`agent/lib/capabilities/permissions/workspace_policy_store.dart`), which
+   returns null for an unknown or unregistered record and resolves only the
+   registered path.
 
-A missing workspace record, a missing folder or an unreadable root is
-`workspace_unavailable`. No model or turn state is consulted, no approval is
-raised and no session state is written.
+A null registration, a missing folder or an unreadable root is
+`workspace_unavailable`, refused before any file I/O. There is no separate trust
+flag, and the workspace record's path is never a fallback. No model or turn
+state is consulted, no approval is raised and no session state is written.
 
-## Root-bound open
+## Static confinement
 
-The wire path is workspace-relative. Before any bytes or metadata:
+The wire path is workspace-relative. Before any bytes:
 
-- the path is refused when it is empty, contains NUL, is absolute or contains a
-  `..` segment;
+- the path is refused when it is empty, contains NUL, is absolute or rooted
+  (POSIX, UNC or Windows drive), carries a drive prefix, or contains a `..`
+  segment;
 - every component below the canonical root is checked with
   `followLinks: false`: a link is refused, intermediate components must be
   directories, the last must be a regular file (a FIFO, socket or device is
   `not_a_regular_file`);
 - a path whose first segment is `.sanad`, or that resolves under one of the
   protected roots (default: the Sanad state home), is `protected_path`;
-- the resolved path must equal the walked path and stay inside the root,
-  immediately before the open and again immediately after it;
-- size, modification time and change time must be identical before and after
-  the open, and again after the read; a difference is `file_changed`.
+  protected roots are compared canonically, so an alias of the same location
+  matches;
+- the walked path must stay inside the canonical root;
+- one best-effort recheck after the read compares the resolved path and the
+  size, modification and change time of the file; a visible difference is
+  refused.
+
+## Admitted jobs
+
+One admitted job owns one file handle from open through the `finally` close, and
+at most `maxConcurrentReads` jobs run at once. A read that arrives when all slots
+are busy is refused `busy`; there is no waiter queue.
+
+The deadline covers the whole job - lookups, stat, open, read, recheck and close
+- measured from the call. A job that outlives it replies `timeout`, but its slot
+stays held until the job actually settles and closes its handle. A late error is
+drained and a late result is never delivered.
+
+The read is bounded by the admitted size: at most 10 MiB is ever requested, a
+short read or a detected size change is `file_changed`, and a filesystem failure
+becomes a typed `io_error` without content, path or metadata.
 
 ## Limits
 
@@ -62,32 +85,36 @@ The wire path is workspace-relative. Before any bytes or metadata:
 | Deadline | 10 s per read (constructor default) | `WorkspaceFileContentReader.deadline` |
 | Concurrency | 4 reads (constructor default) | `WorkspaceFileContentReader.maxConcurrentReads` |
 
-The read loop reads fixed 64 KiB chunks and checks the deadline between them. A
-chunk still in flight at the deadline is handed to its lease: the file handle is
-closed and the concurrency permit released only when that I/O settles, so a
-timeout never accumulates abandoned reads. Waiting for a permit also counts
-against the deadline.
-
 ## Paging and revision
 
 Offsets are zero-based logical lines. `next_offset` is present only when more
 lines exist and always advances; a page cut by a cap reports `truncated` while
 `clipped_lines` counts long lines shortened by the per-line cap, so the two are
-never confused. `revision` is the path plus size, modification and change time
-of the file the page was read from; a request that carries `expected_revision`
-is refused `stale_revision` when the file moved on.
+never confused. Lines are produced lazily and the page stops at its first
+lookahead line, so a page never materialises the whole file's line list. The
+model tool and this reader share the same line rules:
+`extractLines` keeps the model's exact output including the total line count,
+while `extractPage` skips that count.
+
+`revision` is the path plus size, modification and change time of the file the
+page was read from; a request that carries `expected_revision` is refused
+`stale_revision` when the file moved on.
 
 ## Redaction and refusals
 
 - A project environment file (`.env`, `.envrc`, `*.env`, `.env.*`, exact
   templates exempt) is redacted with the shared `ProjectEnvRedactor` before
-  paging; names and comments stay visible.
+  paging; names and comments stay visible, and a multiline quoted value is
+  redacted on every line it spans, across pages.
 - Known credential files are refused by name, suffix or fixed OS location
   (`.ssh`, `.gnupg`, `.aws/credentials`, `.docker/config.json`, `.kube/config`,
-  key stores, `id_*`, `*.pem`, `*.key`, ...), and any text carrying a
-  `-----BEGIN ... PRIVATE KEY-----` block in its leading bytes is refused too:
-  a filename rule alone is not a guarantee.
-- A binary file is reported as a state with empty content; nothing is paged.
+  key stores, `id_*`, `*.pem`, `*.key`, ...), and so is any admitted text
+  carrying a `-----BEGIN ... PRIVATE KEY-----` marker anywhere in it. These are
+  known-secret rules, not an assurance that arbitrary text contains no secret,
+  and they belong to this viewer only: the model's `file_read` is unchanged.
+- Text must be strict UTF-8. Malformed UTF-8, a NUL anywhere, or a
+  control-heavy leading sample makes the file binary: it is reported as a state
+  with empty content and nothing is paged.
 - Refusals are typed codes with no content and no file metadata. Content is
   never logged, persisted or published to history.
 
@@ -116,8 +143,12 @@ no-follow open.
 ## Verification
 
 `agent/test/interfaces/runtime/workspace_file_content_reader_test.dart` covers
-caller refusals, symlink swaps, traversal, special files, protected state, file
-growth, paging, revision refusal, caps, binary, `.env` redaction, credential
-refusal, deadline with no abandoned read and bounded concurrency. The model
-tool's own path stays covered by
+caller refusals, a registered-untrusted workspace refused before any file I/O,
+table-driven traversal/rooted/drive-relative paths, out-of-workspace symlink
+files and ancestors, special files, protected state through a canonical alias,
+the over-cap refusal before open, the exact admitted read, short reads, growth
+during a read, a post-open failure, a slow open that keeps its slot until it
+closes, bounded jobs, paging, revision refusal, caps, binary states, multiline
+`.env` redaction across pages, a private-key marker beyond the leading sample
+and malformed or late-binary input. The model tool's own path stays covered by
 `agent/test/capabilities/file_read_handler_test.dart`.

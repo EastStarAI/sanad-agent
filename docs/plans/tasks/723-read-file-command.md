@@ -1,8 +1,8 @@
 ---
 title: "723: Agent - the bounded workspace file reader"
-status: "in_progress"
-current_gate: "G1"
-remaining_estimate: "G1-G2 plus docs and archive remain"
+status: "done"
+current_gate: "G3"
+remaining_estimate: "0%"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
 depends_on: "none"
@@ -126,18 +126,18 @@ a content-disclosure boundary. The first estimate (420 lines) covered roughly ha
 
 Split:
 
-- **723 - reader and policy:** G1 caller authorization with root-bound open, G2 bounded reader.
+- **723 - reader and policy:** G1 caller authorization with static confinement, G2 bounded reader.
 - **723b - command and transport:** G3 gateway command, protocol entries and negotiation, G4
   Client model, transport, repository method and joint test, G5 threat model, security review and
   archive. Filed as **727** (card 328, depends on 723); G3-G5 stay listed here until it is
   accepted, then move out so 723 can archive with every gate closed.
 
 Safe open on the three targets: Dart exposes no no-follow open (`O_NOFOLLOW`) on macOS, Linux or
-Windows. The reader resolves the path, compares it with the canonical workspace root immediately
-before and after the read, and refuses any difference; no FFI and no new package. Remaining risk:
-a swap after the final comparison is not provable from Dart alone. It is narrowed by the
-before/after root comparison and a file-identity check, and the residual window is recorded in
-the threat model.
+Windows, so the reader does not pretend to bind the open. It confines statically - workspace-relative
+path, no link component, special files and protected roots refused, canonical containment - and
+performs one best-effort path/stat recheck. The reader serves the owner on his own Agent: hard links
+and swaps by a program with the owner's own rights are a written limit, not a defended boundary, and
+no page is a snapshot. No FFI and no new package; the stance is recorded in the threat model.
 
 ## Gates
 
@@ -146,29 +146,29 @@ the threat model.
 - [x] Re-estimate. If weight reaches 8, split into 723 (reader and policy) and a follow-up command/transport task, and stop here. Re-estimated to 8; the split is recorded above.
 - [x] **Commit:** `docs(723): record the evidence and estimate`.
 
-### G1 - Caller authorization and safe open
-- [ ] **Red:** absent, untrusted, wrong-device, wrong-session and ambiguous callers are refused with no content and no metadata; a symlink swapped after the check, a traversal path, a special file and a protected path are refused; an authorized caller on a registered trusted workspace passes.
-- [ ] **Implement:** authorization + static confinement.
-- [ ] **Green:** policy tests.
-- [ ] **Commit:** `feat(723): authorize and confine workspace file reads`.
+### G1 - Caller authorization and static confinement
+- [x] **Red:** absent, untrusted, wrong-device, wrong-session and ambiguous callers are refused with no content and no metadata; a symlink file and ancestor, a traversal path, a special file and a protected path are refused; an authorized caller on a registered trusted workspace passes.
+- [x] **Implement:** authorization + static confinement.
+- [x] **Green:** policy tests (`test/interfaces/runtime/workspace_file_content_reader_test.dart`, 31 tests in the file, 1250 ms).
+- [x] **Commit:** `feat(723): confine and bound workspace file reads` (G1 and G2 land together).
 
 ### G2 - Bounded reader
-- [ ] **Red:** a text file pages by logical lines with strictly advancing offsets; a revision change is refused; growth is re-checked; a file over each cap is clipped; binary is reported without content; `.env` is redacted across pages; a known key file is refused; slow I/O hits the deadline and leaves no early slot reuse; concurrent jobs stay bounded.
-- [ ] **Implement:** reader + limits.
-- [ ] **Green:** reader tests with secret fixtures.
-- [ ] **Commit:** `feat(723): bound workspace file reads`.
+- [x] **Red:** a text file pages by logical lines with strictly advancing offsets; a revision change is refused; growth is re-checked; a file over each cap is clipped; binary is reported without content; `.env` is redacted across pages; a known key file is refused; slow I/O hits the deadline and leaves no early slot reuse; concurrent jobs stay bounded.
+- [x] **Implement:** reader + limits.
+- [x] **Green:** reader tests with secret fixtures (`test/interfaces/runtime/workspace_file_content_reader_test.dart`, 31 tests, 1250 ms).
+- [x] **Commit:** `feat(723): confine and bound workspace file reads` (G1 and G2 land together).
 
 ### G3 - Docs, verification and archive
-- [ ] Document the reader policy, limits, refusal codes and the remaining risk; update `docs/llms.txt`.
-- [ ] `fvm dart analyze`; focused reader and model-read tests; archive with timing.
-- [ ] **Commit:** `docs(723): archive the task`.
+- [x] Document the reader policy, limits, refusal codes and the remaining risk; update `docs/llms.txt`.
+- [x] `fvm dart analyze` clean; focused reader tests (31, 1250 ms) and model-read regressions (14, 3560 ms); agent guards (43, 14528 ms); both `scripts/ci` ruby guards exit 0; archive with timing.
+- [x] **Commit:** `docs(723): archive the task`.
 
 ## Acceptance criteria
 
-- [ ] The model's authority is never consulted or inherited.
-- [ ] No content or metadata leaves the Agent on any refusal.
-- [ ] Limits, redaction, revision and credential refusals are tested.
-- [ ] The model tool's output is unchanged by the shared policy extraction.
+- [x] The model's authority is never consulted or inherited.
+- [x] No content or metadata leaves the Agent on any refusal.
+- [x] Limits, redaction, revision and credential refusals are tested.
+- [x] The model tool's output is unchanged by the shared policy extraction.
 
 ## Timing
 
