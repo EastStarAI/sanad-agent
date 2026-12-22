@@ -43,6 +43,9 @@ by the same Stop decision that captures queued work.
   acknowledging cancellation, and never clear or drain a newer owner. If
   completion wins, keep the committed boundary; Stop still cancels its
   containing turn and the captured queue. Idle only when no later work exists.
+- A Stop that loses the race to a committed terminal reports that terminal, never
+  `no_op` (review of 619a: `compaction_coordinator.dart` returns null for a stale
+  cancel, and `session_compact_admission.dart` maps null to `no_op`).
 - Capture the queue and invalidate in the same Stop decision; cancel only
   captured work; preserve later Sends; release only the matching owner; drain
   FIFO once after settlement.
