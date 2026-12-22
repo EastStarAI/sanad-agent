@@ -81,12 +81,6 @@ void main() {
             requestId: requestId,
             timeout: const Duration(seconds: 30),
           );
-          expect(
-            execution.result['outcome'],
-            'accepted',
-            reason:
-                'compact failed: ${execution.result['failure_reason'] ?? execution.result}',
-          );
           expect(execution.result['compaction_id'], isNotEmpty);
           expect(execution.lifecycle, ['started', 'completed']);
 
@@ -135,7 +129,7 @@ void main() {
             requestId: 'compact-restart-${_unique()}',
             timeout: const Duration(seconds: 30),
           );
-          expect(execution.result['outcome'], 'accepted');
+          expect(execution.lifecycle, ['started', 'completed']);
           compactionId = execution.result['compaction_id'] as String;
         } finally {
           await client1.close();
@@ -197,7 +191,7 @@ void main() {
             requestId: 'compact-fork-${_unique()}',
             timeout: const Duration(seconds: 30),
           );
-          expect(execution.result['outcome'], 'accepted');
+          expect(execution.lifecycle, ['started', 'completed']);
           sourceCompactionId = execution.result['compaction_id'] as String;
         } finally {
           await firstClient.close();
@@ -333,13 +327,7 @@ void main() {
             requestId: 'compact-structured-${_unique()}',
             timeout: const Duration(seconds: 30),
           );
-          expect(
-            execution.result['outcome'],
-            'accepted',
-            reason:
-                'structured compaction failed: '
-                '${execution.result['failure_reason'] ?? execution.result}',
-          );
+
           expect(execution.result['compaction_id'], isNotEmpty);
           expect(execution.lifecycle, ['started', 'completed']);
         } finally {
@@ -557,13 +545,10 @@ void main() {
             requestId: requestId,
             timeout: const Duration(seconds: 30),
           );
-          expect(execution.result['outcome'], 'failed');
+          expect(execution.result['status'], 'failed');
           final compactionId = execution.result['compaction_id'] as String;
           expect(compactionId, isNotEmpty);
-          expect(
-            execution.result['failure_reason'],
-            'summarization_failed',
-          );
+          expect(execution.result['failure_reason'], 'summarization_failed');
           expect(execution.result['failure_stage'], 'provider');
           expect(execution.result['failure_cause'], 'timeout');
           expect(execution.lifecycle, ['started', 'failed']);
@@ -721,13 +706,6 @@ void main() {
             sessionId: sessionId,
             requestId: 'compact-unlocked-${_unique()}',
             timeout: const Duration(seconds: 30),
-          );
-          expect(
-            execution.result['outcome'],
-            'accepted',
-            reason:
-                'compact after restart failed: '
-                '${execution.result['failure_reason'] ?? execution.result}',
           );
           expect(execution.result['compaction_id'], isNotEmpty);
           expect(execution.lifecycle, ['started', 'completed']);
@@ -987,7 +965,8 @@ void main() {
           expect(promoted['message_id'], messageId);
           expect(promoted['turn_id'], isNot(receipt['interrupted_turn_id']));
 
-          await compact;
+          final execution = await compact;
+          expect(execution.lifecycle, ['started', 'cancelled']);
           await fixture.waitForRequest('STEER_A');
           fixture.releaseSummary();
           await fixture.waitForRequest('FIFO_B');
@@ -1595,6 +1574,8 @@ class _CompactionClient {
     });
 
     final lifecycleById = <String, List<String>>{};
+    final terminals = <String, Map<String, dynamic>>{};
+    String? admittedId;
     final deadline = DateTime.now().add(timeout);
     while (DateTime.now().isBefore(deadline)) {
       final remaining = deadline.difference(DateTime.now());
@@ -1618,29 +1599,34 @@ class _CompactionClient {
           compactionId,
           () => <String>[],
         );
-        lifecycle.add(
-          switch (eventName) {
-            CanonicalEventTypes.contextCompactionStarted => 'started',
-            CanonicalEventTypes.contextCompactionCompleted => 'completed',
-            _ => 'failed',
-          },
-        );
-        continue;
+        lifecycle.add(switch (eventName) {
+          CanonicalEventTypes.contextCompactionStarted => 'started',
+          CanonicalEventTypes.contextCompactionCompleted => 'completed',
+          _ when payload['operation_status'] == 'cancelled' => 'cancelled',
+          _ => 'failed',
+        });
+        if (eventName != CanonicalEventTypes.contextCompactionStarted) {
+          terminals.putIfAbsent(compactionId, () => payload);
+        }
       }
 
       if (eventName == CanonicalEventTypes.sessionCompactResult &&
           payload['request_id'] == requestId) {
-        final compactionId = payload['compaction_id']?.toString();
+        expect(payload['outcome'], 'accepted', reason: '$payload');
+        expect(payload['phase'], 'admitted');
+        expect(payload['compaction_id'], isNotEmpty);
+        admittedId = payload['compaction_id'] as String;
+      }
+      final terminal = terminals[admittedId];
+      if (terminal != null) {
         return _CompactionExecution(
-          result: payload,
-          lifecycle: compactionId == null
-              ? const <String>[]
-              : lifecycleById[compactionId] ?? const <String>[],
+          result: terminal,
+          lifecycle: lifecycleById[admittedId]!,
         );
       }
     }
     throw TimeoutException(
-      'Timed out waiting for session.compact_result on $sessionId',
+      'Timed out waiting for compact admission and terminal on $sessionId',
       timeout,
     );
   }

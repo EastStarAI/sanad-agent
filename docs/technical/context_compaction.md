@@ -280,7 +280,7 @@ Plan 106 Gate G9 maps allowlisted stage and cause diagnostics into user-actionab
 
 ### 4.3.3 Manual `/compact` Acknowledgement (619c)
 
-The daemon's `SessionRunOrchestrator.handleCompactCommand` awaits `CompactionCoordinator.runCompaction` before the handler emits `session.compact_result`, so the result carries the terminal outcome (`accepted` means completed) rather than admission. Busy, in-progress, unavailable and invalid-request rejections still return before any provider call. A provider summary can therefore outlive the Client's request window; the Client owns truthful presentation of that gap:
+For a claimed compaction, `session.compact_result` acknowledges admission (`outcome: accepted`, `phase: admitted`, and `compaction_id`), not completion. The lifecycle terminal for the same session and compaction id carries the outcome (§9.3); no second command reply is sent. Busy, in-progress, unavailable and invalid-request rejections still return before any summary provider call.
 
 1. **One dispatch, unchanged window:** `ConversationCommands.compactSession` sends `session.compact` once with the gateway's 10-second default request timeout; a timeout never resends.
 2. **A timeout is silent, not failed:** an unacknowledged dispatch resolves as null and shows nothing — no pending notice and no error toast. `session.compact_result` is command acknowledgement only and the timeline ignores it; the `context_compaction.started|completed|failed` lifecycle tiles are the durable timeline and history surface in every case.
