@@ -160,5 +160,11 @@ requirement. Verified after merging main: focused engine and projection tests
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 72.4 | 22.8 | rework round, unclassified | 3 attempts; route terminal-only; rework round 20.4m; unclassified 2.4m |
+| reviewer r1 [review-239-skill-reminder] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 2.7 | 0.0 | - | route terminal-only |
+| reviewer r2 [review-239-skill-reminder] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 1.6 | 11.7 | seat wait, rework round | route terminal-only; seat wait 0.3m; rework round 11.3m |
+| reviewer r3 [review-239-skill-reminder] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 4.2 | 37.6 | seat wait, rework round | route terminal-only; seat wait 0.8m; rework round 36.7m |
+| reviewer r4 [review-239-skill-reminder] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 2.3 | 12.8 | seat wait, rework round | route terminal-only; seat wait 12.2m; rework round 0.7m |
+| critic | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 2.0 | 8.9 | seat wait | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 60m vs 115.8m wall; lines 45 vs 713; weight 3 vs -; review rounds 4
