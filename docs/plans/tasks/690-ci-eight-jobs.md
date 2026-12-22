@@ -34,9 +34,9 @@ Raise the Public CI hosting envelope from four to eight concurrent jobs (the two
 - [x] Run it against the unchanged workflows and record the red output.
 
 ### G2 - Workflow graph
-- [ ] `.github/workflows/ci.yml`: shard `max-parallel: 4`; `docs-governance` and `release-security` need `[classify, history]`; `client-web` needs `[classify, client-tests]`; test lanes drop `sensitive-review`; every lane uses `!cancelled()` except the aggregate.
-- [ ] Update the stage comments, including the concurrency note.
-- [ ] Envelope guard is green.
+- [x] `.github/workflows/ci.yml`: shard `max-parallel: 4`; `docs-governance` and `release-security` need `[classify, history]`; `client-web` needs `[classify, client-tests]`; test lanes drop `sensitive-review`; every lane uses `!cancelled()` except the aggregate.
+- [x] Update the stage comments, including the concurrency note.
+- [x] Envelope guard is green.
 
 ### G3 - Docs and bundled skills
 - [ ] `docs/operations/continuous_integration.md`: stages, numbers, measured times, cancellation paragraph.
