@@ -409,9 +409,9 @@ async function startCommand(options) {
 
   if (process.platform === 'win32') {
     try {
-      const brokerPath = writeWindowsWorkerBroker(runDir, paths, summary.maxConcurrency, summary.queuedStallMs, summary.progressStallMs, summary.autoRetry, summary.follow, summary.closeWhenIdle, summary.cancelForceKillMs, summary.cardHook);
+      const brokerPath = writeWindowsWorkerBroker(runDir, paths, summary.maxConcurrency, summary.queuedStallMs, summary.progressStallMs, summary.autoRetry, summary.follow, summary.closeWhenIdle, summary.cancelForceKillMs, summary.cardHook, takeOver);
       launchThroughWindowsExplorer(brokerPath);
-      const running = waitForWindowsWorkerHandshake(paths);
+      const running = waitForWindowsWorkerHandshake(paths, { afterPid: previous?.supervisorPid ?? null });
       recordSupervisorSeat(running.supervisorPid, runDir);
       const verification = await observeLaunch(runDir, launchIds, { verifyMs });
       process.stdout.write(`${JSON.stringify({ runDir, supervisorPid: running.supervisorPid, ...summary, verification })}\n`);

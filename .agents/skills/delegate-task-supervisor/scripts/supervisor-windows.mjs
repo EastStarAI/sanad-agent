@@ -68,7 +68,7 @@ export function launchThroughWindowsExplorer(scriptPath) {
   // The caller verifies the requested effect instead of trusting that status.
 }
 
-export function writeWindowsWorkerBroker(runDir, paths, maxConcurrency, queuedStallMs, progressStallMs, autoRetry, follow, closeWhenIdle = false, cancelForceKillMs = CANCEL_FORCE_KILL_MS, cardHook = null) {
+export function writeWindowsWorkerBroker(runDir, paths, maxConcurrency, queuedStallMs, progressStallMs, autoRetry, follow, closeWhenIdle = false, cancelForceKillMs = CANCEL_FORCE_KILL_MS, cardHook = null, takeOver = false) {
   const workerPath = join(runDir, 'start-supervisor.cmd');
   const brokerPath = join(runDir, 'start-supervisor.vbs');
   const command = [
@@ -84,6 +84,7 @@ export function writeWindowsWorkerBroker(runDir, paths, maxConcurrency, queuedSt
     '--cancel-force-kill-ms', String(cancelForceKillMs),
     ...workerCardArgs(cardHook),
     ...(closeWhenIdle ? ['--close-when-idle'] : []),
+    ...(takeOver ? ['--take-over'] : []),
   ].map(windowsBatchQuote).join(' ');
   writeFileSync(
     workerPath,
@@ -99,12 +100,13 @@ export function writeWindowsWorkerBroker(runDir, paths, maxConcurrency, queuedSt
   return brokerPath;
 }
 
-export function waitForWindowsWorkerHandshake(paths, timeoutMs = 10_000) {
+export function waitForWindowsWorkerHandshake(paths, { timeoutMs = 10_000, afterPid = null } = {}) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     try {
       const manifest = JSON.parse(readFileSync(paths.manifest, 'utf8'));
-      if (manifest.status !== 'starting' && Number.isInteger(manifest.supervisorPid)) {
+      if (manifest.status !== 'starting' && Number.isInteger(manifest.supervisorPid)
+        && manifest.supervisorPid !== afterPid) {
         return manifest;
       }
     } catch {
