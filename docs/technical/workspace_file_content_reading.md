@@ -72,7 +72,8 @@ drained and a late result is never delivered.
 
 The read is bounded by the admitted size: at most 10 MiB is ever requested, a
 short read or a detected size change is `file_changed`, and a filesystem failure
-becomes a typed `io_error` without content, path or metadata.
+becomes a typed `io_error` without content, path or metadata. Reader refusals
+expose a code only; the transport owns any user-facing wording.
 
 ## Limits
 

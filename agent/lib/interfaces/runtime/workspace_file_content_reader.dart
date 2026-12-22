@@ -59,15 +59,12 @@ enum WorkspaceFileReadErrorCode {
 
 /// A typed refusal of a workspace file read.
 class WorkspaceFileReadException implements Exception {
-  const WorkspaceFileReadException(this.code, [this.message = '']);
+  const WorkspaceFileReadException(this.code);
 
   final WorkspaceFileReadErrorCode code;
-  final String message;
 
   @override
-  String toString() => message.isEmpty
-      ? 'WorkspaceFileReadException(${code.wireValue})'
-      : 'WorkspaceFileReadException(${code.wireValue}): $message';
+  String toString() => 'WorkspaceFileReadException(${code.wireValue})';
 }
 
 /// One bounded page of a workspace file, or its binary state.
@@ -123,32 +120,11 @@ typedef TrustedWorkspaceRoot = Future<String?> Function(String workspaceId);
 typedef SessionWorkspaceLookup = String? Function(String sessionId);
 typedef AcceptedDeviceIds = Set<String> Function();
 
-/// The one owner of a Client-addressable workspace file read.
+/// Owner-only workspace preview, independent of model permissions.
 ///
-/// It authorizes the caller - never the model: the transport authority, the
-/// device bound to the caller, the session named by the envelope and the
-/// session's registered, trusted workspace are the only inputs. It never
-/// consults a model permission mode, raises an approval, mutates session
-/// state, or inherits an external-root grant or a full-access mode.
-///
-/// Protection is static confinement plus one best-effort change check: the
-/// path is workspace-relative, every component is checked without following
-/// links, special files and protected Agent roots are refused, the canonical
-/// path must stay inside the canonical workspace root, and a final path/stat
-/// recheck refuses visible changes. Content is bounded by
-/// [WorkspaceFileContentPolicy], `.env` values are redacted before paging, and
-/// known credential files or private-key markers are refused - a rule for this
-/// viewer only, not an assurance that arbitrary text carries no secret.
-///
-/// There is no operating-system-bound open and no snapshot guarantee: the
-/// reader serves the owner on his own Agent, so a program running with the
-/// owner's rights can swap a path between the check and the read, and a hard
-/// link inside the workspace to outside content is served. Those are written
-/// limits, revisited if less-trusted local writers become in scope.
-///
-/// One admitted job owns one handle from open through close, at most
-/// [maxConcurrentReads] jobs run at once, and a job that outlives [deadline]
-/// replies with a timeout while its slot stays held until it settles.
+/// Static confinement and the best-effort recheck are not an OS sandbox or a
+/// snapshot: same-owner swaps and in-workspace hard links are out of scope.
+/// See `docs/technical/workspace_file_content_reading.md` for the contract.
 class WorkspaceFileContentReader {
   WorkspaceFileContentReader({
     required this.resolveTrustedRoot,
@@ -190,23 +166,13 @@ class WorkspaceFileContentReader {
     int? limit,
     String? expectedRevision,
   }) async {
-    if (offset < 0) {
+    if (offset < 0 || (limit != null && limit < 1)) {
       throw const WorkspaceFileReadException(
         WorkspaceFileReadErrorCode.invalidPath,
-        'offset must not be negative.',
-      );
-    }
-    if (limit != null && limit < 1) {
-      throw const WorkspaceFileReadException(
-        WorkspaceFileReadErrorCode.invalidPath,
-        'limit must be positive.',
       );
     }
     if (_activeReads >= maxConcurrentReads) {
-      throw const WorkspaceFileReadException(
-        WorkspaceFileReadErrorCode.busy,
-        'Too many workspace file reads are in flight.',
-      );
+      throw const WorkspaceFileReadException(WorkspaceFileReadErrorCode.busy);
     }
     _activeReads++;
     final job = _readJob(
@@ -298,14 +264,11 @@ class WorkspaceFileContentReader {
         offset: offset,
         limit: limit,
       );
-    } on WorkspaceFileReadException {
-      rethrow;
     } on FileSystemException {
       // A filesystem failure is a typed refusal: its message may name a path
       // and is never forwarded.
       throw const WorkspaceFileReadException(
         WorkspaceFileReadErrorCode.ioError,
-        'The workspace file could not be read.',
       );
     } finally {
       if (handle != null) {
@@ -325,7 +288,6 @@ class WorkspaceFileContentReader {
     if (!caller.authority.isOwner) {
       throw const WorkspaceFileReadException(
         WorkspaceFileReadErrorCode.callerNotAuthorized,
-        'The authenticated caller is not allowed to use this device.',
       );
     }
     final deviceId = caller.deviceId?.trim() ?? '';
@@ -336,7 +298,6 @@ class WorkspaceFileContentReader {
     if (deviceId.isEmpty || accepted.isEmpty) {
       throw const WorkspaceFileReadException(
         WorkspaceFileReadErrorCode.callerNotAuthorized,
-        'The caller device is absent.',
       );
     }
     if (!accepted.contains(deviceId)) {
@@ -348,7 +309,6 @@ class WorkspaceFileContentReader {
     if (sessionId.isEmpty) {
       throw const WorkspaceFileReadException(
         WorkspaceFileReadErrorCode.callerNotAuthorized,
-        'The caller session is absent.',
       );
     }
     final boundWorkspace = sessionWorkspaceId(sessionId)?.trim() ?? '';
@@ -360,7 +320,6 @@ class WorkspaceFileContentReader {
     if (isExecRootWorkspaceId(boundWorkspace)) {
       throw const WorkspaceFileReadException(
         WorkspaceFileReadErrorCode.ambiguousCaller,
-        'The session is bound to an execution root, not a registered workspace.',
       );
     }
     final id = workspaceId.trim();
@@ -537,38 +496,32 @@ class WorkspaceFileContentReader {
     required int? limit,
   }) {
     final text = _admittedText(bytes);
-    if (text == null) {
-      return WorkspaceFileContent(
-        path: relativePath,
-        content: '',
-        size: stat.size,
-        modifiedAt: stat.modified,
-        binary: true,
-        redacted: false,
-        truncated: false,
-        nextOffset: null,
-        revision: revision,
-      );
-    }
-    if (WorkspaceFileContentPolicy.containsPrivateKey(text)) {
+    if (text != null && WorkspaceFileContentPolicy.containsPrivateKey(text)) {
       throw const WorkspaceFileReadException(
         WorkspaceFileReadErrorCode.credentialFile,
       );
     }
-    final redacted = ProjectEnvRedactor.isProjectEnvFile(relativePath);
-    final content = redacted ? ProjectEnvRedactor.redact(text) : text;
-    final page = WorkspaceFileContentPolicy.extractPage(content, offset, limit);
+    final redacted =
+        text != null && ProjectEnvRedactor.isProjectEnvFile(relativePath);
+    final page = text == null
+        ? null
+        : WorkspaceFileContentPolicy.extractPage(
+            redacted ? ProjectEnvRedactor.redact(text) : text,
+            offset,
+            limit,
+          );
+    final truncated = page?.truncated ?? false;
     return WorkspaceFileContent(
       path: relativePath,
-      content: page.lines.join('\n'),
+      content: page?.lines.join('\n') ?? '',
       size: stat.size,
       modifiedAt: stat.modified,
-      binary: false,
+      binary: text == null,
       redacted: redacted,
-      truncated: page.truncated,
-      nextOffset: page.truncated ? page.nextOffset : null,
+      truncated: truncated,
+      nextOffset: truncated ? page?.nextOffset : null,
       revision: revision,
-      clippedLines: page.clippedLines,
+      clippedLines: page?.clippedLines ?? 0,
     );
   }
 

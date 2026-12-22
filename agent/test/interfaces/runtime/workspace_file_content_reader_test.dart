@@ -303,24 +303,25 @@ void main() {
         'maps a post-open failure to a typed error and frees the slot',
         () async {
           await harness.write('broken.txt', 'content');
+          late _ObservedHandle failed;
+          var firstOpen = true;
           final reader = harness.buildReader(
             maxConcurrentReads: 1,
             openFile: (path) async {
-              harness.opened++;
               final handle = await File(path).open();
-              await handle.close();
-              return handle;
+              if (!firstOpen) return handle;
+              firstOpen = false;
+              return failed = _ObservedHandle(handle)
+                ..beforeRead = () async =>
+                    throw FileSystemException('read failed');
             },
           );
           await expectLater(
             harness.read(reader, 'broken.txt'),
             _refusedWith(WorkspaceFileReadErrorCode.ioError),
           );
-          await pumpEventQueue();
-          await expectLater(
-            harness.read(reader, 'broken.txt'),
-            _refusedWith(WorkspaceFileReadErrorCode.ioError),
-          );
+          expect(failed.closed.isCompleted, isTrue);
+          expect((await harness.read(reader, 'broken.txt')).content, 'content');
         },
       );
 
