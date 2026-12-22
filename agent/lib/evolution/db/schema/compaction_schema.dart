@@ -1,5 +1,6 @@
 import 'package:sqlite3/sqlite3.dart';
 
+import '../sqlite_transaction.dart';
 import 'schema_migration_support.dart';
 
 /// Plan 53b compaction lifecycle: the revision columns compaction claims
@@ -10,6 +11,14 @@ import 'schema_migration_support.dart';
 /// `CompactionBoundaryRepository`.
 class CompactionSchema {
   const CompactionSchema._();
+
+  static const String table = 'session_compaction_operations';
+
+  /// The status column's CHECK constraint, whatever its legacy spacing.
+  static final RegExp _statusCheck = RegExp(
+    r'status\s+TEXT\s+NOT\s+NULL\s+CHECK\s*\(\s*status\s+IN\s*\(([^)]*)\)',
+    caseSensitive: false,
+  );
 
   /// Adds the session projection revisions and creates the compaction
   /// operations table with its additive diagnostic columns and indexes.
@@ -28,7 +37,7 @@ class CompactionSchema {
         compaction_id TEXT PRIMARY KEY,
         session_id TEXT NOT NULL,
         trigger TEXT NOT NULL CHECK (trigger IN ('manual', 'auto', 'overflow')),
-        status TEXT NOT NULL CHECK (status IN ('started', 'completed', 'failed')),
+        status TEXT NOT NULL CHECK (status IN ('started', 'completed', 'failed', 'cancelled')),
         source_history_revision INTEGER NOT NULL CHECK (source_history_revision >= 0),
         source_start_message_id INTEGER NOT NULL,
         source_end_message_id INTEGER NOT NULL,
@@ -67,6 +76,7 @@ class CompactionSchema {
         diagnostics_json TEXT,
         started_at TEXT NOT NULL,
         completed_at TEXT,
+        superseded_by_turn_id TEXT,
         FOREIGN KEY (session_id) REFERENCES sessions (session_id) ON DELETE CASCADE,
         CHECK (source_end_message_id < tail_start_message_id)
       );
@@ -128,6 +138,73 @@ class CompactionSchema {
       db,
       'ALTER TABLE session_compaction_operations ADD COLUMN superseded_by_turn_id TEXT',
     );
+
+    _widenStatusCheck(db);
+    _createIndexes(db);
+  }
+
+  /// Plan 619a: the status CHECK must accept the `cancelled` terminal.
+  ///
+  /// SQLite cannot alter a CHECK constraint, so the table is rebuilt in one
+  /// `BEGIN IMMEDIATE` transaction from its own stored DDL with only that
+  /// constraint widened. Every column, default, foreign key and existing
+  /// constraint is carried by the copied DDL, rows are copied by name, and
+  /// the partial indexes are recreated before the commit. A failure (including
+  /// lock contention, which the open-time busy policy retries) rolls back and
+  /// leaves the previous table intact.
+  static void _widenStatusCheck(Database db) {
+    if (!tableExists(db, table)) return;
+    final stored =
+        db
+                .select(
+                  "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+                  [table],
+                )
+                .single['sql']
+            as String;
+    final match = _statusCheck.firstMatch(stored);
+    if (match != null && match.group(1)!.contains("'cancelled'")) return;
+    // shortcut: every shipped shape carries the status CHECK; a table without
+    // it is left untouched instead of guessing its intended constraints.
+    if (match == null) return;
+    final widened = stored.replaceRange(
+      match.start,
+      match.end,
+      // The trailing CHECK parenthesis stays in the copied DDL.
+      "status TEXT NOT NULL CHECK (status IN "
+      "('started', 'completed', 'failed', 'cancelled')",
+    );
+    final legacy = '${table}_legacy_rebuild';
+
+    db.execute('BEGIN IMMEDIATE');
+    try {
+      db.execute('ALTER TABLE $table RENAME TO $legacy');
+      db.execute(widened);
+      final copiedColumns = db
+          .select('PRAGMA table_info($table)')
+          .map((row) => row['name'] as String)
+          .where(
+            db
+                .select('PRAGMA table_info($legacy)')
+                .map((row) => row['name'])
+                .toSet()
+                .contains,
+          )
+          .join(', ');
+      db.execute(
+        'INSERT INTO $table ($copiedColumns) '
+        'SELECT $copiedColumns FROM $legacy',
+      );
+      db.execute('DROP TABLE $legacy');
+      _createIndexes(db);
+      db.execute('COMMIT');
+    } catch (_) {
+      SqliteTransaction.rollbackQuietly(db);
+      rethrow;
+    }
+  }
+
+  static void _createIndexes(Database db) {
     db.execute('''
       CREATE UNIQUE INDEX IF NOT EXISTS idx_session_compaction_one_started
       ON session_compaction_operations(session_id)

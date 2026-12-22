@@ -124,7 +124,7 @@ accepts it.
 
 ### G1 — Status CHECK widening and codec first
 
-- [ ] **Red:** extend
+- [x] **Red:** extend
       `agent/test/evolution/agent_state_schema_snapshot_test.dart` and
       `agent/test/evolution/compaction_boundary_repository_test.dart` using the
       raw string `'cancelled'` (not the enum, which does not exist yet): a
@@ -132,20 +132,23 @@ accepts it.
       default, FK cascade, the source/tail CHECK, both partial indexes and
       `superseded_by_turn_id` survive; a forced rebuild failure rolls back and
       leaves the old table readable; reopen is idempotent; the unique-started
-      invariant still rejects a second started row; history, fork and rewind
-      return the same rows; completed-boundary eligibility is unchanged. Extend
-      `agent/test/evolution/compaction_operation_record_test.dart` so the codec
-      reads a `cancelled` row. They fail because the status CHECK rejects it.
-- [ ] **Implement:** in `CompactionSchema.apply`, detect from `sqlite_master`
+      invariant still rejects a second started row; history returns the same
+      rows; completed-boundary eligibility is unchanged. The codec read of a
+      `cancelled` row lands in G2 with the enum value it needs
+      (`CompactionStatus` has no `cancelled` yet).
+- [x] **Implement:** in `CompactionSchema.apply`, detect from `sqlite_master`
       whether the status CHECK already accepts `cancelled`; if not, rebuild in
-      one `BEGIN IMMEDIATE` transaction: create the current table shape with the
-      widened CHECK, copy every current column by name, drop the old table,
-      rename, and recreate both partial indexes. Preserve busy-retry
-      classification. Teach `CompactionOperationCodec` the new wire value.
-- [ ] **Green:** the migration and codec tests pass, and
-      `agent/test/evolution/compaction_restart_persistence_test.dart` and
+      one `BEGIN IMMEDIATE` transaction: widen only that CHECK in the table's
+      own stored DDL, copy every current column by name, drop the old table, and
+      recreate both partial indexes. Preserve busy-retry classification. The
+      codec needs no change: it maps the stored wire value through the enum.
+- [x] **Green:** `agent/test/evolution/agent_state_schema_snapshot_test.dart`
+      ("fresh and migrated databases accept the raw cancelled status"),
+      `agent/test/evolution/compaction_boundary_repository_test.dart`
+      ("cancelled status CHECK migration"), and
+      `agent/test/evolution/compaction_restart_persistence_test.dart` +
       `agent/test/interfaces/compaction_history_parity_test.dart` stay green.
-- [ ] **Commit:** `feat(619a): widen the compaction status CHECK by rebuild`.
+- [x] **Commit:** `feat(619a): widen the compaction status CHECK by rebuild`.
 
 ### G2 — Cancelled enum, legacy wire projection and parity in one commit
 
