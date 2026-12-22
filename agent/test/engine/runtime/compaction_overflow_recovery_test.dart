@@ -9,6 +9,8 @@ import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/capabilities/models/tool_schema.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
+import 'package:sanad_agent/core/provider_runtime/runtime_failure_reason.dart';
+import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_exception.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
@@ -443,6 +445,16 @@ void main() {
 
       expect(recovered, isFalse);
       expect(triggers, isEmpty, reason: 'hard overflow must not re-enter compaction');
+      final notice = getIt<RuntimeRecoveryService>().activeNotice(
+        'session-overflow',
+      );
+      expect(notice?.reason, RuntimeFailureReason.contextOverflow);
+      expect(notice?.status, RuntimeNoticeStatus.fatal);
+      expect(
+        notice?.actions,
+        contains(RuntimeNoticeAction.changeProvider),
+        reason: 'the existing overflow surface keeps its route action',
+      );
       expect(
         boundaries.listLifecycleForSession('session-overflow'),
         isEmpty,

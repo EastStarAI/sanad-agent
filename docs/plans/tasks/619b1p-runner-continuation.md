@@ -1,8 +1,8 @@
 ---
 title: "619b1p: Runner continuation after a promoted batch — marker consumption, no compaction bounce, hard overflow, in-turn no-click delivery"
 status: "in progress"
-current_gate: "G3"
-remaining_estimate: "50%"
+current_gate: "G4"
+remaining_estimate: "30%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
 depends_on: "619b1s"
@@ -116,7 +116,7 @@ the expected reason before implementing.
 
 ### G3 — Hard overflow
 
-- [ ] **Red:** extend
+- [x] **Red:** extend
       `agent/test/engine/runtime/compaction_overflow_recovery_test.dart`: the
       un-compacted projection is dispatched once when not known unfit; a
       definitive unfitness or provider rejection stops with the existing
@@ -124,11 +124,11 @@ the expected reason before implementing.
       promoted message/attachments, and never fabricates an answer or loops
       back into a summary. It fails because the promoted step re-enters
       compaction.
-- [ ] **Implement:** the hard-overflow stop using the existing policy, distinct
+- [x] **Implement:** the hard-overflow stop using the existing policy, distinct
       from the soft threshold.
-- [ ] **Green:** the file passes, plus
+- [x] **Green:** the file passes, plus
       `agent/test/engine/runtime/runner_recovery_coordinator_test.dart`.
-- [ ] **Commit:** `fix(619b1p): stop a promoted attempt honestly on hard overflow`.
+- [x] **Commit:** `fix(619b1p): stop a promoted attempt honestly on hard overflow`.
 
 ### G4 — In-turn no-click delivery
 
