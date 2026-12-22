@@ -48,16 +48,16 @@ ones its current role or task still needs.
 - [x] Owning code read: `CompactionInternalSummary`, `CompactionSummaryProjection`,
       `ContextCompactionEngine`, `CompactionOperationCodec`, `ModelProjectionBuilder`
       and the existing projection/engine tests.
-- [ ] Red tests written and observed failing before the implementation.
+- [x] Red tests written and observed failing before the implementation.
 
 ### G1 - Implementation
 
 - [x] Optional additive `loadedSkillNames` field on the internal summary, encoded
       and decoded with the row; an old row without it reads as an empty list.
-- [ ] One deterministic extractor names successful `skill_load` calls and
+- [x] One deterministic extractor names successful `skill_load` calls and
       successful `SKILL.md` `file_read` paths in the source range, deduplicated,
       minus everything the retained tail still carries.
-- [ ] `CompactionSummaryProjection.format` appends the exact reminder as its last
+- [x] `CompactionSummaryProjection.format` appends the exact reminder as its last
       line only when the list is non-empty; the projected previous summary handed
       to the summarizing model omits it.
 - [x] `buildCandidate` attaches only this compaction's extracted list, after
@@ -65,16 +65,16 @@ ones its current role or task still needs.
 
 ### G2 - Verification
 
-- [ ] Focused engine and projection tests green, including the cross-form and
+- [x] Focused engine and projection tests green, including the cross-form and
       no-carryover cases.
-- [ ] `agent/test/guards` green and `fvm dart analyze` clean in `agent/`.
+- [x] `agent/test/guards` green and `fvm dart analyze` clean in `agent/`.
 
 ### G3 - Delivery
 
-- [ ] `docs/technical/context_compaction.md` and the owning engine contract updated.
-- [ ] Latest local `main` merged, focused tests rerun, task moved to
+- [x] `docs/technical/context_compaction.md` and the owning engine contract updated.
+- [x] Latest local `main` merged, focused tests rerun, task moved to
       `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
-- [ ] `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main` passes.
+- [x] `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main` passes.
 
 ## Round 2 rework (card 239, review REQUEST-CHANGES)
 
@@ -120,6 +120,14 @@ retained reload and failed loads and compares matched candidates exactly; the
 later-compaction test owns prose preservation and the fit/send base;
 cross-form, backslash and prefix-strip fixtures are deleted; storage cases
 stay.
+
+Result: net production lines against main 104 (112 added, 8 deleted), above
+the under-80 target. The floor is the persisted per-boundary list, its one
+attachment copy, the summary-pass projection helper and the 2026-line engine
+ratchet; no required piece could be removed without dropping a critic
+requirement. Verified after merging main: focused engine and projection tests
+70 passed (3.75s test, 22s wall, 14.4s queue wait), guards 43 passed (14.2s),
+`fvm dart analyze` clean (7s), `context_compaction_engine.dart` at 2026 lines.
 
 ## Acceptance Criteria
 
