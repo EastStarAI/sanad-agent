@@ -14,17 +14,10 @@ enum QueuedSendOutcome { replaced, enqueued, duplicate, refused }
 class QueuedSendAdmission {
   final QueuedSendOutcome outcome;
 
-  /// Existing work's classification, for a duplicate request id.
-  final String? classification;
-
   /// Whether a durable row belongs to this request after the decision.
   final bool durable;
 
-  const QueuedSendAdmission._(
-    this.outcome, {
-    this.classification,
-    this.durable = true,
-  });
+  const QueuedSendAdmission._(this.outcome, {this.durable = true});
 
   const QueuedSendAdmission.replaced() : this._(QueuedSendOutcome.replaced);
 
@@ -39,12 +32,8 @@ class QueuedSendAdmission {
       outcome == QueuedSendOutcome.replaced ||
       outcome == QueuedSendOutcome.enqueued;
 
-  const QueuedSendAdmission.duplicate(String classification)
-    : this._(
-        QueuedSendOutcome.duplicate,
-        classification: classification,
-        durable: true,
-      );
+  const QueuedSendAdmission.duplicate()
+    : this._(QueuedSendOutcome.duplicate);
 }
 
 /// One Send decision under the per-session chain shared with Stop and Retry.
@@ -102,7 +91,7 @@ class SessionSendAdmissionCoordinator {
         if (!_isSessionBusy(sessionId)) {
           _drainNextQueuedEvent(sessionId);
         }
-        return QueuedSendAdmission.duplicate(classification);
+        return const QueuedSendAdmission.duplicate();
       }
       final owner = store?.findActiveWorkItem(sessionId);
       final notice = store?.findNotice(sessionId);

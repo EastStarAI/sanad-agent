@@ -157,7 +157,7 @@ class BlockedRequestReplacementCoordinator {
           trace: trace,
           transaction: tx,
         );
-        return _SettlementCommit(
+        return (
           queued: queued!,
           committedToolCallIds:
               terminal?.committedToolCallIds ?? const <String>[],
@@ -206,14 +206,8 @@ class BlockedRequestReplacementCoordinator {
   }
 }
 
-class _SettlementCommit {
-  final SessionWorkItem queued;
-  final List<String> committedToolCallIds;
-  final SessionExecutionSnapshotChange executionChange;
-
-  const _SettlementCommit({
-    required this.queued,
-    required this.committedToolCallIds,
-    required this.executionChange,
-  });
-}
+typedef _SettlementCommit = ({
+  SessionWorkItem queued,
+  List<String> committedToolCallIds,
+  SessionExecutionSnapshotChange executionChange,
+});
