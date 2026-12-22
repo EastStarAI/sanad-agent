@@ -77,11 +77,13 @@ the existing replacement coordinator.
 
 ### G3 — New message during the countdown (moved to card 254, follow-up)
 
-- [ ] Red first: a normal new message during the countdown replaces the
-      waiting request and starts at once; explicit queue stays queued; a
-      usage-window wait is not replaced; a late timer does not admit twice.
-- [ ] Extend the existing replacement coordinator and its admission call;
-      reuse the stop interruption and send-now finalization owners.
+- Follow-up on card 254: red-first coverage for a normal new message during
+      the countdown replacing the waiting request, explicit queue staying
+      queued, a usage-window wait not being replaced, and a late timer not
+      admitting twice.
+- Follow-up on card 254: extend the existing replacement coordinator and its
+      admission call, reusing the stop interruption and send-now finalization
+      owners.
 
 ### G4 — Documentation, verification and delivery
 
@@ -101,7 +103,7 @@ the existing replacement coordinator.
       never the initial request.
 - [x] A restart during a countdown keeps the deadline and the spent retries;
       successive restarts continue the same ladder.
-- [ ] (moved to card 254) A normal new message during the countdown starts
+- Follow-up on card 254: a normal new message during the countdown starts
       immediately; explicit queue and usage-window waits keep waiting; a late
       timer never admits a second turn.
 
