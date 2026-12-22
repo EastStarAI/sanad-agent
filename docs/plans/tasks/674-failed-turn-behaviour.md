@@ -237,8 +237,10 @@ reopened items say why.
       in-memory state and a 100 ms real wait (critic finding 4 follow-up).
 - [x] Live and hydrated Retry actions follow D3: `scheduled legacy Retry absent
       live, hydrated and in fallback` plus the projection tests.
-- [ ] Focused suites, guards and analyzers with durations: rerun in G6-4 with
-      the previous numbers beside them (223 in 25 s; 89 in 60 s).
+- [x] Focused suites, guards and analyzers with durations: agent 239 in
+      17.6 s (previous 238 in 17.2 s), client 89 in 6.6 s after a 498.5 s
+      queue wait under machine memory pressure (previous 89 in 61.3 s), agent
+      `fvm dart analyze` 15.4 s, client `fvm flutter analyze --no-pub` 14.1 s.
 - [x] Append the rework report to the delegate `REPORT.md`: written in
       `write-63-final/REPORT.md` for this round.
 
@@ -340,8 +342,8 @@ to `gitlab`. Tick a gate only in the commit that closes it.
 - [x] Reopen unsupported G5 ticks (done above) and trim contract/QA docs to
       the verified guarantees.
 - [x] Touched agent and client suites, both packages' guard tests, both
-      analyzers in independent lanes, durations beside 223 in 25 s and 89 in
-      60 s.
+      analyzers in independent lanes, durations beside 238 in 17 s and 89 in
+      61 s (recorded in G5 above).
 
 ## Acceptance Criteria
 
