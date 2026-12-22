@@ -373,7 +373,7 @@ While the agent is working:
 
 - a normal send can steer the active run at the next safe boundary;
 - `Ctrl+Enter` or `Cmd+Enter` explicitly adds work to the queue;
-- queued work can be promoted to steering or removed;
+- queued work can be promoted to steering or removed, except that Steer is hidden while the conversation is parked or blocked and no live turn can accept it;
 - Stop cancels active generation and restores unexecuted input to the draft;
 - reconnect and restart restore the authoritative session state.
 
@@ -413,7 +413,12 @@ allowances and reset times through this interface.
 
 Runtime recovery cards let the user retry, choose another provider manually,
 or accept an eligible automatic failover. Route changes remain visible and do
-not silently substitute a different model.
+not silently substitute a different model. The message the Agent sent is the
+card's main text, with one localized hint derived from the failure reason (a
+reason without a hint shows none). While an automatic attempt is scheduled the
+card shows its countdown beside the Agent's attempt counter (`2 of 5`). For an
+unavailable model, Change model/provider leads the actions while Retry remains
+available.
 
 Failed-turn cards are durable terminal error cards in the timeline: they render
 the daemon's message as primary text and any provider message as secondary

@@ -10,7 +10,9 @@ void main() {
     VoidCallback? onRetry,
     VoidCallback? onStop,
     VoidCallback? onChangeProvider,
+    Locale? locale,
   }) => MaterialApp(
+    locale: locale,
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     home: Scaffold(
@@ -225,5 +227,188 @@ void main() {
 
     expect(find.textContaining('Continuing automatically in'), findsOneWidget);
     expect(find.textContaining('Retry scheduled for'), findsNothing);
+  });
+
+  testWidgets('shows the received message as the main text with one hint', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      host(
+        const RuntimeNotice(
+          sessionId: 'session-1',
+          requestId: 'req-1',
+          status: 'blocked',
+          reason: 'model_not_found',
+          title: 'Model not found',
+          message: 'The model "fast-1" does not exist.',
+          actions: ['stop', 'change_provider', 'retry'],
+        ),
+        onStop: () {},
+        onRetry: () {},
+        onChangeProvider: () {},
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byKey(const Key('runtime_notice_message')), findsOneWidget);
+    expect(find.text('The model "fast-1" does not exist.'), findsOneWidget);
+    expect(find.byKey(const Key('runtime_notice_hint')), findsOneWidget);
+    expect(find.text('Choose another model or provider.'), findsOneWidget);
+  });
+
+  testWidgets('a reason without a hint shows none', (tester) async {
+    await tester.pumpWidget(
+      host(
+        const RuntimeNotice(
+          sessionId: 'session-1',
+          status: 'blocked',
+          reason: 'unknown',
+          title: 'Error',
+          message: 'Unexpected provider response.',
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('Unexpected provider response.'), findsOneWidget);
+    expect(find.byKey(const Key('runtime_notice_hint')), findsNothing);
+  });
+
+  testWidgets('a waiting notice shows the attempt beside the countdown', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      host(
+        RuntimeNotice(
+          sessionId: 'session-1',
+          status: 'waiting',
+          reason: 'rate_limit',
+          title: 'Too many requests',
+          message: 'Slow down.',
+          resumeAt: DateTime.now().add(const Duration(seconds: 45)),
+          retryAttempt: 2,
+          retryBudget: 5,
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.textContaining('Continuing automatically in'), findsOneWidget);
+    expect(find.byKey(const Key('runtime_notice_attempt')), findsOneWidget);
+    expect(find.text('Attempt 2 of 5'), findsOneWidget);
+  });
+
+  testWidgets('a notice without attempt counters shows no attempt text', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      host(
+        RuntimeNotice(
+          sessionId: 'session-1',
+          status: 'waiting',
+          reason: 'rate_limit',
+          title: 'Too many requests',
+          resumeAt: DateTime.now().add(const Duration(seconds: 45)),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.textContaining('Continuing automatically in'), findsOneWidget);
+    expect(find.byKey(const Key('runtime_notice_attempt')), findsNothing);
+  });
+
+  testWidgets(
+    'an unavailable model puts Change model/provider first and keeps Retry',
+    (tester) async {
+      var retries = 0;
+      var providerChanges = 0;
+      await tester.pumpWidget(
+        host(
+          const RuntimeNotice(
+            sessionId: 'session-1',
+            requestId: 'req-1',
+            status: 'blocked',
+            reason: 'model_not_found',
+            title: 'Model not found',
+            actions: ['stop', 'change_provider', 'retry'],
+          ),
+          onStop: () {},
+          onRetry: () => retries++,
+          onChangeProvider: () => providerChanges++,
+        ),
+      );
+      await tester.pump();
+
+      final chipOrder = tester
+          .widgetList<OutlinedButton>(find.byType(OutlinedButton))
+          .map((button) => button.key)
+          .toList();
+      expect(chipOrder, [
+        const Key('runtime_notice_change_provider'),
+        const Key('runtime_notice_stop'),
+        const Key('runtime_notice_retry'),
+      ]);
+
+      await tester.tap(find.byKey(const Key('runtime_notice_retry')));
+      await tester.tap(find.byKey(const Key('runtime_notice_change_provider')));
+      expect(retries, 1);
+      expect(providerChanges, 1);
+    },
+  );
+
+  testWidgets('another failure keeps the existing action order', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      host(
+        const RuntimeNotice(
+          sessionId: 'session-1',
+          requestId: 'req-1',
+          status: 'blocked',
+          reason: 'timeout',
+          title: 'Request timed out',
+          actions: ['stop', 'retry', 'change_provider'],
+        ),
+        onStop: () {},
+        onRetry: () {},
+        onChangeProvider: () {},
+      ),
+    );
+    await tester.pump();
+
+    final chipOrder = tester
+        .widgetList<OutlinedButton>(find.byType(OutlinedButton))
+        .map((button) => button.key)
+        .toList();
+    expect(chipOrder, [
+      const Key('runtime_notice_stop'),
+      const Key('runtime_notice_retry'),
+      const Key('runtime_notice_change_provider'),
+    ]);
+  });
+
+  testWidgets('Arabic RTL renders the localized hint and attempt', (
+    tester,
+  ) async {
+    final ar = lookupAppLocalizations(const Locale('ar'));
+    await tester.pumpWidget(
+      host(
+        RuntimeNotice(
+          sessionId: 'session-1',
+          status: 'waiting',
+          reason: 'rate_limit',
+          title: 'Too many requests',
+          resumeAt: DateTime.now().add(const Duration(seconds: 45)),
+          retryAttempt: 2,
+          retryBudget: 5,
+        ),
+        locale: const Locale('ar'),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text(ar.runtimeHintRateLimit), findsOneWidget);
+    expect(find.text(ar.runtimeRetryAttempt(2, 5)), findsOneWidget);
   });
 }
