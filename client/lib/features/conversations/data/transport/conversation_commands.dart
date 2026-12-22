@@ -7,6 +7,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_search
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/compaction_command_rejection.dart';
 import 'package:sanad_client/features/conversations/domain/models/history_hydration_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
@@ -19,7 +20,6 @@ import 'package:sanad_client/features/conversations/data/transport/workspace_com
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
-import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_request_id.dart';
@@ -39,24 +39,11 @@ class ConversationCommands {
   /// never inherits the long command window.
   static const defaultStreamStateTimeout = Duration(seconds: 5);
 
-  /// Acknowledgement window for `session.compact`; equal to the gateway's
-  /// default request window and intentionally not raised.
-  static const defaultCompactAcknowledgementTimeout = Duration(seconds: 10);
-
-  /// Upper bound for correlating a late `session.compact_result` after the
-  /// acknowledgement window elapsed. Past it the outcome is unconfirmed.
-  static const defaultCompactSettlementWindow = Duration(minutes: 10);
-
-  final Duration _compactAcknowledgementTimeout;
-  final Duration _compactSettlementWindow;
-
   ConversationCommands({
     required ConversationCommandGateway gateway,
     required DeviceConversationStore conversationStore,
     required DeviceEventMapper mapper,
     void Function(String sessionId)? onSessionHydrated,
-    Duration compactAcknowledgementTimeout = defaultCompactAcknowledgementTimeout,
-    Duration compactSettlementWindow = defaultCompactSettlementWindow,
     ConversationLatencyTrace? latencyTrace,
   }) : _gateway = gateway,
        _conversationStore = conversationStore,
@@ -68,9 +55,7 @@ class ConversationCommands {
          mapper: mapper,
          onSessionHydrated: onSessionHydrated,
        ),
-       _latencyTrace = latencyTrace ?? ConversationLatencyTrace.instance,
-       _compactAcknowledgementTimeout = compactAcknowledgementTimeout,
-       _compactSettlementWindow = compactSettlementWindow;
+       _latencyTrace = latencyTrace ?? ConversationLatencyTrace.instance;
 
   Future<String?> sendMessage(
     String message, {
@@ -449,44 +434,36 @@ class ConversationCommands {
     return TurnReplayResult.fromJson(payload);
   }
 
-  Future<SessionCompactResult> compactSession({
+  Future<void> compactSession({
     required String sessionId,
   }) async {
-    if (!_gateway.isConnected) {
-      return const SessionCompactResult(outcome: 'disconnected');
-    }
+    if (!_gateway.isConnected) return;
     final requestId = generateConversationRequestId();
-    // Listen before dispatch so a result arriving right after the
-    // acknowledgement window cannot be missed.
-    final lateResult = _CompactSettlement(
-      events: _gateway.events,
-      sessionId: sessionId,
+    final result = await _gateway.request(
+      command: 'session.compact',
+      payload: {'session_id': sessionId, 'request_id': requestId},
       requestId: requestId,
-      window: _compactSettlementWindow,
     );
-    final Map<String, dynamic>? result;
-    try {
-      result = await _gateway.request(
-        command: 'session.compact',
-        payload: {'session_id': sessionId, 'request_id': requestId},
-        requestId: requestId,
-        timeout: _compactAcknowledgementTimeout,
+    // A null result is an unacknowledged dispatch, never a failure: the
+    // compaction lifecycle event carries the real outcome. A legacy Agent
+    // reply is not a correlated rejection either, so it stays silent.
+    throwIfErrorResponse(result, 'Failed to compact the conversation');
+    if (result == null) return;
+    // A real admission rejection answers with a typed `outcome` and no `error`
+    // object, so the shared check above stays silent: surface it through the
+    // panel's generic command feedback. A failed outcome that names a
+    // compaction already has its lifecycle tile, and a completed compaction or
+    // the plan's no-op are not rejections.
+    final payload = responsePayload(result);
+    final outcome = payload['outcome']?.toString();
+    final hasTile = payload['compaction_id']?.toString().trim().isNotEmpty ?? false;
+    if (outcome != null && outcome != 'accepted' && outcome != 'no_op' && !hasTile) {
+      throw CompactionCommandRejection(
+        reason: payload['failure_reason']?.toString() ?? outcome,
+        stage: payload['failure_stage']?.toString(),
+        cause: payload['failure_cause']?.toString(),
       );
-    } catch (_) {
-      lateResult.cancel();
-      rethrow;
     }
-    if (result == null) {
-      // Dispatched once, but unacknowledged in time: the daemon may still be
-      // compacting. Never resend and never report this as a failure.
-      return SessionCompactResult(
-        outcome: SessionCompactResult.pendingOutcome,
-        requestId: requestId,
-        settlement: lateResult.future,
-      );
-    }
-    lateResult.cancel();
-    return SessionCompactResult.fromJson(responsePayload(result));
   }
 
   Future<SessionForkResult> forkSession({
@@ -882,57 +859,3 @@ class ConversationCommands {
   }
 }
 
-/// Correlates one late `session.compact_result` with the exact session and
-/// request of a pending manual compaction. Settles at most once: with the
-/// daemon's result, or as unconfirmed when the window elapses or the event
-/// stream closes. It only observes events and never dispatches.
-class _CompactSettlement {
-  static const _resultEvent = 'session.compact_result';
-
-  final String _sessionId;
-  final String _requestId;
-  final Completer<SessionCompactResult> _completer = Completer();
-  late final StreamSubscription<Map<String, dynamic>> _subscription;
-  late final Timer _timer;
-
-  _CompactSettlement({
-    required Stream<Map<String, dynamic>> events,
-    required String sessionId,
-    required String requestId,
-    required Duration window,
-  }) : _sessionId = sessionId,
-       _requestId = requestId {
-    _subscription = events.listen(_onEvent, onDone: _settleUnconfirmed);
-    _timer = Timer(window, _settleUnconfirmed);
-  }
-
-  Future<SessionCompactResult> get future => _completer.future;
-
-  void _onEvent(Map<String, dynamic> event) {
-    final payload = responsePayload(event);
-    final type = event['event'] as String? ?? payload['type'] as String?;
-    if (type != _resultEvent) return;
-    final requestId = event['request_id'] ?? payload['request_id'];
-    final sessionId = event['session_id'] ?? payload['session_id'];
-    if (requestId != _requestId || sessionId != _sessionId) return;
-    _settle(SessionCompactResult.fromJson(payload));
-  }
-
-  void _settleUnconfirmed() => _settle(
-    SessionCompactResult(
-      outcome: SessionCompactResult.unconfirmedOutcome,
-      requestId: _requestId,
-    ),
-  );
-
-  void _settle(SessionCompactResult result) {
-    if (_completer.isCompleted) return;
-    _completer.complete(result);
-    cancel();
-  }
-
-  void cancel() {
-    _timer.cancel();
-    unawaited(_subscription.cancel());
-  }
-}

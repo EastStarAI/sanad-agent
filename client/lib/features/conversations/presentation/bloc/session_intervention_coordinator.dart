@@ -5,7 +5,6 @@ import 'package:uuid/uuid.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
-import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
@@ -676,13 +675,13 @@ class SessionInterventionCoordinator {
     }
   }
 
-  Future<SessionCompactResult> compactSession() async {
+  Future<void> compactSession() async {
     final agent = getCurrentAgent();
     final sessionId = getState().activeSessionId;
     if (agent == null || sessionId == null || sessionId.isEmpty) {
-      return const SessionCompactResult(outcome: 'missing_session');
+      return;
     }
-    return conversationRepository.compactSession(
+    await conversationRepository.compactSession(
       agent,
       sessionId: sessionId,
     );

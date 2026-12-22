@@ -96,10 +96,11 @@ void main() {
       CanonicalEvent(
         id: 'compaction-1',
         kind: EventKind.informational,
+        status: EventStatus.done,
         timestamp: DateTime.utc(2026, 8, 31, 8, 30),
         metadata: const {
           'compaction_event': true,
-          'compaction_status': 'completed',
+          'compaction_status': 'done',
           'context_window_tokens': 128000,
           'estimated_request_tokens_after': 8977,
           'model_id': 'gpt-5.6-sol',
@@ -111,6 +112,36 @@ void main() {
     expect(usage?.contextWindowTokens, 400000);
     expect(usage?.cachedTokens, isNull);
     expect(usage?.modelId, 'gpt-5.6-sol');
+  });
+
+  test('a cancelled compaction is a terminal that contributes no context usage', () {
+    final mapper = UnifiedDeviceMapper();
+    final before = mapper.mapLiveEvent({
+      'event': 'tool_use',
+      'payload': {
+        'tool': 'search',
+        'context_usage': {'input_tokens': 500, 'context_window_tokens': 1000},
+      },
+    })!;
+    final cancelled = mapper.mapLiveEvent({
+      'event': 'context_compaction.failed',
+      'payload': {
+        'session_id': 'session-1',
+        'compaction_id': 'cmp-cancelled',
+        'trigger': 'manual',
+        'status': 'failed',
+        'operation_status': 'cancelled',
+        'context_window_tokens': 128000,
+        'estimated_request_tokens_after': 8977,
+        'completed_at': '2026-08-31T08:30:37.072Z',
+      },
+    })!;
+
+    expect(cancelled.status, EventStatus.cancelled);
+    expect(cancelled.contextUsage, isNull);
+    // The cancelled terminal keeps the prior boundary: the last real usage
+    // stays authoritative instead of being replaced by a cancelled run.
+    expect(latestContextUsage([before, cancelled])!.inputTokens, 500);
   });
 
   test('mapHistory preserves authoritative tool timing across tool_use and tool_result merge', () {
