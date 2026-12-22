@@ -98,6 +98,7 @@ const FIXTURE_PREFIXES = [
   'delegate-progress-resume-test-',
   'delegate-progress-signal-test-',
   'delegate-progress-stall-test-',
+  'delegate-provider-wait-run-test-',
   'delegate-queue-report-test-',
   'delegate-queued-stall-test-',
   'delegate-remote-exit-test-',
@@ -2936,6 +2937,23 @@ function writeSanadMock(root) {
       setTimeout(() => emit({type: 'tool_use', part: {type: 'tool', tool: 'edit', state: {status: 'completed', input: {filePath: 'c'}}}}), progressAgain);
     }
 
+    // A turn the daemon is retrying on its own: the event shape a rate limit or
+    // a usage window produces, with an optional stated retry-after.
+    const retryingCause = process.env.MOCK_RETRYING_CAUSE;
+    if (retryingCause) {
+      setTimeout(() => emit({
+        type: 'retrying',
+        data: {
+          status: 'retrying',
+          code: retryingCause,
+          cause: retryingCause,
+          retry_attempt: 1,
+          retry_budget: 3,
+          ...(process.env.MOCK_RETRYING_AFTER ? {retry_after_ms: Number(process.env.MOCK_RETRYING_AFTER)} : {}),
+        },
+      }), Number(process.env.MOCK_RETRYING_AT || 20));
+    }
+
     // A brief whose whole content is a number is a compressed-time duration for
     // this task, so one run can hold tasks with different lengths.
     const runMs = /^\\d+$/.test(briefText) ? Number(briefText) : Number(process.env.MOCK_RUN_MS || 400);
@@ -3236,6 +3254,86 @@ test('progress_stall is journaled once per stall and progress_resumed clears it'
   // The run's supervisor is not the task: it stays alive after the last task
   // settles. Closing it here is what keeps one started supervisor from outliving
   // this test and loading every test that runs after it.
+  runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env);
+});
+
+test('a long provider wait is journaled once and wakes the watcher', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-provider-wait-run-test-')));
+  const runDir = join(root, 'run');
+  const clockPath = join(root, 'clock');
+  const holdPath = join(root, 'hold');
+  writeTestClock(clockPath, Date.now());
+  const env = {
+    ...process.env,
+    MOCK_LOG: join(root, 'mock.log'),
+    // The daemon retries on its own and stays parked: the shape of a usage
+    // window, which publishes no further output while it waits.
+    MOCK_RETRYING_CAUSE: 'rate_limit',
+    MOCK_HOLD_FILE: holdPath,
+    SANAD_SUPERVISOR_TEST_CLOCK_FILE: clockPath,
+  };
+  writeBrief(root, 'brief.md', 'brief');
+  const waiter = sanadTask(root, 'waiter');
+  waiter.args = [...waiter.args, '--provider', 'inst-wait', '--model', 'model-wait'];
+  const specPath = writeSpec(root, [waiter]);
+  runNode(SUPERVISOR, [
+    'start', '--spec', specPath, '--run-dir', runDir, '--max-concurrency', '1',
+    '--progress-stall-ms', '400', '--verify-ms', '0',
+  ], env);
+
+  const entered = await waitForDurableJournalEvent(runDir, {
+    taskId: 'waiter',
+    afterSeq: 0,
+    fixtureBudgetMs: 2_000,
+    timeoutMs: 10_000,
+    predicate: (event) => event.to === 'retrying',
+  });
+  assert.equal(
+    readJournal(runDir).some((event) => event.kind === 'provider_wait'),
+    false,
+    'a wait that just started is not reported',
+  );
+
+  // The fixture clock is the only thing that moves: a real three-minute wait
+  // would never fit a test, and the worker reads this same seam in production.
+  writeTestClock(clockPath, Date.now() + 181_000);
+  const reported = await waitForDurableJournalEvent(runDir, {
+    taskId: 'waiter',
+    afterSeq: entered.event.seq,
+    fixtureBudgetMs: 2_000,
+    timeoutMs: 10_000,
+    predicate: (event) => event.kind === 'provider_wait',
+  });
+  assert.equal(reported.event.provider, 'inst-wait');
+  assert.equal(reported.event.model, 'model-wait');
+  assert.equal(reported.event.cause, 'rate_limit');
+  assert.ok(reported.event.waitedMs >= 180_000);
+
+  // The coordinator interface wakes on it like on the other actionable events.
+  const batch = runNode(SUPERVISOR, [
+    'watch', '--run', runDir, '--cursor', join(root, 'cursor.json'), '--once', '--json', '--timeout-sec', '5',
+  ], env).trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const watched = batch.find((entry) => entry.kind === 'provider_wait');
+  assert.ok(watched, 'watch must print the provider wait');
+  assert.equal(watched.actionable, true);
+  assert.match(watched.line, /provider_wait/);
+  assert.match(watched.line, /inst-wait\/model-wait/);
+  assert.match(watched.line, /waited /);
+
+  // Release the fixture, then close the run this test started.
+  writeFileSync(holdPath, 'release');
+  await waitForDurableJournalEvent(runDir, {
+    taskId: 'waiter',
+    afterSeq: reported.event.seq,
+    fixtureBudgetMs: 2_000,
+    timeoutMs: 10_000,
+    predicate: (event) => event.to === 'completed',
+  });
+  assert.equal(
+    readJournal(runDir).filter((event) => event.kind === 'provider_wait').length,
+    1,
+    'one wait is one event, however many monitor ticks observed it',
+  );
   runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env);
 });
 

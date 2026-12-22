@@ -15,13 +15,17 @@ import {
   parseIsoMillis,
   processIsAlive,
   readResultDigest,
+  routeArguments,
 } from '../supervisor-core.mjs';
 import { describeQueuedTask } from '../supervisor-views.mjs';
 import {
   advancedSignals,
   evaluateProgress,
+  retryDeadlineMs,
   signatureOf,
 } from '../supervisor-stalls.mjs';
+import { planProviderWait } from '../supervisor-retry.mjs';
+import { clockNowIso, clockNowMs } from '../supervisor-test-clock.mjs';
 
 const LIVE_STATUSES = new Set(['running', 'resuming']);
 
@@ -136,6 +140,48 @@ export function createReconciler(ctx) {
     ctx.notice(task, 'progress_stall', { ...state.progressStall });
   };
 
+  // A daemon wait is progress no worker can publish as output, and a usage
+  // window can hold a task for hours while `retrying` stays non-actionable. One
+  // event per wait episode: the start is kept across attempts, and the recorded
+  // notification keeps a repeated tick quiet. The deadline, when the daemon
+  // stated one, is what lets a known-long wait be reported before it elapses.
+  const flagProviderWait = (id) => {
+    const task = ctx.taskMap.get(id);
+    const state = ctx.manifest.tasks[id];
+    if (!task || !state || ctx.settled.has(id)) return;
+    const since = state.providerWait?.since ?? state.stateSince ?? null;
+    const plan = planProviderWait({
+      status: state.status,
+      stateSinceMs: parseIsoMillis(since),
+      retryDeadlineAtMs: retryDeadlineMs(state),
+      notifiedAt: state.providerWait?.notifiedAt ?? null,
+      nowMs: clockNowMs(),
+    });
+    if (!plan.notify) return;
+    const resumeAt = plan.resumeAtMs == null ? null : new Date(plan.resumeAtMs).toISOString();
+    // The route this attempt was launched with: the daemon projection when it
+    // exists, else the flags the task's own arguments carry.
+    const flags = state.routeFlags ?? routeArguments(task.args ?? []);
+    const provider = state.route?.providerInstanceId ?? state.route?.provider ?? flags.provider ?? null;
+    const model = state.route?.model ?? flags.model ?? null;
+    state.providerWait = {
+      since,
+      notifiedAt: clockNowIso(),
+      waitedMs: plan.waitedMs,
+      ...(resumeAt ? { resumeAt } : {}),
+    };
+    ctx.notice(task, 'provider_wait', {
+      provider,
+      model,
+      cause: state.cause ?? null,
+      waitedMs: plan.waitedMs,
+      thresholdMs: plan.thresholdMs,
+      ...(state.daemonRetry?.attempt != null ? { retryAttempt: state.daemonRetry.attempt } : {}),
+      ...(state.daemonRetry?.budget != null ? { retryBudget: state.daemonRetry.budget } : {}),
+      ...(resumeAt ? { resumeAt } : {}),
+    });
+  };
+
   // The worker owns every child handle, so a task that is still `running` after
   // its process is gone and its handle was lost can never settle on its own.
   // This net guarantees no task is left running forever.
@@ -184,5 +230,5 @@ export function createReconciler(ctx) {
     ctx.launchAvailable();
   };
 
-  return { flagQueueStall, flagProgressStall, sampleProgressSignals, reapLostWorkers };
+  return { flagQueueStall, flagProgressStall, flagProviderWait, sampleProgressSignals, reapLostWorkers };
 }

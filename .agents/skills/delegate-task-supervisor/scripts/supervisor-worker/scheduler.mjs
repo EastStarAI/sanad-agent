@@ -59,6 +59,7 @@ export function createScheduler(ctx) {
       if (state.status === 'queued') ctx.flagQueueStall(id);
     }
     for (const id of Object.keys(ctx.manifest.tasks)) ctx.flagProgressStall(id);
+    for (const id of Object.keys(ctx.manifest.tasks)) ctx.flagProviderWait(id);
     for (const id of Object.keys(ctx.manifest.tasks)) ctx.maybeAutoRetry(id);
     ctx.reapLostWorkers();
     armMonitor();
