@@ -2,7 +2,7 @@
 title: "Supervisor card hook: task cards, role, attempt-start hook, running cards"
 status: active
 current_gate: G5
-remaining: "G5"
+remaining: "none"
 base_branch: main
 merge_into: main
 size: L
@@ -89,7 +89,7 @@ named here.
 - [x] Tests were written red first, then green: spec validation, hook arguments and parsing, timeout kill, journal event, watch quiet/actionable, running-cards content.
 - [x] The supervisor suite runs split into parallel parts; the doc and skill checks pass.
 - [x] Latest local `main` merged into the branch, focused tests rerun.
-- [ ] Branch pushed to `gitlab`; `REPORT.md` written.
+- [x] Branch pushed to `gitlab`; `REPORT.md` written.
 
 ## Acceptance Criteria
 
