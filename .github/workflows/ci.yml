@@ -603,9 +603,11 @@ jobs:
   agent-tests:
     name: Test agent (${{ matrix.shard }}/4)
     # D30 envelope stage 2: all eight agent and client shards run at once, the
-    # eight-job ceiling. The protected-label job is deliberately not a need:
-    # only the aggregate depends on it, so re-running it restarts no shard.
-    needs: [classify, agent-checks, client-analyze, supervisor-skill]
+    # eight-job ceiling. The shards wait for every stage-1 lane except
+    # sensitive-review - governance and release-security take seconds and start
+    # with the analyzers - and that protected-label job is not a need here:
+    # only the aggregate depends on it, so re-running a label restarts no shard.
+    needs: [classify, agent-checks, client-analyze, supervisor-skill, docs-governance, release-security]
     if: ${{ !cancelled() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.agent_tests == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -1013,7 +1015,7 @@ jobs:
     name: Test client (${{ matrix.shard }}/4)
     # D30 envelope stage 2: all eight agent and client shards run at once. The
     # protected-label job is not a need here either; only the aggregate is.
-    needs: [classify, agent-checks, client-analyze, supervisor-skill]
+    needs: [classify, agent-checks, client-analyze, supervisor-skill, docs-governance, release-security]
     if: ${{ !cancelled() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.client_tests == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20

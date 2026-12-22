@@ -414,8 +414,8 @@ worst-case full-matrix concurrency capped:
 - stage 1: `agent-checks`, `client-analyze`, `supervisor-skill`,
   `sensitive-review`, `docs-governance`, and `release-security` (6 Ubuntu
   jobs);
-- stage 2: `agent-tests` and `client-tests`, each `max-parallel: 4` (8 Ubuntu
-  jobs, the ceiling);
+- stage 2: `agent-tests` and `client-tests`, each `max-parallel: 4`, after
+  every stage-1 lane except `sensitive-review` (8 Ubuntu jobs, the ceiling);
 - stage 3: `cli-automation` `max-parallel: 2`, `native-stt`
   `max-parallel: 1`, and `client-web` (4 jobs, at most 2 macOS);
 - stage 4: `sanad-dev-platforms` `max-parallel: 1` (1 job, at most 1 macOS);
@@ -431,8 +431,19 @@ job's full-matrix active jobs and macOS jobs, sums them per dependency stage,
 and fails if any stage exceeds eight concurrent jobs or two concurrent macOS
 jobs; it also requires the reusable macOS suite job to depend transitively on
 every other CI job (including CI's own macOS lanes) so scheduled macOS work
-never overlaps, and pins that only the aggregate needs `sensitive-review` and
-that no job except the aggregate uses `always()`.
+never overlaps, and pins that only the aggregate needs `sensitive-review`, that
+every lane uses `!cancelled()`, and that no job except the aggregate uses
+`always()`.
+
+The stage totals are also checked as barriers: every job of an earlier stage
+must be an ancestor of each job of a later one. `sensitive-review` is the
+single named exception - it is one job of a few seconds that starts with the
+analyzers, and it feeds only the aggregate, so it stays out of the shard needs
+and a protected-label re-run restarts no shard. A non-barrier pair anywhere
+else is not exempted: the overlapping jobs are counted together and the
+maximum is reported, which is why `agent-tests`, `client-web`, and
+`sanad-dev-platforms` form one group (6 jobs, 1 macOS) inside the 8-job
+ceiling.
 
 ### Measured baseline
 
