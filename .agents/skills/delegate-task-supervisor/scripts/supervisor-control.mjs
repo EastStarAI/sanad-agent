@@ -734,6 +734,16 @@ function waitForRunCompletion(runDir, timeoutMs = 60_000) {
   });
 }
 
+// The seat is free only when the process is gone, a moment after its last write.
+// The bound is for a stuck process, not an expected wait.
+async function waitForSupervisorExit(pid) {
+  const deadline = Date.now() + 10_000;
+  while (processIsAlive(pid) && Date.now() < deadline) {
+    await new Promise((done) => setTimeout(done, 100));
+  }
+  if (processIsAlive(pid)) fail(`the supervisor (pid ${pid}) is still running`);
+}
+
 // The run keeps its state; only the seat changes. The command returns once the
 // old supervisor exited, so the next `start` finds a stale seat, not a live one.
 export async function handoverCommand(options) {
@@ -741,13 +751,7 @@ export async function handoverCommand(options) {
   try {
     const { supervisorPid } = loadManifest(runDir);
     const ack = await sendControlRequest(runDir, { type: 'handover' });
-    // A bound on a stuck process, not an expected wait: the worker exits right
-    // after acknowledging.
-    const deadline = Date.now() + 10_000;
-    while (processIsAlive(supervisorPid) && Date.now() < deadline) {
-      await new Promise((done) => setTimeout(done, 100));
-    }
-    if (processIsAlive(supervisorPid)) fail(`the handed-over supervisor (pid ${supervisorPid}) is still running`);
+    await waitForSupervisorExit(supervisorPid);
     process.stdout.write(options.json
       ? `${JSON.stringify({ runDir, ...ack }, null, 2)}\n`
       : `Handed over ${runDir}: tasks ${(ack.tasks ?? []).join(', ') || 'none'}\n`);
@@ -761,7 +765,10 @@ export async function closeCommand(options) {
   const abortQueued = options['abort-queued'] === true;
   try {
     const ack = await sendControlRequest(runDir, { type: 'close', abortQueued });
-    if (options.wait) await waitForRunCompletion(runDir);
+    if (options.wait) {
+      const { supervisorPid } = await waitForRunCompletion(runDir);
+      await waitForSupervisorExit(supervisorPid);
+    }
     const finalManifest = loadManifest(runDir);
     const aborted = ack.aborted || [];
     if (options.json) {
