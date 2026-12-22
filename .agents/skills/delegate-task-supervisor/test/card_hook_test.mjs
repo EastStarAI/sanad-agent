@@ -130,20 +130,24 @@ function writeImplementer(root, delayMs = 400) {
   return path;
 }
 
-function writeTaskSpec(root, { cards, role, implementer, delayMs = 400, id = 't1' } = {}) {
+function writeTaskSpec(root, {
+  cards, role, implementer, delayMs = 400, id = 't1',
+  implementerName = 'opencode', briefContent = 'first brief\n', briefArgs, extra = {},
+} = {}) {
   const out = join(root, `out-${id}`);
   const brief = join(root, `${id}-brief.md`);
-  writeFileSync(brief, 'first brief\n', 'utf8');
+  writeFileSync(brief, briefContent, 'utf8');
   const specPath = join(root, 'tasks.json');
   const task = {
     id,
-    implementer: 'opencode',
+    implementer: implementerName,
     workspace: root,
     command: process.execPath,
-    args: [implementer, String(delayMs), join(out, 'result.json'), '--brief-file', brief],
+    args: [implementer, String(delayMs), join(out, 'result.json'), ...(briefArgs ?? ['--brief-file', brief])],
     resultPath: join(out, 'result.json'),
     timelinePath: join(out, 'events.jsonl'),
     timelineFormat: 'jsonl',
+    ...extra,
   };
   if (cards !== undefined) task.cards = cards;
   if (role !== undefined) task.role = role;
@@ -445,6 +449,61 @@ test('a real attempt start calls the configured hook once and keeps running-card
   const brief = runNode(SUPERVISOR, ['status', '--run', runDir, '--brief'], env);
   assert.match(brief, /cards 3,5/);
   assert.match(brief, /role writer/);
+});
+
+test('an agy task with a role and a card fires the hook at its attempt start', async (t) => {
+  const root = fixture('delegate-card-agy-role-test-');
+  const env = { ...process.env, XDG_CONFIG_HOME: join(root, 'config') };
+  const workspace = join(root, 'workspace');
+  const home = join(root, 'home');
+  mkdirSync(join(workspace, '.agents', 'skills', 'graphify'), { recursive: true });
+  writeFileSync(join(workspace, '.agents', 'skills', 'graphify', 'SKILL.md'), '# graphify\n', 'utf8');
+  mkdirSync(join(home, 'skills', 'ponytail'), { recursive: true });
+  writeFileSync(join(home, 'skills', 'ponytail', 'SKILL.md'), '# ponytail\n', 'utf8');
+  const roles = join(root, 'checklist.md');
+  writeFileSync(roles, '### Roles\n\n| Role | Skills to load |\n|---|---|\n| Writer | `graphify` `ponytail` |\n', 'utf8');
+  const skills = [
+    { id: 'graphify', path: join(workspace, '.agents', 'skills', 'graphify', 'SKILL.md') },
+    { id: 'ponytail', path: join(home, 'skills', 'ponytail', 'SKILL.md') },
+  ];
+  const brief = [
+    'Task.',
+    '',
+    '## Skills for this role (writer)',
+    'Before any other step load every skill below (skill_load, or read the file when it is not listed) and follow it. Name the loaded skills in the report.',
+    ...skills.map((skill) => `- ${skill.id}: ${skill.path}`),
+    '',
+  ].join('\n');
+  const implementer = writeImplementer(root, 300);
+  const hookLog = join(root, 'hook.log');
+  const hook = join(root, 'hook.mjs');
+  writeFileSync(hook, `
+    import {appendFileSync} from 'node:fs';
+    appendFileSync(process.env.HOOK_LOG, JSON.stringify(process.argv.slice(2)) + '\\n');
+    process.stdout.write('card 5: old state -> new state\\n');
+  `, 'utf8');
+  const spec = writeTaskSpec(root, {
+    cards: [5], role: 'writer', implementer, implementerName: 'agy',
+    briefContent: brief, briefArgs: ['--brief', join(root, 't1-brief.md')],
+    extra: { home },
+  });
+  const runDir = join(root, 'run');
+  const started = JSON.parse(runNode(SUPERVISOR, [
+    'start', '--spec', spec, '--run-dir', runDir, '--roles-file', roles,
+    '--card-hook', hookCommand(process.execPath, hook), '--verify-sec', '5',
+  ], { ...env, HOOK_LOG: hookLog }));
+  assert.ok(started.supervisorPid > 0);
+  closeRunAfter(t, runDir, env);
+
+  const hookEvent = await waitForCondition(() => readJournal(runDir).find((event) => event.kind === 'card_hook'));
+  assert.deepEqual(hookEvent.cards, [5]);
+  assert.equal(hookEvent.role, 'writer');
+  const calls = readFileSync(hookLog, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+  assert.deepEqual(calls[0], ['--event', 'started', '--task', 't1', '--role', 'writer', '--card', '5']);
+  // The relay Home is a skills root only: the relay never receives --home.
+  const persisted = JSON.parse(readFileSync(join(runDir, 'tasks.json'), 'utf8'));
+  assert.equal(persisted.tasks[0].effectiveArgs.includes('--home'), false);
+  await waitForCondition(() => readJournal(runDir).some((event) => event.to === 'completed'));
 });
 
 test('without a configured hook nothing runs and no card event is written', async (t) => {

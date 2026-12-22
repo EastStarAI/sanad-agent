@@ -90,7 +90,7 @@ function specProbe(root) {
   const probe = join(root, 'validate.mjs');
   write(probe, `const { validateSpec } = await import(${JSON.stringify(join(SKILL, 'scripts', 'supervisor-spec.mjs'))});
     const tasks = validateSpec(JSON.parse(process.env.SPEC), process.env.EXISTING ? JSON.parse(process.env.EXISTING) : null, { rolesFile: process.env.ROLES || null });
-    process.stdout.write(JSON.stringify(tasks.map((task) => ({ id: task.id, role: task.role, hasRoleSkills: 'roleSkills' in task }))));`);
+    process.stdout.write(JSON.stringify(tasks.map((task) => ({ id: task.id, role: task.role, hasRoleSkills: 'roleSkills' in task, home: task.home, briefPath: task.briefPath, effectiveArgs: task.effectiveArgs }))));`);
   const run = (spec, { existing = null, roles = null } = {}) => execFileSync(process.execPath, [probe], {
     encoding: 'utf8',
     env: { ...process.env, SPEC: JSON.stringify(spec), EXISTING: existing ? JSON.stringify(existing) : '', ROLES: roles ?? '' },
@@ -112,6 +112,15 @@ const claudeTask = (id, brief, workspace, extra = {}) => ({
   workspace,
   command: 'claude',
   args: ['--brief', brief, '--cd', workspace, '--out-dir', join(workspace, '..', `out-${id}`)],
+  ...extra,
+});
+
+const relayTask = (id, brief, workspace, extra = {}) => ({
+  id,
+  implementer: 'agy',
+  workspace,
+  command: process.execPath,
+  args: [join(workspace, 'relay.mjs'), '--brief', brief],
   ...extra,
 });
 
@@ -141,6 +150,50 @@ test('intake is read-only: the brief must already carry the block', () => {
     assert.ok(message.includes(JSON.stringify(block('writer', skills))), message);
     assert.equal(readFileSync(brief, 'utf8'), content);
   }
+});
+
+test('a relay task reads its --brief for the role check, and its Home only locates skills', () => {
+  const root = fixture('delegate-role-skills-relay-');
+  const workspace = join(root, 'workspace');
+  const home = join(root, 'home');
+  const brief = join(root, 'brief.md');
+  install(workspace, ['graphify']);
+  write(join(home, 'skills', 'ponytail', 'SKILL.md'), '# ponytail\n');
+  const roles = join(root, 'checklist.md');
+  write(roles, '### Roles\n\n| Role | Skills to load |\n|---|---|\n| Writer | `graphify` `ponytail` |\n');
+  const skills = [skillAt(workspace, 'graphify'), { id: 'ponytail', path: join(home, 'skills', 'ponytail', 'SKILL.md') }];
+  const task = relayTask('g1', brief, workspace, { role: 'writer', cards: [5], home });
+  const { run, fails } = specProbe(root);
+
+  // The relay's own --brief is the brief the role check reads; the relay Home
+  // resolves the user skill but is never injected into the relay argv.
+  write(brief, `Task G.\n\n${block('writer', skills)}\n`);
+  const before = readFileSync(brief, 'utf8');
+  const [admitted] = JSON.parse(run({ tasks: [task] }, { roles }));
+  assert.equal(admitted.role, 'writer');
+  assert.equal(admitted.home, home);
+  assert.equal(admitted.briefPath, brief);
+  assert.deepEqual(admitted.effectiveArgs, task.args);
+  assert.equal(readFileSync(brief, 'utf8'), before);
+
+  // A brief without the block is still refused with the exact repair.
+  write(brief, 'Task G.\n');
+  const missing = fails({ tasks: [task] }, { roles });
+  assert.match(missing, /task g1 brief is missing the load-first block for role writer; add exactly /);
+  assert.ok(missing.includes(JSON.stringify(block('writer', skills))), missing);
+
+  // An undeclared Home hides the user skill, and the refusal names it and where it looked.
+  write(brief, `Task G.\n\n${block('writer', skills)}\n`);
+  const noHome = relayTask('g2', brief, workspace, { role: 'writer' });
+  assert.match(fails({ tasks: [noHome] }, { roles }), /task g2 role writer skill ponytail not installed \(looked in .*\.agents\/skills\)/);
+
+  // No --brief stays one actionable line naming the missing brief.
+  const opaque = { ...relayTask('g3', brief, workspace, { role: 'writer' }), args: [join(workspace, 'relay.mjs')] };
+  assert.match(fails({ tasks: [opaque] }, { roles }), /task g3 agy task has no readable brief: role skills cannot be checked/);
+
+  // opencode is a relay too.
+  const opencode = { ...relayTask('g4', brief, workspace, { role: 'writer' }), implementer: 'opencode' };
+  assert.equal(JSON.parse(run({ tasks: [opencode] }, { roles }))[0].briefPath, brief);
 });
 
 test('boundaries: foreign brief, remote, opaque relay, opt-out, no read without a role', () => {

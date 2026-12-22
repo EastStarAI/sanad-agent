@@ -1524,13 +1524,13 @@ test('sanad home validation fails closed on relative, missing, or duplicate decl
     args: ['run', '--brief-file', brief, '--workspace', 'ws-valid', '--execution-root', worktree, '--out-dir', outDir, `--home=${worktree}`, '--events'],
   }), /declare the custom Home via task.home/);
 
-  // 4. home is valid only for sanad tasks.
+  // 4. home is valid only for sanad tasks and the relay implementers.
   assert.match(validate({
-    implementer: 'opencode',
+    implementer: 'antigravity',
     home: worktree,
     command: process.execPath,
     args: ['-e', 'process.exit(0)'],
-  }), /home is only valid for sanad tasks/);
+  }), /home is only valid for sanad and relay tasks/);
 
   // 5. The fvm source-development form accepts an explicit custom Home too,
   //    with the same injection guarantees (no standalone fallback path).

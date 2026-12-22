@@ -54,10 +54,10 @@ for a Sanad task.
 
 ### G1 - Red tests
 
-- [ ] `role_skills_test.mjs`: an `agy` task with `--brief`, `role`, and `cards` is admitted with `home`; refused when the block is missing or a skill is not installed; refused without `--brief`.
-- [ ] `role_skills_test.mjs`: `opencode` reads `--brief` too, and a relay `home` never adds `--home` to the effective args.
-- [ ] `card_hook_test.mjs`: the card hook fires at the attempt start of an admitted `agy` role task.
-- [ ] Sanad behavior is unchanged (existing role and home tests).
+- [x] `role_skills_test.mjs`: an `agy` task with `--brief`, `role`, and `cards` is admitted with `home`; refused when the block is missing or a skill is not installed; refused without `--brief` (`a relay task reads its --brief for the role check, and its Home only locates skills`, red).
+- [x] `role_skills_test.mjs`: `opencode` reads `--brief` too, and a relay `home` never adds `--home` to the effective args (same test, red).
+- [x] `card_hook_test.mjs`: the card hook fires at the attempt start of an admitted `agy` role task (`an agy task with a role and a card fires the hook at its attempt start`, red).
+- [x] Sanad behavior is unchanged (existing role and home tests; the Claude Home assertion now expects acceptance without `--home`).
 
 ### G2 - Implementation
 
