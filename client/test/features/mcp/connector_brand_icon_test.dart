@@ -4,10 +4,88 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:image/image.dart' as img;
+import 'package:sanad_client/core/theme/app_color_contrast.dart';
+import 'package:sanad_client/core/theme/app_themes.dart';
 import 'package:sanad_client/features/mcp/presentation/widgets/connector_brand_icon.dart';
 
 /// Task 546 polish - connector marks are real bundled brand assets.
 void main() {
+  test('every bundled mark declares the backdrop its own colors need', () {
+    final assets = _logoDirectory();
+    final bundled = {
+      ...bundledConnectorLogoIds,
+      ...bundledConnectorRasterLogoIds,
+    };
+    expect(
+      lightBackdropConnectorLogoIds.intersection(
+        darkBackdropConnectorLogoIds,
+      ),
+      isEmpty,
+      reason: 'A mark cannot need both a light and a dark backdrop.',
+    );
+    expect(
+      lightBackdropConnectorLogoIds
+          .union(darkBackdropConnectorLogoIds)
+          .difference(bundled),
+      isEmpty,
+      reason: 'Backdrop tables may only name bundled marks.',
+    );
+
+    final themes = [
+      AppThemes.light,
+      AppThemes.dark,
+      AppThemes.midnight,
+      AppThemes.sepia,
+    ];
+    bool passes(Iterable<Color> colors, Color tile) => colors.every(
+      (color) =>
+          AppColorContrast.ratio(color, tile) >= AppColorContrast.minimumUi,
+    );
+
+    for (final id in bundled) {
+      final colors = _markColors(assets, id);
+      final declared = connectorBrandBackdrop(id);
+      if (colors == null) {
+        expect(
+          declared,
+          ConnectorBrandBackdrop.theme,
+          reason:
+              '$id is a self-contained badge, so the tile is only its frame.',
+        );
+        continue;
+      }
+
+      final themeReadable = themes.every(
+        (theme) => passes(colors, theme.colorScheme.surfaceContainerHighest),
+      );
+      if (themeReadable) {
+        expect(
+          declared,
+          ConnectorBrandBackdrop.theme,
+          reason: '$id reads on every theme surface; no fixed tile is needed.',
+        );
+      } else if (passes(colors, connectorLogoLightBackdrop)) {
+        expect(
+          declared,
+          ConnectorBrandBackdrop.light,
+          reason: '$id needs the light tile to stay visible.',
+        );
+      } else {
+        expect(
+          declared,
+          ConnectorBrandBackdrop.dark,
+          reason: '$id needs the dark tile to stay visible.',
+        );
+        expect(
+          passes(colors, connectorLogoDarkBackdrop),
+          isTrue,
+          reason: '$id is not visible on any declared backdrop.',
+        );
+      }
+    }
+  });
+
   test('every catalog id has a colored mark or a recorded fallback', () {
     final catalogIds = _catalogIds();
     final bundled = {...bundledConnectorLogoIds, ...bundledConnectorRasterLogoIds};
@@ -210,6 +288,69 @@ Directory _repoRoot() {
 
 Directory _logoDirectory() =>
     Directory('${_repoRoot().path}/client/assets/connector_icons');
+
+/// The colors a mark paints, or null when the mark is a self-contained opaque
+/// badge that carries its own background.
+///
+/// SVG marks contribute every declared fill color. A PNG contributes its
+/// dominant opaque color, unless its opaque pixels already cover the whole
+/// square (a favicon with its own background), where the tile is only a frame.
+List<Color>? _markColors(Directory assets, String id) {
+  if (bundledConnectorLogoIds.contains(id)) {
+    final svg = File('${assets.path}/$id.svg').readAsStringSync();
+    final hexes = RegExp(r'#([0-9A-Fa-f]{6}|[0-9A-Fa-f]{3})\b')
+        .allMatches(svg)
+        .map((match) => match[0]!)
+        .toSet();
+    expect(hexes, isNotEmpty, reason: '$id declares no color.');
+    return [for (final hex in hexes) _colorFromHex(hex)];
+  }
+
+  final image = img.decodePng(
+    File('${assets.path}/$id.png').readAsBytesSync(),
+  )!;
+  final opaque = <img.Pixel>[];
+  for (var y = 0; y < image.height; y++) {
+    for (var x = 0; x < image.width; x++) {
+      final pixel = image.getPixel(x, y);
+      if (pixel.a > 200) opaque.add(pixel);
+    }
+  }
+  if (opaque.length / (image.width * image.height) >= 0.9) return null;
+  expect(opaque, isNotEmpty, reason: '$id has no visible pixels.');
+
+  final buckets = <int, List<int>>{};
+  for (final pixel in opaque) {
+    final red = pixel.r.toInt();
+    final green = pixel.g.toInt();
+    final blue = pixel.b.toInt();
+    final bucket = ((red >> 3) << 10) | ((green >> 3) << 5) | (blue >> 3);
+    final sum = buckets.putIfAbsent(bucket, () => [0, 0, 0, 0]);
+    sum[0] += red;
+    sum[1] += green;
+    sum[2] += blue;
+    sum[3] += 1;
+  }
+  final dominant = buckets.values.reduce(
+    (best, next) => next[3] > best[3] ? next : best,
+  );
+  return [
+    Color.fromARGB(
+      255,
+      dominant[0] ~/ dominant[3],
+      dominant[1] ~/ dominant[3],
+      dominant[2] ~/ dominant[3],
+    ),
+  ];
+}
+
+Color _colorFromHex(String hex) {
+  final digits = hex.substring(1);
+  final expanded = digits.length == 3
+      ? digits.split('').map((digit) => '$digit$digit').join()
+      : digits;
+  return Color(int.parse('FF$expanded', radix: 16));
+}
 
 List<Map<String, dynamic>> _catalogEntries() {
   final catalogDir = Directory('${_repoRoot().path}/agent/connector_catalog');

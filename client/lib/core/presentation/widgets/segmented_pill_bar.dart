@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../../theme/app_color_contrast.dart';
+
 /// One choice of a [SegmentedPillBar].
 class SegmentedPillSegment<T> {
   const SegmentedPillSegment({
@@ -112,17 +114,52 @@ class _PillSegmentState<T> extends State<_PillSegment<T>> {
   bool _hovered = false;
   bool _focused = false;
 
+  /// The inactive segment is transparent over the capsule surface, and hover
+  /// or focus raises it one surface step, so its label must reach AA on both.
+  /// The palette's muted token is used only when it passes; the body token is
+  /// the existing-role fallback when it does not.
+  Color _inactiveForeground(ColorScheme scheme) {
+    final backgrounds = <Color>[
+      scheme.surfaceContainerHigh,
+      scheme.surfaceContainerHighest,
+    ];
+    bool readable(Color candidate) => backgrounds.every(
+      (background) =>
+          AppColorContrast.ratio(candidate, background) >=
+          AppColorContrast.minimumText,
+    );
+    return readable(scheme.onSurfaceVariant)
+        ? scheme.onSurfaceVariant
+        : scheme.onSurface;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final selected = widget.selected;
-    final foreground = selected ? scheme.onPrimary : scheme.onSurfaceVariant;
+    final foreground = selected ? scheme.onPrimary : _inactiveForeground(scheme);
     final background = selected
         ? scheme.primary
         : (_hovered || _focused)
         ? scheme.surfaceContainerHighest
         : Colors.transparent;
+    // A neutral selected fill can sit almost on the capsule surface, so the
+    // active segment keeps a hairline edge when the fill alone is not enough.
+    final selectedEdge = selected
+        ? Border.all(
+            color: scheme.onPrimary.withValues(
+              alpha:
+                  AppColorContrast.ratio(
+                        scheme.primary,
+                        scheme.surfaceContainerHigh,
+                      ) <
+                      AppColorContrast.minimumUi
+                  ? 0.35
+                  : 0.12,
+            ),
+          )
+        : null;
 
     // The selected/button semantics live inside the Material and directly
     // around the InkWell: an outer Semantics above FocusableActionDetector
@@ -133,7 +170,10 @@ class _PillSegmentState<T> extends State<_PillSegment<T>> {
       onShowFocusHighlight: (value) => setState(() => _focused = value),
       child: Material(
         color: background,
-        borderRadius: BorderRadius.circular(999),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(999),
+          side: selectedEdge?.top ?? BorderSide.none,
+        ),
         clipBehavior: Clip.antiAlias,
         child: Semantics(
           button: true,

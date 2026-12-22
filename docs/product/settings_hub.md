@@ -32,6 +32,8 @@ The font family choice offers System Default, Cairo, Inter, and Roboto. **Cairo 
 
 The selected font applies to every text surface in the Client: conversation content, tool cards, composer chips, dialogs, overlays, settings pages, and empty states. Code blocks, diffs, terminals, paths, shell commands, and raw JSON stay monospace by design and do not follow the selection. Cairo covers Arabic and Latin, so the same default serves the English and Arabic interfaces.
 
+The primary color defaults to **Neutral**, a near-black accent in the Light and Dark styles. Each theme style resolves its own palette instead of tinting one shared seed: Midnight keeps a light neutral accent on its dark surface, and Sepia keeps a warm brown one. A saved legacy `blue` choice maps to Neutral, so an existing profile is never left without a selection.
+
 ## Privacy & Security
 
 Selecting a device reveals Overview, Providers, **Privacy & Security**, and its Workspaces. Privacy & Security currently contains **Secrets** (Task 140). Capabilities is reached from the conversation sidebar instead.
