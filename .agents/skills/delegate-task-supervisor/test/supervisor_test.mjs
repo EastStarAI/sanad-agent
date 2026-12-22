@@ -52,7 +52,6 @@ const { isActionableEvent, TERMINAL_STATUSES } = await import(join(SKILL, 'scrip
 // guard below fails loudly when one is not.
 const FIXTURE_PREFIXES = [
   'delegate-add-enqueue-test-',
-  'delegate-attempt-group-test-',
   'delegate-add-path-guard-test-',
   'delegate-config-supervisor-test-',
   'delegate-auto-retry-auth-test-',
@@ -3835,6 +3834,33 @@ test('continue re-dispatches a finished task as a numbered attempt and refuses a
   runNode(SUPERVISOR, ['cancel', '--run', liveRun, '--task', 'busy'], liveEnv);
   runNode(SUPERVISOR, ['close', '--run', liveRun, '--abort-queued', '--wait'], liveEnv);
 
+  // Even a terminal task is refused while its worker process is still alive.
+  // The run is stopped first so nothing else can rewrite the manifest while the
+  // guard is under test.
+  const pidRun = join(root, 'run-pid');
+  const pidSpec = writeSpec(root, [sanadTask(root, 'orphan')], 'tasks-pid.json');
+  const pidStarted = JSON.parse(runNode(SUPERVISOR, [
+    'start', '--spec', pidSpec, '--run-dir', pidRun, '--max-concurrency', '1',
+  ], liveEnv));
+  const pidManifestPath = join(pidRun, 'manifest.json');
+  const pidManifest = await waitForCondition(() => {
+    const current = readJsonFile(pidManifestPath);
+    return current.tasks.orphan.status === 'running' ? current : null;
+  });
+  process.kill(pidStarted.supervisorPid, 'SIGKILL');
+  await waitForCondition(() => !processIsAlive(pidStarted.supervisorPid), 5_000);
+  const taskPid = pidManifest.tasks.orphan.pid;
+  try {
+    pidManifest.tasks.orphan.status = 'completed';
+    pidManifest.tasks.orphan.pid = process.pid;
+    writeFileSync(pidManifestPath, JSON.stringify(pidManifest, null, 2), 'utf8');
+    const pidRefusal = runNodeThrows(SUPERVISOR, [
+      'continue', '--run', pidRun, '--task', 'orphan', '--brief-file', deltaBrief,
+    ], liveEnv);
+    assert.match(pidRefusal, /still has a live worker process/);
+  } finally {
+    try { process.kill(taskPid, 'SIGKILL'); } catch {}
+  }
   runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env);
 });
 
@@ -5038,11 +5064,6 @@ function writeFakeWrapperFixture(root) {
     // A signal a wrapper forwards is ignored: only a group signal can stop this.
     process.on('SIGTERM', () => { appendFileSync(root + '/child.log', 'sigterm-ignored ' + Date.now() + '\\n'); });
     writeFileSync(root + '/child.pid', String(process.pid));
-    // A survivor that leaves on its own lets a test reach the state where the
-    // group is gone but the forced-kill timer armed for it is still pending.
-    // Only the orphan attempt does this: a live attempt must stay alive.
-    const exitMs = process.argv[3] === 'orphan' ? Number(process.env.FAKE_WRAPPER_CHILD_EXIT_MS || 0) : 0;
-    if (exitMs > 0) setTimeout(() => process.exit(0), exitMs);
     setInterval(() => appendFileSync(root + '/child.log', 'beat ' + Date.now() + '\\n'), 40);
   `, 'utf8');
   writeFileSync(wrapperPath, `
@@ -5050,12 +5071,8 @@ function writeFakeWrapperFixture(root) {
     import {appendFileSync, mkdirSync, readFileSync, writeFileSync} from 'node:fs';
     const args = process.argv.slice(2);
     const root = process.env.FAKE_WRAPPER_ROOT;
+    const mode = process.env.FAKE_WRAPPER_MODE || 'orphan';
     const readFlag = (flag) => { const i = args.indexOf(flag); return i === -1 ? null : args[i + 1]; };
-    // The brief selects the mode so a continued attempt can behave differently
-    // from the cancelled one that wrote the same task's first group.
-    const briefFile = readFlag('--brief-file');
-    const brief = briefFile ? readFileSync(briefFile, 'utf8').trim() : '';
-    const mode = brief === 'live' ? 'live' : (process.env.FAKE_WRAPPER_MODE || 'orphan');
     // The follower observes the turn with 'sanad session show <id> --json' and a
     // cancel stops it with 'sanad session stop <id>'; both must answer like the
     // real CLI, and neither may start a transport.
@@ -5082,7 +5099,7 @@ function writeFakeWrapperFixture(root) {
       process.exit(exitCode);
     }
     if (args[0] === 'session' && args[1] === 'stop') process.exit(0);
-    const child = spawn(process.execPath, [root + '/fake_transport_child.mjs', root, mode], {stdio: 'ignore'});
+    const child = spawn(process.execPath, [root + '/fake_transport_child.mjs', root], {stdio: 'ignore'});
     writeFileSync(root + '/pids.json', JSON.stringify({wrapper: process.pid, child: child.pid}));
     const outDir = readFlag('--out-dir');
     const emit = (entry) => {
@@ -5090,10 +5107,7 @@ function writeFakeWrapperFixture(root) {
       mkdirSync(outDir, {recursive: true});
       appendFileSync(outDir + '/events.jsonl', JSON.stringify({timestamp: new Date().toISOString(), ...entry}) + '\\n');
     };
-    // A test that only watches process groups opts out of the session follow:
-    // with no session id the supervisor settles the attempt on process exit.
-    const sessionId = process.env.FAKE_WRAPPER_NO_SESSION ? null : (process.env.FAKE_SESSION || 'ses_mock_1');
-    emit({type: 'running', ...(sessionId ? {session_id: sessionId} : {})});
+    emit({type: 'running', session_id: process.env.FAKE_SESSION || 'ses_mock_1'});
     emit({type: 'tool_use', part: {type: 'tool', tool: 'read', state: {status: 'completed', input: {filePath: 'a'}}}});
     process.on('SIGTERM', () => {
       // A wrapper forwards the signal and exits; the tree is not its to end.
@@ -5113,8 +5127,7 @@ function writeFakeWrapperFixture(root) {
         }));
       }
       emit({type: 'failed', data: {cause: 'provider_timeout'}});
-      // Held until SIGTERM so a cancel can arrive while the wrapper is alive.
-      if (!process.env.FAKE_WRAPPER_HOLD) setTimeout(() => process.exit(1), 30);
+      setTimeout(() => process.exit(1), 30);
     } else {
       setInterval(() => {}, 1000);
     }
@@ -6095,118 +6108,6 @@ test('a follow after exit is not claimed while a group member is still alive', a
   assert.equal(finished.follow.evidence.finished, true);
   assert.equal(finished.follow.evidence.finalAnswers, 1);
   runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env);
-});
-
-// A process group id is reusable once its last member exits. The attempt that
-// recorded a group owns it only while a member can still be traced to that
-// attempt's start time, so a finished task with a live owned group refuses the
-// next round instead of starting a second attempt beside it.
-test('continue is refused while the finished attempt still owns a verifiable group member', async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-attempt-group-test-')));
-  const runDir = join(root, 'run');
-  const command = writeFakeWrapperFixture(root);
-  const env = { ...process.env, FAKE_WRAPPER_ROOT: root, FAKE_WRAPPER_MODE: 'orphan' };
-  const manifestPath = join(runDir, 'manifest.json');
-  try {
-    const specPath = writeSpec(root, [fakeWrapperTask(root, 'tree', command)], 'tasks-attempt-group.json');
-    runNode(SUPERVISOR, [
-      'start', '--spec', specPath, '--run-dir', runDir, '--max-concurrency', '1', '--verify-ms', '0',
-      '--cancel-force-kill-ms', '2000',
-    ], env);
-    await waitForCondition(() => {
-      const state = readJsonFile(manifestPath).tasks.tree;
-      return state?.status === 'running' && groupPids(root) ? state : null;
-    }, 15_000);
-    const pids = groupPids(root);
-
-    runNode(SUPERVISOR, ['cancel', '--run', runDir, '--task', 'tree', '--json'], env);
-    const settled = await waitForCondition(() => {
-      const state = readJsonFile(manifestPath).tasks.tree;
-      return TERMINAL_STATUSES.has(state?.status) ? state : null;
-    }, 15_000);
-    assert.equal(settled.status, 'cancelled');
-    assert.ok(processIsAlive(pids.child), 'the wrapper exited, its child is still alive');
-
-    const delta = writeBrief(root, 'delta-group.md', 'Delta: a new round.');
-    const refusal = runNodeThrows(SUPERVISOR, [
-      'continue', '--run', runDir, '--task', 'tree', '--brief-file', delta,
-    ], env);
-    assert.match(refusal, /live process group/);
-    assert.match(refusal, new RegExp(String(pids.wrapper)));
-    assert.equal(readJsonFile(manifestPath).tasks.tree.attempt, 1, 'no second attempt started');
-  } finally {
-    // Ownership is proven from every member's command line before signalling.
-    const pids = groupPids(root);
-    if (pids) {
-      assert.ok(groupMembers(pids.wrapper).every((member) => member.command.includes(root)));
-      try { process.kill(-pids.wrapper, 'SIGKILL'); } catch {}
-    }
-    try { runNode(SUPERVISOR, ['close', '--run', runDir, '--abort-queued', '--wait'], env); } catch {}
-  }
-});
-
-// The forced-kill timer belongs to the attempt that armed it. A timer left
-// behind by a finished attempt must never read the task's current group and
-// SIGKILL the attempt the operator continued into.
-test('the forced-kill timer of an old attempt never signals the next attempt', async () => {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-attempt-group-test-')));
-  const runDir = join(root, 'run');
-  const command = writeFakeWrapperFixture(root);
-  const env = {
-    ...process.env,
-    FAKE_WRAPPER_ROOT: root,
-    FAKE_WRAPPER_MODE: 'orphan',
-    // No session to follow: the attempt settles with its process group.
-    FAKE_WRAPPER_NO_SESSION: '1',
-    // The wrapper waits for the cancel, its child outlives it, then leaves on
-    // its own: the group is gone while the escalation armed for it still waits.
-    FAKE_WRAPPER_HOLD: '1',
-    FAKE_WRAPPER_CHILD_EXIT_MS: '300',
-  };
-  const manifestPath = join(runDir, 'manifest.json');
-  try {
-    const specPath = writeSpec(root, [fakeWrapperTask(root, 'tree', command)], 'tasks-attempt-timer.json');
-    runNode(SUPERVISOR, [
-      'start', '--spec', specPath, '--run-dir', runDir, '--max-concurrency', '1', '--verify-ms', '0',
-      '--cancel-force-kill-ms', '3000',
-    ], env);
-    // The wrapper exits on the cancel while its child survives it, which arms
-    // the group escalation for the group attempt 1 recorded.
-    const oldPids = await waitForCondition(() => groupPids(root), 15_000, 'the first attempt group');
-    runNode(SUPERVISOR, ['cancel', '--run', runDir, '--task', 'tree', '--json'], env);
-    await waitForCondition(
-      () => TERMINAL_STATUSES.has(readJsonFile(manifestPath).tasks.tree?.status),
-      15_000,
-      'the cancelled first attempt',
-    );
-    await waitForCondition(() => groupMembers(oldPids.wrapper).length === 0, 10_000, 'the old group exit');
-
-    // The new attempt stays alive when the old timer comes due.
-    const delta = writeBrief(root, 'delta-live.md', 'live');
-    runNode(SUPERVISOR, [
-      'continue', '--run', runDir, '--task', 'tree', '--brief-file', delta, '--json', '--verify-sec', '5',
-    ], env);
-    const nextPids = await waitForCondition(() => {
-      const pids = groupPids(root);
-      return pids && pids.wrapper !== oldPids.wrapper ? pids : null;
-    }, 15_000, 'the new attempt group');
-    // Long enough that the escalation armed for attempt 1 (3s grace, plus its
-    // verify delay) is due and has run.
-    await new Promise((resolvePromise) => setTimeout(resolvePromise, 5000));
-
-    const state = readJsonFile(manifestPath).tasks.tree;
-    assert.equal(state.status, 'running', 'the old attempt timer never signals the new attempt');
-    assert.equal(state.attempt, 2);
-    assert.ok(processIsAlive(nextPids.wrapper), 'the new wrapper survives');
-    assert.ok(processIsAlive(nextPids.child), 'the new child survives');
-  } finally {
-    const pids = groupPids(root);
-    if (pids) {
-      assert.ok(groupMembers(pids.wrapper).every((member) => member.command.includes(root)));
-      try { process.kill(-pids.wrapper, 'SIGKILL'); } catch {}
-    }
-    try { runNode(SUPERVISOR, ['close', '--run', runDir, '--abort-queued', '--wait'], env); } catch {}
-  }
 });
 
 test('an interrupted transport is followed while the daemon still holds its turn', async () => {

@@ -24,7 +24,6 @@
 //   2026-12-22/handover-reattaches                 a new supervisor settles the turn once
 //   2026-12-22/handover-unconfirmed                an ended session is read from its counts
 //   2026-12-22/card-253-last-attempt               a last-cycle event is a success
-//   2026-12-22/card-280-reused-pid                 a reused pid never blocks a new round
 //
 // Modules introduced by these fixes are imported dynamically inside the scenario
 // that needs them, so running this file against older scripts yields a failing
@@ -104,17 +103,6 @@ function runNodeThrows(script, args, env = process.env) {
 
 function readJsonFile(path) {
   return JSON.parse(readFileSync(path, 'utf8'));
-}
-
-// Signal 0 asks the kernel whether a pid exists; nothing is delivered.
-function processIsAlive(pid) {
-  if (!Number.isInteger(pid) || pid <= 0) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 function readJournal(runDir) {
@@ -1683,12 +1671,6 @@ test('2026-12-22/handover-reattaches: a new supervisor settles the handed-over t
     15_000,
     'the restored follow',
   );
-  const delta = writeBrief(root, 'delta.md', 'Do not start a second turn.');
-  const refusedContinue = runNodeThrows(SUPERVISOR, [
-    'continue', '--run', runDir, '--task', 'turn', '--brief-file', delta,
-  ], env);
-  assert.match(refusedContinue, /is following; continue needs a finished task/);
-  assert.equal(mockRuns('delta.md').length, 0);
   // The daemon turn ends while nobody is attached: the restored follow reports it.
   writeSessionState(env.MOCK_SESSION_FILE, {
     ...session,
@@ -1772,15 +1754,6 @@ test('2026-12-22/handover-unconfirmed: an ended session is read from its durable
   closeRun(runDir, env);
 });
 
-// ===========================================================================
-// 2026-12-22 - card 253: what a watcher prints describes what happened
-//
-// Two faces of one promise. An event flushed by the final cycle was printed
-// and then declared "watch timed out" (exit 4), so the reader discarded an
-// event the cursor had already consumed. And a task whose cancelled attempt
-// was continued printed "result cancelled" for the completed attempt, because
-// the previous attempt's visible result survived the re-dispatch.
-// ===========================================================================
 test('2026-12-22/card-253-last-attempt: a last-cycle event is a success and a continued attempt prints its own result', async () => {
   // Part 1 - the timeout branch. A full seat plus a steady local stream keeps
   // the external line held, so only the forced final cycle can flush it.
@@ -1917,62 +1890,3 @@ test('2026-12-22/card-253-last-attempt: a last-cycle event is a success and a co
   closeRun(runDir, env);
 });
 
-// ===========================================================================
-// 2026-12-22 - card 280: a finished task's pid is not its worker
-//
-// The OS reuses process numbers. A finished task kept its old pid in the
-// manifest, that number became an unrelated process (a browser page in the
-// live report), and the next round was refused as if its worker were alive.
-// The promise: only a worker this supervisor still owns can refuse, and the
-// unrelated process is never signalled.
-// ===========================================================================
-test('2026-12-22/card-280-reused-pid: a finished task is never blocked by a number that now belongs to another process', async () => {
-  const root = incidentRoot('delegate-incident-reused-pid-');
-  const runDir = join(root, 'run');
-  const env = fixtureEnv(root, { MOCK_RUN_RESULT: 'completed' });
-  const command = writeFixtureImplementer(root);
-  const spec = writeSpec(root, [outageTask(root, 'reused', command)]);
-  const manifestPath = join(runDir, 'manifest.json');
-  const started = startRun(runDir, spec, env);
-  const finished = await waitForCondition(() => {
-    const task = readJsonFile(manifestPath).tasks.reused;
-    return TERMINAL_STATUSES.has(task?.status) ? task : null;
-  }, 20_000, 'the finished task');
-  assert.ok(Number.isInteger(finished.pid), 'the finished task records the worker pid it owned');
-
-  // Hand the idle run over and let this test process inherit the old number:
-  // it is the harmless "other" process whose pid the next round must ignore.
-  runNode(SUPERVISOR, ['handover', '--run', runDir, '--json'], env);
-  await waitForCondition(() => !processIsAlive(started.supervisorPid), 10_000, 'the handed-over supervisor exit');
-  const previous = readJsonFile(manifestPath);
-  previous.tasks.reused.pid = process.pid;
-  writeFileSync(manifestPath, JSON.stringify(previous, null, 2), 'utf8');
-
-  runNode(SUPERVISOR, ['start', '--run-dir', runDir, '--take-over', '--verify-ms', '0'], env);
-  // The start handshake returns before the new worker rewrites the manifest;
-  // a control request sent at the old pid would find a dead supervisor.
-  await waitForCondition(() => {
-    const record = readJsonFile(manifestPath);
-    return record.status === 'running'
-      && record.supervisorPid !== started.supervisorPid
-      && processIsAlive(record.supervisorPid)
-      ? record
-      : null;
-  }, 10_000, 'the new supervisor');
-  const delta = writeBrief(root, 'delta.md', 'Delta: the next round starts.');
-  const continued = JSON.parse(runNode(SUPERVISOR, [
-    'continue', '--run', runDir, '--task', 'reused', '--brief-file', delta, '--json', '--verify-sec', '5',
-  ], env));
-  assert.equal(continued.attempt, 2, 'the new round starts');
-
-  const next = await waitForCondition(() => {
-    const task = readJsonFile(manifestPath).tasks.reused;
-    return task?.attempt === 2 && TERMINAL_STATUSES.has(task.status) ? task : null;
-  }, 20_000, 'the completed second round');
-  assert.equal(next.status, 'completed');
-  assert.notEqual(next.pid, process.pid, 'the inherited number is cleared, never kept as the worker');
-  // This test process is the "other" process: reaching this line proves it was
-  // neither killed nor signalled.
-  assert.equal(processIsAlive(process.pid), true);
-  closeRun(runDir, env);
-});

@@ -17,7 +17,7 @@
 import { closeSync, existsSync, openSync, readFileSync } from 'node:fs';
 
 import { TERMINAL_STATUSES } from '../supervisor-events.mjs';
-import { groupBelongsToAttempt, parseIsoMillis, readResultDigest, writeJsonAtomic } from '../supervisor-core.mjs';
+import { parseIsoMillis, readResultDigest, writeJsonAtomic } from '../supervisor-core.mjs';
 import { startCardHook } from '../supervisor-cards.mjs';
 import { recordIdentity } from '../supervisor-registry.mjs';
 import { planLaunchRetry } from '../supervisor-retry.mjs';
@@ -182,17 +182,13 @@ function lastDiagnosticLine(path) {
   // child handle, so it fires even though the task already settled, and it
   // reports a group that survives its own SIGKILL instead of assuming it died.
   const forceKillGroupLater = (task, graceMs) => {
-    // One group belongs to one attempt: fix the group and attempt at arm time.
-    const attempt = ctx.manifest.tasks[task.id]?.attempt ?? 1;
-    const group = Number(ctx.manifest.tasks[task.id]?.pgid);
-    const groupStartedAt = ctx.manifest.tasks[task.id]?.startedAt ?? null;
     const timer = setTimeout(() => {
       ctx.forceKillTimers.delete(task.id);
       const state = ctx.manifest.tasks[task.id] ?? null;
-      if ((state?.attempt ?? 1) !== attempt || !groupBelongsToAttempt(group, groupStartedAt)) return;
-      signalTaskProcess({ pgid: group }, null, 'SIGKILL');
+      if (!state) return;
+      signalTaskProcess(state, null, 'SIGKILL');
       const verify = setTimeout(() => {
-        const survivors = survivingGroupMembers(group);
+        const survivors = survivingGroupMembers(Number(state.pgid));
         if (!survivors) return;
         state.groupSurvivors = survivors;
         ctx.notice(task, 'worker_group_alive', {
