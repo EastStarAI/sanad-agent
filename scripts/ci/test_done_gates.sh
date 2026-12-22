@@ -118,6 +118,11 @@ EOF
 commit old-modified
 run >/dev/null || fail "a modified old done file should pass"
 
+# Renaming an old done file keeps its recorded gates as history.
+git -C "$repo" mv docs/plans/tasks/done/100-old.md docs/plans/tasks/done/100-renamed.md
+commit renamed-old
+run >/dev/null || fail "a renamed old done file should pass"
+
 # An item inside a fenced code block is an example, not a gate.
 write docs/plans/tasks/done/300-fenced.md <<'EOF'
 ## Gates

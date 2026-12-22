@@ -64,9 +64,13 @@ archived = diff.lines.filter_map do |line|
   next if fields.length < 2
 
   # A rename names the old path first and the new path last: only where the
-  # file now lives decides whether it was archived by this branch.
+  # file now lives decides whether it was archived by this branch, and a
+  # rename inside the archive keeps its recorded gates as history.
   path = fields.last
-  path if path.start_with?("#{DONE_DIR}/") && File.file?(path)
+  next unless path.start_with?("#{DONE_DIR}/") && File.file?(path)
+  next if fields.length >= 3 && fields[1].start_with?("#{DONE_DIR}/")
+
+  path
 end
 
 open_gates = 0
