@@ -39,9 +39,9 @@ estimate_rationale: "S by files touched (two workflows, one operations page, tas
 - [x] Commit locally.
 
 ### G4 — Green verification
-- [ ] Run the extended ownership guard (plus a negative check proving an inline `apksigner` line would fail).
-- [ ] Run `client/release/android/test_verify_android_release.sh` and the repository workflow validators that `ci.yml` runs for these files (`LC_ALL=en_US.UTF-8` for Ruby), recording durations.
-- [ ] Commit if any adjustment is needed.
+- [x] Run the extended ownership guard (30 ms, exit 0) plus negative checks proving an injected `apksigner` call (24 ms) or a missing shared-script call (23 ms) is rejected.
+- [x] Run `client/release/android/test_verify_android_release.sh` (1063 ms), `test_build_signed_aab.sh` (88 ms), `check_workflow_fork_guards.rb` (115 ms), `test_workflow_fork_guards.sh` (830 ms), `test_hosting_envelope.rb` (67 ms), `test_release_macos_gate.sh` (838 ms), YAML checks (`release.yml` 51 ms, `ci.yml` 48 ms), and `actionlint -shellcheck=` (exit 0; plain `actionlint` exit 1, 458 ms, only pre-existing shellcheck hints outside edited lines).
+- [x] Commit Gate 4 results.
 
 ### G5 — Docs and archive
 - [ ] Update `docs/operations/release_and_signing.md` only where it is now wrong.
