@@ -22,6 +22,7 @@ class _CompactionEventTileState extends State<CompactionEventTile> {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final snapshot = widget.snapshot;
+    final timelineLabel = _timelineLabel(context, snapshot);
     final indicator = switch (snapshot.status) {
       EventStatus.running => SizedBox(
         width: kActivityDotsInlineSize,
@@ -57,7 +58,7 @@ class _CompactionEventTileState extends State<CompactionEventTile> {
               constraints: BoxConstraints(maxWidth: constraints.maxWidth * 0.75),
               child: Semantics(
                 label: [
-                  snapshot.timelineLabel,
+                  timelineLabel,
                   snapshot.detailTriggerLabel,
                 ].join(', '),
                 button: true,
@@ -87,7 +88,7 @@ class _CompactionEventTileState extends State<CompactionEventTile> {
                             const SizedBox(width: 8),
                             Flexible(
                               child: Text(
-                                snapshot.timelineLabel,
+                                timelineLabel,
                                 maxLines: 2,
                                 textAlign: TextAlign.center,
                                 overflow: TextOverflow.ellipsis,
@@ -112,6 +113,17 @@ class _CompactionEventTileState extends State<CompactionEventTile> {
         ),
       ),
     );
+  }
+
+  /// The cancelled terminal is ARB-owned copy in both locales; the five
+  /// older sibling labels stay the model's English text (recorded follow-up).
+  String _timelineLabel(BuildContext context, CompactionEventSnapshot snapshot) {
+    if (snapshot.status != EventStatus.cancelled) return snapshot.timelineLabel;
+    final copy = AppLocalizations.of(context);
+    if (copy == null) return snapshot.timelineLabel;
+    return snapshot.trigger.isAutoLike
+        ? copy.autoContextCompactionCancelled
+        : copy.contextCompactionCancelled;
   }
 
   String _detailText(CompactionEventSnapshot snapshot, [BuildContext? context]) {

@@ -447,6 +447,16 @@ class ConversationCommands {
     // compaction lifecycle event carries the real outcome. A legacy Agent
     // reply is not a correlated rejection either, so it stays silent.
     throwIfErrorResponse(result, 'Failed to compact the conversation');
+    if (result == null) return;
+    // A real admission rejection answers with a typed `outcome` and no `error`
+    // object, so the shared check above stays silent: surface it through the
+    // panel's generic command feedback. Only a completed compaction and the
+    // plan's silent no-op are not rejections.
+    final payload = responsePayload(result);
+    final outcome = payload['outcome']?.toString();
+    if (outcome != null && outcome != 'accepted' && outcome != 'no_op') {
+      throw StateError(payload['failure_reason']?.toString() ?? outcome);
+    }
   }
 
   Future<SessionForkResult> forkSession({

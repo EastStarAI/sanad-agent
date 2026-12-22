@@ -126,7 +126,9 @@ the expected reason before implementing.
       `client/test/unit/bloc/conversation_input_cubit_test.dart`: `/compact`
       sends once, shows no pending notice, no no-op toast, no failure toast and
       never awaits a late result; generic command feedback covers admission
-      errors; an old-Agent payload produces one dispatch, no special toast and
+      errors (round 2: the real transport covers the rejection in
+      `client/test/unit/services/device_conversation_commands_test.dart`); an
+      old-Agent payload produces one dispatch, no special toast and
       no synthetic Stop. Delete
       `client/test/unit/models/session_compact_result_test.dart` and
       `client/test/unit/services/compact_session_delayed_result_test.dart` with
@@ -148,24 +150,9 @@ the expected reason before implementing.
       `client/test/widget/compaction_event_tile_test.dart`:
       cancelled renders as a distinct neutral terminal while
       started/completed/failed keep the current centered shape, labels and
-      details; tool tiles are unchanged; Stop comes from
-      `SessionExecutionSnapshot.canStop` with no compaction-specific wiring.
-      Extend `client/test/widget/pending_steer_event_tile_test.dart` and
-      `client/test/unit/bloc/pending_steer_send_now_cubit_test.dart` (including
-      capability off): with a running compaction tile and a daemon pending row,
-      the existing `pending_steer_send_now_v1` capability/path shows the button
-      on that row, not on the tile; one click sends one intent and never Stop or
-      resend; canonical updates replace the row once with no extra toast. Extend
-      `client/test/features/conversations/presentation/widgets/conversation_input/runtime_notice_card_test.dart`
-      and `client/test/unit/bloc/conversation_input_cubit_test.dart`: for a
-      compaction-owned waiting notice the existing banner renders Stop and
-      Change provider, Change provider submits that notice's request id, Stop
-      calls the generic stop, and no compaction-specific widget or state
-      appears. They fail while cancelled cannot be represented and the button
-      is not tied to the pending row.
-- [x] **Implement:** render cancelled in the existing tile; keep
-      `composer_send_stop_button.dart` unchanged; reuse the existing pending-row
-      Send now state and event format with no new Client state.
+      Send now state and event format with no new Client state. Round 2: the
+      cancelled labels resolve through the ARB in both locales, proven for
+      Arabic; the five older siblings stay the follow-up.
 - [x] **Green:** the three files pass, plus
       `client/test/widget/conversation_input_composer_toggle_test.dart`,
       `client/test/features/conversations/presentation/widgets/conversation_input/runtime_notice_card_test.dart`
@@ -220,7 +207,9 @@ contained, so the pre-archive merge was up to date.
 ## Definition of Done
 
 - [x] Analyzer and the focused tests named above pass; the owning guard suite
-      passes.
+      passes. Round 2 (merged plan branch `2a3e736c`): `fvm flutter analyze` ->
+      No issues found (2.3s); one `sanad-dev test` over 19 affected files plus
+      `client/test/guards/` -> 432 passed, exit 0, 15.3s.
 - [x] Owning conversation docs updated; the joint test consumes the real Agent
       output with no checked-in fixture.
 - [x] Size ratchet passes; no daemon, schema or unrelated Client change.

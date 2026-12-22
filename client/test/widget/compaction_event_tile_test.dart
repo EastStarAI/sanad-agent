@@ -569,4 +569,51 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets('renders the cancelled labels through the Arabic localization', (
+    tester,
+  ) async {
+    late AppLocalizations arabicL10n;
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('ar'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(
+          builder: (context) {
+            arabicL10n = AppLocalizations.of(context)!;
+            return const Scaffold(
+              body: Column(
+                children: [
+                  CompactionEventTile(
+                    snapshot: CompactionEventSnapshot(
+                      sessionId: 'session-1',
+                      compactionId: 'cmp-ar-manual',
+                      status: EventStatus.cancelled,
+                      trigger: CompactionTriggerKind.manual,
+                    ),
+                  ),
+                  CompactionEventTile(
+                    snapshot: CompactionEventSnapshot(
+                      sessionId: 'session-1',
+                      compactionId: 'cmp-ar-auto',
+                      status: EventStatus.cancelled,
+                      trigger: CompactionTriggerKind.auto,
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        ),
+      ),
+    );
+
+    expect(arabicL10n.localeName, 'ar');
+    // Expectations derive from the localization system: the root contract
+    // forbids Arabic literals in handwritten Dart, including tests.
+    expect(find.text(arabicL10n.contextCompactionCancelled), findsOneWidget);
+    expect(find.text(arabicL10n.autoContextCompactionCancelled), findsOneWidget);
+    expect(find.text('Context compaction cancelled'), findsNothing);
+  });
 }
