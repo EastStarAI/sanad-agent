@@ -54,8 +54,9 @@ room below the limit and keeps test names and assertions unchanged.
 [x] G2.10 `test/developer/sanad_dev_test_admission_ledger_test.dart` (866): shared ledger test helpers leave to `test/support/test_admission_ledger_fixtures.dart`; the fit, order and grant tests leave to `test/developer/sanad_dev_test_admission_ledger_fit_test.dart`.
 
 Each gate closes when its file and every new owner are under the limit and the
-owning test files are green; `test/cli/sanad_dev_size_guard_test.dart` proves
-the whole G2 group at the end.
+owning test files are green.
+
+- [x] `test/cli/sanad_dev_size_guard_test.dart` is green (5/5): every production and test file is under 700 lines.
 
 ### G3 - Part 3: lane runs the whole tool suite
 
