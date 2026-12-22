@@ -1,0 +1,215 @@
+---
+base_branch: main
+merge_into: main
+size: M
+weight: 5
+estimate_lines: 120
+estimate_time: 4h
+estimate_rationale: "M by files touched (supervisor, context, follower, scheduler, requests, watch, tests); weight 5 by the double-run risk and one owner decision (relay boundary). Sanad-only handover keeps it below 8. The critic's honest split is ~120 production lines (~180 with tests); the brief's ceiling is 140 production lines."
+---
+
+# 704 - Reattach a new supervisor to a running run (card 197)
+
+## Goal
+
+A coordinator can hand a running run over and start a new supervisor on the same
+run directory while Sanad tasks are in flight: every in-flight Sanad turn is
+followed to its durable outcome by the new supervisor, and each task's result and
+timing is journaled exactly once, under the same task id and attempt.
+
+## Locked Decisions
+
+- **Scope is Sanad tasks only.** A relay task (`opencode`, `agy`, `claude`) owns
+  its turn inside its local child process (`scripts/supervisor-worker/launcher.mjs:331-347`),
+  and a remote `sanad-client` task is a relay over a remote transport, not a
+  local-child turn. Neither is handed over: the request is refused at once,
+  naming the task and pid, while a relay child is alive, and the caller cancels
+  it or waits for it first. There is no `--wait`.
+- **A handover is not a new run and not a new attempt.** Same run directory,
+  same task ids, same attempt numbers, same journal. `start` refuses any run
+  directory that already holds a manifest or journal
+  (`scripts/supervisor.mjs:277-285`); that refusal is skipped only for
+  `start --take-over` on a run whose manifest carries `handover` and whose seat
+  pid is dead.
+- **The follow record already in `manifest.json` is the handover record.**
+  `beginFollow` persists `active`, `confirmed`, `turnBaseline`, `deadlineAt`,
+  poll/backoff and the worker exit (`scripts/supervisor-worker/follower.mjs:686-750`),
+  and `confirmFollow` persists the baseline (`follower.mjs:596-611`). A handover
+  adds only `handover: { at, fromPid }`; no new side file, no reset of a
+  confirmed baseline.
+- **The journal (`events.jsonl`) is the exactly-once record; the manifest is its
+  projection.** A transition appends the journal record before it rewrites the
+  manifest (`scripts/supervisor-worker/context.mjs:261-263`). Sequence numbers
+  never restart inside a run directory: the worker currently starts at `seq: 0`
+  (`context.mjs:115`), which makes a watcher cursor
+  (`scripts/supervisor-watch.mjs:597`) skip every new event. `ctx.transition`
+  also omits `attempt` from its record (`context.mjs:251-260`), so a terminal
+  event cannot be keyed to its attempt; it must carry `attempt`.
+- **Never re-dispatch a task that has a session pin and a daemon-owned turn.**
+  Read `sanad session show` first; a busy session refuses a dispatch with
+  `turn_in_flight` (exit 3, `references/task-specs.md:209`).
+- **Handover never stops the daemon session - and SIGTERM does.** `sanad run`
+  treats SIGTERM/SIGINT as a stop request: `handleSignal` completes with the
+  signal code and calls `requestStop()`
+  (`agent/lib/cli/oneshot/oneshot_runner.dart:445-455,469-483`), which sends the
+  daemon `command: 'stop'`
+  (`agent/lib/cli/client/local_gateway_cli_client.dart:525-555`). Only those two
+  signals are subscribed (`oneshot_runner.dart:486-497`), and SIGKILL cannot be
+  handled at all, so a SIGKILLed Sanad group sends no stop request and the
+  daemon keeps the turn. The handover therefore SIGKILLs the Sanad groups, and
+  only after the follow record is persisted. `requestSessionStop` stays with
+  `cancel` (`scripts/supervisor-worker/requests.mjs:176-205`,
+  `scripts/supervisor-worker/session.mjs:73-140`).
+- **`reconcileRun` must not turn a handed-over follow into `follow_abandoned`.**
+  Today the first `status`/`watch` read after a supervisor dies does exactly that
+  (`scripts/supervisor-watch.mjs:229-258`).
+- **No change to the daemon or to the Sanad CLI.** The handover is supervisor
+  state plus `sanad session show`.
+
+## Gates
+
+### G0 - Discovery and failing tests
+
+- [ ] Record what a stop does today: `shutdown` sends SIGTERM to every live task
+  group (`scripts/supervisor-worker/scheduler.mjs:121-153`), and SIGTERM makes
+  `sanad run` request a daemon stop (`oneshot_runner.dart:469-483` ->
+  `local_gateway_cli_client.dart:525-555`), so the turn dies. A Sanad transport
+  dies while its daemon turn would survive; a relay child *is* the turn. The exit
+  handler already follows signal exits (`interrupted`) - it just dies with the
+  supervisor (`launcher.mjs:331-347`).
+- [ ] Prove from the code that SIGKILL leaves the daemon turn running: SIGKILL is
+  uncatchable and the only stop path is the SIGINT/SIGTERM subscription
+  (`oneshot_runner.dart:486-497`). The live proof is a tester step, not this
+  task (see Follow-ups).
+- [ ] Add a failing fixture test: a followed Sanad task, supervisor handed over,
+  a new supervisor started on the same run directory, mock session finishes, and
+  assert one terminal event, one attempt entry, and the original `startedAt`.
+- [ ] Add a failing fixture test: a relay child alive, handover requested, and
+  assert a refusal that names the task and pid with no signal sent.
+- [ ] Add a failing test: `createWorkerContext` on a handed-over run re-queues a
+  terminal task (`context.mjs:176-180`) and restarts `seq` (`context.mjs:115`).
+
+### G1 - Handover request and stop path
+
+- [ ] Add one `handover` control request beside `close` in the dispatcher
+  (`requests.mjs:858-889`) and `supervisor.mjs handover --run <dir> [--json]` in
+  `scripts/supervisor-control.mjs`. No `--wait`.
+- [ ] On receipt, refuse at once (no bounded wait) when any relay child is alive
+  or any Sanad task has a live transport without a recorded `sessionId`; the
+  refusal names the task and the reason.
+- [ ] Set `ctx.handingOver` and check it in `launchAvailable()`
+  (`launcher.mjs:529-543`) and in every other request type, so a settlement in
+  flight cannot spawn a queued task twice.
+- [ ] Persist the follow record for every non-terminal Sanad task with a
+  `sessionId`: `beginFollow(..., { probe: false })` when it was not following
+  (so no async probe races the exit); an existing record is kept and its timer
+  cleared, never reset.
+- [ ] Write `handover: { at, fromPid }` into the manifest, acknowledge the
+  request, then SIGKILL the Sanad groups (never SIGTERM) and exit. The exit
+  handler ignores the resulting child exits.
+- [ ] The command waits (bounded) for the old supervisor pid to exit before
+  returning, so the next `start` finds the seat stale instead of live
+  (`scripts/supervisor-seat.mjs:30-35`).
+
+### G2 - Take over on start
+
+- [ ] `start --run-dir <same> --take-over` (with `--spec` optional): skip the
+  existing-state refusal only when the seat pid is dead and the manifest carries
+  `handover`; record the new seat and replay the recorded run configuration to
+  the worker.
+- [ ] In `createWorkerContext` (`context.mjs:141-181`), restore instead of
+  rebuilding: copy the previous manifest and override `supervisorPid`,
+  `status: 'running'`, `handover: null` (and clear the reconcile fields) rather
+  than hand-listing fields. Restore every task status - terminal, `queued`,
+  `held`, `blocked`, `waiting`, `retrying`, `needs_input`, `needs_permission`,
+  `resuming`, and `running` (as `following`) - and keep `ctx.active = 0`.
+- [ ] Export `resumeFollow` from `scripts/supervisor-worker/follower.mjs` and
+  re-arm each restored follow at the end of `runWorker` before `launchAvailable`
+  (`scheduler.mjs:155-180`), keeping `confirmed` and `turnBaseline`;
+  `confirmFollow` confirms a restored follow in place instead of bouncing it
+  through `following` into `needs_input`/`blocked`.
+- [ ] `reconcileRun` returns before its stale rewrite while `handover` is
+  pending (`supervisor-watch.mjs:140-160, 229`), and `status` shows the pending
+  handover.
+
+### G3 - Exactly-once settlement
+
+- [ ] On startup set `ctx.seq = Math.max(previousManifest.seq, max journal seq)`
+  so a reused sequence can never be skipped by the watcher cursor.
+- [ ] Scan `events.jsonl` once for terminal task events; mark each
+  `(taskId, attempt)` settled and adopt its status/result when the manifest
+  write was lost, so a crash between the journal append and the manifest write
+  cannot settle twice.
+- [ ] `settleFollow` keeps its `ctx.settled` guard (`follower.mjs:101-103`) and
+  writes the attempt entry keyed by attempt number (`follower.mjs:148-167`); a
+  second settlement for the same attempt is refused, not merged.
+- [ ] Keep `startedAt` of the restored attempt and write `finishedAt` once, so
+  the timing of one attempt spans both supervisors.
+- [ ] A session that ended while no supervisor ran: a restored *confirmed*
+  follow applies the snapshot and settles from `followOutcome`
+  (`scripts/supervisor-follow.mjs:213-268`); a restored *unconfirmed* follow
+  reports the worker verdict through `settleWorkerVerdict`
+  (`follower.mjs:565-575,629-652`) and never invents `completed`.
+- [ ] A `queued` task at handover is launched exactly once by the new supervisor
+  (assert the mock implementer invocation count).
+
+### G4 - Relay boundary, docs, delivery
+
+- [ ] The relay refusal message says why: the turn is the child process, there is
+  no durable session to read, and an orphaned child cannot be observed (no exit
+  code, no stream). The caller cancels it or waits for it first; there is no
+  `--wait`.
+- [ ] Update `references/follow-and-observability.md`, the handover section of
+  `SKILL.md`, and `references/scripts.md` if a module is added. Regenerate
+  `agent/bundled_skills.json` and run its `--check` if the skill is listed there.
+- [ ] Run the skill's own test files once with the duration.
+- [ ] Merge the latest local `main`, move this plan to `docs/plans/tasks/done/`,
+  and update `docs/llms.txt`.
+
+## Acceptance Criteria
+
+- [ ] Given a followed Sanad task, when the supervisor hands the run over and a
+  new one starts on the same run directory, then the new supervisor polls the
+  same session, settles the task once, and the attempt keeps its original
+  `startedAt`.
+- [ ] Given a relay task in flight, when handover is requested, then it is
+  refused with the task id and pid, and the child is not signalled.
+- [ ] Given a Sanad task with a live transport and no session id, when handover
+  is requested, then it is refused at once naming the task.
+- [ ] Given a Sanad transport, when the handover signals it, then the signal is
+  SIGKILL and no `session stop` is sent (the mock records none).
+- [ ] Given a crash after the terminal journal record and before the manifest
+  write, when the new supervisor starts, then it adopts the recorded outcome and
+  writes no second terminal event.
+- [ ] Given a queued task at handover, when the new supervisor starts, then the
+  implementer is invoked exactly once.
+- [ ] Given a session that finished while no supervisor ran, when a confirmed
+  follow is restored, then the durable outcome is reported (completed only with
+  a final reply); an unconfirmed follow reports the worker verdict.
+- [ ] Given a run with a handover record, when `status` or `watch` reads it
+  before the new supervisor starts, then the follow is not rewritten to
+  `follow_abandoned`.
+- [ ] Automated coverage: the named incident-regression scenario fails on the
+  old code and passes with the change.
+
+## Definition of Done
+
+- [ ] The skill's own tests pass (`node --test test/*_test.mjs` from the skill
+  directory); the new incident-regression scenario is named in
+  `test/incident_regression_test.mjs`.
+- [ ] Only the supervisor skill, its tests, and its references change.
+- [ ] This plan is moved to `docs/plans/tasks/done/` and `docs/llms.txt` is
+  updated.
+
+## Follow-ups (not this task)
+
+- Live proof, on a designated environment, that a SIGKILL to a Sanad group leaves
+  the daemon turn running and that the handed-over follow settles it. Tester
+  step: no runtime is started or stopped by this task.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---|---|---|---|
+
+Estimate vs actual: time -; lines -; weight -; review rounds -
