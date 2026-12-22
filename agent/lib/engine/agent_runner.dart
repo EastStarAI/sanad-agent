@@ -763,6 +763,7 @@ class AgentRunner with ModelStepImagePreparationHost
     String? thinkingMode,
     DateTime? receivedAt,
   }) async {
+    _turnRoute.failedProviderIds.clear();
     _admissionGate.resetStopRequested();
     memoryStore.resetConsolidationFailures();
     _metricsTracker = MetricsTracker(startTime: receivedAt);
@@ -1068,7 +1069,7 @@ class AgentRunner with ModelStepImagePreparationHost
 
     AgentResponse response;
     final attemptsByProviderInstanceId = <String, int>{};
-    final failedProviderInstanceIds = <String>{};
+    final failedProviderInstanceIds = _turnRoute.failedProviderIds;
     var thinkingFieldRetried = false;
     DispatchedReservation? dispatchedReservation;
     while (true) {
@@ -1754,6 +1755,9 @@ class AgentRunner with ModelStepImagePreparationHost
   void resetMetricsTracker(DateTime? receivedAt) {
     _metricsTracker = MetricsTracker(startTime: receivedAt);
   }
+
+  @override
+  Set<String> get failedProviderIds => _turnRoute.failedProviderIds;
 
   @override
   void setActiveRoute(String? provider, String? model) {

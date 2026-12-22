@@ -45,11 +45,13 @@ class ModelAwareCompactionPolicy extends CompactionPolicy {
 /// full resolved window `W`, never of the internal usable input budget.
 abstract final class CompactionTargetPolicy {
   /// Planning reservation for the summary while the retained tail is chosen,
-  /// before the summary exists: the summary instruction asks for about two
-  /// pages. A previous summary's measured size replaces it when one exists.
-  /// It never enters a reported measurement: the target outcome is decided on
-  /// the measured request after the summary is generated.
-  static const int summaryReservationTokens = 2048;
+  /// before the summary exists. A previous summary's measured size replaces it
+  /// when one exists. It never enters a reported measurement: the target
+  /// outcome is decided on the measured request after the summary is generated.
+  /// 300 real completed compactions measured a median of 2374 summary tokens
+  /// before the two required fields and 2939 after (p90 4825), so 2048 was
+  /// already below the median; 4096 covers it with headroom.
+  static const int summaryReservationTokens = 4096;
 
   /// The complete-request target for a resolved window `W`.
   static int targetRequestTokens({

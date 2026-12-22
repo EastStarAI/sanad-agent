@@ -20,6 +20,7 @@ import 'package:sanad_client/features/provider_setup/data/models/model_cache_sna
 import 'package:sanad_client/features/provider_setup/data/models/provider_usage_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
 
 import '../helpers/fake_conversation_repository.dart';
@@ -336,6 +337,40 @@ void main() {
       expect(find.text('رسالة المزوّد'), findsOneWidget);
       expect(find.text('إعادة محاولة الجولة'), findsOneWidget);
       expect(find.text('تغيير النموذج/المزوّد'), findsOneWidget);
+    });
+
+    testWidgets('an older failed card stays read-only in Arabic', (
+      tester,
+    ) async {
+      final ar = lookupAppLocalizations(const Locale('ar'));
+      var retries = 0;
+      var changes = 0;
+      await pumpTestApp(
+        tester,
+        locale: const Locale('ar'),
+        child: FailedTurnTile(
+          event: _failedEvent(),
+          isLatestRoot: false,
+          onRetry: () async {
+            retries += 1;
+          },
+          onChangeModelProvider: () async {
+            changes += 1;
+          },
+        ),
+      );
+
+      expect(
+        find.byKey(const Key('failed_turn_retry_button_failed-1')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const Key('failed_turn_change_provider_button_failed-1')),
+        findsNothing,
+      );
+      expect(find.text(ar.failedTurnActionsUnavailable), findsOneWidget);
+      expect(retries, 0);
+      expect(changes, 0);
     });
   });
 

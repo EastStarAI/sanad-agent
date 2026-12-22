@@ -118,7 +118,7 @@ canonical history. Stale non-null owners cannot clear newer compacting state or 
   measures the fixed overhead and the complete current request with the
   route's wire meter (fallback: provider-neutral estimate). The tail budget is
   `target − fixed overhead − summary reservation`; the reservation is the
-  previous summary's transmitted size or the two-page planning constant in
+  previous summary's transmitted size or the planning constant in
   `CompactionTargetPolicy`. After summarization the request is measured again
   and the decision snapshot records the estimated target outcome and whether
   the target was attainable at all. A tail above the target is a measured

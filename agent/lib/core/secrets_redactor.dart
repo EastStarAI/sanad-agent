@@ -14,6 +14,10 @@ class SecretsRedactor {
   const SecretsRedactor();
 
   // Pre-compiled patterns. Built once.
+  static final RegExp _urlCredentials = RegExp(r'(://)[^/\s:@]+:[^/\s@]+@');
+  static final RegExp _accountId = RegExp(
+    r'\b(acct|org)_[A-Za-z0-9]{6,}\b',
+  );
   static final RegExp _keyPrefix = RegExp(
     r'\b(sk|nvapi|pk|rk|cr)-[A-Za-z0-9_\-]{12,}\b',
   );
@@ -55,6 +59,11 @@ class SecretsRedactor {
     if (input.isEmpty) return input;
     var out = input;
     out = out.replaceAll(_bearer, 'Bearer ***');
+    out = out.replaceAllMapped(
+      _urlCredentials,
+      (m) => '${m[1]}***:***@',
+    );
+    out = out.replaceAllMapped(_accountId, (m) => '${m[1]}-***');
     out = out.replaceAllMapped(_keyPrefix, (m) => '${m[1]}-***');
     out = out.replaceAllMapped(_githubToken, (m) => '${m[1]}_***');
     out = out.replaceAllMapped(_authHeader, (m) => '${m[1]}: ***');
