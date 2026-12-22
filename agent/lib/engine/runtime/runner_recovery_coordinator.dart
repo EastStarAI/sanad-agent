@@ -426,6 +426,10 @@ class RunnerRecoveryCoordinator {
     List<ToolSchema>? failedProviderTools,
   }) async {
     lastRetryAttempt = null;
+    // The restored seed is one-shot: consume it on this failure whatever its
+    // class, so an early exit cannot leak it into a later one.
+    final restoredAttempt = _restoredRetry;
+    _restoredRetry = null;
     if (error is RateLimitCancelled ||
         error is ProviderRequestCancelledException ||
         error is ImageProcessingCancelled) {
@@ -523,10 +527,8 @@ class RunnerRecoveryCoordinator {
       hasTrustedTemporaryReset: hasTrustedReset,
       usageWindowEnvelope: usageWindowEnvelope,
     );
-    // A restored automatic retry continues the saved bound: the one-shot seed
-    // applies only to a temporary ladder failure and is consumed here.
-    final restoredAttempt = _restoredRetry;
-    _restoredRetry = null;
+    // A restored automatic retry continues the saved bound: the seed applies
+    // only to a temporary ladder failure.
     final retryBase =
         restoredAttempt != null && TransientRetryLadder.isTemporary(reason)
         ? (restoredAttempt > attempt ? restoredAttempt : attempt)
@@ -868,7 +870,7 @@ class RunnerRecoveryCoordinator {
 
     final displayName = recovery.providerDisplayName(providerInstanceId);
     final retryNote = automaticRetryNote(
-      attempt: attempt,
+      attempt: retryBase,
       budget: budget,
       streamStarted: streamStarted,
     );

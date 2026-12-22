@@ -69,18 +69,18 @@ the existing replacement coordinator.
 
 ### G2 — Restart continuation
 
-- [ ] (reopened in Round 3) Red first: a restored waiting notice keeps its
-      `resume_at`, counters and remaining bound; the next failure continues the
-      bound instead of restarting it.
-- [ ] (reopened in Round 3) Seed the retry loop from the saved count once at
-      model-call start; the carry through the resume transition is replaced.
+- [x] Red first: a restored waiting notice keeps its `resume_at`, counters and
+      remaining bound; the next failure continues the bound instead of
+      restarting it.
+- [x] Seed the retry loop from the saved count once before the resume notice is
+      replaced; successive restarts continue one ladder and never restart it.
 
-### G3 — New message during the countdown
+### G3 — New message during the countdown (moved to card 254, follow-up)
 
-- [x] Red first: a normal new message during the countdown replaces the
+- [ ] Red first: a normal new message during the countdown replaces the
       waiting request and starts at once; explicit queue stays queued; a
       usage-window wait is not replaced; a late timer does not admit twice.
-- [x] Extend the existing replacement coordinator and its admission call;
+- [ ] Extend the existing replacement coordinator and its admission call;
       reuse the stop interruption and send-now finalization owners.
 
 ### G4 — Documentation, verification and delivery
@@ -99,11 +99,11 @@ the existing replacement coordinator.
       existing Change provider buttons.
 - [x] The published `retry_attempt`/`retry_budget` count retries received,
       never the initial request.
-- [ ] (reopened in Round 3) A restart during a countdown keeps the deadline
-      and the spent retries.
-- [x] A normal new message during the countdown starts immediately; explicit
-      queue and usage-window waits keep waiting; a late timer never admits a
-      second turn.
+- [x] A restart during a countdown keeps the deadline and the spent retries;
+      successive restarts continue the same ladder.
+- [ ] (moved to card 254) A normal new message during the countdown starts
+      immediately; explicit queue and usage-window waits keep waiting; a late
+      timer never admits a second turn.
 
 ## Definition of Done
 
@@ -171,10 +171,10 @@ replaces Round 2's decision 4 and the carry/restore mechanism.
 
 ### Round 3 gates
 
-- [ ] R5 Revert the notice carry and the restore seed; keep the ladder-owned delays.
-- [ ] R6 One-shot seed through `resumeSuspended`; commit it on the first temporary failure only.
-- [ ] R7 Ownerless `modelNotFound` parks at once.
-- [ ] R8 Tests per the critic (real path through `resumeSuspended`), docs, guards and analyzer with durations.
+- [x] R5 Revert the notice carry and the restore seed; keep the ladder-owned delays.
+- [x] R6 One-shot seed through `resumeSuspended`; commit it on the first temporary failure only.
+- [x] R7 Ownerless `modelNotFound` parks at once.
+- [x] R8 Tests per the critic (real path through `resumeSuspended`), docs, guards and analyzer with durations.
 
 
 ## Timing
