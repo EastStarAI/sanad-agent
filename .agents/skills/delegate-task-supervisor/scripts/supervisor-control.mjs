@@ -241,9 +241,10 @@ export async function continueCommand(options) {
   if (!TERMINAL_STATUSES.has(state.status)) {
     fail(`task ${options.task} is ${state.status}; continue needs a finished task (cancel it first)`);
   }
-  if (processIsAlive(state.pid)) {
-    fail(`task ${options.task} still has a live worker process (pid ${state.pid}); stop it and verify it is gone before continuing`);
-  }
+  // Worker liveness is decided by the worker, the only owner of child handles:
+  // a finished task's recorded pid may now belong to an unrelated process, so
+  // the CLI never refuses on that number. The worker repeats the check and
+  // clears it before re-dispatching.
 
   try {
     const ack = await sendControlRequest(runDir, {

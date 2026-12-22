@@ -26,7 +26,6 @@ import { TERMINAL_STATUSES } from '../supervisor-events.mjs';
 import {
   effectiveTaskArgs,
   parseIsoMillis,
-  processIsAlive,
   publicTask,
   routeArguments,
   sha256,
@@ -258,11 +257,20 @@ function replaceBriefArgument(args, briefPath) {
         error: `task ${id} is ${state.status}; continue needs a finished task (cancel it first)`,
       };
     }
-    if (processIsAlive(state.pid) || ctx.children.has(id)) {
+    // A finished task's recorded pid is not evidence of a live worker: the OS
+    // reuses numbers, so it may now name an unrelated process. Only a child
+    // this supervisor still owns can refuse the re-dispatch; any other number
+    // is cleared instead of trusted, including one from an old manifest.
+    if (ctx.children.has(id)) {
+      const workerPid = ctx.children.get(id)?.pid ?? state.pid ?? 'unknown';
       return {
         ok: false,
-        error: `task ${id} still has a live worker process (pid ${state.pid}); stop it before continuing`,
+        error: `task ${id} still has a live worker process (pid ${workerPid}); stop it before continuing`,
       };
+    }
+    if (state.pid != null) {
+      state.pid = null;
+      ctx.persist();
     }
     if (ctx.pendingSessionStops.has(id)) {
       return {
@@ -366,6 +374,10 @@ function replaceBriefArgument(args, briefPath) {
       error: null,
       cause: null,
       identity: null,
+      // The previous attempt's visible verdict is archived in `attempts`; kept
+      // here it would print "result cancelled" for the attempt that completes.
+      result: null,
+      laterResult: null,
       reportedStatus: null,
       lastProgressAt: null,
       progressStall: null,
