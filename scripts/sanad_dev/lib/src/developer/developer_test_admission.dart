@@ -583,6 +583,13 @@ TestAdmissionDecision decideTestAdmission({
   );
 }
 
+// Credit is capped at one lease; it does not bound future allocations or time.
+int _testAdmissionLandingMemory(
+  Iterable<TestAdmissionLedgerEntry> reservations,
+) => reservations
+    .where((entry) => entry.runId.startsWith(testAdmissionLandingRunIdPrefix))
+    .fold(0, (largest, entry) => max(largest, entry.memoryBytes));
+
 /// Bounded retry policy for a waiting admission request.
 class TestAdmissionRetry {
   const TestAdmissionRetry({
@@ -610,6 +617,12 @@ const Duration testQueueAdmissionInitialDelay = Duration(seconds: 2);
 
 /// Cap of the exponential admission backoff.
 const Duration testQueueAdmissionMaxDelay = Duration(seconds: 30);
+
+const TestAdmissionWaitPolicy _focusedAdmissionWaitPolicy =
+    TestAdmissionWaitPolicy(
+      initialDelay: Duration(seconds: 1),
+      maxDelay: Duration(seconds: 3),
+    );
 
 /// Injectable seams and bounds for one waiting admission.
 ///

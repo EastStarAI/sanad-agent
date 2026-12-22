@@ -9,6 +9,10 @@ const String testAdmissionLedgerDirectoryName = 'test-admission';
 /// the runner's own marked-descendant protection.
 const String testAdmissionWorkMarkerVariable = 'SANAD_DEV_TEST_ADMISSION_RUN';
 
+// Run ID prefixes are a same-user accounting convention, not authentication.
+const String testAdmissionLandingRunIdPrefix = 'test-queue-';
+const String testAdmissionFocusedRunIdPrefix = 'shared-test-runner-';
+
 /// Schema version written to the ledger document.
 ///
 /// A ledger written by an unknown version is refused instead of guessed,
@@ -317,6 +321,7 @@ class TestAdmissionLedgerPending {
     required this.minCores,
     required this.minMemoryBytes,
     required this.requestedAt,
+    this.singleFileRun = false,
   });
 
   final int ticket;
@@ -326,6 +331,10 @@ class TestAdmissionLedgerPending {
   final int minMemoryBytes;
   final DateTime requestedAt;
 
+  /// True when the request is one existing test file, the only shape that may
+  /// use the focused memory exception.
+  final bool singleFileRun;
+
   Map<String, Object?> toJson() => {
     'ticket': ticket,
     'run_id': runId,
@@ -333,6 +342,7 @@ class TestAdmissionLedgerPending {
     'min_cores': minCores,
     'min_memory_bytes': minMemoryBytes,
     'requested_at': requestedAt.toUtc().toIso8601String(),
+    if (singleFileRun) 'single_file': true,
   };
 
   static TestAdmissionLedgerPending? fromJson(Object? raw) {
@@ -356,6 +366,7 @@ class TestAdmissionLedgerPending {
       minCores: minCores,
       minMemoryBytes: minMemory,
       requestedAt: requestedAt,
+      singleFileRun: raw['single_file'] == true,
     );
   }
 }
@@ -574,6 +585,7 @@ class TestAdmissionLedger {
     String? workMarkerFile,
     int? ceiling,
     bool retainPending = false,
+    bool singleFileRun = false,
   }) async {
     if (runId.isEmpty) {
       throw const TestAdmissionLedgerException('run-id-required');
@@ -597,6 +609,7 @@ class TestAdmissionLedger {
           workMarker: workMarker,
           workMarkerFile: workMarkerFile,
           ceiling: ceiling,
+          singleFileRun: singleFileRun,
         );
         final lease = result.lease;
         if (lease != null) {
@@ -705,6 +718,7 @@ class TestAdmissionLedger {
     required String? workMarker,
     required String? workMarkerFile,
     required int? ceiling,
+    required bool singleFileRun,
   }) => _withLock(() async {
     var document = await _readDocumentLocked();
     if (document.reservations.any((entry) => entry.runId == runId)) {
@@ -734,6 +748,7 @@ class TestAdmissionLedger {
               minCores: minimum.cores,
               minMemoryBytes: minimum.memoryBytes,
               requestedAt: at,
+              singleFileRun: singleFileRun,
             ),
           ])
           .withNextTicket(document.nextTicket + 1);
@@ -746,15 +761,27 @@ class TestAdmissionLedger {
     // Final sampling happens inside the transaction, after reclaim, so a
     // grant is always fitted to the ledger it is written into.
     final capacity = _readCapacity();
+    final focusedHeld = document.reservations.any(
+      (entry) => entry.runId.startsWith(testAdmissionFocusedRunIdPrefix),
+    );
+    final landingMemory = _testAdmissionLandingMemory(document.reservations);
+    final outstanding = document.outstanding;
+    final callerFocused = runId.startsWith(testAdmissionFocusedRunIdPrefix);
+    final credit = callerFocused && singleFileRun && !focusedHeld
+        ? landingMemory
+        : 0;
+    TestAdmissionReservation charged(int credit) => TestAdmissionReservation(
+      cores: outstanding.cores,
+      memoryBytes: outstanding.memoryBytes - credit,
+    );
     final decision = decideTestAdmission(
       capacity: capacity,
       costTable: _costTable,
-      reservations: document.outstanding,
+      reservations: charged(credit),
       proposals: proposals,
       ceiling: ceiling,
     );
     _log?.call(decision.describe());
-    final head = document.head;
 
     if (!decision.admitted) {
       if (changed) await _writeDocumentLocked(document);
@@ -763,19 +790,37 @@ class TestAdmissionLedger {
       );
     }
 
-    // Fairness: a non-head request may only take capacity the head still
-    // needs, so a stream of small grants cannot starve it. A head that does
-    // not fit even in the empty budget can never be admitted by waiting and
-    // must not block the machine.
+    // Fairness: a non-head grant may not take capacity the head still needs.
+    // The head is judged by its own charge - a landing head always in full, a
+    // focused one-file head with the exception only while it is free - so a
+    // head that fits is preserved and one that cannot fit never blocks.
+    final head = document.head;
     if (head != null && head.runId != runId) {
-      final headFitsNow =
-          head.minCores <= decision.cpuBudget &&
-          head.minMemoryBytes <= decision.memoryBudget;
-      final headPreserved =
-          head.minCores <= decision.cpuBudget - decision.grantedCores &&
+      final headEligible = !focusedHeld && head.singleFileRun &&
+          head.runId.startsWith(testAdmissionFocusedRunIdPrefix);
+      final headCredit = headEligible ? landingMemory : 0;
+      final budget = decideTestAdmission(
+        capacity: capacity,
+        costTable: _costTable,
+        reservations: charged(headCredit),
+        proposals: const [],
+      );
+      // Only an eligible head can gain credit from a larger landing lease.
+      final creditDelta = callerFocused
+          ? -headCredit
+          : headEligible && runId.startsWith(testAdmissionLandingRunIdPrefix)
+          ? max(0, decision.grantedMemoryBytes - landingMemory)
+          : 0;
+      final fitsNow =
+          head.minCores <= budget.cpuBudget &&
+          head.minMemoryBytes <= budget.memoryBudget;
+      final fitsAfter =
+          head.minCores <= budget.cpuBudget - decision.grantedCores &&
           head.minMemoryBytes <=
-              decision.memoryBudget - decision.grantedMemoryBytes;
-      if (headFitsNow && !headPreserved) {
+              budget.memoryBudget -
+                  decision.grantedMemoryBytes +
+                  creditDelta;
+      if (fitsNow && !fitsAfter) {
         if (changed) await _writeDocumentLocked(document);
         return _AdmissionLedgerAttempt(
           waitReason:

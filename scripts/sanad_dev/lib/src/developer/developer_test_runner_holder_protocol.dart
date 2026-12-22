@@ -118,6 +118,23 @@ Future<void> writeSharedTestRunnerStatus(
   '${jsonEncode(status.toJson())}\n',
 );
 
+/// Status message while waiting for another test's package build-root lock.
+const String _sharedTestRunnerPackageLockWait =
+    'package-lock: another test holds this package build root';
+
+String _sharedTestRunnerWaitLine(SharedTestRunnerStatus status) {
+  final reason = status.message;
+  if (reason == null) {
+    return 'test queue: waiting for a slot '
+        '(busy ${status.busy}/${status.limit})';
+  }
+  if (reason == _sharedTestRunnerPackageLockWait) {
+    return 'test queue: waiting for the package lock';
+  }
+  return 'test queue: waiting for admission (up to '
+      '${testQueueAdmissionWaitLimit.inMinutes} min): $reason';
+}
+
 SharedTestRunnerStatus? readSharedTestRunnerStatusSync(String statusPath) {
   try {
     final file = File(statusPath);

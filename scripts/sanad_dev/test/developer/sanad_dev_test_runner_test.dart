@@ -341,6 +341,52 @@ void main() {
       expect(calls.single, contains('--limit 9'));
     });
 
+    test('one Client file is charged one worker and forwards its argv',
+        () async {
+      await _writeSettings(fixture.stateRoot, {'queue': 'on', 'limit': 2});
+      final testFile = File(p.join(clientDir, 'test', 'a_test.dart'))
+        ..createSync(recursive: true);
+      await testFile.writeAsString('');
+      final saved = File(p.join(repo, 'saved-ledger.json'));
+      final ledgerPath = p.join(
+        fixture.home.path,
+        '.sanad',
+        'dev',
+        'test-admission',
+        'ledger.json',
+      );
+      await fixture.fakeTestScript.writeAsString('''
+#!/bin/sh
+cp "$ledgerPath" "${saved.path}"
+echo test-output
+exit 0
+''');
+      Future<Map<String, Object?>> reserve(List<String> files) async {
+        if (await saved.exists()) await saved.delete();
+        final result = await cli(['--', ...files], caller: clientDir);
+        expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+        final document =
+            jsonDecode(await saved.readAsString()) as Map<String, Object?>;
+        return ((document['reservations'] as List).single as Map)
+            .cast<String, Object?>();
+      }
+
+      final one = await reserve(['test/a_test.dart']);
+      expect(one['cores'], 2);
+      expect(one['memory_bytes'], 2 * _gib);
+      final call = (await fixture.calls()).single;
+      expect(call, contains('test/a_test.dart'));
+      expect(call, isNot(contains('concurrency')));
+
+      final suite = await reserve(['test/a_test.dart', 'test/b_test.dart']);
+      expect(suite['cores'], 4);
+      expect(suite['memory_bytes'], 4 * _gib);
+
+      await File(p.join(clientDir, '--fake_test.dart')).writeAsString('');
+      final flag = await reserve(['--fake_test.dart']);
+      expect(flag['cores'], 4);
+    });
+
     test('non-zero test exit is preserved and noisy output is bounded', () async {
       await fixture.fakeTestScript.writeAsString('''
 #!/bin/sh
@@ -555,10 +601,12 @@ exit 0
       for (final pid in await _eventPids(events, 'start')) {
         await File(p.join(releaseDir.path, '$pid')).writeAsString('go\n');
       }
-      for (final run in runs) {
-        final result = await run;
+      final results = await Future.wait(runs);
+      for (final result in results) {
         expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
       }
+      expect(results.map((result) => result.stdout),
+          anyElement(contains('waiting for a slot')));
       final starts = await _eventLines(events, 'start');
       final ends = await _eventLines(events, 'end');
       expect(starts, hasLength(3));
@@ -776,6 +824,22 @@ exit 0
       expect(lines.skip(2).every((line) => line.startsWith('end ')), isTrue);
     });
 
+    test('a serialized run prints the package-lock wait', () async {
+      final root = SharedTestRunnerRoot(fixture.stateRoot);
+      final canonical = await sharedTestRunnerCanonicalPackagePath(agentDir);
+      final lock = await TestQueueOsLock.tryAcquire(
+        File(root.pathLockFile(canonical)),
+      );
+      expect(lock, isNotNull);
+      final run = cli(['test/a_test.dart']);
+      final status = await _waitForRunnerStatus(fixture.stateRoot, 'waiting');
+      expect(status['message'], contains('package-lock'));
+      await lock!.release();
+      final result = await run;
+      expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+      expect(result.stdout, contains('waiting for the package lock'));
+    });
+
     test('a queue reservation makes the runner wait until it is released', () async {
       const capacity = TestQueueSystemCapacity(
         cpuCores: 1,
@@ -954,10 +1018,25 @@ exit 0
     test('limit 1: killing the invoking CLI keeps the slot while a detached '
         'descendant with closed pipes outlives the direct child', () async {
       final events = File(p.join(repo, 'kill-events.log'));
+      final ready = File(p.join(repo, 'kill-detached-ready.txt'));
+      // macOS `ps -E` hides the environment of Apple system binaries, so a
+      // detached `/usr/bin/perl` alone is invisible to the holder's probe.
+      // Perl only performs `setsid`, execs a visible Dart descendant, and the
+      // direct child waits until that descendant published its readiness.
+      final sleeper = File(p.join(repo, 'kill_detached_sleeper.dart'));
+      await sleeper.writeAsString('''
+import 'dart:io';
+void main(List<String> args) {
+  File(args[0]).writeAsStringSync('\$pid\\n');
+  sleep(const Duration(seconds: 6));
+}
+''');
       await fixture.fakeTestScript.writeAsString('''
 #!/bin/sh
 printf 'start \$\$\\n' >> "${events.path}"
-perl -MPOSIX=setsid -e 'setsid(); open(STDIN, "</dev/null"); open(STDOUT, ">/dev/null"); open(STDERR, ">/dev/null"); sleep 6' &
+perl -MPOSIX=setsid -e 'setsid(); open(STDIN, "</dev/null"); open(STDOUT, ">/dev/null"); open(STDERR, ">/dev/null"); exec @ARGV' "${fixture.dartExecutable}" "${sleeper.path}" "${ready.path}" &
+i=0
+while [ ! -s "${ready.path}" ] && [ \$i -lt 500 ]; do sleep 0.02; i=\$((i+1)); done
 printf 'end \$\$\\n' >> "${events.path}"
 exit 0
 ''');
@@ -975,6 +1054,13 @@ exit 0
       );
       await _waitForEventCount(events, 'start', 1);
       await _waitForEventCount(events, 'end', 1);
+      final detachedPid = int.parse((await ready.readAsString()).trim());
+      final detachedAlive = await Process.run('ps', ['-p', '$detachedPid']);
+      expect(
+        detachedAlive.exitCode,
+        0,
+        reason: 'the detached descendant must outlive the direct child',
+      );
       final heldRunIds = await _ledgerRunIds(fixture);
       expect(
         heldRunIds.where((id) => id.startsWith('shared-test-runner-')),
