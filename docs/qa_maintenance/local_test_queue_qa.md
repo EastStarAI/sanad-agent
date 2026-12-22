@@ -268,8 +268,8 @@ what was measured on the 10-core/16 GiB M4 and what is still unproven.
   and `kern.memorystatus_vm_pressure_level = 2` (warning). `vm_stat` free plus
   inactive pages was 3.30 GiB, leaving about 0.10 GiB after the 20% reserve
   under the pre-T22d probe; the T22d macOS available figure (macOS
-  Available-Memory QA) raises that reading to the kernel's level, while the
-  recorded pressure level 2 still vetoes. Focused runner probes
+  Available-Memory QA) raises that reading to the kernel's level; pressure
+  level 2 now holds admission to one run at a time (card 246). Focused runner probes
   inject a reading through `SANAD_DEV_TEST_RUNNER_CAPACITY` instead of
   depending on the live machine.
 - Injected decision evidence, using the real reserve formula and cost table:
@@ -277,9 +277,11 @@ what was measured on the 10-core/16 GiB M4 and what is still unproven.
   budget 9011 MiB; one Agent proposal is granted 1 core/1536 MiB and one
   Client proposal 4 cores/4096 MiB (tester concurrency 2). At 2 GiB free the
   memory budget is 0 and the request is denied with `memory-exhausted`. At
-  pressure level 2 it is denied with `capacity-unavailable:
-  memory-pressure-2`. The same 12 GiB reading at pressure 1 is admitted again,
-  which is the denial/re-admission proof.
+  pressure level 2 the same 12 GiB reading admits exactly one run, and a second
+  waits with `memory-pressure-2: one run at a time` while the first holds the
+  ledger. At pressure level 4 it is denied with `capacity-unavailable:
+  memory-pressure-4`. The 12 GiB reading at pressure 1 is admitted without the
+  one-run cap.
 - Bounded synthetic foreign load: four `yes` children for 6 s (started and
   killed by this evidence run). The 1-minute load moved from 2.05 to 2.29, and
   pressure stayed at 2. The lagging average is the actual reading; this is not
@@ -405,15 +407,17 @@ Owner: `scripts/sanad_dev/lib/src/developer/developer_test_admission.dart`.
   page size printed by `vm_stat` (never 4096 by default) and both `Pages free`
   and `Pages inactive` as a floor, raised to the kernel's
   `kern.memorystatus_level` available percentage (macOS Available-Memory QA,
-  T22d); a malformed load average is unknown, not zero; pressure level 2 or 4
-  vetoes. Missing or malformed readings become null fields plus problems, so
+  T22d); a malformed load average is unknown, not zero; level 2 pressure admits
+  one run at a time and level 4 vetoes. Missing or malformed readings become
+  null fields plus problems, so
   admission denies with `capacity-unavailable` instead of treating them as
   zero.
 - Decision fixtures: 10 cores/16 GiB with 12 GiB available and an empty ledger
   grants four 2 GiB workers (two runs at tester concurrency 2); a load-bound
   fixture with six occupied cores grants four nominal one-core slots; 4 GiB
   after reserve grants two 2 GiB workers; below reserve, malformed or unknown
-  readings, and a pressure veto deny with a reason; mixed proposals fit as a
+  readings, and a level-4 pressure veto deny with a reason, while level 2
+  holds the grant to one run; mixed proposals fit as a
   sum with per-proposal ceilings; reservations are charged in full; and the
   tested tester concurrency halves the run count when doubled.
 - Queue integration: `chooseTestQueueShardExecution` maps the decision to the
@@ -452,12 +456,13 @@ Owner: `scripts/sanad_dev/lib/src/developer/developer_test_admission.dart`
   level remains a separate veto. Tests use a recorded `vm_stat` sample (page
   size 16384) with `memory_pressure` 45%, and the job 40 reconstruction
   (free+inactive = `792048435 + 3435973837`, level 38%): the floor alone
-  reproduces `no-capacity:agent`, the kernel figure grants one Agent run, and
-  pressure level 2 still denies with `memory-pressure-2`.
+  reproduces `no-capacity:agent`,   the kernel figure grants one Agent run, and
+  pressure level 2 now admits exactly one run instead of denying (card 246).
 - Red-before: the new tests failed analysis with eight undefined-function
 errors before the probe existed; after the fix the focused lane file passes
-(41 tests) and `fvm dart analyze` reports no issues. The live pressure-2 veto
-observed while this task ran matches job 38's class and was not bypassed.
+(41 tests) and `fvm dart analyze` reports no issues. The live pressure-2
+reading observed while this task ran matched job 38's class and was not
+bypassed; card 246 later replaced that veto with the one-run rule.
 
 ## Admission Ledger QA (T22b2)
 
@@ -491,12 +496,11 @@ the evidence for the owner-only ledger and its cutover state. Owner:
   rewritten or read as empty. Atomic writes go through the secure runtime
   boundary (fsync'd temp file plus rename), so a writer killed mid-transaction
   leaves the old or the new complete document.
-- Reclaim is conservative: a recorded process group is freed only on a
-  confirmed `ESRCH`, while a live, reused, ambiguous, `EPERM`, or failed probe
-  keeps it, and reclaim never signals a group. A reservation that has not
-  published a group is freed only when it is older than 30 minutes and its
-  recorded owner process is gone. Binding a reservation to a verified group and
-  proving no escaped work remain T22b3.
+- Reclaim never signals a group. A reservation with a recorded group is freed
+  only on confirmed `ESRCH` and verified absence of marked work. A reservation
+  without a recorded group is freed at once only when its owner is confirmed
+  gone. That path does not check for surviving children, so a brief orphan
+  overlap is accepted until `TestAdmissionGroupSupervisor` is wired.
 - Cutover: active for both local entry points. The queue reserves one entry
   per job before lane work and releases it after its lanes drain (T22c G1);
   the shared runner reserves one entry per holder and releases it only after
@@ -568,10 +572,11 @@ the defect and the evidence for the bounded admission wait.
   queue job must keep waiting, not fail.
 - Reproducing test first
   (`scripts/sanad_dev/test/developer/sanad_dev_test_queue_performance_test.dart`):
-  a capacity sequence of three pressure-2 samples followed by an idle machine
+  a capacity sequence of three refusing samples followed by an idle machine
   failed with the exact job-38 line before the fix. After it, the fourth
-  sample admits the lane and the run passes; the first notice records
-  `memory-pressure-2`.
+  sample admits the lane and the run passes; the first notice records the
+  refusing level. The fixture injects level 4, because card 246 made level 2
+  admit one run instead of refusing.
 - Exhaustion is `blocked`, not `failed`: with pressure never clearing, the
   wait ends at the documented 10-minute maximum (one notice at the first
   denial, then every 30 s; backoff 2 s doubling to 30 s), the log records the
@@ -584,6 +589,36 @@ the defect and the evidence for the bounded admission wait.
   `TestAdmissionWaitPolicy` injects the clock and sleep, so no test sleeps
   through the production backoff.
 
+## Pressure Level 2 One-Run QA (card 246)
+
+`scripts/sanad_dev/AGENTS.md` §12 owns the durable laws. Recorded defect
+(2026-12-22): at macOS memory pressure level 2 (warning), with about half the
+memory available, admission refused every run; 30 runs waited 98 minutes with
+nothing running. Owner decision (card 247): level 2 admits exactly one run at
+a time when the existing memory and CPU budget allows it; level 4 and an
+unknown level keep refusing everything, and level 1 is unchanged.
+
+- Owner: `decideTestAdmission`
+  (`scripts/sanad_dev/lib/src/developer/developer_test_admission.dart`), shared
+  by `sanad-dev test` and the local queue. "No other run" is read under the
+  same admission lock from the reservations the ledger already keeps:
+  `TestAdmissionLedgerDocument.outstanding` is charged as
+  `TestAdmissionReservation`, so each entry point counts a running run as one
+  durable ledger reservation, with no second counter, file or setting.
+- The cap is one run per grant, not one worker: a run keeps its measured tester
+  concurrency. A request that waits says so: `memory-pressure-2: one run at a
+  time` (budget capped) or `memory-pressure-2: one run at a time, another run
+  is running` (an outstanding reservation).
+- Evidence (`sanad_dev_test_admission_decision_test.dart`,
+  `sanad_dev_test_admission_ledger_test.dart`): level 2 idle admits one; a
+  second waits and starts after the first ends; two at the same instant admit
+  one; level 2 without enough memory refuses with `memory-exhausted`; level 4
+  refuses; level 1 is unchanged.
+- Rounds 2/3: a group-less reservation whose owner process is gone is
+  reclaimed at once on the next admission attempt. It does not wait for
+  orphan children to exit; brief overlap is accepted until
+  `TestAdmissionGroupSupervisor` is wired.
+
 ## Focused Wait Behind a Landing Job QA (card 188)
 
 `scripts/sanad_dev/AGENTS.md` §12 owns the durable laws. Recorded defect:
@@ -593,7 +628,7 @@ already reflected what its shards used.
 
 - Conditional and bounded: one focused run at a time, only for one bare
   existing test file, and only with no other focused reservation, may set aside
-  the largest landing lease's memory. Cores, the reserve, the pressure veto,
+  the largest landing lease's memory. Cores, the reserve, the pressure rule,
   every other reservation and the landing grant stay charged. A second focused
   run, a multi-file run and the queue get no exception. It bounds the amount,
   not the lifetime: there is no starvation or timing guarantee.

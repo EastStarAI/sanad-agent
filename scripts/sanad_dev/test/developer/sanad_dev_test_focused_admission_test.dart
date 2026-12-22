@@ -159,7 +159,7 @@ void main() {
     await landing.release();
   });
 
-  test('a real shortage and the pressure veto still deny', () async {
+  test('a real shortage and the pressure rule still deny', () async {
     final admission = ledger();
     final landing = await holdLanding(admission);
     load = 2.52;

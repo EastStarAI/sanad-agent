@@ -231,7 +231,9 @@ TestAdmissionDecision decideTestAdmission({
   } else if (capacity.totalMemoryBytes! <= 0) {
     problems.add('total-memory-invalid');
   }
-  if (capacity.memoryPressureVeto) {
+  // Level 2 (warning) is not a veto: it holds the machine to one run below.
+  final pressureOneRun = capacity.memoryPressureLevel == 2;
+  if (capacity.memoryPressureVeto && !pressureOneRun) {
     problems.add('memory-pressure-${capacity.memoryPressureLevel}');
   }
 
@@ -275,15 +277,30 @@ TestAdmissionDecision decideTestAdmission({
       'memory-exhausted: no memory left after reserve and reservations',
     );
   }
+  // The ledger's outstanding reservations are the only run count: another
+  // durable reservation means one run is already using the machine.
+  if (pressureOneRun &&
+      (reservations.cores > 0 || reservations.memoryBytes > 0)) {
+    return denied(
+      'memory-pressure-2: one run at a time, another run is running',
+    );
+  }
 
   var cpuRemaining = cpuBudget;
   var memoryRemaining = memoryBudget;
-  int? runsRemaining = ceiling;
+  // Level 2 admits one run even when the remaining budget fits more.
+  int? runsRemaining = pressureOneRun && (ceiling == null || ceiling > 1)
+      ? 1
+      : ceiling;
   final grants = <TestAdmissionGrant>[];
   final deniedKinds = <String>[];
   for (final proposal in proposals) {
     if (runsRemaining != null && runsRemaining <= 0) {
-      deniedKinds.add('ceiling-reached:${proposal.kind}');
+      deniedKinds.add(
+        pressureOneRun
+            ? 'memory-pressure-2: one run at a time'
+            : 'ceiling-reached:${proposal.kind}',
+      );
       continue;
     }
     final cost = costTable.costFor(proposal.kind);
