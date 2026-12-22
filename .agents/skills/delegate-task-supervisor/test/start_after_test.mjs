@@ -255,7 +255,8 @@ test('start and enqueue refuse an unknown id, a circle, and a task that waits', 
 
   const review = (id) => base(id, { startAfter: 'writer' });
   assert.match(refusal(() => validateSpec(spec(base('writer'), review('a'), review('b'), review('c')))), /more than two/);
-  assert.match(refusal(() => validateSpec(spec(review('c')), {
+  // A task joining a live run owns its own workspace, or that check refuses first.
+  assert.match(refusal(() => validateSpec(spec({ ...review('c'), workspace: makeRun([]).root }), {
     writer: base('writer'), a: review('a'), b: review('b'),
   })), /more than two/);
 
