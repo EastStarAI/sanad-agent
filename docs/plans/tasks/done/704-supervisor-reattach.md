@@ -314,6 +314,12 @@ failure, 126159 ms (the suite grew by a net one test; no new test is slow).
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 86.1 | 65.1 | seat wait, rework round | 3 attempts; route terminal-only; seat wait 8.5m; rework round 56.6m |
+| reviewer r1 [review-197-supervisor-reattach] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 9.8 | 3.2 | seat wait | route terminal-only |
+| reviewer r2 [review-197-supervisor-reattach] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 19.5 | 37.6 | seat wait, rework round | route terminal-only; seat wait 2.1m; rework round 35.5m |
+| critic | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 7.1 | 12.8 | seat wait | route terminal-only |
+| reviewer r1 [review-197-r3] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 11.0 | 0.3 | unclassified | route terminal-only |
+| live | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 18.3 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 240m vs 194.3m wall; lines 120 vs 1292; weight 5 vs -; review rounds 3
