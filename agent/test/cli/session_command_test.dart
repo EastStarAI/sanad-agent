@@ -2088,6 +2088,7 @@ void main() {
             'session_id': 'sess-accepted-1',
             'request_id': 'req-cmp-1',
             'outcome': 'accepted',
+            'phase': 'admitted',
             'compaction_id': 'cmp-999',
           };
 
@@ -2104,9 +2105,64 @@ void main() {
           expect(decoded['session_id'], equals('sess-accepted-1'));
           expect(decoded['request_id'], equals('req-cmp-1'));
           expect(decoded['outcome'], equals('accepted'));
+          expect(decoded['phase'], equals('admitted'));
           expect(decoded['compaction_id'], equals('cmp-999'));
         },
       );
+
+      test('legacy replies carry no admission marker and keep every field', () async {
+        final legacyReplies = <Map<String, dynamic>>[
+          {'session_id': 'sess-legacy-1', 'outcome': 'no_op'},
+          {
+            'session_id': 'sess-legacy-1',
+            'outcome': 'session_busy',
+            'failure_reason': 'session_busy',
+            'failure_stage': 'preparation',
+            'failure_cause': 'session_busy',
+          },
+          {
+            'session_id': 'sess-legacy-1',
+            'outcome': 'compaction_in_progress',
+            'failure_reason': 'compaction_in_progress',
+            'failure_stage': 'preparation',
+            'failure_cause': 'compaction_in_progress',
+          },
+          {
+            'session_id': 'sess-legacy-1',
+            'outcome': 'unavailable',
+            'failure_reason': 'unavailable',
+            'failure_stage': 'preparation',
+            'failure_cause': 'unavailable',
+          },
+        ];
+
+        for (final reply in legacyReplies) {
+          stdoutBuf.clear();
+          client.compactResultToReturn = reply;
+          final runner = buildRunner();
+          final exitCode = await runner.run([
+            'session',
+            'compact',
+            'sess-legacy-1',
+            '--json',
+          ]);
+          final decoded =
+              jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+          expect(
+            decoded.containsKey('phase'),
+            isFalse,
+            reason: '${reply['outcome']} is final legacy output: $decoded',
+          );
+          for (final entry in reply.entries) {
+            expect(decoded[entry.key], equals(entry.value), reason: entry.key);
+          }
+          expect(
+            exitCode,
+            equals(reply['outcome'] == 'no_op' ? 0 : 1),
+            reason: '${reply['outcome']}',
+          );
+        }
+      });
 
       test(
         'returns structured JSON in --json mode for dispatched admission',

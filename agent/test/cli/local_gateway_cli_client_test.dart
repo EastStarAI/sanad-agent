@@ -699,6 +699,7 @@ void main() {
             'payload': {
               'session_id': 'sess-compact-1',
               'outcome': 'accepted',
+              'phase': 'admitted',
               'compaction_id': 'cmp-100',
             },
           }),
@@ -706,6 +707,7 @@ void main() {
 
         final result = await compactFuture;
         expect(result['outcome'], equals('accepted'));
+        expect(result['phase'], equals('admitted'));
         expect(result['compaction_id'], equals('cmp-100'));
 
         await client.dispose();

@@ -203,6 +203,7 @@ class SessionCompactAdmission {
       'session_id': sessionId,
       'request_id': requestId,
       'outcome': 'accepted',
+      'phase': 'admitted',
       'compaction_id': reserved.compactionId,
     };
   }
