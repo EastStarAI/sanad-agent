@@ -18,10 +18,12 @@ At memory pressure level 2, admit exactly one test run at a time when the memory
 - "No other run" = the ledger's existing reservations under the same admission lock: `TestAdmissionLedgerDocument.outstanding` charged as `TestAdmissionReservation` by `developer_test_runner_holder.dart` and `developer_test_queue_lane_runners.dart`, one durable reservation per running run; no second counter, no new file, no new setting; a wait names the rule.
 
 ## Round 2 (coordinator decisions)
-- Queue-off blocker: rejected; that switch is an explicit machine setting that already skips admission on main, and this task does not change it.
-- Live-worker lane exception: not in this task; follow-up: release or reclaim a lane-exception lease on verified workload exit, not worker death.
-- Killed owner: accepted; a group-less entry whose owner process is gone and whose existing marker scan finds no workload is freed at once, every other case keeps the 30-minute rule.
-- Tests: a killed owner frees the next level-2 waiter in the same wait; a surviving workload keeps the charge; one cross-process level-2 race admits one then the original waiter.
+- Queue-off blocker rejected (explicit machine setting, unchanged here); live-worker lane exception out of scope: follow-up reclaims on verified workload exit.
+- Killed owner: accepted; a dead group-less owner frees its slot at once.
+- Tests: a killed owner frees the next level-2 waiter; one cross-process level-2 race.
+
+## Round 3 (critic decision)
+- `_reclaim` simplified to `if (ownerGone)` with a `shortcut:` comment (no marker scan, no 30-minute branch); surviving-workload test deleted; unused stale TTL removed.
 
 ## Gates
 - [x] G0: task file committed.

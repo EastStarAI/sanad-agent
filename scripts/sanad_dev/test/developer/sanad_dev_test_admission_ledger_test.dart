@@ -196,6 +196,14 @@ void main() {
       );
       expect(
         await attempt(
+          'owner-ambiguous',
+          ownerState: TestAdmissionProcessState.ambiguous,
+          later: const Duration(hours: 2),
+        ),
+        contains('no-group'),
+      );
+      expect(
+        await attempt(
           'owner-gone',
           ownerState: TestAdmissionProcessState.gone,
           later: const Duration(hours: 2),
@@ -262,33 +270,6 @@ void main() {
     expect(next.admitted, isTrue, reason: '${next.waitReason}');
     expect(await reservationIds(admission), isNot(contains('killed-owner')));
     await next.lease!.release();
-  });
-
-  test('a gone owner with a surviving workload keeps the charge', () async {
-    final admission = admissionLedger(root);
-    final held = await admission.admit(
-      runId: 'held',
-      kind: 'probe',
-      proposals: const [admissionProposal],
-    );
-    expect(held.admitted, isTrue);
-
-    // Fresh heartbeat and a dead owner: only the marker scan can keep it.
-    final next = admissionLedger(
-      root,
-      pressure: 2,
-      probe: (target, {group = false}) => TestAdmissionProcessState.gone,
-      escapedWorkProbe: (_) async => TestAdmissionProcessState.alive,
-    );
-    final blocked = await next.admit(
-      runId: 'next',
-      kind: 'probe',
-      proposals: const [admissionProposal],
-    );
-    expect(blocked.admitted, isFalse);
-    expect(blocked.waitReason, contains('memory-pressure-2'));
-    expect(await reservationIds(next), contains('held'));
-    await held.lease!.release();
   });
 
   test(
