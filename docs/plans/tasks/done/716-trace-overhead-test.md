@@ -98,6 +98,8 @@ automated test suite.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | gemini-helium-high (terminal) | 5.2 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-301-trace-test] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 3.5 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 30m vs 9.2m wall; lines 120 vs 322; weight 2 vs -; review rounds 1
