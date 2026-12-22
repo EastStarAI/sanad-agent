@@ -31,7 +31,7 @@
 // scenario per missing behaviour instead of one load error for the whole suite.
 
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -1683,6 +1683,12 @@ test('2026-12-22/handover-reattaches: a new supervisor settles the handed-over t
     15_000,
     'the restored follow',
   );
+  const delta = writeBrief(root, 'delta.md', 'Do not start a second turn.');
+  const refusedContinue = runNodeThrows(SUPERVISOR, [
+    'continue', '--run', runDir, '--task', 'turn', '--brief-file', delta,
+  ], env);
+  assert.match(refusedContinue, /is following; continue needs a finished task/);
+  assert.equal(mockRuns('delta.md').length, 0);
   // The daemon turn ends while nobody is attached: the restored follow reports it.
   writeSessionState(env.MOCK_SESSION_FILE, {
     ...session,
@@ -1858,6 +1864,14 @@ test('2026-12-22/card-253-last-attempt: a last-cycle event is a success and a co
     1,
     'the held event is printed exactly once',
   );
+
+  const replay = spawnSync(process.execPath, [
+    SUPERVISOR, 'watch', '--external', `file:${inbox}`,
+    '--cursor', join(heldRoot, 'cursor.json'), '--once', '--timeout-sec', '1', '--json',
+  ], { encoding: 'utf8', timeout: 5_000 });
+  assert.equal(replay.status, 4, replay.stderr);
+  assert.match(replay.stderr, /watch timed out/);
+  assert.equal(replay.stdout, '', 'an external event must not replay from the saved cursor');
 
   // Part 2 - a continued attempt's line. Attempt 1 holds until it is cancelled;
   // attempt 2 completes, and its event must not repeat attempt 1's verdict.

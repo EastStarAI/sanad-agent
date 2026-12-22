@@ -99,7 +99,6 @@ const FIXTURE_PREFIXES = [
   'delegate-longlived-test-',
   'delegate-observe-held-',
   'delegate-path-owner-test-',
-  'delegate-pid-orphan-test-',
   'delegate-progress-resume-test-',
   'delegate-progress-signal-test-',
   'delegate-progress-stall-test-',
@@ -3834,27 +3833,6 @@ test('continue re-dispatches a finished task as a numbered attempt and refuses a
 
   runNode(SUPERVISOR, ['cancel', '--run', liveRun, '--task', 'busy'], liveEnv);
   runNode(SUPERVISOR, ['close', '--run', liveRun, '--abort-queued', '--wait'], liveEnv);
-
-  // The terminal-pid refusal that lived here is gone: a finished task's
-  // recorded number may belong to an unrelated process by now, so a live pid is
-  // no longer a blocker. The reused-pid round is owned by
-  // 2026-12-22/card-280-reused-pid; the orphan this fixture leaves is reaped by
-  // the same ownership-proven sweep as teardown, in its own family.
-  const orphanRoot = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-pid-orphan-test-')));
-  const pidRun = join(orphanRoot, 'run');
-  const pidSpec = writeSpec(orphanRoot, [sanadTask(orphanRoot, 'orphan', {
-    briefFile: writeBrief(orphanRoot, 'brief.md', 'orphan brief'),
-  })], 'tasks-pid.json');
-  const pidStarted = JSON.parse(runNode(SUPERVISOR, [
-    'start', '--spec', pidSpec, '--run-dir', pidRun, '--max-concurrency', '1',
-  ], liveEnv));
-  await waitForCondition(() => {
-    const current = readJsonFile(join(pidRun, 'manifest.json'));
-    return current.tasks.orphan.status === 'running' ? current : null;
-  });
-  process.kill(pidStarted.supervisorPid, 'SIGKILL');
-  await waitForCondition(() => !processIsAlive(pidStarted.supervisorPid), 5_000);
-  sweepOrphanedFixtures({ root: tmpdir(), prefixes: ['delegate-pid-orphan-test-'] });
 
   runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env);
 });
