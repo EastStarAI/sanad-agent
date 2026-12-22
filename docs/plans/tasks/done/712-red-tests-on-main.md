@@ -56,5 +56,7 @@ ownership getters the coordinator now reads.
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 19.3 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-284-red-tests] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 3.9 | 3.2 | seat wait | route terminal-only |
 
-Estimate vs actual: time -; lines 40 vs +4; weight -; review rounds -
+Estimate vs actual: time 60m vs 26.8m wall; lines 40 vs 115; weight 2 vs -; review rounds 1
