@@ -201,6 +201,21 @@ void main() {
     await landing.release();
   });
 
+  test('a landing grant must preserve a fitting landing head', () async {
+    final admission = ledger();
+    free = 4 * _gib;
+    final head = await ask(
+      admission, 'test-queue-head', 'client', singleFile: false,
+    );
+    expect(head.admitted, isFalse);
+
+    free = (7.3 * _gib).round();
+    final newcomer = await ask(
+      admission, 'test-queue-new', 'agent', singleFile: false,
+    );
+    expect(newcomer.waitReason, contains('pending-order'));
+  });
+
   test('a focused head keeps its credit only while no grant takes it',
       () async {
     final admission = ledger();

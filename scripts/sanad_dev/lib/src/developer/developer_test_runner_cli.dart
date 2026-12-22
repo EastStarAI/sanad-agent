@@ -181,9 +181,10 @@ Future<void> _handleSharedTestRunnerRun(
     final status = readSharedTestRunnerStatusSync(statusPath);
     if (status != null) {
       last = status;
-      if (status.state == 'waiting' && status.message != announcedWait) {
-        announcedWait = status.message;
-        stdout.writeln(sharedTestRunnerWaitLine(status));
+      final waitReason = status.message ?? '';
+      if (status.state == 'waiting' && waitReason != announcedWait) {
+        announcedWait = waitReason;
+        stdout.writeln(_sharedTestRunnerWaitLine(status));
       }
       if (status.state == 'done') {
         await _reportSharedTestRunnerDone(status, logPath, runId);

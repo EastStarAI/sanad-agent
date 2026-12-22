@@ -583,15 +583,8 @@ TestAdmissionDecision decideTestAdmission({
   );
 }
 
-/// Memory of the largest live landing lease, or zero.
-///
-/// Available memory already reflects what a landing job's shards use, so
-/// charging the whole lease again can deny a short focused run that fits. One
-/// focused run at a time may set aside that lease's memory; its cores, the
-/// reserve, the pressure veto and every other charge stay. This bounds the
-/// amount, not the lifetime: it is not a time limit and not proof against
-/// later landing allocations.
-int testAdmissionLandingMemory(
+// Credit is capped at one lease; it does not bound future allocations or time.
+int _testAdmissionLandingMemory(
   Iterable<TestAdmissionLedgerEntry> reservations,
 ) => reservations
     .where((entry) => entry.runId.startsWith(testAdmissionLandingRunIdPrefix))
@@ -625,11 +618,6 @@ const Duration testQueueAdmissionInitialDelay = Duration(seconds: 2);
 /// Cap of the exponential admission backoff.
 const Duration testQueueAdmissionMaxDelay = Duration(seconds: 30);
 
-/// Wait policy of one focused shared-runner run.
-///
-/// A focused run is short and may wait behind a landing job's lease, so it
-/// samples on a 1 s to 3 s ladder instead of the queue's 2 s to 30 s one while
-/// keeping its pending ticket for fairness.
 const TestAdmissionWaitPolicy _focusedAdmissionWaitPolicy =
     TestAdmissionWaitPolicy(
       initialDelay: Duration(seconds: 1),

@@ -9,11 +9,7 @@ const String testAdmissionLedgerDirectoryName = 'test-admission';
 /// the runner's own marked-descendant protection.
 const String testAdmissionWorkMarkerVariable = 'SANAD_DEV_TEST_ADMISSION_RUN';
 
-/// Run-id prefixes that tell the ledger's two writers apart.
-///
-/// The ledger is same-user and owner-only, so these prefixes are an accounting
-/// convention, not a security boundary. They let one focused run be fitted
-/// without charging the landing job's memory twice.
+// Run ID prefixes are a same-user accounting convention, not authentication.
 const String testAdmissionLandingRunIdPrefix = 'test-queue-';
 const String testAdmissionFocusedRunIdPrefix = 'shared-test-runner-';
 
@@ -768,16 +764,20 @@ class TestAdmissionLedger {
     final focusedHeld = document.reservations.any(
       (entry) => entry.runId.startsWith(testAdmissionFocusedRunIdPrefix),
     );
-    final landingMemory = testAdmissionLandingMemory(document.reservations);
-    final credit = singleFileRun && !focusedHeld ? landingMemory : 0;
-    final charged = TestAdmissionReservation(
-      cores: document.outstanding.cores,
-      memoryBytes: max(0, document.outstanding.memoryBytes - credit),
+    final landingMemory = _testAdmissionLandingMemory(document.reservations);
+    final outstanding = document.outstanding;
+    final callerFocused = runId.startsWith(testAdmissionFocusedRunIdPrefix);
+    final credit = callerFocused && singleFileRun && !focusedHeld
+        ? landingMemory
+        : 0;
+    TestAdmissionReservation charged(int credit) => TestAdmissionReservation(
+      cores: outstanding.cores,
+      memoryBytes: outstanding.memoryBytes - credit,
     );
     final decision = decideTestAdmission(
       capacity: capacity,
       costTable: _costTable,
-      reservations: charged,
+      reservations: charged(credit),
       proposals: proposals,
       ceiling: ceiling,
     );
@@ -796,21 +796,21 @@ class TestAdmissionLedger {
     // head that fits is preserved and one that cannot fit never blocks.
     final head = document.head;
     if (head != null && head.runId != runId) {
-      final callerFocused = runId.startsWith(testAdmissionFocusedRunIdPrefix);
-      final headCredit = head.singleFileRun && !focusedHeld ? landingMemory : 0;
+      final headEligible = !focusedHeld && head.singleFileRun &&
+          head.runId.startsWith(testAdmissionFocusedRunIdPrefix);
+      final headCredit = headEligible ? landingMemory : 0;
       final budget = decideTestAdmission(
         capacity: capacity,
         costTable: _costTable,
-        reservations: TestAdmissionReservation(
-          cores: document.outstanding.cores,
-          memoryBytes: max(0, document.outstanding.memoryBytes - headCredit),
-        ),
+        reservations: charged(headCredit),
         proposals: const [],
       );
-      // A focused grant takes the exception; a landing one can enlarge it.
-      final creditAfter = callerFocused
+      // Only an eligible head can gain credit from a larger landing lease.
+      final creditDelta = callerFocused
           ? -headCredit
-          : max(0, decision.grantedMemoryBytes - landingMemory);
+          : headEligible && runId.startsWith(testAdmissionLandingRunIdPrefix)
+          ? max(0, decision.grantedMemoryBytes - landingMemory)
+          : 0;
       final fitsNow =
           head.minCores <= budget.cpuBudget &&
           head.minMemoryBytes <= budget.memoryBudget;
@@ -819,7 +819,7 @@ class TestAdmissionLedger {
           head.minMemoryBytes <=
               budget.memoryBudget -
                   decision.grantedMemoryBytes +
-                  creditAfter;
+                  creditDelta;
       if (fitsNow && !fitsAfter) {
         if (changed) await _writeDocumentLocked(document);
         return _AdmissionLedgerAttempt(

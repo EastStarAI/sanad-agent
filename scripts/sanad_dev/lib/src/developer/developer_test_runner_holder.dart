@@ -65,17 +65,14 @@ Future<TestAdmissionLedgerLease?> admitSharedTestRunnerWorkload({
   return lease;
 }
 
-/// True when [arguments] name exactly one existing test file.
-///
-/// A directory, a suite name, a flag or several arguments can run any number
-/// of tests, so only one bare `_test.dart` file is priced as a single run.
-Future<bool> sharedTestRunnerSingleFile(
+// Only a bare existing path proves Flutter will schedule one test suite.
+Future<bool> _sharedTestRunnerSingleFile(
   String packageDirectory,
   List<String> arguments,
 ) async {
   if (arguments.length != 1) return false;
   final argument = arguments.single;
-  if (!argument.endsWith('_test.dart')) return false;
+  if (argument.startsWith('-') || !argument.endsWith('_test.dart')) return false;
   final path = p.isAbsolute(argument)
       ? argument
       : p.join(packageDirectory, argument);
@@ -172,7 +169,7 @@ Future<int> runSharedTestRunnerHolderCommand(
     );
 
     if (settings.queueOn) {
-      final singleFile = await sharedTestRunnerSingleFile(
+      final singleFile = await _sharedTestRunnerSingleFile(
         request.packageDirectory,
         request.testArguments,
       );

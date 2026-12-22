@@ -122,11 +122,7 @@ Future<void> writeSharedTestRunnerStatus(
 const String _sharedTestRunnerPackageLockWait =
     'package-lock: another test holds this package build root';
 
-/// One wait line for a waiting holder status.
-///
-/// The documented ten-minute limit belongs only to an admission wait; a slot
-/// or package-lock wait is reported without it.
-String sharedTestRunnerWaitLine(SharedTestRunnerStatus status) {
+String _sharedTestRunnerWaitLine(SharedTestRunnerStatus status) {
   final reason = status.message;
   if (reason == null) {
     return 'test queue: waiting for a slot '

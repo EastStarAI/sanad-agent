@@ -381,6 +381,10 @@ exit 0
       final suite = await reserve(['test/a_test.dart', 'test/b_test.dart']);
       expect(suite['cores'], 4);
       expect(suite['memory_bytes'], 4 * _gib);
+
+      await File(p.join(clientDir, '--fake_test.dart')).writeAsString('');
+      final flag = await reserve(['--fake_test.dart']);
+      expect(flag['cores'], 4);
     });
 
     test('non-zero test exit is preserved and noisy output is bounded', () async {
@@ -597,10 +601,12 @@ exit 0
       for (final pid in await _eventPids(events, 'start')) {
         await File(p.join(releaseDir.path, '$pid')).writeAsString('go\n');
       }
-      for (final run in runs) {
-        final result = await run;
+      final results = await Future.wait(runs);
+      for (final result in results) {
         expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
       }
+      expect(results.map((result) => result.stdout),
+          anyElement(contains('waiting for a slot')));
       final starts = await _eventLines(events, 'start');
       final ends = await _eventLines(events, 'end');
       expect(starts, hasLength(3));
