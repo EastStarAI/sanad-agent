@@ -46,7 +46,7 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
   }
 
   /// Desktop number keys answer a question, so only take focus when no other
-  /// widget owns it; a pinned card must never steal focus from the composer.
+  /// widget owns it; a waiting card must never steal focus from the composer.
   void _requestFocusIfIdle() {
     final primary = FocusManager.instance.primaryFocus;
     if (primary != null && primary != FocusManager.instance.rootScope && primary.context != null) return;

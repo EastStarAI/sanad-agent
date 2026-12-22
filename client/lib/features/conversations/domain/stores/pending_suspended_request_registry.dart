@@ -1,15 +1,10 @@
 import 'dart:collection';
-
 import '../models/device_suspended_request.dart';
 
 /// Per-session pending suspended requests keyed by `requestId`.
-///
-/// Deduplicates reconnect updates in place while preserving an earlier
-/// `createdAt` timestamp when a follow-up omits it. Orders by UTC `createdAt`
-/// ascending, timestamped before legacy, breaking ties by insertion order.
+/// Preserves earlier `createdAt` on reconnect; orders UTC ascending then legacy.
 class PendingSuspendedRequestRegistry {
   final Map<String, LinkedHashMap<String, DeviceSuspendedRequest>> _bySession = {};
-
   Iterable<String> get sessionIds => _bySession.keys;
 
   void put(DeviceSuspendedRequest request, {String? sessionIdOverride}) {

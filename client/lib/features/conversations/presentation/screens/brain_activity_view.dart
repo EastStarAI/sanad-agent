@@ -10,7 +10,7 @@ import 'package:sanad_client/features/conversations/domain/diagnostics/conversat
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_visual_state.dart';
 import 'package:sanad_client/features/home/presentation/widgets/new_chat_view.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input_panel.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/pinned_interactive_cards.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/pending_interactive_cards.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_tap_dismiss_region.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_activity_bar.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/agent_event_entrance.dart';
@@ -142,6 +142,9 @@ class _BrainActivityViewState extends State<BrainActivityView>
   final GlobalKey _conversationAnchorKey = GlobalKey();
   final GlobalKey _scrollViewportKey = GlobalKey();
   final GlobalKey _composerKey = GlobalKey();
+  final GlobalKey _pendingCardsKey = GlobalKey();
+  bool _hasPendingCards = false;
+  bool _syncedInitialPending = false;
   final Map<String, GlobalKey> _eventViewportKeys = {};
   double _composerHeight = ConversationTimelineGeometry.defaultComposerHeight;
   bool _hasMeasuredComposer = false;
@@ -233,6 +236,25 @@ class _BrainActivityViewState extends State<BrainActivityView>
     super.dispose();
   }
 
+  bool _pendingChanged(ConversationInputState p, ConversationInputState c) =>
+      !listEquals(p.effectivePendingSuspendedRequests, c.effectivePendingSuspendedRequests);
+
+  RenderBox? get _latestTailBox {
+    final pending = _pendingCardsKey.currentContext?.findRenderObject() as RenderBox?;
+    if (pending != null && pending.attached && pending.size.height > 0) return pending;
+    return _timelineItems.isEmpty
+        ? null
+        : _eventViewportKeys[_timelineItems.last.id]?.currentContext?.findRenderObject() as RenderBox?;
+  }
+
+  void _syncInitialPendingCards() {
+    if (_syncedInitialPending || widget.visualState.isNewConversation) return;
+    _syncedInitialPending = true;
+    if (context.read<ConversationInputCubit>().state.effectivePendingSuspendedRequests.isEmpty) return;
+    _hasPendingCards = true;
+    _prepareInitialSessionPosition();
+  }
+
   late final StreamRevealTimelineController _reveal = StreamRevealTimelineController(
     scrollController: _scrollController,
     tailFollow: _tailFollow,
@@ -246,15 +268,11 @@ class _BrainActivityViewState extends State<BrainActivityView>
         WidgetsBinding.instance.platformDispatcher.accessibilityFeatures.reduceMotion,
     autoFollowEligible: () => _autoFollowEligible,
     isFollowingTail: () => _isFollowingTail,
-    hasTimelineItems: () => _timelineItems.isNotEmpty,
+    hasTimelineItems: () => _timelineItems.isNotEmpty || _hasPendingCards,
     canActivateTailFollow: () => !(_openAtTail && !_hasResolvedOpeningTailAlignment),
     viewportBox: () =>
         _scrollViewportKey.currentContext?.findRenderObject() as RenderBox?,
-    latestEventBox: () {
-      if (_timelineItems.isEmpty) return null;
-      return _eventViewportKeys[_timelineItems.last.id]?.currentContext
-          ?.findRenderObject() as RenderBox?;
-    },
+    latestEventBox: () => _latestTailBox,
     visibleContentBottomInset: () => _visibleContentBottomInset,
     onActivateAtBoundary: () {
       if (_reveal.usesContinuousAssistantFollow) {
@@ -629,16 +647,17 @@ class _BrainActivityViewState extends State<BrainActivityView>
         _timelineItems.last.events.any(
           (event) => event.metadata?['informational_kind'] == 'session_fork',
         );
-    _openAtTail = widget.followLatestOnOpen || opensAtForkMarker;
+    _openAtTail = widget.followLatestOnOpen || opensAtForkMarker || _hasPendingCards;
     _openingTailAnchorPixels = null;
     _hasResolvedOpeningTailAlignment = true;
     _autoFollowEligible = false;
     _isFollowingTail = false;
-    if (_timelineItems.isEmpty) {
+    if (_timelineItems.isEmpty && !_hasPendingCards) {
       _openAnchorIndex = 0;
       return;
     }
     if (_openAtTail &&
+        !_hasPendingCards &&
         _timelineItems.last.events.length == 1 &&
         _timelineItems.last.event.kind == EventKind.userMessage) {
       _openAtTail = false;
@@ -650,7 +669,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
       _autoFollowEligible = true;
       // Keep older history in the upward-growing sliver, but place the latest
       // projected item after the center so streamed content grows downward.
-      _openAnchorIndex = _timelineItems.length - 1;
+      _openAnchorIndex = _timelineItems.isEmpty ? 0 : _timelineItems.length - 1;
       return;
     }
     final savedAnchorEventId = widget.initialViewportAnchorEventId;
@@ -697,12 +716,12 @@ class _BrainActivityViewState extends State<BrainActivityView>
         !_openAtTail ||
         _hasResolvedOpeningTailAlignment ||
         !_hasMeasuredComposer ||
-        _timelineItems.isEmpty) {
+        (_timelineItems.isEmpty && !_hasPendingCards)) {
       return;
     }
 
     final viewport = _scrollViewportKey.currentContext?.findRenderObject() as RenderBox?;
-    final latestBox = _eventViewportKeys[_timelineItems.last.id]?.currentContext?.findRenderObject() as RenderBox?;
+    final latestBox = _latestTailBox;
     if (viewport == null || !viewport.attached || latestBox == null || !latestBox.attached) {
       return;
     }
@@ -715,7 +734,9 @@ class _BrainActivityViewState extends State<BrainActivityView>
     final tailCorrection = latestBottom - visibleBottom;
     final tailAnchorPixels = bottomAnchorPixels - tailCorrection;
 
-    final firstBox = _eventViewportKeys[_timelineItems.first.id]?.currentContext?.findRenderObject() as RenderBox?;
+    final firstBox = _timelineItems.isEmpty
+        ? latestBox
+        : _eventViewportKeys[_timelineItems.first.id]?.currentContext?.findRenderObject() as RenderBox?;
     final firstTopAfterTailCorrection = firstBox == null || !firstBox.attached
         ? null
         : firstBox.localToGlobal(Offset.zero).dy - tailCorrection;
@@ -1048,16 +1069,26 @@ class _BrainActivityViewState extends State<BrainActivityView>
       );
     }
 
+    _syncInitialPendingCards();
     return ConversationClockScope(
       clock: _clockNotifier,
       child: Container(
         color: Colors.transparent,
         padding: ConversationTimelineGeometry.outerPadding,
-        child: LayoutBuilder(
-          builder: (context, viewportConstraints) => Stack(
+        child: BlocConsumer<ConversationInputCubit, ConversationInputState>(
+          listenWhen: _pendingChanged,
+          buildWhen: _pendingChanged,
+          listener: (context, state) {
+            final hasPending = state.effectivePendingSuspendedRequests.isNotEmpty;
+            if (_hasPendingCards != hasPending) setState(() => _hasPendingCards = hasPending);
+            if (hasPending) _reveal.scheduleFollowAfterFrame();
+          },
+          builder: (context, inputState) {
+            final pendingRequests = inputState.effectivePendingSuspendedRequests;
+            return Stack(
           children: [
             Positioned.fill(
-              child: !_hasMeasuredComposer || _timelineItems.isEmpty
+              child: !_hasMeasuredComposer || (_timelineItems.isEmpty && !_hasPendingCards)
                   ? const SizedBox.shrink()
                   : Opacity(
                       opacity: !_openAtTail || _hasResolvedOpeningTailAlignment ? 1 : 0,
@@ -1133,16 +1164,18 @@ class _BrainActivityViewState extends State<BrainActivityView>
                                             bottom: bottomPadding,
                                           ),
                                           sliver: SliverList.builder(
-                                            itemCount: _timelineItems.length - anchorIndex,
+                                            itemCount: (_timelineItems.length - anchorIndex) + (_hasPendingCards ? 1 : 0),
                                             itemBuilder: (context, index) {
                                               final itemIndex = anchorIndex + index;
-                                              final item = _timelineItems[itemIndex];
+                                              final child = itemIndex == _timelineItems.length
+                                                  ? PendingInteractiveCards(key: _pendingCardsKey, requests: pendingRequests)
+                                                  : _buildViewportTrackedItem(_timelineItems[itemIndex]);
                                               return Center(
                                                 child: ConstrainedBox(
                                                   constraints: const BoxConstraints(
                                                     maxWidth: ConversationTimelineGeometry.maxContentWidth,
                                                   ),
-                                                  child: _buildViewportTrackedItem(item),
+                                                  child: child,
                                                 ),
                                               );
                                             },
@@ -1204,11 +1237,6 @@ class _BrainActivityViewState extends State<BrainActivityView>
                                   ),
                                 ),
                               ),
-                            PinnedInteractiveCards(
-                              maxHeight: PinnedInteractiveCards.maxHeightFor(
-                                viewportConstraints.maxHeight,
-                              ),
-                            ),
                             ConversationInputPanel(
                               onSendMessage: _handleSendMessage,
                               onStop: widget.onStop == null ? null : _handleStopRequested,
@@ -1223,7 +1251,8 @@ class _BrainActivityViewState extends State<BrainActivityView>
               ),
             ),
           ],
-        ),
+        );
+          },
         ),
       ),
     );

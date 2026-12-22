@@ -24,7 +24,7 @@ import 'package:sanad_client/features/conversations/presentation/bloc/conversati
 import 'package:sanad_client/features/conversations/presentation/screens/brain_activity_view.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_bottom_actions.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_slices.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/pinned_interactive_cards.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/pending_interactive_cards.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input_panel.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
@@ -40,6 +40,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/workspa
 import 'package:sanad_client/utils/workspace_picker_helper.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:logging/logging.dart';
 
@@ -847,7 +848,9 @@ void main() {
       sessionMessagesCubit: sessionMessagesCubit,
       conversationInputCubit: inputCubit,
       capabilities: capabilities,
-      child: const PinnedInteractiveCards(maxHeight: 400),
+      child: BlocBuilder<ConversationInputCubit, ConversationInputState>(
+        builder: (context, state) => PendingInteractiveCards(requests: state.effectivePendingSuspendedRequests),
+      ),
     );
 
     inputCubit.emitSessionMessagesState(

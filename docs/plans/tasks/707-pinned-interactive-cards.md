@@ -9,7 +9,10 @@ estimate_rationale: "S by isolated Client surface (store, attention/messages/inp
 ---
 
 ## Goal
-Keep the composer visible and usable while question, permission, and secret cards are pending by pinning the existing cards at the bottom of the conversation above the composer, ordered by request time and keyed by request id.
+Keep the composer visible and usable while question, permission, and secret cards are pending by rendering the existing cards as the last items inside the conversation's own scroll (after any newer message or tool row), ordered by request time and keyed by request id.
+
+## Round 2 owner correction
+The owner saw the live result and replaced the fixed tray above the composer: cards must NOT be fixed above the composer. They scroll with the conversation like any message while always remaining the last items at its end, ordered by request time. Scrolling up moves a card away with the messages; scrolling back to the end brings it back. A new card uses the same bounded tail-follow path as text and tool rows (card 262, no second path); opening a conversation with a waiting card shows it.
 
 ## Where cards currently replace the composer
 - `client/lib/features/conversations/presentation/widgets/conversation_input/composer_container.dart:120-129` replaces the composer field and bottom row with `ConversationPermissionCard` when `pendingSuspendedRequest != null`.
@@ -23,9 +26,10 @@ Keep the composer visible and usable while question, permission, and secret card
 - Key pending requests in `DeviceConversationStore` by `sessionId -> LinkedHashMap<requestId, DeviceSuspendedRequest>`, keeping existing single-request getters/streams pointing at the earliest pending request and exposing the ordered list on `SessionAttentionState`.
 - Carry `pendingSuspendedRequests` through `SessionMessagesState`, `SessionMessagesCubit`, `ConversationInputState`, `ConversationInputCubit`, and per-request removal in `SessionInterventionCoordinator.respondToSuspendedRequest`.
 - Remove the composer replacement, chip hiding (keeping `ComposerPermissionGate.shouldShow` unchanged for the permission-mode picker), and send blocking so typing while a card waits follows today's busy-session path.
-- Add `PinnedInteractiveCards` above `ConversationInputPanel` inside `BrainActivityView`'s bottom `Positioned` slot, height-bounded from viewport `LayoutBuilder` so tall cards scroll while the composer stays usable on a phone with the keyboard open.
+- Render `PendingInteractiveCards` as the last item of `BrainActivityView`'s trailing sliver (before its bottom composer inset), with no fixed tray, no `maxHeightFor`, no inner scroll, and no `LayoutBuilder` around `Stack`.
+- Route new-card appearance through `BrainActivityView`'s existing `_reveal.scheduleFollowAfterFrame()` / `StreamRevealTimelineController` follow path (card 262, no second path) and treat the pending cards box as `latestEventBox` when present.
 - Update `BrainActivityView`'s `waitingIndicator` selector to match any pending request tool name instead of only the first.
-- Keep `ClarifyingQuestionCard`, `PermissionRequestCard`, and `SecretRequestCard` texts, buttons, and keyboard shortcuts unchanged; they take desktop focus only when no other widget owns it so a new card never steals focus from the composer, and the pinned tray is a live region so a new card is announced.
+- Keep `ClarifyingQuestionCard`, `PermissionRequestCard`, and `SecretRequestCard` texts, buttons, and keyboard shortcuts unchanged; they take desktop focus only when no other widget owns it so a new card never steals focus from the composer, and the cards container is a semantics live region so a new card is announced.
 - Leave the Agent untouched; ceiling 160 net production lines.
 
 ## Gates
@@ -39,22 +43,32 @@ Keep the composer visible and usable while question, permission, and secret card
 - [x] Key `DeviceConversationStore` pending requests by `requestId` per session with deterministic UTC ordering.
 - [x] Thread `pendingSuspendedRequests` through `SessionAttentionState`, `SessionMessagesState`/`Cubit`, `SessionInterventionCoordinator`, and `ConversationInputState`/`Cubit`.
 
-### G2 — Pinned cards & composer
+### G2 — Pinned cards & composer (superseded by G4)
 - [x] Add `PinnedInteractiveCards` and mount it above `ConversationInputPanel` in `BrainActivityView`.
 - [x] Remove composer replacement, model/thinking chip hiding, and send-blocking guards.
 - [x] Update `waitingIndicator` selector to match all pending request tool names.
 
-### G3 — Tests & docs
+### G3 — Tests & docs (round 1, updated in G4)
 - [x] Update unit tests for per-request-id storage, ordering, reconnect dedupe, and busy-session send.
-- [x] Replace old composer-replacement widget test and add pinned-cards widget tests (all 3 cards with composer visible, 2 cards in order, closing hides card and updates row, scrolled-up timeline, tall scroll/phone width with keyboard height, Arabic RTL).
+- [x] Replace old composer-replacement widget test and add widget tests (updated in G4 for timeline scrolling).
 - [x] Update owning docs (`client/lib/features/conversations/presentation/AGENTS.md`, `docs/technical/execution_trust_and_permission_authority.md`).
+
+### G4 — Round 2: scroll with the conversation
+- [x] Merge `main` (card 262 tail-follow changes) into `feat/252h-pinned-cards`.
+- [x] Move pending cards to the end of `BrainActivityView`'s trailing sliver (before bottom inset) and remove fixed tray, `maxHeightFor`, inner scroll, and `LayoutBuilder` around `Stack`.
+- [x] Rename `PinnedInteractiveCards` / `pinned_*` symbols and keys to `PendingInteractiveCards` / `pending_*`.
+- [x] Route new-card appearance and opening alignment through the existing card 262 follow path (`_reveal.scheduleFollowAfterFrame()` / `latestEventBox`).
+- [x] Update tests for scrolling away, scrolling back, staying last after a newer message, following only when at the end, opening a conversation with a waiting card, tall card on a phone, focus/digit guard, live-region announcement, Arabic RTL, and reconnect dedupe.
+- [x] Update owning docs (`client/lib/features/conversations/presentation/AGENTS.md`, `docs/technical/execution_trust_and_permission_authority.md`); net production diff `+173` vs `main` (`+181` before round 2, noting round-1 review `0acd601e5` added focus/announcement guards).
 
 ## Acceptance Criteria
 - [x] Composer input and Send stay visible and usable with a question, permission, or secret card pending.
 - [x] Two pending requests in one session render in request-time order and resolving one removes only that card while its tool row shows the outcome.
 - [x] Reconnect restoring the same `request_id` shows its card once; an old Agent without `created_at` preserves arrival order.
-- [x] Pinned cards stay visible when scrolled up, scroll vertically when taller than the available space, and leave the composer usable on a phone with the keyboard open.
-- [x] Arabic RTL renders pinned cards and composer cleanly without overflow.
+- [x] Pending cards scroll with the conversation (move away when scrolled up, return at the end), remain last after any newer message or tool row, follow via the existing card 262 path only when at the end, and are shown on open when already waiting.
+- [x] Tall cards scroll cleanly as part of the conversation on a phone width without overflow, and the composer remains usable.
+- [x] A new card never steals focus from the composer (digits type into the composer), and cards are announced via a semantics live region.
+- [x] Arabic RTL renders cards and composer cleanly without overflow.
 
 ## Definition of Done
 - [x] `fvm flutter analyze` passes in `client/`.

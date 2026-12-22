@@ -162,6 +162,7 @@ void main() {
     List<DeviceSuspendedRequest> pending = const [],
     Locale locale = const Locale('en'),
     Size size = const Size(1280, 800),
+    bool followLatestOnOpen = false,
     ValueChanged<String>? onSendMessage,
   }) async {
     tester.view.physicalSize = size;
@@ -192,6 +193,7 @@ void main() {
       child: BrainActivityView(
         sessionId: 'session-1',
         visualState: ConversationVisualState.activeSession,
+        followLatestOnOpen: followLatestOnOpen,
         messagesStream: messagesController.stream,
         initialMessages: initialMessages,
         onSendMessage: (text, {intent = MessageDeliveryIntent.auto, sendStamp}) => onSendMessage?.call(text),
@@ -240,7 +242,7 @@ void main() {
         ),
       ];
       await pumpView(tester, initialMessages: messages, pending: [request], onSendMessage: sent.add);
-      expect(find.byKey(ValueKey('pinned_card:${request.requestId}')), findsOneWidget);
+      expect(find.byKey(ValueKey('pending_card:${request.requestId}')), findsOneWidget);
       expect(find.byKey(const Key('chat_input')), findsOneWidget);
       await tester.enterText(find.byKey(const Key('chat_input')), 'hello $kind');
       await tester.pump();
@@ -277,19 +279,19 @@ void main() {
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pump(const Duration(milliseconds: 50));
 
-    expect(find.byKey(const ValueKey('pinned_card:perm-late')), findsOneWidget);
+    expect(find.byKey(const ValueKey('pending_card:perm-late')), findsOneWidget);
     expect(FocusManager.instance.primaryFocus, same(chatFocus), reason: 'a new card must not steal focus while typing');
     await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
     await tester.pump();
     expect(conversationRepository.permissionResponses, isEmpty, reason: 'typing 1 in the composer must never approve');
   });
 
-  testWidgets('announces pinned cards through a live region', (tester) async {
+  testWidgets('announces pending cards through a live region', (tester) async {
     final semantics = tester.ensureSemantics();
     await pumpView(tester, initialMessages: sampleMessages, pending: [permissionRequest(id: 'perm-1')]);
 
     final data = tester
-        .getSemantics(find.byKey(const Key('pinned_interactive_cards_live_region')))
+        .getSemantics(find.byKey(const Key('pending_interactive_cards_live_region')))
         .getSemanticsData();
     expect(data.flagsCollection.isLiveRegion, isTrue);
     expect(data.label, contains('Allow Sanad to run this command?'));
@@ -301,8 +303,8 @@ void main() {
     final newReq = questionRequest(id: 'ask-new', createdAt: DateTime.utc(2026, 12, 22, 10, 2));
     await pumpView(tester, initialMessages: sampleMessages, pending: [oldReq, newReq]);
 
-    final oldTop = tester.getTopLeft(find.byKey(const ValueKey('pinned_card:perm-old'))).dy;
-    final newTop = tester.getTopLeft(find.byKey(const ValueKey('pinned_card:ask-new'))).dy;
+    final oldTop = tester.getTopLeft(find.byKey(const ValueKey('pending_card:perm-old'))).dy;
+    final newTop = tester.getTopLeft(find.byKey(const ValueKey('pending_card:ask-new'))).dy;
     expect(oldTop, lessThan(newTop));
     expect(find.byKey(const Key('tool_waiting_permission_icon')), findsOneWidget);
 
@@ -331,50 +333,153 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
 
     expect(inputCubit.state.effectivePendingSuspendedRequests.map((r) => r.requestId).toList(), ['ask-new']);
-    expect(find.byKey(const ValueKey('pinned_card:perm-old')), findsNothing);
-    expect(find.byKey(const ValueKey('pinned_card:ask-new')), findsOneWidget);
+    expect(find.byKey(const ValueKey('pending_card:perm-old')), findsNothing);
+    expect(find.byKey(const ValueKey('pending_card:ask-new')), findsOneWidget);
     expect(find.byKey(const Key('tool_waiting_permission_icon')), findsNothing);
   });
 
-  testWidgets('stays pinned when scrolled up and scrolls cards while keeping composer usable on phone keyboard height', (
-    tester,
-  ) async {
-    final manyMessages = [
-      for (var i = 0; i < 40; i++)
-        CanonicalEvent(
-          id: 'm-$i',
-          kind: i.isEven ? EventKind.userMessage : EventKind.finalAnswer,
-          status: EventStatus.done,
-          timestamp: DateTime.utc(2026, 12, 22, 10, i),
-          sessionId: 'session-1',
-          text: 'Line $i ' * 8,
-        ),
-    ];
+  List<CanonicalEvent> longMessages() => [
+    for (var i = 0; i < 40; i++)
+      CanonicalEvent(
+        id: 'm-$i',
+        kind: i.isEven ? EventKind.userMessage : EventKind.finalAnswer,
+        status: EventStatus.done,
+        timestamp: DateTime.utc(2026, 12, 22, 10, i),
+        sessionId: 'session-1',
+        text: 'Line $i ' * 8,
+      ),
+  ];
+
+  testWidgets('scrolls away with messages and comes back at the end', (tester) async {
+    final many = longMessages();
+    await pumpView(
+      tester,
+      initialMessages: many,
+      pending: [permissionRequest(id: 'perm-scroll')],
+      size: const Size(800, 600),
+    );
+    await tester.pumpAndSettle();
+
+    final cardFinder = find.byKey(const ValueKey('pending_card:perm-scroll'));
+    final composerTop = tester.getTopLeft(find.byKey(const Key('chat_input'))).dy;
+    expect(cardFinder, findsOneWidget);
+    expect(tester.getBottomLeft(cardFinder).dy, lessThan(composerTop));
+
+    final controller = tester.widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll'))).controller!;
+    controller.jumpTo(controller.position.minScrollExtent);
+    await tester.pumpAndSettle();
+    expect(cardFinder, findsNothing);
+
+    controller.jumpTo(controller.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(cardFinder, findsOneWidget);
+    expect(tester.getBottomLeft(cardFinder).dy, lessThan(composerTop));
+  });
+
+  testWidgets('opens a conversation with a waiting card showing it', (tester) async {
+    await pumpView(
+      tester,
+      initialMessages: longMessages(),
+      pending: [permissionRequest(id: 'perm-open')],
+      followLatestOnOpen: false,
+      size: const Size(800, 600),
+    );
+    await tester.pumpAndSettle();
+
+    final cardFinder = find.byKey(const ValueKey('pending_card:perm-open'));
+    expect(cardFinder, findsOneWidget);
+    expect(tester.getBottomLeft(cardFinder).dy, lessThan(tester.getTopLeft(find.byKey(const Key('chat_input'))).dy));
+  });
+
+  testWidgets('stays last after a newer message arrives', (tester) async {
+    await pumpView(tester, initialMessages: sampleMessages, pending: [permissionRequest(id: 'perm-last')]);
+    messagesController.add([
+      ...sampleMessages,
+      CanonicalEvent(
+        id: 'u-newer',
+        kind: EventKind.userMessage,
+        status: EventStatus.done,
+        timestamp: DateTime.utc(2026, 12, 22, 10, 5),
+        sessionId: 'session-1',
+        text: 'Message sent while waiting',
+      ),
+    ]);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+
+    final newerBottom = tester.getBottomLeft(find.text('Message sent while waiting')).dy;
+    final cardTop = tester.getTopLeft(find.byKey(const ValueKey('pending_card:perm-last'))).dy;
+    expect(newerBottom, lessThan(cardTop));
+  });
+
+  testWidgets('follows a new card only when at the end and never jumps when scrolled up', (tester) async {
+    final many = longMessages();
+    await pumpView(
+      tester,
+      initialMessages: many,
+      followLatestOnOpen: true,
+      size: const Size(800, 600),
+    );
+    await tester.pumpAndSettle();
+
+    final controller = tester.widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll'))).controller!;
+    final req1 = permissionRequest(id: 'perm-follow');
+    sessionMessagesCubit.emitState(
+      SessionMessagesState(
+        activeSessionId: 'session-1',
+        messages: many,
+        nextMessageProviderId: 'p1',
+        nextMessageModel: 'm1',
+        pendingSuspendedRequest: req1,
+        pendingSuspendedRequests: [req1],
+      ),
+    );
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+
+    final cardFinder = find.byKey(const ValueKey('pending_card:perm-follow'));
+    expect(cardFinder, findsOneWidget);
+    final composerTop = tester.getTopLeft(find.byKey(const Key('chat_input'))).dy;
+    expect(tester.getBottomLeft(cardFinder).dy, lessThan(composerTop));
+
+    // Real manual scroll up and emit a second card: offset must not jump.
+    await tester.drag(find.byKey(const Key('chat_messages_list')), const Offset(0, 300));
+    await tester.pumpAndSettle();
+    final scrolledOffset = controller.offset;
+
+    final req2 = questionRequest(id: 'ask-nojump');
+    sessionMessagesCubit.emitState(
+      SessionMessagesState(
+        activeSessionId: 'session-1',
+        messages: many,
+        nextMessageProviderId: 'p1',
+        nextMessageModel: 'm1',
+        pendingSuspendedRequest: req1,
+        pendingSuspendedRequests: [req1, req2],
+      ),
+    );
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pumpAndSettle();
+    expect(controller.offset, closeTo(scrolledOffset, 0.5));
+  });
+
+  testWidgets('tall card scrolls inside the conversation on a phone without an inner scroll', (tester) async {
     final tallSecret = secretRequest(id: 'sec-tall', fieldCount: 6);
     await pumpView(
       tester,
-      initialMessages: manyMessages,
+      initialMessages: longMessages(),
       pending: [tallSecret, permissionRequest(id: 'perm-2')],
       size: const Size(390, 320),
     );
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-
-    await tester.dragFrom(const Offset(195, 20), const Offset(0, 200));
-    await tester.pumpAndSettle();
-
-    final cardsScroll = tester.widget<SingleChildScrollView>(
-      find.byKey(const Key('pinned_interactive_cards_scroll')),
-    );
-    expect(cardsScroll.child, isA<Column>());
-    await tester.drag(find.byKey(const Key('pinned_interactive_cards_scroll')), const Offset(0, -300));
-    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('pending_interactive_cards_scroll')), findsNothing);
     expect(find.byKey(const Key('chat_input')), findsOneWidget);
     final composerRect = tester.getRect(find.byKey(const Key('chat_input')));
     expect(composerRect.bottom, lessThanOrEqualTo(320));
-    expect(tester.takeException(), isNull);
   });
 
-  testWidgets('renders pinned cards and composer in Arabic RTL without overflow', (tester) async {
+  testWidgets('renders waiting cards and composer in Arabic RTL without overflow', (tester) async {
     await pumpView(
       tester,
       locale: const Locale('ar'),
@@ -382,10 +487,11 @@ void main() {
       initialMessages: sampleMessages,
       pending: [permissionRequest(), questionRequest(), secretRequest()],
     );
+    await tester.pump();
     expect(tester.takeException(), isNull);
     expect(find.byKey(const Key('chat_input')), findsOneWidget);
-    expect(find.byKey(const ValueKey('pinned_card:perm-1')), findsOneWidget);
-    expect(find.byKey(const ValueKey('pinned_card:ask-1')), findsOneWidget);
-    expect(find.byKey(const ValueKey('pinned_card:sec-1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('pending_card:perm-1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('pending_card:ask-1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('pending_card:sec-1')), findsOneWidget);
   });
 }
