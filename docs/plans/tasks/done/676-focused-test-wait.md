@@ -79,7 +79,7 @@ minutes.
 - [x] Touched suites green; size guard unchanged (pre-existing failures only).
 - [x] `docs/qa_maintenance/local_test_queue_qa.md` and
       `scripts/sanad_dev/AGENTS.md` updated for the durable behavior.
-- [ ] Latest local `main` merged, tree clean, branch pushed to `gitlab`, and
+- [x] Latest local `main` merged, tree clean, branch pushed to `gitlab`, and
       `REPORT.md` written to the out-dir.
 - [x] Plan in `docs/plans/tasks/done/` and `docs/llms.txt` updated.
 
@@ -103,7 +103,7 @@ minutes.
 - [x] Documentation updated: `scripts/sanad_dev/AGENTS.md` §12 and
       `docs/qa_maintenance/local_test_queue_qa.md`.
 - [x] No secrets, no absolute paths, no attribution lines, no tracker writes.
-- [ ] `REPORT.md` records cause, change, before/after wait, durations, the
+- [x] `REPORT.md` records cause, change, before/after wait, durations, the
       loaded skills and follow-ups.
 
 ## Timing
