@@ -104,7 +104,7 @@ inspected page owns, and no scope can widen another.
 - [x] **G5 Docs and contracts:** `docs/technical/tool_groups.md`,
   `docs/agent_engine/capability_runtime.md`, relevant `AGENTS.md` files, and
   this task file updated; version 3 shape and connector tool semantics stated.
-- [ ] **G6 Focused verification:** agent and client analyzers + focused tests
+- [x] **G6 Focused verification:** agent and client analyzers + focused tests
   below pass; no full suite, no allowlist/ratchet raises; commit and push the
   task branch fast-forward.
 
