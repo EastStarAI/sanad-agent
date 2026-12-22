@@ -72,12 +72,13 @@ test('a malformed manifest entry is refused even when a valid entry matches', ()
   );
 });
 
-test('the canonical block is accepted only as complete consecutive lines', () => {
+test('the canonical block is accepted only as complete lines at the end of the brief', () => {
   const skills = [skillAt('/repo', 'graphify'), { id: 'ponytail', path: '/home/skills/ponytail/SKILL.md' }];
   const full = block('writer', skills);
   assert.equal(missingRoleSkillsBlock(`Task.\n\n${full}\n`, 'writer', skills), null);
   // CRLF is normalised before the check.
   assert.equal(missingRoleSkillsBlock(`Task.\r\n${full.replace(/\n/g, '\r\n')}\r\n`, 'writer', skills), null);
+  assert.equal(missingRoleSkillsBlock(`Task.\n\n\`\`\`text\n${full}\n\`\`\`\n`, 'writer', skills), full);
   // Missing, partial, reordered, or id-only text is a miss, and the repair is exact.
   const [heading, directive, ...lines] = full.split('\n');
   for (const brief of ['Task.\n', `${heading}\n`, [heading, directive, ...lines.reverse()].join('\n'), 'Load graphify before work.\n']) {

@@ -146,15 +146,9 @@ function roleSkillsBlock(role, skills) {
   ].join('\n');
 }
 
-/**
- * The exact block to add, or null when the brief already carries it as
- * complete consecutive lines. CRLF is normalised; a partial, reordered, or
- * substring-only match is a miss.
- */
+/** The exact block to append, or null if it already ends the brief on complete lines. */
 export function missingRoleSkillsBlock(brief, role, skills) {
   const block = roleSkillsBlock(role, skills);
-  const wanted = block.split('\n');
-  const lines = String(brief ?? '').replace(/\r\n/g, '\n').split('\n');
-  const found = lines.some((_, start) => wanted.every((line, index) => lines[start + index] === line));
-  return found ? null : block;
+  const text = String(brief ?? '').replace(/\r\n/g, '\n').replace(/\n+$/, '');
+  return `\n${text}`.endsWith(`\n${block}`) ? null : block;
 }

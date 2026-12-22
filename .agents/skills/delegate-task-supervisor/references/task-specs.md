@@ -140,10 +140,10 @@ malformed entry is refused, never skipped.
 The spec is refused with one line when the role has no row, a listed skill is
 not installed, the row differs from the manifests, or an entry is malformed.
 
-**The supervisor never writes a caller's brief.** The coordinator writes the
-role's load-first block into it; the supervisor checks that block and refuses a
-brief without it. The canonical block, exactly and on complete lines (CRLF is
-normalised):
+**The supervisor never writes a caller's brief.** The coordinator appends the
+canonical load-first block below as the last thing in the brief, with one
+`- <id>: <path>` line per skill, sorted by ID. The block must match on complete
+lines; CRLF and a trailing newline are allowed.
 
 ```text
 ## Skills for this role (<role>)
@@ -151,8 +151,9 @@ Before any other step load every skill below (skill_load, or read the file when 
 - <id>: <path>
 ```
 
-A missing, partial, reordered, or substring-only block is refused with the exact
-block as one JSON-escaped string, so the repair is copy-paste. A remote
+A brief without the exact final block is refused with the block to append as
+one JSON-escaped string. The intake check assumes the brief and skill
+installations stay unchanged until launch. A remote
 `sanad-client` task cannot receive role skills - the paths are resolved on the
 caller's machine and the target agent may not see them - and an implementer whose
 brief the supervisor cannot read (`opencode`, `agy`, `antigravity`) is refused
