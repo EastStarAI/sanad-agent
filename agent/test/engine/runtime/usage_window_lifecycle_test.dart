@@ -1065,10 +1065,17 @@ void main() {
       ),
     );
 
-    recovery.completeRateLimitWait(
-      sessionId: 's-a',
-      runId: 'run-stale',
-      requestId: 'turn-wait',
+    expect(
+      recovery.completeRateLimitWait(
+        sessionId: 's-a',
+        parked: (
+          workItemId: 'work-wait',
+          runId: 'run-stale',
+          generation: 7,
+          requestId: 'turn-wait',
+        ),
+      ),
+      isFalse,
     );
     expect(
       persisted.findActiveWorkItem('s-a')!.state,
@@ -1077,10 +1084,17 @@ void main() {
     );
 
     recovery.clear('s-a', reasonOverride: 'stopped', runId: 'run-a');
-    recovery.completeRateLimitWait(
-      sessionId: 's-a',
-      runId: 'run-a',
-      requestId: 'turn-wait',
+    expect(
+      recovery.completeRateLimitWait(
+        sessionId: 's-a',
+        parked: (
+          workItemId: 'work-wait',
+          runId: 'run-a',
+          generation: 7,
+          requestId: 'turn-wait',
+        ),
+      ),
+      isFalse,
     );
     expect(
       persisted.findActiveWorkItem('s-a')!.state,
@@ -1137,6 +1151,195 @@ void main() {
       persisted.findActiveWorkItem('s-a')!.state,
       isNot(SessionWorkState.resuming),
       reason: 'a stopped turn is never resumed by a finished wait',
+    );
+  });
+
+  test('a refused claim after a granted wait never dispatches', () async {
+    getIt.registerSingleton<PersistedRuntimeStateRepository>(persisted);
+    persisted.insertWorkItem(
+      SessionWorkItem(
+        workItemId: 'work-wait',
+        sessionId: 's-a',
+        requestId: 'turn-wait',
+        sequence: 1,
+        attempt: 0,
+        state: SessionWorkState.running,
+        continuationMetadata: const {
+          'owner_run_id': 'run-a',
+          'owner_generation': 7,
+        },
+        createdAt: base,
+        updatedAt: base,
+      ),
+    );
+    final notices = <Map<String, dynamic>>[];
+    recovery.attachNoticeSink(notices.add);
+    limiter.recordUsageHoldUntil(
+      'provider-1',
+      clock.add(const Duration(milliseconds: 200)),
+    );
+    final pending = runtime
+        .adapterForTurn(
+          runtime.resolveSignature(
+            providerId: 'provider-1',
+            modelId: 'gpt-4o',
+          ),
+          sessionId: 's-a',
+          requestId: 'turn-wait',
+          runId: 'run-a',
+        )
+        .generateResponse(const []);
+    await _pump();
+    expect(
+      persisted.findActiveWorkItem('s-a')!.state,
+      SessionWorkState.waiting,
+    );
+
+    // A newer owner replaces the parked one while the wait is still blocked.
+    final parked = persisted.findActiveWorkItem('s-a')!;
+    persisted.updateWorkItem(
+      parked.copyWith(
+        continuationMetadata: const {
+          'owner_run_id': 'run-b',
+          'owner_generation': 8,
+        },
+      ),
+    );
+    final advance = Timer(
+      const Duration(milliseconds: 100),
+      () => clock = clock.add(const Duration(milliseconds: 200)),
+    );
+    await expectLater(pending, throwsA(isA<RateLimitCancelled>()));
+    advance.cancel();
+
+    expect(upstream.calls, 0, reason: 'a refused claim never reaches upstream');
+    final winner = persisted.findActiveWorkItem('s-a')!;
+    expect(winner.state, SessionWorkState.waiting);
+    expect(winner.continuationMetadata['owner_run_id'], 'run-b');
+    expect(winner.continuationMetadata['owner_generation'], 8);
+    expect(
+      notices.where((payload) => payload['status'] == 'cleared'),
+      isEmpty,
+      reason: "the winner's notice is never cleared by the refused claim",
+    );
+  });
+
+  test('a no-runId wait never adopts a newer generation at wake', () async {
+    getIt.registerSingleton<PersistedRuntimeStateRepository>(persisted);
+    persisted.insertWorkItem(
+      SessionWorkItem(
+        workItemId: 'work-wait',
+        sessionId: 's-a',
+        requestId: 'turn-wait',
+        sequence: 1,
+        attempt: 0,
+        state: SessionWorkState.running,
+        continuationMetadata: const {
+          'owner_run_id': 'run-a',
+          'owner_generation': 7,
+        },
+        createdAt: base,
+        updatedAt: base,
+      ),
+    );
+    limiter.recordUsageHoldUntil(
+      'provider-1',
+      clock.add(const Duration(milliseconds: 200)),
+    );
+    // A background request (compaction) carries no run id.
+    final pending = runtime
+        .adapterForTurn(
+          runtime.resolveSignature(
+            providerId: 'provider-1',
+            modelId: 'gpt-4o',
+          ),
+          sessionId: 's-a',
+          requestId: 'turn-wait',
+        )
+        .generateResponse(const []);
+    await _pump();
+    final parked = persisted.findActiveWorkItem('s-a')!;
+    persisted.updateWorkItem(
+      parked.copyWith(
+        continuationMetadata: {
+          ...parked.continuationMetadata,
+          'owner_generation': 8,
+        },
+      ),
+    );
+    final advance = Timer(
+      const Duration(milliseconds: 100),
+      () => clock = clock.add(const Duration(milliseconds: 200)),
+    );
+    await expectLater(pending, throwsA(isA<RateLimitCancelled>()));
+    advance.cancel();
+
+    expect(upstream.calls, 0, reason: 'a stale capture never adopts gen 8');
+    expect(
+      persisted.findActiveWorkItem('s-a')!.state,
+      SessionWorkState.waiting,
+    );
+  });
+
+  test('a provider change during a second wait in one turn cancels it', () async {
+    getIt.registerSingleton<PersistedRuntimeStateRepository>(persisted);
+    persisted.insertWorkItem(
+      SessionWorkItem(
+        workItemId: 'work-wait',
+        sessionId: 's-a',
+        requestId: 'turn-wait',
+        sequence: 1,
+        attempt: 0,
+        state: SessionWorkState.running,
+        continuationMetadata: const {
+          'owner_run_id': 'run-a',
+          'owner_generation': 7,
+        },
+        createdAt: base,
+        updatedAt: base,
+      ),
+    );
+    final adapter = runtime.adapterForTurn(
+      runtime.resolveSignature(providerId: 'provider-1', modelId: 'gpt-4o'),
+      sessionId: 's-a',
+      requestId: 'turn-wait',
+      runId: 'run-a',
+    );
+
+    // First wait: the hold expires and the parked owner is restored.
+    limiter.recordUsageHoldUntil(
+      'provider-1',
+      clock.add(const Duration(milliseconds: 200)),
+    );
+    final firstAdvance = Timer(
+      const Duration(milliseconds: 100),
+      () => clock = clock.add(const Duration(milliseconds: 200)),
+    );
+    await adapter.generateResponse(const []);
+    firstAdvance.cancel();
+    expect(upstream.calls, 1);
+    expect(
+      persisted.findActiveWorkItem('s-a')!.state,
+      SessionWorkState.resuming,
+    );
+
+    // The resumed turn shows progress: its resuming notice and token retire.
+    recovery.clearResumingOnProgress('s-a', runId: 'run-a');
+
+    // Second wait: a provider change must cancel this wait, not a retired one.
+    limiter.recordUsageHoldUntil(
+      'provider-1',
+      clock.add(const Duration(seconds: 30)),
+    );
+    final second = adapter.generateResponse(const []);
+    await _pump();
+    expect(upstream.calls, 1);
+    recovery.abort('s-a', runId: 'run-a');
+    await expectLater(second, throwsA(isA<RateLimitCancelled>()));
+    expect(
+      upstream.calls,
+      1,
+      reason: 'the cancelled second wait never dispatched',
     );
   });
 }

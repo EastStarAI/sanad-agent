@@ -1471,7 +1471,7 @@ void main() {
           providerInstanceId: 'provider-1',
           requestsPerMinute: 0,
           limiter: ProviderRateLimiter(),
-          cancelToken: Completer<void>().future,
+          cancelToken: () => Completer<void>().future,
         );
         final runner = AgentRunner(turnAdapter, registry, sessionManager);
 

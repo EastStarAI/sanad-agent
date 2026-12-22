@@ -72,12 +72,18 @@ during the wait and a stale owner are still refused.
 
 ### G1 — Fix in the recovery owner
 
-- [x] `RateLimitedLLMAdapter` reports a completed wait
-      (`rate_limited_llm_adapter.dart:174`) and `RuntimeRecoveryService`
-      claims the durable owner back to `resuming` through
-      `claimOwnedAutomaticRetry` (owner run/generation/request exact,
-      `runtime_recovery_service.dart:441`), then publishes the resuming
-      notice; wired at `agent_runtime_service.dart:257`.
+- [x] `RateLimitedLLMAdapter` passes the wait's captured owner to
+      `RuntimeRecoveryService.completeRateLimitWait`, which claims exactly
+      that identity back to `resuming` through `claimOwnedAutomaticRetry`
+      (work item/run/generation/request captured at park,
+      `runtime_recovery_service.dart:445,492`; adapter
+      `rate_limited_llm_adapter.dart:186`); a refused claim throws the
+      existing `RateLimitCancelled` before any provider or tool call; wired
+      at `agent_runtime_service.dart:237,255`.
+- [x] The wait's end never adopts a newer owner: dispatch tests cover a
+      replaced run, a stale generation for a no-runId call, and a provider
+      change during a second wait in one turn (all refused or cancelled with
+      no upstream call and the winner's row untouched).
 - [x] One tool and several tools complete; each tool runs exactly once
       (`usage_window_lifecycle_test.dart`, both promote tests; the counting
       tool runs once per call).
@@ -102,8 +108,9 @@ during the wait and a stale owner are still refused.
       (`session_execution_state_coordinator_test.dart`, plus
       `continuation_checkpoint_coordinator_test.dart`,
       `rate_limited_llm_adapter_test.dart`,
-      `runtime_recovery_service_test.dart`, `provider_hold_admission_test.dart`:
-      58 tests, 5.0 s).
+      `runtime_recovery_service_test.dart`, `provider_hold_admission_test.dart`,
+      `usage_window_lifecycle_test.dart`, `agent_runner_test.dart` and the
+      size ratchet guard: 148 tests, 7.2 s).
 - [x] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated;
       branch pushed to `gitlab`.
 

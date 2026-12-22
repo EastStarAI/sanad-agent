@@ -4,17 +4,18 @@ import '../../capabilities/models/tool_schema.dart';
 import '../../core/models/agent_response.dart';
 import '../../core/models/message.dart';
 import '../../core/provider_runtime/provider_rate_limiter.dart';
+import '../../core/provider_runtime/runtime_notice.dart';
 import '../../interfaces/platforms/sanad_gateway/capabilities.dart';
 import 'llm_adapter.dart';
 import 'llm_request_options.dart';
 import 'provider_request_cancelled_exception.dart';
 
 /// Callback invoked when the rate limiter blocks a request. The runtime uses
-/// it to broadcast a `session.runtime_notice` (Plan 30 §6.3, §4.1). Returns a
-/// future that the wrapper awaits before retrying — the runtime may keep the
-/// notice live until retry completes, then emit `cleared`.
+/// it to broadcast a `session.runtime_notice` (Plan 30 §6.3, §4.1). Returns the
+/// durable owner it parked in `waiting` (null when none), so the wait's end
+/// claims exactly that owner.
 typedef RuntimeNoticeEmitter =
-    Future<void> Function({
+    Future<ParkedWaitOwner?> Function({
       required String providerInstanceId,
       required Duration retryAfter,
       int? limit,
@@ -56,14 +57,17 @@ class RateLimitedLLMAdapter
   final RuntimeNoticeEmitter? onRateLimited;
 
   /// Optional callback fired once a wait is over and the request may proceed.
-  /// The runtime wires this to the recovery owner so the durable work item it
-  /// parked in `waiting` for crash safety returns to `resuming`.
-  final void Function()? onWaitCompleted;
+  /// It receives the durable owner the wait parked, and returns whether that
+  /// exact owner was restored. A false result means the owner was lost (stop,
+  /// newer generation, replaced run), so the request must not be admitted.
+  final bool Function(ParkedWaitOwner? parked)? onWaitCompleted;
 
-  /// Optional cancellation token (e.g. a Completer that completes on stop or
-  /// provider change). When it fires during a wait, the wrapper throws
-  /// [RateLimitCancelled] without invoking the inner adapter.
-  final Future<void>? cancelToken;
+  /// Optional cancellation token source (e.g. the recovery service's token for
+  /// this run). It is read at each wait, never captured once: a later wait in
+  /// the same turn must race the token created for it, not a retired one.
+  /// When it fires during a wait, the wrapper throws [RateLimitCancelled]
+  /// without invoking the inner adapter.
+  final Future<void> Function()? cancelToken;
 
   RateLimitedLLMAdapter(
     this._inner, {
@@ -137,8 +141,9 @@ class RateLimitedLLMAdapter
     if (probe.granted) return;
 
     // Slow path: emit notice, then wait for a slot.
+    ParkedWaitOwner? parked;
     if (onRateLimited != null) {
-      await onRateLimited!(
+      parked = await onRateLimited!(
         providerInstanceId: providerInstanceId,
         retryAfter: probe.retryAfter,
         // A hold describes the provider's own window, so no local
@@ -151,7 +156,12 @@ class RateLimitedLLMAdapter
       );
     }
     final scopeCancel = scope?.whenCancelled;
-    final mergedCancel = _mergeCancelTokens(cancelToken, scopeCancel);
+    // Read the token after the notice: reporting the wait may have retired a
+    // completed token and created this wait's own live one.
+    final mergedCancel = _mergeCancelTokens(
+      cancelToken?.call(),
+      scopeCancel,
+    );
     final permit = await limiter.waitForSlot(
       providerInstanceId,
       requestsPerMinute,
@@ -170,8 +180,12 @@ class RateLimitedLLMAdapter
       throw ProviderRequestCancelledException(operation: 'rate_limit_wait');
     }
     // The wait is over in-process: restore the durable owner it parked in
-    // `waiting`, under the same owner compare-and-set a retry wake uses.
-    onWaitCompleted?.call();
+    // `waiting`, under the same owner compare-and-set a retry wake uses. A
+    // refused claim means a stop, a newer generation, or a replaced run won,
+    // so this request is never admitted.
+    if (!(onWaitCompleted?.call(parked) ?? true)) {
+      throw RateLimitCancelled(providerInstanceId);
+    }
   }
 
   static Future<void>? _mergeCancelTokens(

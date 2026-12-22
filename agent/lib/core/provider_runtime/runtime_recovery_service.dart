@@ -8,6 +8,7 @@ import 'provider_instance.dart';
 import 'provider_instance_repository.dart';
 import 'provider_protocol_constants.dart';
 import 'provider_rate_limiter.dart';
+import 'provider_wait_ownership.dart';
 import 'recovery_notice_copy.dart';
 import 'recovery_resume_scheduler.dart';
 import 'runtime_failure_reason.dart';
@@ -46,6 +47,20 @@ class RuntimeRecoveryService {
   /// Track the last clear reason per session to help runner distinguish
   /// between stop and resume/retry when a wait is aborted.
   final Map<String, String> _lastClearReason = {};
+
+  /// Durable identity of the current admission wait: captured when the wait
+  /// parks its owner and claimed back when it ends.
+  late final ProviderWaitOwnership _waitOwnership = ProviderWaitOwnership(
+    store: () => _persistedState,
+    isStopped: isStopped,
+    onResumed: (sessionId, owner) => emitResuming(
+      sessionId: sessionId,
+      reason: 'resumed',
+      requestId: owner.requestId,
+      providerInstanceId: _active[sessionId]?.providerInstanceId,
+      runId: owner.runId,
+    ),
+  );
 
   String _runKey(String sessionId, String? runId) =>
       '$sessionId\u0000${runId ?? _currentRunIds[sessionId] ?? 'legacy'}';
@@ -369,9 +384,10 @@ class RuntimeRecoveryService {
   }
 
   /// Called by [RateLimitedLLMAdapter] right before blocking on a rate-limit
-  /// wait. Emits a `waiting` notice and returns the cancellation token the
-  /// adapter should race against.
-  Future<void> reportRateLimitWait({
+  /// wait. Emits a `waiting` notice and returns the durable owner it parked
+  /// (null when no owned work item was parked), so the wait's end can claim
+  /// exactly that owner.
+  Future<ParkedWaitOwner?> reportRateLimitWait({
     required String sessionId,
     required String providerInstanceId,
     required Duration retryAfter,
@@ -380,7 +396,7 @@ class RuntimeRecoveryService {
     String? requestId,
     String? runId,
   }) async {
-    if (!_acceptsRun(sessionId, runId)) return;
+    if (!_acceptsRun(sessionId, runId)) return null;
     if (runId != null) _currentRunIds[sessionId] = runId;
     _lastClearReason.remove(_runKey(sessionId, runId));
     final name = _providerDisplayName(providerInstanceId);
@@ -423,10 +439,16 @@ class RuntimeRecoveryService {
     // restore would re-queue the item as a "crashed" turn and re-run the
     // exact request that triggered the 429.
     _transitionActiveWorkItemToWaiting(sessionId, requestId: requestId);
+    final parked = _waitOwnership.capture(
+      sessionId,
+      runId: runId,
+      requestId: requestId,
+    );
     _emit(notice);
     _logger.info(
       'Rate-limit wait for session $sessionId on $name: ${retryAfter.inSeconds}s',
     );
+    return parked;
   }
 
   /// Returns the durable owner to `resuming` once the admission wait this
@@ -436,44 +458,13 @@ class RuntimeRecoveryService {
   /// the wait restores truthfully, but the turn keeps running in memory after
   /// the wait. Leaving the item `waiting` makes promotion of a tool result
   /// (which only accepts `running`/`resuming`) refuse a tool that already ran.
-  /// The exact owner compare-and-set is the one a retry wake uses, so a stop,
-  /// a newer generation, or another request still wins.
-  void completeRateLimitWait({
+  ///
+  /// Returns false when the captured owner was lost or the session stopped:
+  /// the caller must not admit the request.
+  bool completeRateLimitWait({
     required String sessionId,
-    String? runId,
-    String? requestId,
-  }) {
-    final store = _persistedState;
-    if (store == null) return;
-    final active = store.findActiveWorkItem(sessionId);
-    if (active == null || active.state != SessionWorkState.waiting) return;
-    final ownerRunId = active.continuationMetadata['owner_run_id']?.toString();
-    final generationRaw = active.continuationMetadata['owner_generation'];
-    final generation = generationRaw is int
-        ? generationRaw
-        : int.tryParse('$generationRaw');
-    if (ownerRunId == null || ownerRunId.isEmpty || generation == null) {
-      return;
-    }
-    if (runId != null && ownerRunId != runId) return;
-    // A stop that landed between the permit and this callback still wins.
-    if (isStopped(sessionId, runId: runId ?? ownerRunId)) return;
-    final claimed = store.claimOwnedAutomaticRetry(
-      sessionId: sessionId,
-      workItemId: active.workItemId,
-      runId: ownerRunId,
-      generation: generation,
-      requestId: requestId,
-    );
-    if (!claimed) return;
-    emitResuming(
-      sessionId: sessionId,
-      reason: 'resumed',
-      requestId: requestId,
-      providerInstanceId: active.providerInstanceId,
-      runId: ownerRunId,
-    );
-  }
+    required ParkedWaitOwner? parked,
+  }) => _waitOwnership.complete(sessionId, parked);
 
   /// Promotes the active durable work item for [sessionId] from `running`
   /// to `waiting` when a rate-limit or other waiting-class notice is

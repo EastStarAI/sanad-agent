@@ -25,6 +25,13 @@ has immutable ownership composed from session, work item, run id, and generation
 In-memory busy, queue, and cancellation maps are projections; durable work state
 owns admission and restart recovery.
 
+A provider-admission wait parks its owned work item in `waiting` for crash
+safety and captures that exact owner (work item, run, generation, request) once;
+admission resumes only when the captured owner is claimed back, so a stop, a
+newer generation, or a replaced run cancels the request instead of being adopted
+by an older wait. Cancellation is read per wait rather than captured once, so a
+later wait in the same turn observes the provider change that targets it.
+
 `SessionQueueCoordinator` manages FIFO and route rewrites.
 `SessionTurnExecutor` binds stream callbacks to an active run and delegates model
 execution to `AgentRunner`; its `TurnEventPublisher` publishes that run's live

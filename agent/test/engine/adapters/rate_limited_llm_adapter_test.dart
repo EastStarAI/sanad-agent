@@ -5,6 +5,7 @@ import 'package:sanad_agent/core/models/agent_response.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_dispatch_hold_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
+import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
 import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/adapters/rate_limited_llm_adapter.dart';
@@ -90,7 +91,7 @@ void main() {
           providerInstanceId: 'inst-a',
           requestsPerMinute: 0,
           limiter: limiterB,
-          cancelToken: cancel.future,
+          cancelToken: () => cancel.future,
           onRateLimited:
               ({
                 required String providerInstanceId,
@@ -99,6 +100,7 @@ void main() {
                 DateTime? usageHoldUntil,
               }) async {
                 notices.add((retryAfter: retryAfter, limit: limit));
+                return null;
               },
         );
 
@@ -159,7 +161,7 @@ void main() {
         providerInstanceId: 'inst-a',
         requestsPerMinute: 0,
         limiter: limiter,
-        cancelToken: cancel.future,
+        cancelToken: () => cancel.future,
       );
 
       final future = wrapped.generateStream(const []).toList();
@@ -168,6 +170,88 @@ void main() {
       cancel.complete();
       await expectLater(future, throwsA(isA<RateLimitCancelled>()));
       expect(adapter.calls, 0);
+    });
+
+    test('a refused wait completion cancels before dispatch', () async {
+      final limiter = buildLimiter();
+      limiter.recordUsageHoldUntil(
+        'inst-a',
+        now.add(const Duration(milliseconds: 200)),
+      );
+      final adapter = _CountingAdapter();
+      const parked = (
+        workItemId: 'work-a',
+        runId: 'run-a',
+        generation: 7,
+        requestId: 'turn-a',
+      );
+      ParkedWaitOwner? completedWith;
+      final wrapped = RateLimitedLLMAdapter(
+        adapter,
+        providerInstanceId: 'inst-a',
+        requestsPerMinute: 0,
+        limiter: limiter,
+        onRateLimited:
+            ({
+              required String providerInstanceId,
+              required Duration retryAfter,
+              int? limit,
+              DateTime? usageHoldUntil,
+            }) async => parked,
+        onWaitCompleted: (owner) {
+          completedWith = owner;
+          return false;
+        },
+      );
+      final advance = Timer(
+        const Duration(milliseconds: 100),
+        () => now = now.add(const Duration(milliseconds: 200)),
+      );
+      await expectLater(
+        wrapped.generateResponse(const []),
+        throwsA(isA<RateLimitCancelled>()),
+      );
+      advance.cancel();
+      expect(completedWith, parked, reason: 'the wait end sees its own owner');
+      expect(adapter.calls, 0, reason: 'a refused claim never dispatches');
+    });
+
+    test('a wait that parked no owner still dispatches', () async {
+      final limiter = buildLimiter();
+      limiter.recordUsageHoldUntil(
+        'inst-a',
+        now.add(const Duration(milliseconds: 200)),
+      );
+      final adapter = _CountingAdapter();
+      ParkedWaitOwner? completedWith;
+      var completed = false;
+      final wrapped = RateLimitedLLMAdapter(
+        adapter,
+        providerInstanceId: 'inst-a',
+        requestsPerMinute: 0,
+        limiter: limiter,
+        onRateLimited:
+            ({
+              required String providerInstanceId,
+              required Duration retryAfter,
+              int? limit,
+              DateTime? usageHoldUntil,
+            }) async => null,
+        onWaitCompleted: (owner) {
+          completedWith = owner;
+          completed = true;
+          return true;
+        },
+      );
+      final advance = Timer(
+        const Duration(milliseconds: 100),
+        () => now = now.add(const Duration(milliseconds: 200)),
+      );
+      await wrapped.generateResponse(const []);
+      advance.cancel();
+      expect(completed, isTrue);
+      expect(completedWith, isNull);
+      expect(adapter.calls, 1);
     });
   });
 }

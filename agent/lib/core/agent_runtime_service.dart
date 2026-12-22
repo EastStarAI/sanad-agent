@@ -234,30 +234,27 @@ class AgentRuntimeService {
       providerInstanceId: signature.providerInstanceId,
       requestsPerMinute: rpm,
       limiter: limiter,
-      cancelToken: recovery.cancelToken(sessionId, runId: runId),
+      cancelToken: () => recovery.cancelToken(sessionId, runId: runId),
       onRateLimited:
           ({
             required providerInstanceId,
             required retryAfter,
             int? limit,
             DateTime? usageHoldUntil,
-          }) async {
-            await recovery.reportRateLimitWait(
-              sessionId: sessionId,
-              providerInstanceId: providerInstanceId,
-              retryAfter: retryAfter,
-              limit: limit,
-              usageHoldUntil: usageHoldUntil,
-              requestId: requestId,
-              runId: runId,
-            );
-          },
+          }) => recovery.reportRateLimitWait(
+            sessionId: sessionId,
+            providerInstanceId: providerInstanceId,
+            retryAfter: retryAfter,
+            limit: limit,
+            usageHoldUntil: usageHoldUntil,
+            requestId: requestId,
+            runId: runId,
+          ),
       // The wait ended in-process: the recovery owner returns the durable
       // work item from `waiting` to `resuming` under the exact owner CAS.
-      onWaitCompleted: () => recovery.completeRateLimitWait(
+      onWaitCompleted: (parked) => recovery.completeRateLimitWait(
         sessionId: sessionId,
-        runId: runId,
-        requestId: requestId,
+        parked: parked,
       ),
     );
   }
