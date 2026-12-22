@@ -338,23 +338,11 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
       }
     }
     if (AppPlatform.isMacOS) {
-      // The native status tells "not asked" apart from a refusal; the plugin
-      // cannot. A missing answer falls through to the plugin below.
-      final authorization = await _readMacAuthorization();
-      if (authorization != null) return authorization;
-      final implementation =
-          _plugin.resolvePlatformSpecificImplementation<MacOSFlutterLocalNotificationsPlugin>();
-      if (implementation == null) return NotificationPermissionStatus.unsupported;
-      try {
-        final options = await implementation.checkPermissions();
-        if (options == null) return NotificationPermissionStatus.unknown;
-        return options.isEnabled
-            ? NotificationPermissionStatus.granted
-            : NotificationPermissionStatus.denied;
-      } catch (error) {
-        _lastFailure = error.toString();
-        return NotificationPermissionStatus.unavailable;
-      }
+      // Settings and service startup both wait for this read, including fallback.
+      return _checkMacPermission().timeout(
+        const Duration(seconds: 5),
+        onTimeout: () => NotificationPermissionStatus.unavailable,
+      );
     }
     if (AppPlatform.isLinux) {
       final implementation =
@@ -375,6 +363,24 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
     return NotificationPermissionStatus.granted;
   }
 
+  Future<NotificationPermissionStatus> _checkMacPermission() async {
+    final authorization = await _readMacAuthorization();
+    if (authorization != null) return authorization;
+    final implementation =
+        _plugin.resolvePlatformSpecificImplementation<MacOSFlutterLocalNotificationsPlugin>();
+    if (implementation == null) return NotificationPermissionStatus.unsupported;
+    try {
+      final options = await implementation.checkPermissions();
+      if (options == null) return NotificationPermissionStatus.unknown;
+      return options.isEnabled
+          ? NotificationPermissionStatus.granted
+          : NotificationPermissionStatus.denied;
+    } catch (error) {
+      _lastFailure = error.toString();
+      return NotificationPermissionStatus.unavailable;
+    }
+  }
+
   /// The macOS authorization, or `null` when the native answer is missing so
   /// the plugin's answer stays in charge, exactly as before this read existed.
   Future<NotificationPermissionStatus?> _readMacAuthorization() async {
@@ -386,7 +392,8 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
         'notDetermined' => NotificationPermissionStatus.unknown,
         'denied' => NotificationPermissionStatus.denied,
         'granted' => NotificationPermissionStatus.granted,
-        _ => null,
+        null => null,
+        _ => NotificationPermissionStatus.unavailable,
       };
     } on MissingPluginException {
       return null;

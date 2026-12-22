@@ -69,12 +69,12 @@ class MainFlutterWindow: NSWindow {
              } else if call.method == "checkNotificationAuthorization" {
                  // The plugin flattens UNAuthorizationStatus; undecided is only visible here.
                  UNUserNotificationCenter.current().getNotificationSettings { settings in
-                     let answer: String?
+                     let answer: String
                      switch settings.authorizationStatus {
                      case .notDetermined: answer = "notDetermined"
                      case .denied: answer = "denied"
                      case .authorized, .provisional: answer = "granted"
-                     default: answer = nil
+                     @unknown default: answer = "unavailable"
                      }
                      DispatchQueue.main.async { result(answer) }
                  }

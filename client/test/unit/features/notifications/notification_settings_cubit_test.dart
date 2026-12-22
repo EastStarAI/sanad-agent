@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show TargetPlatform;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/notifications/data/notification_preferences_store.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_action.dart';
@@ -191,7 +192,7 @@ void main() {
       expect(cubit.state.needsPermissionRequest, isFalse);
     });
 
-    testWidgets('a failed question stays askable while the OS is undecided', (tester) async {
+    testWidgets('a failed macOS question stays askable while the OS is undecided', (tester) async {
       final adapter = _FakeAdapter(requestResult: NotificationPermissionStatus.unavailable);
       final cubit = await make(tester, adapter);
       await cubit.load();
@@ -207,7 +208,7 @@ void main() {
 
       expect(cubit.state.permissionRequested, isTrue);
       expect(cubit.state.needsPermissionRequest, isTrue);
-    });
+    }, variant: TargetPlatformVariant.only(TargetPlatform.macOS));
 
     testWidgets('requestPermission asks once and records the answer', (tester) async {
       final adapter = _FakeAdapter(requestResult: NotificationPermissionStatus.denied);

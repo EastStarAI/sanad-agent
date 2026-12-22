@@ -4,6 +4,7 @@ import 'package:sanad_client/features/notifications/domain/models/notification_p
 import 'package:sanad_client/features/notifications/domain/models/notification_preferences.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_urgency.dart';
 import 'package:sanad_client/features/notifications/domain/models/web_push_capability.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 
 /// What the last explicit test notification proved about this device.
 ///
@@ -87,10 +88,12 @@ class NotificationSettingsState extends Equatable {
   final NotificationTestOutcome? testOutcome;
 
   /// The OS has not been asked yet, so Settings offers the ask instead of
-  /// claiming a refusal. The OS answer alone decides: a Home-local record of an
-  /// earlier ask must not hide Enable while the system is undecided.
+  /// claiming a refusal. On macOS an earlier Home-local ask must not hide
+  /// Enable while the system explicitly says it is undecided.
   bool get needsPermissionRequest =>
-      platformSupported && permission == NotificationPermissionStatus.unknown;
+      platformSupported &&
+      permission == NotificationPermissionStatus.unknown &&
+      (AppPlatform.isMacOS || !permissionRequested);
 
   /// The ask was made and the OS refused; Settings explains it and offers the
   /// system pane instead of prompting again.

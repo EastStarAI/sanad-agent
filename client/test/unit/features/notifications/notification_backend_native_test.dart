@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show TargetPlatform, debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
@@ -77,6 +79,27 @@ void main() {
 
       answer('denied');
       expect(await adapter.checkPermission(), NotificationPermissionStatus.denied);
+    });
+
+    test('an unrecognized native status is unavailable, not denied', () async {
+      answer('futureStatus');
+      expect(await adapter.checkPermission(), NotificationPermissionStatus.unavailable);
+    });
+
+    testWidgets('a silent runner channel cannot stall the permission read', (tester) async {
+      final reply = Completer<String>();
+      messenger.setMockMethodCallHandler(channel, (_) => reply.future);
+      NotificationPermissionStatus? status;
+      final read = adapter.checkPermission().then((value) => status = value);
+      await tester.pump(const Duration(seconds: 5));
+      try {
+        expect(status, NotificationPermissionStatus.unavailable);
+      } finally {
+        reply.complete('granted');
+        await read;
+        debugDefaultTargetPlatformOverride = null;
+      }
+      expect(status, NotificationPermissionStatus.unavailable);
     });
 
     test('a missing native answer keeps the plugin answer in charge', () async {

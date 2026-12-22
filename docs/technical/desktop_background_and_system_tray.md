@@ -318,9 +318,11 @@ adapter reads the runner's own `UNAuthorizationStatus` over the existing
 permissions channel, so `.notDetermined` is reported as "not asked yet" with
 Enable and `.denied` as a refusal, which offers the system notification pane
 instead of prompting a second time; the pinned plugin flattens both to "not
-enabled", and a missing native answer falls back to it. The stored ask no longer
-decides Enable, so a lost preference file, a second Home, or a later revocation
-in System Settings cannot turn a refusal into a question.
+enabled", and a missing native method falls back to it. Provisional permission
+allows delivery; an unrecognized status or a read that takes more than five
+seconds is unavailable, not a refusal. On macOS the stored ask no longer decides
+Enable, so a lost preference file, a second Home, or a later revocation in System
+Settings cannot turn a refusal into a question.
 
 Linux talks to the session notification daemon over D-Bus, which is why the
 feature needs no `libnotify` build dependency. A session without a daemon (or
