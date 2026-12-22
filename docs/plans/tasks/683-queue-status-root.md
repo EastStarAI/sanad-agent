@@ -40,17 +40,19 @@ repository instead of `test-queue is empty.`
       (probe: `commonDir` became `<projects>/.git`, not `<repo>/.git`).
 
 ### G1 — Red-first tests
-- [ ] `CLI status from a subfolder reports the same jobs as from the root`
-      fails before the fix with `test-queue is empty.` on the subfolder run.
-- [ ] `CLI status outside a repository fails with a clear message` never
+- [x] `CLI status from a subfolder reports the same jobs as from the root`
+      fails before the fix with `test-queue is empty.` on the subfolder run
+      (usability suite, 21.1 s red; 19.9 s green with the state suite).
+- [x] `CLI status outside a repository fails with a clear message` never
       prints `test-queue is empty.`
-- [ ] The existing linked-worktree context test is extended to a subfolder of
+- [x] The existing linked-worktree context test is extended to a subfolder of
       the linked worktree (it already shares the main queue state).
 
 ### G2 — Fix and verification
-- [ ] `resolveTestQueueContext` resolves the relative common directory from the
+- [x] `resolveTestQueueContext` resolves the relative common directory from the
       directory Git ran in.
-- [ ] The three queue context/storage suites pass; `fvm dart analyze` is clean.
+- [x] The three queue context/storage suites pass (usability+state 19.9 s,
+      storage 5.0 s); `fvm dart analyze` is clean (4.0 s).
 
 ### G3 — Delivery
 - [ ] Latest local `main` merged, focused tests rerun.
