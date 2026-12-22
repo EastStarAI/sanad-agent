@@ -8,6 +8,7 @@ import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart'
 import 'package:sanad_agent/engine/runtime/compaction_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/tool_terminalization_service.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
@@ -264,7 +265,11 @@ class SessionStopCoordinator {
         'Send now: cancelling manual compaction for session $sessionId',
       );
       // requestStop() invalidated the scope (aborting its provider wait);
-      // settling releases the owner so a slow stop never holds the queue.
+      // cancelling the claimed row and settling releases the owner so a slow
+      // stop never holds the queue and a late commit cannot win the fence.
+      if (getIt.isRegistered<CompactionCoordinator>()) {
+        getIt<CompactionCoordinator>().cancelClaimed(manualOwner!.compactionId);
+      }
       settleManualOwner(manualOwner!);
     }
 
@@ -578,6 +583,13 @@ class SessionStopCoordinator {
       // Let the cancelled tool terminal and stopped acknowledgement reach
       // clients before publishing the final idle/queued snapshot.
       await Future<void>.delayed(Duration.zero);
+    }
+    if (recoveryOutcome == null) {
+      for (final record
+          in persistedState?.pendingInputs.recoverPendingForStop(sessionId) ??
+              const <PendingSteerRecord>[]) {
+        _outcomePublisher.pendingSteerChanged(null, record);
+      }
     }
     if (deferredExecutionChange != null) {
       persistedState?.executionState.publishCommittedChange(

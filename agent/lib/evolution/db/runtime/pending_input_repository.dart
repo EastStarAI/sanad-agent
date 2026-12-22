@@ -484,8 +484,13 @@ class PendingInputRepository {
 
   List<PendingSteerRecord> recoverPendingForStop(
     String sessionId, {
-    required AgentStateTransaction transaction,
+    AgentStateTransaction? transaction,
   }) {
+    if (transaction == null) {
+      return _state.transaction(
+        (tx) => recoverPendingForStop(sessionId, transaction: tx),
+      );
+    }
     final records = findForSession(
       sessionId,
       transaction: transaction,

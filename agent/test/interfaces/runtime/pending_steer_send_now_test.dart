@@ -3426,6 +3426,37 @@ model_capabilities:
   );
 
   test(
+    'Stop without a recovery owner recovers pending steers, not stranding them',
+    () async {
+      runtime.pendingInputs.insertPending(
+        sessionId: sessionId,
+        requestId: 'req-tokenless-stop',
+        runId: 'run-gone',
+        generation: 1,
+        text: 'Tokenless stop pending text',
+        receivedAt: DateTime.utc(2026, 10, 22, 10),
+      );
+
+      await orchestrator
+          .requestStop(sessionId, stopRequestId: 'stop-no-owner')
+          .timeout(const Duration(seconds: 8));
+
+      final record = runtime.pendingInputs.find(
+        sessionId,
+        'req-tokenless-stop',
+      )!;
+      expect(record.state, PendingSteerState.recovered);
+      expect(canonical('session.stop_draft_recovery'), isEmpty);
+      final changes = canonical('session.pending_steer_changed')
+          .where((change) => change['request_id'] == 'req-tokenless-stop')
+          .toList();
+      expect(changes, hasLength(1));
+      expect(changes.single['state'], 'recovered');
+      expect(changes.single['text'], 'Tokenless stop pending text');
+    },
+  );
+
+  test(
     'two pending steers dispatch as one batch turn with one provider call and '
     'one answer',
     () async {
@@ -4153,6 +4184,66 @@ model_capabilities:
         (promotedWork.payload['eventMetadata'] as Map)['compaction_cancel_promoted'],
         isTrue,
       );
+    },
+  );
+
+  test(
+    'Send now cancels the claimed manual row before it reports promotion',
+    () async {
+      final harness = installGatedCompaction();
+      addTearDown(() {
+        if (!harness.release.isCompleted) harness.release.complete();
+      });
+      final compactionId = await startManualCompaction(harness);
+
+      await orchestrator.handleEvent(
+        steer('req-steer-held', message: 'Held manual text'),
+      );
+      await waitFor(
+        () => runtime.pendingInputs.find(sessionId, 'req-steer-held') != null,
+        reason: 'manual steer persisted',
+      );
+      final pending = runtime.pendingInputs.find(
+        sessionId,
+        'req-steer-held',
+      )!;
+
+      // The summary stays held until Send now has returned: its commit cannot
+      // land before the cancellation, and a late commit must lose the fence.
+      await orchestrator
+          .sendPendingSteerNow(
+            sessionId: sessionId,
+            messageId: pending.messageId!,
+            requestId: 'cmd-now-manual-held',
+          )
+          .timeout(const Duration(seconds: 10));
+
+      expect(
+        harness.boundaries.findById(compactionId)?.status,
+        CompactionStatus.cancelled,
+      );
+      expect(
+        harness.statuses.where((s) => s == CompactionStatus.cancelled),
+        hasLength(1),
+      );
+      expect(harness.statuses, isNot(contains(CompactionStatus.completed)));
+
+      harness.release.complete();
+      await waitFor(
+        () =>
+            !orchestrator.isSessionBusy(sessionId) &&
+            adapter.lastUserByCall.contains('Held manual text'),
+        reason: 'promoted manual batch finishes',
+      );
+      expect(
+        harness.boundaries.findById(compactionId)?.status,
+        CompactionStatus.cancelled,
+      );
+      expect(
+        harness.statuses.where((s) => s == CompactionStatus.cancelled),
+        hasLength(1),
+      );
+      expect(harness.statuses, isNot(contains(CompactionStatus.completed)));
     },
   );
 
