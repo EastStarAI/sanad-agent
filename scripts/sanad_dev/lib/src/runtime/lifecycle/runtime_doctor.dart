@@ -335,14 +335,13 @@ Future<void> handleRuntimeDoctor({
       return;
     }
   } else if (fix) {
-    final candidatePath = runtimeLauncherRecordPath(
-      activeHome,
-      state.agent?.port ?? runtime.agentPort,
+    final candidatePort = state.agent?.port ?? runtime.agentPort;
+    final candidate = File(
+      runtimeLauncherRecordPath(activeHome, candidatePort),
     );
-    final candidate = File(candidatePath);
     if (ownership.classification == RuntimeOwnershipClass.stopped &&
         await candidate.exists()) {
-      await candidate.delete();
+      await deleteRuntimeLauncherRecord(activeHome, candidatePort);
       print(
         'Fixed: removed one invalid stale launcher record; no process was '
         'signaled.',

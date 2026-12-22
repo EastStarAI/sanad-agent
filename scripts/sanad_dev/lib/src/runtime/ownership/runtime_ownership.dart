@@ -166,8 +166,65 @@ Future<void> deleteRuntimeLauncherRecord(
   String sanadHome,
   int agentPort,
 ) async {
-  final file = File(runtimeLauncherRecordPath(sanadHome, agentPort));
-  if (await file.exists()) await file.delete();
+  for (final path in [
+    runtimeLauncherRecordPath(sanadHome, agentPort),
+    runtimeRestartSourceCommitPath(sanadHome, agentPort),
+  ]) {
+    final file = File(path);
+    if (await file.exists()) await file.delete();
+  }
+}
+
+/// Sidecar file recording the commit a proved-healthy Agent restart used.
+///
+/// It sits beside the launcher lease, but only the restart command writes it,
+/// so a restart never rewrites the lease. Its launcher id and runtime nonce
+/// must match the live lease before its commit is reported.
+String runtimeRestartSourceCommitPath(String sanadHome, int agentPort) =>
+    '${sanadHome.replaceAll(RegExp(r'[\\/]+$'), '')}${Platform.pathSeparator}dev${Platform.pathSeparator}runtime-restart-source-$agentPort.json';
+
+/// Records [commit] for a proved-healthy Agent restart.
+///
+/// A failed or unproved restart writes nothing. The lease is never touched:
+/// this file is the restart command's own record, so a concurrent launcher
+/// write cannot be lost.
+Future<void> recordRestartedAgentSourceCommit({
+  required RuntimeLauncherRecord record,
+  required String commit,
+  required bool restartHealthy,
+}) async {
+  final trimmed = commit.trim();
+  if (!restartHealthy || trimmed.isEmpty) return;
+  await secureRuntimeAtomicWrite(
+    record.sanadHome,
+    runtimeRestartSourceCommitPath(record.sanadHome, record.agentPort),
+    '${jsonEncode({'launcher_id': record.launcherId, 'runtime_nonce': record.runtimeNonce, 'source_commit': trimmed})}\n',
+  );
+}
+
+/// Commit to report for the running Agent.
+///
+/// The restart sidecar wins only while its launcher id and runtime nonce still
+/// match the lease; a leftover file from another launcher is ignored. Without
+/// one, the launch [RuntimeLauncherRecord.sourceCommit] is reported.
+Future<String> readReportedRuntimeSourceCommit(
+  RuntimeLauncherRecord? record,
+) async {
+  if (record == null) return '';
+  try {
+    final decoded = jsonDecode(
+      await File(
+        runtimeRestartSourceCommitPath(record.sanadHome, record.agentPort),
+      ).readAsString(),
+    ) as Map;
+    if (decoded['launcher_id'] == record.launcherId &&
+        decoded['runtime_nonce'] == record.runtimeNonce) {
+      return decoded['source_commit']?.toString().trim() ?? record.sourceCommit;
+    }
+  } on Object {
+    // Missing or malformed sidecar: report the launch commit.
+  }
+  return record.sourceCommit;
 }
 
 Future<void> writeRuntimeLauncherStopRequest(
