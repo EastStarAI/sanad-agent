@@ -761,26 +761,14 @@ class WorkspaceMcpCoordinator {
     McpServerConfig draft,
     Map<String, dynamic> json,
   ) {
-    final token = _statedTokenUrl(json);
+    final oauth = json['oauth'];
+    final statesTokenUrl = json.containsKey('oauthTokenUrl') ||
+        (oauth is Map && oauth.containsKey('tokenUrl'));
     return stored.serverUrl == draft.serverUrl &&
         stored.command == draft.command &&
-        (!token.stated || stored.oauthTokenUrl == token.value) &&
+        (!statesTokenUrl || stored.oauthTokenUrl == draft.oauthTokenUrl) &&
         stored.transport == draft.transport &&
         stored.authType == draft.authType;
-  }
-
-  /// The token address [json] states, and whether it states one at all.
-  ///
-  /// Legacy top-level `oauthTokenUrl` wins over nested `oauth.tokenUrl`, as it
-  /// does in [McpServerConfig.fromJson], so presence follows the parsed value.
-  ({bool stated, String? value}) _statedTokenUrl(Map<String, dynamic> json) {
-    final oauth = json['oauth'];
-    final legacy = json.containsKey('oauthTokenUrl');
-    if (!legacy && (oauth is! Map || !oauth.containsKey('tokenUrl'))) {
-      return (stated: false, value: null);
-    }
-    final raw = legacy ? json['oauthTokenUrl'] : (oauth as Map)['tokenUrl'];
-    return (stated: true, value: raw is String ? raw.trim() : null);
   }
 
   /// [draft] bound to the connector stored as [stored].
@@ -797,7 +785,13 @@ class WorkspaceMcpCoordinator {
   ) {
     _requireNoSchemeDowngrade(stored, draft);
     final oauth = json['oauth'];
-    bool states(String field) => oauth is Map && oauth.containsKey(field);
+    bool states(String field) =>
+        json.containsKey(field == 'tokenExpiry'
+            ? field
+            : 'oauth${field[0].toUpperCase()}${field.substring(1)}') ||
+        (oauth is Map &&
+            (oauth.containsKey(field) ||
+                (field == 'authUrl' && oauth.containsKey('authorizationUrl'))));
     T? inherit<T>(String field, T? storedValue) =>
         states(field) ? null : storedValue;
     final bound = _sameConnectorIdentity(stored, draft, json)

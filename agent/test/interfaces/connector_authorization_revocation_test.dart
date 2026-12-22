@@ -77,7 +77,7 @@ void main() {
   }
 
   /// A connector that already holds a complete authorized session.
-  Future<void> seedConnectedConnector() async {
+  Future<void> seedConnectedConnector({bool withTokenUrl = true}) async {
     await File('${tempDir.path}/mcp_config.json').writeAsString(
       const JsonEncoder.withIndent('  ').convert({
         'mcpServers': {
@@ -92,7 +92,7 @@ void main() {
               'accessTokenRef': accessRef,
               'refreshTokenRef': refreshRef,
               'authUrl': 'https://auth.example/authorize',
-              'tokenUrl': 'https://auth.example/token',
+              if (withTokenUrl) 'tokenUrl': 'https://auth.example/token',
               'grantedScopes': ['vso.work'],
               'resourceIndicatorsSupported': true,
               'tokenExpiry': '2027-01-01T00:00:00.000Z',
@@ -726,6 +726,42 @@ void main() {
     expect(oauth['accessTokenRef'], isNull);
     expect(oauth['grantedScopes'], isNull);
     expect(secrets.resolve(accessRef), isNull);
+  });
+
+  test('a parsed token endpoint change never inherits the old grant', () async {
+    registerRuntime();
+    await seedConnectedConnector(withTokenUrl: false);
+    final envelope = await save({
+      'name': 'azure-devops',
+      'url': 'https://mcp.dev.azure.com/',
+      'transport': 'streamableHttp',
+      'authType': 'oauth',
+      'oauthTokenUrl': null,
+      'oauth': {'tokenUrl': 'https://auth.example/token'},
+    });
+    expect(envelope['event'], isNot('error'));
+    final oauth = (await storedServer())['oauth'] as Map;
+    expect(oauth['tokenUrl'], 'https://auth.example/token');
+    expect(oauth['refreshTokenRef'], isNull);
+    expect(oauth['clientSecretRef'], isNull);
+    expect(oauth['accessTokenRef'], isNull);
+  });
+
+  test('stated legacy OAuth settings are not replaced by stored defaults', () async {
+    registerRuntime();
+    await seedConnectedConnector();
+    final envelope = await save({
+      'name': 'azure-devops',
+      'url': 'https://mcp.dev.azure.com/',
+      'transport': 'streamableHttp',
+      'authType': 'oauth',
+      'oauthClientId': 'app-2',
+      'oauth': {'authorizationUrl': 'https://auth.example/authorize-v2'},
+    });
+    expect(envelope['event'], isNot('error'));
+    final oauth = (await storedServer())['oauth'] as Map;
+    expect(oauth['clientId'], 'app-2');
+    expect(oauth['authUrl'], 'https://auth.example/authorize-v2');
   });
 
   test('an exported connector previews and saves back under the ref-free '

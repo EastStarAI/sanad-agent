@@ -327,9 +327,10 @@ mutation values.
 Stored credentials and omitted OAuth fields are inherited from the stored entry
 only while the connector identity is unchanged: resource address, stated token
 address, transport, and kind of sign-in must match. An omitted token address is
-inherited, while an explicitly null one is a change that detaches the
-credentials. A changed identity keeps the draft's own settings and the
-completion metadata it carries - a newly discovered token address, scopes,
+inherited; a stated address is compared using the parsed value, including legacy
+aliases. Explicitly clearing a stored address detaches the credentials. A changed
+identity keeps the draft's own settings and completion metadata - a newly
+discovered token address, scopes,
 expiry, and the fresh secret written by the completion - but never the stored
 references or grant state the draft omitted; references no other document names
 are cleaned after the write. The stored client identity and endpoints therefore
