@@ -116,6 +116,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       SessionCompactAdmission(
         owners: _compactingSessionOwners,
         isSessionBusy: isSessionBusy,
+        isControlledRestartDraining: () => _controlledRestartDraining,
         serializeOperation: _stopCoordinator.serializeSessionOperation,
         drainNextQueuedEvent: _drainNextQueuedEvent,
         executionState: () => persistedState?.executionState,
@@ -630,23 +631,11 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
 
   /// Stops all daemon-owned work before a controlled restart. Each session is
   /// stopped through [requestStop], so a subclass override still applies.
-  Future<void> requestStopAll({bool preserveInteractiveWaits = false}) async {
-    final sessionIds = <String>{
-      ..._busySessions,
-      ..._suspendedEvents.keys,
-      ..._queueCoordinator.sessionIds,
-      ..._turnExecutor.activeSessionIds,
-    };
-    await Future.wait(
-      sessionIds.map(
-        (sessionId) => requestStop(
-          sessionId,
-          forceEmitStopped: true,
-          preserveInteractiveWait: preserveInteractiveWaits,
-        ),
-      ),
-    );
-  }
+  Future<void> requestStopAll({bool preserveInteractiveWaits = false}) =>
+      _stopCoordinator.requestStopAll(
+        requestStop: requestStop,
+        preserveInteractiveWaits: preserveInteractiveWaits,
+      );
 
   /// Waits for running tool work to reach a durable restart-safe checkpoint.
   ///
@@ -656,8 +645,15 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   /// causing startup to classify the turn as an interrupted non-idempotent
   /// tool. A controlled restart therefore waits until every running/resuming
   /// durable owner is at a recognized checkpoint with no executing tools.
-  void beginControlledRestartDrain() =>
-      _restartManager.beginControlledRestartDrain();
+  /// Begins the controlled-restart drain and stops live manual compaction
+  /// owners through [requestStop], the same policy as Stop-all: the claimed row
+  /// is cancelled and the exact reservation settled before the checkpoint wait.
+  Future<void> beginControlledRestartDrain() async {
+    _restartManager.beginControlledRestartDrain();
+    for (final sessionId in _compactingSessionOwners.keys.toList()) {
+      await requestStop(sessionId);
+    }
+  }
 
   void cancelControlledRestartDrain() =>
       _restartManager.cancelControlledRestartDrain();

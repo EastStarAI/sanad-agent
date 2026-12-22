@@ -4,6 +4,7 @@ import 'package:crypto/crypto.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/runtime/pending_steer_send_now_coordinator.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
 import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
@@ -936,4 +937,105 @@ void main() {
       expect(delivered.toPayload()['attachments'], descriptors);
     },
   );
+
+  group('manual compaction pending rows across restart', () {
+    test(
+      'unpromoted manual pending row recovers as draft and is never injected',
+      () {
+        seedSession('session-manual-unpromoted');
+        runtime.pendingInputs.insertPending(
+          sessionId: 'session-manual-unpromoted',
+          requestId: 'req-manual-draft',
+          runId: 'cmp-manual-1',
+          generation: 0,
+          text: 'hold until compaction ends',
+          receivedAt: DateTime.utc(2026, 12, 22, 10),
+        );
+        runtime.executionSnapshots.updateSnapshot(
+          sessionId: 'session-manual-unpromoted',
+          state: SessionExecutionState.running,
+          requestId: 'cmp-req-1',
+          turnStartedAt: DateTime.utc(2026, 12, 22, 10),
+        );
+
+        final restarted = PersistedRuntimeStateRepository.fromState(state);
+        final outcomes = restarted.pendingInputs.reconcileAfterRestart();
+        final row = restarted.pendingInputs.find(
+          'session-manual-unpromoted',
+          'req-manual-draft',
+        )!;
+        expect(outcomes, hasLength(1));
+        expect(outcomes.single.recoveryReason, 'daemon_restart');
+        expect(outcomes.single.items.single.text, 'hold until compaction ends');
+        expect(row.state, PendingSteerState.recovered);
+        expect(
+          restarted.findQueuedWorkItems('session-manual-unpromoted'),
+          isEmpty,
+        );
+        expect(
+          restarted.findActiveWorkItem('session-manual-unpromoted'),
+          isNull,
+        );
+        expect(
+          state.db.select(
+            'SELECT * FROM messages WHERE session_id = ?',
+            ['session-manual-unpromoted'],
+          ),
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      'committed manual promoted batch restores as ordinary queued work once',
+      () {
+        seedSession('session-manual-promoted');
+        final inserted = runtime.pendingInputs.insertPending(
+          sessionId: 'session-manual-promoted',
+          requestId: 'req-manual-promoted',
+          runId: 'cmp-manual-2',
+          generation: 0,
+          text: 'run right after compaction',
+          receivedAt: DateTime.utc(2026, 12, 22, 10),
+        );
+        final coordinator = PendingSteerSendNowCoordinator(
+          state: state,
+          pendingInputs: runtime.pendingInputs,
+          workItems: runtime.workItems,
+          executionState: runtime.executionState,
+        );
+        final commit = coordinator.promote(
+          sessionId: 'session-manual-promoted',
+          messageId: inserted.messageId!,
+          commandRequestId: 'cmd-send-now-manual',
+          activeWorkItemIds: const [],
+          compactionCancelled: true,
+        );
+        expect(commit.promoted, isTrue);
+
+        final restarted = PersistedRuntimeStateRepository.fromState(state);
+        expect(restarted.pendingInputs.reconcileAfterRestart(), isEmpty);
+        final row = restarted.pendingInputs.find(
+          'session-manual-promoted',
+          'req-manual-promoted',
+        )!;
+        expect(row.state, PendingSteerState.delivered);
+        expect(
+          restarted.findActiveWorkItem('session-manual-promoted'),
+          isNull,
+        );
+        final queued = restarted.findQueuedWorkItems(
+          'session-manual-promoted',
+        );
+        expect(queued, hasLength(1));
+        expect(queued.single.workItemId, commit.dispatch!.workItemId);
+        expect(
+          restarted.executionSnapshots
+              .getSnapshot('session-manual-promoted')
+              .state,
+          SessionExecutionState.queued,
+        );
+      },
+    );
+  });
 }

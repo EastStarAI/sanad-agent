@@ -1028,6 +1028,21 @@ A mismatched or stale id leaves the notice, the reservation and the route
 unchanged. An automatic compaction inside a turn keeps the turn's owner, so its
 wait and banner remain the turn's.
 
+Restart reconciles the reservation instead of replaying it (619b1r). Startup
+first terminates orphaned `started` rows as `failed/interrupted`, then repairs a
+persisted `running`/`stopping` execution snapshot that has no durable active
+owner by recomputing it from durable work: a queued session keeps its queue and
+its ordinary turn restoration, a session with no work items returns to idle, and
+a snapshot still owned by a work item is left to normal recovery. A committed
+cancellation stays cancelled and a completed boundary is never rolled back; an
+unpromoted pending row recovers as a draft and a committed promoted batch
+restores once as queued work, whose claim keeps its single compaction bypass. A controlled restart drain rejects a new
+manual `/compact`, stops a live manual owner through the same Stop decision
+(cancelling its claimed row and settling the exact reservation), and
+`requestStopAll` includes reservations, so a session whose only owner is a
+manual compaction is stopped too; settlement is identity-exact and never clears
+a newer owner.
+
 Downgrade limit: an older Agent binary's status CHECK rejects `cancelled` rows,
 so there is no in-place downgrade. The migration widens the CHECK in place by a
 transactional table rebuild following SQLite's documented order (create the
