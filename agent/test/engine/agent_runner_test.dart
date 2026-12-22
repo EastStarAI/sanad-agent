@@ -2675,6 +2675,53 @@ void main() {
     );
 
     test(
+      'a promoted first step commits the pending steer before its only request',
+      () async {
+        final adapter = MockAdapter([
+          AgentResponse(
+            message: Message(role: MessageRole.assistant, content: 'First answer'),
+          ),
+          AgentResponse(
+            message: Message(
+              role: MessageRole.assistant,
+              content: 'Batch answer',
+            ),
+          ),
+        ]);
+        final runner = AgentRunner(adapter, registry, sessionManager);
+        await runner.streamMessage('First request').toList();
+
+        runner.armPromotedBatchContinuation();
+        runner.steerEvent(
+          'No click delivery',
+          requestId: 'steer-no-click-1',
+          receivedAt: DateTime.parse('2026-12-15T10:00:00Z'),
+          messageId: 'steer-message-no-click-1',
+          turnId: 'steer-turn-no-click-1',
+        );
+        await runner.streamMessage('Promoted batch root').toList();
+
+        expect(adapter.histories, hasLength(2), reason: 'no extra request');
+        final request = adapter.histories.last;
+        final delivered = request
+            .where((message) => message.content == 'No click delivery')
+            .toList();
+        expect(delivered, hasLength(1), reason: 'exactly once in the payload');
+        expect(delivered.single.role, MessageRole.user);
+        expect(delivered.single.metadata?['request_id'], 'steer-no-click-1');
+        final previousAnswer = request.firstWhere(
+          (message) => message.content == 'First answer',
+        );
+        expect(
+          previousAnswer.metadata?['superseded_by_steer'],
+          isNull,
+          reason: 'a post-compaction boundary is not a late steer',
+        );
+        expect(runner.steerCoordinator.hasPendingSteers, isFalse);
+      },
+    );
+
+    test(
       'requestStop discards a late provider tool call and prevents follow-up work',
       () async {
         final adapter = DelayedToolCallAdapter();

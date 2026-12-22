@@ -414,6 +414,24 @@ class RunnerStreamCoordinator {
       applyLeakInstruction,
     );
 
+    // A promoted batch continues after a cancelled compaction. Commit any
+    // buffered steer through the existing delivery transaction at this valid
+    // boundary before the single ordinary request, then rebuild the projection
+    // so it is carried exactly once instead of waiting through an answer.
+    if (_compaction.promotedBatchStep &&
+        host.steerCoordinator.hasPendingSteers &&
+        host.steerCoordinator.appendPendingSteersAsUserRows(
+              host.steerCallbacks,
+            ) >
+            0) {
+      effectiveHistory = continuation.withLeakInstruction(
+        await host.prepareProviderHistory(
+          runtimeSystemPrompt: runtimeSystemPrompt,
+        ),
+        applyLeakInstruction,
+      );
+    }
+
     // Streamed text is accumulated in growable buffers: a provider may emit
     // thousands of deltas per answer, and `+=` would copy the whole prefix on
     // every delta, inflating both the allocation rate and the retained heap.
@@ -693,6 +711,13 @@ class RunnerStreamCoordinator {
             refreshedRouting.model != previousModel;
         if (routeChanged) {
           finalizeMissingUnlessRecorded('route_failover');
+        }
+        if (host.steerCoordinator.hasPendingSteers) {
+          // A settled overflow compaction is a valid boundary: commit the
+          // buffered steer before the retry's projection is rebuilt.
+          host.steerCoordinator.appendPendingSteersAsUserRows(
+            host.steerCallbacks,
+          );
         }
         try {
           effectiveHistory = continuation.withLeakInstruction(

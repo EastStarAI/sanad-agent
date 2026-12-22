@@ -838,6 +838,45 @@ compaction:
     },
   );
 
+  test('a pending steer is never part of the summary payload', () async {
+    sessions.replaceMessages('session-preflight', [
+      Message(role: MessageRole.user, content: 'goal: summarize only history'),
+      for (var index = 0; index < 500; index++)
+        Message(
+          role: MessageRole.user,
+          content: 'large request $index ${'x' * 1_000}',
+        ),
+    ]);
+    final summarizer = _CapturingProviderSummarizer();
+    getIt.registerSingleton<CompactionCoordinator>(
+      CompactionCoordinator(
+        engine: ContextCompactionEngine(summarizer: summarizer),
+        boundaries: boundaries,
+        activation: CompactionActivationService(
+          boundaries: boundaries,
+          projectionRevisions: getIt<SessionProjectionRevisionRepository>(),
+        ),
+        projectionBuilder: getIt<ModelProjectionBuilder>(),
+      ),
+    );
+    runner.steerEvent(
+      'pending boundary text',
+      requestId: 'req-summary-boundary',
+    );
+
+    await runner.debugPrepareProviderHistory();
+
+    expect(summarizer.request, isNotNull);
+    expect(
+      summarizer.request!.baseProjection.any(
+        (message) => message.content?.contains('pending boundary text') ?? false,
+      ),
+      isFalse,
+      reason: 'the pending steer is committed after the summary, not into it',
+    );
+    expect(runner.steerCoordinator.hasPendingSteers, isTrue);
+  });
+
   group('Task 118 item 2: overflow path respects the per-run breaker', () {
     const overflowError = LlmHttpException(
       statusCode: 400,

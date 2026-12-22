@@ -1,8 +1,8 @@
 ---
 title: "619b1p: Runner continuation after a promoted batch — marker consumption, no compaction bounce, hard overflow, in-turn no-click delivery"
 status: "in progress"
-current_gate: "G4"
-remaining_estimate: "30%"
+current_gate: "G5"
+remaining_estimate: "15%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
 depends_on: "619b1s"
@@ -132,7 +132,7 @@ the expected reason before implementing.
 
 ### G4 — In-turn no-click delivery
 
-- [ ] **Red:** extend
+- [x] **Red:** extend
       `agent/test/engine/steer_coordinator_test.dart` and
       `agent/test/engine/runtime/runner_stream_coordinator_test.dart`: a
       pending steer is absent from the summary payload and present exactly once
@@ -142,10 +142,10 @@ the expected reason before implementing.
       retry; no extra request or fake tool row; a failed attempt retains the
       pending state; a late cancelled response never dispatches for the old run.
       It fails because the steer can wait through the next response.
-- [ ] **Implement:** the post-compaction safe-point commit with
+- [x] **Implement:** the post-compaction safe-point commit with
       `appendPendingSteersAsUserRows`.
-- [ ] **Green:** both files pass.
-- [ ] **Commit:** `feat(619b1p): deliver a no-click steer at the post-compaction boundary`.
+- [x] **Green:** both files pass.
+- [x] **Commit:** `feat(619b1p): deliver a no-click steer at the post-compaction boundary`.
 
 ### G5 — Documentation, verification, archive
 

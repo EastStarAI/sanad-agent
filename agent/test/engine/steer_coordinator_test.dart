@@ -232,6 +232,33 @@ void main() {
     expect(coordinator.snapshot().single.requestId, 'request-late-restore');
   });
 
+  test('post-compaction rows keep the completed assistant answer', () {
+    final coordinator = SteerCoordinator(sessionId: 'session-boundary');
+    coordinator.steerEvent(
+      'continue after compaction',
+      requestId: 'request-boundary',
+      receivedAt: DateTime.utc(2026, 12, 15),
+    );
+    final callbacks = _CapturingCallbacks(
+      initialHistory: [
+        Message(
+          role: MessageRole.assistant,
+          content: 'completed answer',
+          metadata: const {'existing': true},
+        ),
+      ],
+    );
+
+    expect(coordinator.appendPendingSteersAsUserRows(callbacks), 1);
+    expect(
+      callbacks.assistantSupersededAtCommit,
+      isFalse,
+      reason: 'the after-assistant supersession variant is not the boundary',
+    );
+    expect(callbacks.history.first.metadata, const {'existing': true});
+    expect(callbacks.history.last.content, 'continue after compaction');
+  });
+
   test(
     'ordinary steer delivery isolates a bad attachment steer from valid text '
     'and attachment steers',
