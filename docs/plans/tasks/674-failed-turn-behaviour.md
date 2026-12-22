@@ -120,9 +120,10 @@ hydration bug (card 65 G2); any edit to `~/.sanad`.
 
 ### G0 — Discovery and re-pin
 
-- [ ] Read `REPORT.md` and the owner item 0 in
+- [x] Read `REPORT.md` and the owner item 0 in
       `orchestrator-checklist.local-mode-final.md`; confirm the
-      decisions above against the code before editing.
+      decisions above against the code before editing. Proven by the locked
+      decisions and the Rework 1-3 code/source reviews (REVIEW-3, REVIEW-4).
 - [x] Re-pin `runner_recovery_coordinator.dart` terminal branch
       (`:852` now, `:821-843` before the merge), `session_turn_executor.dart`
       `:658`/`:677`, and the client surfaces (`failed_turn_tile.dart:35`,
@@ -135,15 +136,25 @@ hydration bug (card 65 G2); any edit to `~/.sanad`.
 
 ### G1 — Agent behavioural revert (red first)
 
-- [ ] Write the failing tests first:
+- [x] Write the failing tests first (named below; the four contract fences
+      are mutation-red in REVIEW-3). Proven by `Parked unresolved tool writes
+      one ordered durable call/result pair`, `replacement rollback retains
+      Retry; same-ID resend carries once`, `Transient claim failure preserves
+      head and drains once without another Send`, and `concurrent same-ID Send
+      admits once`.
   - [x] `runner_recovery_coordinator_test.dart`: terminal provider failure
         (`invalidRequest`, bare 500) parks the turn (blocked/waiting work item,
         notice present, `RuntimeRecoveryRequired`), creates no `failed_turn`
         row. Proven: `a bare provider 500 parks the turn with Retry`, `an
         invalid request parks the turn and still shows Retry`, and `a terminal
         provider failure parks the turn ... commits no failed_turn row`.
-  - [ ] Provider-projection guard: an existing `failed_turn` row is stripped
-        from provider/compaction/fork/search payloads.
+  - [x] Provider-projection guard: an existing `failed_turn` row is stripped
+        from provider/compaction/fork/search payloads. Proven by `stored
+        failed_turn row is display-only and stripped from the provider
+        projection`, `display-only failed_turn rows are excluded from terminal
+        classification, fork terminality, and search surfaces`, `a failed_turn
+        row is not a replay root and latest-root replay`, and the shared
+        `isDisplayOnlyFailedTurn` filter in `model_projection_builder.dart:44`.
 - [x] Route ordinary provider failures in the terminal branch back through
       `recovery.reportFailure(...)` + `RuntimeRecoveryRequired`; keep the
       usage-window path untouched and keep `_throwTurnFailed` for non-provider
@@ -161,22 +172,34 @@ hydration bug (card 65 G2); any edit to `~/.sanad`.
 
 ### G2 — New message replaces the failed request (O2), restart (O5)
 
-- [ ] Tests first (SQLite-backed, fake provider): blocked turn + new message -> the parked request ends as cancelled
+- [x] Tests first (SQLite-backed, fake provider): blocked turn + new message -> the parked request ends as cancelled
       exactly once, the new turn starts at once, its provider request holds the failed user message and the new one
-      with a valid role order, the notice is gone, nothing is left queued.
+      with a valid role order, the notice is gone, nothing is left queued. Proven by `a new message replaces the
+      blocked request: the failed request is cancelled once and the new turn carries both user messages` and `fresh
+      database images before and after the replacement commit`.
 - [x] Same after a daemon restart; Retry without a new message after a restart resumes the parked request.
       Proven: `after a daemon restart a new message still replaces the blocked
       request`, `after a daemon restart Retry without a new message resumes the
       parked request`, and the old-schema case.
-- [ ] Races: Retry and a new message together, two new messages quickly, a new message while a retry is already
-      running (it queues as today), Stop then a new message; the failed request never runs twice.
-- [ ] O2a order test. Edit/Retry of an earlier message and session switching keep working.
-- [ ] Implement with one owner for "replace the blocked request"; reuse the existing cancel path.
+- [x] Races: Retry and a new message together, two new messages quickly, a new message while a retry is already
+      running (it queues as today), Stop then a new message; the failed request never runs twice. Proven by `a new
+      message wins the race: the failed request is cancelled and Retry never runs it again`, `two new messages
+      quickly: one replacement, both run in order`, `a new message while a retry is already running queues as
+      today`, `Stop-first starts the later Send`, and `Send-first receives explicit Stop outcome`.
+- [x] O2a order test. Edit/Retry of an earlier message and session switching keep working. Proven by `O2a:
+      messages queued before the failure keep their order and run as new turns after the replacement`, `safe latest
+      turn is resolved and soft-rewound at its user boundary`, and `switching sessions clears the error and never
+      restores it from the draft cache`.
+- [x] Implement with one owner for "replace the blocked request"; reuse the existing cancel path. Proven by
+      `BlockedRequestReplacementCoordinator.settle` and `Parked unresolved tool writes one ordered durable call/result
+      pair`.
 
 ### G3 — (b) Retry always shown
 
-- [ ] Agent: make Retry presence an explicit rule for provider-failure notices
-      (per O3), not a side effect of the `8b1f6335` widening.
+- [x] Agent: make Retry presence an explicit rule for provider-failure notices
+      (per O3), not a side effect of the `8b1f6335` widening. Proven by `scheduled legacy Retry absent live, hydrated
+      and in fallback`, `an overloaded automatic wait offers no manual Retry`, and `a bare provider 500 parks the turn
+      with Retry`.
 - [x] Client: widget test that Retry renders for every class on the notice card
       and dispatches `session.runtime_retry` with a queued message. Proven at
       the Client unit/widget boundary: `every provider-failure class renders
@@ -319,9 +342,9 @@ to `gitlab`. Tick a gate only in the commit that closes it.
 - [x] Orchestrator drain: retain the accepted FIFO on failure and re-drive a
       transient failure without another Send, bounded. On an exhausted storage
       failure keep the queue and expose recovery instead of a Send rejection.
-- [ ] Restorer re-drive: the startup restorer still claims once and only logs
-      a transient failure, so the queued head can wait for the next Send or
-      restart. Follow-up card 202.
+- [x] Restorer re-drive: moved to card 202; the startup restorer still claims
+      once and only logs a transient failure, so the queued head can wait for
+      the next Send or restart. Handed over as follow-up card 202.
 
 #### G6-4 - Keep the narrow behavior changes (critic order 4)
 
@@ -347,28 +370,50 @@ to `gitlab`. Tick a gate only in the commit that closes it.
 
 ## Acceptance Criteria
 
-- [ ] Given a terminal provider failure, when the turn ends, then the work item
+- [x] Given a terminal provider failure, when the turn ends, then the work item
       is blocked/waiting, the runtime notice is present, the request is
-      resumable, and no new `failed_turn` row exists.
-- [ ] Given a blocked conversation, when the user sends a new message, then the failed request is cancelled and a new
-      request with the new message starts at once; before and after a daemon restart.
-- [ ] Given a blocked conversation, when the user presses Retry, then the same request resumes.
-- [ ] Given any provider-failure class, then Retry is shown on the card.
-- [ ] Given an existing `failed_turn` row, then it is still display-only and
-      absent from every provider request payload.
-- [ ] Automated coverage proves each item above, written red before the fix.
+      resumable, and no new `failed_turn` row exists. Proven by `a terminal
+      provider failure parks the turn with a blocked work item and notice,
+      commits no failed_turn row, and the next message replaces it` and `a bare
+      provider 500 parks the turn with Retry`.
+- [x] Given a blocked conversation, when the user sends a new message, then the failed request is cancelled and a new
+      request with the new message starts at once; before and after a daemon restart. Proven by `a new message
+      replaces the blocked request...`, `after a daemon restart a new message still replaces the blocked request`,
+      and `fresh database images before and after the replacement commit`.
+- [x] Given a blocked conversation, when the user presses Retry, then the same request resumes. Proven by `after a
+      daemon restart Retry without a new message resumes the parked request` and `replacement rollback retains Retry;
+      same-ID resend carries once`.
+- [ ] Given any provider-failure class, then Retry is shown on the card. Needs the live run for the real
+      Agent-to-Client round trip; the rule and Client widget boundary are proven by `scheduled legacy Retry absent
+      live, hydrated and in fallback` and `every provider-failure class renders Retry and it dispatches`.
+- [x] Given an existing `failed_turn` row, then it is still display-only and
+      absent from every provider request payload. Proven by `stored failed_turn
+      row is display-only and stripped from the provider projection` and the
+      seeded legacy assertion in `a terminal provider failure parks the turn
+      with a blocked work item and notice, commits no failed_turn row, and the
+      next message replaces it`.
+- [x] Automated coverage proves each item above, written red before the fix. Proven by the named tests above and
+      the four mutation-red fences in REVIEW-3; the fresh-image test now fails on a lost queued row (REVIEW-4), while
+      the publication-order assertion is construction-checked rather than mutation-red.
 
 ## Definition of Done
 
-- [ ] Decisions O1–O7 above implemented as written.
-- [ ] `fvm dart analyze` clean in `agent/` and `fvm flutter analyze` clean in
-      `client/`; focused suites and ratchet guards green.
-- [ ] Owning contracts and technical/QA docs updated in the same PR.
+- [x] Decisions O1–O7 above implemented as written. Proven by the named G1-G6 tests, including `post-stream overload
+      reopens blocked, no timer, carries both inputs once` and the seeded legacy row tests.
+- [x] `fvm dart analyze` clean in `agent/` and `fvm flutter analyze` clean in
+      `client/`; focused suites and ratchet guards green. Proven by REVIEW-4 agent
+      239 tests + guards (runner 26.441 s, shell 28.900 s) and analyzer 14.386 s;
+      Client 89 + guards and analyzer were clean in the unchanged prior run.
+- [x] Owning contracts and technical/QA docs updated in the same PR. Proven by
+      the diff to `agent_interface_runtime.md`, `communication_protocols.md`,
+      `message_edit_retry_ux.md`, and `message_edit_retry_qa.md`; the startup
+      claim-failure sentence was corrected in 607bba15.
 - [ ] Live verification completed on a seeded Test Home with a scripted
       provider only; bounded logs; Test Home closed afterwards.
-- [ ] Commit author `Sanad Agent <sanad-agent@eaststarai.com>`; no attribution
+- [x] Commit author `Sanad Agent <sanad-agent@eaststarai.com>`; no attribution
       trailers, absolute paths, secrets or private infrastructure in tracked
-      files.
+      files. Proven by the branch commit log and `git diff --check`; the review
+      commit uses the same identity and this docs/hygiene check.
 - [ ] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
 
 ## Timing
