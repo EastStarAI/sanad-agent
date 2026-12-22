@@ -129,6 +129,8 @@ failure shows nothing.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 30.3 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-279-restart-comes-back] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 9.4 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 120m vs 39.8m wall; lines 70 vs 455; weight 3 vs -; review rounds 1
