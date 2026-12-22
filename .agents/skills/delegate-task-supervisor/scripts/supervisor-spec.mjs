@@ -15,7 +15,7 @@ import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
 import { effectiveTaskArgs, fail, getArgValue } from './supervisor-core.mjs';
 import { normalizeCards, normalizeRole } from './supervisor-cards.mjs';
 import { canonicalWorkspace, identityFor } from './supervisor-registry.mjs';
-import { resolveRoleSkills, writeRoleSkills } from './supervisor-role-skills.mjs';
+import { parseRolesTable, resolveRoleSkills, writeRoleSkills } from './supervisor-role-skills.mjs';
 
 const SUPPORTED_IMPLEMENTERS = new Set(['opencode', 'agy', 'antigravity', 'sanad', 'claude']);
 export const SANAD_CLIENT_COMMAND = /^sanad-client(\.(exe|cmd|bat))?$/;
@@ -363,22 +363,18 @@ function validateTask(item, existingIds = new Set(), runContext = {}) {
 
   // The role's agreed skills: when the run names the coordinator's checklist,
   // every role task is resolved against its roles table and refused when the
-  // row cannot be honoured. The list is written into the brief the supervisor
-  // owns, once: a retry of the same spec replaces the section instead of
-  // stacking a second one.
+  // row cannot be honoured. Validation stays read-only: the list is recorded on
+  // the task and written into its brief by validateSpec after the whole batch
+  // is admitted.
   let roleSkills = null;
-  if (role && runContext.rolesFile) {
-    let rolesText;
-    try {
-      rolesText = readFileSync(runContext.rolesFile, 'utf8');
-    } catch (error) {
-      fail(`task ${item.id} cannot read the roles file: ${error.message}`);
+  if (role && runContext.roleRows) {
+    if (remoteDevice != null) {
+      fail(`task ${item.id} is remote: role skills are resolved on the caller's machine and are not supported for a sanad-client task; drop the role or the run's --roles-file`);
     }
     const home = customHome != null ? resolve(customHome) : null;
-    const resolved = resolveRoleSkills({ role, workspace, home, text: rolesText });
+    const resolved = resolveRoleSkills({ role, workspace, home, rows: runContext.roleRows });
     if (resolved.error) fail(`task ${item.id} ${resolved.error}`);
     roleSkills = resolved.skills;
-    if (briefPath) writeRoleSkills(briefPath, role, roleSkills);
   }
 
   return {
@@ -388,8 +384,8 @@ function validateTask(item, existingIds = new Set(), runContext = {}) {
     // The card hook's inputs: forwarded verbatim, never interpreted here.
     cards,
     role,
-    // Resolved from the roles table when the run names one; null otherwise.
-    roleSkills,
+    // Resolved from the roles table when the run names one; omitted otherwise.
+    ...(roleSkills ? { roleSkills } : {}),
     sourceRoot: item.sourceRoot != null ? resolve(item.sourceRoot) : null,
     home: customHome != null ? resolve(customHome) : null,
     spawnCwd,
@@ -422,10 +418,19 @@ export function validateSpec(raw, existingTasks = null, runContext = {}) {
   if (!raw || !Array.isArray(raw.tasks)) {
     fail('spec must contain a tasks array');
   }
+  // The table is read and parsed once per intake, never once per task.
+  let roleRows = null;
+  if (runContext.rolesFile) {
+    try {
+      roleRows = parseRolesTable(readFileSync(runContext.rolesFile, 'utf8'));
+    } catch (error) {
+      fail(`cannot read the roles file ${runContext.rolesFile}: ${error.message}`);
+    }
+  }
   const owners = new Map(Object.entries(existingTasks ?? {}));
   const ids = new Set(owners.keys());
-  return raw.tasks.map((item) => {
-    const task = validateTask(item, ids, runContext);
+  const tasks = raw.tasks.map((item) => {
+    const task = validateTask(item, ids, { roleRows });
     // A delta added to a run is where a copied spec bites: every task-specific
     // path must be reset. A whole `start` spec is composed deliberately (and
     // may share one checkout), so the guard applies only when a run already
@@ -437,6 +442,19 @@ export function validateSpec(raw, existingTasks = null, runContext = {}) {
     ids.add(task.id);
     return task;
   });
+  // Admission is complete: only now may a brief change, so a rejected
+  // submission (a later invalid task, or a path already owned by another task)
+  // leaves every brief byte for byte unchanged. The write replaces the
+  // generated section, so a retried submission stays idempotent.
+  for (const task of tasks) {
+    if (!task.roleSkills || !task.briefPath) continue;
+    try {
+      writeRoleSkills(task.briefPath, task.role, task.roleSkills);
+    } catch (error) {
+      fail(`task ${task.id} cannot write its role skills into the brief: ${error.message}`);
+    }
+  }
+  return tasks;
 }
 
 // A task owns its workspace/execution root and its artifact folder. The guard

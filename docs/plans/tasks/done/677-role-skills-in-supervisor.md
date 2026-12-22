@@ -106,6 +106,25 @@ honoured, and leaves runs without the option exactly as they are today.
       `Closed` and every other role keep today's behaviour.
 - [x] Tracker CLI tests green and committed; nothing installed, board untouched.
 
+### G1e - Review round 2 (coordinator decisions)
+
+- [x] Validation stays read-only: the brief is written only after every task of
+      the batch passed admission and path-ownership checks. Regression: a
+      rejected submission leaves the brief byte for byte unchanged.
+- [x] A malformed manifest (syntactically valid JSON, wrong shape) gives the same
+      one-line refusal; the missing-skill line also names the role.
+- [x] A remote task with `--roles-file` is refused with one clear line; the
+      boundary is documented in one sentence. No remote resolution.
+- [x] No separate timing-sensitive fixture: the start lifecycle test is dropped
+      and its unit-level parts are covered without a live supervisor; the whole
+      supervisor suite is green beside the other suites.
+- [x] Apply the reviewer's cuts: parse the table once per intake, resolve each
+      path once, sort once, private helpers, one place for the option contract,
+      no null fields when the option is not given; the module ends clearly below
+      187 lines.
+- [x] `continue` (including after compaction or with `--new-session`) does not
+      add the list; it stays the listed follow-up and the docs say so plainly.
+
 ### G2 - Verification and delivery
 
 - [x] Regenerate the bundled skills once at the end.
@@ -117,30 +136,30 @@ honoured, and leaves runs without the option exactly as they are today.
 
 ## Acceptance Criteria
 
-- [ ] Given a run started with `--roles-file` and a task naming role `writer`,
+- [x] Given a run started with `--roles-file` and a task naming role `writer`,
       when the spec enters the run, then the task's brief contains the role's
       skills once, each with a resolved path.
-- [ ] Given a roles row naming a skill that is installed nowhere the task can
+- [x] Given a roles row naming a skill that is installed nowhere the task can
       see, when the spec is submitted, then the supervisor refuses with one
       line naming the role, the skill, and where it looked.
-- [ ] Given a roles row that disagrees with the repository manifests, when the
+- [x] Given a roles row that disagrees with the repository manifests, when the
       spec is submitted, then the refusal names both lists.
-- [ ] Given no `--roles-file`, when a task with a role runs, then nothing new
+- [x] Given no `--roles-file`, when a task with a role runs, then nothing new
       happens and no brief is written.
-- [ ] Given the same spec submitted twice, then the brief keeps exactly one
+- [x] Given the same spec submitted twice, then the brief keeps exactly one
       role-skills section.
-- [ ] Given a `writer` started attempt on an `Owner Review` card, then the card
+- [x] Given a `writer` started attempt on an `Owner Review` card, then the card
       is `In Progress`; a `Closed` card and another role's `Owner Review` card
       do not move.
 
 ## Definition of Done
 
-- [ ] `node --test test/*_test.mjs` from the supervisor skill directory passes.
-- [ ] The bundled-skills Dart tests pass after regeneration.
-- [ ] The tracker CLI tests pass in its own repository.
-- [ ] Every changed skill and reference is updated in the same change.
-- [ ] No live supervisor, queue, or runtime was started, stopped, or signalled.
-- [ ] Task file and `docs/llms.txt` are consistent; landing moves this file to
+- [x] `node --test test/*_test.mjs` from the supervisor skill directory passes.
+- [x] The bundled-skills Dart tests pass after regeneration.
+- [x] The tracker CLI tests pass in its own repository.
+- [x] Every changed skill and reference is updated in the same change.
+- [x] No live supervisor, queue, or runtime was started, stopped, or signalled.
+- [x] Task file and `docs/llms.txt` are consistent; landing moves this file to
       `docs/plans/tasks/done/`.
 
 ## Timing

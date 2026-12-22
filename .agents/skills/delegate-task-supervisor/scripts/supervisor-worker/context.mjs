@@ -163,7 +163,7 @@ export function createWorkerContext(options) {
     finishedAt: null,
     code: startedCode,
     cardHook,
-    rolesFile,
+    ...(rolesFile ? { rolesFile } : {}),
     maxConcurrency: ctx.maxConcurrency,
     active: ctx.active,
     queuedStallMs: ctx.queuedStallMs,
