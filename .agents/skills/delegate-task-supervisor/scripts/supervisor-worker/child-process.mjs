@@ -16,13 +16,14 @@ import { spawn } from 'node:child_process';
 import { sleepSync } from '../supervisor-core.mjs';
 import { windowsBatchQuote } from '../supervisor-windows.mjs';
 
-// A worker with a declared task Home receives that Home in its environment as
-// well as through `--home`: `SANAD_HOME` names it, and an inherited
-// `SANAD_STATE_HOME` is removed so runtime state resolves inside the same Home
-// (the worktree Home model). Nothing the worker starts can then fall back to
-// the caller's Home, even before it parses `--home`.
+// A Sanad worker with a declared task Home receives that Home in its
+// environment as well as through `--home`: `SANAD_HOME` names it, and an
+// inherited `SANAD_STATE_HOME` is removed so runtime state resolves inside the
+// same Home (the worktree Home model). Nothing the worker starts can then fall
+// back to the caller's Home, even before it parses `--home`. A relay task's
+// Home only locates role skills, so it never changes the relay environment.
 export function taskEnvironment(task, baseEnv) {
-  if (!task.home) return baseEnv;
+  if (!task.home || task.implementer !== 'sanad') return baseEnv;
   const env = { ...baseEnv, SANAD_HOME: task.home };
   delete env.SANAD_STATE_HOME;
   return env;

@@ -34,9 +34,9 @@ Documentation-only changes to `.agents/skills/`; no product code.
 ## Gates
 
 ### G0 — Load the audit and the owner decisions (15 min)
-- [ ] Read `AUDIT.md` §1 and §5 completely.
-- [ ] Re-read the binding owner decisions above; no re-ask.
-- [ ] Confirm the files in scope exist and nothing outside them is needed for F-01 to F-11.
+- [-] Read `AUDIT.md` §1 and §5 completely.
+- [-] Re-read the binding owner decisions above; no re-ask.
+- [-] Confirm the files in scope exist and nothing outside them is needed for F-01 to F-11.
 
 ### G1 — Planner ↔ Coordinator (25 min)
 - [x] F-01: one owner for restoring a `Decision` card's prior status. Scope the Coordinator's "alone" to execution waits and state that the Planner restores only a shaping wait it set itself (or hand every restore to the Coordinator). The same rule appears once, with a pointer in the other skill.
@@ -88,3 +88,6 @@ Documentation-only changes to `.agents/skills/`; no product code.
 |---|---|---|---|---|---|
 
 Estimate vs actual: time -; lines -; weight -; review rounds -
+
+> Archived before the closed-gates guard. Items marked `[-]` were not ticked when this file was
+> archived; the mark records that, not that they were done.

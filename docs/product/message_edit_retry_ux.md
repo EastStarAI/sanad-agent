@@ -64,8 +64,17 @@ displayed when the final replay request is submitted.
 
 ## Failed turns
 
-A terminal provider or deterministic local failure closes the turn as a durable
-`failed_turn` card, not a blocked recovery notice. The daemon's message is the
+A terminal provider failure parks the request as a blocked recovery notice,
+not a `failed_turn` card: the notice offers Retry (alongside the class's other
+actions such as Change provider) and the parked request stays resumable.
+Sending a new message while it is parked replaces the failed request and starts
+the new turn carrying both prompts; Retry without a new message resumes the
+parked request instead, on the provider instance and model currently shown in
+the composer.
+
+A deterministic local failure (image capability, history projection,
+thinking-wire rejection, storage full) closes the turn as a durable
+`failed_turn` card. The daemon's message is the
 primary card text; an optional provider message appears as secondary labeled
 text and is never translated. Retry appears on the latest active root for
 every failure class and is never gated by the descriptor's retryable flag; it

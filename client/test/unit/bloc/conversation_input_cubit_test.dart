@@ -16,6 +16,7 @@ import 'package:sanad_client/features/conversations/domain/models/device_workspa
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_entry.dart';
@@ -441,6 +442,7 @@ void main() {
       'workspace_id': 'workspace-1',
       'message': 'hello',
       'context': null,
+      'provider_id': 'provider-1',
       'model': 'gpt-4o',
       'thinking_mode': 'precise',
       'intent': 'auto',
@@ -563,6 +565,40 @@ void main() {
         'provider_instance_id': null,
         'model_id': null,
       },
+    );
+  });
+
+  test('retryRuntimeNotice dispatches while a message is queued', () async {
+    const notice = RuntimeNotice(
+      sessionId: 'session-1',
+      requestId: 'req-queued',
+      status: 'blocked',
+      reason: 'invalid_request',
+      title: 'Invalid request',
+      actions: ['stop', 'changeProvider', 'retry'],
+    );
+
+    messagesCubit.emitState(
+      const SessionMessagesState().copyWith(
+        runtimeNotice: notice,
+        queuedMessages: [
+          CanonicalEvent(
+            id: 'queued-1',
+            kind: EventKind.userMessage,
+            text: 'queued message',
+            timestamp: DateTime(2026, 1, 1),
+          ),
+        ],
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    await inputCubit.retryRuntimeNotice();
+
+    expect(
+      conversationRepository.retriedRuntimeNotices.single['request_id'],
+      'req-queued',
+      reason: 'a queued message never hides the Retry action',
     );
   });
 
@@ -793,6 +829,179 @@ void main() {
     expect(inputCubit.state.nextMessageModel, 'old-model');
     expect(inputCubit.state.pendingNextMessageProviderId, isNull);
     expect(inputCubit.state.pendingNextMessageModel, isNull);
+  });
+
+  for (final status in ['blocked', 'waiting']) {
+    test('a model and thinking level picked during a $status notice reach the next message', () async {
+      final selectedSession = Session(
+        id: 'session-1',
+        title: 'Test Session',
+        deviceId: agent.id,
+        model: 'old-model',
+        modelProvider: 'old-provider',
+        createdAt: DateTime.now(),
+        updatedAt: DateTime.now(),
+      );
+      conversationRepository.seedSessions(agent, [selectedSession]);
+      await sessionCubit.selectSession(selectedSession);
+      await Future<void>.delayed(Duration.zero);
+      inputCubit.selectWorkspace(workspace);
+      await Future<void>.delayed(Duration.zero);
+
+      conversationRepository.setRuntimeNotice(
+        agent,
+        RuntimeNotice(
+          sessionId: 'session-1',
+          requestId: 'req-1',
+          status: status,
+          reason: 'provider_unavailable',
+          title: 'Provider stopped',
+          actions: const ['retry'],
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(inputCubit.state.runtimeNotice, isNotNull);
+
+      await inputCubit.selectModel(
+        scope: CapabilityValueScope.session,
+        providerId: 'provider-new',
+        model: 'model-new',
+      );
+      await inputCubit.selectThinkingMode(
+        scope: CapabilityValueScope.session,
+        thinkingMode: 'high',
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      await inputCubit.sendMessage('hello');
+
+      final sent = conversationRepository.sentMessageRequests.single;
+      expect(sent['provider_id'], 'provider-new');
+      expect(sent['model'], 'model-new');
+      expect(sent['thinking_mode'], 'high');
+    });
+  }
+
+  test('clearing the thinking level during a notice clears the shown level', () async {
+    final selectedSession = Session(
+      id: 'session-1',
+      title: 'Test Session',
+      deviceId: agent.id,
+      model: 'old-model',
+      modelProvider: 'old-provider',
+      createdAt: DateTime.now(),
+      updatedAt: DateTime.now(),
+    );
+    conversationRepository.seedSessions(agent, [selectedSession]);
+    await sessionCubit.selectSession(selectedSession);
+    await Future<void>.delayed(Duration.zero);
+
+    conversationRepository.setRuntimeNotice(
+      agent,
+      const RuntimeNotice(
+        sessionId: 'session-1',
+        requestId: 'req-1',
+        status: 'blocked',
+        reason: 'provider_unavailable',
+        title: 'Provider stopped',
+        actions: ['retry'],
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    await inputCubit.selectThinkingMode(
+      scope: CapabilityValueScope.session,
+      thinkingMode: 'high',
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(inputCubit.state.nextMessageThinkingMode, 'high');
+
+    await inputCubit.selectThinkingMode(
+      scope: CapabilityValueScope.session,
+      thinkingMode: null,
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(inputCubit.state.nextMessageThinkingMode, isNull);
+  });
+
+  test('the notice Retry carries the route shown after a pick', () async {
+    final selectedSession = Session(
+      id: 'session-1',
+      title: 'Test Session',
+      deviceId: agent.id,
+      model: 'old-model',
+      modelProvider: 'old-provider',
+      createdAt: DateTime.now(),
+      updatedAt: DateTime.now(),
+    );
+    conversationRepository.seedSessions(agent, [selectedSession]);
+    await sessionCubit.selectSession(selectedSession);
+    await Future<void>.delayed(Duration.zero);
+
+    conversationRepository.setRuntimeNotice(
+      agent,
+      const RuntimeNotice(
+        sessionId: 'session-1',
+        requestId: 'req-1',
+        status: 'blocked',
+        reason: 'provider_unavailable',
+        title: 'Provider stopped',
+        actions: ['retry'],
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    await inputCubit.selectModel(
+      scope: CapabilityValueScope.session,
+      providerId: 'provider-new',
+      model: 'model-new',
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(inputCubit.state.nextMessageProviderId, 'provider-new');
+    expect(inputCubit.state.nextMessageModel, 'model-new');
+
+    await inputCubit.retryRuntimeNotice();
+
+    expect(
+      conversationRepository.retriedRuntimeNotices.single,
+      {
+        'device_id': agent.id,
+        'session_id': 'session-1',
+        'request_id': 'req-1',
+        'provider_instance_id': 'provider-new',
+        'model_id': 'model-new',
+      },
+    );
+  });
+
+  test('a model picked without a runtime notice still reaches the next message', () async {
+    final selectedSession = Session(
+      id: 'session-1',
+      title: 'Test Session',
+      deviceId: agent.id,
+      model: 'old-model',
+      modelProvider: 'old-provider',
+      createdAt: DateTime.now(),
+      updatedAt: DateTime.now(),
+    );
+    conversationRepository.seedSessions(agent, [selectedSession]);
+    await sessionCubit.selectSession(selectedSession);
+    await Future<void>.delayed(Duration.zero);
+    inputCubit.selectWorkspace(workspace);
+    await Future<void>.delayed(Duration.zero);
+
+    await inputCubit.selectModel(
+      scope: CapabilityValueScope.session,
+      providerId: 'provider-new',
+      model: 'model-new',
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    await inputCubit.sendMessage('hello');
+
+    expect(conversationRepository.sentMessageRequests.single['provider_id'], 'provider-new');
+    expect(conversationRepository.sentMessageRequests.single['model'], 'model-new');
   });
 
   test('blocks sending when a workspace is required but not selected', () async {

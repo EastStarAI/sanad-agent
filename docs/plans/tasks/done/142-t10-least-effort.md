@@ -116,9 +116,9 @@ never duplicated.
 ## Gates
 
 ### G0 — Discovery evidence and task file (15m)
-- [ ] Similar-skill adopt/adapt/ignore summary recorded above (D34, complete —
+- [-] Similar-skill adopt/adapt/ignore summary recorded above (D34, complete —
       no repeat survey).
-- [ ] Branch cut from `plan/142-agentic-workflow`; this task file committed at
+- [-] Branch cut from `plan/142-agentic-workflow`; this task file committed at
       `docs/plans/tasks/142-t10-least-effort.md` in the §2 format, including the
       summary.
 
@@ -184,7 +184,7 @@ never duplicated.
       week without branches; cite the inspected commit, never pin; coordinator
       approval outside the list); indexed in `docs/operations/MOC.md` and
       `docs/llms.txt`.
-- [ ] Inventory the exact grounding and resolver lines that still state or enforce
+- [-] Inventory the exact grounding and resolver lines that still state or enforce
       pinning (`sanad-reference-grounding/SKILL.md`,
       `references/evidence-packet-authoring.md` §2.5/§3/§5,
       `scripts/resolve_packet.sh`, `sanad-orchestrator` §4 "Reference first") and
@@ -376,3 +376,6 @@ never duplicated.
 | r2-3 SHOULD-FIX — resolver "automated fixture tests" | Resolver coverage is recorded scratch-fixture command evidence under `$TMPDIR` (three scenarios, fixture deleted at gate end) in G3/Acceptance; automated coverage stays only for the bundled generator (`generate_bundled_skills_test.dart` + `--check`). |
 | r2-4 SHOULD-FIX — G3 over-full gate | Split into G3 — Resolver correction and grounding doctrine (30m) and G4 — `sanad-orchestrator` amendments and regeneration (25m); old G4/G5 renumbered G5/G6; time boxes 15+25+15+30+25+20+15 = 2h25m (`estimate_time` updated). |
 | r2-5 NIT — recipe location unnamed | Recipe lives in the skills section of `docs/agent_engine/capability_runtime.md`; the manifest entry and orchestrator directive point to it; no other doc repeats the command. |
+
+> Archived before the closed-gates guard. Items marked `[-]` were not ticked when this file was
+> archived; the mark records that, not that they were done.

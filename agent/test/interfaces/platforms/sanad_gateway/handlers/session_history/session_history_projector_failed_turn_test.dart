@@ -1,8 +1,10 @@
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/evolution/compaction/model_context_projection.dart';
 import 'package:sanad_agent/evolution/compaction/model_projection_builder.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
+import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/session_db.dart';
 import 'package:sanad_agent/evolution/db/session_history_revision_repository.dart';
@@ -195,6 +197,119 @@ void main() {
       expect(
         projection.conversationMessages.map((message) => message.content),
         containsAll(<String>['Run it', 'Recovered answer']),
+      );
+    },
+  );
+
+  test(
+    'hydrated partial plus notice, no final answer, ordered provider context',
+    () {
+      final state = AgentStateDatabase.inMemory();
+      final sessions = SessionDB.fromState(state);
+      final boundaries = CompactionBoundaryRepository(
+        state,
+        SessionHistoryRevisionRepository(state),
+      );
+      final runtime = PersistedRuntimeStateRepository.fromState(state);
+      addTearDown(() {
+        sessions.dispose();
+        state.dispose();
+      });
+      final now = DateTime.utc(2026, 12, 17, 10);
+      sessions.saveSession(
+        SessionState(
+          sessionId: 'session-1',
+          model: 'model-1',
+          createdAt: now,
+          updatedAt: now,
+          lastUserMessageAt: now,
+        ),
+      );
+      sessions.replaceMessages('session-1', [
+        Message(role: MessageRole.user, content: 'Run it'),
+        Message(
+          role: MessageRole.assistant,
+          content: '',
+          toolCalls: [
+            ToolCall(id: 'call-1', name: 'shell_execute', arguments: const {}),
+          ],
+        ),
+        Message(
+          role: MessageRole.tool,
+          content: 'tool output',
+          toolCallId: 'call-1',
+        ),
+        Message(
+          role: MessageRole.assistant,
+          content: 'partial answer',
+          metadata: const {'interrupted': true, 'run_id': 'run-1'},
+        ),
+      ]);
+      runtime.upsertNotice(
+        sessionId: 'session-1',
+        requestId: 'req-1',
+        runId: 'run-1',
+        status: 'blocked',
+        reason: 'overloaded',
+        title: 'Provider overloaded',
+        message: 'The provider overloaded after streaming.',
+        actions: const ['stop', 'retry', 'changeProvider'],
+      );
+
+      final stored = sessions.getMessages('session-1');
+      final partial = stored.last;
+      expect(
+        TerminalAssistantClassifier.isTerminal(partial, next: null),
+        isFalse,
+        reason: 'hydrated interrupted text is never the final answer',
+      );
+
+      final projection = const SessionHistoryProjector(
+        toolCallOriginLookup: _noToolOrigin,
+      ).project(
+        sessionId: 'session-1',
+        persistedMessages: [
+          for (var i = 0; i < stored.length; i++)
+            PersistedMessage(rowId: i + 1, message: stored[i]),
+        ],
+        followingMessage: null,
+        baseTime: now,
+        sessionMetadata: null,
+        activeContinuation: const {},
+      );
+      expect(
+        projection.messages.where((row) => row['type'] == 'final_answer'),
+        isEmpty,
+        reason: 'a partial plus a notice has no final answer',
+      );
+
+      final provider = ModelProjectionBuilder(
+        sessions: sessions,
+        boundaries: boundaries,
+      ).buildForSession('session-1').conversationMessages;
+      final contents = [
+        for (final message in provider)
+          if ((message.content ?? '').isNotEmpty) message.content!,
+      ];
+      expect(contents, ['Run it', 'tool output', 'partial answer']);
+      final toolIndex = provider.indexWhere(
+        (message) => message.role == MessageRole.tool,
+      );
+      final callIndex = provider.indexWhere(
+        (message) =>
+            message.role == MessageRole.assistant &&
+            (message.toolCalls ?? const <ToolCall>[]).isNotEmpty,
+      );
+      final partialIndex = provider.indexWhere(
+        (message) => message.content == 'partial answer',
+      );
+      expect(callIndex, isNonNegative);
+      expect(toolIndex, greaterThan(callIndex));
+      expect(partialIndex, greaterThan(toolIndex));
+      expect(
+        contents.where((text) => text == 'partial answer'),
+        hasLength(1),
+        reason: 'the partial is carried exactly once',
       );
     },
   );

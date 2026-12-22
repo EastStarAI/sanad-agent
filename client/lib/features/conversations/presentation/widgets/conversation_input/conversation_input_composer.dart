@@ -99,6 +99,7 @@ class ConversationInputComposer extends StatelessWidget {
           children: [
             if (inputSlice.runtimeNotice != null) ...[
               RuntimeNoticeCard(
+                key: const Key('runtime_notice_card'),
                 notice: inputSlice.runtimeNotice!,
                 borderColor: borderColor,
                 inputBgColor: inputBgColor,

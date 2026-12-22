@@ -2,7 +2,9 @@ import 'dart:convert';
 
 import 'package:sqlite3/sqlite3.dart';
 
+import '../agent_state_database.dart';
 import '../persisted_runtime_state_repository.dart';
+import '../sqlite_transaction.dart';
 
 /// Notice persistence and hydration for the
 /// `session_runtime_notices` table — the durable mirror of the active
@@ -37,7 +39,10 @@ class RuntimeNoticeRepository {
     DateTime? createdAt,
   }) {
     final now = DateTime.now().toUtc().toIso8601String();
-    _db.execute(
+    // Joins an aggregate transaction when one is open; otherwise this is a
+    // write boundary of its own with the shared bounded BEGIN retry.
+    SqliteTransaction.joinOrRun(_db, () {
+      _db.execute(
       '''
       INSERT INTO session_runtime_notices (
         session_id, request_id, run_id, status, reason, severity,
@@ -84,12 +89,15 @@ class RuntimeNoticeRepository {
         jsonEncode(actions),
         createdAt?.toUtc().toIso8601String() ?? now,
         now,
-      ],
-    );
+      ]);
+    });
   }
 
-  PersistedRuntimeNotice? findNotice(String sessionId) {
-    final rows = _db.select(
+  PersistedRuntimeNotice? findNotice(
+    String sessionId, {
+    AgentStateTransaction? transaction,
+  }) {
+    final rows = (transaction?.db ?? _db).select(
       'SELECT * FROM session_runtime_notices WHERE session_id = ?',
       [sessionId],
     );
@@ -109,8 +117,11 @@ class RuntimeNoticeRepository {
 
   /// Deletes the active notice for [sessionId].
   void deleteNotice(String sessionId) {
-    _db.execute('DELETE FROM session_runtime_notices WHERE session_id = ?', [
-      sessionId,
-    ]);
+    SqliteTransaction.joinOrRun(_db, () {
+      _db.execute(
+        'DELETE FROM session_runtime_notices WHERE session_id = ?',
+        [sessionId],
+      );
+    });
   }
 }

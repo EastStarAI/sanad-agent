@@ -3131,20 +3131,28 @@ Use the review skill.''',
       await cancelStarted.future;
       await Future<void>.delayed(Duration.zero);
 
-      await orchestrator.handleEvent(
+      final sendB = orchestrator.handleEvent(
         GatewayEvent(
           sessionId: 'session-stop-generation',
           platformId: 'test-platform',
           message: Message(role: MessageRole.user, content: 'Request B'),
         ),
       );
+      var sendCompleted = false;
+      unawaited(sendB.then((_) => sendCompleted = true));
+      await Future<void>.delayed(Duration.zero);
+      // The Stop owns the shared chain until its cancellation settles, so B is
+      // neither admitted nor started while it is pending.
+      expect(sendCompleted, isFalse);
+      expect(callCount, 1);
       expect(
-        orchestrator.getQueuedEvents('session-stop-generation'),
-        hasLength(1),
+        responses.where((response) => response.message.content == 'Response B'),
+        isEmpty,
       );
 
       releaseCancellation.complete();
       await stopFuture;
+      await sendB;
       await Future<void>.delayed(const Duration(milliseconds: 20));
 
       await lateReasoningFromA('Late reasoning from A');
@@ -3180,6 +3188,104 @@ Use the review skill.''',
         ),
         isEmpty,
       );
+    },
+  );
+
+  test(
+    'a never-settling cancellation still hands off B at the bounded stop deadline',
+    () async {
+      final orchestrator = SessionRunOrchestrator(
+        runStopCleanupTimeout: const Duration(milliseconds: 50),
+      );
+      final cancelStarted = Completer<void>();
+      final neverSettles = Completer<void>();
+      final firstListening = Completer<void>();
+      final firstController = StreamController<String>(
+        onListen: firstListening.complete,
+        onCancel: () {
+          cancelStarted.complete();
+          return neverSettles.future;
+        },
+      );
+      addTearDown(() async {
+        if (!firstController.isClosed) await firstController.close();
+      });
+
+      var callCount = 0;
+      when(
+        mockAgentRunner.streamMessage(
+          any,
+          runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
+          providerId: anyNamed('providerId'),
+          model: anyNamed('model'),
+          thinkingMode: anyNamed('thinkingMode'),
+          receivedAt: anyNamed('receivedAt'),
+          onToolEvent: anyNamed('onToolEvent'),
+          onSteerContinuation: anyNamed('onSteerContinuation'),
+          onThoughtDelta: anyNamed('onThoughtDelta'),
+          onReasoningDelta: anyNamed('onReasoningDelta'),
+        ),
+      ).thenAnswer((invocation) async* {
+        final content = invocation.positionalArguments.first?.toString() ?? '';
+        await commitMockRoot(content);
+        if (callCount++ == 0) {
+          yield* firstController.stream;
+          return;
+        }
+        yield 'Response B';
+      });
+
+      final responses = <GatewayResponse>[];
+      final responseSubscription = orchestrator.responses.listen(responses.add);
+      addTearDown(responseSubscription.cancel);
+
+      unawaited(
+        orchestrator.handleEvent(
+          GatewayEvent(
+            sessionId: 'session-stop-deadline',
+            platformId: 'test-platform',
+            message: Message(role: MessageRole.user, content: 'Request A'),
+          ),
+        ),
+      );
+      await firstListening.future;
+
+      final stopFuture = orchestrator.requestStop('session-stop-deadline');
+      await cancelStarted.future;
+
+      final sendB = orchestrator.handleEvent(
+        GatewayEvent(
+          sessionId: 'session-stop-deadline',
+          platformId: 'test-platform',
+          message: Message(role: MessageRole.user, content: 'Request B'),
+        ),
+      );
+      var sendCompleted = false;
+      unawaited(sendB.then((_) => sendCompleted = true));
+      await Future<void>.delayed(Duration.zero);
+      expect(sendCompleted, isFalse, reason: 'B waits on the Stop chain');
+      expect(callCount, 1);
+
+      // Past the stop cleanup deadline the bounded Stop releases the chain
+      // even though the cancellation never settled.
+      await Future<void>.delayed(const Duration(milliseconds: 150));
+      await stopFuture;
+      await sendB;
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(callCount, 2, reason: 'B starts exactly once');
+      expect(
+        responses
+            .where((response) => response.message.content == 'Response B')
+            .map((response) => response.runId)
+            .toSet(),
+        hasLength(1),
+      );
+
+      // A late settlement starts nothing.
+      neverSettles.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(callCount, 2);
     },
   );
 

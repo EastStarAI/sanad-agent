@@ -480,12 +480,12 @@ so work proceeds as planned.
       `docs/plans/tasks/done/`.
 
 ## Acceptance Criteria
-- [ ] Given the manifest row, when T10's recipe runs in a fresh Home, then the tag resolves
+- [-] Given the manifest row, when T10's recipe runs in a fresh Home, then the tag resolves
       to the recorded commit, provenance records source/commit/sub-path/verdict and
       `license_files`, the unmodified upstream skill tree and all three legal files from the
       same commit are present beside the skill, and nothing Graphify is tracked as an
       upstream copy or bundled. (Fixture proof in G3; live run is coordinator verification.)
-- [ ] Given a fresh task worktree cut from a parent whose exact checkout has a current
+- [-] Given a fresh task worktree cut from a parent whose exact checkout has a current
       graph, when a role in the `roles` record starts work, then it resolves/loads the
       wrapper and project-local guide, refuses symlinked/redirected artifacts, copies that
       parent graph into a fresh destination with the guarded copy (APFS clone where
@@ -495,34 +495,37 @@ so work proceeds as planned.
       when the parent has no graph or its graph is not current, it builds its own graph with
       `graphify extract . --code-only`, never copies another branch's or an older graph, and
       does not treat extraction as refresh proof.
-- [ ] Given a missing or wrong-version CLI, when a role starts, then the wrapper uses a
+- [-] Given a missing or wrong-version CLI, when a role starts, then the wrapper uses a
       verified exact-version executable or atomically builds the project-local
       `<sanad root>/refrence_projects/.tools/graphify-venv` with `python3 -m venv` + pinned
       `pip install 'graphifyy==0.9.131'`, verifies `graphify --version`, and proceeds using
       that executable; exact match is a no-op; a failed or still-wrong install removes the
       temp dir, records the reason, and uses direct source search without a stale query; no
       unpinned upgrade, `graphify install`, or user-home Graphify file occurs.
-- [ ] Given a missing project-local upstream guide, when a role starts, then the wrapper
+- [-] Given a missing project-local upstream guide, when a role starts, then the wrapper
       records the missing prerequisite with T10's recipe pointer, does not run
       `graphify install` or use another checkout's copy, creates nothing under the user's
       home, and continues with direct source search.
-- [ ] Given a failed or unverifiable refresh, when the role would query the graph, then it
+- [-] Given a failed or unverifiable refresh, when the role would query the graph, then it
       records the reason, does not run extraction over the failed refresh, and queries
       nothing; source and tests decide.
-- [ ] Given the repository after the change, when active text is scanned, then `AGENTS.md`
+- [-] Given the repository after the change, when active text is scanned, then `AGENTS.md`
       has no graphify section, only the small wrapper is tracked under
       `.agents/skills/graphify/`, no upstream skill files or router exist there, and the
       wrapper carries the Sanad rules and project-local guide pointer.
-- [ ] Automated coverage: focused scoped-installer tests for declared legal files, the
+- [-] Automated coverage: focused scoped-installer tests for declared legal files, the
       existing focused bundled-skill generator test and `--check` for the orchestrator edit,
       and shared resolver syntax/output check; no new suite for deleted files or Markdown
       wording.
 
 ## Definition of Done
-- [ ] Gate evidence exists for G0–G5 with pass/open recorded per gate, no duplicate command
+- [-] Gate evidence exists for G0–G5 with pass/open recorded per gate, no duplicate command
       lists here.
-- [ ] Only `sanad-orchestrator` (bundled) required regeneration; artifact and focused test
+- [-] Only `sanad-orchestrator` (bundled) required regeneration; artifact and focused test
       in the same commit; CI bundled `--check` green.
-- [ ] Owning docs updated only where needed (`docs/llms.txt`, task file); historical plans
+- [-] Owning docs updated only where needed (`docs/llms.txt`, task file); historical plans
       untouched; no tracked upstream copy, router, or AGENTS.md graphify text.
-- [ ] Task plan moved to `docs/plans/tasks/done/`.
+- [-] Task plan moved to `docs/plans/tasks/done/`.
+
+> Archived before the closed-gates guard. Items marked `[-]` were not ticked when this file was
+> archived; the mark records that, not that they were done.
