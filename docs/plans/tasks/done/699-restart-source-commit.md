@@ -120,6 +120,9 @@ Round 2 gates:
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 22.1 | 5.1 | rework round | 2 attempts; route terminal-only |
+| reviewer r1 [review-245-restart-source-commit] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 2.3 | 0.0 | - | route terminal-only |
+| reviewer r2 [review-245-restart-source-commit] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 1.7 | 11.7 | seat wait, rework round | route terminal-only; seat wait 1.5m; rework round 10.1m |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 60m vs 30.8m wall; lines 55 vs 339; weight 3 vs -; review rounds 2
