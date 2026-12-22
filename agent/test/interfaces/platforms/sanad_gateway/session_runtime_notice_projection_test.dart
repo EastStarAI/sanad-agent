@@ -101,7 +101,7 @@ void main() {
       actions: [
         'stop',
         if (storedRetry) 'retry',
-        'changeProvider',
+        'change_provider',
       ],
     );
   }
@@ -195,7 +195,7 @@ void main() {
     expect(notice['retry_budget'], 3);
     expect(
       (notice['actions'] as List).toSet(),
-      containsAll(<String>{'stop', 'retry', 'changeProvider'}),
+      equals(<String>{'stop', 'retry', 'change_provider'}),
       reason: 'a parked failure keeps Retry',
     );
 
