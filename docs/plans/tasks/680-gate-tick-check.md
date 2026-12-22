@@ -47,9 +47,9 @@ line. Older done files stay unchecked history.
 - [x] Write this task file.
 
 ### G1 — Check and its test
-- [ ] Write `scripts/ci/test_done_gates.sh` first and record it failing with no checker.
-- [ ] Implement `scripts/ci/check_done_gates.rb`.
-- [ ] The test proves: a moved file with an open gate fails naming the file and line; ticking the gate passes; moving the file back passes; modifying an old done file with open gates passes; an item inside a fenced block is not a gate; a newly added done file with an open gate fails.
+- [x] Write `scripts/ci/test_done_gates.sh` first and record it failing with no checker (`done-gate test: the current archive should pass`, exit 1).
+- [x] Implement `scripts/ci/check_done_gates.rb`.
+- [x] The test proves: a moved file with an open gate fails naming the file and line; ticking the gate passes; moving the file back passes; modifying an old done file with open gates passes; an item inside a fenced block is not a gate; a newly added done file with an open gate fails.
 
 ### G2 — Registration and documentation
 - [ ] Register the checker and its test in `testQueueDocsGovernanceCommands()`.
