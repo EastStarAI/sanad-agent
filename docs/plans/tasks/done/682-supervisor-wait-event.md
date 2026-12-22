@@ -1,7 +1,7 @@
 ---
 title: "Task 682 — One supervisor event for a long provider wait, per-attempt model"
 description: "Cards 198 and 199: journal exactly one actionable provider_wait event when a task waits out a provider usage window, and read each attempt's stored route in the timing report instead of the shared result.json."
-status: in_progress
+status: done
 base_branch: main
 merge_into: main
 size: M
