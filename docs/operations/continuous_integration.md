@@ -151,6 +151,25 @@ in its duplicate group. `scripts/ci/test_plan_numbers.sh` proves the duplicate
 failure, the letter-suffix and non-numeric passes, the real tree, and the
 archive exemption, so a renumbering cannot reintroduce a collision.
 
+### Archived plan gate guard
+
+A task file is finished when its gates are closed, so the `done/` archive may
+not gain an unfinished plan. The `Validate docs and governance` lane runs
+`scripts/ci/check_done_gates.rb`, which selects only the files this branch
+added or moved into `docs/plans/tasks/done/` (`git diff --diff-filter=AR`
+against the merge base with `main`) and rejects any remaining `- [ ]` gate with
+one runner annotation per open line naming the file. Older done files are
+recorded history: modifying or renaming one inside the archive is not a
+failure, and a `- [ ]` inside a fenced code block is an example, not a gate.
+The base ref reuses the existing
+sources: `BASE_SHA` from the pull-request or merge-group payload in CI (the
+job checks out full history like `classify` and `history`), and local `main`
+(fallback `origin/main`) in the queue candidate and on a developer machine.
+`scripts/ci/test_done_gates.sh` walks one fixture branch through the failure,
+the ticked and moved-back passes, the old-file exemption, the fenced example,
+and a newly added file, so the guard cannot silently stop selecting the moved
+file.
+
 ### Supervisor Skill Tests
 
 `.agents/skills/delegate-task-supervisor/` is Node code, so no Dart lane can
