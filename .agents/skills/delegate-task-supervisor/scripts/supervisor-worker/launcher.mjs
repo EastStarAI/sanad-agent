@@ -17,7 +17,7 @@
 import { closeSync, existsSync, openSync, readFileSync } from 'node:fs';
 
 import { TERMINAL_STATUSES } from '../supervisor-events.mjs';
-import { parseIsoMillis, readResultDigest, writeJsonAtomic } from '../supervisor-core.mjs';
+import { parseIsoMillis, readResultDigest, startAfterVerdict, writeJsonAtomic } from '../supervisor-core.mjs';
 import { startCardHook } from '../supervisor-cards.mjs';
 import { recordIdentity } from '../supervisor-registry.mjs';
 import { planLaunchRetry } from '../supervisor-retry.mjs';
@@ -206,6 +206,9 @@ function lastDiagnosticLine(path) {
 
   const finishTask = (task, code, signal, launchError = null) => {
     if (ctx.settled.has(task.id)) return;
+    // Handed over: the next supervisor owns every verdict, so an exit arriving
+    // now must not re-follow, re-settle, or launch anything.
+    if (ctx.handingOver) return;
     // Exit 78 is the CLI's daemon-health pre-check: the spawn never reached a
     // turn, so relaunching it is a launch repair instead of a task failure. The
     // attempt is recorded and journaled, and the task returns to the queue for
@@ -530,14 +533,29 @@ function lastDiagnosticLine(path) {
   };
 
   function launchAvailable() {
+    if (ctx.handingOver) return;
     for (const task of ctx.taskList) {
-      if (ctx.active >= ctx.maxConcurrency) break;
       const taskState = ctx.manifest.tasks[task.id];
       if (taskState && taskState.status === 'queued' && !ctx.settled.has(task.id)) {
         // A task waiting out its launch backoff is not ready yet; starting it
         // early would turn every other settlement into a retry bypass.
         const retryAt = parseIsoMillis(taskState.launchRetryAt);
         if (retryAt != null && retryAt > clockNowMs()) continue;
+        if (task.startAfter) {
+          const verdict = startAfterVerdict(ctx.manifest, task.startAfter);
+          if (!verdict.ready) {
+            const attempt = ctx.manifest.tasks[task.startAfter]?.attempt ?? 1;
+            const marker = `${attempt}:${taskState.attempt ?? 1}`;
+            if (verdict.reason && taskState.startAfterWarned !== marker) {
+              taskState.startAfterWarned = marker;
+              ctx.notice(task, 'start_after_unmet', {
+                startAfter: task.startAfter, reason: verdict.reason, prerequisiteAttempt: attempt,
+              });
+            }
+            continue;
+          }
+        }
+        if (ctx.active >= ctx.maxConcurrency) continue;
         launchTask(task);
       }
     }

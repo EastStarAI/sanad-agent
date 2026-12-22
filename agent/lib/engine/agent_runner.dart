@@ -1222,9 +1222,8 @@ class AgentRunner with ModelStepImagePreparationHost
           finalizeMissing('no_provider_usage');
           rethrow;
         }
-        if (provider != null) {
-          attemptsByProviderInstanceId[provider] = providerAttempt + 1;
-        }
+        _recoveryCoordinator.recordProviderAttempt(
+            attemptsByProviderInstanceId, provider, providerAttempt);
         final refreshedRouting = _turnRoute.resolveTurnRouting();
         final routeChanged =
             refreshedRouting.providerId != previousProvider ||

@@ -28,6 +28,12 @@ import 'package:sanad_client/features/voice/domain/services/voice_stream_service
 import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_cubit.dart';
 import 'package:sanad_client/infrastructure/local_tools/local_tool_runtime_service.dart';
 import 'package:sanad_client/infrastructure/socket/sanad_socket_service.dart';
+import 'package:sanad_client/features/notifications/application/notification_platform_readiness.dart';
+import 'package:sanad_client/features/notifications/application/notification_presence_store.dart';
+import 'package:sanad_client/features/notifications/application/web_push_subscription_service.dart';
+import 'package:sanad_client/features/notifications/data/notification_preferences_store.dart';
+import 'package:sanad_client/features/notifications/domain/models/notification_platform_adapter.dart';
+import 'package:sanad_client/features/notifications/presentation/bloc/notification_settings_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/features/client_cli/presentation/bloc/client_cli_cubit.dart';
 import 'package:sanad_client/features/client_cli/domain/client_cli_platform.dart';
@@ -63,6 +69,7 @@ class AppProviders extends StatelessWidget {
     final agentCommandHandler = appState.agentCommandHandler;
     final logStore = appState.logStore;
     final connectionCoordinator = getIt<DeviceConnectionCoordinator>();
+    final notificationPresence = getIt<NotificationPresenceStore>();
 
     return MultiBlocProvider(
       providers: [
@@ -73,7 +80,45 @@ class AppProviders extends StatelessWidget {
           ),
         ),
         BlocProvider(create: (_) => ThemeCubit(initialTheme)),
-        BlocProvider(create: (_) => LocaleCubit(initialLocale)),
+        BlocProvider(
+          create: (_) => LocaleCubit(
+            initialLocale,
+            // A language change while connected re-declares locale and
+            // notification_capable on the local socket.
+            onLocaleChanged: () => connectionCoordinator.localSocketService.publishNotificationPreferences(),
+          ),
+        ),
+        // What the user is looking at, written by the window lifecycle and the
+        // mounted conversation surface. Provided rather than read from the
+        // registry by widgets so a surface without the provider stays inert.
+        Provider<NotificationPresenceStore>.value(value: notificationPresence),
+        BlocProvider(
+          create: (_) {
+            // One app-scoped owner of permission and preferences: the display
+            // pipeline reads it and Settings edits it.
+            final cubit = NotificationSettingsCubit(
+              store: getIt<NotificationPreferencesStore>(),
+              adapter: getIt<NotificationPlatformAdapter>(),
+              webPush: getIt<WebPushSubscriptionService>(),
+              // The pipeline releases the first permission read once the
+              // platform objects exist, so the cold-start probe reports the real
+              // answer instead of a race with initialization.
+              platformReadiness: getIt<NotificationPlatformReadiness>(),
+              // A change belongs to this device, so it is re-declared to the
+              // locally attached Agent. It never travels through the account:
+              // no other device's choices change, and live cloud declaration
+              // waits for the hosted relay (174e); re-authenticating a cloud
+              // socket is not a safe update path.
+              publishPreferences: (_) {
+                connectionCoordinator.localSocketService.publishNotificationPreferences();
+              },
+            );
+            // The first load is driven by the pipeline, not here: it must run
+            // after the platform has initialized, and the bridge is what starts
+            // that pipeline (see NotificationBridge._startPipeline).
+            return cubit;
+          },
+        ),
         BlocProvider(create: (_) => AppErrorCubit()),
         BlocProvider(create: (_) => DebugPanelCubit()),
         BlocProvider(

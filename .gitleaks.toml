@@ -15,6 +15,25 @@ paths = [
 ]
 
 [[allowlists]]
+description = "Published synthetic credential shapes used as redaction fixtures and documented examples"
+condition = "AND"
+paths = [
+  '''^agent/test/core/secrets_redactor_test\.dart$''',
+  '''^agent/test/interfaces/notifications/notification_payload_test\.dart$''',
+  '''^docs/technical/communication_protocols\.md$''',
+]
+regexTarget = "match"
+regexes = [
+  '''AKIAIOSFODNN7EXAMPLE''',
+  '''ASIAY34FZKBOKMUTVV7A''',
+  '''ghp_16C7e42F292c6912E7710c838347Ae178B4a''',
+  '''github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz''',
+  '''glpat-ABCDEFGHIJKLMNOPQRST''',
+  '''Authorization: Bearer abc123def456''',
+  '''api_key=sk-live-1234567890abcdef''',
+]
+
+[[allowlists]]
 description = "CocoaPods SPEC CHECKSUMS in the macOS lockfile are podspec hashes, not credentials"
 rules = ["generic-api-key"]
 paths = [

@@ -35,6 +35,7 @@ import '../compaction/compaction.dart';
 import '../context/context.dart';
 import 'compaction_coordinator.dart';
 import 'response_continuation_coordinator.dart';
+import 'transient_retry_ladder.dart';
 import 'turn_route_state.dart';
 
 /// Host interface providing state and callbacks to [RunnerRecoveryCoordinator]
@@ -105,6 +106,7 @@ class RunnerRecoveryCoordinator {
       : null;
 
   void clearResumingOnProviderProgress() {
+    _restoredRetry = null;
     _recoveryService?.clearResumingOnProgress(
       host.sessionId,
       runId: host.authoritativeRunId,
@@ -112,39 +114,30 @@ class RunnerRecoveryCoordinator {
   }
 
   /// Per-reason automatic retry budget (Plan 30 Phase H §5).
+  ///
+  /// Temporary provider failures and an unavailable model are owned by
+  /// [TransientRetryLadder]; the remaining classes keep their own budgets.
   int automaticRetryBudget(RuntimeFailureReason reason) {
+    final ladderBudget = TransientRetryLadder.budgetFor(reason);
+    if (ladderBudget != null) return ladderBudget;
     switch (reason) {
-      case RuntimeFailureReason.networkError:
-        return 2;
-      case RuntimeFailureReason.timeout:
-        return 1;
       case RuntimeFailureReason.rateLimit:
       case RuntimeFailureReason.upstreamRateLimit:
-      case RuntimeFailureReason.overloaded:
-      case RuntimeFailureReason.providerUnavailable:
         return 3;
       case RuntimeFailureReason.toolRuntimeError:
       case RuntimeFailureReason.localRuntimeError:
         return 1;
-      case RuntimeFailureReason.auth:
-      case RuntimeFailureReason.billing:
-      case RuntimeFailureReason.tlsCertificate:
-      case RuntimeFailureReason.modelNotFound:
-      case RuntimeFailureReason.contentPolicyBlocked:
-      case RuntimeFailureReason.contextOverflow:
-      case RuntimeFailureReason.payloadTooLarge:
-      case RuntimeFailureReason.invalidRequest:
-      case RuntimeFailureReason.storageFull:
-      case RuntimeFailureReason.unknown:
+      default:
         return 0;
     }
   }
 
   Duration fallbackRetryDelay(RuntimeFailureReason reason, int attempt) {
+    final ladderDelay = TransientRetryLadder.delayFor(reason, attempt);
+    if (ladderDelay != null) return ladderDelay;
     final baseSeconds = switch (reason) {
       RuntimeFailureReason.rateLimit => 60,
       RuntimeFailureReason.upstreamRateLimit => 60,
-      RuntimeFailureReason.overloaded => 3,
       _ => 2,
     };
     final multiplier = attempt < 1 ? 1 : (1 << attempt);
@@ -384,6 +377,44 @@ class RunnerRecoveryCoordinator {
     throw RuntimeRecoveryRequired(host.sessionId, reason);
   }
 
+  /// The retry ordinal the last handled failure scheduled, if any (card 237).
+  int? lastRetryAttempt;
+
+  int? _restoredRetry;
+
+  /// Seeds the first handled failure from a restored automatic retry: only an
+  /// automatic resume of a temporary ladder wait for the same route continues
+  /// the bound, read before the resume notice replaces the saved counters.
+  void seedRestoredRetry(
+    RuntimeRecoveryService recovery,
+    String sessionId,
+    String? resumeReason,
+    String? requestId,
+  ) {
+    _restoredRetry = null;
+    if (resumeReason != 'auto_resume') return;
+    final saved = recovery.activeNotice(sessionId);
+    if (saved == null ||
+        saved.status != RuntimeNoticeStatus.waiting ||
+        saved.waitKind != null ||
+        saved.retryAttempt == null ||
+        !TransientRetryLadder.isTemporary(saved.reason)) {
+      return;
+    }
+    final provider = host.turnRoute.resolveTurnRouting().providerId;
+    if (saved.providerInstanceId != null &&
+        saved.providerInstanceId != provider) {
+      return;
+    }
+    if (saved.requestId != null && saved.requestId != requestId) return;
+    _restoredRetry = saved.retryAttempt;
+  }
+
+  void recordProviderAttempt(
+      Map<String, int> attempts, String? provider, int attempt) {
+    if (provider != null) attempts[provider] = lastRetryAttempt ?? attempt + 1;
+  }
+
   Future<bool> handleRuntimeFailure(
     Object error, {
     required String? providerInstanceId,
@@ -394,6 +425,11 @@ class RunnerRecoveryCoordinator {
     List<Message>? failedProviderProjection,
     List<ToolSchema>? failedProviderTools,
   }) async {
+    lastRetryAttempt = null;
+    // The restored seed is one-shot: consume it on this failure whatever its
+    // class, so an early exit cannot leak it into a later one.
+    final restoredAttempt = _restoredRetry;
+    _restoredRetry = null;
     if (error is RateLimitCancelled ||
         error is ProviderRequestCancelledException ||
         error is ImageProcessingCancelled) {
@@ -491,6 +527,12 @@ class RunnerRecoveryCoordinator {
       hasTrustedTemporaryReset: hasTrustedReset,
       usageWindowEnvelope: usageWindowEnvelope,
     );
+    // A restored automatic retry continues the saved bound: the seed applies
+    // only to a temporary ladder failure.
+    final retryBase =
+        restoredAttempt != null && TransientRetryLadder.isTemporary(reason)
+        ? (restoredAttempt > attempt ? restoredAttempt : attempt)
+        : attempt;
     // Overflow compaction is automatic too: the per-run breaker opened by a
     // failed automatic or overflow compaction blocks it for the rest of the
     // run (Task 118), and the overflow falls through to the recovery notice.
@@ -578,9 +620,17 @@ class RunnerRecoveryCoordinator {
       }
     }
 
-    final retryAfter =
-        trustedRetryAfter ??
-        (usageWindowEnvelope ? Duration.zero : fallbackRetryDelay(reason, attempt));
+    // The ladder owns a temporary failure's delay: a provider hint is used
+    // only when it is longer than the ladder step.
+    final ladderDelay = TransientRetryLadder.delayFor(reason, retryBase);
+    final retryAfter = ladderDelay != null
+        ? (trustedRetryAfter != null && trustedRetryAfter > ladderDelay
+              ? trustedRetryAfter
+              : ladderDelay)
+        : (trustedRetryAfter ??
+            (usageWindowEnvelope
+                ? Duration.zero
+                : fallbackRetryDelay(reason, retryBase)));
     // One canonical UTC due time for a trusted provider reset: the notice, the
     // provider-instance hold, and the scheduled retry all name this instant.
     final trustedReset = usageWindowReset != null ? trustedRetryAfter : null;
@@ -591,8 +641,16 @@ class RunnerRecoveryCoordinator {
     // wait and the actual admission all use the effective stored instant.
     var canonicalDueAt = dueAt;
     final decision = reason.decision();
-    final budget = automaticRetryBudget(reason);
-    final exhaustedAutomaticRetries = attempt >= budget;
+    final hasDurableOwner = host.authoritativeWorkItemId != null &&
+        host.authoritativeRunId != null &&
+        host.authoritativeGeneration != null;
+    // A delegated tool run has no durable owner to claim a retry on: it parks
+    // at once instead of waiting a ladder it cannot use.
+    final budget =
+        !hasDurableOwner && TransientRetryLadder.budgetFor(reason) != null
+        ? 0
+        : automaticRetryBudget(reason);
+    final exhaustedAutomaticRetries = retryBase >= budget;
     if (reason == RuntimeFailureReason.rateLimit ||
         reason == RuntimeFailureReason.upstreamRateLimit) {
       if (dueAt != null) {
@@ -698,10 +756,19 @@ class RunnerRecoveryCoordinator {
       final scheduleNote = canonicalDueAt != null
           ? ''
           : automaticRetryScheduleNote(
-              attempt: attempt + 1,
+              attempt: retryBase + 1,
               budget: budget,
               delay: retryAfter,
             );
+      lastRetryAttempt = retryBase + 1;
+      // The Client writes this sentence itself from the numbers below; the body
+      // it may render as-is is sent beside the unchanged English message.
+      final noticeBody = buildNoticeMessage(
+        reason,
+        providerBody,
+        recovery.providerDisplayName(providerInstanceId),
+        usageWindowEnvelope: usageWindowEnvelope,
+      );
       recovery.reportFailure(
         sessionId: host.sessionId,
         reason: reason,
@@ -714,11 +781,10 @@ class RunnerRecoveryCoordinator {
         // The attempt is scheduled, so the canonical state is `waiting` with
         // the attempt counters a reader needs to tell it apart from a stop.
         automaticRetryScheduled: true,
-        retryAttempt: attempt + 1,
+        retryAttempt: retryBase + 1,
         retryBudget: budget,
-        message:
-            '${buildNoticeMessage(reason, providerBody, recovery.providerDisplayName(providerInstanceId), usageWindowEnvelope: usageWindowEnvelope)}'
-            '$scheduleNote',
+        providerMessage: noticeBody,
+        message: '$noticeBody$scheduleNote',
       );
       // A provider reset deadline is waited for exactly: no jitter shifts it,
       // the wake rechecks the UTC due instant, and a later hold extension
@@ -732,7 +798,7 @@ class RunnerRecoveryCoordinator {
         resumed = await recovery.waitForRetry(
           host.sessionId,
           waitDelay.isNegative ? Duration.zero : waitDelay,
-          addJitter: waitUntil == null,
+          addJitter: waitUntil == null && !TransientRetryLadder.isTemporary(reason),
           runId: host.authoritativeRunId,
           dueAt: waitUntil,
         );
@@ -810,8 +876,14 @@ class RunnerRecoveryCoordinator {
     }
 
     final displayName = recovery.providerDisplayName(providerInstanceId);
+    final noticeBody = buildNoticeMessage(
+      reason,
+      providerBody,
+      displayName,
+      usageWindowEnvelope: usageWindowEnvelope,
+    );
     final retryNote = automaticRetryNote(
-      attempt: attempt,
+      attempt: retryBase,
       budget: budget,
       streamStarted: streamStarted,
     );
@@ -824,16 +896,18 @@ class RunnerRecoveryCoordinator {
       reason: reason,
       providerInstanceId: providerInstanceId,
       requestId: host.turnRoute.turnRequestId,
-      message:
-          '${buildNoticeMessage(reason, providerBody, displayName, usageWindowEnvelope: usageWindowEnvelope)}'
-          '$retryNote',
+      message: '$noticeBody$retryNote',
+      // The streaming note is not rebuildable from a number, so it stays in the
+      // body the Client renders; otherwise the Client writes the retry
+      // sentence itself.
+      providerMessage: streamStarted ? '$noticeBody$retryNote' : noticeBody,
       forceBlocked: true,
       runId: host.authoritativeRunId,
       // The terminal notice names the budget the run already spent, so a
       // reader sees an exhausted retry instead of guessing from prose. Counters
       // are published only when the loop actually ran and gave up: a failure
       // that was never eligible must not look like one with budget left.
-      retryAttempt: budget > 0 && !streamStarted ? attempt : null,
+      retryAttempt: budget > 0 && !streamStarted ? retryBase : null,
       retryBudget: budget > 0 && !streamStarted ? budget : null,
     );
     throw RuntimeRecoveryRequired(host.sessionId, reason);

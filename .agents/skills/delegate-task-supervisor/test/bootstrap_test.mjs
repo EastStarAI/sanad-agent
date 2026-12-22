@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmodSync, copyFileSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, copyFileSync, mkdtempSync, realpathSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -57,8 +57,8 @@ test('bootstrap developer mode accepts a validated source-development fallback',
   assert.equal(sanad.sourceFallback.launcher, 'fvm');
   assert.equal(sanad.sourceFallback.available, true);
   assert.equal(
-    resolve(sanad.sourceFallback.entryPath),
-    resolve(fixture.root, 'agent', 'bin', 'sanad_agent.dart'),
+    realpathSync(sanad.sourceFallback.entryPath),
+    realpathSync(join(fixture.root, 'agent', 'bin', 'sanad_agent.dart')),
   );
 
   const text = runBootstrap(['check'], env, fixture.bootstrap);

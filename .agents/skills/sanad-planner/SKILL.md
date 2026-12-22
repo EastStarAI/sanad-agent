@@ -132,6 +132,9 @@ In `local` mode see "Work-state mode".
 ## Decision template
 
 A decision is its own card of type Decision, linked to the card it belongs to — never nested.
+Keep it as short as it can be and still be exact: the question, the choices with one line each, the
+recommendation, and what the owner will notice. Leave out the study, the reasoning and whatever
+needs no decision; the owner asks when something is unclear.
 
 - **Title** — the question itself in one line, so it never reads like the task's own title.
 - **Task reference** — the first line of the body is a clickable reference to the card it belongs to,

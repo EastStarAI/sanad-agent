@@ -21,13 +21,16 @@
 //   2026-12-15/provider-rejection-without-reply     a rejected turn with no reply still fails
 //   2026-12-18/continue-keeps-session-route        a pinned continue keeps the session route
 //   2026-12-18/route-changes-reach-the-watcher     a failover emits route_changed with both routes
+//   2026-12-22/handover-reattaches                 a new supervisor settles the turn once
+//   2026-12-22/handover-unconfirmed                an ended session is read from its counts
+//   2026-12-22/card-253-last-attempt               a last-cycle event is a success
 //
 // Modules introduced by these fixes are imported dynamically inside the scenario
 // that needs them, so running this file against older scripts yields a failing
 // scenario per missing behaviour instead of one load error for the whole suite.
 
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -151,6 +154,12 @@ function writeFixtureImplementer(root) {
     import {join} from 'node:path';
 
     const args = process.argv.slice(2);
+    // sanad run answers SIGTERM with a daemon stop request. With this opt-in the
+    // fixture records it instead of stopping anything, so a test can prove which
+    // signal a handover sent: SIGKILL runs no handler and records nothing.
+    if (process.env.MOCK_SIGTERM_LOG === '1') {
+      process.on('SIGTERM', () => { record({kind: 'sigterm'}); process.exit(143); });
+    }
     if (args[0] === '--version') {
       process.stdout.write('Sanad Agent\\nVersion: 1.0.0\\nCommit: 0123456789abcdef0123456789abcdef01234567\\n');
       process.exit(0);
@@ -249,6 +258,11 @@ function writeFixtureImplementer(root) {
       JSON.stringify({timestamp: new Date().toISOString(), ...entry}) + String.fromCharCode(10),
     );
     emit({type: 'running', session_id: sessionId});
+    // A transport that stays alive with a daemon-owned turn: the supervisor can
+    // be handed over while this process is still the only thing attached to it.
+    if (briefText === 'hold') {
+      await new Promise((resolveHold) => setTimeout(resolveHold, Number(process.env.MOCK_HOLD_MS || 0)));
+    }
     if (exit78Now) process.exit(78);
     if (process.env.MOCK_RUN_RESULT === 'completed') {      writeFileSync(join(outDir, 'result.json'), JSON.stringify({
         status: 'completed',
@@ -333,7 +347,7 @@ function fixtureEnv(root, extra = {}) {
   };
 }
 
-function outageTask(root, id, command) {
+function outageTask(root, id, command, brief = 'brief') {
   return {
     id,
     implementer: 'sanad',
@@ -341,7 +355,7 @@ function outageTask(root, id, command) {
     command,
     args: [
       'run',
-      '--brief-file', writeBrief(root, `brief-${id}.md`, 'brief'),
+      '--brief-file', writeBrief(root, `brief-${id}.md`, brief),
       '--workspace', 'ws-brief',
       '--execution-root', root,
       '--out-dir', join(root, `out-${id}`),
@@ -1597,3 +1611,282 @@ test('2026-12-19/continue-new-session-resets-route-baseline: a fresh session nev
   );
   closeRun(runDir, env);
 });
+
+// ===========================================================================
+// 2026-12-22 - a running run changed supervisor
+//
+// A coordinator stops one supervisor and starts another on the same run
+// directory. The `sanad run` transport is not the turn: the handover must kill
+// it without stopping the daemon session, the new supervisor must follow the
+// same session and settle the attempt once, and a queued task must still launch
+// exactly once.
+// ===========================================================================
+test('2026-12-22/handover-reattaches: a new supervisor settles the handed-over turn once', async () => {
+  const root = incidentRoot('delegate-incident-handover-');
+  const runDir = join(root, 'run');
+  const env = fixtureEnv(root, { MOCK_HOLD_MS: '30000', MOCK_SIGTERM_LOG: '1' });
+  const command = writeFixtureImplementer(root);
+  const session = {
+    session_id: 'ses_mock_1',
+    status: 'running',
+    execution_snapshot: { state: 'running' },
+    summary: { message_count: 3, user_messages: 1, final_answers: 0, tool_calls: 1, tool_results: 1 },
+  };
+  writeSessionState(env.MOCK_SESSION_FILE, session);
+  const spec = writeSpec(root, [
+    outageTask(root, 'turn', command, 'hold'),
+    outageTask(root, 'next', command),
+  ]);
+  const manifestPath = join(runDir, 'manifest.json');
+  const mockRuns = (brief) => readFileSync(env.MOCK_LOG, 'utf8')
+    .split(String.fromCharCode(10))
+    .filter(Boolean)
+    .map((line) => JSON.parse(line))
+    .filter((entry) => entry.kind === 'run' && (entry.argv ?? []).some((arg) => String(arg).endsWith(brief)));
+
+  startRun(runDir, spec, env);
+  const before = await waitForCondition(() => {
+    const task = readJsonFile(manifestPath).tasks.turn;
+    return task?.sessionId && task.status === 'running' ? task : null;
+  }, 15_000, 'the running turn with a session id');
+
+  const handed = JSON.parse(runNode(SUPERVISOR, ['handover', '--run', runDir, '--json'], env));
+  assert.deepEqual(handed.tasks, ['turn']);
+  const record = readJsonFile(manifestPath);
+  assert.equal(typeof record.handover.at, 'string');
+  assert.equal(record.tasks.turn.follow.active, true, 'the follow record is the handover record');
+  assert.equal(record.tasks.next.status, 'queued', 'a queued task is not rebuilt');
+  // SIGTERM would have made the transport stop the daemon turn; SIGKILL runs no
+  // handler, so the fixture records nothing.
+  assert.equal(readFileSync(env.MOCK_LOG, 'utf8').includes('"sigterm"'), false);
+
+  const takeover = JSON.parse(runNode(
+    SUPERVISOR,
+    ['start', '--run-dir', runDir, '--take-over', '--verify-ms', '0'],
+    env,
+  ));
+  assert.equal(takeover.tookOver, true);
+  await waitForCondition(
+    () => readJsonFile(manifestPath).tasks.turn?.follow?.confirmed === true,
+    15_000,
+    'the restored follow',
+  );
+  // The daemon turn ends while nobody is attached: the restored follow reports it.
+  writeSessionState(env.MOCK_SESSION_FILE, {
+    ...session,
+    status: 'idle',
+    execution_snapshot: { state: 'idle' },
+    summary: { ...session.summary, message_count: 4, final_answers: 1 },
+  });
+  const settled = await waitForCondition(() => {
+    const task = readJsonFile(manifestPath).tasks.turn;
+    return TERMINAL_STATUSES.has(task?.status) ? task : null;
+  }, 20_000, 'the settled turn');
+  assert.equal(settled.status, 'completed');
+  const terminal = readJournal(runDir).filter((event) => event.taskId === 'turn' && TERMINAL_STATUSES.has(event.to));
+  assert.equal(terminal.length, 1, 'one terminal record for the attempt');
+  assert.equal(settled.attempts.length, 1);
+  assert.equal(settled.attempts[0].startedAt, before.startedAt, 'the attempt spans both supervisors');
+
+  await waitForCondition(() => mockRuns('brief-next.md').length === 1, 15_000, 'the queued task launch');
+  assert.equal(mockRuns('brief-next.md').length, 1, 'the queued task was launched once');
+
+  await waitForCondition(
+    () => TERMINAL_STATUSES.has(readJsonFile(manifestPath).tasks.next?.status),
+    20_000,
+    'the next task outcome',
+  );
+  closeRun(runDir, env);
+  // One coordinator sends one command at a time: once the first take-over
+  // completed there is no handover left, so a second one is refused and
+  // nothing is launched again.
+  const refused = runNodeThrows(
+    SUPERVISOR,
+    ['start', '--run-dir', runDir, '--take-over', '--verify-ms', '0'],
+    env,
+  );
+  assert.match(refused, /--take-over needs a run that was handed over/);
+  assert.equal(mockRuns('brief-next.md').length, 1, 'the second take-over launched nothing');
+});
+
+// A session that ended while nobody supervised it is reported as the worker's
+// verdict, never as a completion: only a confirmed follow with a baseline can
+// prove a final reply belongs to this turn.
+test('2026-12-22/handover-unconfirmed: an ended session is read from its durable counts', async () => {
+  const root = incidentRoot('delegate-incident-handover-ended-');
+  const runDir = join(root, 'run');
+  const env = fixtureEnv(root, { MOCK_HOLD_MS: '30000' });
+  const command = writeFixtureImplementer(root);
+  writeSessionState(env.MOCK_SESSION_FILE, {
+    session_id: 'ses_mock_1',
+    status: 'running',
+    execution_snapshot: { state: 'running' },
+    summary: { message_count: 3, user_messages: 1, final_answers: 0, tool_calls: 1, tool_results: 1 },
+  });
+  const spec = writeSpec(root, [outageTask(root, 'turn', command, 'hold')]);
+  const manifestPath = join(runDir, 'manifest.json');
+
+  startRun(runDir, spec, env);
+  await waitForCondition(() => {
+    const task = readJsonFile(manifestPath).tasks.turn;
+    return task?.sessionId && task.status === 'running';
+  }, 15_000, 'the running turn with a session id');
+  runNode(SUPERVISOR, ['handover', '--run', runDir, '--json'], env);
+  // The daemon turn ends before any supervisor observes it again.
+  writeSessionState(env.MOCK_SESSION_FILE, {
+    session_id: 'ses_mock_1',
+    status: 'idle',
+    execution_snapshot: { state: 'idle' },
+    summary: { message_count: 4, user_messages: 1, final_answers: 1, tool_calls: 1, tool_results: 1 },
+  });
+  runNode(SUPERVISOR, ['start', '--run-dir', runDir, '--take-over', '--verify-ms', '0'], env);
+
+  const settled = await waitForCondition(() => {
+    const task = readJsonFile(manifestPath).tasks.turn;
+    return TERMINAL_STATUSES.has(task?.status) ? task : null;
+  }, 20_000, 'the unconfirmed follow outcome');
+  assert.equal(settled.status, 'completed', 'a durable final reply decides, not the missing baseline');
+  assert.equal(settled.follow.outcome, 'completed');
+  assert.equal(settled.follow.evidence.finalAnswers, 1);
+  assert.equal(settled.resultSource, 'daemon_session');
+  const terminal = readJournal(runDir).filter((event) => event.taskId === 'turn' && TERMINAL_STATUSES.has(event.to));
+  assert.equal(terminal.length, 1);
+  closeRun(runDir, env);
+});
+
+test('2026-12-22/card-253-last-attempt: a last-cycle event is a success and a continued attempt prints its own result', async () => {
+  // Part 1 - the timeout branch. A full seat plus a steady local stream keeps
+  // the external line held, so only the forced final cycle can flush it.
+  const heldRoot = incidentRoot('delegate-incident-last-cycle-');
+  const heldRun = join(heldRoot, 'run');
+  mkdirSync(heldRun, { recursive: true });
+  const journal = join(heldRun, 'events.jsonl');
+  writeFileSync(join(heldRun, 'manifest.json'), JSON.stringify({
+    version: 'delegate-supervisor.v1',
+    runDir: heldRun,
+    supervisorPid: process.pid,
+    status: 'running',
+    closed: false,
+    seq: 1,
+    startedAt: new Date().toISOString(),
+    active: 1,
+    maxConcurrency: 1,
+    tasks: {},
+  }), 'utf8');
+  const inbox = join(heldRoot, 'inbox.log');
+  writeFileSync(inbox, 'op: #9 arrived at the last moment\n', 'utf8');
+  // One local event makes the first cycle hold the external line (a full seat
+  // plus local work). The summary command is slower than the timeout and
+  // appends the next cycle's local event before sleeping, so every cycle that
+  // can run before the deadline holds the line too; it can only leave in the
+  // forced final cycle. No timing race between an appender and the watcher.
+  appendFileSync(journal, `${JSON.stringify({
+    seq: 1,
+    taskId: 'noise',
+    implementer: 'sanad',
+    workspace: heldRoot,
+    from: 'running',
+    to: 'completed',
+    at: new Date().toISOString(),
+  })}\n`, 'utf8');
+  const slowSummary = join(heldRoot, 'slow-summary.mjs');
+  writeFileSync(slowSummary, `
+    import {appendFileSync, readFileSync} from 'node:fs';
+    const journal = process.argv[2];
+    let seq = 0;
+    try {
+      for (const line of readFileSync(journal, 'utf8').split(String.fromCharCode(10))) {
+        if (!line.trim()) continue;
+        try { seq = Math.max(seq, JSON.parse(line).seq ?? 0); } catch {}
+      }
+    } catch {}
+    appendFileSync(journal, JSON.stringify({
+      seq: seq + 1,
+      taskId: 'noise',
+      implementer: 'sanad',
+      workspace: process.argv[3],
+      from: 'running',
+      to: 'completed',
+      at: new Date().toISOString(),
+    }) + String.fromCharCode(10));
+    setTimeout(() => {}, 1200);
+  `, 'utf8');
+  const outcome = await new Promise((resolvePromise) => {
+    const child = spawn(process.execPath, [
+      SUPERVISOR, 'watch',
+      '--run', heldRun,
+      '--cursor', join(heldRoot, 'cursor.json'),
+      '--external', `file:${inbox}`,
+      '--summary-command', `"${process.execPath}" "${slowSummary}" "${journal}" "${heldRoot}"`,
+      '--timeout-sec', '1',
+      '--json',
+    ], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => { stdout += chunk; });
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    child.on('close', (code, signal) => resolvePromise({ code, signal, stdout, stderr }));
+  });
+  assert.equal(outcome.code, 0, `a last-cycle event is a success, not a timeout: ${outcome.stderr}`);
+  assert.doesNotMatch(outcome.stderr, /watch timed out/);
+  const printed = outcome.stdout.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  assert.equal(
+    printed.filter((entry) => String(entry.text ?? '').includes('#9 arrived at the last moment')).length,
+    1,
+    'the held event is printed exactly once',
+  );
+
+  const replay = spawnSync(process.execPath, [
+    SUPERVISOR, 'watch', '--external', `file:${inbox}`,
+    '--cursor', join(heldRoot, 'cursor.json'), '--once', '--timeout-sec', '1', '--json',
+  ], { encoding: 'utf8', timeout: 5_000 });
+  assert.equal(replay.status, 4, replay.stderr);
+  assert.match(replay.stderr, /watch timed out/);
+  assert.equal(replay.stdout, '', 'an external event must not replay from the saved cursor');
+
+  // Part 2 - a continued attempt's line. Attempt 1 holds until it is cancelled;
+  // attempt 2 completes, and its event must not repeat attempt 1's verdict.
+  const root = incidentRoot('delegate-incident-continued-result-');
+  const runDir = join(root, 'run');
+  const env = fixtureEnv(root, { MOCK_HOLD_MS: '30000', MOCK_RUN_RESULT: 'completed' });
+  const command = writeFixtureImplementer(root);
+  const spec = writeSpec(root, [outageTask(root, 'ladder', command, 'hold')]);
+  const manifestPath = join(runDir, 'manifest.json');
+  startRun(runDir, spec, env);
+  await waitForCondition(() => {
+    const task = readJsonFile(manifestPath).tasks.ladder;
+    return task?.sessionId && task.status === 'running' ? task : null;
+  }, 20_000, 'the running first attempt');
+  runNode(SUPERVISOR, ['cancel', '--run', runDir, '--task', 'ladder', '--json'], env);
+  await waitForCondition(() => {
+    const task = readJsonFile(manifestPath).tasks.ladder;
+    return TERMINAL_STATUSES.has(task?.status) ? task : null;
+  }, 20_000, 'the cancelled first attempt');
+  // One session per task: the daemon stop must settle before a re-dispatch.
+  await waitForCondition(
+    () => readJournal(runDir).find((event) => event.kind === 'session_stop'),
+    20_000,
+    'the session stop of the cancelled attempt',
+  );
+
+  const delta = writeBrief(root, 'delta.md', 'Delta: the next attempt completes.');
+  runNode(SUPERVISOR, [
+    'continue', '--run', runDir, '--task', 'ladder', '--brief-file', delta, '--json', '--verify-sec', '5',
+  ], env);
+  await waitForCondition(() => {
+    const task = readJsonFile(manifestPath).tasks.ladder;
+    return task?.attempt === 2 && TERMINAL_STATUSES.has(task.status) ? task : null;
+  }, 20_000, 'the completed second attempt');
+
+  const events = runNode(SUPERVISOR, [
+    'watch', '--run', runDir, '--cursor', join(root, 'cursor.json'), '--once', '--json',
+  ], env).trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const completedEvent = events.find((entry) => entry.to === 'completed');
+  assert.ok(completedEvent, 'the completed attempt is printed');
+  assert.equal(completedEvent.result?.status, 'completed', 'the line carries the completed attempt result');
+  assert.doesNotMatch(completedEvent.line, /result cancelled/);
+  closeRun(runDir, env);
+});
+

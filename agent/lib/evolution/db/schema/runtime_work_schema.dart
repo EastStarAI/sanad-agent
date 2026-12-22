@@ -119,6 +119,13 @@ class RuntimeWorkSchema {
       db,
       'ALTER TABLE session_runtime_notices ADD COLUMN wait_kind TEXT',
     );
+    // The card body without the English retry sentence, so a Client can write
+    // that sentence in the interface language. Additive and nullable: an older
+    // row keeps only `message`, which is what an old Client reads anyway.
+    safeAddColumn(
+      db,
+      'ALTER TABLE session_runtime_notices ADD COLUMN provider_message TEXT',
+    );
 
     // ── session_work_items (Gate C.1) ─────────────────────────────────────
     db.execute('''

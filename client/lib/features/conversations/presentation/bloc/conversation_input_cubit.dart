@@ -352,14 +352,6 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
     final submittedIds = attachments.map((attachment) => attachment.id).toSet();
     if (trimmedText.isEmpty && attachments.isEmpty) return;
     if (_isSubmitting) return;
-    if (state.pendingSuspendedRequest != null) {
-      emit(
-        state.copyWith(
-          error: 'Resolve the pending clarifying question or permission request before sending another message.',
-        ),
-      );
-      return;
-    }
     if (!_hasText(state.nextMessageProviderId) || !_hasText(state.nextMessageModel)) {
       emit(state.copyWith(error: missingProviderModelError));
       return;
@@ -977,6 +969,7 @@ class ConversationInputCubit extends Cubit<ConversationInputState> {
       permissionMode: state.permissionMode,
       isLoadingPermissionMode: state.isLoadingPermissionMode,
       pendingSuspendedRequest: state.pendingSuspendedRequest,
+      pendingSuspendedRequests: state.effectivePendingSuspendedRequests,
       runtimeNotice: state.runtimeNotice,
       executionSnapshot: state.executionSnapshot,
       attentionState: state.attentionState,

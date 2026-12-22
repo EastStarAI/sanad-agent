@@ -15,19 +15,21 @@ class ConversationTailFollow {
   static const double edgeTolerance = 0.5;
   static const double revealTolerance = 0.5;
 
-  /// Distance-scaled new-agent follow animation rate. The 280 ms reference
-  /// lands at 280 logical px; shorter rows finish sooner and taller rows get
-  /// proportionally more time, bounded by the min/max durations below.
-  static const double followAnimationPixelsPerSecond = 1000;
-  static const Duration minNewAgentFollowScrollDuration = Duration(milliseconds: 120);
-  static const Duration maxNewAgentFollowScrollDuration = Duration(milliseconds: 900);
-  static const Curve newAgentFollowScrollCurve = Curves.easeOutCubic;
-
-  /// Maximum logical pixels one continuous follow correction may move.
+  /// Cap on one continuous follow correction for text-sized residuals.
   ///
   /// Strictly below one text line (owner decision D2's 24 px tolerance) so a
-  /// followed growth is never presented as a line jump.
+  /// followed growth is never presented as a line jump; a remaining distance
+  /// above [followCatchUpSharePerFrame]'s crossover moves more than this cap.
   static const double maxFollowStepPx = 12;
+
+  /// Smallest share of the remaining distance one correction covers.
+  ///
+  /// Streamed text keeps the [maxFollowStepPx] cap below
+  /// `maxFollowStepPx / followCatchUpSharePerFrame` (about 67 px). A larger
+  /// remaining distance, such as a tall row appearing at once, is covered by at
+  /// least this share per frame, so the two rules meet continuously and a large
+  /// growth does not crawl at the text cap.
+  static const double followCatchUpSharePerFrame = 0.18;
 
   /// Time constant of the tail-growth velocity estimator.
   ///
@@ -219,9 +221,10 @@ class ConversationTailFollow {
     final desiredVelocityPxPerSecond =
         _smoothedTailGrowthPxPerSecond + followResidualProportionalGainPerSecond * residual;
     final desiredStep = desiredVelocityPxPerSecond * dtSeconds;
+    final catchUpStep = residual.abs() * followCatchUpSharePerFrame;
     final step = residual >= 0
-        ? desiredStep.clamp(0.0, math.min(residual, maxFollowStepPx)).toDouble()
-        : desiredStep.clamp(math.max(residual, -maxFollowStepPx), 0.0).toDouble();
+        ? math.max(desiredStep.clamp(0.0, maxFollowStepPx), catchUpStep).clamp(0.0, residual).toDouble()
+        : math.min(desiredStep.clamp(-maxFollowStepPx, 0.0), -catchUpStep).clamp(residual, 0.0).toDouble();
     if (step.abs() <= 0.0001) {
       return (moved: false, hasResidual: true);
     }
@@ -273,28 +276,6 @@ class ConversationTailFollow {
   void jumpToBottom() {
     if (!scrollController.hasClients) return;
     jumpToTarget(scrollController.position.maxScrollExtent);
-  }
-
-  /// Distance-scaled duration for the structurally new-agent follow animation.
-  Duration newAgentFollowScrollDurationFor(double distancePx) {
-    final micros = (distancePx.abs() /
-            followAnimationPixelsPerSecond *
-            Duration.microsecondsPerSecond)
-        .round();
-    final scaled = Duration(microseconds: micros);
-    if (scaled < minNewAgentFollowScrollDuration) return minNewAgentFollowScrollDuration;
-    if (scaled > maxNewAgentFollowScrollDuration) return maxNewAgentFollowScrollDuration;
-    return scaled;
-  }
-
-  Future<void> animateToBottom(double target) {
-    final distancePx =
-        scrollController.hasClients ? (target - scrollController.offset).abs() : 0.0;
-    return scrollController.animateTo(
-      target,
-      duration: newAgentFollowScrollDurationFor(distancePx),
-      curve: newAgentFollowScrollCurve,
-    );
   }
 
   void resetForPass() {

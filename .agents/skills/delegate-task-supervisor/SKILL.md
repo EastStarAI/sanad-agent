@@ -120,6 +120,16 @@ node "<skill-dir>/scripts/supervisor.mjs" enqueue \
   --spec <additional-tasks.json>
 ```
 
+**Start after another task.** A task spec may set `startAfter` to the id of an
+earlier task of the same run - writer, then one or two reviewers; a task that
+waits cannot be named, and an unknown id or a circle is refused at `start` and
+`enqueue`. It keeps its queue place without taking a seat until that task is
+`completed` with `READY` as the first line of its `REPORT.md` beside its brief;
+status shows `waits for <task>`. Any other end starts nothing and journals one
+actionable `start_after_unmet` event: continue the named task, or `cancel` the
+waiter and enqueue it under a fresh id without `startAfter`. The wait survives a
+`handover`.
+
 ### 4.3. Explicit close (`close`)
 
 When all implementation and review tasks are finished, explicitly close the run. Closing stops accepting new tasks and drains running/queued tasks before the worker completes:
@@ -159,6 +169,17 @@ A watcher can be interrupted and restarted without stopping workers or losing al
 When a worker exits while the daemon still owns its turn, the task stays `following` and the supervisor polls the session instead of reporting failure: it journals the same attention events, applies the same retry policy, and settles on the turn's durable outcome. `following` is progress, never a wake-up. Answer a followed request with `sanad session answer|permission ... --home <task-Home>` after reporting it to the user; never answer on the operator's behalf. Restart the supervisor after a merged supervisor fix, because a run executes the code it started with.
 
 Follow classification, completion evidence, retry and route detail, process groups, and the poll controls: [references/follow-and-observability.md](references/follow-and-observability.md).
+
+### 5.2. Hand over a running run
+
+`handover` gives a live run to a new supervisor without losing its in-flight Sanad turns: the daemon owns those turns, so only the `sanad run` transport is stopped, with SIGKILL and never SIGTERM (which makes `sanad run` stop the turn). A relay task is refused, because its turn is its child process, and so is a Sanad task with no session id yet; cancel or wait for the former first, and there is no `--wait`. A second handover carries follows that already have no worker, stopping their polling first, and the handover mark and the follow records are published in one manifest write.
+
+```bash
+node "<skill-dir>/scripts/supervisor.mjs" handover --run <run-directory> [--json]
+node "<skill-dir>/scripts/supervisor.mjs" start --run-dir <same-directory> --take-over
+```
+
+The manifest carries `handover: {at, fromPid}` between the two commands, and the take-over restores every task, attempt, follow, and journal sequence from it instead of starting the run again. A follow it restores reads an already-ended turn from the session's durable counts, and reports a session it cannot read as `follow_lost`, never failed.
 
 ## 6. Inspect progress and let the user watch
 

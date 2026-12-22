@@ -494,8 +494,16 @@ Future<void> handleUiDriverCommand(
       return;
     }
     final selectedClient = managed.client!;
-    if (plan.activatesUi) {
-      await activateUiDriverOwnerWindow(pid: selectedClient.pid);
+    if (plan.activatesUi &&
+        !await activateUiDriverOwnerWindow(
+          pid: selectedClient.pid,
+          clientDirectory: clientDir.path,
+        ) &&
+        Platform.isMacOS) {
+      stderr.writeln(
+        'Warning: could not bring the Client window to the front '
+        '(a covered window stops drawing on macOS); continuing.',
+      );
     }
     final tokenPath = selectedClient.token.isEmpty
         ? ''

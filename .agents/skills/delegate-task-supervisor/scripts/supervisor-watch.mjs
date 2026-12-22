@@ -141,6 +141,8 @@ export function reconcileRun(runDir) {
   const paths = runPaths(runDir);
   const manifest = readManifestQuiet(runDir);
   if (!manifest) return { runDir, manifest: null, changed: false, lost: [], recovered: [], orphaned: [] };
+  // A handed-over run waits for its new supervisor: nothing here may rewrite it.
+  if (manifest.handover) return { runDir, manifest, changed: false, lost: [], recovered: [], orphaned: [] };
   let changed = false;
   let supervisorDied = false;
   if (manifest.status === 'running' && !processIsAlive(manifest.supervisorPid)) {
@@ -714,9 +716,14 @@ export async function watchCommand(options) {
   try {
     while (!stopped) {
       if (timedOut) {
-        await cycle({ forceExternal: true });
-        process.stderr.write(`supervisor: watch timed out after ${timeoutMs}ms with no new actionable event\n`);
-        process.exitCode = 4;
+        // The final cycle can still flush a held external batch. An event it
+        // printed is a normal success: the cursor consumed it, so declaring a
+        // timeout would make its reader discard the only copy.
+        const printed = await cycle({ forceExternal: true });
+        if (printed === 0) {
+          process.stderr.write(`supervisor: watch timed out after ${timeoutMs}ms with no new actionable event\n`);
+          process.exitCode = 4;
+        }
         stop();
         return;
       }

@@ -262,9 +262,9 @@ class ControlledPersistedRuntimeStateRepository
 }
 
 class TurnTraceTestLogCapture {
-  TurnTraceTestLogCapture() {
+  TurnTraceTestLogCapture({Level level = Level.ALL}) {
     _previousLevel = Logger.root.level;
-    Logger.root.level = Level.ALL;
+    Logger.root.level = level;
     _subscription = Logger.root.onRecord.listen((record) {
       if (record.loggerName == 'TurnStageTrace') {
         records.add(record);
@@ -282,41 +282,6 @@ class TurnTraceTestLogCapture {
   }
 
   List<String> get lines => records.map((record) => record.message).toList();
-}
-
-/// Bounded root sink used by the full-turn overhead measurement.
-class BoundedRootLogSink {
-  BoundedRootLogSink({this.maxLines = 1000}) {
-    _previousLevel = Logger.root.level;
-    Logger.root.level = Level.INFO;
-    _subscription = Logger.root.onRecord.listen((record) {
-      if (record.loggerName == 'TurnStageTrace') {
-        traceRecords++;
-      }
-      final line =
-          '${record.time.toIso8601String()} [${record.level.name}] '
-          '[${record.loggerName}] ${record.message}';
-      lines.add(line);
-      while (lines.length > maxLines) {
-        lines.removeAt(0);
-      }
-    });
-  }
-
-  final int maxLines;
-  final List<String> lines = [];
-  int traceRecords = 0;
-  late final Level _previousLevel;
-  late final StreamSubscription<LogRecord> _subscription;
-
-  void resetTraceCount() {
-    traceRecords = 0;
-  }
-
-  Future<void> dispose() async {
-    await _subscription.cancel();
-    Logger.root.level = _previousLevel;
-  }
 }
 
 class TurnTraceTestHarness {

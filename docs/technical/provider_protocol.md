@@ -604,7 +604,11 @@ policy rather than the shared OpenAI adapter.
 HTTP 500/502/503 responses are not rate limits merely because their body names
 an upstream or gateway. Connection-reset signals such as `upstream connect
 error`, `disconnect/reset`, or `remote connection failure` classify as
-`networkError`. `upstreamRateLimit` requires an explicit throttling signal such
+`networkError`, and so does a connection that ends during the TLS handshake
+(`Connection terminated during handshake`). A certificate failure is also a
+handshake exception but stays permanent: `CERTIFICATE_VERIFY_FAILED` and the
+certificate descriptions classify as `tlsCertificate`, never as a retryable
+network error. `upstreamRateLimit` requires an explicit throttling signal such
 as `rate limit`, `too many requests`, `request limit`, or a trusted reset hint.
 
 Before the first provider stream event, a transient `networkError` permits two

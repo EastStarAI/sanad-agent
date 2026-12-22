@@ -159,6 +159,7 @@ function replaceBriefArgument(args, briefPath) {
           : 'cancelled while held; the task was never queued',
       });
       ctx.checkRunCompletion();
+      if (ctx.taskList.some((task) => task.startAfter === id)) ctx.launchAvailable();
       return { ok: true, taskId: id, from, status: 'aborted', signalled: null, sessionStop: null };
     }
 
@@ -366,6 +367,10 @@ function replaceBriefArgument(args, briefPath) {
       error: null,
       cause: null,
       identity: null,
+      // The previous attempt's visible verdict is archived in `attempts`; kept
+      // here it would print "result cancelled" for the attempt that completes.
+      result: null,
+      laterResult: null,
       reportedStatus: null,
       lastProgressAt: null,
       progressStall: null,
@@ -728,7 +733,47 @@ function replaceBriefArgument(args, briefPath) {
     return { dir, files };
   };
 
+  // Hand the run to a new supervisor. A Sanad turn belongs to the daemon, so its
+  // transport may go while the follow record observes the turn; a relay owns its
+  // turn inside its child, so there is nothing durable to hand over.
+  const handoverTask = () => {
+    const live = Object.values(ctx.manifest.tasks).filter((state) => state && !TERMINAL_STATUSES.has(state.status)
+      && (ctx.children.has(state.id) || state.follow?.active === true));
+    for (const state of live) {
+      const task = ctx.taskMap.get(state.id);
+      if (task?.implementer !== 'sanad' || task?.remote === true) {
+        return { ok: false, error: `handover refused: relay task ${state.id} (pid ${state.pid ?? 'none'}) owns its turn in its child process; cancel it first` };
+      }
+      if (!state.sessionId) return { ok: false, error: `handover refused: task ${state.id} has no recorded session id yet` };
+      // A cancellation in flight settles through the child's exit; killing it
+      // here would hand over a turn the operator already stopped.
+      if (state.cancellationRequested === true) {
+        return { ok: false, error: `handover refused: task ${state.id} is still being cancelled; wait for it to settle` };
+      }
+    }
+    ctx.handingOver = true;
+    ctx.manifest.handover = { at: new Date().toISOString(), fromPid: process.pid };
+    for (const state of live) {
+      ctx.stopFollow(state.id);
+      // The follow record is the handover record: an existing one keeps its
+      // confirmed baseline, a new one is written without an immediate probe.
+      if (state.follow?.active !== true) {
+        ctx.beginFollow(ctx.taskMap.get(state.id), { status: state.status, cause: state.cause ?? 'handover' }, { probe: false, persist: false, handover: true });
+      }
+    }
+    ctx.persist();
+    // The acknowledgement is written before this runs. SIGKILL and never
+    // SIGTERM: `sanad run` answers SIGTERM by stopping the daemon turn.
+    setImmediate(() => {
+      for (const state of live) if (ctx.children.get(state.id)) signalTaskProcess(ctx.manifest.tasks[state.id], ctx.children.get(state.id), 'SIGKILL');
+      process.exit(0);
+    });
+    return { ok: true, handover: ctx.manifest.handover, tasks: live.map((state) => state.id) };
+  };
+
   function handleRequest(req) {
+    if (ctx.handingOver && req.type !== 'handover') return { ok: false, error: 'the run is being handed over' };
+
     if (req.type === 'add') {
       if (ctx.manifest.closed) {
         return { ok: false, error: 'cannot add tasks to closed run' };
@@ -746,6 +791,7 @@ function replaceBriefArgument(args, briefPath) {
         ctx.manifest.tasks[task.id] = publicTask(task, ctx.runDir, 'held');
         ctx.transition(task, 'held');
       }
+      ctx.persistTasks();
       ctx.persist();
       const addedIds = newTasks.map((t) => t.id);
       // Held tasks are reported per task too: an added task never starts until
@@ -779,6 +825,9 @@ function replaceBriefArgument(args, briefPath) {
           ctx.manifest.tasks[task.id] = publicTask(task, ctx.runDir, 'queued');
           ctx.transition(task, 'queued');
         }
+        // A take-over restores the task list from this file, so an added task
+        // that is not written here would vanish from the run.
+        ctx.persistTasks();
         ids = newTasks.map((t) => t.id);
       } else {
         ids = req.taskIds || [];
@@ -853,6 +902,10 @@ function replaceBriefArgument(args, briefPath) {
         queued: queueSnapshot(ctx.manifest).queued.length,
         tasks: queueOutcomes(ctx.manifest, started),
       };
+    }
+
+    if (req.type === 'handover') {
+      return handoverTask();
     }
 
     if (req.type === 'close') {
