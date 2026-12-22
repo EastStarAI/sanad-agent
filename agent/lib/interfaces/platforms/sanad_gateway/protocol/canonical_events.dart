@@ -213,6 +213,11 @@ class CanonicalEventTypes {
   static const String relocateWorkspacePreview = 'workspace.relocate.preview';
   static const String browseWorkspaceTree = 'browse_workspace_tree';
   static const String workspaceTree = 'workspace_tree';
+
+  /// Owner-only bounded read of one workspace file. The reply is
+  /// [workspaceFileContent] or a typed error; it never enters model history.
+  static const String readWorkspaceFile = 'read_workspace_file';
+  static const String workspaceFileContent = 'workspace_file_content';
   static const String listMcpServers = 'list_mcp_servers';
   static const String mcpServersList = 'mcp_servers_list';
   static const String saveMcpServer = 'save_mcp_server';

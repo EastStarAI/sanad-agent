@@ -1,9 +1,9 @@
 ---
 title: "727: read_workspace_file command and Client transport"
 description: "The Client-addressable read_workspace_file gateway command, negotiated support, the Client model/transport/repository method, the joint decoder test and the threat model for the bounded workspace file reader from 723."
-status: "todo"
-current_gate: "G1"
-remaining_estimate: "100%"
+status: "in_progress"
+current_gate: "G2"
+remaining_estimate: "60%"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
 depends_on: "723"
@@ -70,10 +70,10 @@ fallback.
 
 ### G1 - Gateway command and protocol
 
-- [ ] **Red:** the command round-trips through the real handler; a refusal carries a typed error only; an old peer gets a proven unsupported response.
-- [ ] **Implement:** handler branch, protocol entries, negotiation.
-- [ ] **Green:** handler tests.
-- [ ] **Commit:** `feat(727): add the read_workspace_file command`.
+- [x] **Red:** the command round-trips through the real handler; a refusal carries a typed error only; an old peer gets a proven unsupported response.
+- [x] **Implement:** handler branch, protocol entries, negotiation.
+- [x] **Green:** handler tests.
+- [x] **Commit:** `feat(727): add the read_workspace_file command`.
 
 ### G2 - Client transport and joint test
 

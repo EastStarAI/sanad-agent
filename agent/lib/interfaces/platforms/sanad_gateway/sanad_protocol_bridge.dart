@@ -46,6 +46,7 @@ import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/interfaces/runtime/daemon_restart_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/device_settings_service.dart';
 import 'package:sanad_agent/interfaces/runtime/device_command_admission.dart';
+import 'package:sanad_agent/interfaces/runtime/workspace_file_content_reader.dart';
 
 import 'handlers/appearance_command_handler.dart';
 import 'handlers/device_settings_command_handler.dart';
@@ -210,6 +211,9 @@ class SanadProtocolBridge {
             : null,
         admission: getIt.isRegistered<DeviceCommandAdmission>()
             ? getIt<DeviceCommandAdmission>()
+            : null,
+        fileReader: getIt.isRegistered<WorkspaceFileContentReader>()
+            ? getIt<WorkspaceFileContentReader>()
             : null,
       );
 
@@ -572,6 +576,11 @@ class SanadProtocolBridge {
       case CanonicalEventTypes.browseWorkspaceTree:
         await emitEnvelope(
           await _workspaceHandler.buildWorkspaceTreeEnvelope(event),
+        );
+        return;
+      case CanonicalEventTypes.readWorkspaceFile:
+        await emitEnvelope(
+          await _workspaceHandler.buildReadWorkspaceFileEnvelope(event),
         );
         return;
       case CanonicalEventTypes.createFolder:

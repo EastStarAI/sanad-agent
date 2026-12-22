@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:get_it/get_it.dart';
@@ -7,11 +8,14 @@ import 'package:sanad_agent/core/auth/auth_manager.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
 import 'package:sanad_agent/interfaces/models/device_control.dart';
 import 'package:sanad_agent/interfaces/models/workspace_control.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/mcp_command_handler.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/workspace_command_handler.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_command_translator.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/runtime/device_command_admission.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
+import 'package:sanad_agent/interfaces/runtime/workspace_file_content_reader.dart';
 import 'package:test/test.dart';
 
 import '../../../../support/memory_agent_secret_store.dart';
@@ -728,6 +732,137 @@ void main() {
       );
       expect(workspace['path'], nested);
       expect(workspace['name'], 'nested');
+    });
+  });
+  group('read_workspace_file', () {
+    late WorkspaceFileContentReader reader;
+    late WorkspaceCommandHandler readHandler;
+    late String readWorkspaceId;
+
+    setUp(() async {
+      final workspace = await runtime.describeWorkspace(workspacePath);
+      readWorkspaceId = workspace!['id'] as String;
+      await File('$workspacePath/notes.txt').writeAsString('hello\nworld\n');
+      reader = WorkspaceFileContentReader(
+        resolveTrustedRoot: (id) async =>
+            id == readWorkspaceId ? workspacePath : null,
+        sessionWorkspaceId: (id) => id == 'session-a' ? readWorkspaceId : null,
+        acceptedDeviceIds: () => {'device-a'},
+        protectedRoots: () => const [],
+      );
+      readHandler = WorkspaceCommandHandler(
+        runtimeService: runtime,
+        policyStore: policyStore,
+        admission: admission,
+        fileReader: reader,
+      );
+    });
+
+    Map<String, dynamic> payloadOf(Map<String, dynamic> envelope) =>
+        Map<String, dynamic>.from(envelope['payload'] as Map);
+
+    Future<Map<String, dynamic>> read(
+      Map<String, dynamic> payload, {
+      String envelopeDeviceId = 'device-a',
+    }) async {
+      final event = CanonicalCommandTranslator.translate({
+        'command': CanonicalEventTypes.readWorkspaceFile,
+        'device_id': envelopeDeviceId,
+        'payload': {
+          'request_id': 'req-read-1',
+          'session_id': 'session-a',
+          'workspace_id': readWorkspaceId,
+          'path': 'notes.txt',
+          'offset': 0,
+          CommandAuthority.payloadKey: CommandAuthority.owner.value,
+          ...payload,
+        },
+      });
+      expect(event, isNotNull);
+      return readHandler.buildReadWorkspaceFileEnvelope(event!);
+    }
+
+    test('round-trips pages through the real handler', () async {
+      final first = await read({'limit': 1});
+      expect(first['event'], CanonicalEventTypes.workspaceFileContent);
+      final page = payloadOf(first);
+      expect(page['request_id'], 'req-read-1');
+      expect(page['content'], 'hello');
+      expect(page['size'], 12);
+      expect(page['binary'], isFalse);
+      expect(page['redacted'], isFalse);
+      expect(page['truncated'], isTrue);
+      expect(page['next_offset'], 1);
+      expect(page['revision'], isA<String>());
+      expect(page['modified_at'], endsWith('Z'));
+      expect(DateTime.parse(page['modified_at'] as String).isUtc, isTrue);
+
+      final second = await read({
+        'offset': page['next_offset'],
+        'expected_revision': page['revision'],
+      });
+      final rest = payloadOf(second);
+      expect(rest['content'], 'world');
+      expect(rest['truncated'], isFalse);
+      expect(rest['next_offset'], isNull);
+    });
+
+    test('a refusal carries a typed error only', () async {
+      final envelope = await read({'path': '../outside.txt'});
+      expect(envelope['event'], 'error');
+      final payload = payloadOf(envelope);
+      expect(
+        payload['code'],
+        WorkspaceFileReadErrorCode.outsideWorkspace.wireValue,
+      );
+      expect(payload.keys.toSet(), {'request_id', 'code', 'message'});
+    });
+
+    test('refuses a caller on another device', () async {
+      final envelope = await read({}, envelopeDeviceId: 'device-b');
+      expect(payloadOf(envelope)['code'], 'wrong_device');
+    });
+
+    test('refuses an unverified transport authority', () async {
+      final envelope = await read({
+        CommandAuthority.payloadKey: CommandAuthority.unverified.value,
+      });
+      expect(payloadOf(envelope)['code'], 'caller_not_authorized');
+    });
+
+    test('reports a binary file as a state without text', () async {
+      await File(
+        '$workspacePath/image.bin',
+      ).writeAsBytes([0, 1, 2, 3]);
+      final envelope = await read({'path': 'image.bin'});
+      final payload = payloadOf(envelope);
+      expect(payload['binary'], isTrue);
+      expect(payload['content'], isEmpty);
+      expect(payload['truncated'], isFalse);
+      expect(payload['next_offset'], isNull);
+    });
+
+    test('trims a multibyte page to the wire-byte cap', () async {
+      await File('$workspacePath/wide.txt').writeAsString(
+        List.generate(24, (_) => 'あ' * 2000).join('\n'),
+      );
+      final envelope = await read({'path': 'wide.txt'});
+      final payload = payloadOf(envelope);
+      final content = payload['content'] as String;
+      expect(
+        utf8.encode(content).length,
+        lessThanOrEqualTo(WorkspaceCommandHandler.maxWireContentBytes),
+      );
+      expect(payload['truncated'], isTrue);
+      expect(payload['next_offset'], greaterThan(0));
+      expect(payload['next_offset'], lessThan(24));
+    });
+
+    test('advertises the additive negotiation capability', () {
+      final capabilities =
+          AgentCapabilities(displayName: 'Sanad Agent').toJson()['capabilities']
+              as Map<String, dynamic>;
+      expect(capabilities['workspace_file_read_v1'], isTrue);
     });
   });
 }
