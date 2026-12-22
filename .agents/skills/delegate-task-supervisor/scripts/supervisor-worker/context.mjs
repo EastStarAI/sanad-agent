@@ -217,6 +217,9 @@ export function createWorkerContext(options) {
     for (const [id, state] of Object.entries(manifest.tasks)) {
       // No running worker exists after a handover: only a followed daemon turn remains.
       if (state.status === 'running' && state.follow?.active === true) state.status = 'following';
+      // A followed turn has no child process; its recorded pid is the dead
+      // transport, never a live task process a later take-over must find.
+      if (state.follow?.active === true) state.pid = null;
       const terminal = journalState.terminal.get(`${id}:${state.attempt ?? 1}`);
       if (TERMINAL_STATUSES.has(state.status)) ctx.settled.add(id);
       else if (terminal) {

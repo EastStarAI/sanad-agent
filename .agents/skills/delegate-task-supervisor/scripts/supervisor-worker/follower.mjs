@@ -577,6 +577,8 @@ export function createFollower(ctx) {
       }
       applyFollowSnapshot(task, snapshot);
     } catch (error) {
+      // A handover means this supervisor is exiting: the answer belongs to the next one.
+      if (ctx.handingOver) return;
       // A thrown probe (spawn failure, a rejected run) is the same fact as an
       // unreadable answer: the read did not happen, so it goes through the same
       // classification and can never end a follow on its own.

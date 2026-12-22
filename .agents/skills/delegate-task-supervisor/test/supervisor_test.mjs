@@ -6187,6 +6187,16 @@ test('a take-over claim is exclusive while its owner lives and is replaced once 
   assert.equal(claimInChild().status, 0, 'a claim whose owner is dead never blocks a take-over');
 });
 
+test('a take-over claim whose pid was reused is stale, never a permanent blocker', () => {
+  const runDir = mkdtempSync(join(tmpdir(), 'delegate-claim-test-'));
+  const claimPath = join(runDir, 'take-over.claim');
+  const claimScript = `import(${JSON.stringify(pathToFileURL(join(SKILL, 'scripts', 'supervisor-seat.mjs')).href)}).then((m) => m.claimTakeOver(process.argv[1]))`;
+  const claimInChild = () => spawnSync(process.execPath, ['-e', claimScript, runDir], { encoding: 'utf8' });
+
+  writeFileSync(claimPath, JSON.stringify({ pid: process.pid, runDir, startedAt: '2020-01-01T00:00:00.000Z' }));
+  assert.equal(claimInChild().status, 0, 'the live pid is some other, later process, not the claim owner');
+});
+
 test('a take-over refuses while a recorded child of the old supervisor is still alive', () => {
   const runDir = mkdtempSync(join(tmpdir(), 'delegate-take-over-refusal-'));
   writeFileSync(join(runDir, 'manifest.json'), JSON.stringify({

@@ -6,10 +6,10 @@
 // commands never consult the seat.
 //
 
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { fail, processIsAlive, writeJsonAtomic } from './supervisor-core.mjs';
+import { fail, parseIsoMillis, processIsAlive, processStartedAtMs, writeJsonAtomic } from './supervisor-core.mjs';
 import { configRoot } from './supervisor-registry.mjs';
 
 export function supervisorSeatPath() {
@@ -47,11 +47,23 @@ export function recordSupervisorSeat(pid, runDir) {
 // One take-over of one run at a time: two starts raced on the same handed-over run
 // must not both spawn a worker. O_EXCL picks the winner; a dead owner is stale.
 export function claimTakeOver(runDir) {
-  const claim = JSON.stringify({ pid: process.pid, runDir });
-  try { writeFileSync(join(runDir, 'take-over.claim'), claim, { flag: 'wx' }); } catch (error) {
+  const claimPath = join(runDir, 'take-over.claim');
+  const claim = JSON.stringify({ pid: process.pid, runDir, startedAt: new Date(Date.now() - process.uptime() * 1000).toISOString() });
+  try { writeFileSync(claimPath, claim, { flag: 'wx' }); } catch (error) {
     if (error.code !== 'EEXIST') throw error;
-    const holder = (() => { try { return JSON.parse(readFileSync(join(runDir, 'take-over.claim'), 'utf8')); } catch { return null; } })();
-    if (holder && processIsAlive(holder.pid)) fail(`another supervisor is taking over the run (pid ${holder.pid}, run directory ${holder.runDir ?? 'unknown'})`);
-    writeFileSync(join(runDir, 'take-over.claim'), claim);
+    const holder = (() => { try { return JSON.parse(readFileSync(claimPath, 'utf8')); } catch { return null; } })();
+    if (holder && claimHeld(claimPath, holder)) fail(`another supervisor is taking over the run (pid ${holder.pid}, run directory ${holder.runDir ?? 'unknown'})`);
+    writeFileSync(claimPath, claim);
   }
+}
+
+// A live pid holds the claim only when it is the process that wrote it: a pid
+// the kernel reused after the owner died is stale, never a blocker.
+function claimHeld(claimPath, holder) {
+  if (!processIsAlive(holder.pid)) return false;
+  const started = processStartedAtMs(holder.pid);
+  const recorded = parseIsoMillis(holder.startedAt);
+  if (started == null) return true;
+  if (recorded != null) return Math.abs(started - recorded) <= 2000;
+  try { return started <= statSync(claimPath).mtimeMs + 1000; } catch { return false; }
 }

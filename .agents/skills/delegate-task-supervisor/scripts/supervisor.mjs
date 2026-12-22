@@ -35,11 +35,11 @@ import {
 import {
   fail,
   integerOption,
-  processIsAlive,
   publicTask,
   readJson,
   runPaths,
   secondsOption,
+  taskProcessAlive,
   writeJsonAtomic,
 } from './supervisor-core.mjs';
 import { TERMINAL_STATUSES } from './supervisor-events.mjs';
@@ -297,7 +297,7 @@ async function startCommand(options) {
   } else if (takeOver) {
     fail(`--take-over needs an existing run: ${runDir}`);
   }
-  const survivors = takeOver ? Object.values(previous?.tasks ?? {}).filter((state) => state && !TERMINAL_STATUSES.has(state.status) && processIsAlive(state.pid)) : [];
+  const survivors = takeOver ? Object.values(previous?.tasks ?? {}).filter((state) => state && !TERMINAL_STATUSES.has(state.status) && taskProcessAlive(state)) : [];
   if (survivors.length) fail(`--take-over refused: live task process(es) ${survivors.map((state) => `${state.id} (pid ${state.pid})`).join(', ')}; cancel them first`);
   if (takeOver) claimTakeOver(runDir);
   const spec = options.spec ? readJson(resolve(options.spec), 'task spec') : null;
