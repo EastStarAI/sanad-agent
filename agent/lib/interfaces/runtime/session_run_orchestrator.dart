@@ -363,6 +363,32 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   bool isSessionCompacting(String sessionId) =>
       _compactingSessionOwners.containsKey(sessionId);
 
+  /// Whether a provider-admission wait belongs to the exact operation a steer
+  /// would interrupt: the parent turn's run/request for a preflight or overflow
+  /// compaction, the reservation's compaction id for a manual one.
+  ///
+  /// A generic parked turn or another owner's notice never matches, so it keeps
+  /// its wait untouched.
+  bool _ownsCompactionWait({
+    required RuntimeNotice? notice,
+    required ActiveRun? activeRun,
+    required String? requestId,
+    required ManualCompactionReservation? manualOwner,
+  }) {
+    if (notice == null || notice.status != RuntimeNoticeStatus.waiting) {
+      return false;
+    }
+    if (activeRun != null) {
+      return notice.runId == activeRun.runId ||
+          (notice.runId == null &&
+              notice.requestId != null &&
+              notice.requestId == requestId);
+    }
+    if (manualOwner == null) return false;
+    return notice.runId == manualOwner.compactionId ||
+        notice.requestId == 'compaction:${manualOwner.compactionId}';
+  }
+
   @visibleForTesting
   void debugEnterCompactionBarrier(String sessionId) {
     _compactingSessionOwners[sessionId] = ManualCompactionReservation(
@@ -751,6 +777,14 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       final activeRecoveryNotice = getIt.isRegistered<RuntimeRecoveryService>()
           ? getIt<RuntimeRecoveryService>().activeNotice(event.sessionId)
           : null;
+      final manualOwner = _compactingSessionOwners[event.sessionId];
+      final manualOwnerLive = manualOwner != null && manualOwner.isClaimable;
+      final compactionWaitOwned = _ownsCompactionWait(
+        notice: activeRecoveryNotice,
+        activeRun: activeRun,
+        requestId: turnRequest.requestId,
+        manualOwner: manualOwnerLive ? manualOwner : null,
+      );
       // The classifier decides only the disposition; every projection,
       // publication, reservation, and queue mutation below stays here.
       final steerRequestId = turnRequest.requestId ?? requestIdForEvent(event);
@@ -759,6 +793,28 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         event,
         turnRequest,
       );
+      final steerActionable =
+          steerRequestId != null &&
+          (steerText.isNotEmpty || steerAttachmentIds.isNotEmpty);
+      // A live manual reservation is a steer owner but never a turn: an Auto
+      // message reserves under it instead of queuing behind the barrier, and a
+      // wait for another owner still blocks it.
+      if (manualOwnerLive &&
+          turnRequest.deliveryIntent == MessageDeliveryIntent.auto &&
+          !isQueuePromotionCommand &&
+          steerRequestId != null &&
+          steerActionable &&
+          (activeRecoveryNotice == null || compactionWaitOwned)) {
+        _steerAdmission.admitUnderOwner(
+          event: event,
+          requestId: steerRequestId,
+          text: steerText,
+          attachmentIds: steerAttachmentIds,
+          ownerRunId: manualOwner.compactionId,
+          ownerGeneration: manualOwner.cancellationScope.generation,
+        );
+        return;
+      }
       final disposition = _inputClassifier.classify(
         controlledRestartDraining: _controlledRestartDraining,
         deliveryIntent: turnRequest.deliveryIntent,
@@ -770,9 +826,8 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
             event.type == 'steer' &&
             (event.metadata['payload'] as Map?)?['steer_only'] == true,
         isQueuePromotionCommand: isQueuePromotionCommand,
-        steerActionable:
-            steerRequestId != null &&
-            (steerText.isNotEmpty || steerAttachmentIds.isNotEmpty),
+        steerActionable: steerActionable,
+        compactionWaitOwned: compactionWaitOwned,
         hasOlderWork: () =>
             _controlledRestartDraining ||
             isSessionBusy(event.sessionId) ||

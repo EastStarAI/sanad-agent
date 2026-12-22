@@ -968,4 +968,59 @@ void main() {
       isNull,
     );
   });
+
+  test('a manual reservation click promotes its rows ahead of FIFO', () {
+    const sessionId = 'session-manual';
+    seedSession(sessionId);
+    seedQueuedWorkItem(sessionId);
+    for (final entry in [
+      (id: 'req-manual-1', at: DateTime.utc(2026, 7, 15, 10, 1)),
+      (id: 'req-manual-2', at: DateTime.utc(2026, 7, 15, 10, 2)),
+    ]) {
+      runtime.pendingInputs.insertPending(
+        sessionId: sessionId,
+        requestId: entry.id,
+        runId: 'compaction-manual',
+        generation: 0,
+        text: entry.id,
+        receivedAt: entry.at,
+      );
+    }
+    final target = runtime.pendingInputs.find(sessionId, 'req-manual-1')!;
+
+    final commit = coordinator.promote(
+      sessionId: sessionId,
+      messageId: target.messageId!,
+      commandRequestId: 'cmd-manual',
+      activeWorkItemIds: const [],
+    );
+
+    expect(commit.result.outcome, PendingSteerSendNowOutcome.promoted);
+    expect(commit.result.interruptedTurnId, isNull);
+    expect(
+      commit.result.promoted.map((entry) => entry.requestId).toList(),
+      ['req-manual-1', 'req-manual-2'],
+    );
+    final queued = runtime
+        .findAllWorkItems(sessionId)
+        .where((item) => item.state == SessionWorkState.queued)
+        .toList()
+      ..sort((a, b) => a.sequence.compareTo(b.sequence));
+    expect(queued.map((item) => item.requestId).toList(), [
+      'req-manual-1',
+      'req-queued-old',
+    ]);
+    expect(queued.map((item) => item.sequence).toList(), [0, 2]);
+    final delivered = runtime.pendingInputs.findForSession(
+      sessionId,
+      includeTerminal: true,
+    );
+    expect(delivered.map((record) => record.state).toSet(), {
+      PendingSteerState.delivered,
+    });
+    expect(
+      delivered.map((record) => record.sendNowRequestId).toSet(),
+      {'cmd-manual'},
+    );
+  });
 }

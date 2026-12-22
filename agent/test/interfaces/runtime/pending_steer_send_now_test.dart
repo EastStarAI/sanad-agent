@@ -16,6 +16,7 @@ import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/capabilities/runtime/local_runtime_catalog.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/capabilities/models/tool_schema.dart';
+import 'package:sanad_agent/core/agent_runtime_service.dart';
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/di.dart';
@@ -35,10 +36,19 @@ import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
 import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
+import 'package:sanad_agent/engine/compaction/compaction.dart';
+import 'package:sanad_agent/engine/context/compaction_summarizer.dart';
+import 'package:sanad_agent/engine/context/context_compaction_engine.dart';
+import 'package:sanad_agent/engine/runtime/compaction_coordinator.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
+import 'package:sanad_agent/evolution/compaction/compaction_activation_service.dart';
+import 'package:sanad_agent/evolution/compaction/model_projection_builder.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/session_history_revision_repository.dart';
+import 'package:sanad_agent/evolution/db/session_projection_revision_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/pending_steer_send_now_coordinator.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_send_now.dart';
@@ -368,6 +378,56 @@ class _NoopMcpRuntimeManager extends McpRuntimeManager {
   @override
   Future<List<LocalToolSpec>> listToolSpecs({String? workspacePath}) async =>
       const [];
+}
+
+class _GatedSummarizer implements CompactionSummarizer {
+  _GatedSummarizer({required this.entered, required this.release});
+
+  final Completer<void> entered;
+  final Completer<void> release;
+
+  @override
+  Future<String> summarize({required String prompt}) async {
+    if (!entered.isCompleted) entered.complete();
+    await release.future;
+    return '{"schemaVersion":1,"currentGoal":"gated summary",'
+        '"latestUserRequest":"gated summary","successCriteria":"success",'
+        '"constraints":"none","completedWork":"none","activeState":"working",'
+        '"criticalContext":"gated summary","decisions":"none",'
+        '"blockers":"none","filesAndPaths":"none","pendingAsks":"none",'
+        '"remainingWork":"continue"}';
+  }
+}
+
+class _SendNowRuntimeService extends AgentRuntimeService {
+  _SendNowRuntimeService(super.config, super.repo, this.turnAdapter);
+
+  final LLMAdapter turnAdapter;
+
+  RouteSignature _signature({String? providerId, String? modelId}) =>
+      RouteSignature(
+        providerInstanceId: providerId ?? 'inst-send-now',
+        templateId: kCustomProviderTemplateId,
+        protocol: 'openai_compatible',
+        normalizedBaseUrl: 'http://127.0.0.1:8088/v1',
+        modelId: modelId ?? 'send-now-model',
+        configRevision: 1,
+        credentialRevision: 1,
+      );
+
+  @override
+  RouteSignature resolveSignature({String? providerId, String? modelId}) =>
+      _signature(providerId: providerId, modelId: modelId);
+
+  @override
+  LLMAdapter adapterForTurn(
+    RouteSignature signature, {
+    required String sessionId,
+    String? requestId,
+    String? runId,
+    String? workItemId,
+    int? generation,
+  }) => turnAdapter;
 }
 
 void main() {
@@ -3786,6 +3846,125 @@ model_capabilities:
         () => !orchestrator.isSessionBusy(sessionId),
         reason: 'gated turn settles',
       );
+    },
+  );
+
+  test(
+    'Send now during preflight interrupts the compaction turn and promotes',
+    () async {
+      final boundaries = CompactionBoundaryRepository(
+        state,
+        SessionHistoryRevisionRepository(state),
+      );
+      final projectionBuilder = ModelProjectionBuilder(
+        sessions: sessions.db,
+        boundaries: boundaries,
+      );
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      final statuses = <CompactionStatus>[];
+      getIt.registerSingleton<CompactionCoordinator>(
+        CompactionCoordinator(
+          engine: ContextCompactionEngine(
+            summarizer: _GatedSummarizer(entered: entered, release: release),
+          ),
+          boundaries: boundaries,
+          activation: CompactionActivationService(
+            boundaries: boundaries,
+            projectionRevisions: SessionProjectionRevisionRepository(state),
+          ),
+          projectionBuilder: projectionBuilder,
+          onLifecycleEvent: (event) => statuses.add(event.status),
+        ),
+      );
+      getIt.registerSingleton<ModelProjectionBuilder>(projectionBuilder);
+      getIt.registerSingleton<SessionHistoryRevisionRepository>(
+        SessionHistoryRevisionRepository(state),
+      );
+      getIt.registerSingleton<SessionProjectionRevisionRepository>(
+        SessionProjectionRevisionRepository(state),
+      );
+      getIt.registerSingleton<ContextCompactionEngine>(
+        ContextCompactionEngine(
+          summarizer: StructuredCompactionSummarizer(),
+        ),
+      );
+      getIt.registerSingleton<AgentRuntimeService>(
+        _SendNowRuntimeService(
+          Config(),
+          getIt<ProviderInstanceRepository>(),
+          adapter,
+        ),
+      );
+      sessions.db.replaceMessages(sessionId, [
+        Message(role: MessageRole.user, content: 'goal: preflight'),
+        for (var i = 0; i < 60; i++)
+          Message(role: MessageRole.user, content: 'filler $i ${'x' * 500}'),
+      ]);
+
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-preflight', message: 'Use gate tool'),
+      );
+      await entered.future.timeout(const Duration(seconds: 10));
+
+      await orchestrator.handleEvent(
+        steer('req-steer-preflight', message: 'Preflight steer text'),
+      );
+      await waitFor(
+        () =>
+            runtime.pendingInputs.find(sessionId, 'req-steer-preflight') !=
+            null,
+        reason: 'preflight steer persisted',
+      );
+      final pending = runtime.pendingInputs.find(
+        sessionId,
+        'req-steer-preflight',
+      )!;
+      expect(pending.messageId, isNotNull);
+
+      final sendNow = orchestrator.sendPendingSteerNow(
+        sessionId: sessionId,
+        messageId: pending.messageId!,
+        requestId: 'cmd-now-preflight',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      release.complete();
+      await sendNow.timeout(const Duration(seconds: 10));
+
+      await waitFor(
+        () =>
+            !orchestrator.isSessionBusy(sessionId) &&
+            adapter.lastUserByCall.contains('Preflight steer text'),
+        reason: 'promoted preflight batch finishes',
+      );
+
+      expect(statuses, contains(CompactionStatus.cancelled));
+      expect(
+        adapter.lastUserByCall,
+        isNot(contains('Use gate tool')),
+        reason: 'the interrupted turn never dispatches after its compaction',
+      );
+      final result = canonical('session.pending_steer_send_now_result').single;
+      expect(result['outcome'], 'promoted');
+      expect(result['interrupted_turn_id'], isNotNull);
+      expect(
+        (result['promoted'] as List)
+            .cast<Map>()
+            .map((entry) => entry['request_id'])
+            .toList(),
+        ['req-steer-preflight'],
+      );
+      final delivered = runtime.pendingInputs.find(
+        sessionId,
+        'req-steer-preflight',
+      )!;
+      expect(delivered.state, PendingSteerState.delivered);
+      expect(
+        runtime.pendingInputs.findSendNowReceipt(sessionId, 'cmd-now-preflight')
+            ?.outcome,
+        'promoted',
+      );
+      await rootTurn.timeout(const Duration(seconds: 10));
     },
   );
 }

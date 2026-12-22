@@ -1,8 +1,8 @@
 ---
 title: "619b1s: Send now during compaction — three-case admission, interruption and durable promotion"
-status: "planned"
-current_gate: "Not started"
-remaining_estimate: "100%"
+status: "in progress"
+current_gate: "G3"
+remaining_estimate: "65%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
 depends_on: "619b1 (with #63 and #212 in the baseline)"
@@ -169,7 +169,7 @@ the expected reason before implementing.
 
 ### G2 — Preflight and admission-wait Send now
 
-- [ ] **Red:** extend the three test files with tool parity and the preflight
+- [x] **Red:** extend the three test files with tool parity and the preflight
       origin: Send now during a preflight compaction interrupts the turn, never
       resumes or dispatches it, promotes all pending siblings in receipt order
       with original identities, and starts one batch owned by the first pending
@@ -179,10 +179,10 @@ the expected reason before implementing.
       generic waiting/parked turn and for a notice owned by another operation,
       with that notice left untouched. They fail today for the non-tool
       origins.
-- [ ] **Implement:** the preflight and admission-wait rules using the existing
+- [x] **Implement:** the preflight and admission-wait rules using the existing
       classifier, interruption and promotion owners.
-- [ ] **Green:** all three files pass.
-- [ ] **Commit:** `feat(619b1s): interrupt and promote on preflight Send now`.
+- [x] **Green:** all three files pass.
+- [x] **Commit:** `feat(619b1s): interrupt and promote on preflight Send now`.
 
 ### G3 — Overflow Send now
 

@@ -201,6 +201,59 @@ class SessionSteerAdmissionCoordinator {
     );
   }
 
+  /// Reserves one Auto steer under a live manual compaction reservation.
+  ///
+  /// The reservation owns no turn, work item or runner, so this only persists
+  /// the durable pending row with the reservation's compaction id/generation
+  /// and publishes the same projections an ordinary steer does. Delivery is
+  /// later owned by Send now or by the terminal passive handoff.
+  PendingSteerRecord? admitUnderOwner({
+    required GatewayEvent event,
+    required String requestId,
+    required String text,
+    required List<String> attachmentIds,
+    required String ownerRunId,
+    required int ownerGeneration,
+  }) {
+    final receivedAt = DateTime.now().toUtc();
+    final store = _persistedState();
+    var pending = store?.pendingInputs.find(event.sessionId, requestId);
+    pending ??= store?.pendingInputs.insertPending(
+      sessionId: event.sessionId,
+      requestId: requestId,
+      runId: ownerRunId,
+      generation: ownerGeneration,
+      text: text,
+      receivedAt: receivedAt,
+      attachmentIds: attachmentIds,
+    );
+    if (pending == null ||
+        pending.runId != ownerRunId ||
+        pending.generation != ownerGeneration ||
+        pending.state.name != 'pending') {
+      _outcomePublisher.pendingSteerChanged(event.platformId, pending);
+      return pending;
+    }
+    if (!_sameOrderedAttachmentIds(pending.attachmentIds, attachmentIds)) {
+      _outcomePublisher.steerRejected(
+        event: event,
+        requestId: requestId,
+        code: 'request_conflict',
+        message:
+            'Pending steer $requestId already reserves a different ordered '
+            'attachment list.',
+      );
+      return pending;
+    }
+    _outcomePublisher.pendingSteerChanged(event.platformId, pending);
+    _outcomePublisher.messageClassified(
+      event,
+      requestId: requestId,
+      classification: 'steer',
+    );
+    return pending;
+  }
+
   static bool _sameOrderedAttachmentIds(List<String> left, List<String> right) {
     if (left.length != right.length) return false;
     for (var index = 0; index < left.length; index++) {

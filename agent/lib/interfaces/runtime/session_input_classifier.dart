@@ -42,6 +42,11 @@ class SessionInputClassifier {
   /// A steer targets the exact `ActiveRun.agentRunner` only while its owner
   /// still matches the durable running/resuming work, has not begun Stop, and is
   /// not in a recovery wait that owns the session.
+  ///
+  /// [compactionWaitOwned] is true only when the waiting notice and parked work
+  /// belong to the exact operation this steer would interrupt (the parent turn
+  /// for a preflight/overflow compaction, the reservation for a manual one), so
+  /// that wait is admitted while any other wait still rejects.
   bool canSteer({
     required bool controlledRestartDraining,
     required MessageDeliveryIntent deliveryIntent,
@@ -49,6 +54,7 @@ class SessionInputClassifier {
     required bool Function(ActiveRun activeRun) ownsRun,
     required SessionWorkItem? durableActiveWork,
     required RuntimeNotice? activeRecoveryNotice,
+    bool compactionWaitOwned = false,
   }) {
     return !controlledRestartDraining &&
         deliveryIntent == MessageDeliveryIntent.auto &&
@@ -57,9 +63,13 @@ class SessionInputClassifier {
         !activeRun.stopRequested &&
         (durableActiveWork == null ||
             durableActiveWork.state == SessionWorkState.running ||
-            durableActiveWork.state == SessionWorkState.resuming) &&
+            durableActiveWork.state == SessionWorkState.resuming ||
+            (compactionWaitOwned &&
+                durableActiveWork.state == SessionWorkState.waiting)) &&
         (activeRecoveryNotice == null ||
-            activeRecoveryNotice.status == RuntimeNoticeStatus.resuming);
+            activeRecoveryNotice.status == RuntimeNoticeStatus.resuming ||
+            (compactionWaitOwned &&
+                activeRecoveryNotice.status == RuntimeNoticeStatus.waiting));
   }
 
   /// Classifies one inbound event.
@@ -78,6 +88,7 @@ class SessionInputClassifier {
     required bool isQueuePromotionCommand,
     required bool steerActionable,
     required bool Function() hasOlderWork,
+    bool compactionWaitOwned = false,
   }) {
     final steerable = canSteer(
       controlledRestartDraining: controlledRestartDraining,
@@ -86,6 +97,7 @@ class SessionInputClassifier {
       ownsRun: ownsRun,
       durableActiveWork: durableActiveWork,
       activeRecoveryNotice: activeRecoveryNotice,
+      compactionWaitOwned: compactionWaitOwned,
     );
     // A `steer_only` command may never become a turn: without a live owner the
     // message is rejected instead of falling through to the ordinary
