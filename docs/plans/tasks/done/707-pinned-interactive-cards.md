@@ -86,6 +86,13 @@ The owner saw the live result and replaced the fixed tray above the composer: ca
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | gemini-helium-high (terminal) | 21.6 | 9.8 | seat wait | route terminal-only |
+| writer | gemini-helium-high (terminal) | 10.1 | 1.2 | seat wait | route terminal-only |
+| writer | gemini-helium-high (terminal) | 4.5 | 1.7 | seat wait | route terminal-only |
+| reviewer r1 [review-268-pinned-cards] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 15.7 | 0.3 | unclassified | route terminal-only |
+| reviewer r1 [review-268-in-timeline] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 30.5 | 0.0 | - | route terminal-only |
+| reviewer r2 [review-268-in-timeline] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 11.2 | 6.8 | rework round | route terminal-only |
+| live | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 22.8 | 0.5 | rework round | 2 attempts; route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 45m vs 227m wall; lines 130 vs 1972; weight 3 vs -; review rounds 3
