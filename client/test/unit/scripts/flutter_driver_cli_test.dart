@@ -1970,6 +1970,242 @@ void main() {
       }
     });
 
+    test('batch optional step skips absent target and continues', () async {
+      final fake = await _FakeDriverVm.start(
+        elements: [
+          {'type': 'Text', 'key': 'next_btn', 'text': 'Next'},
+        ],
+      );
+      try {
+        final result = await _runCli([
+          'batch',
+          '--json-steps',
+          json.encode([
+            {'action': 'tap', 'key': 'maybe_missing_btn', 'optional': true},
+            {'action': 'tap', 'key': 'next_btn', 'no_verify': true},
+          ]),
+          '--json',
+          '--vm-url',
+          fake.httpUrl,
+        ], store: generationStore);
+
+        expect(result.code, 0);
+        final payload = json.decode(result.lines.single);
+        expect(payload['status'], 'ok');
+        expect(payload['skipped'], 1);
+        expect(payload['results'][0]['success'], isTrue);
+        expect(payload['results'][0]['skipped'], isTrue);
+        expect(payload['results'][0]['verification'], 'none');
+        expect(payload['results'][1]['success'], isTrue);
+        expect(fake.tapCalls.map((c) => c['key']), ['next_btn']);
+      } finally {
+        await fake.close();
+      }
+    });
+
+    test('batch optional step still fails when present target is obscured',
+        () async {
+      final fake = await _FakeDriverVm.start(
+        elements: [
+          {'type': 'FilledButton', 'key': 'blocked_btn'},
+        ],
+        tapResult: const {
+          'status': 'obscured',
+          'blocker': {'type': 'ColoredBox'},
+          'blocker_page': 'AlertDialog',
+        },
+      );
+      try {
+        final result = await _runCli([
+          'batch',
+          '--json-steps',
+          json.encode([
+            {'action': 'tap', 'key': 'blocked_btn', 'optional': true},
+          ]),
+          '--json',
+          '--vm-url',
+          fake.httpUrl,
+        ], store: generationStore);
+
+        expect(result.code, 1);
+        final payload = json.decode(result.lines.single);
+        expect(payload['results'][0]['success'], isFalse);
+        expect(payload['results'][0]['skipped'], isNot(true));
+        expect(payload['results'][0]['verification'], 'obscured');
+        expect(payload['results'][0]['message'], contains('AlertDialog'));
+      } finally {
+        await fake.close();
+      }
+    });
+
+    test('batch settles the tree after a step that changed the page', () async {
+      final fake = await _FakeDriverVm.start(
+        elements: [
+          {'type': 'InkWell', 'key': 'nav_btn'},
+          {'type': 'InkWell', 'key': 'after_btn'},
+        ],
+        mutateOnTapKey: 'nav_btn',
+        tapAdds: {'type': 'Text', 'key': 'new_page_title', 'text': 'New'},
+      );
+      try {
+        final result = await _runCli([
+          'batch',
+          '--json-steps',
+          json.encode([
+            {'action': 'tap', 'key': 'nav_btn', 'delay_ms': 0},
+            {'action': 'tap', 'key': 'after_btn', 'no_verify': true, 'delay_ms': 0},
+          ]),
+          '--json',
+          '--vm-url',
+          fake.httpUrl,
+        ], store: generationStore);
+
+        expect(result.code, 0);
+        // Before settling: 1 before-tap + 1 post-condition probe = 2 inspects.
+        // With settling after a page-changing step: at least 2 more inspects.
+        expect(fake.inspectCalls, greaterThanOrEqualTo(4));
+      } finally {
+        await fake.close();
+      }
+    });
+
+    test('batch --var substitutes placeholders safely and rejects missing values',
+        () async {
+      final recipe = File('${tempDir.path}/recipe.json')
+        ..writeAsStringSync(
+          json.encode({
+            'steps': [
+              {
+                'action': 'enter_text',
+                'key': 'chat_input',
+                'text': '{{message}}',
+                'no_verify': true,
+              },
+            ],
+          }),
+        );
+      final fake = await _FakeDriverVm.start(
+        elements: [
+          {'type': 'TextField', 'key': 'chat_input'},
+        ],
+      );
+      try {
+        final missing = await _runCli([
+          'batch',
+          '--file',
+          recipe.path,
+          '--json',
+          '--vm-url',
+          fake.httpUrl,
+        ], store: generationStore);
+        expect(missing.code, 1);
+        expect(missing.lines.join('\n'), contains('message'));
+        expect(fake.enteredTexts, isEmpty);
+
+        final malformed = await _runCli([
+          'batch',
+          '--file',
+          recipe.path,
+          '--var',
+          'no_equals',
+          '--json',
+          '--vm-url',
+          fake.httpUrl,
+        ], store: generationStore);
+        expect(malformed.code, 1);
+        expect(fake.enteredTexts, isEmpty);
+
+        final ok = await _runCli([
+          'batch',
+          '--file',
+          recipe.path,
+          '--var',
+          'message=say "hi"',
+          '--json',
+          '--vm-url',
+          fake.httpUrl,
+        ], store: generationStore);
+        expect(ok.code, 0);
+        expect(fake.enteredTexts, ['say "hi"']);
+      } finally {
+        await fake.close();
+      }
+    });
+
+    test('batch -h prints a complete example', () async {
+      final result = await _runCli(const ['batch', '-h']);
+      expect(result.code, 0);
+      final text = result.lines.join('\n');
+      expect(text, contains('--var'));
+      expect(text, contains('"optional":true'));
+      expect(text, contains('Example:'));
+    });
+
+    test('enter-text verifies controller_matched without echoing value',
+        () async {
+      final fake = await _FakeDriverVm.start(
+        elements: [
+          // Model a TextFormField whose inspected text stays at its label.
+          {'type': 'TextFormField', 'key': 'provider_display_name_field', 'text': 'Name'},
+        ],
+        obscuredKeys: {'provider_display_name_field'},
+        enterTextResult: const {'status': 'ok', 'controller_matched': true},
+      );
+      try {
+        final result = await _runCli([
+          'enter-text',
+          '--key',
+          'provider_display_name_field',
+          '--text',
+          'my-provider',
+          '--verify-timeout',
+          '200',
+          '--json',
+          '--vm-url',
+          fake.httpUrl,
+        ], store: generationStore);
+
+        expect(result.code, 0);
+        final payload = json.decode(result.lines.single);
+        expect(payload['verified'], isTrue);
+        expect(payload['verification'], 'text');
+        expect(result.lines.single, isNot(contains('my-provider')));
+      } finally {
+        await fake.close();
+      }
+    });
+
+    test('enter-text rejects controller_matched false', () async {
+      final fake = await _FakeDriverVm.start(
+        elements: [
+          {'type': 'TextFormField', 'key': 'provider_display_name_field', 'text': 'Name'},
+        ],
+        obscuredKeys: {'provider_display_name_field'},
+        enterTextResult: const {'status': 'ok', 'controller_matched': false},
+      );
+      try {
+        final result = await _runCli([
+          'enter-text',
+          '--key',
+          'provider_display_name_field',
+          '--text',
+          'my-provider',
+          '--verify-timeout',
+          '150',
+          '--json',
+          '--vm-url',
+          fake.httpUrl,
+        ], store: generationStore);
+
+        expect(result.code, 1);
+        final payload = json.decode(result.lines.single);
+        expect(payload['verified'], isFalse);
+        expect(payload['message'], contains('controller text'));
+      } finally {
+        await fake.close();
+      }
+    });
+
     test('batch --timeout is the deadline a step without a timeout runs under',
         () async {
       // The launcher budgets the whole recipe with the batch --timeout, so the
@@ -2691,6 +2927,9 @@ class _FakeDriverVm {
   String? mutateOnTapKey;
   Map<String, dynamic>? tapAdds;
 
+  /// Overrides the `ext.sanad_client.enter_text` response when set.
+  Map<String, dynamic>? enterTextResult;
+
   /// Overrides the tap extension's payload, so a test can model a Client that
   /// refuses an obscured target instead of dispatching.
   Map<String, dynamic>? tapResult;
@@ -2740,6 +2979,7 @@ class _FakeDriverVm {
     bool revealAvailable = true,
     int inspectDelayMs = 0,
     bool mutateOnInspect = false,
+    Map<String, dynamic>? enterTextResult,
     Map<String, dynamic>? tapResult,
     String? mutateOnHoverKey,
     Map<String, dynamic>? hoverAdds,
@@ -2767,6 +3007,7 @@ class _FakeDriverVm {
     fake.revealAvailable = revealAvailable;
     fake.inspectDelayMs = inspectDelayMs;
     fake.mutateOnInspect = mutateOnInspect;
+    fake.enterTextResult = enterTextResult;
     fake.tapResult = tapResult;
     fake.mutateOnHoverKey = mutateOnHoverKey;
     fake.hoverAdds = hoverAdds;
@@ -2942,7 +3183,7 @@ class _FakeDriverVm {
               !_elements.any((element) => element['key'] == adds['key'])) {
             _elements.add(Map<String, dynamic>.from(adds));
           }
-          response['result'] = {'status': 'ok'};
+          response['result'] = enterTextResult ?? {'status': 'ok'};
         case 'ext.sanad_client.scroll':
           scrollCalls++;
           response['result'] = {

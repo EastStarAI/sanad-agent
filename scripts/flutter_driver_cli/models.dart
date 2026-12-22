@@ -299,6 +299,9 @@ class DriverActionResult {
   /// so `verification` is never absent from an action result.
   final UiVerification verification;
 
+  /// Whether an optional batch step was skipped because its target was absent.
+  final bool skipped;
+
   /// Whether [verification] proves the post-condition. Always a boolean on the
   /// wire.
   bool get verified => verification.verified;
@@ -313,6 +316,7 @@ class DriverActionResult {
     this.x,
     this.y,
     this.generation,
+    this.skipped = false,
     required this.verification,
   });
 
@@ -326,6 +330,7 @@ class DriverActionResult {
       if (targetKey != null) 'key': targetKey,
       if (x != null) 'x': x,
       if (y != null) 'y': y,
+      if (skipped) 'skipped': true,
     };
     if (generation != null) payload['generation'] = generation;
     payload['verified'] = verified;
@@ -335,7 +340,7 @@ class DriverActionResult {
 
   @override
   String toString() =>
-      '${success ? "✅" : "❌"} [$action] $message (${duration.inMilliseconds}ms)';
+      '${skipped ? "⏭️" : (success ? "✅" : "❌")} [$action] $message (${duration.inMilliseconds}ms)';
 }
 
 /// Represents a single step in a declarative batch test/interaction sequence.
@@ -354,6 +359,9 @@ class BatchStep {
   final String? untilVisibleKey;
   final bool absent;
   final bool continueOnError;
+
+  /// Skips the step (without failing) when its target is absent.
+  final bool optional;
   final String? out;
   final int? timeoutSeconds;
   final int? delayMs;
@@ -398,6 +406,7 @@ class BatchStep {
     this.untilVisibleKey,
     this.absent = false,
     this.continueOnError = false,
+    this.optional = false,
     this.out,
     this.timeoutSeconds,
     this.delayMs,
@@ -430,6 +439,7 @@ class BatchStep {
           json['until_visible'] as String?,
       absent: json['absent'] as bool? ?? false,
       continueOnError: json['continue_on_error'] as bool? ?? false,
+      optional: json['optional'] as bool? ?? false,
       out: json['out'] as String? ?? json['output'] as String?,
       timeoutSeconds:
           json['timeout_seconds'] as int? ?? json['timeout'] as int?,
@@ -465,6 +475,7 @@ class BatchStep {
     if (untilVisibleKey != null) 'until_visible_key': untilVisibleKey,
     if (absent) 'absent': absent,
     if (continueOnError) 'continue_on_error': continueOnError,
+    if (optional) 'optional': optional,
     if (out != null) 'out': out,
     if (timeoutSeconds != null) 'timeout_seconds': timeoutSeconds,
     if (delayMs != null) 'delay_ms': delayMs,

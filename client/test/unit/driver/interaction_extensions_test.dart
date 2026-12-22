@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/driver/interaction_extensions.dart';
 import 'package:sanad_client/driver/ui_bounds.dart';
+import 'package:sanad_client/driver/ui_inspection_text.dart';
 
 void main() {
   group('tap hold request', () {
@@ -137,6 +138,130 @@ void main() {
       final position = tester.getCenter(find.byKey(const ValueKey('target_btn')));
 
       expect(describeObstruction(target, position), isNull);
+    });
+
+    testWidgets('an enclosing opaque gesture detector is not an obstruction', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () {},
+                child: const SizedBox(
+                  key: ValueKey('toolbar_icon'),
+                  width: 32,
+                  height: 32,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final target = tester.element(find.byKey(const ValueKey('toolbar_icon')));
+      final position = tester.getCenter(find.byKey(const ValueKey('toolbar_icon')));
+
+      expect(describeObstruction(target, position), isNull);
+    });
+
+    testWidgets('an enclosing AbsorbPointer still obscures its child', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: AbsorbPointer(
+                absorbing: true,
+                child: FilledButton(
+                  key: const ValueKey('absorbed_btn'),
+                  onPressed: () {},
+                  child: const Text('Blocked'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final target = tester.element(find.byKey(const ValueKey('absorbed_btn')));
+      final position = tester.getCenter(find.byKey(const ValueKey('absorbed_btn')));
+      final blockage = describeObstruction(target, position);
+
+      expect(blockage, isNotNull);
+      expect(blockage!['obscured'], isTrue);
+    });
+
+    testWidgets('a sibling RawGestureDetector overlay still obscures the target', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Stack(
+              children: [
+                Center(
+                  child: FilledButton(
+                    key: const ValueKey('under_btn'),
+                    onPressed: () {},
+                    child: const Text('Under'),
+                  ),
+                ),
+                Positioned.fill(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () {},
+                    child: const SizedBox.expand(),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      final target = tester.element(find.byKey(const ValueKey('under_btn')));
+      final position = tester.getCenter(find.byKey(const ValueKey('under_btn')));
+      final blockage = describeObstruction(target, position);
+
+      expect(blockage, isNotNull);
+      expect(blockage!['obscured'], isTrue);
+    });
+
+    testWidgets('a covering unkeyed dialog names the covering page', (
+      tester,
+    ) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Stack(
+              children: [
+                Center(
+                  child: FilledButton(
+                    key: const ValueKey('behind_dialog_btn'),
+                    onPressed: () {},
+                    child: const Text('Behind'),
+                  ),
+                ),
+                const AlertDialog(
+                  content: Text('Blocking dialog'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      final target = tester.element(find.byKey(const ValueKey('behind_dialog_btn')));
+      final position = tester.getCenter(find.byKey(const ValueKey('behind_dialog_btn')));
+      final blockage = describeObstruction(target, position);
+
+      expect(blockage, isNotNull);
+      expect(blockage!['obscured'], isTrue);
+      expect(blockage['blocker_page'], 'Dialog');
     });
   });
 
@@ -424,6 +549,55 @@ void main() {
     test('a null render root is never satisfied', () {
       expect(hitPathIncludesRenderSubtree(HitTestResult(), null), isFalse);
       expect(topmostHitObstruction(HitTestResult(), null), isNull);
+    });
+  });
+
+  group('text field inspection', () {
+    testWidgets('reads non-obscured TextFormField controller text and hint', (
+      tester,
+    ) async {
+      final controller = TextEditingController(text: 'custom-provider');
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: TextFormField(
+              key: const ValueKey('provider_display_name_field'),
+              controller: controller,
+              decoration: const InputDecoration(hintText: 'Display name'),
+            ),
+          ),
+        ),
+      );
+
+      final element = tester.element(
+        find.byKey(const ValueKey('provider_display_name_field')),
+      );
+      final details = inspectableTextFieldDetails(element);
+      expect(details.text, 'custom-provider');
+      expect(details.hint, 'Display name');
+    });
+
+    testWidgets('never exposes obscured TextFormField controller text', (
+      tester,
+    ) async {
+      final controller = TextEditingController(text: 'secret-value');
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: TextFormField(
+              key: const ValueKey('secret_field'),
+              controller: controller,
+              obscureText: true,
+            ),
+          ),
+        ),
+      );
+
+      final element = tester.element(find.byKey(const ValueKey('secret_field')));
+      final details = inspectableTextFieldDetails(element);
+      expect(details.text, isNull);
     });
   });
 }
