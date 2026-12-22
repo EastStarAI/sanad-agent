@@ -62,6 +62,22 @@ The owner decided and locked the following; do not re-litigate them.
    stopping a tool). A manual compaction's Stop cancels the compaction.
 5. **Queued messages are cancelled on Stop**, as they are today for a turn —
    compaction must not change that behaviour.
+6. **Send now during a compaction (owner, 2026-12-22).** While a compaction
+   runs, a steer message appears in the conversation with its Send now button.
+   Send now cancels the compaction, puts the message into the context and
+   continues the conversation, like any tool.
+7. **The standalone `/compact` provider-wait banner belongs to this plan
+   (owner, 2026-12-22, card 226).** Card 212 removes the provider-wait banner
+   for a standalone `/compact` for now (the compaction waits for the provider
+   and then completes by itself); the correct banner comes with this plan.
+   While a manual compaction waits for the provider, the user sees the
+   **existing** wait banner; **Stop cancels that compaction**; **Change
+   provider acts on that compaction's wait and never on a turn's recovery**.
+   Reuse the existing notice and banner; add no new wire event or Client state
+   unless the code proves it is needed, with the reason. An automatic
+   compaction inside a turn needs no different rule: its wait belongs to the
+   parent turn, so the existing turn banner, Stop and Change provider stay
+   correct.
 
 ## 3. Closed by the coordinator 2026-12-22
 
@@ -97,6 +113,20 @@ The owner decided and locked the following; do not re-litigate them.
    before live acceptance; 619b2 is CLI settlement only; the wire contract is
    proven by one joint test from the real Agent output into the real Client
    mapper, not a generated golden; every completed task archives its own file.
+8. **Round 3 accepted (owner decision 6, 2026-12-22).** Send now during a
+   compaction is a first-class delivery path, not a passive queue: two new
+   tasks carry it, 619b1s (session and durable handoff, L/5) and 619b1p (runner
+   continuation, M/5); 619b1 exposes the stable owner identity and shared
+   post-commit release/cancel seam they consume; 619b1r and 619b2 gain their
+   evidence cases; 619c shows Send now on the daemon pending row, not the tile;
+   and 619d is re-estimated from M/3 to M/5 for the live acceptance matrix
+   without editing its first estimate.
+9. **Round 4 accepted (owner decision 7, 2026-12-22, card 226).** The
+   compaction-owned wait banner is restored by this plan: 619b1 owns the manual
+   reservation's notice attribution and the Change provider target check,
+   619b1s owns exact wait attribution for Send now, 619c proves the existing
+   Client banner and actions with no new state, and 619d runs it live. No task
+   weight changes; none reaches 8.
 
 ## 4. Shared lifecycle rule (summary)
 
@@ -121,6 +151,22 @@ Client renders a terminal failed tile, and tool and compaction rows share one
 `CanonicalEvent`/`EventStatus` reducer while the compaction tile and the
 completed-only usage checkpoint stay.
 
+**Send now during compaction (decision 6)** follows the tool rule in all three
+origins (preflight, overflow, manual): interrupt the old turn or the exact manual
+reservation, promote every still-pending steering row in receipt order into its
+own canonical root in one fresh batch ahead of ordinary FIFO, and continue the
+conversation without repeating the cancelled compaction. 619a's started-row
+fence decides whether the cancellation or the boundary won; the session tasks
+own interruption and promotion, and the runner task owns the first-step
+continuation.
+
+**Standalone `/compact` provider wait (decision 7).** A manual compaction's
+wait is compaction-owned: the existing notice names the reservation, the
+existing banner offers Stop and Change provider, and both actions resolve their
+target from that owner, not from the session. An automatic compaction inside a
+turn keeps #212's parent owner, so its wait is the turn's and the turn banner's
+Stop and Change provider remain correct.
+
 ## 5. Out of scope
 
 - Model-invocable compaction or any change to the model tool catalog.
@@ -140,16 +186,20 @@ lines and rationale, and its final gate archives its own file.
 | Task | Scope | Depends on |
 |---|---|---|
 | [619a](tasks/619a-engine-cancelled-terminal-wire-scope-and-migration.md) | Engine and database: cancelled terminal, legacy wire projection + parity, Stop fence, scope through every path, CHECK rebuild | none |
-| [619b1](tasks/619b1-session-reservation-stop-queue-and-snapshot.md) | Session: reservation-only chain, Stop, queue capture, snapshot authority | 619a, #63, #212 |
-| [619b1r](tasks/619b1r-crash-sweep-and-controlled-drain.md) | Restart: stale snapshot repair with no durable owner, controlled drain and Stop-all accounting | 619b1 |
-| [619b2](tasks/619b2-cli-admission-and-settlement.md) | CLI: legacy rejection tokens, `phase: admitted`, correlated settlement in both callers | 619b1 |
-| [619c](tasks/619c-client-reducer-and-de-specialization.md) | Client: normalize to `EventStatus`, one reducer, remove the lifecycle enum/rank/result DTO/toasts, kept tile | 619a |
-| [619d](tasks/619d-documentation-qa-and-live-acceptance.md) | Docs gaps, QA runbook, full delivery gate, both skew directions on a Test Home before landing | 619a–619c |
+| [619b1](tasks/619b1-session-reservation-stop-queue-and-snapshot.md) | Session: reservation-only chain, stable owner identity, shared post-commit release/cancel seam, Stop, queue capture, snapshot authority | 619a, #63, #212 |
+| [619b1s](tasks/619b1s-session-send-now-and-durable-handoff.md) | Session: three-case Send now admission, interruption and durable promotion, manual click and passive handoff | 619b1 |
+| [619b1p](tasks/619b1p-runner-continuation.md) | Runner: promoted-batch marker, first-step continuation, no compaction bounce, hard overflow, in-turn no-click delivery | 619b1s |
+| [619b1r](tasks/619b1r-crash-sweep-and-controlled-drain.md) | Restart: stale snapshot repair, pending-row reconciliation, controlled drain and Stop-all accounting | 619b1s |
+| [619b2](tasks/619b2-cli-admission-and-settlement.md) | CLI: legacy rejection tokens, `phase: admitted`, correlated settlement, Send now settles the compact id | 619b1 |
+| [619c](tasks/619c-client-reducer-and-de-specialization.md) | Client: normalize to `EventStatus`, one reducer, remove the lifecycle enum/rank/result DTO/toasts, kept tile, Send now on the pending row | 619a |
+| [619d](tasks/619d-documentation-qa-and-live-acceptance.md) | QA runbook, full delivery gate, Send now live acceptance matrix with both skew directions, Test Home before landing | 619a–619c |
 
 **Start order:** 619a now. 619b1 after 619a and after #63/#212 are in `main`.
-619b1r and 619b2 in parallel after 619b1. 619c may run in parallel with the
-session tasks once 619a's wire projection is on the plan branch. 619d last,
-before the plan lands.
+619b1s after 619b1; 619b1p after 619b1s. 619b2 can run beside 619b1s and
+619b1p; 619b1r runs its restart evidence with the 619b1s changes, beside
+619b1p. 619c may run beside the session tasks once 619a's wire projection is on
+the plan branch. 619d last, before the plan lands; its weight is re-estimated
+from 3 to 5 in its frontmatter without editing the first estimate.
 
 **Contract ownership (D57):** 619a owns the wire form. 619c is the consumer.
 One joint test runs the real Agent live/history output into the real Client
@@ -166,6 +216,13 @@ tested at the owning boundary; the model tool list is asserted unchanged.
 
 ## 8. Acceptance criteria (global)
 
+- [ ] While a compaction runs, a steer message appears in the conversation with
+      its Send now button. Send now cancels the compaction, puts the message into
+      the context and continues the conversation, like any tool.
+- [ ] While a manual compaction waits for the provider, the existing wait banner
+      is shown; Stop cancels that compaction; Change provider acts only on that
+      compaction's wait, never on a turn's recovery, and a mismatched or stale
+      banner action changes nothing.
 - [ ] During a manual compaction on an idle conversation the conversation shows
       active state and a Stop control.
 - [ ] A cancelled compaction is a distinct terminal outcome, leaves the previous

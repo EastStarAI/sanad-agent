@@ -5,7 +5,7 @@ current_gate: "Not started"
 remaining_estimate: "100%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
-depends_on: "619b1"
+depends_on: "619b1s (its restart evidence runs with the Send now changes)"
 base_branch: plan/619-compaction-first-class-operation
 merge_into: plan/619-compaction-first-class-operation
 size: M
@@ -38,6 +38,9 @@ is retained.
 - Controlled drain rejects new admissions and settles or stops a manual owner
   through the existing drain/Stop policy. Stop-all includes reservations.
 - A Stop not durably committed before the crash is not a confirmed cancellation.
+- Reuse restart reconciliation for pending rows: an unpromoted manual pending
+  row recovers as a draft, never injected into a new generation; a committed
+  promoted batch restores as ordinary queued work once; no orphan active tile.
 - No wire, Client, schema or admission change.
 
 ## Reference map at head (repository-relative)
@@ -64,14 +67,16 @@ the expected reason before implementing.
 
 - [ ] **Red:** extend
       `agent/test/evolution/compaction_restart_persistence_test.dart` and
-      `agent/test/interfaces/runtime/session_restart_checkpoint_test.dart` with
-      crash points before claim, after claim, and after terminal commit but
-      before publication, each with and without queued work, plus one session
-      with a non-idle snapshot and no work item. A snapshot with no durable
-      active owner is repaired before history/queue restore even when queued
-      rows exist; a snapshot with a durable owner is untouched; a committed
-      cancellation stays cancelled and a completed boundary stays completed.
-      They fail because startup iterates only restorable work items.
+      `agent/test/evolution/pending_input_repository_test.dart` with crash
+      points before claim, after claim, and after terminal commit but before
+      publication, each with and without queued work, plus one session with a
+      non-idle snapshot and no work item, and the pending-row cases before and
+      after the promotion commit (unpromoted → draft, never injected; committed
+      batch → ordinary queued work once; no orphan active tile). A snapshot with
+      no durable active owner is repaired before history/queue restore even
+      when queued rows exist; a snapshot with a durable owner is untouched; a
+      committed cancellation stays cancelled and a completed boundary stays
+      completed. They fail because startup iterates only restorable work items.
 - [ ] **Implement:** after the orphan reconcile and before history/queue
       restore, list non-idle snapshots, repair those with no durable active
       owner, and recompute through the existing transaction path.

@@ -73,6 +73,11 @@ reference needed for the task.
   downgrade); mixed Client/Agent wire support is a separate concern.
 - No operation envelope, identity DTO, repository adapter, threshold or
   summarisation change.
+- **Initiator-neutral fence (scope clarification).** Terminal cancel/activate
+  CAS and scope plumbing are initiator-neutral; test that invalidating the
+  *same* scope fences a late summary in the already named
+  `compaction_boundary_repository_test.dart` and `compaction_coordinator_test.dart`
+  cases. Session interruption/promotion is not here.
 
 ## Reference map at head (repository-relative)
 

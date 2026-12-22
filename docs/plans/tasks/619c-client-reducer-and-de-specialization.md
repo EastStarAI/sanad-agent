@@ -45,6 +45,11 @@ completed-only usage checkpoint.
   draft-clearing contract.
 - The no-toast assertion is scoped to the **new** Client: old compiled Clients
   keep their own notices.
+- The compaction-owned provider wait reuses `RuntimeNoticeCard` and its
+  existing `stop`/`change_provider` actions; add no Client state or
+  compaction-specific widget. The Client already submits the notice's request
+  id for Change provider; test that it never submits another owner's id and
+  that Stop uses the generic path.
 - Exercise new Client + old Agent in the owning tests: one dispatch, no special
   toast, no synthetic Stop.
 - No manual-only Stop UI; normal empty-composer, dictation and capability rules
@@ -62,6 +67,11 @@ completed-only usage checkpoint.
   — `EventStatus`, `merge`, terminal rank.
 - `client/lib/features/conversations/data/transport/conversation_commands.dart:452-490,885-938`
   — `compactSession` and `_CompactSettlement`.
+- `client/lib/features/conversations/presentation/widgets/conversation_input/runtime_notice_card.dart:221-240`
+  and `.../conversation_input_composer.dart:100-115,168-199` — the reused
+  banner and its Stop/Change provider wiring.
+- `client/lib/features/conversations/presentation/bloc/session_intervention_coordinator.dart:617-647`
+  — Change provider submits the notice's request id.
 - `client/lib/features/conversations/presentation/widgets/conversation_input_panel.dart:389-445`
   — dispatch, pending, late and outcome presentation.
 - `client/lib/features/conversations/presentation/widgets/event_tile.dart:284-300`
@@ -140,11 +150,26 @@ the expected reason before implementing.
       started/completed/failed keep the current centered shape, labels and
       details; tool tiles are unchanged; Stop comes from
       `SessionExecutionSnapshot.canStop` with no compaction-specific wiring.
-      They fail while cancelled cannot be represented.
+      Extend `client/test/widget/pending_steer_event_tile_test.dart` and
+      `client/test/unit/bloc/pending_steer_send_now_cubit_test.dart` (including
+      capability off): with a running compaction tile and a daemon pending row,
+      the existing `pending_steer_send_now_v1` capability/path shows the button
+      on that row, not on the tile; one click sends one intent and never Stop or
+      resend; canonical updates replace the row once with no extra toast. Extend
+      `client/test/features/conversations/presentation/widgets/conversation_input/runtime_notice_card_test.dart`
+      and `client/test/unit/bloc/conversation_input_cubit_test.dart`: for a
+      compaction-owned waiting notice the existing banner renders Stop and
+      Change provider, Change provider submits that notice's request id, Stop
+      calls the generic stop, and no compaction-specific widget or state
+      appears. They fail while cancelled cannot be represented and the button
+      is not tied to the pending row.
 - [ ] **Implement:** render cancelled in the existing tile; keep
-      `composer_send_stop_button.dart` unchanged.
-- [ ] **Green:** the file passes, plus
-      `client/test/widget/conversation_input_composer_toggle_test.dart`.
+      `composer_send_stop_button.dart` unchanged; reuse the existing pending-row
+      Send now state and event format with no new Client state.
+- [ ] **Green:** the three files pass, plus
+      `client/test/widget/conversation_input_composer_toggle_test.dart`,
+      `client/test/features/conversations/presentation/widgets/conversation_input/runtime_notice_card_test.dart`
+      and `client/test/unit/bloc/conversation_input_cubit_test.dart`.
 - [ ] Capture the cancelled-tile screenshot and record its path in this task's
       evidence; the coordinator attaches it to the card before owner review.
 - [ ] **Commit:** `feat(619c): render the cancelled compaction terminal`.
