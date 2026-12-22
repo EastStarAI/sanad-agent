@@ -185,6 +185,9 @@ the expected reason before implementing.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 56.5 | 22.6 | seat wait, rework round | 2 attempts; route terminal-only; seat wait 8.4m; rework round 14.2m |
+| reviewer r1 [review-225-runner-continuation] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 13.4 | 0.0 | - | route terminal-only |
+| reviewer r2 [review-225-runner-continuation] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 6.0 | 28.6 | rework round | route changed from 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash to 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash; route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 180m vs 85.4m wall; lines 420 vs 1116; weight 5 vs -; review rounds 2
