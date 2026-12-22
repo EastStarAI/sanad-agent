@@ -365,6 +365,7 @@ void main() {
               message: payload['message'] as String,
               retryAttempt: payload['retry_attempt'] as int?,
               retryBudget: payload['retry_budget'] as int?,
+              providerMessage: payload['provider_message'] as String?,
               createdAt: DateTime.now(),
               updatedAt: DateTime.now(),
             ),
@@ -392,6 +393,14 @@ void main() {
               'attempt 1 of 5 is scheduled, so the turn must not read as stopped',
         );
         expect(waiting.message, contains('Retrying automatically'));
+        expect(
+          waiting.providerMessage,
+          isNotNull,
+          reason:
+              'the Client needs the body without the English retry sentence',
+        );
+        expect(waiting.message, startsWith(waiting.providerMessage!));
+        expect(waiting.providerMessage, isNot(contains('Retrying automatically')));
         expect(
           waitingActions,
           isNot(contains(RuntimeNoticeAction.retry)),

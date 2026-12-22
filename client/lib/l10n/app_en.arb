@@ -2265,6 +2265,98 @@
       }
     }
   },
+  "runtimeRetryAttemptLast": "Attempt {attempt} of {budget} (last)",
+  "@runtimeRetryAttemptLast": {
+    "placeholders": {
+      "attempt": {
+        "type": "int"
+      },
+      "budget": {
+        "type": "int"
+      }
+    }
+  },
+  "runtimeRetryGaveUp": "{count, plural, one{Automatic retry gave up after 1 attempt; retry manually or choose another provider.} other{Automatic retry gave up after {count} attempts; retry manually or choose another provider.}}",
+  "@runtimeRetryGaveUp": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "runtimeDurationSeconds": "{count}s",
+  "@runtimeDurationSeconds": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "runtimeDurationMinutes": "{count}m",
+  "@runtimeDurationMinutes": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "runtimeDurationMinutesSeconds": "{minutes}m {seconds}s",
+  "@runtimeDurationMinutesSeconds": {
+    "placeholders": {
+      "minutes": {
+        "type": "int"
+      },
+      "seconds": {
+        "type": "int"
+      }
+    }
+  },
+  "runtimeDurationHours": "{count}h",
+  "@runtimeDurationHours": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "runtimeDurationHoursMinutes": "{hours}h {minutes}m",
+  "@runtimeDurationHoursMinutes": {
+    "placeholders": {
+      "hours": {
+        "type": "int"
+      },
+      "minutes": {
+        "type": "int"
+      }
+    }
+  },
+  "runtimeTitleAuth": "Authentication failed",
+  "runtimeTitleBilling": "Insufficient credits",
+  "runtimeTitleRateLimit": "Rate limit reached",
+  "runtimeTitleOverloaded": "Provider overloaded",
+  "runtimeTitleProviderUnavailable": "Provider unavailable",
+  "runtimeTitleTimeout": "Request timed out",
+  "runtimeTitleNetwork": "Connection failed",
+  "runtimeTitleTls": "SSL certificate error",
+  "runtimeTitleContextOverflow": "Context too long",
+  "runtimeTitlePayloadTooLarge": "Request too large",
+  "runtimeTitleInvalidRequest": "Invalid request",
+  "runtimeTitleModelNotFound": "Model not found",
+  "runtimeTitleContentPolicy": "Blocked by content policy",
+  "runtimeTitleToolRuntime": "Tool execution failed",
+  "runtimeTitleLocalRuntime": "Runtime error",
+  "runtimeTitleStorageFull": "Storage full",
+  "runtimeTitleWithProvider": "{provider} {title}",
+  "@runtimeTitleWithProvider": {
+    "placeholders": {
+      "provider": {
+        "type": "String"
+      },
+      "title": {
+        "type": "String"
+      }
+    }
+  },
   "runtimeHintAuth": "Check this provider's credentials, then retry.",
   "runtimeHintBilling": "This provider account is out of credits or quota.",
   "runtimeHintRateLimit": "The provider is limiting requests; the next attempt runs automatically.",
