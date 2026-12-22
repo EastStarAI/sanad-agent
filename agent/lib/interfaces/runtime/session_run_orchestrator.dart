@@ -371,13 +371,9 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       _compactingSessionOwners[sessionId];
 
   @visibleForTesting
-  void debugEnterCompactionBarrier(String sessionId) {
-    _compactingSessionOwners[sessionId] = ManualCompactionReservation(
-      sessionId: sessionId,
-      compactionId: 'debug-barrier',
-      requestId: 'debug-barrier',
-    );
-  }
+  void debugEnterCompactionBarrier(String sessionId) =>
+      _compactingSessionOwners[sessionId] =
+          ManualCompactionReservation.debugBarrier(sessionId);
 
   @visibleForTesting
   void debugExitCompactionBarrier(String sessionId) {
@@ -787,6 +783,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
             event.type == 'steer' &&
             (event.metadata['payload'] as Map?)?['steer_only'] == true,
         isQueuePromotionCommand: isQueuePromotionCommand,
+        steerRequested: event.type == 'steer',
         steerActionable: steerActionable,
         hasOlderWork: () =>
             _controlledRestartDraining ||

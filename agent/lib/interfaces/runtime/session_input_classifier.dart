@@ -53,8 +53,10 @@ class SessionInputClassifier {
     required bool Function(ActiveRun activeRun) ownsRun,
     required SessionWorkItem? durableActiveWork,
     required RuntimeNotice? activeRecoveryNotice,
+    bool steerRequested = false,
   }) {
     final ownsWait =
+        steerRequested &&
         activeRun != null &&
         activeRecoveryNotice?.status == RuntimeNoticeStatus.waiting &&
         activeRecoveryNotice?.runId == activeRun.runId;
@@ -88,6 +90,7 @@ class SessionInputClassifier {
     required bool isQueuePromotionCommand,
     required bool steerActionable,
     required bool Function() hasOlderWork,
+    bool steerRequested = false,
   }) {
     final steerable = canSteer(
       controlledRestartDraining: controlledRestartDraining,
@@ -96,6 +99,7 @@ class SessionInputClassifier {
       ownsRun: ownsRun,
       durableActiveWork: durableActiveWork,
       activeRecoveryNotice: activeRecoveryNotice,
+      steerRequested: steerRequested,
     );
     // A `steer_only` command may never become a turn: without a live owner the
     // message is rejected instead of falling through to the ordinary

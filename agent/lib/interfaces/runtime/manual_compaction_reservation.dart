@@ -18,6 +18,14 @@ class ManualCompactionReservation {
          generation: 0,
        );
 
+  /// Test seam: a reservation shaped exactly like an admitted manual owner.
+  ManualCompactionReservation.debugBarrier(String sessionId)
+    : this(
+        sessionId: sessionId,
+        compactionId: 'debug-barrier',
+        requestId: 'debug-barrier',
+      );
+
   final String sessionId;
   final String compactionId;
   final String requestId;

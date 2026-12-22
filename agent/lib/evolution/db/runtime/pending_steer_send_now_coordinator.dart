@@ -103,21 +103,6 @@ class SendNowPromotionCommit {
       _result?.outcome == PendingSteerSendNowOutcome.promoted;
 }
 
-/// One committed promoted batch without a Send now command or receipt.
-class PromotedSteerBatch {
-  final List<PendingSteerRecord> promotedRecords;
-  final List<PromotedSteerPublication> publicationRows;
-  final PromotedSteerDispatch? dispatch;
-  final SessionExecutionSnapshotChange? executionChange;
-
-  const PromotedSteerBatch({
-    this.promotedRecords = const [],
-    this.publicationRows = const [],
-    this.dispatch,
-    this.executionChange,
-  });
-}
-
 class _PromotionConflict implements Exception {
   const _PromotionConflict();
 }
@@ -328,7 +313,7 @@ class PendingSteerSendNowCoordinator {
   ///
   /// Returns null (and commits nothing) when the owner has no pending row or
   /// the transaction fails, so the rows stay retryable.
-  PromotedSteerBatch? handOff({
+  SendNowPromotionCommit? handOff({
     required String sessionId,
     required String ownerRunId,
   }) {
@@ -345,13 +330,7 @@ class PendingSteerSendNowCoordinator {
           ownedByRunId: ownerRunId,
         ),
       );
-      if (commit.dispatch == null) return null;
-      return PromotedSteerBatch(
-        promotedRecords: commit.promotedRecords,
-        publicationRows: commit.publicationRows,
-        dispatch: commit.dispatch,
-        executionChange: commit.executionChange,
-      );
+      return commit.dispatch == null ? null : commit;
     } catch (_) {
       return null;
     }

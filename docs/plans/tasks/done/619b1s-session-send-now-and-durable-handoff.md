@@ -252,6 +252,11 @@ the expected reason before implementing.
 - [x] Owning documentation updated; no Client change (619c owns the button).
 - [x] Size ratchet passes; no unrelated change.
 - [ ] Committed on the task branch, merged into the plan branch after review; no runtime restarted or switched (live acceptance is 619d).
+
+## Round 3
+- Merged the plan branch (619b1 final, 619b1w, 619b2, main) and repaired the two exposed regressions: the orchestrator size ratchet (moved the barrier test seam into the reservation owner) and an ordinary message steered into a waiting turn (only an explicit steer may target an owned wait).
+- Deleted the duplicate `PromotedSteerBatch`; the passive handoff now returns the existing promotion commit.
+- Net production lines against the plan branch: 291, above the 220 ceiling; the remaining pieces and why each is needed are in the REPORT.
 - [x] This file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
 
 ## Timing
