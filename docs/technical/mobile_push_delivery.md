@@ -252,21 +252,25 @@ command; no new authorization path exists for mobile.
   absent, `FirebaseApp.getApps` stays empty, `ensureRegistration` does nothing,
   `handleIntent` ignores push intents, and `currentToken` answers empty so the
   Client reports no registered device instead of pretending.
-- The iOS bridge (`client/ios/Runner/AppDelegate.swift`) installs its
-  notification delegate at launch, before the engine exists, and keeps the
-  chain it found: the previous delegate is held strongly and still receives
-  every callback it owns. A push response enters the same bounded FIFO contract
-  as Android (16 taps, oldest first, generated `tap_id`, delivered live but
-  removed only by `ackInteraction`), so a tap that arrives before the plugin
-  exists or during engine replacement is drained by the next engine through
-   `takePendingInteractions`; `takeInitialMessage` is a non-destructive peek of
-   the first queued tap. Every system completion handler is completed exactly
-once: the forwarded delegate owns the payloads it recognizes, and the bridge
-  completes the handler itself when that delegate returns without doing so
-  (`flutter_local_notifications` ignores payloads it does not own). Registration
-  callbacks still reach the plugin chain after the bridge records the token,
-  and a reconnect re-announces an unchanged acknowledged token because the
-  relay resolves the account from the authenticated socket.
+- The iOS bridge (`client/ios/Runner/AppDelegate.swift`, with the pure rules in
+  `SanadPushCore.swift`) installs its notification delegate at launch, before
+  the engine exists, and keeps the chain it found: the previous delegate is held
+  strongly and still receives every callback it owns. One bounded FIFO (16
+  entries, oldest first) holds unacknowledged taps; each engine registration
+  gets its own binding, and only the active binding may listen, cancel, drain,
+  or acknowledge, so a superseded engine's call is ignored and its cancel cannot
+  silence the live one. A tap that arrives before the plugin exists or during
+  engine replacement is drained by the next engine through
+  `takePendingInteractions`; `takeInitialMessage` is a non-destructive peek of
+  the first queued tap. A display is delivered only to a listening engine and is
+  dropped otherwise, because the delegate runs in the foreground where an engine
+  exists, and parking it would be an unbounded second queue. Each system
+  completion handler is owned by the first delegate that responds to it, even
+  when that delegate answers later: the bridge never answers early with an empty
+  result on its behalf, and completes the handler itself only when nobody
+  responds. Registration callbacks still reach the plugin chain after the bridge
+  records the token, and a reconnect re-announces an unchanged acknowledged token
+  because the relay resolves the account from the authenticated socket.
 - **Phone push tap path:** On both Android and iOS, `MobilePushService` waits on
   `GatewayConnectionCubit.waitForAuthenticatedBootstrap()` and uses its fresh
   device snapshot, drops taps while signed out or after an account switch,
@@ -275,8 +279,13 @@ once: the forwarded delegate owns the payloads it recognizes, and the bridge
   opens only the app when no row matches, checks session membership strictly
   against that origin device (reusing `ConversationRepository.refreshSessions`
   on a cache miss and never guessing the active device), and rechecks
-  account/session generation and expiry before navigation. Drained and live taps
-  share one serial lane, so acknowledgement order equals tap order. Legacy
+  account/session generation and expiry before navigation. The pending snapshot
+  reserves the serial lane before any live tap enters it, so a tap that arrives
+  while the snapshot is being read is handled after the drained taps and
+  acknowledgement order equals tap order. Each tap keeps the account generation,
+  origin device, and request id captured at arrival; a decision needs all three
+  to match the current ask, and a missing request id may only open the
+  conversation. Legacy
   local, desktop, and web paths continue using `NotificationSessionOpener`
   unchanged. Moving legacy local notification decisions onto a private
   app-owned `PendingIntent` target is tracked as a security follow-up.
@@ -334,8 +343,11 @@ by the token the pass read before the flush; a stale record never withdraws a
 token the relay already accepted; and a rotation never announces a token that is
 still owed its own withdrawal. A logout observed while a registration is being
 accepted withdraws that binding again instead of leaving it live, and a socket
-that drops on that acceptance leaves a record the next session settles. Device
-behavior has not been executed on this host:
+that drops on that acceptance leaves a record the next session settles. The
+Swift queue, engine-binding, and completion rules are covered by
+`client/ios/RunnerTests/SanadPushCoreTests.swift`, which compiles and runs on the
+host; the RunnerTests bundle itself needs a booted simulator. Device behavior
+has not been executed on this host:
 
 - `[!]` Android background and terminated display: no Android runtime here; owner
   is the platform/release pipeline, and it also needs the provider module.

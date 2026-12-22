@@ -90,10 +90,19 @@ notification never answers a permission or a question by a plain tap.
 
 - [x] The delegate is installed at launch, before the engine, and the tap FIFO is process state, so a tap that starts the process is kept and drained by the next engine through `takePendingInteractions`; `takeInitialMessage` is a non-destructive peek of the first queued tap.
 - [x] The iOS FIFO is bounded (16, oldest first), carries a generated `tap_id`, and removes a tap only from `ackInteraction`, the same contract as Android.
-- [x] Every system completion handler of the delegate is completed exactly once, including when the forwarded `flutter_local_notifications` delegate ignores a payload it does not own. Proven by the simulator build; `RunnerTests` needs a booted simulator and no native test is runnable on this host.
+- [x] Each system completion handler is owned by the first delegate that responds to it, even when it answers later; the bridge completes it itself only when nobody responds and never answers early with an empty result. `SanadPushCoreTests` (`testCompletionBelongsToTheFirstResponderEvenWhenItAnswersLater`, `testAResponderThatNeverAnswersIsNotAnsweredFor`, `testForwardedPresentationOptionsAreDeliveredUnchanged`, `testTwoAnswersFromOneHandlerCompleteOnce`) pass on the host; the RunnerTests bundle needs a booted simulator.
 - [x] iOS approval actions carry `DarwinNotificationActionOption.authenticationRequired`, and the plain tap carries none: `notification_backend_native_test.dart` (`iOS decision actions require the phone to be unlocked`) passes.
 - [x] Registration success and failure callbacks still reach the plugin chain (super call) after the bridge records the token; a reconnect re-announces an unchanged token (Dart registrar test above).
 - [x] `fvm flutter build ios --simulator --debug --dart-define-from-file=config/prod.json` succeeds with the reworked delegate: the first attempt failed to compile (`tokenPayload` used without `Self`; 102.3s), and the fixed rebuild reports `Xcode build done 23.9s` (incremental) and `✓ Built build/ios/iphonesimulator/Runner.app`.
+
+### G6 - Joint review round 2 (one FIFO, one owner)
+
+- [x] `SanadPushCore` holds one bounded FIFO (16, oldest first) and the process token; the shared `pendingMessages`, `pendingTaps`, `nextTapId`, and mutable `eventSink` are deleted from the bridge.
+- [x] Sink, drain, and acknowledgement belong to the active engine binding; a superseded engine's listen, cancel, drain, and ack are ignored: `SanadPushCoreTests` (`testAttachReplacesTheEngineAndIgnoresSupersededCalls`, `testAcknowledgeOnlyFromTheActiveEngine`, `testListenAndCancelAreScopedToTheActiveEngine`, `testOneBoundedFifoKeepsTheNewestTapsInOrder`) pass.
+- [x] A display is delivered only to a listening engine and dropped otherwise; no unbounded second queue exists.
+- [x] The queue and completion rules are a pure Foundation type, compiled and tested without a phone: `swift test --package-path /tmp/sanad-push-host` executes `client/ios/RunnerTests/SanadPushCoreTests.swift` against `client/ios/Runner/SanadPushCore.swift` through a temporary SwiftPM package mirroring the `Runner` module: `10 tests, 0 failures`, `14.959s` wall including build.
+- [x] `fvm flutter build ios --simulator --debug` succeeds after the refactor: `Xcode build done 28.3s`, `✓ Built build/ios/iphonesimulator/Runner.app`.
+- [!] Execute the RunnerTests bundle: needs a booted simulator. `client/ios/RunnerTests/SanadPushCoreTests.swift` is ready in the target; the owner will run it.
 
 ## Acceptance Criteria
 

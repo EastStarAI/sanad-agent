@@ -82,14 +82,18 @@ This contract applies to `client/lib/features/notifications/`.
   verifies session membership strictly against that origin device (refreshing
   via `ConversationRepository.refreshSessions` on a cache miss), rechecks
   account/session generation and expiry, and runs drained and live taps through
-  one serial lane so acknowledgement order equals tap order. Android launcher
+  one serial lane so acknowledgement order equals tap order; the pending
+  snapshot reserves that lane first, so a live tap arriving while it is read is
+  handled after the drained taps, and each tap keeps the account generation,
+  origin device, and request id it arrived with. Android launcher
   intents strip `flutter_local_notifications` action/extras when `sanad_envelope`
   is present (keeping local-only intents unchanged), pass only `sanad_envelope`
   with `action_id = "open"` (ignored when Firebase is unconfigured), and hold
   unhandled taps in a bounded in-process FIFO until the active engine
-  acknowledges each `tap_id` after handling. iOS holds the same FIFO in its
-  launch-time delegate. Legacy local, desktop, and web paths keep
-  `NotificationSessionOpener` unchanged.
+  acknowledges each `tap_id` after handling. iOS holds one bounded FIFO in
+  `SanadPushCore`: sink, drain, and acknowledgement belong to the active engine
+  binding, and a superseded engine's calls are ignored. Legacy local, desktop,
+  and web paths keep `NotificationSessionOpener` unchanged.
 
 ## Presentation and Platform
 - `NotificationPlatformAdapter` is the only platform boundary. The native
@@ -109,9 +113,11 @@ This contract applies to `client/lib/features/notifications/`.
   not, because it only opens the app.
 - The iOS foreground hook is a notification-center delegate installed at launch,
   before the engine exists, that answers per event from the mirrored visible
-  session, preserves the previously installed chain, and completes each system
-  handler exactly once even when a forwarded plugin ignores the payload. A
-  globally silent foreground is rejected.
+  session and preserves the previously installed chain. Each system handler is
+  owned by the first delegate that responds to it, even when that delegate
+  answers later; the bridge completes it itself only when nobody responds, so it
+  never answers early with an empty result. A globally silent foreground is
+  rejected.
 - A permission read is ordered after platform initialization, and the first one
   is published before any display path decides. Every adapter builds the objects
   it answers a read with inside `initialize`, so `NotificationService.start()`

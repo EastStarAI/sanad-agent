@@ -55,12 +55,20 @@ Receive Firebase Cloud Messaging (FCM) push messages on Android through the exis
 
 ### G4 - Shared phone tap path (review rounds)
 
-- [x] One serial lane orders drained and live taps, and acknowledges each `tap_id` only after handling completes: `mobile_push_service_test.dart` (`a live tap waits for the drained tap and is acknowledged after it`) passes.
+- [x] One serial lane orders drained and live taps, and acknowledges each `tap_id` only after handling completes: `mobile_push_service_test.dart` (`a live tap waits for the drained tap and is acknowledged after it`) passes. The pending snapshot reserves the lane before any live tap enters it, so a tap arriving while the snapshot is being read is handled after the drained taps and acknowledgement order equals tap order: `a live tap arriving before the pending snapshot is handled after it`.
 - [x] Origin is exactly one explicitly registered device id from the fresh bootstrap snapshot; hardware identifiers never match, and no match opens only the app: `mobile_push_service_test.dart` (`opening a push session accepts only one explicit registered origin`) passes.
 - [x] An interaction resolves against the bootstrap snapshot instead of cached device state: `mobile_push_service_test.dart` (`an interaction resolves against the bootstrap snapshot, not cached state`) and `gateway_connection_cubit_auto_pairing_test.dart` (`the authenticated bootstrap returns the fresh cloud inventory snapshot`) pass.
 - [x] Readiness waits for the authenticated bootstrap on Android and iPhone through the same Dart path (the platform branch was removed from `NotificationBridge`); local notification paths are unchanged from `main`.
 - [x] A reconnect re-announces an unchanged acknowledged token: `mobile_push_token_registrar_test.dart` (`a reconnect announces an unchanged acknowledged token again`) passes; the stale-withdrawal expectation now counts the re-announcement.
 - [x] `SanadPushBridgeCoreTest` passes unchanged (`./gradlew :app:testDebugUnitTest --tests com.eaststarai.sanad.SanadPushBridgeCoreTest`, `BUILD SUCCESSFUL in 3m 50s`): no Kotlin contract change was needed.
+
+### G5 - Joint review round 2 (arrival binding)
+
+- [x] The pending snapshot owns the lane before the live stream enters it: `mobile_push_service_test.dart` (`a live tap arriving before the pending snapshot is handled after it`) passes with tap order equal to acknowledgement order.
+- [x] A tap keeps the account generation, origin device, and request id captured at arrival, and a non-null generation must still match at handling: `mobile_push_service_test.dart` (`a queued tap binds to the account generation it arrived under`) passes.
+- [x] A decision resolves the same registered origin as an open (exactly one explicit canonical device id, no hardware fallback): `mobile_push_service_test.dart` (`a decision requires the registered origin device, like an open`) passes.
+- [x] A decision without a request id only opens the conversation, in the service and in `NotificationActionRouter`: `mobile_push_service_test.dart` and `notification_action_router_test.dart` (`a decision without a request id only opens the conversation`) pass.
+- [x] Notification + bootstrap + readiness suite `226 passed` (`13574ms`, queue wait `21621ms`); `fvm flutter analyze` reports `No issues found!` (`4.7s`); guards `28 passed` (`4907ms`).
 
 ## Follow-ups
 
