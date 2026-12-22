@@ -38,6 +38,10 @@ export const RETRYABLE_TASK_STATUSES = ['blocked', 'waiting', 'retrying'];
 // the queue instead of reporting an optimistic launch.
 const DEFAULT_VERIFY_MS = 15_000;
 const VERIFY_MIN_INTERVAL_MS = 50;
+// A request acknowledgement and a run completion are waited for event-first (a
+// directory watcher) with this bounded rescan as the contract: a missed
+// filesystem event must not strand the caller until its deadline.
+const WAIT_RESCAN_MS = 500;
 // A steering message, a retry, or a follow probe is relayed to a live daemon
 // session; a hung CLI must not hold the supervisor's control-request path open
 // indefinitely.
@@ -72,11 +76,13 @@ function sendControlRequest(runDir, requestData, timeoutMs = 15_000) {
   writeJsonAtomic(reqFile, { id: reqId, ...requestData });
 
   let watcher = null;
+  let rescan = null;
 
   return new Promise((resolvePromise, reject) => {
     let deadlineTimer = null;
     const cleanup = () => {
       if (deadlineTimer) clearTimeout(deadlineTimer);
+      if (rescan) clearInterval(rescan);
       if (watcher) {
         try { watcher.close(); } catch {}
       }
@@ -114,6 +120,7 @@ function sendControlRequest(runDir, requestData, timeoutMs = 15_000) {
       return;
     }
 
+    rescan = setInterval(check, WAIT_RESCAN_MS);
     deadlineTimer = setTimeout(() => {
       const supervisorAlive = processIsAlive(manifest.supervisorPid);
       cleanup();
@@ -667,9 +674,11 @@ function waitForRunCompletion(runDir, timeoutMs = 60_000) {
   const manifestPath = runPaths(runDir).manifest;
   return new Promise((resolvePromise, reject) => {
     let watcher;
+    let rescan;
     let deadlineTimer;
     const cleanup = () => {
       if (deadlineTimer) clearTimeout(deadlineTimer);
+      if (rescan) clearInterval(rescan);
       try { watcher?.close(); } catch {}
     };
     const check = () => {
@@ -715,6 +724,7 @@ function waitForRunCompletion(runDir, timeoutMs = 60_000) {
       reject(new Error(`run completion watch failed: ${error.message}`));
       return;
     }
+    rescan = setInterval(check, WAIT_RESCAN_MS);
     deadlineTimer = setTimeout(() => {
       cleanup();
       reject(new Error(`run did not complete within ${timeoutMs}ms`));
