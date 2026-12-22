@@ -115,6 +115,12 @@ Future<bool> handleAgentRestart(
     instance.port,
   );
 
+  // The supervisor starts the replacement during the restart, so the commit
+  // is read before the request; a later read could name a newer checkout.
+  final restartSourceCommit = await readRuntimeSourceCommit(
+    runtime.repositoryRoot,
+  );
+
   print(
     'Sending restart request to local agent daemon on port ${instance.port}...',
   );
@@ -197,6 +203,11 @@ Future<bool> handleAgentRestart(
         timeout: Duration(seconds: timeoutSeconds),
       );
       if (probe.matched) {
+        await recordRestartedAgentSourceCommit(
+          record: record,
+          commit: restartSourceCommit,
+          restartHealthy: true,
+        );
         print('✓ Agent daemon restarted and healthy on port ${instance.port}.');
         return true;
       }
