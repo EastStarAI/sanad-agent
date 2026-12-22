@@ -25,7 +25,8 @@ if (releaseTaskRequested && !releaseKeyPropertiesFile.exists()) {
 
 android {
     namespace = "com.eaststarai.sanad"
-    compileSdk = flutter.compileSdkVersion
+    // flutter_local_notifications 23 requires compileSdk 37; Flutter 3.47 defaults to 36.
+    compileSdk = Math.max(flutter.compileSdkVersion, 37)
     ndkVersion = "28.2.13676358"
 
     compileOptions {
