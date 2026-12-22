@@ -50,6 +50,16 @@ class SocketConnectionController {
   final Duration Function(int attempt) _localReconnectDelay;
   final CloudSocketFactory _cloudSocketFactory;
 
+  /// This device's notification choices, read at registration time.
+  ///
+  /// It travels inside the Client's own authenticated registration envelope, so
+  /// the Agent learns the preference of the device it is talking to and the relay
+  /// only forwards an opaque field it never reads. Nothing here is account-scoped
+  /// and nothing is written by another device.
+  final Map<String, dynamic>? Function()? _notificationDeclaration;
+  final String? Function()? _notificationLocale;
+  final bool Function()? _notificationCapable;
+
   Timer? _reconnectTimer;
   int _reconnectAttempts = 0;
   bool _explicitDisconnect = false;
@@ -94,6 +104,9 @@ class SocketConnectionController {
     bool localTransportEnabled = true,
     Duration Function(int attempt)? localReconnectDelay,
     CloudSocketFactory cloudSocketFactory = socket_io.io,
+    Map<String, dynamic>? Function()? notificationDeclaration,
+    String? Function()? notificationLocale,
+    bool Function()? notificationCapable,
     this.onRelayEvent,
     this.onCloudEvent,
     this.onLocalMessage,
@@ -102,6 +115,9 @@ class SocketConnectionController {
        _clientInstanceId = clientInstanceId,
        _clientMetadata = clientMetadata,
        _authToken = startToken,
+       _notificationDeclaration = notificationDeclaration,
+       _notificationLocale = notificationLocale,
+       _notificationCapable = notificationCapable,
        _transportMode = transportMode,
        _localCredentialProvider =
            localCredentialProvider ??
@@ -118,6 +134,9 @@ class SocketConnectionController {
     LocalGatewayCredentialProvider credentialProvider = const LocalGatewayCredentialProvider(),
     bool enabled = true,
     Duration Function(int attempt)? reconnectDelay,
+    Map<String, dynamic>? Function()? notificationDeclaration,
+    String? Function()? notificationLocale,
+    bool Function()? notificationCapable,
     RelayEventHandler? onRelayEvent,
     CloudEventHandler? onCloudEvent,
     LocalMessageHandler? onLocalMessage,
@@ -131,6 +150,9 @@ class SocketConnectionController {
       localCredentialProvider: credentialProvider,
       localTransportEnabled: enabled,
       localReconnectDelay: reconnectDelay,
+      notificationDeclaration: notificationDeclaration,
+      notificationLocale: notificationLocale,
+      notificationCapable: notificationCapable,
       onRelayEvent: onRelayEvent,
       onCloudEvent: onCloudEvent,
       onLocalMessage: onLocalMessage,
@@ -339,18 +361,7 @@ class SocketConnectionController {
       _setSocketConnected(true);
       _setLifecycleState(SocketLifecycleState.authenticating);
 
-      final authData = {
-        'token': attemptToken,
-        'hardware_id': _hardwareId,
-        'platform': AppPlatform.name,
-        if (_clientInstanceId != null) 'client_instance_id': _clientInstanceId,
-        if (_clientMetadata != null) 'metadata': _clientMetadata.toJson(),
-        if (_clientInstanceId != null)
-          'capabilities': const [
-            'account_sessions_v1',
-            'delivery_presence_v1',
-          ],
-      };
+      final authData = _cloudAuthData(attemptToken);
       _logOutgoingSocketEvent('app_authenticate', authData);
       _socket?.emit('app_authenticate', authData);
     });
@@ -439,20 +450,76 @@ class SocketConnectionController {
   }
 
   void _sendLocalHello() {
-    if (_localSocket == null || _clientInstanceId == null) return;
-    _localSocket!.add(
-      jsonEncode({
-        'type': 'client.hello',
-        'protocol': 'sanad.identity_presence',
-        'version': 1,
-        'client_instance_id': _clientInstanceId,
-        if (_clientMetadata != null) 'metadata': _clientMetadata.toJson(),
+    if (_localSocket == null) return;
+    final envelope = localHelloEnvelope();
+    if (envelope == null) return;
+    _localSocket!.add(jsonEncode(envelope));
+  }
+
+  Map<String, dynamic> _cloudAuthData(String? token) {
+    final locale = _notificationLocale?.call();
+    final canNotify = _notificationCapable?.call();
+    return {
+      'token': token,
+      'hardware_id': _hardwareId,
+      'platform': AppPlatform.name,
+      if (_clientInstanceId != null) 'client_instance_id': _clientInstanceId,
+      if (_clientMetadata != null) 'metadata': _clientMetadata.toJson(),
+      if (locale != null && locale.isNotEmpty) 'locale': locale,
+      if (canNotify != null) 'notification_capable': canNotify,
+      // The same display declaration the local registration carries. Fields
+      // here are ignored until the hosted service relays the client identity
+      // (174e); the relay never reads a notification choice.
+      if (_notificationDeclaration?.call() case final declaration?) 'notifications': declaration,
+      if (_clientInstanceId != null)
         'capabilities': const [
           'account_sessions_v1',
           'delivery_presence_v1',
         ],
-      }),
-    );
+    };
+  }
+
+  /// The authenticated registration envelope this Client sends to a local Agent.
+  ///
+  /// Exposed so the notification declaration can be proven without a socket: it
+  /// is the same envelope that carries identity, display metadata, and locale, and
+  /// the Agent registers the notification choices from it exactly once per
+  /// connection.
+  Map<String, dynamic>? localHelloEnvelope() {
+    final instanceId = _clientInstanceId;
+    if (instanceId == null) return null;
+    final locale = _notificationLocale?.call();
+    final canNotify = _notificationCapable?.call();
+    final declaration = _notificationDeclaration?.call();
+    return <String, dynamic>{
+      'type': 'client.hello',
+      'protocol': 'sanad.identity_presence',
+      'version': 1,
+      'client_instance_id': instanceId,
+      if (_clientMetadata != null) 'metadata': _clientMetadata.toJson(),
+      if (locale != null && locale.isNotEmpty) 'locale': locale,
+      if (canNotify != null) 'notification_capable': canNotify,
+      if (declaration != null) 'notifications': declaration,
+      'capabilities': const [
+        'account_sessions_v1',
+        'delivery_presence_v1',
+      ],
+    };
+  }
+
+  /// Re-declares this device's display facts and notification choices to the
+  /// locally attached Agent by re-sending `client.hello` on the open socket.
+  ///
+  /// Never re-emits `app_authenticate` on a live cloud socket: the hosted
+  /// service treats every `app_authenticate` as a fresh registration (its
+  /// per-socket rate limit can reject it and disconnect), and the Client's
+  /// `_cloudAuthData` carries no `device_interests`, so re-authenticating wipes
+  /// the interest set the hosted connection already holds. Cloud declaration
+  /// updates wait for the hosted relay (174e).
+  void publishNotificationPreferences() {
+    if (_localSocket != null) {
+      _sendLocalHello();
+    }
   }
 
   Future<void> _connectLocalWebSocket() async {
