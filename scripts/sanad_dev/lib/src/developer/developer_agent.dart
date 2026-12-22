@@ -115,6 +115,12 @@ Future<bool> handleAgentRestart(
     instance.port,
   );
 
+  // The supervisor starts the replacement during the restart, so the commit
+  // is read before the request; a later read could name a newer checkout.
+  final restartSourceCommit = await readRuntimeSourceCommit(
+    runtime.repositoryRoot,
+  );
+
   print(
     'Sending restart request to local agent daemon on port ${instance.port}...',
   );
@@ -197,19 +203,11 @@ Future<bool> handleAgentRestart(
         timeout: Duration(seconds: timeoutSeconds),
       );
       if (probe.matched) {
-        try {
-          await recordAgentRestartSourceCommit(
-            record: record,
-            commit: await readRuntimeSourceCommit(runtime.repositoryRoot),
-          );
-        } on Object catch (error) {
-          // The restart is already proved; an unwritable lease only leaves the
-          // reported commit stale until the next successful write.
-          stderr.writeln(
-            'Warning: the restarted Agent source commit was not recorded: '
-            '$error',
-          );
-        }
+        await recordRestartedAgentSourceCommit(
+          record: record,
+          commit: restartSourceCommit,
+          restartHealthy: true,
+        );
         print('✓ Agent daemon restarted and healthy on port ${instance.port}.');
         return true;
       }

@@ -27,7 +27,7 @@ still sees every change the running Client never loaded.
   Client change committed after the Client launched and before the Agent restart would be in no
   inspected set on the next apply: the tree is clean, no fingerprint exists, and the range starts after
   it. The Client would keep running code it never loaded.
-- **Decision:** keep `source_commit` as the runtime launch commit (the apply baseline) and add
+- **Decision (Round 1, superseded by Round 2):** keep `source_commit` as the runtime launch commit (the apply baseline) and add
   `agent_source_commit`, written only after the replacement Agent is proved healthy. `status`,
   `inventory`, and `reset` report the Agent commit when present; `apply` keeps the launch commit. This is
   the smallest correct form: one optional lease field and one writer, no new file, no second mechanism.
@@ -39,9 +39,35 @@ still sees every change the running Client never loaded.
 - `switch` restarts both components at its target sources but still leaves `source_commit` and
   `agent_source_commit` untouched; record the target HEAD and clear the Agent commit on success, and
   restore both on rollback.
-- `reset`'s summary line still prints the launch commit; reuse `reportedSourceCommit` there.
+- `reset`'s summary line still prints the launch commit; reuse `readReportedRuntimeSourceCommit` there.
 - A tool-origin Agent restart cannot record its commit because health is only proved after this
   command returns; the supervisor journal or a later `status` has no replacement proof to write.
+
+## Round 2 - rework of the review
+
+Review finding: the lease read-then-write is not compare-and-swap, so a concurrent launcher write can be
+lost, and `switch` rewrites its cached record. Coordinator decisions, recorded here:
+
+- The launcher lease is never written by a restart. The `agent_source_commit` lease field and its
+  writer are removed; `source_commit` keeps its launch meaning for `apply`.
+- A proved-healthy restart writes one sidecar beside the lease,
+  `dev/runtime-restart-source-<port>.json`, owned only by the restart command: launcher id, runtime
+  nonce, commit. `status` and `inventory` report it only while both identities match the current lease;
+  otherwise they report the lease's `source_commit`. A leftover file from another launcher is ignored,
+  and it is removed wherever the lease is removed. No lock, no merge logic.
+- The commit is read just before the restart request is sent, not after the health probe. The
+  remaining window (a checkout between that read and the supervisor's spawn) is accepted and
+  documented rather than closed with another lock.
+- `sanadDevApplyStartCommit` is dropped; `apply` keeps its original inline start-commit choice.
+
+Round 2 gates:
+
+- [x] Red tests first: matching identity reports the restart commit; another launcher or a missing
+      file reports the launch commit; a failed restart writes nothing; the lease file is
+      byte-identical before and after a restart.
+- [x] Implementation, documentation, and focused verification. 55 added production lines against a
+      target of 45 (about 50 net of the replaced lines): the identity match, the fallback, and the
+      lease-removal integration are the required behaviors that remain.
 
 ## Gates
 
@@ -83,7 +109,7 @@ still sees every change the running Client never loaded.
       report C2 while the lease still records C1 as `source_commit`.
 - [x] A failed or unproved restart writes nothing.
 - [x] After the Agent commit is recorded, `apply`'s start commit is still C1.
-- [x] A lease without `agent_source_commit` keeps its old behavior.
+- [x] A lease without a restart sidecar keeps its old behavior.
 
 ## Definition of Done
 

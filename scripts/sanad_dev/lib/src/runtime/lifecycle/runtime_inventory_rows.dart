@@ -145,7 +145,7 @@ Future<InventoryRuntime> buildInventoryWorktreeRuntime({
     agent: agent,
     endpoint: homeStatesByPath[home]?.endpoint,
     sourceCommit: await resolveStatusSourceCommit(
-      recordedCommit: lease?.reportedSourceCommit ?? '',
+      recordedCommit: await readReportedRuntimeSourceCommit(lease),
       readHeadCommit: () async => row.head,
     ),
     clients: attached,
@@ -192,7 +192,7 @@ Future<InventoryRuntime?> buildInventoryDetachedRuntime({
     leaseAlive: leaseIsAlive(lease),
     agent: agent,
     endpoint: homeStatesByPath[home]?.endpoint,
-    sourceCommit: lease?.reportedSourceCommit ?? '',
+    sourceCommit: await readReportedRuntimeSourceCommit(lease),
     clients: attached,
   );
 }

@@ -8,7 +8,6 @@ void main() {
   RuntimeLauncherRecord record(
     String home, {
     String sourceCommit = '',
-    String agentSourceCommit = '',
     String launcherId = 'launcher-1',
     String runtimeNonce = 'nonce-1',
   }) => RuntimeLauncherRecord(
@@ -26,7 +25,6 @@ void main() {
     status: 'running',
     updatedAt: DateTime.utc(2026, 7, 29),
     sourceCommit: sourceCommit,
-    agentSourceCommit: agentSourceCommit,
   );
 
   test(
@@ -142,65 +140,94 @@ void main() {
     expect(validate(nonce: 'wrong'), contains('nonce'));
   });
 
-  group('Agent restart source commit', () {
+  group('restart source commit', () {
+    test('a matching restart record reports its commit', () async {
+      final home = await Directory.systemTemp.createTemp('sanad-restart-home');
+      addTearDown(() => home.delete(recursive: true));
+      final lease = record(home.path, sourceCommit: 'aaaa1111');
+      await writeRuntimeLauncherRecord(lease);
+
+      await recordRestartedAgentSourceCommit(
+        record: lease,
+        commit: 'bbbb2222',
+        restartHealthy: true,
+      );
+
+      expect(await readReportedRuntimeSourceCommit(lease), 'bbbb2222');
+    });
+
     test(
-      'a healthy restart reports the Agent commit without moving the launch commit',
+      'a missing record or another launcher reports the launch commit',
       () async {
         final home = await Directory.systemTemp.createTemp(
-          'sanad-agent-commit-home',
+          'sanad-restart-home',
         );
         addTearDown(() => home.delete(recursive: true));
-        final launched = record(home.path, sourceCommit: 'aaaa1111');
-        await writeRuntimeLauncherRecord(launched);
+        final lease = record(home.path, sourceCommit: 'aaaa1111');
 
-        await recordAgentRestartSourceCommit(
-          record: launched,
+        expect(await readReportedRuntimeSourceCommit(lease), 'aaaa1111');
+
+        await recordRestartedAgentSourceCommit(
+          record: record(
+            home.path,
+            sourceCommit: 'aaaa1111',
+            launcherId: 'launcher-2',
+            runtimeNonce: 'nonce-2',
+          ),
           commit: 'bbbb2222',
+          restartHealthy: true,
         );
 
-        final restored = await readRuntimeLauncherRecord(home.path, 58091);
-        expect(restored?.sourceCommit, 'aaaa1111');
-        expect(restored?.agentSourceCommit, 'bbbb2222');
-        expect(restored?.reportedSourceCommit, 'bbbb2222');
-        expect(launched.reportedSourceCommit, 'aaaa1111');
+        expect(await readReportedRuntimeSourceCommit(lease), 'aaaa1111');
       },
     );
 
-    test(
-      'an empty commit or a replaced launcher leaves the lease unchanged',
-      () async {
-        final home = await Directory.systemTemp.createTemp(
-          'sanad-agent-commit-home',
-        );
-        addTearDown(() => home.delete(recursive: true));
-        final launched = record(home.path, sourceCommit: 'aaaa1111');
-        await writeRuntimeLauncherRecord(launched);
+    test('a failed restart writes nothing and keeps the lease', () async {
+      final home = await Directory.systemTemp.createTemp('sanad-restart-home');
+      addTearDown(() => home.delete(recursive: true));
+      final lease = record(home.path, sourceCommit: 'aaaa1111');
+      await writeRuntimeLauncherRecord(lease);
+      final leaseBytes = await File(
+        runtimeLauncherRecordPath(home.path, 58091),
+      ).readAsBytes();
 
-        await recordAgentRestartSourceCommit(record: launched, commit: '  ');
-        expect(
-          (await readRuntimeLauncherRecord(home.path, 58091))
-              ?.agentSourceCommit,
-          isEmpty,
-        );
+      await recordRestartedAgentSourceCommit(
+        record: lease,
+        commit: 'bbbb2222',
+        restartHealthy: false,
+      );
 
-        final replaced = record(
-          home.path,
-          sourceCommit: 'aaaa1111',
-          launcherId: 'launcher-2',
-          runtimeNonce: 'nonce-2',
-        );
-        await writeRuntimeLauncherRecord(replaced);
-        await recordAgentRestartSourceCommit(
-          record: launched,
-          commit: 'cccc3333',
-        );
+      expect(
+        File(runtimeRestartSourceCommitPath(home.path, 58091)).existsSync(),
+        isFalse,
+      );
+      expect(
+        await File(runtimeLauncherRecordPath(home.path, 58091)).readAsBytes(),
+        leaseBytes,
+      );
+    });
 
-        final restored = await readRuntimeLauncherRecord(home.path, 58091);
-        expect(restored?.launcherId, 'launcher-2');
-        expect(restored?.agentSourceCommit, isEmpty);
-        expect(restored?.reportedSourceCommit, 'aaaa1111');
-      },
-    );
+    test('a healthy restart never rewrites the lease', () async {
+      final home = await Directory.systemTemp.createTemp('sanad-restart-home');
+      addTearDown(() => home.delete(recursive: true));
+      final lease = record(home.path, sourceCommit: 'aaaa1111');
+      await writeRuntimeLauncherRecord(lease);
+      final leaseBytes = await File(
+        runtimeLauncherRecordPath(home.path, 58091),
+      ).readAsBytes();
+
+      await recordRestartedAgentSourceCommit(
+        record: lease,
+        commit: 'bbbb2222',
+        restartHealthy: true,
+      );
+
+      expect(
+        await File(runtimeLauncherRecordPath(home.path, 58091)).readAsBytes(),
+        leaseBytes,
+      );
+      expect(await readReportedRuntimeSourceCommit(lease), 'bbbb2222');
+    });
   });
 
   test(

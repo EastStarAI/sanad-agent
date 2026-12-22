@@ -32,7 +32,6 @@ class RuntimeLauncherRecord {
     required this.status,
     required this.updatedAt,
     this.sourceCommit = '',
-    this.agentSourceCommit = '',
   });
 
   final String launcherId;
@@ -56,28 +55,12 @@ class RuntimeLauncherRecord {
   /// evidence, and an older lease without it stays valid.
   final String sourceCommit;
 
-  /// Commit the running Agent process was started from after a proved-healthy
-  /// restart; empty while it still runs [sourceCommit].
-  ///
-  /// [sourceCommit] stays the runtime launch commit `sanad-dev apply` diffs
-  /// against, so an Agent-only restart never hides Client changes that the
-  /// running Client never loaded. Reported by `status` and `inventory`, never
-  /// ownership evidence.
-  final String agentSourceCommit;
-
-  /// Commit to report for the running Agent.
-  String get reportedSourceCommit {
-    final agent = agentSourceCommit.trim();
-    return agent.isEmpty ? sourceCommit : agent;
-  }
-
   RuntimeLauncherRecord copyWith({
     String? workspaceHash,
     String? sourceRoot,
     List<int>? clientPids,
     List<int>? vmServicePorts,
     String? status,
-    String? agentSourceCommit,
   }) {
     return RuntimeLauncherRecord(
       launcherId: launcherId,
@@ -94,7 +77,6 @@ class RuntimeLauncherRecord {
       status: status ?? this.status,
       updatedAt: DateTime.now().toUtc(),
       sourceCommit: sourceCommit,
-      agentSourceCommit: agentSourceCommit ?? this.agentSourceCommit,
     );
   }
 
@@ -114,7 +96,6 @@ class RuntimeLauncherRecord {
     'status': status,
     'updated_at': updatedAt.toUtc().toIso8601String(),
     'source_commit': sourceCommit,
-    'agent_source_commit': agentSourceCommit,
   };
 
   static RuntimeLauncherRecord fromJson(Map<String, dynamic> json) {
@@ -139,7 +120,6 @@ class RuntimeLauncherRecord {
       status: _requiredString(json, 'status'),
       updatedAt: DateTime.parse(_requiredString(json, 'updated_at')).toUtc(),
       sourceCommit: json['source_commit']?.toString().trim() ?? '',
-      agentSourceCommit: json['agent_source_commit']?.toString().trim() ?? '',
     );
   }
 }
@@ -169,32 +149,6 @@ Future<void> writeRuntimeLauncherRecord(RuntimeLauncherRecord record) async {
   );
 }
 
-/// Records the commit a proved-healthy Agent restart started from.
-///
-/// The lease is re-read so the live launcher's concurrent Client and status
-/// updates survive, and it is written only while [record]'s launcher identity
-/// still owns it. An empty [commit] or a replaced launcher changes nothing.
-Future<void> recordAgentRestartSourceCommit({
-  required RuntimeLauncherRecord record,
-  required String commit,
-}) async {
-  final trimmed = commit.trim();
-  if (trimmed.isEmpty) return;
-  final latest = await readRuntimeLauncherRecord(
-    record.sanadHome,
-    record.agentPort,
-  );
-  if (latest == null ||
-      latest.launcherId != record.launcherId ||
-      latest.runtimeNonce != record.runtimeNonce ||
-      latest.agentSourceCommit == trimmed) {
-    return;
-  }
-  await writeRuntimeLauncherRecord(
-    latest.copyWith(agentSourceCommit: trimmed),
-  );
-}
-
 Future<RuntimeLauncherRecord?> readRuntimeLauncherRecord(
   String sanadHome,
   int agentPort,
@@ -212,8 +166,65 @@ Future<void> deleteRuntimeLauncherRecord(
   String sanadHome,
   int agentPort,
 ) async {
-  final file = File(runtimeLauncherRecordPath(sanadHome, agentPort));
-  if (await file.exists()) await file.delete();
+  for (final path in [
+    runtimeLauncherRecordPath(sanadHome, agentPort),
+    runtimeRestartSourceCommitPath(sanadHome, agentPort),
+  ]) {
+    final file = File(path);
+    if (await file.exists()) await file.delete();
+  }
+}
+
+/// Sidecar file recording the commit a proved-healthy Agent restart used.
+///
+/// It sits beside the launcher lease, but only the restart command writes it,
+/// so a restart never rewrites the lease. Its launcher id and runtime nonce
+/// must match the live lease before its commit is reported.
+String runtimeRestartSourceCommitPath(String sanadHome, int agentPort) =>
+    '${sanadHome.replaceAll(RegExp(r'[\\/]+$'), '')}${Platform.pathSeparator}dev${Platform.pathSeparator}runtime-restart-source-$agentPort.json';
+
+/// Records [commit] for a proved-healthy Agent restart.
+///
+/// A failed or unproved restart writes nothing. The lease is never touched:
+/// this file is the restart command's own record, so a concurrent launcher
+/// write cannot be lost.
+Future<void> recordRestartedAgentSourceCommit({
+  required RuntimeLauncherRecord record,
+  required String commit,
+  required bool restartHealthy,
+}) async {
+  final trimmed = commit.trim();
+  if (!restartHealthy || trimmed.isEmpty) return;
+  await secureRuntimeAtomicWrite(
+    record.sanadHome,
+    runtimeRestartSourceCommitPath(record.sanadHome, record.agentPort),
+    '${jsonEncode({'launcher_id': record.launcherId, 'runtime_nonce': record.runtimeNonce, 'source_commit': trimmed})}\n',
+  );
+}
+
+/// Commit to report for the running Agent.
+///
+/// The restart sidecar wins only while its launcher id and runtime nonce still
+/// match the lease; a leftover file from another launcher is ignored. Without
+/// one, the launch [RuntimeLauncherRecord.sourceCommit] is reported.
+Future<String> readReportedRuntimeSourceCommit(
+  RuntimeLauncherRecord? record,
+) async {
+  if (record == null) return '';
+  try {
+    final decoded = jsonDecode(
+      await File(
+        runtimeRestartSourceCommitPath(record.sanadHome, record.agentPort),
+      ).readAsString(),
+    ) as Map;
+    if (decoded['launcher_id'] == record.launcherId &&
+        decoded['runtime_nonce'] == record.runtimeNonce) {
+      return decoded['source_commit']?.toString().trim() ?? record.sourceCommit;
+    }
+  } on Object {
+    // Missing or malformed sidecar: report the launch commit.
+  }
+  return record.sourceCommit;
 }
 
 Future<void> writeRuntimeLauncherStopRequest(
