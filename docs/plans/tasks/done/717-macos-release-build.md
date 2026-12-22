@@ -50,7 +50,7 @@ while compiling `proc-macro-error 1.0.4`.
 ## Acceptance Criteria
 
 - [x] The unsigned release build completes, and a log records its duration.
-- [x] The repair changes nothing on machines that do not hit the cause.
+- [ ] The repair changes nothing on machines that do not hit the cause. The Cargo override applies on all macOS builders; equivalent output on unaffected toolchains was not verified.
 - [x] No signing, Keychain, `~/.sanad-signing`, running Sanad or `~/.sanad`
       access happened.
 

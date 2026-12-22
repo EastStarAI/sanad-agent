@@ -1045,7 +1045,7 @@ checks add only `actions: read` to the existing `contents: read` and
 
 `scripts/local_primary/build_macos.sh` builds the pair for one full SHA; installing it is this attended runbook (decision D, card 285), not code. Run one command at a time in an external zsh terminal with no concurrent update, official-feed action or app relaunch; stop on any mismatch.
 
-The Client's Rust pods build with cargo's implicit release strip pass disabled (`CARGO_PROFILE_RELEASE_STRIP=none`, set in `client/macos/Podfile`): under Xcode 27's linker, stripping a chained-fixups proc-macro dylib (deployment target 12.0+) leaves a misaligned LINKEDIT string pool that dyld refuses to load, which surfaced as `can't find crate for proc_macro_error_attr` (card 257).
+`client/macos/Podfile` disables Cargo's implicit release stripping for the Client's Rust pod builds. On macOS 27 with Xcode 27, Rust 1.92 and a macOS 12.0 deployment target, the stripped `proc_macro_error_attr` host dylib had a misaligned LINKEDIT string pool and dyld refused to load it (card 257). With `CARGO_PROFILE_RELEASE_STRIP=none`, the clean unsigned arm64/x86_64 Release build completed in 2m38s. Xcode still stripped the linked `super_native_extensions` framework; no local symbols or embedded DWARF were found in either bundled slice. No comparable before/after app-size measurement or iOS build was made.
 
 Set once: `H=$HOME/.sanad`; `BIN=$H/bin/sanad`; `APP=/Applications/Sanad.app`; `LABEL=com.eaststarai.sanad.agent`; `JOB=gui/$(id -u)/$LABEL`; `PL=$HOME/Library/LaunchAgents/$LABEL.plist`; `export SANAD_HOME="$H"`; `unset SANAD_STATE_HOME SANAD_SERVICE_INSTANCE`; `read -r 'PORT?Actual Home gateway port (normally 58085): '`.
 
