@@ -18,12 +18,67 @@ component, because a component and a lane are not the same set: the client
 component feeds four lanes and the post-merge complement run has to be able to
 skip exactly the lanes a proof run already proved.
 
-A classification failure, a `workflow_dispatch` run, a changed path that matches
-no class at all, or a changed path that matches one of the always-run triggers in
-[`scripts/ci/lane_inputs.txt`](../../scripts/ci/lane_inputs.txt) enables every
-lane, so a broken classifier can never silently skip validation. A `push` to
-`main` also enables every lane — and then reduces that set to the complement
-described in the next section, which is the only reduction a `push` ever applies.
+### Light pull-request check and full matrix
+
+Pull requests run a **light check**: `classify` looks at
+`base...head`, enables only the lanes for the packages the change touches, and
+the OS matrix jobs (`CLI automation`, `Native dictation`, `sanad-dev bootstrap`)
+select only `ubuntu-24.04` unless the full matrix is requested. Jobs declare an
+explicit short `timeout-minutes`; a docs-only change matches only the docs lane,
+so analyzer and test lanes are skipped. Pull-request concurrency keeps
+`cancel-in-progress: true`.
+
+The **full matrix** — every OS runner in those three jobs plus every validation
+lane, and `macos-full-suite.yml` — runs only for:
+
+| Trigger | How it is recognised |
+| --- | --- |
+| Release tag (`push` of `v*`) | `push.tags`; a tag push forces every lane and `full=true`; `release.yml` also calls `macos-full-suite.yml` as a reusable job on the tag commit before `validate` |
+| `workflow_dispatch` | Every lane and `full=true` |
+| Daily schedule on `main` | `schedule` at `0 3 * * *`; every lane and `full=true`; the `macos-full-suite` reusable job runs the complete macOS suite on the scheduled commit inside `All required checks pass` |
+| Push to `main` touching a platform path | `platform_changed=true` in `classify`; forces every lane and `full=true` |
+| Pull request with the opt-in label `ci-full` | Label read at run time through `GET /pulls/{number}` `.labels` by the shared `scripts/ci/pr_label_check.sh`; an API or response error fails the run instead of assuming no label; forces every lane and `full=true` |
+
+The platform paths are defined once in
+[`scripts/ci/platform_paths.txt`](../../scripts/ci/platform_paths.txt) for
+`classify`; because GitHub trigger filters cannot read a repository file,
+`.github/workflows/macos-full-suite.yml` mirrors the same groups in its
+`on.push.paths`. They are the native platform folders under `client/` and
+`agent/` (`client/android`, `client/ios`, `client/linux`, `client/macos`,
+`client/web`, `client/windows`, `client/release`, `client/third_party`,
+`agent/native`, `agent/windows`, `agent/macos`, `agent/linux`), release build
+inputs (`client/config/prod.json`, `.github/release/`,
+`agent/tool/pubspec_overrides*.yaml`, `agent/tool/release_*.dart`,
+`scripts/ci/list_test_shard.sh`, `scripts/ci/dart_sdk_version.txt`),
+dependency manifests and lockfiles (`pubspec.yaml`, `pubspec.lock` at any
+depth), build/signing configuration (`release/`, `scripts/release/`,
+`.github/workflows/`, `.github/actions/`, the Windows and native STT build
+tools), and the install and upgrade scripts (`scripts/install.sh`,
+`scripts/install.ps1`, `scripts/sanad-dev`, `scripts/sanad-dev.ps1`). A
+platform-path push to `main` therefore runs the full matrix; an ordinary
+`agent/lib/` or `docs/` push classifies like a pull request and stays light.
+
+A classification failure, a changed path that matches no class at all, or a
+changed path that matches one of the always-run triggers in
+[`scripts/ci/lane_inputs.txt`](../../scripts/ci/lane_inputs.txt) still enables
+every lane, so a broken classifier can never silently skip validation. On a
+`push` to `main` that also fails closed to the full matrix (`full=true`). A
+`push` to `main` classifies its pushed diff and then reduces the selected lanes
+to the complement described in the next section, which is the only reduction a
+`push` ever applies — except a full-matrix push (a release tag, platform path,
+or classifier fallback), which runs every lane and never reuses a light
+pull-request proof. A `merge_group` run is classified by changed paths like a
+pull request; the trigger stays dormant as the queue rollback path.
+
+The opt-in label name is `ci-full`; it is read at run time from
+`GET /pulls/{number}` `.labels` by `scripts/ci/pr_label_check.sh`, shared by
+Public CI and the macOS full suite (never from the event payload, and Public CI
+does not declare a label-event trigger, which governance forbids). A missing
+label is a normal no-opt-in answer; an API or response error is printed as a
+runner error and fails the run instead of silently treating the label as
+absent. Apply the label and re-run the workflow, or push the next commit, to
+select the full matrix. The repository label itself is created once by the owner
+because `.github/labels.yml` groups are validated as exact sets.
 
 Every lane is an independent job. The client and agent test lanes are matrices
 with one job per shard, so the critical path is the setup cost plus the
@@ -38,9 +93,9 @@ slowest single shard instead of the whole suite.
 | Agent checks | `Agent contract checks and analyze` | `agent_checks` |
 | Agent tests | `Test agent (1/4)`, `Test agent (2/4)`, `Test agent (3/4)`, `Test agent (4/4)` | `agent_tests` |
 | Supervisor skill tests | `Supervisor skill tests` | `supervisor_skill` |
-| CLI automation | `CLI automation (ubuntu-24.04)`, `CLI automation (ubuntu-24.04-arm)`, `CLI automation (macos-26)`, `CLI automation (windows-2025)` | `cli_automation` |
-| Native dictation | `Native dictation (ubuntu-24.04)`, `Native dictation (ubuntu-24.04-arm)`, `Native dictation (macos-26)`, `Native dictation (macos-15-intel)`, `Native dictation (windows-2025)` | `native_stt` |
-| `sanad-dev` bootstrap | `sanad-dev bootstrap (<os>)` | `sanad_dev` |
+| CLI automation | `CLI automation (ubuntu-24.04)`, `CLI automation (ubuntu-24.04-arm)`, `CLI automation (macos-26)`, `CLI automation (windows-2025)` | `cli_automation`; light runs only `ubuntu-24.04`, full runs all four |
+| Native dictation | `Native dictation (ubuntu-24.04)`, `Native dictation (ubuntu-24.04-arm)`, `Native dictation (macos-26)`, `Native dictation (macos-15-intel)`, `Native dictation (windows-2025)` | `native_stt`; light runs only `ubuntu-24.04`, full runs all five |
+| `sanad-dev` bootstrap | `sanad-dev bootstrap (<os>)` | `sanad_dev`; light runs only `ubuntu-24.04`, full runs all three |
 | Docs and governance | `Validate docs and governance` | `docs_governance` |
 | Release and security | `Validate release and security boundaries` | `release_security` |
 | Protected review | `Verify protected review labels` | always |
@@ -74,6 +129,15 @@ not start, does not protect a fork, and a flow-style `on: {schedule: ...}` is
 still a schedule. `scripts/ci/test_workflow_fork_guards.sh` proves each of those
 rejections, so a new timer cannot merge and then fail in every fork.
 
+Public CI is the only workflow with a schedule (`0 3 * * *`, daily on `main`).
+Every job's `if:` carries the guard in the form
+`github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent'`,
+so a fork skips the timer while normal pull-request runs still work there; the
+`macOS full suite on schedule` reusable job is canonical-repository only. No
+schedule anywhere in `.github/workflows/` may run faster than hourly.
+`release-surface-verifier.yml` has no timer: it runs on `workflow_run` after
+`Prepare stable release` and on `workflow_dispatch`.
+
 ### Active plan-number guard
 
 Active task plans under `docs/plans/tasks/` share one numbering namespace, so
@@ -86,6 +150,25 @@ not scanned. Each conflicting file gets a runner annotation naming every file
 in its duplicate group. `scripts/ci/test_plan_numbers.sh` proves the duplicate
 failure, the letter-suffix and non-numeric passes, the real tree, and the
 archive exemption, so a renumbering cannot reintroduce a collision.
+
+### Archived plan gate guard
+
+A task file is finished when its gates are closed, so the `done/` archive may
+not gain an unfinished plan. The `Validate docs and governance` lane runs
+`scripts/ci/check_done_gates.rb`, which selects only the files this branch
+added or moved into `docs/plans/tasks/done/` (`git diff --diff-filter=AR`
+against the merge base with `main`) and rejects any remaining `- [ ]` gate with
+one runner annotation per open line naming the file. Older done files are
+recorded history: modifying or renaming one inside the archive is not a
+failure, and a `- [ ]` inside a fenced code block is an example, not a gate.
+The base ref reuses the existing
+sources: `BASE_SHA` from the pull-request or merge-group payload in CI (the
+job checks out full history like `classify` and `history`), and local `main`
+(fallback `origin/main`) in the queue candidate and on a developer machine.
+`scripts/ci/test_done_gates.sh` walks one fixture branch through the failure,
+the ticked and moved-back passes, the old-file exemption, the fenced example,
+and a newly added file, so the guard cannot silently stop selecting the moved
+file.
 
 ### Supervisor Skill Tests
 
@@ -194,7 +277,9 @@ turned a normal merge into a 33-minute post-merge run: with `macOS full suite` a
 a release candidate starting minutes later, the four duplicate jobs waited 28–30
 minutes for a runner.
 
-On `push` to `main`, classification therefore runs the **complement** of a proof:
+On `push` to `main`, classification first applies the same changed-path rules
+(light lanes, or the full matrix on a platform path) and then, when a proof
+exists, runs only the **complement** of that proof:
 
 **Proof A — the merge queue (dormant).** Ask the Actions API for the runs of this
 workflow with `event=merge_group` and `head_sha` equal to this commit, and keep the
@@ -248,9 +333,13 @@ post-merge:
   one lane that scans the merged commit as pushed.
 
 The complement run is also what keeps per-pull-request lane selection honest: a
-lane a pull request skipped still executes on the merged commit, and the release
-workflow additionally refuses to publish without a green `macOS full suite` run on
-the release commit (see
+lane the pull request's proof run skipped because the change did not select it
+still runs on `push` to `main` when the pushed diff selects it (a platform-path
+push selects every lane and never reuses a partial proof), and the release
+workflow additionally proves macOS on the exact commit: a tag runs the complete
+suite as a reusable job in the release run before `validate`, and a publishing
+dispatch refuses a same-commit run whose macOS test jobs did not execute and
+succeed (see
 [Release, Signing, and Deployment Architecture](release_and_signing.md#release-gate-on-the-macos-full-suite)).
 
 The selector itself is guarded, because a weakened selector silently drops
@@ -289,7 +378,7 @@ that is not a pull request:
 | --- | --- | --- | --- |
 | `ci.yml`, `pull_request` | `ci-<workflow>-<ref>` | `true` | A new push to the same PR cancels its superseded run and saves runners. |
 | `ci.yml`, `push` / `merge_group` / `workflow_dispatch` | `ci-<workflow>-<ref>-<sha>` | `false` | Every commit, and every dormant merge group, owns its group and cannot cancel another commit's proof. |
-| `macos-full-suite.yml`, every event | `macos-full-suite-<ref>-<sha>` | `false` | Every pushed `main` commit keeps its own complete suite and proof. |
+| `macos-full-suite.yml`, every event (including reusable calls) | `macos-full-suite-<ref>-<sha>` | `false` | Every run on a commit keeps its own complete suite and cannot be cancelled by another commit's run. |
 
 `merge_group` stays valid while dormant: a rolled-back merge queue produces one
 group per merge group SHA, so one queued group's run cannot cancel another
@@ -305,21 +394,47 @@ cancellation on `main` or stop pull requests from cancelling superseded runs.
 
 ### macOS contention without cancellation
 
-The account runs on the Free plan cap of five concurrent macOS jobs, and one
-`macOS full suite` run draws 10 macOS jobs (two architectures, four test shards
-each, plus the CWD-sensitive suites on both). Measured over the strict-mode
-period, macOS demand was about 43 runner-minutes for the suite and about 65
-macOS-minutes per merge including PR and push jobs, which is about 13 minutes
-of five-runner capacity per merge. Cancelling older runs used to hide that
-backlog by dropping proofs. With per-commit groups every proof completes, so a
-burst of `K` merges queues their suites: the newest proof can finish roughly
-`13 × K` minutes after the burst starts, while each earlier commit's proof still
-lands. No debounce or extra limit is added: a debounce that skipped commits
-would defeat "every `main` commit gets its own proof", and per-commit groups
-already prevent the concurrency group from replacing queued runs; the runner cap
-queues jobs without cancelling them. A release gate that sees the suite for its
-commit still queued or running during a burst waits for it rather than
-dispatching another run on top.
+The account runs on the Free plan cap of five concurrent macOS jobs, and the
+D30 hosting envelope caps a Public CI run at **four concurrent jobs and two
+concurrent macOS jobs at any point**, including the called macOS suite. Public
+CI enforces this by sequencing jobs into dependency stages, with each stage's
+worst-case full-matrix concurrency capped:
+
+- stage 0: `classify` + `history` (2 Ubuntu jobs);
+- stage 1: `agent-checks`, `client-analyze`, `supervisor-skill`, and
+  `sensitive-review` (4 Ubuntu jobs);
+- stage 2: `agent-tests` and `client-tests`, each `max-parallel: 2` (4 Ubuntu
+  jobs);
+- stage 3: `cli-automation` `max-parallel: 2` and `native-stt`
+  `max-parallel: 1` (3 jobs, at most 2 macOS);
+- stage 4: `sanad-dev-platforms` `max-parallel: 1`, `client-web`,
+  `docs-governance`, and `release-security` (4 jobs, at most 1 macOS);
+- stage 5: the scheduled reusable `macos-full-suite.yml` call, after every
+  other CI job and specifically after `cli-automation`, `native-stt`, and
+  `sanad-dev-platforms` via `needs` (the called workflow runs at most 2 macOS
+  jobs at once: its eight shards at `max-parallel: 2`, then the isolated matrix
+  after the sharded matrix);
+- stage 6: `All required checks pass` (1 Ubuntu job).
+
+`scripts/ci/test_hosting_envelope.rb` parses both workflows, computes each
+job's full-matrix active jobs and macOS jobs, sums them per dependency stage,
+and fails if any stage exceeds four concurrent jobs or two concurrent macOS
+jobs; it also requires the reusable macOS suite job to depend transitively on
+every other CI job (including CI's own macOS lanes) so scheduled macOS work
+never overlaps.
+
+Measured over the strict-mode period, macOS demand was about 43 runner-minutes
+for the suite and about 65 macOS-minutes per merge including PR and push jobs,
+which is about 13 minutes of five-runner capacity per merge. Cancelling older
+runs used to hide that backlog by dropping proofs. With per-commit groups every
+proof completes, so a burst of `K` merges queues their suites while the caps
+keep one suite's active fan-out inside the envelope. No debounce is added: a
+debounce that skipped commits would defeat "every `main` commit gets its own
+proof", and per-commit groups already prevent the concurrency group from
+replacing queued runs; the runner cap queues jobs without cancelling them. A
+release gate on a publishing dispatch that sees the suite for its commit still
+queued or running refuses rather than dispatching another run on top; a tag
+release runs its own suite as a sequenced job instead of dispatching externally.
 
 ## Lane Input Sets
 
@@ -384,19 +499,24 @@ lane. Both holes are closed by the declaration above.
    that way matches no `sanad-dev` or `all` glob.
 2. **The same suite asserts the always-run triggers**, so narrowing a lane cannot
    quietly drop one.
-3. **The complement run covers the merged commit.** A lane a pull request skipped
-   still runs on `push` to `main` unless a proof run executed and passed it on the
-   same tree.
+3. **The complement run and the full-matrix triggers cover the merged commit.**
+   A `push` to `main` classifies the pushed diff and then removes only lanes a
+   proof run executed and passed on the same tree; a platform-path push selects
+   every lane and the full OS matrix, and the release gate covers the release
+   commit.
 4. **The release gate covers the release commit.** `release.yml` refuses to build
-   or publish without a green `macOS full suite` on that exact commit, and the
-   macOS suite's definition comes from `list_test_shard.sh`, not from this
-   classifier.
+   or publish without complete macOS test jobs succeeding on that exact commit —
+   a tag runs the suite as a reusable job in the same release run before
+   `validate`, and a publishing dispatch requires a same-commit run whose macOS
+   test jobs executed and succeeded — and the macOS suite's definition comes
+   from `list_test_shard.sh`, not from this classifier.
 
 What this relaxation does **not** protect against is a dependency no import graph
 shows: a suite that reads a fixture by path, an FFI library loaded by name, or a
 runner-image change with no repository diff. Those are caught after merge by the
-complement run and before release by the gate — not before merge. That is the
-accepted trade: two lanes stop running on pull requests that cannot affect them.
+complement or full-matrix run and before release by the gate — not before merge.
+That is the accepted trade: two lanes stop running on pull requests that cannot
+affect them.
 
 ## Test Sharding
 
@@ -442,8 +562,9 @@ was the largest single term of a release run: the `macos-15-intel` lane spent
 unit than the arm64 lane, and set the critical path of the workflow because
 `assemble` waits for it. Two structural facts made that spend redundant:
 
-- `ci.yml` already runs every one of those files on four Ubuntu shards for every
-  pull request and every push to `main`.
+- `ci.yml` already runs every one of those files on four Ubuntu shards whenever
+  the Agent lane is selected (a pull request or push touching `agent/`, or any
+  full-matrix run).
 - Every test that runs only on macOS — the two Keychain cases in
   `test/core/agent_secret_store_test.dart:500,527`, the launchd cases in
   `test/core/setup/service_manager_test.dart`, and the vault interaction policy —
@@ -453,22 +574,42 @@ So the coverage is split instead of duplicated:
 
 | Where | What it proves |
 | --- | --- |
-| Public CI (`ci.yml`, every pull request and merge) | The complete agent suite on four Ubuntu shards, the CWD-sensitive suites alone, and the Intel-native runtime build/verify/load on `macos-15-intel` |
+| Public CI (`ci.yml`, light pull requests and non-platform pushes; full matrix on platform pushes, tags, dispatch, opt-in, and the daily run) | The complete agent suite on four Ubuntu shards when the Agent lane is selected, the CWD-sensitive suites alone, and the full OS/native matrix when the full matrix is selected |
 | Release (`release.yml`) | The complete agent suite on Linux x64 and arm64, and the `--platform-macos` subset plus the isolated suites on macOS arm64 and x64 — the platform-sensitive behavior a Linux lane cannot prove, on the same runners that build the shipped artifacts |
-| `macos-full-suite.yml` (every push to `main`) | The complete agent suite on `macos-26` and `macos-15-intel`, four file shards each, plus the CWD-sensitive suites alone on both |
+| `macos-full-suite.yml` (standalone on platform-path pushes to `main`, `workflow_dispatch`, and `ci-full` pull requests; reusable from the daily Public CI schedule and from a tag release) | The complete agent suite on `macos-26` and `macos-15-intel`, four file shards each, plus the CWD-sensitive suites alone on both |
 
-`macos-full-suite.yml` is deliberately **not** a required check. It reports on
-the merge commit within minutes of a merge and is fixed forward; wiring a
-post-merge signal into branch protection would block every unrelated pull
-request. Its concurrency group is keyed by ref and commit SHA with
-`cancel-in-progress: false`, so every `main` commit keeps its own completed run
-instead of a later merge cancelling it (see
-[Post-Merge Proof Concurrency](#post-merge-proof-concurrency)).
+`macos-full-suite.yml` is deliberately **not** a branch-protection required
+check for pull requests. Its standalone runs report on the requested commit and
+are fixed forward; wiring a post-merge signal into branch protection would block
+every unrelated pull request. Its concurrency group is keyed by ref and commit
+SHA with `cancel-in-progress: false`, so every run on a commit keeps its own
+complete suite and cannot be cancelled by another commit's run (see
+[Post-Merge Proof Concurrency](#post-merge-proof-concurrency)). The workflow's
+gate job reads the `ci-full` label at run time through the shared
+`scripts/ci/pr_label_check.sh` for pull requests and forces the complete suite
+to execute when called by another workflow.
 
-The split is safe in one direction only: a macOS-only regression now reaches
-`main` before it reaches a release lane, so a red `macOS full suite` run is a
-blocking defect for the next release even though it is not a required check.
-Do not treat "the release is green" as proof that the macOS suite is green.
+The **daily Public CI schedule** calls `macos-full-suite.yml` as a reusable job
+on the scheduled run's exact commit, inside `All required checks pass`; it does
+not dispatch a detached workflow run that could pick up a newer `main`. A
+**tag release** calls the same workflow as a reusable job in `release.yml`
+before `validate` and every artifact job, so the tag commit's macOS proof is
+produced in the same run without racing or polling. A tag is therefore never
+published without complete macOS test jobs succeeding; a dispatch publication
+requires a same-commit run whose actual macOS test jobs executed and succeeded,
+as the [release gate](release_and_signing.md#release-gate-on-the-macos-full-suite)
+describes. An ordinary non-platform commit on `main` may have no standalone
+macOS full-suite run, and that does not block cutting a tag because the tag run
+produces and requires it automatically.
+
+The split is safe in one direction only: a macOS-only regression is caught by a
+full-matrix macOS run (a platform-path push to `main`, an opt-in pull request,
+the daily scheduled run, a tag release's reusable suite, or a publishing
+dispatch's same-commit evidence), so a red `macOS full suite` run is a blocking
+defect for the next release even though it is not a required check for pull
+requests. Do not treat "the release is green" as proof that the macOS suite is
+green; the release's own complete-suite job or same-commit evidence is the
+proof.
 
 ## Toolchain Caching
 

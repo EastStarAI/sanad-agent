@@ -6,7 +6,7 @@
 /// and a MockClient HTTP carrier. A compaction-shaped continuation (summary
 /// user turn plus the retained connected tail, written through the public
 /// session API) then continues on DeepSeek. The D4 rejection is presented once
-/// as a blocked local invalid request with no HTTP dispatch or history change.
+/// as a closed local failed turn with no HTTP dispatch or history change.
 ///
 /// Fixture boundary: this does not run the compaction engine or a live
 /// provider; the post-compaction case proves projection of a compaction-shaped
@@ -31,7 +31,6 @@ import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.da
 import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
 import 'package:sanad_agent/core/provider_runtime/route_capability_resolver.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_failure_reason.dart';
-import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_exception.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/engine/adapters/base_openai_adapter.dart';
@@ -394,7 +393,7 @@ void main() {
   );
 
   test(
-    'history rejection is one blocked local notice with no dispatch or change',
+    'history rejection closes as one local failed turn with no dispatch or change',
     () async {
       final session = sessionManager.createSession(deepseek, providerId: goInstance);
       sessionManager.saveSessionHistory(session.sessionId, [
@@ -421,35 +420,32 @@ void main() {
         existingSessionId: session.sessionId,
       );
 
-      await expectLater(
-        runner
+      late final RuntimeTurnFailed failure;
+      try {
+        await runner
             .streamMessage(
               'continue',
               requestId: 'req-reject',
               providerId: goInstance,
               model: deepseek,
             )
-            .toList(),
-        throwsA(
-          isA<RuntimeRecoveryRequired>().having(
-            (e) => e.reason,
-            'reason',
-            RuntimeFailureReason.invalidRequest,
-          ),
-        ),
-      );
+            .toList();
+        fail('expected RuntimeTurnFailed');
+      } on RuntimeTurnFailed catch (error) {
+        failure = error;
+      }
 
       expect(bodies, isEmpty, reason: 'nothing dispatched');
-      final notice = recovery.activeNotice(session.sessionId);
-      expect(notice, isNotNull);
-      expect(notice!.status, RuntimeNoticeStatus.blocked);
-      expect(notice.reason, RuntimeFailureReason.invalidRequest);
-      expect(notice.title, 'Conversation history not supported by this model');
-      expect(notice.message, contains('$deepseek on OpenCode Go'));
-      expect(notice.message, contains('1 step'));
-      expect(notice.message.toLowerCase(), isNot(contains('compact')));
-      expect(notice.message, isNot(contains('Provider response')));
-      expect(notice.message, isNot(contains('codex-sealed')));
+      final record = failure.record;
+      expect(record.reason, RuntimeFailureReason.invalidRequest);
+      expect(record.title, 'Conversation history not supported by this model');
+      expect(record.message, contains('$deepseek on OpenCode Go'));
+      expect(record.message, contains('1 step'));
+      expect(record.message.toLowerCase(), isNot(contains('compact')));
+      expect(record.message, isNot(contains('Provider response')));
+      expect(record.message, isNot(contains('codex-sealed')));
+      expect(record.retryable, isFalse);
+      expect(recovery.activeNotice(session.sessionId), isNull);
       expect(runner.activeProvider, goInstance, reason: 'no failover');
       expect(runner.activeModel, deepseek);
 

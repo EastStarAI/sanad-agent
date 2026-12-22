@@ -71,6 +71,22 @@ void main() {
       expect(windowsBatchQuote('a"b'), '"a""b"');
       expect(windowsBatchQuote('C:\\x y'), '"C:\\x y"');
     });
+
+    test('poll interval defaults to and rejects below 30 seconds', () {
+      expect(const PrChecksOptions().interval, const Duration(seconds: 30));
+      expect(minPollInterval, const Duration(seconds: 30));
+      expect(validatePollInterval(const Duration(seconds: 29)), contains('at least 30'));
+      expect(validatePollInterval(const Duration(seconds: 30)), isNull);
+    });
+  });
+
+  test('CLI rejects --interval below 30 seconds with exit 2', () async {
+    final result = await Process.run(
+      Platform.resolvedExecutable,
+      ['run', 'bin/pr_checks_watch.dart', '123', '--interval', '5'],
+    );
+    expect(result.exitCode, 2);
+    expect(result.stderr, contains('at least 30'));
   });
 
   group('watchPrChecks with a fake gh executable', () {
@@ -153,17 +169,35 @@ switch (mode) {
     }
 
     Future<PrChecksResult> watch(String mode, {PrChecksOptions? options}) {
+      // Deterministic time: each sleep advances the fake clock by the interval
+      // so the 30-second minimum never costs real waiting in tests.
+      var clock = DateTime(2026, 1, 1);
       return watchPrChecks(
         '123',
         options:
             options ??
-            PrChecksOptions(
-              ghCommand: createFakeGh(mode),
-              interval: const Duration(milliseconds: 10),
-              quiet: true,
-            ),
+            PrChecksOptions(ghCommand: createFakeGh(mode), quiet: true),
+        now: () => clock,
+        sleeper: (delay) async {
+          clock = clock.add(delay);
+        },
       );
     }
+
+    test('rejects a poll interval below 30 seconds (exit 2)', () async {
+      final result = await watch(
+        'success',
+        options: PrChecksOptions(
+          ghCommand: createFakeGh('success'),
+          interval: const Duration(seconds: 29),
+          quiet: true,
+        ),
+      );
+      expect(result.verdict, PrChecksVerdict.error);
+      expect(result.exitCode, 2);
+      expect(result.error, contains('at least 30'));
+      expect(result.pollCount, 0);
+    });
 
     test('succeeds when all checks pass on the first poll', () async {
       final result = await watch('success');
@@ -196,13 +230,10 @@ switch (mode) {
     );
 
     test('times out with exit 124 while checks remain pending', () async {
-      // Windows subprocess startup latency is unpredictable; use a wide
-      // timeout so the loop is guaranteed several polls before the deadline.
       final result = await watch(
         'always_pending',
         options: PrChecksOptions(
           ghCommand: createFakeGh('always_pending'),
-          interval: const Duration(milliseconds: 30),
           timeout: const Duration(milliseconds: 600),
           quiet: true,
         ),
@@ -217,7 +248,6 @@ switch (mode) {
         'empty_pending_exit8',
         options: PrChecksOptions(
           ghCommand: createFakeGh('empty_pending_exit8'),
-          interval: const Duration(milliseconds: 10),
           timeout: const Duration(milliseconds: 30),
           quiet: true,
         ),
@@ -273,12 +303,9 @@ switch (mode) {
         final gh = createFakeGh('pending_then_success');
         final result = await watchPrChecks(
           '123',
-          options: PrChecksOptions(
-            ghCommand: gh,
-            interval: const Duration(milliseconds: 10),
-            quiet: false,
-          ),
+          options: PrChecksOptions(ghCommand: gh, quiet: false),
           now: () => DateTime(2026, 1, 1),
+          sleeper: (_) async {},
         );
         // Captured by the runner rather than the stream; only verdict matters here
         // because hanging stdout in tests would be flaky.

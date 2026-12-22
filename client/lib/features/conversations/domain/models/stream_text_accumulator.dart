@@ -48,20 +48,53 @@ class StreamTextBuffer {
     }
     // An older view is read while newer content exists; build just its prefix
     // without disturbing the shared buffer or its newer segments.
-    final prefix = StringBuffer();
-    var remaining = end;
-    for (final segment in _segments) {
-      if (remaining <= 0) break;
-      if (segment.length <= remaining) {
-        prefix.write(segment);
-        remaining -= segment.length;
-      } else {
-        prefix.write(segment.substring(0, remaining));
-        remaining = 0;
-      }
-    }
     _joinCount += 1;
-    return prefix.toString();
+    return _readSlice(0, end);
+  }
+
+  /// Reads only [start, end) across segments without folding the buffer or
+  /// counting a full-prefix materialization.
+  String _readSlice(int start, int end) {
+    if (start < 0 || end > _length || start > end) {
+      throw RangeError.range(start, 0, _length, 'start');
+    }
+    if (start == end) return '';
+    final cached = _cachedText;
+    if (cached != null && end <= cached.length) {
+      return cached.substring(start, end);
+    }
+    final out = StringBuffer();
+    var cursor = 0;
+    for (final segment in _segments) {
+      final segmentEnd = cursor + segment.length;
+      if (segmentEnd > start && cursor < end) {
+        final from = start > cursor ? start - cursor : 0;
+        final to = end < segmentEnd ? end - cursor : segment.length;
+        out.write(segment.substring(from, to));
+      }
+      cursor = segmentEnd;
+      if (cursor >= end) break;
+    }
+    return out.toString();
+  }
+
+  int _codeUnitAt(int index) {
+    if (index < 0 || index >= _length) {
+      throw RangeError.index(index, this, 'index');
+    }
+    final cached = _cachedText;
+    if (cached != null && index < cached.length) {
+      return cached.codeUnitAt(index);
+    }
+    var cursor = 0;
+    for (final segment in _segments) {
+      final segmentEnd = cursor + segment.length;
+      if (index < segmentEnd) {
+        return segment.codeUnitAt(index - cursor);
+      }
+      cursor = segmentEnd;
+    }
+    throw RangeError.index(index, this, 'index');
   }
 
   bool _equalsText(String candidate, int end) {
@@ -141,6 +174,45 @@ class StreamTextView {
     final plain = _plainText;
     if (plain != null) return plain;
     return _buffer!._materializePrefix(_end);
+  }
+
+  /// Reads one UTF-16 code unit inside this view without materializing a
+  /// prefix string.
+  int codeUnitAt(int index) {
+    if (index < 0 || index >= _length) {
+      throw RangeError.index(index, this, 'index');
+    }
+    return _plainText?.codeUnitAt(index) ?? _buffer!._codeUnitAt(index);
+  }
+
+  /// Reads a UTF-16 substring inside this view without eagerly flattening the
+  /// whole prefix.
+  String substring(int start, [int? end]) {
+    final stop = end ?? _length;
+    if (start < 0 || stop > _length || start > stop) {
+      throw RangeError.range(start, 0, _length, 'start');
+    }
+    if (start == stop) return '';
+    final plain = _plainText;
+    if (plain != null) return plain.substring(start, stop);
+    return _buffer!._readSlice(start, stop);
+  }
+
+  /// Returns a view of this view's first [length] UTF-16 code units.
+  ///
+  /// A buffered view keeps the same append-only storage with a shorter fixed
+  /// end, so the prefix still participates in the same buffer identity without
+  /// extending or mutating it. A plain view returns a plain view of the
+  /// substring. [length] equal to this view's length returns this exact view,
+  /// so unchanged readers keep identical state.
+  StreamTextView prefix(int length) {
+    if (length < 0 || length > _length) {
+      throw RangeError.range(length, 0, _length, 'length');
+    }
+    if (length == _length) return this;
+    final buffer = _buffer;
+    if (buffer != null) return StreamTextView._shared(buffer, length);
+    return StreamTextView._plain(_plainText!.substring(0, length));
   }
 
   /// Returns a new view with [delta] appended.

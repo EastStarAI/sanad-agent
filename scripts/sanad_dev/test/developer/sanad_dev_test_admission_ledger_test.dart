@@ -1,0 +1,481 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+import 'package:sanad_dev/sanad_dev_cli.dart';
+import 'package:sanad_dev/src/infrastructure/secure_runtime_file.dart';
+import 'package:test/test.dart';
+
+import '../support/test_admission_ledger_fixtures.dart';
+
+void main() {
+  late Directory root;
+
+  setUp(() async {
+    root = await Directory.systemTemp.createTemp('sanad-admission-ledger-');
+  });
+
+  tearDown(() async {
+    try {
+      if (await root.exists()) await root.delete(recursive: true);
+    } on Object {
+      // Best-effort cleanup of a test-owned fixture.
+    }
+  });
+  test('a reservation is reclaimed only on a confirmed absent group', () async {
+    var groupState = TestAdmissionProcessState.alive;
+    final admission = admissionLedger(root,
+      probe: (target, {group = false}) =>
+          group ? groupState : TestAdmissionProcessState.alive,
+    );
+    final held = await admission.admit(
+      runId: 'held',
+      kind: 'runner',
+      proposals: const [admissionProposal],
+      processGroupId: 4242,
+      workMarker: 'marker-1',
+    );
+    expect(held.admitted, isTrue);
+
+    Future<List<String>> attempt(String runId) async {
+      final outcome = await admission.admit(
+        runId: runId,
+        kind: 'runner',
+        proposals: const [admissionProposal],
+      );
+      final ids = await reservationIds(admission);
+      if (outcome.lease != null) await outcome.lease!.release();
+      return ids;
+    }
+
+    expect(await attempt('next-1'), containsAll(['held', 'next-1']));
+    groupState = TestAdmissionProcessState.ambiguous;
+    expect(await attempt('next-2'), containsAll(['held', 'next-2']));
+    groupState = TestAdmissionProcessState.gone;
+    final afterGone = await attempt('next-3');
+    expect(afterGone, isNot(contains('held')));
+    expect(afterGone, contains('next-3'));
+  });
+
+  test(
+    'a marker-bearing reservation is reclaimed only when the marked work is gone',
+    () async {
+      var escaped = TestAdmissionProcessState.alive;
+      final admission = admissionLedger(root,
+        probe: (target, {group = false}) => group
+            ? TestAdmissionProcessState.gone
+            : TestAdmissionProcessState.alive,
+        escapedWorkProbe: (entry) async {
+          expect(entry.workMarker, 'marker-1');
+          return escaped;
+        },
+      );
+      final held = await admission.admit(
+        runId: 'held',
+        kind: 'runner',
+        proposals: const [admissionProposal],
+        processGroupId: 4242,
+        workMarker: 'marker-1',
+      );
+      expect(held.admitted, isTrue);
+      expect(
+        (await admission.snapshot()).reservations.single.workMarker,
+        'marker-1',
+      );
+
+      Future<List<String>> attempt(String runId) async {
+        final outcome = await admission.admit(
+          runId: runId,
+          kind: 'runner',
+          proposals: const [admissionProposal],
+        );
+        final ids = await reservationIds(admission);
+        if (outcome.lease != null) await outcome.lease!.release();
+        return ids;
+      }
+
+      expect(await attempt('next-1'), contains('held'));
+      escaped = TestAdmissionProcessState.ambiguous;
+      expect(await attempt('next-2'), contains('held'));
+      escaped = TestAdmissionProcessState.gone;
+      expect(await attempt('next-3'), isNot(contains('held')));
+    },
+  );
+
+  test('a throwing probe or marker scan never frees a reservation', () async {
+    var groupThrows = true;
+    var escapedThrows = true;
+    final admission = admissionLedger(root,
+      probe: (target, {group = false}) {
+        if (group && groupThrows) throw StateError('group probe failed');
+        return TestAdmissionProcessState.gone;
+      },
+      escapedWorkProbe: (_) async {
+        if (escapedThrows) throw StateError('marker scan failed');
+        return TestAdmissionProcessState.gone;
+      },
+    );
+    final held = await admission.admit(
+      runId: 'held',
+      kind: 'runner',
+      proposals: const [admissionProposal],
+      processGroupId: 4242,
+      workMarker: 'marker-1',
+    );
+    expect(held.admitted, isTrue);
+
+    Future<List<String>> attempt(String runId) async {
+      final outcome = await admission.admit(
+        runId: runId,
+        kind: 'runner',
+        proposals: const [admissionProposal],
+      );
+      final ids = await reservationIds(admission);
+      if (outcome.lease != null) await outcome.lease!.release();
+      return ids;
+    }
+
+    expect(await attempt('next-1'), contains('held'));
+    groupThrows = false;
+    expect(await attempt('next-2'), contains('held'));
+    escapedThrows = false;
+    expect(await attempt('next-3'), isNot(contains('held')));
+  });
+
+  test(
+    'a group-less reservation is reclaimed only when stale and orphaned',
+    () async {
+      final base = DateTime.now();
+      final admission = admissionLedger(root, now: () => base);
+      await admission.admit(
+        runId: 'no-group',
+        kind: 'runner',
+        proposals: const [admissionProposal],
+      );
+
+      Future<List<String>> attempt(
+        String runId, {
+        required TestAdmissionProcessState ownerState,
+        required Duration later,
+      }) async {
+        final next = admissionLedger(root,
+          now: () => base.add(later),
+          probe: (target, {group = false}) => ownerState,
+        );
+        final outcome = await next.admit(
+          runId: runId,
+          kind: 'runner',
+          proposals: const [admissionProposal],
+        );
+        final ids = await reservationIds(next);
+        if (outcome.lease != null) await outcome.lease!.release();
+        return ids;
+      }
+
+      expect(
+        await attempt(
+          'fresh',
+          ownerState: TestAdmissionProcessState.gone,
+          later: const Duration(minutes: 1),
+        ),
+        contains('no-group'),
+      );
+      expect(
+        await attempt(
+          'owner-alive',
+          ownerState: TestAdmissionProcessState.alive,
+          later: const Duration(hours: 2),
+        ),
+        contains('no-group'),
+      );
+      expect(
+        await attempt(
+          'owner-gone',
+          ownerState: TestAdmissionProcessState.gone,
+          later: const Duration(hours: 2),
+        ),
+        isNot(contains('no-group')),
+      );
+    },
+  );
+
+  test('an unsafe ledger directory is a denial, not a thrown error', () async {
+    final real = Directory(p.join(root.path, 'real'))..createSync();
+    final link = Link(p.join(root.path, 'linked'))..createSync(real.path);
+    final admission = TestAdmissionLedger(
+      root: TestAdmissionLedgerRoot(link.path),
+      readCapacity: () => const TestQueueSystemCapacity(
+        cpuCores: 10,
+        loadAverage: 0,
+        freeMemoryBytes: 12 * admissionGib,
+        totalMemoryBytes: 16 * admissionGib,
+      ),
+    );
+    final outcome = await admission.admit(
+      runId: 'runner',
+      kind: 'runner',
+      proposals: const [admissionProposal],
+    );
+    expect(outcome.admitted, isFalse);
+    expect(outcome.waitReason, contains('ledger-unavailable'));
+    expect(outcome.waitReason, contains('unsafe-ledger-directory'));
+    expect(await File(p.join(real.path, 'ledger.json')).exists(), isFalse);
+  });
+
+  test('heartbeat refreshes only a live reservation', () async {
+    var now = DateTime.now();
+    final admission = admissionLedger(root, now: () => now);
+    final outcome = await admission.admit(
+      runId: 'beat',
+      kind: 'runner',
+      proposals: const [admissionProposal],
+    );
+    final first = (await admission.snapshot()).reservations.single;
+    now = now.add(const Duration(minutes: 5));
+    expect(await outcome.lease!.heartbeat(), isTrue);
+    final second = (await admission.snapshot()).reservations.single;
+    expect(second.heartbeatAt, now.toUtc());
+    expect(second.reservedAt, first.reservedAt);
+    expect(second.cores, first.cores);
+    expect(await admission.heartbeat('unknown-run'), isFalse);
+    await outcome.lease!.release();
+    expect(await admission.heartbeat('beat'), isFalse);
+  });
+
+  test('a head that can never be admitted never blocks the machine', () async {
+    final ledgerRoot = TestAdmissionLedgerRoot(root.path);
+    await secureRuntimeAtomicWrite(
+      ledgerRoot.directory,
+      ledgerRoot.ledgerFile,
+      TestAdmissionLedgerDocument(
+        nextTicket: 2,
+        reservations: const [],
+        pending: [
+          TestAdmissionLedgerPending(
+            ticket: 1,
+            runId: 'impossible',
+            kind: 'queue',
+            minCores: 0,
+            minMemoryBytes: 0,
+            requestedAt: DateTime.now(),
+          ),
+        ],
+      ).toJsonString(),
+    );
+    final outcome = await admissionLedger(root,
+      costCores: 9,
+    ).admit(runId: 'runner', kind: 'runner', proposals: const [admissionProposal]);
+    expect(outcome.admitted, isTrue);
+  });
+
+  test('an expired pending request no longer blocks a later grant', () async {
+    final ledgerRoot = TestAdmissionLedgerRoot(root.path);
+    final old = DateTime.now().subtract(const Duration(minutes: 30));
+    await secureRuntimeAtomicWrite(
+      ledgerRoot.directory,
+      ledgerRoot.ledgerFile,
+      TestAdmissionLedgerDocument(
+        nextTicket: 2,
+        reservations: const [],
+        pending: [
+          TestAdmissionLedgerPending(
+            ticket: 1,
+            runId: 'dead',
+            kind: 'queue',
+            minCores: 9,
+            minMemoryBytes: 9 * admissionGib,
+            requestedAt: old,
+          ),
+        ],
+      ).toJsonString(),
+    );
+    final admission = admissionLedger(root, );
+    final outcome = await admission.admit(
+      runId: 'runner',
+      kind: 'runner',
+      proposals: const [admissionProposal],
+    );
+    expect(outcome.admitted, isTrue);
+    expect((await admission.snapshot()).pending, isEmpty);
+  });
+
+  test(
+    'a malformed or unknown-version ledger is a denial, never empty',
+    () async {
+      final ledgerRoot = TestAdmissionLedgerRoot(root.path);
+      await Directory(root.path).create(recursive: true);
+      final file = File(ledgerRoot.ledgerFile);
+      const malformed =
+          '{"version":1,"next_ticket":1,"reservations":['
+          '{"run_id":"x"}],"pending":[]}';
+      await file.writeAsString(malformed);
+      final admission = admissionLedger(root, );
+      final outcome = await admission.admit(
+        runId: 'runner',
+        kind: 'runner',
+        proposals: const [admissionProposal],
+      );
+      expect(outcome.admitted, isFalse);
+      expect(outcome.waitReason, contains('ledger-unavailable'));
+      expect(outcome.waitReason, contains('ledger-malformed'));
+      expect(await file.readAsString(), malformed);
+      await expectLater(
+        admission.release('runner'),
+        throwsA(isA<TestAdmissionLedgerException>()),
+      );
+
+      // An existing but empty file is malformed too: only a missing ledger is the
+      // empty document.
+      await file.writeAsString('');
+      final empty = await admission.admit(
+        runId: 'runner',
+        kind: 'runner',
+        proposals: const [admissionProposal],
+      );
+      expect(empty.admitted, isFalse);
+      expect(empty.waitReason, contains('ledger-malformed'));
+      expect(await file.readAsString(), '');
+
+      const futureVersion =
+          '{"version":99,"next_ticket":1,'
+          '"reservations":[],"pending":[]}';
+      await file.writeAsString(futureVersion);
+      final unknown = await admission.admit(
+        runId: 'runner',
+        kind: 'runner',
+        proposals: const [admissionProposal],
+      );
+      expect(unknown.admitted, isFalse);
+      expect(await file.readAsString(), futureVersion);
+    },
+  );
+
+  test('concurrent processes never hold more than the budget', () async {
+    final ledgerRoot = TestAdmissionLedgerRoot(root.path);
+    final startAt = DateTime.now()
+        .add(const Duration(milliseconds: 1500))
+        .millisecondsSinceEpoch;
+    final probe = p.join(
+      Directory.current.path,
+      'test',
+      'support',
+      'test_admission_ledger_probe.dart',
+    );
+    final processes = <Process>[];
+    for (var index = 0; index < 4; index++) {
+      processes.add(
+        await Process.start(Platform.resolvedExecutable, [
+          probe,
+          'admit',
+          '--root',
+          ledgerRoot.directory,
+          '--run',
+          'probe-$index',
+          '--kind',
+          'runner',
+          '--cores',
+          '10',
+          '--cost-cores',
+          '3',
+          '--cost-memory',
+          '$admissionGib',
+          '--attempts',
+          '1',
+          '--hold',
+          '1500',
+          '--start-at',
+          '$startAt',
+        ], workingDirectory: Directory.current.path),
+      );
+    }
+    final outputs = await Future.wait([
+      for (final process in processes)
+        process.stdout.transform(utf8.decoder).join(),
+    ]);
+    await Future.wait([for (final process in processes) process.exitCode]);
+    final results = [
+      for (final output in outputs)
+        jsonDecode(output.trim().split('\n').last) as Map<String, dynamic>,
+    ];
+    for (final result in results) {
+      expect(result['outstanding_cores'] as int, lessThanOrEqualTo(10));
+      if (result['admitted'] == true) expect(result['cores'], 3);
+    }
+    // Max simultaneous charge from the grant/release intervals: three 3-core
+    // runs fit in a 10-core budget, and never four.
+    final events = <(int, int)>[];
+    for (final result in results) {
+      if (result['admitted'] != true) continue;
+      events
+        ..add(((result['ts_grant'] as int), 3))
+        ..add(((result['ts_release'] as int), -3));
+    }
+    events.sort((a, b) => a.$1.compareTo(b.$1));
+    var charge = 0;
+    var peak = 0;
+    for (final event in events) {
+      charge += event.$2;
+      if (charge > peak) peak = charge;
+    }
+    expect(peak, lessThanOrEqualTo(9));
+    expect(peak, greaterThanOrEqualTo(6));
+    expect((await admissionLedger(root, ).snapshot()).reservations, isEmpty);
+  });
+
+  test('a killed writer leaves the old or the new complete ledger', () async {
+    final ledgerRoot = TestAdmissionLedgerRoot(root.path);
+    final probe = p.join(
+      Directory.current.path,
+      'test',
+      'support',
+      'test_admission_ledger_probe.dart',
+    );
+    final process = await Process.start(Platform.resolvedExecutable, [
+      probe,
+      'churn',
+      '--root',
+      ledgerRoot.directory,
+      '--cores',
+      '10',
+      '--cost-cores',
+      '1',
+    ], workingDirectory: Directory.current.path);
+    // Wait for a completed transaction before killing: a cold Dart start could
+    // otherwise be killed before it ever wrote, leaving the test vacuous.
+    final file = File(ledgerRoot.ledgerFile);
+    final deadline = DateTime.now().add(const Duration(seconds: 90));
+    var completedWrite = false;
+    while (DateTime.now().isBefore(deadline)) {
+      if (await file.exists()) {
+        final parsed = TestAdmissionLedgerDocument.fromJsonString(
+          await file.readAsString(),
+        );
+        if (parsed != null) {
+          completedWrite = true;
+          break;
+        }
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+    expect(
+      completedWrite,
+      isTrue,
+      reason: 'the churn writer must complete one transaction before the kill',
+    );
+    process.kill(ProcessSignal.sigkill);
+    await process.exitCode;
+    expect(
+      TestAdmissionLedgerDocument.fromJsonString(await file.readAsString()),
+      isNotNull,
+    );
+    final admission = admissionLedger(root, );
+    final outcome = await admission.admit(
+      runId: 'after-kill',
+      kind: 'runner',
+      proposals: const [admissionProposal],
+    );
+    expect(outcome.admitted, isTrue);
+    await outcome.lease!.release();
+  });
+}

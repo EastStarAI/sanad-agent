@@ -84,8 +84,7 @@ Automated owners:
 Automated owners:
 - `client/test/unit/client_cli/client_cli_host_test.dart`
 - `client/test/unit/client_cli/client_cli_cubit_test.dart`
-- `client/test/unit/client_cli/client_cli_version_test.dart`
-- `client/test/unit/client_cli/client_cli_inventory_contract_test.dart`
+- `client/test/unit/client_cli/client_cli_pack_test.dart`
 - `client/test/widget/client_cli/client_cli_settings_card_test.dart`
 - `client/test/widget/client_cli/client_cli_approval_overlay_test.dart`
 

@@ -3234,6 +3234,7 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) async => replayResult;
 
   @override

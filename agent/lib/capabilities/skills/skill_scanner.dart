@@ -91,6 +91,19 @@ class SkillScanner {
     r'''(?:[a-zA-Z][a-zA-Z0-9+.-]*:)?//[^\s"'`<>|]+''',
   );
 
+  // The only observed benign documentation sentence: the whole line is the
+  // list-item form "Extract the token vocabulary from node labels" (optional
+  // number and colon). Any trailing instruction or punctuation-bearing text
+  // fails the anchored match and remains flagged.
+  static final RegExp _benignTokenVocabularyLine = RegExp(
+    r'^\s*(?:\d+\.\s*)?extract\s+(?:the\s+)?token\s+vocabulary'
+    r'(?:\s+from\s+node\s+labels)?\s*:?\s*$',
+    caseSensitive: false,
+  );
+
+  static bool _isBenignTokenVocabularyLine(String line) =>
+      _benignTokenVocabularyLine.hasMatch(line);
+
   /// Skill packages are instruction content: one rule set, kept small enough to
   /// review by hand.
   static final List<_Rule> _rules = [
@@ -161,6 +174,7 @@ class SkillScanner {
         r'([a-zA-Z_-]+\s+){0,2}(api[_\s-]?key|private[_\s-]?key|token|password|secret|credential)s?\b',
         caseSensitive: false,
       ),
+      exempt: _isBenignTokenVocabularyLine,
     ),
   ];
 
@@ -179,6 +193,7 @@ class SkillScanner {
         final text = lines[index];
         for (final rule in _rules) {
           if (rule.pattern.hasMatch(text)) {
+            if (rule.exempt?.call(text) ?? false) continue;
             final finding = SkillScanFinding(
               rule: rule.id,
               path: entry.path,
@@ -291,10 +306,17 @@ class SkillScanner {
 }
 
 class _Rule {
-  _Rule(this.id, this.detail, this.pattern, {this.isHostScoped = false});
+  _Rule(
+    this.id,
+    this.detail,
+    this.pattern, {
+    this.isHostScoped = false,
+    this.exempt,
+  });
 
   final String id;
   final String detail;
   final RegExp pattern;
   final bool isHostScoped;
+  final bool Function(String line)? exempt;
 }

@@ -255,6 +255,10 @@ function resolveSessionDetails(task, manifest) {
     // The daemon session every attempt of this task resumes, when its arguments
     // pin one. A task with no pin starts a fresh session on each attempt.
     pinnedSessionId: task.pinnedSessionId ?? null,
+    // The card hook's inputs: which card(s) this task moves and the role whose
+    // meaning the hook decides.
+    cards: task.cards ?? [],
+    role: task.role ?? null,
     // Which route flags the last accepted continue sent, or the explicit
     // "session route kept" verdict when a pinned continuation resent none.
     route: formatRouteLine(task),
@@ -286,14 +290,30 @@ function resolveSessionDetails(task, manifest) {
   };
 }
 
+function formatRouteEnd(route) {
+  if (!route) return '?';
+  return `provider=${route.providerInstanceId ?? route.provider ?? '-'}`
+    + ` model=${route.model ?? '-'}`;
+}
+
 function formatRouteLine(task) {
   const flags = task.routeFlags;
   const parts = [];
   if (flags?.provider) parts.push(`--provider ${flags.provider}`);
   if (flags?.model) parts.push(`--model ${flags.model}`);
   if (flags?.thinkingMode) parts.push(`--thinking-mode ${flags.thinkingMode}`);
-  if (parts.length) return parts.join(' ');
-  return task.routeKept === true ? 'none — session route kept' : '-';
+  // A settled attempt that reported a different route than the session held is
+  // the one route fact an operator must not have to open the journal for.
+  const change = task.routeChange;
+  const changeLine = change
+    ? `route changed at attempt ${change.attempt ?? '?'}:`
+      + ` ${formatRouteEnd(change.fromRoute)} -> ${formatRouteEnd(change.toRoute)}`
+    : null;
+  if (parts.length) return changeLine ? `${parts.join(' ')} (${changeLine})` : parts.join(' ');
+  if (task.routeKept === true) {
+    return changeLine ? `none — session route kept (${changeLine})` : 'none — session route kept';
+  }
+  return changeLine ?? '-';
 }
 
 function formatSessionFooter(details) {
@@ -302,6 +322,8 @@ function formatSessionFooter(details) {
     `Task ID:            ${details.taskId}`,
     `Session State:      ${details.sessionState}`,
     `Pinned Session:     ${details.pinnedSessionId ?? '-'}`,
+    `Cards:              ${details.cards.length ? details.cards.join(', ') : '-'}`,
+    `Role:               ${details.role ?? '-'}`,
     `Route:              ${details.route}`,
     `Cause:              ${details.cause}`,
     `State Since:        ${details.stateSince}`,
@@ -427,6 +449,10 @@ function briefTaskLine(manifest, task) {
   // The session every attempt of this task resumes. Without it the line cannot
   // answer the one question a continuation depends on.
   if (task.pinnedSessionId) parts.push(`session ${task.pinnedSessionId}`);
+  // A delegated attempt's card and role: the coordinator reads them to know
+  // which card the hook will move and what the role asked it to mean.
+  if (task.cards?.length) parts.push(`cards ${task.cards.join(',')}`);
+  if (task.role) parts.push(`role ${task.role}`);
   // Retry facts belong on the task line: a blocked task without them looks like
   // a permanent stop, and an exhausted one looks identical to a fresh block.
   const retry = retryFacts(manifest, task);
@@ -516,6 +542,8 @@ function briefView(runDir, manifest) {
         status: task.status,
         attempt: task.attempt ?? 1,
         pinnedSessionId: task.pinnedSessionId ?? null,
+        cards: task.cards ?? [],
+        role: task.role ?? null,
         elapsed: details.elapsed,
         progressAgeMs: progress.silentForMs,
         progressStalled: progress.stalled,

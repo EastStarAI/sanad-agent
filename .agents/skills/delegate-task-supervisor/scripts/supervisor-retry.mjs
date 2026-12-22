@@ -47,6 +47,62 @@ export const NEVER_AUTO_RETRY_CAUSES = new Set([
   'needs_permission',
 ]);
 
+// A daemon wait that outlives this window is worth one coordinator event: a
+// usage window can park a task for hours while `retrying` still counts as
+// normal progress. Three minutes separates that from the short automatic
+// retries the daemon performs on its own.
+export const DEFAULT_PROVIDER_WAIT_NOTICE_MS = 180_000;
+
+// Wait states the daemon owns: the task is not asked to do anything, it is
+// waiting for the next attempt.
+export const PROVIDER_WAIT_STATUSES = new Set(['retrying', 'waiting']);
+
+/**
+ * Whether one daemon wait has become long enough to wake a coordinator.
+ *
+ * The wait itself is the signal: a provider usage window parks the turn for
+ * hours, and the coordinator's decision (cancel and continue on the fallback
+ * route) is the only way out. One event per episode: the caller keeps the
+ * episode start across repeated attempts and passes the recorded notification
+ * back, so a repeated attempt inside the same wait stays quiet while a second,
+ * separate wait reports again.
+ *
+ * The wait is long when the daemon stated a deadline more than `thresholdMs`
+ * away, or when it has already lasted that long without one. A short automatic
+ * retry satisfies neither and stays silent.
+ */
+export function planProviderWait({
+  status,
+  stateSinceMs = null,
+  retryDeadlineAtMs = null,
+  notifiedAt = null,
+  nowMs,
+  thresholdMs = DEFAULT_PROVIDER_WAIT_NOTICE_MS,
+} = {}) {
+  if (!PROVIDER_WAIT_STATUSES.has(status)) return { notify: false, reason: 'not_waiting' };
+  const now = nowMs == null ? Number.NaN : Number(nowMs);
+  const since = stateSinceMs == null ? Number.NaN : Number(stateSinceMs);
+  if (!Number.isFinite(now) || !Number.isFinite(since)) {
+    return { notify: false, reason: 'unknown_wait_start' };
+  }
+  const threshold = Number.isFinite(Number(thresholdMs)) && Number(thresholdMs) > 0
+    ? Number(thresholdMs)
+    : DEFAULT_PROVIDER_WAIT_NOTICE_MS;
+  const waitedMs = Math.max(0, now - since);
+  const deadline = retryDeadlineAtMs == null ? null : Number(retryDeadlineAtMs);
+  const statedLong = deadline != null && Number.isFinite(deadline) && deadline - now > threshold;
+  if (!statedLong && waitedMs < threshold) {
+    return { notify: false, reason: 'short', waitedMs, thresholdMs: threshold };
+  }
+  if (notifiedAt) return { notify: false, reason: 'already_notified', waitedMs, thresholdMs: threshold };
+  return {
+    notify: true,
+    waitedMs,
+    thresholdMs: threshold,
+    ...(deadline != null && Number.isFinite(deadline) ? { resumeAtMs: deadline } : {}),
+  };
+}
+
 // Exit 78 is the CLI's own "the daemon is not healthy yet" signal. It is
 // produced during the health pre-check, before any turn exists.
 export const LAUNCH_RETRY_EXIT_CODE = 78;
@@ -162,6 +218,34 @@ export function planLaunchRetry({
     maxAttempts,
     delayMs: backoffDelay(attempts, backoffMs, LAUNCH_RETRY_BACKOFF_CAP_MS),
   };
+}
+
+/**
+ * Whether a manual retry may carry a route change.
+ *
+ * A `retrying` task has a scheduled attempt that the daemon owns. Sending
+ * `session retry --provider/--model` into it cancels that recovery
+ * (`RuntimeRecoveryCancelled`) and fails the turn, so a route change waits
+ * until the recovery has ended: a finished task then continues with the
+ * fallback route and a one-word brief, while a task still parked `blocked`
+ * takes the route switch directly. A plain retry is always allowed: it
+ * shortens the daemon's wait instead of cancelling it, and a `blocked` task has
+ * no pending recovery to cancel.
+ */
+export function planManualRetry({ status, provider = null, model = null } = {}) {
+  const routeChange = Boolean(provider || model);
+  if (routeChange && status === 'retrying') {
+    return { action: 'refuse', reason: 'daemon_recovering', routeChange };
+  }
+  return { action: 'send', routeChange };
+}
+
+/**
+ * The one refusal message, shared by the CLI pre-flight and the worker so a
+ * caller reads the same next step whichever layer refuses it.
+ */
+export function manualRetryRefusal(taskId, status) {
+  return `task ${taskId} is ${status}: the daemon is recovering the turn, and a route-changing retry would cancel that recovery. Wait for it to end: a finished task continues with --provider/--model and a one-word brief; a task still parked blocked switches route directly or is cancelled and continued.`;
 }
 
 /**

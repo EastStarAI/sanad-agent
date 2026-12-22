@@ -139,6 +139,7 @@ class _TestConversationClient implements ConversationClient, AttachmentReplayCli
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) async {
     lastReplayWithAttachments = {
       'sessionId': sessionId,
@@ -149,6 +150,7 @@ class _TestConversationClient implements ConversationClient, AttachmentReplayCli
       'action': action,
       'message': message,
       'attachmentEdits': attachmentEdits,
+      'requireLatestRoot': requireLatestRoot,
     };
     return const TurnReplayResult(
       outcome: 'accepted',
@@ -396,6 +398,7 @@ class _TestConversationClient implements ConversationClient, AttachmentReplayCli
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) async => const TurnReplayResult(
     outcome: 'accepted',
     safety: TurnReplaySafety.safe,

@@ -126,7 +126,13 @@ void main() {
       source = File(sourcePath('sanad_dev_cli.dart'));
       await File(
         '${fixture.path}${Platform.pathSeparator}.gitignore',
-      ).writeAsString('.dart_tool/\nfake-bin/\nuser-bin/\ncalls.log\n');
+      ).writeAsString(
+        // Mirrors the repository ignore for the wrapper's generated STT log,
+        // which the fixture checkout would otherwise commit and then refuse
+        // to check out over.
+        '.dart_tool/\nfake-bin/\nuser-bin/\ncalls.log\n'
+        'agent/native/.stt-prepare.log\n',
+      );
       final initialized = await git(['init', '--quiet']);
       expect(initialized.exitCode, 0, reason: '${initialized.stderr}');
       await commitAll('fixture head');

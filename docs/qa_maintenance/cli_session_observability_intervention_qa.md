@@ -27,10 +27,15 @@ description: "QA validation matrix for daemon-backed CLI session observability, 
 | Show session summary parity with synthetic rows | `sanad session show <session-id> --json` vs `--include-messages` on a session with visible compaction, fork, and automatic-failover rows | `summary` typed counters match history and `message_count` equals all visible history rows, including the synthetic rows; manual route transitions stay excluded. | 0 |
 | Long-session bounded status read | `sanad session show <session-id> --json` on a long tool-heavy session | Status counts come from a narrow streaming scan with no bulk message decode or retention; the response still omits `messages`. | 0 |
 | Show session missing argument | `sanad session show` | Error message `Error: Session ID is required.` and usage instructions. | 1 |
+| Show a session with usage enrichment | `sanad session show <session-id> --json` | Adds persisted `context_usage`/`context_percent` (source `persisted_metadata`) and the allowlisted `provider_usage` projection: `available` with windows/`fetched_at`, `available` with `cached: true` + `age_seconds`/`stale`/`attempt_failure`, or an explicit `not_fetched`/`unsupported`. No secrets, account ids, or credit ids appear. | 0 |
+| Dedicated usage command | `sanad providers usage <instance-id> --json` | Same projection as `session show`; an old daemon yields the explicit `unsupported_command` outcome. Bare `sanad providers --json` remains the provider listing. | 0 |
+| List sessions with opt-in paging | `sanad session list --json --paged --limit 2` | `{sessions, next_cursor, has_more}` with the daemon's page fields; following `next_cursor` reaches an older session. Default `--json` stays a bare array. | 0 |
+| Resolve one arbitrary session id | `sanad session list --session <old-id> --json` | One list-shaped item from a single `get_session_status` point lookup (no `get_sessions` call), including persisted `context_usage`; an unknown id is an empty array. | 0 |
+| Ambiguous point lookup | `sanad session list --session <id> --limit 2` | Usage error before any gateway query. | 2 |
 
 ### 1.1 Probe Efficiency, Backoff, and Quiet Logging
 
-Automated coverage: `agent/test/interfaces/platforms/sanad_gateway/session_status_projection_test.dart` (bounded status payload, narrow no-decode long-session scan, whole-session counts, synthetic-row and compaction parity, invisible-row exclusion, no messages/projector), `agent/test/cli/session_command_test.dart` and `agent/test/cli/local_gateway_cli_client_test.dart` (default show/retry zero history, once-per-process fallback, shared probe budget with a near-allowance silent-old-daemon history reply, typed failures), `agent/test/guards/file_size_ratchet_guard_test.dart`, `agent/test/interfaces/platforms/sanad_gateway/quiet_probe_logging_test.dart`, and the supervisor node suite under `.agents/skills/delegate-task-supervisor/test/`.
+Automated coverage: `agent/test/interfaces/platforms/sanad_gateway/session_status_projection_test.dart` (bounded status payload, narrow no-decode long-session scan, whole-session counts, synthetic-row and compaction parity, invisible-row exclusion, no messages/projector), `agent/test/cli/session_command_test.dart` and `agent/test/cli/local_gateway_cli_client_test.dart` (default show/retry zero history, once-per-process fallback, shared probe budget with a near-allowance silent-old-daemon history reply, typed failures), `agent/test/guards/file_size_ratchet_guard_test.dart`, `agent/test/interfaces/platforms/sanad_gateway/quiet_probe_logging_test.dart`, `agent/test/cli/cli_relay_grammar_contract_test.dart`, and the supervisor node suite under `.agents/skills/delegate-task-supervisor/test/`.
 
 | Scenario | Probe / Observation | Expected Signal | Pass Criteria |
 |---|---|---|---|
@@ -252,6 +257,15 @@ restart), all daemon-free.
 | Duplicate intervention across mismatched session | Checkpoint already resolved for session A | A duplicate arrives targeting session B | Gateway returns `outcome: cross_session_mismatch`, errorCode `CROSS_SESSION_MISMATCH` (cross-session validation takes precedence). |
 
 ---
+
+### 9.1 Failed-turn closure and terminal surfaces (460a)
+
+| Scenario | CLI Command | Expected Output / State | Exit Code |
+|---|---|---|---|
+| Show a closed failed session | `sanad session show <session-id> --json` | `latest_failed_turn` carries the bounded descriptor (`message`, optional sanitized `provider_message`, `title`, `retryable`, `actions`, provider/model/reason, root identity) and `summary.failed_turns` counts it; `actions` always includes `retry` for every failure class while `change_provider` keeps the class's existing `uiActions` behavior, and text mode prints the bounded failed-turn summary/descriptor without exposing provider secrets or full content. | 0 |
+| Run a scripted terminal provider or local failure | `sanad run "<prompt>"` | Exits 1 immediately with one bounded `Error:` line preferring the provider message over the daemon message; no timeout wait, no blocked notice, and no final answer. | 1 |
+| Retry a closed failed turn from CLI | `sanad session retry <failed-session-id>` | Refused as not blocked; the CLI does not resume or resend a closed failed turn. Client Retry uses latest-root `session.turn_replay` as a new turn. | 3 |
+| Waiting or ambiguous blocked session retry | `sanad session retry <waiting-or-blocked-id>` | Existing waiting/ambiguous blocked recovery behavior remains unchanged and continues to dispatch `session.runtime_retry`. | 0 |
 
 ## 10. Automated One-Shot Intervention Readiness (In-Process Coverage)
 

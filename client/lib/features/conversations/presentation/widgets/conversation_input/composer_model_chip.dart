@@ -7,6 +7,7 @@ import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/llm_usage_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/provider_route_label.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_helpers.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/context_usage_indicator.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/model_picker_dialog.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
@@ -50,6 +51,12 @@ class ComposerModelChip extends StatefulWidget {
   final Color chipBgColor;
   final Color borderColor;
 
+  /// Whether opening the picker hides the mobile software keyboard first.
+  ///
+  /// The composer opts in; other placements (the schedule editor) keep the
+  /// keyboard and rely on the dialog's own focus handling.
+  final bool dismissComposerKeyboardOnOpen;
+
   /// Receives the provider instance id and model id the user picked.
   final void Function(String providerId, String modelId) onModelSelected;
 
@@ -64,6 +71,7 @@ class ComposerModelChip extends StatefulWidget {
     required this.chipBgColor,
     required this.borderColor,
     required this.onModelSelected,
+    this.dismissComposerKeyboardOnOpen = false,
   });
 
   /// The effective provider instance id: the caller's pending selection wins,
@@ -218,6 +226,7 @@ class _ComposerModelChipState extends State<ComposerModelChip> {
   }
 
   void _openModelPicker(BuildContext context) {
+    if (widget.dismissComposerKeyboardOnOpen) dismissComposerKeyboardForOverlay(context);
     unawaited(
       showDialog(
         context: context,

@@ -7,7 +7,7 @@ import 'package:sanad_client/features/conversations/domain/conversation_client.d
 
 import '../../devices/data/device_connection_coordinator.dart';
 
-class ConversationClientRegistryImpl implements ManagedConversationClientRegistry {
+class ConversationClientRegistryImpl implements ManagedConversationClientRegistry, ConversationClientLookupSource {
   final DeviceConnectionCoordinator _connectionCoordinator;
   final DeviceCapabilitiesStore _capabilitiesStore;
   final Map<String, SocketConversationClient> _clientsByAgentId = {};
@@ -22,6 +22,9 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
 
   @override
   Stream<DeviceConfig> get resynchronizations => _resynchronizationsController.stream;
+
+  @override
+  ConversationClient? existingConversationClientForAgentId(String agentId) => _clientsByAgentId[agentId];
 
   ConversationClientRegistryImpl(
     this._connectionCoordinator,

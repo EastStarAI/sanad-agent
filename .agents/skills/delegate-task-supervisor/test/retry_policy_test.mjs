@@ -12,12 +12,16 @@ import {
   DEFAULT_AUTO_RETRY_MAX_ATTEMPTS,
   DEFAULT_LAUNCH_RETRY_BACKOFF_MS,
   DEFAULT_LAUNCH_RETRY_MAX_ATTEMPTS,
+  DEFAULT_PROVIDER_WAIT_NOTICE_MS,
   LAUNCH_RETRY_BACKOFF_CAP_MS,
   LAUNCH_RETRY_WINDOW_MS,
   attemptsForEpisode,
   backoffDelay,
+  manualRetryRefusal,
   planAutoRetry,
   planLaunchRetry,
+  planManualRetry,
+  planProviderWait,
   retryAfterMs,
   retryPolicy,
 } from '../scripts/supervisor-retry.mjs';
@@ -282,6 +286,93 @@ test('retry attempts are counted per block, so recovery restores the budget', ()
   assert.equal(attemptsForEpisode(state, 2).length, 1);
   assert.equal(attemptsForEpisode(state, 3).length, 0);
   assert.equal(attemptsForEpisode({}, 1).length, 0);
+});
+
+test('a route-changing retry never cancels the daemon recovery', () => {
+  // While the daemon retries, only a plain retry (which shortens its wait) is
+  // sent; a route change is refused because it would cancel the scheduled
+  // attempt and fail the turn.
+  const refused = planManualRetry({ status: 'retrying', provider: 'inst-2' });
+  assert.equal(refused.action, 'refuse');
+  assert.equal(refused.reason, 'daemon_recovering');
+  assert.equal(planManualRetry({ status: 'retrying', model: 'model-2' }).action, 'refuse');
+  assert.equal(planManualRetry({ status: 'retrying' }).action, 'send');
+  assert.equal(planManualRetry({ status: 'retrying', provider: null, model: null }).action, 'send');
+  // A blocked task has no pending recovery to cancel: the route switch stays
+  // the documented manual recovery.
+  assert.equal(planManualRetry({ status: 'blocked', provider: 'inst-2' }).action, 'send');
+  assert.equal(planManualRetry({ status: 'blocked', provider: 'inst-2' }).routeChange, true);
+  assert.equal(planManualRetry({ status: 'waiting', model: 'model-2' }).action, 'send');
+  // The one message names the next step, so the caller does not retry blindly.
+  const message = manualRetryRefusal('task-7', 'retrying');
+  assert.match(message, /task-7 is retrying/);
+  assert.match(message, /recovering/);
+  assert.match(message, /a finished task continues/);
+  assert.match(message, /--provider\/--model/);
+  assert.match(message, /one-word brief/);
+  // A recovery that ends blocked is not a finished task: the message must not
+  // send the caller to a continuation the supervisor refuses.
+  assert.match(message, /still parked blocked/);
+});
+
+test('a provider wait is reported once, and only after it is long', () => {
+  const waitAt = Date.parse('2026-12-22T04:13:57.000Z');
+  // A short automatic retry ends before the window: nothing to report.
+  const short = planProviderWait({ status: 'retrying', stateSinceMs: waitAt, nowMs: waitAt + 5_000 });
+  assert.equal(short.notify, false);
+  assert.equal(short.reason, 'short');
+  // The same wait one window later is exactly the long wait a coordinator needs.
+  const long = planProviderWait({ status: 'retrying', stateSinceMs: waitAt, nowMs: waitAt + DEFAULT_PROVIDER_WAIT_NOTICE_MS });
+  assert.equal(long.notify, true);
+  assert.equal(long.waitedMs, DEFAULT_PROVIDER_WAIT_NOTICE_MS);
+  assert.equal(long.resumeAtMs, undefined, 'no deadline is never manufactured');
+  // Repeated attempts inside the same episode do not report again.
+  const again = planProviderWait({
+    status: 'retrying',
+    stateSinceMs: waitAt,
+    notifiedAt: '2026-12-22T04:20:00.000Z',
+    nowMs: waitAt + 3_600_000,
+  });
+  assert.equal(again.notify, false);
+  assert.equal(again.reason, 'already_notified');
+});
+
+test('a stated provider deadline beyond the window is reported at once', () => {
+  const waitAt = Date.parse('2026-12-22T04:13:57.000Z');
+  const stated = planProviderWait({
+    status: 'waiting',
+    stateSinceMs: waitAt,
+    retryDeadlineAtMs: waitAt + 600_000,
+    nowMs: waitAt + 1_000,
+  });
+  assert.equal(stated.notify, true);
+  assert.equal(stated.resumeAtMs, waitAt + 600_000);
+  // A deadline inside the window is an ordinary short retry.
+  const short = planProviderWait({
+    status: 'waiting',
+    stateSinceMs: waitAt,
+    retryDeadlineAtMs: waitAt + 30_000,
+    nowMs: waitAt + 1_000,
+  });
+  assert.equal(short.notify, false);
+  // A deadline already passed still becomes long only by elapsed time.
+  const passed = planProviderWait({
+    status: 'waiting',
+    stateSinceMs: waitAt,
+    retryDeadlineAtMs: waitAt - 60_000,
+    nowMs: waitAt + 10_000,
+  });
+  assert.equal(passed.notify, false);
+});
+
+test('only a daemon wait state is a provider wait', () => {
+  assert.equal(planProviderWait({ status: 'running', stateSinceMs: 0, nowMs: 10_000_000 }).reason, 'not_waiting');
+  assert.equal(planProviderWait({ status: 'blocked', stateSinceMs: 0, nowMs: 10_000_000 }).reason, 'not_waiting');
+  assert.equal(
+    planProviderWait({ status: 'retrying', stateSinceMs: null, nowMs: 10_000_000 }).reason,
+    'unknown_wait_start',
+    'no start is no guess',
+  );
 });
 
 test('the policy object records every effective value', () => {

@@ -97,6 +97,69 @@ void main() {
     });
   });
 
+  group('manifest exclusions', () {
+    test('an excluded path covers the entry and its subtree only', () {
+      const excludes = {'test', 'evals'};
+      expect(isExcludedBundledPath('test', excludes), isTrue);
+      expect(isExcludedBundledPath('test/supervisor_test.mjs', excludes), isTrue);
+      expect(isExcludedBundledPath('evals/evals.json', excludes), isTrue);
+      expect(isExcludedBundledPath('testing/guide.md', excludes), isFalse);
+      expect(isExcludedBundledPath('SKILL.md', excludes), isFalse);
+      expect(
+        isExcludedBundledPath('scripts/supervisor.mjs', const <String>{}),
+        isFalse,
+      );
+    });
+
+    test('the bundled supervisor skill omits test/ and evals/', () {
+      final rows = (_manifest()['skills'] as List<dynamic>)
+          .cast<Map<String, dynamic>>();
+      final row = rows.firstWhere(
+        (entry) => entry['id'] == 'delegate-task-supervisor',
+      );
+      expect(row['exclude'], containsAll(<String>['test', 'evals']));
+
+      final skill = bundledSkills.firstWhere(
+        (entry) => entry.id == 'delegate-task-supervisor',
+      );
+      expect(skill.files.any((file) => file.path == 'SKILL.md'), isTrue);
+      expect(
+        skill.files.any((file) => file.path.startsWith('scripts/')),
+        isTrue,
+      );
+      expect(
+        skill.files.any((file) => file.path.startsWith('test/')),
+        isFalse,
+      );
+      expect(
+        skill.files.any((file) => file.path.startsWith('evals/')),
+        isFalse,
+      );
+      final source = _repoRoot().resolve(
+        '.agents/skills/delegate-task-supervisor/test',
+      );
+      expect(Directory.fromUri(source).existsSync(), isTrue);
+    });
+
+    test('first-party coordinator skills are bundled with their license', () {
+      for (final id in const [
+        'sanad-orchestrator',
+        'sanad-planner',
+        'sanad-delegate',
+        'delegate-task-supervisor',
+      ]) {
+        final skill = bundledSkills.firstWhere((entry) => entry.id == id);
+        expect(
+          skill.files.any((file) => file.path == 'LICENSE'),
+          isTrue,
+          reason: id,
+        );
+        expect(skill.license, 'MIT');
+        expect(skill.upstream, contains('EastStarAI/sanad-agent'));
+      }
+    });
+  });
+
   group('line-ending stability', () {
     test('CRLF content hashes identically to its LF form', () {
       final lf = utf8.encode('line one\nline two\n');

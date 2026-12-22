@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { spawn } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, statSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 
 // Retry decisions (blocked-session retry and exit-78 launch relaunch) are pure
@@ -42,6 +42,8 @@ import {
   writeJsonAtomic,
 } from './supervisor-core.mjs';
 import { identityCommand } from './supervisor-registry.mjs';
+import { splitHookCommand } from './supervisor-cards.mjs';
+import { assertSupervisorSeatFree, recordSupervisorSeat } from './supervisor-seat.mjs';
 import { codeIdentity } from './supervisor-provenance.mjs';
 import { validateSpec } from './supervisor-spec.mjs';
 import {
@@ -51,6 +53,7 @@ import {
   waitForWindowsWorkerHandshake,
   workerFollowArgs,
   workerRetryArgs,
+  workerCardArgs,
   writeWindowsWorkerBroker,
 } from './supervisor-windows.mjs';
 import {
@@ -91,7 +94,7 @@ import { createRequestHandler } from './supervisor-worker/requests.mjs';
 const HELP = `delegate-task-supervisor
 
 Usage:
-  supervisor.mjs start --spec <tasks.json> --run-dir <absolute-dir> [--max-concurrency <n>] [--queued-stall-ms <n>] [--progress-stall-sec <n>] [--verify-sec <n>] [--auto-retry] [--auto-retry-grace-ms <n>] [--auto-retry-backoff-ms <n>] [--auto-retry-max-attempts <n>] [--follow-poll-ms <n>] [--follow-poll-max-ms <n>] [--follow-deadline-ms <n>] [--follow-lost-polls <n>] [--follow-unreadable-grace-ms <n>] [--cancel-force-kill-ms <n>] [--close-when-idle]
+  supervisor.mjs start --spec <tasks.json> --run-dir <absolute-dir> [--max-concurrency <n>] [--queued-stall-ms <n>] [--progress-stall-sec <n>] [--verify-sec <n>] [--card-hook <command>] [--roles-file <path>] [--auto-retry] [--auto-retry-grace-ms <n>] [--auto-retry-backoff-ms <n>] [--auto-retry-max-attempts <n>] [--follow-poll-ms <n>] [--follow-poll-max-ms <n>] [--follow-deadline-ms <n>] [--follow-lost-polls <n>] [--follow-unreadable-grace-ms <n>] [--cancel-force-kill-ms <n>] [--close-when-idle]
   supervisor.mjs add --run <dir> --spec <tasks.json> [--json]
   supervisor.mjs enqueue --run <dir> (--task <id> | --tasks <id1,id2> | --spec <tasks.json>) [--verify-sec <n>] [--json]
   supervisor.mjs cancel --run <dir> --task <id> [--json]
@@ -101,12 +104,36 @@ Usage:
   supervisor.mjs set-concurrency --run <dir> --max <n> [--json]
   supervisor.mjs close --run <dir> [--abort-queued] [--wait] [--json]
   supervisor.mjs status (--run <dir> [--run <dir> ...]) [--brief] [--json] [--task <id>]
-  supervisor.mjs watch --run <dir> [--run <dir> ...] --cursor <file> [--once] [--linger-sec <n>] [--timeout-sec <n>] [--all] [--json]
+  supervisor.mjs watch [--run <dir> ...] --cursor <file> [--once] [--linger-sec <n>] [--timeout-sec <n>] [--all] [--json] [--summary-command <command>] [--size-cap <path>:<bytes> ...] [--external <command|file:path>] [--running-cards <file>]
   supervisor.mjs inspect --run <dir> --task <id>
   supervisor.mjs timeline --run <dir> --task <id> [--follow]
   supervisor.mjs logs --run <dir> --task <id> [--stream stdout|stderr|both] [--tail <n>] [--follow]
   supervisor.mjs view --run <dir> --task <id>
   supervisor.mjs identity --workspace <absolute-path>
+
+The optional run-level --card-hook <command> is the machine's own card
+command. A task spec may name one or more trackable cards (\`cards\`: a positive
+integer or a list) and the role it runs as (\`role\`: study, critic, writer,
+reviewer, tester, browser, issue-writer, merge, ops; required when cards is
+set). At every real attempt start - the first launch and every \`continue\`
+re-dispatch - the supervisor runs the hook once, without a shell, as
+\`<command> --event started --task <task-id> --role <role> --card <n> [--card
+<n> ...]\`. It is asynchronous: it never delays or fails the launch, it is
+bounded to 20 seconds with bounded output, and on timeout only the direct child
+is killed. The hook prints one line per card (\`card <n>: <old> -> <new>\`,
+\`card <n>: unchanged <reason>\`, or \`card <n>: failed <reason>\`) and decides
+which status a role means; the supervisor knows no tracker. Its report is one
+journal event, quiet in \`watch\` unless a card failed. The worker also keeps
+<run>/running-cards.txt (one card number per line, atomic) as the union of the
+cards of tasks that are running or queued to run, which \`watch --running-cards\`
+reads to prioritize external events. Without --card-hook nothing runs.
+
+The optional run-level --roles-file <path> names the coordinator's checklist
+file. Every task that names a \`role\` is checked against its \`### Roles\` row
+before it enters the run, and its brief must already carry the role's
+load-first block: the supervisor never writes it and refuses a brief without
+it. The full contract is in references/task-specs.md (\`Role skills\`).
+Without --roles-file nothing changes.
 
 Concurrency is always reported. When --max-concurrency is omitted, start uses
 one slot per spec task (no artificial queueing) and prints the effective value as
@@ -126,6 +153,25 @@ re-invoked when the watcher exits. Add --linger-sec <n> to keep consuming for n
 seconds after that first batch instead: every alert that arrives in the window is
 printed without waiting for a re-invocation, and --timeout-sec re-arms per batch
 so it still means "no new actionable event for n seconds".
+Each task event line carries the session route when known, and a route revision
+increase is its own actionable route_changed event. One short summary line
+follows each text event (and is attached as summary in --json) with seats
+active/max and queued, the condensed output of the optional read-only
+--summary-command (run once per event batch), commits behind origin/main for
+the delegation CLI, the running daemon source checkout, and the supervisor
+code, disk free from one statfs call, and each repeatable
+--size-cap <path>:<bytes> entry.
+
+--external adds one generic external event source: a command that prints one
+event per physical line, or file:<path> for an appended file. The lines are
+merged with the local agent events by the D49 priority order: level 1 at once
+(local action-needed events first, then external lines whose first #<number>
+card is listed in --running-cards), level 2 the other local events (with
+--all), level 3 the remaining external lines, batched until a seat is free or
+local events are quiet and never held past 10 minutes. A source that fails or
+exits is restarted with bounded exponential backoff and one clear notice;
+when it stops, local events keep flowing. A file source resumes from the offset
+recorded in the cursor. In local mode no external source is configured (D42).
 
 \`steer\` relays a mid-turn message to a running task's daemon session without
 stopping it; \`continue\` re-dispatches a finished task as a numbered new attempt
@@ -194,7 +240,7 @@ const BOOLEAN_FLAGS = new Set([
 ]);
 
 function parseOptions(argv) {
-  const options = { _: [], runs: [] };
+  const options = { _: [], runs: [], sizeCaps: [] };
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index];
     if (!token.startsWith('--')) {
@@ -214,6 +260,10 @@ function parseOptions(argv) {
       // passes more than one.
       options.runs.push(value);
       if (options.run == null) options.run = value;
+    } else if (key === 'size-cap') {
+      // `--size-cap` repeats for `watch`: each entry is one configured file cap.
+      options.sizeCaps.push(value);
+      options[key] = value;
     } else {
       options[key] = value;
     }
@@ -226,6 +276,7 @@ async function startCommand(options) {
   if (!options.spec || !options['run-dir']) fail('start requires --spec and --run-dir');
   if (!isAbsolute(options['run-dir'])) fail('--run-dir must be absolute');
   const runDir = resolve(options['run-dir']);
+  assertSupervisorSeatFree();
   const paths = runPaths(runDir);
   mkdirSync(runDir, { recursive: true });
   mkdirSync(paths.requests, { recursive: true });
@@ -233,7 +284,17 @@ async function startCommand(options) {
     fail(`run directory already contains supervisor state: ${runDir}`);
   }
   const spec = readJson(resolve(options.spec), 'task spec');
-  const tasks = validateSpec(spec);
+  // The roles file is run-level state like the card hook: read once here, kept
+  // in the manifest, and used by every later add/enqueue against this run.
+  let rolesFile = null;
+  if (options['roles-file'] != null) {
+    if (!isAbsolute(String(options['roles-file']))) fail('--roles-file must be an absolute path');
+    rolesFile = resolve(String(options['roles-file']));
+    if (!existsSync(rolesFile) || !statSync(rolesFile).isFile()) {
+      fail(`--roles-file must be an existing file: ${rolesFile}`);
+    }
+  }
+  const tasks = validateSpec(spec, null, { rolesFile });
   // Concurrency is never a hidden default: the effective value is validated,
   // persisted, and printed by `start`. Omitting the flag means one slot per spec
   // task, so a fresh run never silently queues behind a single slot.
@@ -259,6 +320,17 @@ async function startCommand(options) {
   }
   const verifyMs = verifyOption(options);
   const closeWhenIdle = options['close-when-idle'] === true;
+  // The run-level card hook stays opaque: it is split only to prove the command
+  // is usable, then stored verbatim in the manifest and handed to the worker.
+  let cardHook = null;
+  if (options['card-hook'] != null) {
+    cardHook = String(options['card-hook']);
+    try {
+      splitHookCommand(cardHook);
+    } catch (error) {
+      fail(`--card-hook ${error.message}`);
+    }
+  }
   // `--auto-retry` enables the policy for the whole run; a spec may enable or
   // disable it per task, and only an enabling default is inherited.
   const autoRetry = retryPolicy({
@@ -299,6 +371,7 @@ async function startCommand(options) {
     startedAt,
     finishedAt: null,
     code,
+    ...(rolesFile ? { rolesFile } : {}),
     maxConcurrency,
     active: 0,
     queuedStallMs,
@@ -317,16 +390,18 @@ async function startCommand(options) {
 
   if (process.platform === 'win32') {
     try {
-      const brokerPath = writeWindowsWorkerBroker(runDir, paths, maxConcurrency, queuedStallMs, progressStallMs, autoRetry, follow, closeWhenIdle, cancelForceKillMs);
+      const brokerPath = writeWindowsWorkerBroker(runDir, paths, maxConcurrency, queuedStallMs, progressStallMs, autoRetry, follow, closeWhenIdle, cancelForceKillMs, cardHook);
       launchThroughWindowsExplorer(brokerPath);
       const running = waitForWindowsWorkerHandshake(paths);
+      recordSupervisorSeat(running.supervisorPid, runDir);
       const verification = await observeLaunch(runDir, tasks.map((task) => task.id), { verifyMs });
       process.stdout.write(`${JSON.stringify({
         runDir,
         supervisorPid: running.supervisorPid,
         cursor: 0,
-        code,
-        maxConcurrency,
+    code,
+    cardHook,
+    maxConcurrency,
         queuedStallMs,
         progressStallMs,
         autoRetry,
@@ -354,6 +429,7 @@ async function startCommand(options) {
     ...workerRetryArgs(autoRetry),
     ...workerFollowArgs(follow),
     '--cancel-force-kill-ms', String(cancelForceKillMs),
+    ...workerCardArgs(cardHook),
     ...(closeWhenIdle ? ['--close-when-idle'] : []),
   ], {
     detached: true,
@@ -362,6 +438,7 @@ async function startCommand(options) {
   });
   closeSync(logFd);
   child.unref();
+  recordSupervisorSeat(child.pid, runDir);
   // A launch is only reported after it is observed: every submitted task must
   // be running, honestly queued behind busy slots, or visibly failed.
   const verification = await observeLaunch(runDir, tasks.map((task) => task.id), { verifyMs });

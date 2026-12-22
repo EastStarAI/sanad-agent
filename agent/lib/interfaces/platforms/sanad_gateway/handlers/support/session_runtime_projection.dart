@@ -10,6 +10,22 @@ import 'package:sanad_agent/engine/runtime/compaction_failure_notice.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/interfaces/session_payload_builder.dart';
 
+/// Source marker emitted beside an explicitly requested persisted context reading.
+const String persistedContextUsageSource = 'persisted_metadata';
+
+/// Returns the persisted session-metadata `context_usage` map, or null when the
+/// metadata carries none.
+///
+/// This is the only source an explicitly persisted context request may trust:
+/// `SessionHistoryProjector._latestContextUsage` can derive a value from an
+/// assistant message row, which is not the persisted reading.
+Map<String, dynamic>? persistedContextUsageFor(
+  Map<String, dynamic>? sessionMetadata,
+) {
+  final persisted = sessionMetadata?['context_usage'];
+  return persisted is Map ? Map<String, dynamic>.from(persisted) : null;
+}
+
 /// Shared runtime lookups for session projections (history and status).
 ///
 /// Keeping these lookups in one owner means a bounded status read and a full

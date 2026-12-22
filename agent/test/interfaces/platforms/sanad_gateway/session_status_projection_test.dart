@@ -224,6 +224,71 @@ void main() {
   );
 
   test(
+    'status counts failed turns and projects the latest failed_turn descriptor '
+    'without messages',
+    () async {
+      const sessionId = 'session-failed-status';
+      seedSession(sessionId);
+      sessions.replaceMessages(sessionId, [
+        Message(role: MessageRole.user, content: 'first prompt'),
+        Message(
+          role: MessageRole.assistant,
+          content: 'first failure',
+          metadata: {
+            'display_kind': 'failed_turn',
+            'message_id': 'failed-1',
+            'turn_id': 'turn-1',
+            'request_id': 'req-1',
+            'replies_to_message_id': 'root-1',
+            'reason': 'auth',
+            'retryable': false,
+            'title': 'First failure',
+            'message': 'first failure',
+            'actions': ['change_provider', 'retry'],
+            'created_at': '2026-12-17T10:00:00.000Z',
+          },
+        ),
+        Message(role: MessageRole.user, content: 'second prompt'),
+        Message(
+          role: MessageRole.assistant,
+          content: 'latest failure',
+          metadata: {
+            'display_kind': 'failed_turn',
+            'message_id': 'failed-2',
+            'turn_id': 'turn-2',
+            'request_id': 'req-2',
+            'replies_to_message_id': 'root-2',
+            'reason': 'invalid_request',
+            'retryable': false,
+            'title': 'Latest failure',
+            'message': 'latest failure',
+            'provider_message': 'structured envelope',
+            'actions': ['change_provider', 'retry'],
+            'created_at': '2026-12-17T10:01:00.000Z',
+          },
+        ),
+      ]);
+
+      final payload = await commandPayload(
+        CanonicalEventTypes.getSessionStatus,
+        sessionId,
+      );
+
+      expect(payload.containsKey('messages'), isFalse);
+      expect(payload['failed_turns'], equals(2));
+      final latest = payload['latest_failed_turn'] as Map<String, dynamic>;
+      expect(latest['message_id'], 'failed-2');
+      expect(latest['request_id'], 'req-2');
+      expect(latest['replies_to_message_id'], 'root-2');
+      expect(latest['reason'], 'invalid_request');
+      expect(latest['retryable'], isFalse);
+      expect(latest['actions'], ['change_provider', 'retry']);
+      expect(latest['title'], 'Latest failure');
+      expect(latest['provider_message'], 'structured envelope');
+    },
+  );
+
+  test(
     'long-session status counts without decoding persisted message rows',
     () async {
       const sessionId = 'session-long-no-decode';
@@ -834,6 +899,47 @@ void main() {
       'thought_rows': 0,
     });
   });
+
+  test(
+    'plain status omits enrichment while explicit persisted context marks the metadata source',
+    () async {
+      const sessionId = 'session-persisted-context';
+      seedSession(sessionId);
+      manager.saveSessionMetadata(sessionId, const {
+        'context_usage': {
+          'input_tokens': 120,
+          'context_window_tokens': 1000,
+        },
+      });
+
+      final plain = await commandPayload(
+        CanonicalEventTypes.getSessionStatus,
+        sessionId,
+      );
+      expect((plain['context_usage'] as Map)['input_tokens'], 120);
+      expect(plain.containsKey('context_usage_source'), isFalse);
+      expect(plain.containsKey('provider_usage'), isFalse);
+
+      final enriched = await commandPayload(
+        CanonicalEventTypes.getSessionStatus,
+        sessionId,
+        extra: const {'include_persisted_context': true},
+      );
+      expect((enriched['context_usage'] as Map)['input_tokens'], 120);
+      expect(enriched['context_usage_source'], 'persisted_metadata');
+      expect(enriched.containsKey('provider_usage'), isFalse);
+
+      const withoutMetadata = 'session-no-context';
+      seedSession(withoutMetadata);
+      final omitted = await commandPayload(
+        CanonicalEventTypes.getSessionStatus,
+        withoutMetadata,
+        extra: const {'include_persisted_context': true},
+      );
+      expect(omitted.containsKey('context_usage'), isFalse);
+      expect(omitted.containsKey('context_usage_source'), isFalse);
+    },
+  );
 
   test('missing session_id returns typed invalid request error', () async {
     final emitted = <Map<String, dynamic>>[];

@@ -171,6 +171,9 @@ class CanonicalEventTypes {
   static const String toolCall = 'tool_call';
   static const String finalAnswer = 'final_answer';
 
+  /// Additive display-only terminal failure row/event (Plan 460a).
+  static const String failedTurn = 'failed_turn';
+
   static const String getSessionHistory = 'get_session_history';
   static const String sessionHistory = 'session_history';
 
@@ -422,6 +425,9 @@ class CanonicalEventTypes {
   static const String providerUsageSupport = 'provider.usage.support';
   static const String providerUsageSupportResult =
       'provider.usage.support_result';
+  // Task 662: CLI explicit usage read (bounded live attempt + last-good cache).
+  static const String providerUsageRead = 'provider.usage.read';
+  static const String providerUsageReadResult = 'provider.usage.read_result';
 
   // ── Task 82: remote device control ────────────────────────────────────
   static const String deviceUpdateCheck = DeviceControlCommands.updateCheck;

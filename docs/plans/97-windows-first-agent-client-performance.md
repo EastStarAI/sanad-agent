@@ -80,7 +80,7 @@ commit_push_authorized: planning-delivery-only
 ## 6. التحقق والقياس
 
 المصفوفة: `docs/qa_maintenance/windows_first_performance_qa.md`.
-تُتبع مهارات Sanad Agentic Developer وSanad Client Tester للتنفيذ؛ لا تكرر الخطة أوامر تشغيلها. Static/format قبل tests، ثم focused ثم full fast وفق النطاق ثم integration لحدود النظام ثم التفاعل النهائي. اختبارات الهاتف المنطقية/widget تعمل على Windows؛ إثبات الجهاز الفعلي يأتي في النهاية.
+تُتبع مهارات Sanad Agentic Developer وSanad Tester للتنفيذ؛ لا تكرر الخطة أوامر تشغيلها. Static/format قبل tests، ثم focused ثم full fast وفق النطاق ثم integration لحدود النظام ثم التفاعل النهائي. اختبارات الهاتف المنطقية/widget تعمل على Windows؛ إثبات الجهاز الفعلي يأتي في النهاية.
 
 ## 7. بوابات قبول الخطة
 

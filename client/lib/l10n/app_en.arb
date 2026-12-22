@@ -2073,6 +2073,11 @@
   "deletePendingMessage": "Delete pending message",
   "editMessage": "Edit message",
   "retryMessage": "Retry message",
+  "failedTurnTitle": "Turn failed",
+  "failedTurnProviderMessageLabel": "Provider message",
+  "failedTurnRetry": "Retry turn",
+  "failedTurnChangeProvider": "Change model/provider",
+  "failedTurnActionsUnavailable": "Only the latest failed turn can be retried or rerun with another model.",
   "send": "Send",
   "attachmentExistingSemantics": "Existing attachment {name}",
   "@attachmentExistingSemantics": {

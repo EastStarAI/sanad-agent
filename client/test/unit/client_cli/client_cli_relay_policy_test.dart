@@ -330,6 +330,55 @@ void main() {
       expect(clientCliSessionTargetFor(['session', 'list']).sessionId, isNull);
       expect(clientCliSessionTargetFor(['session', 'new']).sessionId, isNull);
     });
+
+    test('the paging and point-lookup options keep the classification', () {
+      // `--cursor`/`--limit` take a value, so a following session flag is
+      // their value, not a second session target.
+      expect(
+        clientCliSessionTargetFor([
+          'session',
+          'show',
+          'sess-B',
+          '--cursor',
+          '--session',
+          'sess-A',
+        ]).sessionId,
+        'sess-B',
+      );
+      expect(
+        clientCliSessionTargetFor([
+          'session',
+          'show',
+          'sess-B',
+          '--limit',
+          '-s',
+          'sess-A',
+        ]).sessionId,
+        'sess-B',
+      );
+      // `--paged` is a flag: it never consumes the next token.
+      expect(
+        clientCliSessionTargetFor([
+          'session',
+          'list',
+          '--paged',
+          '--session',
+          'sess-A',
+        ]).sessionId,
+        'sess-A',
+      );
+      // `session list --session` is a point lookup: the explicit id is the
+      // target even though list takes no positional session id.
+      expect(
+        clientCliSessionTargetFor([
+          'session',
+          'list',
+          '--session',
+          'sess-A',
+        ]).sessionId,
+        'sess-A',
+      );
+    });
   });
 
   group('session target grammar (args parity)', () {

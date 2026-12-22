@@ -49,9 +49,7 @@ class TextUtils {
       );
       if (strongMatch == null) continue;
 
-      firstLineDirection = _rtlCharRegex.hasMatch(strongMatch.group(0)!)
-          ? TextDirection.rtl
-          : TextDirection.ltr;
+      firstLineDirection = _rtlCharRegex.hasMatch(strongMatch.group(0)!) ? TextDirection.rtl : TextDirection.ltr;
       break;
     }
 
@@ -83,5 +81,46 @@ class TextUtils {
     }
 
     return firstLineDirection ?? TextDirection.ltr;
+  }
+}
+
+/// Memoizes the exact whole-message Markdown direction and RTL predicates.
+///
+/// The predicate is computed once per rendered revision and reused while the
+/// identical [StreamTextView] or equal plain string is presented. It never
+/// approximates direction per block.
+class MarkdownMessageBidi {
+  String? _text;
+  Object? _viewIdentity;
+  TextDirection _direction = TextDirection.ltr;
+  bool _containsRtl = false;
+  bool _initialized = false;
+
+  TextDirection get direction => _direction;
+  bool get containsRtl => _containsRtl;
+
+  void update(
+    String text, {
+    Object? viewIdentity,
+    void Function()? onScan,
+  }) {
+    if (viewIdentity != null) {
+      if (_initialized && identical(viewIdentity, _viewIdentity)) {
+        return;
+      }
+    } else {
+      if (_initialized && identical(text, _text)) {
+        return;
+      }
+      if (_initialized && text == _text) {
+        return;
+      }
+    }
+    _viewIdentity = viewIdentity;
+    _text = text;
+    _initialized = true;
+    _direction = TextUtils.getTextDirection(text);
+    _containsRtl = TextUtils.containsRtl(text);
+    onScan?.call();
   }
 }

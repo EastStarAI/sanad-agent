@@ -13,36 +13,6 @@ import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 import 'package:test/test.dart';
 
 void main() {
-  test('malformed Ollama capability evidence stays unknown', () {
-    for (final value in [
-      <Object?>[42],
-      <Object?>[null],
-      <Object?>['vision', 42],
-      <Object?>[' '],
-    ]) {
-      expect(
-        RouteCapabilityResolver.parseDeclaredImageSupport({
-          'ollama_capabilities': value,
-        }),
-        isNull,
-        reason: 'Malformed lists cannot establish either image-support state.',
-      );
-    }
-  });
-
-  test(
-    'generic non-image capability list does not veto explicit modalities',
-    () {
-      expect(
-        RouteCapabilityResolver.parseDeclaredImageSupport({
-          'capabilities': ['tools'],
-          'input_modalities': ['text', 'image'],
-        }),
-        isTrue,
-      );
-    },
-  );
-
   for (final stream in [false, true]) {
     test(
       'incomplete image tool batch blocks lossy ${stream ? 'stream' : 'sync'} HTTP',

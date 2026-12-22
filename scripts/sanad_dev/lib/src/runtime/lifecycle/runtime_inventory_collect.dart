@@ -47,6 +47,7 @@ Future<SanadDevInventory> collectSanadDevInventory({
   Duration probeTimeout = inventoryAgentProbeTimeout,
   DateTime Function()? clock,
   bool pullRequests = false,
+  bool measureDisk = true,
   String? pullRequestCachePath,
   SanadDevGhRunner gh = runSanadDevGh,
   Duration diskPassBudget = inventoryDiskScanBudget,
@@ -304,11 +305,13 @@ Future<SanadDevInventory> collectSanadDevInventory({
   ];
   final diskByPath = <String, InventoryDiskUsage>{
     for (final row in diskOrder)
-      row.path: measureInventoryDiskUsage(
-        row.path,
-        pass: diskPass,
-        passBudget: diskPassBudget,
-      ),
+      row.path: measureDisk
+          ? measureInventoryDiskUsage(
+              row.path,
+              pass: diskPass,
+              passBudget: diskPassBudget,
+            )
+          : InventoryDiskUsage.skipped,
   };
 
   // The pull-request column is opt-in: `inventory` writes nothing by default,

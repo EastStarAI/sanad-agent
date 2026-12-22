@@ -49,8 +49,10 @@ task_id	packet_path
 task_id	source_id	revision
 ```
 
-Each task lists only the sources it actually uses. This per-packet lock prevents a revision
-change in an unrelated source from making every evidence packet stale.
+Each task lists only the sources it actually uses. The `revision` records the commit cited as
+evidence, not a pin: the resolver records the inspected commit and never checks out or blocks
+on a cited revision that differs. An unrelated source changing revision does not stale a
+packet.
 
 `audit-index.tsv` optionally maps a task prefix to one or more raw audit paths:
 
@@ -66,36 +68,49 @@ navigation but never replace the packet's mandatory direct source and test inspe
 For a new task:
 
 1. Define the behavior question and the Sanad decision that needs evidence.
-2. Search existing packets and the local source catalog before discovering a new source.
+2. Search the tracked curated list `docs/operations/reference_projects.md`, existing packets,
+   and the local source catalog before discovering a new source.
 3. Select the smallest credible source set that covers implementation, failure modes, and tests.
-4. Make missing sources locally available.
-5. Pin exact revisions in `packet-sources.tsv`.
+4. Acquire missing sources as D23 allows: the task's curated-list entry may be cloned locally by the
+   agent; a source outside the curated list needs the coordinator's approval.
+5. Record the inspected commit in `packet-sources.tsv` as the cited revision (evidence cites
+   it; work is never pinned to it).
 6. Inspect governing instructions, license, source, and tests.
 7. Create the packet from `assets/evidence-packet-template.md`.
 8. Register it in `packet-index.tsv`.
 9. Run the resolver until it returns `ready`.
-10. Create or update the source-neutral Sanad design contract and task Gate R0.
+10. Create or update the source-neutral Sanad design contract and the task's study/implementation
+    gate.
 
-Do not require a human to repair ordinary missing files that the agent can safely create or
-download. Ask only when source selection changes product intent, private access is required, a
-license decision is material, or multiple incompatible patterns remain equally plausible.
+Do not require a human to repair ordinary missing files that the agent can safely create. Ask only
+when source selection changes product intent, a source outside the curated list needs the
+coordinator's approval, private access is required, a license decision is material, or multiple
+incompatible patterns remain equally plausible.
 
 ## 3. Source discovery and download
 
 Prefer sources in this order:
 
-1. A current packet already selected for the same behavior.
-2. A repository already present in the local catalog.
-3. A public repository supplied by the user.
-4. A public repository discovered through authoritative project or forge metadata.
-5. A private repository only after explicit access is available and authorized.
+1. A project on the tracked curated list `docs/operations/reference_projects.md`.
+2. A current packet already selected for the same behavior.
+3. A repository already present in the local catalog.
+4. A public repository supplied by the user.
+5. A public repository discovered through authoritative project or forge metadata.
+6. A private repository only after explicit access is available and authorized.
 
 Evaluate candidates for relevant production code, behavior-level tests, lifecycle completeness,
 platform fit, maintenance quality, and license compatibility. Popularity alone is insufficient.
 
-When a packet pins a cataloged source and its directory is absent, the resolver may clone the
-public remote automatically into the cataloged path under `refrence_projects/` and check out the
-pinned revision.
+Cloning a project outside the curated list needs the coordinator's approval. An empty curated
+list does not authorize an outside clone.
+
+The resolver never clones or fetches. When a packet cites a cataloged source and its local
+checkout is absent, it returns an actionable `status=source_unavailable` with
+`reason=source_checkout_missing` and makes no network call, creates no source directory, and writes
+nothing to the evidence store. The
+study agent checks the tracked curated list first and acquires a source outside the list only with
+the coordinator's approval. For an existing source the resolver records the actual inspected
+commit, and a cited revision that differs neither forces a checkout nor blocks.
 
 Safety rules:
 
@@ -109,7 +124,7 @@ Safety rules:
   Sanad implementation. Preserve required notices when copying is chosen.
 
 If no catalog entry exists, add one locally with an opaque stable `source_id`, a relative path
-under `refrence_projects/`, and the public clone URL. Then record the selected revision for the
+under `refrence_projects/`, and the public clone URL. Then record the inspected commit for the
 task.
 
 ## 4. Packet authoring
@@ -117,7 +132,7 @@ task.
 Keep each packet task-specific and concise. Include:
 
 - the decision or risk being investigated;
-- pinned sources used by the task;
+- cited sources used by the task, with the inspected commit;
 - mandatory source files, symbols, and behavior tests;
 - verified behavior and failure-mode notes;
 - an `Adopt / Adapt / Reject` seed matrix;
@@ -130,17 +145,28 @@ inspection. Do not claim parity from file names or comments alone.
 
 ## 5. Refreshing stale evidence
 
-When the resolver reports `refresh_required`:
+When a reference clone has not been refreshed for more than a week, refresh it locally without
+checking out a branch, then rerun the resolver:
+
+```bash
+git -C <source-path> status --short   # if dirty, leave it unchanged and record the warning
+git -C <source-path> fetch origin
+git -C <source-path> checkout --detach origin/HEAD
+```
+
+The clean clone ends detached at the inspected HEAD with no new local branch. Never create, rename,
+or leave a local branch, and never overwrite or discard a dirty checkout. Report the inspected HEAD
+and rerun the resolver. When the inspected commit differs from the one cited in the packet:
 
 1. Preserve the existing checkout and inspect its status.
 2. Determine whether the changed revision is intentional and relevant.
 3. Compare only the behavior, source, and tests required by the packet.
-4. Update `Adopt / Adapt / Reject`, obligations, and revision together.
-5. Rerun the resolver and record the new packet fingerprint.
+4. Update `Adopt / Adapt / Reject`, obligations, and the cited revision together.
+5. Rerun the resolver and record the new packet fingerprint and inspected commits.
 
-Do not silently change a source checkout to the old pin or update the pin to current `HEAD`.
-Both actions can hide meaningful drift. A dirty mandatory source requires reconciliation; dirty
-unrelated files may be recorded as a warning and left untouched.
+The resolver records the actual inspected commit as evidence and never blocks on a cited
+revision that differs. A dirty mandatory source requires reconciliation; dirty unrelated files
+may be recorded as a warning and left untouched.
 
 ## 6. Tracked knowledge boundary
 
@@ -158,7 +184,9 @@ notices when applicable.
 
 ## 7. Blocking criteria
 
-Block Gate R0 only when at least one required condition remains after reasonable recovery:
+Block the task's named gate (the study or implementation gate in the task file) only when one
+bounded search for a concrete evidence question leaves at least one required condition unresolved
+after reasonable recovery:
 
 - no credible source can be found for a decision that explicitly requires external evidence;
 - the source cannot be accessed or verified;
@@ -166,5 +194,5 @@ Block Gate R0 only when at least one required condition remains after reasonable
 - mandatory evidence contradicts the accepted Sanad design;
 - evidence remains ambiguous enough that implementation would encode an unapproved product choice.
 
-Record the attempted recovery and the exact unresolved decision. Missing local setup alone is not
-a blocker.
+Record the attempted lookup and the exact unresolved decision. Missing local setup alone is not a
+blocker.

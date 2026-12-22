@@ -42,11 +42,14 @@ import {
   integerOption,
   publicTask,
   readJson,
+  routeChange,
+  routeEnd,
   runPaths,
   sessionPin,
   withRunPaths,
   writeJsonAtomic,
 } from '../supervisor-core.mjs';
+import { writeRunningCards } from '../supervisor-cards.mjs';
 
 export function createWorkerContext(options) {
   const runDir = resolve(options.run || '');
@@ -129,18 +132,26 @@ export function createWorkerContext(options) {
   };
 
   const workerStartedAt = clockNowIso();
-  // `start` recorded which code this run executes before the worker took over.
-  // The worker rewrites the manifest from scratch, so it carries that record
-  // forward instead of dropping it: `status` compares it with origin/main for the
-  // whole life of the run, which is the whole point of recording it (a run two
-  // merged fixes behind must not report itself as current).
-  const startedCode = (() => {
+  // What the previous manifest recorded before this worker took over. `start`
+  // wrote the code this run executes and the run-level card hook, and the
+  // worker rewrites the manifest from scratch, so both are carried forward
+  // instead of being dropped: `status` keeps comparing the code with
+  // origin/main, and a restarted worker keeps calling the same hook even when
+  // the flag is not repeated on its command line.
+  const previousManifest = (() => {
     try {
-      return readJson(paths.manifest, 'run manifest').code ?? null;
+      return readJson(paths.manifest, 'run manifest');
     } catch {
       return null;
     }
   })();
+  const startedCode = previousManifest?.code ?? null;
+  // The hook command stays opaque here: the supervisor forwards it and knows
+  // nothing about what it does or which platform it talks to.
+  const cardHook = options['card-hook'] ?? previousManifest?.cardHook ?? null;
+  // The roles file is run-level state like the hook: a restarted worker keeps
+  // it so a later add/enqueue still checks role skills against the same table.
+  const rolesFile = previousManifest?.rolesFile ?? null;
   const manifest = {
     version: 'delegate-supervisor.v1',
     runDir,
@@ -151,6 +162,8 @@ export function createWorkerContext(options) {
     startedAt: workerStartedAt,
     finishedAt: null,
     code: startedCode,
+    cardHook,
+    ...(rolesFile ? { rolesFile } : {}),
     maxConcurrency: ctx.maxConcurrency,
     active: ctx.active,
     queuedStallMs: ctx.queuedStallMs,
@@ -174,6 +187,16 @@ export function createWorkerContext(options) {
     manifest.active = ctx.active;
     manifest.queueSeq = ctx.queueSeq;
     writeJsonAtomic(paths.manifest, manifest);
+  };
+
+  // The run's running-card file is a projection of the live task set, kept by
+  // the worker itself on every state change so `watch --running-cards` never
+  // reads a list the supervisor did not write. It is an ordering hint, so a
+  // write failure is never allowed to fail a transition.
+  const syncRunningCards = () => {
+    try {
+      writeRunningCards(paths.runningCards, Object.values(manifest.tasks));
+    } catch {}
   };
 
   // The normalized task list is the worker's own input, but a real launch change
@@ -213,7 +236,13 @@ export function createWorkerContext(options) {
         retryExhaustedAt: null,
       }
       : {};
-    Object.assign(state, queueFields, progressFields, retryFields, extra, { status: to });
+    // One provider-wait episode runs from entering a wait state until the task
+    // leaves it: repeated retry attempts keep the first start so the wait is
+    // reported once, and a later separate wait starts a new episode.
+    const waitFields = to === 'retrying' || to === 'waiting'
+      ? (state.providerWait ? {} : { providerWait: { since: extra.stateSince ?? clockNowIso() } })
+      : { providerWait: null };
+    Object.assign(state, queueFields, progressFields, retryFields, waitFields, extra, { status: to });
     // The pinned session is a projection of the task's own arguments, so
     // `--new-session` clears it in the same transition that clears the live
     // session id and no writer can leave the two disagreeing.
@@ -231,6 +260,7 @@ export function createWorkerContext(options) {
     };
     appendFileSync(paths.journal, `${JSON.stringify(event)}\n`, 'utf8');
     persist();
+    syncRunningCards();
   };
 
   // Non-transition notices (`queued_stall`, `cancel_requested`, `session_stop`)
@@ -255,6 +285,38 @@ export function createWorkerContext(options) {
     return event;
   };
 
+  // One attempt's settled route is compared with the route the same session
+  // held before it. A continued attempt resends no route flags, so a differing
+  // result is the only local evidence of a switch: journal both ends once per
+  // attempt (with routeKept) and keep the change visible in status.
+  const recordRouteChange = (task, { attempt, digest, finishedAt }) => {
+    const state = task ? manifest.tasks[task.id] : null;
+    if (!state || state.routeChange?.attempt === attempt) return null;
+    const history = [...(state.attempts ?? [])]
+      .filter((entry) => entry.attempt !== attempt && entry.result);
+    history.sort((a, b) => a.attempt - b.attempt);
+    const previousRoute = history.length
+      ? routeEnd(history[history.length - 1].result)
+      : routeEnd(state.route);
+    const expectedRoute = state.routeKept === true ? previousRoute : state.routeFlags;
+    const change = routeChange(expectedRoute, digest);
+    if (!change) return null;
+    state.routeChange = {
+      attempt,
+      routeKept: state.routeKept === true,
+      at: finishedAt,
+      ...change,
+    };
+    notice(task, 'route_changed', {
+      attempt,
+      routeKept: state.routeKept === true,
+      fromRoute: change.fromRoute,
+      toRoute: change.toRoute,
+      changed: change.changed,
+    });
+    return change;
+  };
+
   // The four writers are the context's only executable surface: every owner
   // journals through them, and none of them keeps a private copy of the run
   // record or the sequence.
@@ -262,6 +324,9 @@ export function createWorkerContext(options) {
   ctx.persistTasks = persistTasks;
   ctx.transition = transition;
   ctx.notice = notice;
+  ctx.recordRouteChange = recordRouteChange;
+  ctx.updateRunningCards = syncRunningCards;
+  ctx.cardHook = cardHook;
 
   return ctx;
 }

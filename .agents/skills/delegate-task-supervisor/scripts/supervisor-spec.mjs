@@ -9,13 +9,19 @@
 // root inside the workspace, source checkout only for the FVM form) and about
 // the argument surface each implementer owns.
 
-import { existsSync, statSync } from 'node:fs';
-import { basename, isAbsolute, resolve } from 'node:path';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
+import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
 
 import { effectiveTaskArgs, fail, getArgValue } from './supervisor-core.mjs';
+import { normalizeCards, normalizeRole } from './supervisor-cards.mjs';
 import { canonicalWorkspace, identityFor } from './supervisor-registry.mjs';
+import { missingRoleSkillsBlock, parseRolesTable, resolveRoleSkills } from './supervisor-role-skills.mjs';
 
 const SUPPORTED_IMPLEMENTERS = new Set(['opencode', 'agy', 'antigravity', 'sanad', 'claude']);
+// Relays that carry their brief as `--brief` (Claude requires it; agy and
+// opencode fall back to stdin). A Home declared for one of them only locates
+// the user skills a role block may name.
+const RELAY_IMPLEMENTERS = new Set(['agy', 'opencode', 'claude']);
 export const SANAD_CLIENT_COMMAND = /^sanad-client(\.(exe|cmd|bat))?$/;
 const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 const SHELL_META = /[|;&<>$`]/;
@@ -54,6 +60,18 @@ function validateTask(item, existingIds = new Set()) {
     return resolve(value);
   };
   let spawnCwd = workspace;
+  // The brief the task reads, recorded so a later `add` can prove that a
+  // derived spec no longer points at another task's brief.
+  let briefPath = null;
+
+  // The card a delegated attempt belongs to, and the role it runs as: the
+  // machine's card hook decides what the role means, so the supervisor only
+  // carries them. A task that names cards must name its role too.
+  const { cards, error: cardsError } = normalizeCards(item.cards);
+  if (cardsError) fail(`task ${item.id} ${cardsError}`);
+  const { role, error: roleError } = normalizeRole(item.role);
+  if (roleError) fail(`task ${item.id} ${roleError}`);
+  if (cards && !role) fail(`task ${item.id} role is required when cards is set`);
 
   // Per-task opt-in/opt-out of the run's automatic retry policy. A task that
   // says nothing inherits the run default; `null` is what records that.
@@ -74,12 +92,21 @@ function validateTask(item, existingIds = new Set()) {
 
   // `home` is the explicit custom Sanad Home contract. A detached Sanad worker
   // must never fall back to a default Home (observed standalone/exit 78 when
-  // the managed custom Home was not reachable). Valid only for sanad tasks;
-  // the value is injected as `--home` and duplicate/malformed declarations
-  // fail closed. Credentials never belong in this field.
+  // the managed custom Home was not reachable). Valid for sanad tasks and, as
+  // the role-skills root only, for relay tasks; a Sanad task's value is
+  // injected as `--home` and duplicate/malformed declarations fail closed.
+  // Credentials never belong in this field.
   const customHome = item.home ?? null;
-  if (customHome != null && item.implementer !== 'sanad') {
-    fail(`task ${item.id} home is only valid for sanad tasks`);
+  if (customHome != null && item.implementer !== 'sanad' && !RELAY_IMPLEMENTERS.has(item.implementer)) {
+    fail(`task ${item.id} home is only valid for sanad and relay tasks`);
+  }
+  if (customHome != null) {
+    if (typeof customHome !== 'string' || !isAbsolute(customHome)) {
+      fail(`task ${item.id} home must be an absolute path`);
+    }
+    if (!existsSync(customHome) || !statSync(customHome).isDirectory()) {
+      fail(`task ${item.id} home must be an existing directory: ${customHome}`);
+    }
   }
 
   let resultPath = normalizeOptionalPath(item.resultPath, 'resultPath');
@@ -197,15 +224,6 @@ function validateTask(item, existingIds = new Set()) {
     if (hasHomeArg) {
       fail(`task ${item.id} declare the custom Home via task.home, not a --home argument`);
     }
-    if (customHome != null) {
-      if (typeof customHome !== 'string' || !isAbsolute(customHome)) {
-        fail(`task ${item.id} home must be an absolute path`);
-      }
-      if (!existsSync(customHome) || !statSync(customHome).isDirectory()) {
-        fail(`task ${item.id} home must be an existing directory: ${customHome}`);
-      }
-    }
-
     if (isRemoteClient) {
       // Remote delegation: the brief file is the only caller-side path. Device
       // ids, remote workspace ids, and remote execution roots describe the
@@ -225,6 +243,7 @@ function validateTask(item, existingIds = new Set()) {
       if (!isAbsolute(remoteBriefFile) || !existsSync(remoteBriefFile) || !statSync(remoteBriefFile).isFile()) {
         fail(`task ${item.id} --brief-file must be an existing absolute file path`);
       }
+      briefPath = resolve(remoteBriefFile);
       if (!getArgValue(item.args, item.id, '--session', '-s')) {
         fail(`task ${item.id} sanad-client task requires --session`);
       }
@@ -271,6 +290,7 @@ function validateTask(item, existingIds = new Set()) {
       if (!isAbsolute(briefFile) || !existsSync(briefFile) || !statSync(briefFile).isFile()) {
         fail(`task ${item.id} --brief-file must be an existing absolute file path`);
       }
+      briefPath = resolve(briefFile);
 
       const outDir = getArgValue(item.args, item.id, '--out-dir', '-o');
       if (!outDir) {
@@ -299,14 +319,16 @@ function validateTask(item, existingIds = new Set()) {
   // supervisor therefore validates only the isolation boundary it already
   // models for every implementer — the brief the relay reads, the tree it edits,
   // and the artifact root the run is observed from — and forwards every other
-  // relay flag unchanged. Claude is not a Sanad task: `home`, `sourceRoot`, the
-  // session pin, and the daemon-turn follow remain Sanad-only.
+  // relay flag unchanged. Claude is not a Sanad task: `home` only locates role
+  // skills, and `sourceRoot`, the session pin, and the daemon-turn follow remain
+  // Sanad-only.
   if (item.implementer === 'claude') {
     const briefFile = getArgValue(item.args, item.id, '--brief', '-b');
     if (!briefFile) fail(`task ${item.id} claude task requires --brief`);
     if (!isAbsolute(briefFile) || !existsSync(briefFile) || !statSync(briefFile).isFile()) {
       fail(`task ${item.id} --brief must be an existing absolute file path`);
     }
+    briefPath = resolve(briefFile);
 
     // `--cd` is the tree the separate Claude session edits. Allowing it to
     // diverge from the declared workspace would let one task mutate a checkout
@@ -344,19 +366,35 @@ function validateTask(item, existingIds = new Set()) {
     }
   }
 
+  // These relays accept the separated flag, not --brief=<file>.
+  if ((item.implementer === 'agy' || item.implementer === 'opencode') && item.args.includes('--brief')) {
+    const briefFile = getArgValue(item.args, item.id, '--brief');
+    if (!isAbsolute(briefFile)) fail(`task ${item.id} --brief must be an absolute path`);
+    // Resolve the file the relay actually opens, without collapsing symlink/.. lexically.
+    if (existsSync(briefFile) && statSync(briefFile).isFile()) briefPath = realpathSync.native(briefFile);
+  }
+
   return {
     id: item.id,
     implementer: item.implementer,
     workspace,
+    // The card hook's inputs: forwarded verbatim, never interpreted here.
+    cards,
+    role,
     sourceRoot: item.sourceRoot != null ? resolve(item.sourceRoot) : null,
     home: customHome != null ? resolve(customHome) : null,
     spawnCwd,
     command: item.command,
     args: item.args,
-    // The task's declared Home is injected once, after validation, so the
+    // A Sanad task's declared Home is injected once, after validation, so the
     // worker always attaches to the managed custom Home. Nothing else may
-    // pass --home (duplicates fail closed during validation).
-    effectiveArgs: effectiveTaskArgs(item.args, customHome != null ? resolve(customHome) : null),
+    // pass --home (duplicates fail closed during validation). A relay Home is
+    // a role-skills root only, so it is never injected.
+    effectiveArgs: effectiveTaskArgs(
+      item.args,
+      item.implementer === 'sanad' && customHome != null ? resolve(customHome) : null,
+    ),
+    briefPath,
     resultPath,
     timelinePath,
     timelineFormat,
@@ -375,14 +413,105 @@ function validateTask(item, existingIds = new Set()) {
   };
 }
 
-export function validateSpec(raw, existingIds = new Set()) {
+export function validateSpec(raw, existingTasks = null, runContext = {}) {
   if (!raw || !Array.isArray(raw.tasks)) {
     fail('spec must contain a tasks array');
   }
-  const ids = new Set(existingIds);
-  return raw.tasks.map((item) => {
+  // The table is read and parsed once per submission, and only when a task
+  // names a role: a role-less submission reads nothing.
+  let roleRows = null;
+  if (runContext.rolesFile && raw.tasks.some((item) => item?.role != null)) {
+    try {
+      roleRows = parseRolesTable(readFileSync(runContext.rolesFile, 'utf8'));
+    } catch (error) {
+      fail(`cannot read the roles file ${runContext.rolesFile}: ${error.message}`);
+    }
+  }
+  const owners = new Map(Object.entries(existingTasks ?? {}));
+  const ids = new Set(owners.keys());
+  const tasks = raw.tasks.map((item) => {
     const task = validateTask(item, ids);
+    // A delta added to a run is where a copied spec bites: every task-specific
+    // path must be reset. A whole `start` spec is composed deliberately (and
+    // may share one checkout), so the guard applies only when a run already
+    // has tasks.
+    if (existingTasks) {
+      assertNoForeignPaths(task, owners);
+      owners.set(task.id, task);
+    }
     ids.add(task.id);
     return task;
   });
+  // Admission is complete and this stays read-only: the caller's brief must
+  // already carry its role's load-first block, and the supervisor never writes
+  // one. A refusal leaves every brief byte for byte unchanged.
+  if (roleRows) {
+    for (const task of tasks) {
+      if (!task.role) continue;
+      if (task.remote) {
+        fail(`task ${task.id} is remote: role skills are resolved on the caller's machine and are not supported for a sanad-client task; drop the role or the run's --roles-file`);
+      }
+      if (!task.briefPath) {
+        fail(`task ${task.id} ${task.implementer} task has no readable brief: role skills cannot be checked; drop the role or the run's --roles-file`);
+      }
+      const resolved = resolveRoleSkills({ role: task.role, workspace: task.workspace, home: task.home, rows: roleRows });
+      if (resolved.error) fail(`task ${task.id} ${resolved.error}`);
+      let brief;
+      try {
+        brief = readFileSync(task.briefPath, 'utf8');
+      } catch (error) {
+        fail(`task ${task.id} cannot read its brief ${task.briefPath}: ${error.message}`);
+      }
+      const missing = missingRoleSkillsBlock(brief, task.role, resolved.skills);
+      if (missing) {
+        fail(`task ${task.id} brief is missing the load-first block for role ${task.role}; add exactly ${JSON.stringify(missing)}`);
+      }
+    }
+  }
+  return tasks;
+}
+
+// A task owns its workspace/execution root and its artifact folder. The guard
+// compares every task-specific path of a new task with every path of the tasks
+// already in the run (and of earlier tasks of the same batch): equality always
+// fails, and a path inside another task's out-dir fails too. Workspace
+// containment is deliberately not checked, because one checkout may hold
+// several tasks of a single deliberate run.
+const OWNED_PATH_FIELDS = [
+  ['workspace', (task) => task.workspace],
+  ['execution root', (task) => task.spawnCwd ?? task.workspace],
+  ['out-dir', (task) => (task.resultPath ? dirname(task.resultPath) : null)],
+  ['brief', (task) => task.briefPath ?? null],
+  ['result', (task) => task.resultPath ?? null],
+];
+
+function ownedPaths(task) {
+  return OWNED_PATH_FIELDS
+    .map(([field, value]) => [field, value(task)])
+    .filter(([, path]) => typeof path === 'string' && path.length > 0)
+    .map(([field, path]) => [field, resolve(path)]);
+}
+
+function isInside(parent, child) {
+  const rel = relative(parent, child);
+  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel);
+}
+
+function assertNoForeignPaths(task, owners) {
+  const own = ownedPaths(task);
+  for (const [otherId, other] of owners) {
+    if (otherId === task.id) continue;
+    for (const [field, path] of own) {
+      for (const [otherField, otherPath] of ownedPaths(other)) {
+        const same = path === otherPath;
+        const insideForeignOutDir = otherField === 'out-dir' && isInside(otherPath, path);
+        const ownsForeignPath = field === 'out-dir' && isInside(path, otherPath);
+        if (!same && !insideForeignOutDir && !ownsForeignPath) continue;
+        fail(
+          `task ${task.id} ${field} ${path} belongs to task ${otherId} (${otherField} ${otherPath});`
+          + ' reset every task-specific path of a derived spec',
+        );
+      }
+    }
+  }
 }

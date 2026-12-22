@@ -1,4 +1,5 @@
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
+import 'package:sanad_agent/core/provider_usage/provider_usage_service.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_route_preference_store.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_selection_resolver.dart';
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
@@ -13,19 +14,22 @@ import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonica
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 
 import '../../sanad_protocol_bridge.dart';
+import '../support/session_provider_usage_projection.dart';
 import '../support/session_runtime_projection.dart';
+import '../../protocol/failed_turn_event_projection.dart';
 
 /// Bounded, whole-session status projection for `get_session_status`.
 ///
 /// This owner deliberately never reads a history page, invokes the history
 /// projector, or serializes messages. It composes the session record, runtime
-/// projection, whole-session summary counts, and latest visible compaction so
-/// polling observers pay only for bounded state.
+/// projection, whole-session summary counts, latest visible compaction, and
+/// the optional latest display-only failed-turn descriptor.
 class SessionStatusHandler {
   final SessionManager _sessionManager;
   final SanadProtocolBridge _bridge;
   final CompactionBoundaryRepository? _compactionBoundaries;
   final SessionRouteTransitionRepository? _routeTransitions;
+  final ProviderUsageService? _usageService;
   final SessionRuntimeProjection _runtimeProjection;
 
   SessionStatusHandler({
@@ -38,10 +42,12 @@ class SessionStatusHandler {
     ThinkingRoutePreferenceStore? thinkingPreferenceStore,
     CompactionBoundaryRepository? compactionBoundaries,
     SessionRouteTransitionRepository? routeTransitions,
+    ProviderUsageService? usageService,
   }) : _sessionManager = sessionManager,
        _bridge = bridge,
        _compactionBoundaries = compactionBoundaries,
        _routeTransitions = routeTransitions,
+       _usageService = usageService,
        _runtimeProjection = SessionRuntimeProjection(
          sessionManager: sessionManager,
          orchestrator: orchestrator,
@@ -71,6 +77,19 @@ class SessionStatusHandler {
     }
 
     final session = _sessionManager.getSessionRecord(sessionId);
+    final sessionMetadata = session == null
+        ? null
+        : _sessionManager.getSessionMetadata(sessionId);
+    // Explicit CLI enrichment: `show` asks for the persisted metadata reading
+    // and its source marker. Plain status reads stay byte-identical and never
+    // claim a source. The status path still reads only session metadata and
+    // never decodes message rows.
+    final includePersistedContext =
+        event.payload['include_persisted_context'] == true;
+    final persistedContextUsage =
+        session != null && includePersistedContext
+        ? persistedContextUsageFor(sessionMetadata)
+        : null;
     final pending = _runtimeProjection.pendingPermissionRequest(sessionId);
     final inFlight = _sessionManager.getInFlightSnapshot(sessionId);
     final runtimeNotice = _runtimeProjection.runtimeNotice(sessionId);
@@ -92,6 +111,16 @@ class SessionStatusHandler {
                 _visibleAutoFailoverNoticeCount(sessionId),
     );
     final compaction = historyProjection.latestCompaction;
+    final latestFailedTurn = historyProjection.latestFailedTurn;
+    final latestFailedTurnPayload = latestFailedTurn == null
+        ? null
+        : FailedTurnEventProjection.payload(
+            message: latestFailedTurn,
+            id:
+                latestFailedTurn.metadata?['message_id']?.toString() ??
+                'latest_failed_turn',
+            sessionId: sessionId,
+          );
 
     return _bridge.buildAgentEventEnvelope(
       CanonicalEvent(
@@ -103,14 +132,23 @@ class SessionStatusHandler {
           if (session != null)
             ..._runtimeProjection.sessionPayloadFor(
               session: session,
-              sessionMetadata: _sessionManager.getSessionMetadata(sessionId),
+              sessionMetadata: sessionMetadata,
+              metadataOverrides: includePersistedContext
+                  ? {'context_usage': ?persistedContextUsage}
+                  : null,
             ),
+          if (persistedContextUsage != null) ...{
+            'context_usage': persistedContextUsage,
+            'context_usage_source': persistedContextUsageSource,
+          },
           'execution_snapshot': executionSnapshot,
           'in_flight': inFlight,
           'runtime_notice': ?runtimeNotice,
           'pending_permission_request': pending,
           'summary': summary.toPayload(),
           'message_count': summary.messageCount,
+          'failed_turns': historyProjection.failedTurnCount,
+          'latest_failed_turn': ?latestFailedTurnPayload,
           if (compaction != null)
             'compaction': {
               'compaction_id': compaction.compactionId,
@@ -120,6 +158,36 @@ class SessionStatusHandler {
         },
       ),
     );
+  }
+
+  /// Status envelope with optional explicit CLI usage enrichment.
+  ///
+  /// The plain [buildStatusEnvelope] path performs zero provider I/O. Only a
+  /// request carrying `include_usage: true` resolves the known session's
+  /// authoritative provider route and attaches the daemon's allowlisted
+  /// `provider_usage` projection. An unknown session or an error envelope is
+  /// returned unchanged, so an unknown id never triggers a provider read.
+  Future<Map<String, dynamic>> buildStatusEnvelopeAsync(
+    CanonicalEvent event,
+  ) async {
+    final envelope = buildStatusEnvelope(event);
+    if (event.payload['include_usage'] != true) return envelope;
+    final sessionId =
+        (event.sessionId ?? event.payload['session_id']?.toString())?.trim() ??
+        '';
+    if (sessionId.isEmpty) return envelope;
+    if (_sessionManager.getSessionRecord(sessionId) == null) return envelope;
+    final payload = envelope['payload'];
+    if (payload is! Map) return envelope;
+    final usage = await projectSessionProviderUsage(
+      usageService: _usageService,
+      sessionPayload: Map<String, dynamic>.from(payload),
+    );
+    if (usage == null) return envelope;
+    return {
+      ...envelope,
+      'payload': {...Map<String, dynamic>.from(payload), 'provider_usage': usage},
+    };
   }
 
   /// History renders one fork marker when the session carries fork identity;

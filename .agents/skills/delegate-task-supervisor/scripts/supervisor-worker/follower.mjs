@@ -12,7 +12,7 @@
 import { existsSync, mkdirSync, renameSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
-import { parseIsoMillis, readResultDigest } from '../supervisor-core.mjs';
+import { parseIsoMillis, readResultDigest, routeChange, routeEnd } from '../supervisor-core.mjs';
 import {
   SESSION_NOT_FOUND_CODE,
   firstText,
@@ -140,6 +140,14 @@ export function createFollower(ctx) {
       error: outcome.error ?? null,
     });
     const attemptNumber = state.attempt ?? 1;
+    // The daemon projection is the route this attempt actually ran on; bind it
+    // to the attempt only when it belongs to the same session, so a replacement
+    // session never inherits the previous route's baseline.
+    const settledRoute = state.route
+      && (!state.route.sessionId || !state.sessionId || state.route.sessionId === state.sessionId)
+      ? routeEnd(state.route)
+      : null;
+    const attemptDigest = settledRoute ? { ...(digest ?? {}), ...settledRoute } : digest;
     state.attempts = [
       ...(state.attempts ?? []).filter((entry) => entry.attempt !== attemptNumber),
       {
@@ -151,11 +159,16 @@ export function createFollower(ctx) {
         signal: state.signal ?? null,
         cause: outcome.cause ?? null,
         sessionId: state.sessionId ?? null,
-        result: digest,
+        result: attemptDigest,
         resultSource: follow.resultSource,
         followed: true,
       },
     ];
+    ctx.recordRouteChange(task, {
+      attempt: attemptNumber,
+      digest: attemptDigest,
+      finishedAt,
+    });
     ctx.persist();
     ctx.checkRunCompletion();
     ctx.launchAvailable();
@@ -491,6 +504,53 @@ export function createFollower(ctx) {
       current.follow.lastErrorCode = null;
       current.follow.polls = (current.follow.polls ?? 0) + 1;
       const snapshot = interpretSessionSnapshot(parsed.payload);
+      // The projection already carries the route: keep it on the task and
+      // journal a route revision increase as its own actionable event, because
+      // that is Sanad failing the session over on its own (2026-12-18). The
+      // route and its revision baseline belong to one session id: a new session
+      // starts a new baseline, never a failover from the previous session's route.
+      const previousRoute = current.route ?? null;
+      const snapshotSessionId = snapshot.route?.sessionId
+        ?? firstText(parsed.payload?.session_id, parsed.payload?.id)
+        ?? current.sessionId
+        ?? null;
+      const nextRoute = snapshot.route
+        ? { ...snapshot.route, sessionId: snapshot.route.sessionId ?? snapshotSessionId }
+        : null;
+      if (nextRoute) {
+        current.route = nextRoute;
+        const sameSession = previousRoute != null
+          && previousRoute.sessionId != null
+          && previousRoute.sessionId === nextRoute.sessionId;
+        const previousRevision = previousRoute?.revision;
+        if (sameSession && Number.isInteger(previousRevision)
+          && Number.isInteger(nextRoute.revision)
+          && nextRoute.revision > previousRevision) {
+          // The settle check must not report the same attempt's failover twice.
+          const projected = routeChange(previousRoute, nextRoute);
+          current.routeChange = {
+            attempt: current.attempt ?? 1,
+            routeKept: current.routeKept === true,
+            at: new Date().toISOString(),
+            fromRoute: projected?.fromRoute ?? routeEnd(previousRoute),
+            toRoute: projected?.toRoute ?? routeEnd(nextRoute),
+            changed: projected?.changed ?? [],
+          };
+          ctx.notice(task, 'route_changed', {
+            sessionId: nextRoute.sessionId,
+            attempt: current.attempt ?? 1,
+            routeKept: current.routeKept === true,
+            fromRoute: previousRoute,
+            toRoute: nextRoute,
+            route: nextRoute,
+          });
+        } else {
+          ctx.persist();
+        }
+      } else if (previousRoute && previousRoute.sessionId !== snapshotSessionId) {
+        current.route = null;
+        ctx.persist();
+      }
       current.follow.lastSnapshot = {
         kind: snapshot.kind,
         state: snapshot.state,

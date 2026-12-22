@@ -4,8 +4,15 @@ import 'dart:io';
 
 import 'package:sanad_agent/cli/cli.dart';
 import 'package:sanad_agent/cli/runner/sanad_command_runner.dart';
+import 'package:sanad_agent/core/constants.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/sanad_home/runtime_ownership.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_identity.dart';
+import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/db/session_repository.dart';
+import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_credentials.dart';
 import 'package:test/test.dart';
@@ -496,6 +503,173 @@ void main() {
 
       final exitCode = await runFuture;
       expect(exitCode, 0);
+    });
+
+    test('a pinned session without route flags dispatches the session route', () async {
+      final outDir = Directory.systemTemp.createTempSync('sanad-run-out-');
+      addTearDown(() {
+        if (outDir.existsSync()) outDir.deleteSync(recursive: true);
+      });
+      final db = AgentStateDatabase.atPath(getSanadStateHome());
+      try {
+        SessionRepository(db).saveSession(
+          SessionState(
+            sessionId: 'custom-sess-777',
+            model: 'session-model',
+            providerId: 'session-provider',
+            thinkingMode: 'high',
+            createdAt: DateTime.now(),
+            updatedAt: DateTime.now(),
+          ),
+        );
+      } finally {
+        db.dispose();
+      }
+
+      final runner = SanadCommandRunner(
+        stdoutSink: stdoutBuffer,
+        stderrSink: stderrBuffer,
+        client: client,
+        stdinReader: () async => null,
+      );
+
+      final runFuture = _runTargeted(runner, [
+        'run',
+        'Continue previous topic',
+        '--session',
+        'custom-sess-777',
+        '--out-dir',
+        outDir.path,
+      ]);
+
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final sentEnvelope =
+          jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
+      final payload = sentEnvelope['payload'] as Map<String, dynamic>;
+      expect(payload['session_id'], 'custom-sess-777');
+      expect(payload['model'], 'session-model');
+      expect(payload['provider_instance_id'], 'session-provider');
+      expect(payload.containsKey('thinking_mode'), isFalse);
+
+      mockSocket.emitFromServer(
+        jsonEncode({
+          'type': 'device_event',
+          'session_id': 'custom-sess-777',
+          'event': {
+            'type': 'turn_complete',
+            'session_id': 'custom-sess-777',
+            'payload': {'text': 'Continuing topic...'},
+          },
+        }),
+      );
+
+      final exitCode = await runFuture;
+      expect(exitCode, 0);
+
+      // The artifact names the dispatched instance beside the adapter label.
+      final result =
+          jsonDecode(File('${outDir.path}/result.json').readAsStringSync())
+              as Map<String, dynamic>;
+      expect(result['provider_instance_id'], 'session-provider');
+
+      // An explicit --model wins for that dimension; the provider still comes
+      // from the session.
+      final overrideFuture = _runTargeted(runner, [
+        'run',
+        'Continue previous topic',
+        '--session',
+        'custom-sess-777',
+        '--model',
+        'override-model',
+      ]);
+
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      final overrideEnvelope =
+          jsonDecode(mockSocket.sentMessages[1]) as Map<String, dynamic>;
+      final overridePayload =
+          overrideEnvelope['payload'] as Map<String, dynamic>;
+      expect(overridePayload['model'], 'override-model');
+      expect(overridePayload['provider_instance_id'], 'session-provider');
+      expect(overridePayload.containsKey('thinking_mode'), isFalse);
+
+      mockSocket.emitFromServer(
+        jsonEncode({
+          'type': 'device_event',
+          'session_id': 'custom-sess-777',
+          'event': {
+            'type': 'turn_complete',
+            'session_id': 'custom-sess-777',
+            'payload': {'text': 'Continuing with override...'},
+          },
+        }),
+      );
+
+      final overrideExit = await overrideFuture;
+      expect(overrideExit, 0);
+
+      // Resolving the stored route never rewrites it: the session keeps its
+      // model, provider and thinking mode for the next turn.
+      final afterDb = AgentStateDatabase.atPath(getSanadStateHome());
+      try {
+        final stored = SessionRepository(
+          afterDb,
+        ).getSessionRecord('custom-sess-777');
+        expect(stored?.model, 'session-model');
+        expect(stored?.providerId, 'session-provider');
+        expect(stored?.thinkingMode, 'high');
+      } finally {
+        afterDb.dispose();
+      }
+    });
+
+    test('a pinned session with an unavailable stored route fails before dispatch', () async {
+      final db = AgentStateDatabase.atPath(getSanadStateHome());
+      try {
+        ProviderInstanceRepository(db).createInstance(
+          ProviderInstance(
+            id: 'other-provider',
+            templateId: 'openai',
+            displayName: 'Other Provider',
+            protocol: ProviderProtocol.openaiCompatible,
+            authMethod: ProviderAuthMethod.apiKey,
+            defaultModel: 'other-model',
+            status: InstanceStatus.ready,
+            isDefault: true,
+            createdAt: DateTime.now(),
+            updatedAt: DateTime.now(),
+          ),
+        );
+        SessionRepository(db).saveSession(
+          SessionState(
+            sessionId: 'custom-sess-777',
+            model: 'retired-model',
+            providerId: 'retired-provider',
+            createdAt: DateTime.now(),
+            updatedAt: DateTime.now(),
+          ),
+        );
+      } finally {
+        db.dispose();
+      }
+
+      final runner = SanadCommandRunner(
+        stdoutSink: stdoutBuffer,
+        stderrSink: stderrBuffer,
+        client: client,
+        stdinReader: () async => null,
+      );
+
+      final exitCode = await _runTargeted(runner, [
+        'run',
+        'Continue previous topic',
+        '--session',
+        'custom-sess-777',
+      ]);
+
+      expect(exitCode, 1);
+      expect(stderrBuffer.toString(), contains('retired-provider'));
+      expect(stderrBuffer.toString(), contains('--provider'));
+      expect(mockSocket.sentMessages, isEmpty);
     });
   });
 
@@ -1404,6 +1578,83 @@ void main() {
           'runtime service. Intervene with sanad session stop '
           '${blocked.sessionId} or retry from a client.',
           reason: 'no doubled period between the reason and the intervention',
+        );
+      },
+    );
+
+    test(
+      'exits 1 at once on a failed_turn with one bounded provider-primary '
+      'reason line',
+      () async {
+        final runner = SanadCommandRunner(
+          stdoutSink: stdoutBuffer,
+          stderrSink: stderrBuffer,
+          client: client,
+          stdinReader: () async => null,
+        );
+
+        final runFuture = _runTargeted(runner, [
+          'run',
+          '--timeout',
+          '300',
+          'Fail the provider turn',
+        ]);
+        await Future<void>.delayed(const Duration(milliseconds: 50));
+        final sentEnvelope =
+            jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
+        final sessionId = sentEnvelope['payload']['session_id'] as String;
+        const providerMessage =
+            'Invalid request: the request envelope was rejected.\n\n'
+            'Provider details unavailable.';
+
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'device_event',
+            'session_id': sessionId,
+            'event': {
+              'type': 'failed_turn',
+              'session_id': sessionId,
+              'payload': {
+                'id': 'failed-1',
+                'title': 'Provider request failed',
+                'message': 'Provider request failed.',
+                'provider_message': providerMessage,
+                'reason': 'invalid_request',
+                'retryable': true,
+                'actions': ['retry', 'change_provider'],
+                'request_id': 'req-1',
+                'replies_to_message_id': 'root-1',
+                'provider_instance_id': 'inst-1',
+                'provider_display_name': 'Provider One',
+                'model': 'model-1',
+                'message_id': 'failed-1',
+                'turn_id': 'turn-1',
+                'history_status': 'active',
+                'replay_eligible': false,
+                'created_at': '2026-12-17T10:00:00.000Z',
+              },
+            },
+          }),
+        );
+
+        // The closed turn is terminal now: never wait for the 300 s timeout.
+        final exitCode = await runFuture.timeout(const Duration(seconds: 5));
+        expect(exitCode, 1);
+        final errorLines = const LineSplitter()
+            .convert(stderrBuffer.toString())
+            .where((line) => line.startsWith('Error:'))
+            .toList();
+        expect(errorLines, hasLength(1));
+        expect(
+          errorLines.single,
+          'Error: Invalid request: the request envelope was rejected. '
+          'Provider details unavailable.',
+        );
+        expect(stderrBuffer.toString(), isNot(contains('blocked')));
+        expect(
+          mockSocket.sentMessages.where((m) => m.contains('"stop"')),
+          isEmpty,
+          reason: 'a closed failed turn already owns no active work',
         );
       },
     );

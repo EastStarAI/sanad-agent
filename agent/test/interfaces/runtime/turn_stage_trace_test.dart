@@ -895,7 +895,7 @@ Use the review skill.''');
             trace,
             findWatch,
             'find_durable_message',
-            history,
+            0,
             false,
           );
           final saveWatch = trace.begin();
@@ -905,7 +905,7 @@ Use the review skill.''');
             trace,
             postWatch,
             'post_commit_lookup',
-            history,
+            1,
             true,
           );
         });

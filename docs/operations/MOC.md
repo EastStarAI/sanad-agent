@@ -20,4 +20,5 @@ This directory owns the specifications of deployment structures, CI/CD pipelines
 - [Community and Contribution Governance](community_governance.md): Routing, triage labels, pull-request protection, Discord structure, and public GitHub handoffs.
 - [Public CI Pipeline and Up-to-date Merges](continuous_integration.md): Job layout, test sharding, toolchain caching, the required-check aggregate, the post-merge complement run, and the owner up-to-date merge runbook.
 - [Brand Asset Generation and Platform Handoff](brand_asset_handoff.md): Approved canonical sources, reproducible icon generation, applied platform matrix, review exports, and live-surface handoffs.
+- [Reference Projects](reference_projects.md): Owner-curated list of external reference projects used as the first source for reference-grounded work, with refresh and inspection-commit rules.
 - [Sanad Dev Worktree Runtime Plan](../plans/tasks/done/sanad-dev-worktree-runtime.md): Design for isolated daemon/client runs and interactive UI verification across concurrent Git worktrees.

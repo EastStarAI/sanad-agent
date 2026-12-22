@@ -109,6 +109,7 @@ void main() {
     List<Map<String, dynamic>>? attachmentEdits,
     bool confirmed = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
     String? providerInstanceId,
     String? modelId,
     String? thinkingMode,
@@ -130,6 +131,7 @@ void main() {
         'attachment_edits': ?attachmentEdits,
         'confirmed_replay_unsafe': confirmed,
         'confirmed_drop_steers': confirmedDropSteers,
+        if (requireLatestRoot) 'require_latest_root': true,
         'provider_instance_id': ?providerInstanceId,
         'model_id': ?modelId,
         'thinking_mode': ?thinkingMode,
@@ -248,6 +250,65 @@ void main() {
     );
     expect(sessions.getSession(sessionId)!.historyRevision, 2);
   });
+
+  test(
+    'stale failed-card retry is rejected after a revision retry when a newer '
+    'root committed',
+    () async {
+      sessions.saveSessionHistory(sessionId, [
+        Message(
+          role: MessageRole.user,
+          content: 'first',
+          metadata: const {'request_id': 'root-1'},
+        ),
+        Message(role: MessageRole.assistant, content: 'first answer'),
+        Message(
+          role: MessageRole.user,
+          content: 'newer',
+          metadata: const {'request_id': 'root-2'},
+        ),
+        Message(role: MessageRole.assistant, content: 'newer answer'),
+      ]);
+      final target = sessions.getMessages(sessionId).first;
+      final envelopes = <Map<String, dynamic>>[];
+
+      await handler.handle(
+        command(
+          requestId: 'stale-retry-1',
+          targetRequestId: 'root-1',
+          targetMessageId: target.metadata?['message_id']?.toString(),
+          targetTurnId: target.metadata?['turn_id']?.toString(),
+          expectedHistoryRevision: 0,
+          requireLatestRoot: true,
+        ),
+        (envelope) async => envelopes.add(envelope),
+      );
+      expect(
+        envelopes.single['payload']['outcome'],
+        'history_revision_mismatch',
+      );
+      expect(envelopes.single['payload']['history_revision'], 1);
+      expect(orchestrator.stopCount, 0);
+
+      final retryEnvelopes = <Map<String, dynamic>>[];
+      await handler.handle(
+        command(
+          requestId: 'stale-retry-2',
+          targetRequestId: 'root-1',
+          targetMessageId: target.metadata?['message_id']?.toString(),
+          targetTurnId: target.metadata?['turn_id']?.toString(),
+          expectedHistoryRevision: 1,
+          requireLatestRoot: true,
+        ),
+        (envelope) async => retryEnvelopes.add(envelope),
+      );
+      expect(retryEnvelopes.single['payload']['outcome'], 'not_latest_turn');
+      expect(orchestrator.stopCount, 0);
+      expect(orchestrator.events, isEmpty);
+      expect(sessions.getMessages(sessionId), hasLength(4));
+      expect(sessions.getSession(sessionId)!.historyRevision, 1);
+    },
+  );
 
   test('mismatched target message identity is rejected without mutation', () async {
     sessions.saveSessionHistory(sessionId, [
