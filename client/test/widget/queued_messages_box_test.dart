@@ -255,4 +255,71 @@ void main() {
     expect(find.byType(CopyButton), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('a parked conversation hides Steer and keeps Copy and Delete', (
+    tester,
+  ) async {
+    final event = CanonicalEvent(
+      id: 'user_raw-request',
+      kind: EventKind.userMessage,
+      text: 'queued text',
+      timestamp: DateTime.utc(2026, 7, 15),
+      metadata: const {'request_id': 'raw-request', 'queued': true},
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: QueuedMessagesBox(
+            messages: [event],
+            borderColor: Colors.grey,
+            inputBgColor: Colors.white,
+            dimTextColor: Colors.black54,
+            canSteer: false,
+            onSteer: (_, {required requestId}) {},
+            onDelete: ({required requestId}) {},
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Steer'), findsNothing);
+    expect(find.byType(CopyButton), findsOneWidget);
+    expect(find.byTooltip('Delete queued message'), findsOneWidget);
+  });
+
+  testWidgets('an Arabic RTL parked conversation hides Steer too', (
+    tester,
+  ) async {
+    final ar = lookupAppLocalizations(const Locale('ar'));
+    final event = CanonicalEvent(
+      id: 'user_req-ar',
+      kind: EventKind.userMessage,
+      text: 'queued text',
+      timestamp: DateTime.utc(2026, 7, 15),
+      metadata: const {'request_id': 'req-ar', 'queued': true},
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('ar'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: QueuedMessagesBox(
+            messages: [event],
+            borderColor: Colors.grey,
+            inputBgColor: Colors.white,
+            dimTextColor: Colors.black54,
+            canSteer: false,
+            onSteer: (_, {required requestId}) {},
+            onDelete: ({required requestId}) {},
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text(ar.steer), findsNothing);
+    expect(find.byType(CopyButton), findsOneWidget);
+  });
 }
