@@ -71,11 +71,13 @@ named here.
 - [x] The hook's lines are journaled in one event; a spawn failure or timeout is recorded, never raised.
 - [x] `watch` stays quiet for success and unchanged lines; a failed line is one low-priority actionable line naming the card.
 - [x] Without a configured hook nothing runs and no event is written.
+- Red run (rework, 2026-12-22): `node --test test/card_hook_test.mjs` failed 7 of 17 tests in 5.27 s (5266 ms) before the fixes, including the splitter, bounded-output, spawn-failure and watch-failure cases.
 
 ### G3 - Running cards
 
 - [x] The worker writes `<run>/running-cards.txt` itself (one number per line, atomic): the union of the cards of tasks that are running or queued to run, and a card leaves when no such task names it.
 - [x] `watch --running-cards` keeps reading that same file.
+- Red run (rework, 2026-12-22): the same 5.27 s red run (5266 ms, 7 of 17 failing) failed the running-card union, `reconcileRun`, and no-card worker tests.
 
 ### G4 - Documentation
 
@@ -90,21 +92,22 @@ named here.
 - [x] The supervisor suite runs split into parallel parts; the doc and skill checks pass.
 - [x] Latest local `main` merged into the branch, focused tests rerun.
 - [x] Branch pushed to `gitlab`; `REPORT.md` written.
+- Rework (review 2026-12-22): run tests close their run from `t.after`; the four leaked test workers named in the review were verified as `__worker` processes of test-TMPDIR runs and stopped.
 
 ## Acceptance Criteria
 
-- [ ] Given a task with `cards: 171` and `role: writer`, when its attempt starts, then the hook receives `--event started --task <id> --role writer --card 171` once and the card event is in the journal.
-- [ ] Given a hook that hangs, when the attempt starts, then the task still launches, the hook is killed at the bound, and the worker keeps running.
-- [ ] Given no `--card-hook`, when a task with cards runs, then no hook process starts and no card event is journaled.
-- [ ] Given tasks running and queued with cards 3, 5 and 5, when the running set changes, then `running-cards.txt` holds each number once, sorted, and drops a card once no running or queued task names it.
-- [ ] Given a hook line `card 5: failed offline`, when `watch` reads the journal, then exactly one actionable line names card 5; success and unchanged lines print nothing.
-- [ ] No tracker name, status name, address, or token appears in repository text.
+- [x] Given a task with `cards: 171` and `role: writer`, when its attempt starts, then the hook receives `--event started --task <id> --role writer --card 171` once and the card event is in the journal.
+- [x] Given a hook that hangs, when the attempt starts, then the task still launches, the hook is killed at the bound, and the worker keeps running.
+- [x] Given no `--card-hook`, when a task with cards runs, then no hook process starts and no card event is journaled.
+- [x] Given tasks running and queued with cards 3, 5 and 5, when the running set changes, then `running-cards.txt` holds each number once, sorted, and drops a card once no running or queued task names it.
+- [x] Given a hook line `card 5: failed offline`, when `watch` reads the journal, then exactly one actionable line names card 5; success and unchanged lines print nothing.
+- [x] No tracker name, status name, address, or token appears in repository text.
 
 ## Definition of Done
 
-- [ ] Analyzer/checks: the supervisor suite, governance validation, plan numbers, the bundled-skills generator `--check` and its test, and `git diff --check`.
-- [ ] Owning documentation and `HELP` updated in the same change.
-- [ ] No attribution lines; branch pushed to `gitlab` only (local mode, no `gh`).
+- [x] Analyzer/checks: the supervisor suite, governance validation, plan numbers, the bundled-skills generator `--check` and its test, and `git diff --check`.
+- [x] Owning documentation and `HELP` updated in the same change.
+- [x] No attribution lines; branch pushed to `gitlab` only (local mode, no `gh`).
 
 ## Timing
 

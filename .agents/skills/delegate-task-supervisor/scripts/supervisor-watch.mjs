@@ -28,8 +28,13 @@ import {
   taskResultForView,
   writeJsonAtomic,
 } from './supervisor-core.mjs';
-import { TERMINAL_STATUSES, WATCH_EVENT_VERSION, isActionableEvent } from './supervisor-events.mjs';
-import { writeRunningCards } from './supervisor-cards.mjs';
+import {
+  TERMINAL_STATUSES,
+  WATCH_EVENT_VERSION,
+  cardHookFailureReason,
+  isActionableEvent,
+} from './supervisor-events.mjs';
+import { boundCardLine, writeRunningCards } from './supervisor-cards.mjs';
 import { buildWatchSummaries, formatRoute, parseSizeCaps } from './supervisor-summary.mjs';
 import { createExternalEvents, parseExternalSpec } from './supervisor-external.mjs';
 
@@ -371,20 +376,31 @@ function enrichWatchEvent(runDir, event) {
   };
   // A card hook reports one line per card. Success and unchanged lines stay
   // quiet; each failed line becomes its own low-priority actionable entry, so a
-  // two-card failure is two lines naming two cards instead of one blob.
+  // two-card failure is two lines naming two cards instead of one blob. A hook
+  // that could not start, timed out, or exited non-zero without a failed line
+  // still names every card it was asked to move, with the short cause.
   if (event.kind === 'card_hook') {
     const failed = Array.isArray(event.failed) ? event.failed : [];
-    if (failed.length === 0) {
+    const cause = cardHookFailureReason(event);
+    if (cause === null) {
       enriched.line = `${at ?? '[unknown time]'}  ${event.taskId ?? '?'}  card_hook`
-        + `  ${(event.lines ?? []).join('; ') || (event.error ? `error ${event.error}` : 'no output')}`;
+        + `  ${boundCardLine((event.lines ?? []).join('; ') || 'no output')}`;
       return enriched;
     }
-    return failed.map((line) => ({
-      ...enriched,
-      actionable: true,
-      cardHookLine: line,
-      line: `${at ?? '[unknown time]'}  ${event.taskId ?? '?'}  card_hook  ${line}`,
-    }));
+    const reported = failed.length > 0
+      ? failed
+      : (Array.isArray(event.cards) && event.cards.length > 0
+        ? event.cards.map((card) => `card ${card}: ${cause}`)
+        : [cause]);
+    return reported.map((line) => {
+      const bounded = boundCardLine(line);
+      return {
+        ...enriched,
+        actionable: true,
+        cardHookLine: bounded,
+        line: `${at ?? '[unknown time]'}  ${event.taskId ?? '?'}  card_hook  ${bounded}`,
+      };
+    });
   }
   if (!event.taskId) {
     // A dead supervisor is a run-level fact, so the line names the lost pid and

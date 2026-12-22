@@ -132,6 +132,10 @@ supervisor runs it once, without a shell, as:
 <command> --event started --task <task-id> --role <role> --card <n> [--card <n> ...]
 ```
 
+The command string splits on whitespace and quotes; a backslash is literal
+except `\"` and `\\` inside double quotes, so a Windows path passes through
+unchanged (quote a path that contains spaces).
+
 It is asynchronous: it never delays or fails the launch, it is bounded to 20
 seconds and to bounded output, and on timeout only its direct child is killed.
 The hook prints exactly one line per card - `card <n>: <old> -> <new>`,
@@ -139,7 +143,10 @@ The hook prints exactly one line per card - `card <n>: <old> -> <new>`,
 no card failed, 1 otherwise. The hook, not the supervisor, decides which status
 a role means; the supervisor knows no tracker, status name, or address. Its
 report is journaled as one `card_hook` event, and `watch` prints one actionable
-line per failed card. Without a configured hook nothing runs.
+line per failed card; a hook that cannot start, times out, or exits non-zero
+without a failed line still prints one actionable line per named card with the
+short cause. Collected lines are capped at 400 characters and the report at
+8 KiB. Without a configured hook nothing runs.
 
 ## Derived specs for review and test tasks
 

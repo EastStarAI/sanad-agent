@@ -87,6 +87,21 @@ export const WATCH_STATUSES = new Set([
 ]);
 
 /**
+ * The short failure cause of a `card_hook` event, or null when the hook
+ * succeeded. A hook stays actionable when its report has a failed card line,
+ * and also when it could not start, timed out, or exited non-zero without any
+ * failed line: an unreachable tracker must show one line, never silence.
+ */
+export function cardHookFailureReason(event) {
+  if (!event || event.kind !== 'card_hook') return null;
+  if (Array.isArray(event.failed) && event.failed.length > 0) return 'failed';
+  if (event.error) return `failed ${String(event.error)}`;
+  if (event.timedOut === true) return 'failed timeout';
+  if (Number.isInteger(event.exitCode) && event.exitCode !== 0) return `failed exit ${event.exitCode}`;
+  return null;
+}
+
+/**
  * True when a journal record deserves an orchestrator wake-up.
  *
  * The record shape is the supervisor journal: `to` is the resulting state or
@@ -97,9 +112,9 @@ export const WATCH_STATUSES = new Set([
 export function isActionableEvent(event) {
   if (!event || typeof event !== 'object') return false;
   if (event.kind === 'run_completed') return false;
-  // A card hook keeps success and unchanged lines quiet: only a failed card
-  // line is worth a coordinator's attention.
-  if (event.kind === 'card_hook') return Array.isArray(event.failed) && event.failed.length > 0;
+  // A card hook keeps success and unchanged lines quiet: only a failure is
+  // worth a coordinator's attention.
+  if (event.kind === 'card_hook') return cardHookFailureReason(event) !== null;
   if (event.kind && ACTIONABLE_KINDS.has(event.kind)) return true;
   return ACTIONABLE_STATUSES.has(event.to);
 }

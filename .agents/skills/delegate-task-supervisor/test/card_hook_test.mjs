@@ -12,6 +12,7 @@ import { fileURLToPath } from 'node:url';
 // line, the one-line-per-card report, the bounded asynchronous call, and the
 // running-card file `watch` reads.
 import {
+  CARD_HOOK_MAX_OUTPUT_BYTES,
   CARD_HOOK_TIMEOUT_MS,
   CARD_ROLES,
   cardHookArguments,
@@ -23,6 +24,7 @@ import {
   startCardHook,
   writeRunningCards,
 } from '../scripts/supervisor-cards.mjs';
+import { reconcileRun } from '../scripts/supervisor-watch.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SKILL = resolve(HERE, '..');
@@ -86,6 +88,23 @@ function processIsAlive(pid) {
   } catch {
     return false;
   }
+}
+
+// A failing assertion must never leave a detached worker behind: every run a
+// test starts is closed from `t.after`, and a cleanup timeout names the run.
+function closeRunAfter(t, runDir, env) {
+  t.after(() => {
+    try {
+      execFileSync(process.execPath, [SUPERVISOR, 'close', '--run', runDir, '--wait'], {
+        encoding: 'utf8',
+        env,
+        timeout: 10_000,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+    } catch (error) {
+      t.diagnostic(`run cleanup failed for ${runDir}: ${error.message}`);
+    }
+  });
 }
 
 // The hook command is one shell-free string: a path containing whitespace must
@@ -156,6 +175,27 @@ test('the hook command is split without a shell', () => {
   assert.deepEqual(splitHookCommand("hook 'one two'"), ['hook', 'one two']);
   // No expansion, no operators: they are ordinary argument text.
   assert.deepEqual(splitHookCommand('hook $HOME ; rm -rf /'), ['hook', '$HOME', ';', 'rm', '-rf', '/']);
+  // Windows paths: backslashes are literal except \" and \\ inside double quotes.
+  assert.deepEqual(splitHookCommand('C:\\tools\\hook.exe --x'), ['C:\\tools\\hook.exe', '--x']);
+  assert.deepEqual(
+    splitHookCommand('"C:\\Program Files\\Card Hook\\hook.exe" --event started'),
+    ['C:\\Program Files\\Card Hook\\hook.exe', '--event', 'started'],
+  );
+  assert.deepEqual(
+    splitHookCommand('"C:\\tools\\hook.exe" --quote "a\\"b" --slash "c\\\\d"'),
+    ['C:\\tools\\hook.exe', '--quote', 'a"b', '--slash', 'c\\d'],
+  );
+  assert.deepEqual(splitHookCommand("hook 'C:\\tools\\x'"), ['hook', 'C:\\tools\\x']);
+  // A path starting with two backslashes keeps both; inside double quotes a
+  // literal pair is written as an escaped pair.
+  assert.deepEqual(
+    splitHookCommand('\\\\server\\share\\hook.exe --x'),
+    ['\\\\server\\share\\hook.exe', '--x'],
+  );
+  assert.deepEqual(
+    splitHookCommand('"\\\\\\\\server\\share\\hook.exe" --x'),
+    ['\\\\server\\share\\hook.exe', '--x'],
+  );
   assert.throws(() => splitHookCommand('hook "unterminated'));
   assert.throws(() => splitHookCommand('   '));
 });
@@ -172,8 +212,8 @@ test('the argument line is the joint contract order', () => {
 });
 
 test('a hook report line is classified by its contract shape', () => {
-  assert.deepEqual(parseCardHookLine('card 5: To Do -> In Progress'), {
-    card: 5, outcome: 'moved', from: 'To Do', to: 'In Progress', line: 'card 5: To Do -> In Progress',
+  assert.deepEqual(parseCardHookLine('card 5: old state -> new state'), {
+    card: 5, outcome: 'moved', from: 'old state', to: 'new state', line: 'card 5: old state -> new state',
   });
   assert.equal(parseCardHookLine('card 5: unchanged already there').outcome, 'unchanged');
   assert.equal(parseCardHookLine('card 5: failed offline').outcome, 'failed');
@@ -199,6 +239,36 @@ test('the running-card file is the union of running and queued task cards', () =
   assert.equal(readFileSync(path, 'utf8'), '3\n5\n11\n');
   writeRunningCards(path, [{ id: 'a', status: 'completed', cards: [3, 5] }]);
   assert.equal(readFileSync(path, 'utf8'), '');
+  writeRunningCards(path, [{ id: 'a', status: 'cancelled', cards: [3] }]);
+  assert.equal(readFileSync(path, 'utf8'), '');
+
+  // A run that names no cards leaves an existing file untouched.
+  const handWritten = '# hand-written by coordinator\n42\n';
+  writeFileSync(path, handWritten, 'utf8');
+  assert.equal(writeRunningCards(path, [{ id: 'a', status: 'running' }]), null);
+  assert.equal(readFileSync(path, 'utf8'), handWritten);
+});
+
+test('reconcileRun leaves a no-card run hand-written running-card file untouched', () => {
+  const root = fixture('delegate-card-reconcile-nocard-test-');
+  const runDir = join(root, 'run');
+  mkdirSync(runDir, { recursive: true });
+  const cardsPath = join(runDir, 'running-cards.txt');
+  writeFileSync(cardsPath, '# hand-written by coordinator\n42\n', 'utf8');
+  writeFileSync(join(runDir, 'manifest.json'), JSON.stringify({
+    version: 'delegate-supervisor.v1',
+    runDir,
+    supervisorPid: 0,
+    status: 'running',
+    closed: false,
+    seq: 1,
+    maxConcurrency: 1,
+    active: 1,
+    tasks: { t1: { id: 't1', status: 'running', pid: 0 } },
+  }), 'utf8');
+  const outcome = reconcileRun(runDir);
+  assert.equal(outcome.changed, true);
+  assert.equal(readFileSync(cardsPath, 'utf8'), '# hand-written by coordinator\n42\n');
 });
 
 test('the hook call is asynchronous and bounded, and kills the direct child on timeout', async () => {
@@ -235,7 +305,7 @@ test('a hook whose inherited pipe outlives the child does not hold the worker', 
     // The grandchild inherits stdout; the hook itself exits at once.
     const grandchild = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 1500)'], {stdio: 'inherit'});
     grandchild.unref();
-    process.stdout.write('card 5: To Do -> In Progress\\n');
+    process.stdout.write('card 5: old state -> new state\\n');
     process.exit(0);
   `, 'utf8');
   const started = Date.now();
@@ -250,10 +320,56 @@ test('a hook whose inherited pipe outlives the child does not hold the worker', 
     });
   });
   assert.ok(Date.now() - started < 1_500, 'the inherited pipe must not hold the call open');
-  assert.deepEqual(outcome.lines, ['card 5: To Do -> In Progress']);
+  assert.deepEqual(outcome.lines, ['card 5: old state -> new state']);
 });
 
-test('a spec with cards requires a known role, and an unchanged spec keeps working', () => {
+test('a hook report is bounded by bytes and each line by 400 characters', async () => {
+  const root = fixture('delegate-card-hook-bound-test-');
+  const longLine = join(root, 'long-line-hook.mjs');
+  writeFileSync(longLine, `
+    process.stdout.write('card 5: failed ' + 'x'.repeat(200000) + '\\n');
+  `, 'utf8');
+  const longOutcome = await new Promise((resolvePromise) => {
+    startCardHook({
+      hook: hookCommand(process.execPath, longLine),
+      taskId: 't1',
+      role: 'writer',
+      cards: [5],
+      timeoutMs: CARD_HOOK_TIMEOUT_MS,
+      onDone: resolvePromise,
+    });
+  });
+  assert.equal(longOutcome.truncated, true);
+  assert.equal(longOutcome.lines.length, 1);
+  assert.ok(longOutcome.lines[0].length <= 400, `line has ${longOutcome.lines[0].length} characters`);
+  assert.ok(Buffer.byteLength(longOutcome.lines.join('\n'), 'utf8') <= CARD_HOOK_MAX_OUTPUT_BYTES);
+
+  const multi = join(root, 'multibyte-hook.mjs');
+  writeFileSync(multi, `
+    for (let index = 0; index < 60; index += 1) {
+      process.stdout.write('card ' + (index + 1) + ': failed ' + '\u{1F600}'.repeat(300) + '\\n');
+    }
+  `, 'utf8');
+  const multiOutcome = await new Promise((resolvePromise) => {
+    startCardHook({
+      hook: hookCommand(process.execPath, multi),
+      taskId: 't1',
+      role: 'writer',
+      cards: [5],
+      timeoutMs: CARD_HOOK_TIMEOUT_MS,
+      onDone: resolvePromise,
+    });
+  });
+  assert.equal(multiOutcome.truncated, true);
+  const bytes = Buffer.byteLength(multiOutcome.lines.join('\n'), 'utf8');
+  assert.ok(bytes <= CARD_HOOK_MAX_OUTPUT_BYTES, `report is ${bytes} bytes`);
+  assert.equal(multiOutcome.lines.some((line) => line.includes('\uFFFD')), false);
+  for (const line of multiOutcome.lines) {
+    assert.ok([...line].length <= 400, `line has ${[...line].length} characters`);
+  }
+});
+
+test('a spec with cards requires a known role, and an unchanged spec keeps working', async (t) => {
   const root = fixture('delegate-card-spec-test-');
   const env = { ...process.env, XDG_CONFIG_HOME: join(root, 'config') };
   const implementer = writeImplementer(root);
@@ -270,10 +386,10 @@ test('a spec with cards requires a known role, and an unchanged spec keeps worki
   const plain = writeTaskSpec(root, { implementer });
   const started = JSON.parse(runNode(SUPERVISOR, ['start', '--spec', plain, '--run-dir', runDir, '--verify-sec', '5'], env));
   assert.ok(started.supervisorPid > 0);
-  runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env);
+  closeRunAfter(t, runDir, env);
 });
 
-test('a real attempt start calls the configured hook once and keeps running-cards current', async () => {
+test('a real attempt start calls the configured hook once and keeps running-cards current', async (t) => {
   const root = fixture('delegate-card-hook-run-test-');
   const env = { ...process.env, XDG_CONFIG_HOME: join(root, 'config') };
   const implementer = writeImplementer(root, 600);
@@ -282,7 +398,7 @@ test('a real attempt start calls the configured hook once and keeps running-card
   writeFileSync(hook, `
     import {appendFileSync} from 'node:fs';
     appendFileSync(process.env.HOOK_LOG, JSON.stringify(process.argv.slice(2)) + '\\n');
-    process.stdout.write('card 3: To Do -> In Progress\\ncard 5: unchanged already there\\n');
+    process.stdout.write('card 3: old state -> new state\\ncard 5: unchanged already there\\n');
   `, 'utf8');
   const spec = writeTaskSpec(root, { cards: [3, 5], role: 'writer', implementer });
   const runDir = join(root, 'run');
@@ -291,6 +407,7 @@ test('a real attempt start calls the configured hook once and keeps running-card
     '--card-hook', hookCommand(process.execPath, hook), '--verify-sec', '5',
   ], { ...env, HOOK_LOG: hookLog }));
   assert.ok(started.supervisorPid > 0);
+  closeRunAfter(t, runDir, env);
   // The hook is run-level state of the manifest, not just a launch flag.
   assert.equal(JSON.parse(readFileSync(join(runDir, 'manifest.json'), 'utf8')).cardHook, hookCommand(process.execPath, hook));
 
@@ -302,7 +419,7 @@ test('a real attempt start calls the configured hook once and keeps running-card
   );
   assert.deepEqual(hookEvent.cards, [3, 5]);
   assert.equal(hookEvent.role, 'writer');
-  assert.deepEqual(hookEvent.lines, ['card 3: To Do -> In Progress', 'card 5: unchanged already there']);
+  assert.deepEqual(hookEvent.lines, ['card 3: old state -> new state', 'card 5: unchanged already there']);
   assert.deepEqual(hookEvent.failed, []);
 
   const calls = readFileSync(hookLog, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
@@ -328,19 +445,58 @@ test('a real attempt start calls the configured hook once and keeps running-card
   const brief = runNode(SUPERVISOR, ['status', '--run', runDir, '--brief'], env);
   assert.match(brief, /cards 3,5/);
   assert.match(brief, /role writer/);
-  runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env);
 });
 
-test('without a configured hook nothing runs and no card event is written', async () => {
+test('without a configured hook nothing runs and no card event is written', async (t) => {
   const root = fixture('delegate-card-no-hook-test-');
   const env = { ...process.env, XDG_CONFIG_HOME: join(root, 'config') };
   const implementer = writeImplementer(root, 200);
   const spec = writeTaskSpec(root, { cards: [3], role: 'writer', implementer });
   const runDir = join(root, 'run');
-  runNode(SUPERVISOR, ['start', '--spec', spec, '--run-dir', runDir, '--verify-sec', '5'], env);
+  const started = JSON.parse(runNode(SUPERVISOR, ['start', '--spec', spec, '--run-dir', runDir, '--verify-sec', '5'], env));
+  assert.ok(started.supervisorPid > 0);
+  closeRunAfter(t, runDir, env);
   await waitForCondition(() => readJournal(runDir).some((event) => event.to === 'completed'));
   assert.equal(readJournal(runDir).some((event) => event.kind === 'card_hook'), false);
-  runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env);
+});
+
+test('a worker run with no cards leaves an existing running-card file untouched', async (t) => {
+  const root = fixture('delegate-card-nocard-run-test-');
+  const env = { ...process.env, XDG_CONFIG_HOME: join(root, 'config') };
+  const implementer = writeImplementer(root, 200);
+  const spec = writeTaskSpec(root, { implementer });
+  const runDir = join(root, 'run');
+  mkdirSync(runDir, { recursive: true });
+  const cardsPath = join(runDir, 'running-cards.txt');
+  writeFileSync(cardsPath, '# hand-written by coordinator\n42\n', 'utf8');
+  const started = JSON.parse(runNode(SUPERVISOR, ['start', '--spec', spec, '--run-dir', runDir, '--verify-sec', '5'], env));
+  assert.ok(started.supervisorPid > 0);
+  closeRunAfter(t, runDir, env);
+  await waitForCondition(() => readJournal(runDir).some((event) => event.to === 'completed'));
+  assert.equal(readFileSync(cardsPath, 'utf8'), '# hand-written by coordinator\n42\n');
+});
+
+test('a hook that cannot start is one actionable line naming the card', async (t) => {
+  const root = fixture('delegate-card-hook-spawn-test-');
+  const env = { ...process.env, XDG_CONFIG_HOME: join(root, 'config') };
+  const implementer = writeImplementer(root, 300);
+  const spec = writeTaskSpec(root, { cards: [9], role: 'writer', implementer });
+  const runDir = join(root, 'run');
+  const started = JSON.parse(runNode(SUPERVISOR, [
+    'start', '--spec', spec, '--run-dir', runDir,
+    '--card-hook', join(root, 'no-such-hook'), '--verify-sec', '5',
+  ], env));
+  assert.ok(started.supervisorPid > 0);
+  closeRunAfter(t, runDir, env);
+  const hookEvent = await waitForCondition(() => readJournal(runDir).find((event) => event.kind === 'card_hook'));
+  assert.match(hookEvent.error, /ENOENT/);
+  await waitForCondition(() => readJournal(runDir).some((event) => event.to === 'completed'));
+  const output = runNode(WATCH, ['watch', '--run', runDir, '--cursor', join(root, 'cursor.json'), '--once', '--json'], env);
+  const entries = output.split('\n').filter(Boolean).map((line) => JSON.parse(line))
+    .filter((entry) => entry.kind === 'card_hook');
+  assert.equal(entries.length, 1);
+  assert.match(entries[0].cardHookLine, /^card 9: failed spawn .*ENOENT$/);
+  assert.equal(entries[0].actionable, true);
 });
 
 test('watch stays quiet on success and prints one actionable line per failed card', () => {
@@ -360,7 +516,7 @@ test('watch stays quiet on success and prints one actionable line per failed car
   }), 'utf8');
   const at = new Date().toISOString();
   const records = [
-    { seq: 1, taskId: 't1', kind: 'card_hook', to: 'card_hook', at, lines: ['card 5: To Do -> In Progress'], failed: [] },
+    { seq: 1, taskId: 't1', kind: 'card_hook', to: 'card_hook', at, lines: ['card 5: old state -> new state'], failed: [] },
     { seq: 2, taskId: 't1', kind: 'card_hook', to: 'card_hook', at, lines: ['card 6: unchanged done'], failed: [] },
     { seq: 3, taskId: 't2', kind: 'card_hook', to: 'card_hook', at, lines: ['card 7: failed offline'], failed: ['card 7: failed offline'] },
   ];
@@ -371,4 +527,49 @@ test('watch stays quiet on success and prints one actionable line per failed car
   assert.equal(entries[0].cardHookLine, 'card 7: failed offline');
   assert.match(entries[0].line, /card 7: failed offline/);
   assert.equal(entries[0].actionable, true);
+});
+
+test('watch names every card when a hook fails without a failed line', () => {
+  const root = fixture('delegate-card-watch-failure-test-');
+  const runDir = join(root, 'run');
+  mkdirSync(runDir, { recursive: true });
+  writeFileSync(join(runDir, 'manifest.json'), JSON.stringify({
+    version: 'delegate-supervisor.v1',
+    runDir,
+    supervisorPid: process.pid,
+    status: 'running',
+    closed: false,
+    seq: 5,
+    maxConcurrency: 1,
+    active: 1,
+    tasks: {},
+  }), 'utf8');
+  const at = new Date().toISOString();
+  const longReason = 'card 9: failed ' + 'y'.repeat(800);
+  const records = [
+    { seq: 1, taskId: 't1', kind: 'card_hook', to: 'card_hook', at, cards: [9], role: 'writer',
+      exitCode: null, timedOut: false, lines: [], failed: [], error: 'spawn /nonexistent/hook-xyz ENOENT' },
+    { seq: 2, taskId: 't2', kind: 'card_hook', to: 'card_hook', at, cards: [4, 6], role: 'tester',
+      exitCode: null, timedOut: true, lines: [], failed: [] },
+    { seq: 3, taskId: 't3', kind: 'card_hook', to: 'card_hook', at, cards: [8], role: 'reviewer',
+      exitCode: 2, timedOut: false, lines: [], failed: [] },
+    { seq: 4, taskId: 't4', kind: 'card_hook', to: 'card_hook', at, cards: [2], role: 'writer',
+      exitCode: 0, timedOut: false, lines: ['card 2: unchanged already there'], failed: [] },
+    { seq: 5, taskId: 't5', kind: 'card_hook', to: 'card_hook', at, cards: [9], role: 'writer',
+      exitCode: 1, timedOut: false, lines: [longReason], failed: [longReason] },
+  ];
+  writeFileSync(join(runDir, 'events.jsonl'), records.map((record) => JSON.stringify(record)).join('\n') + '\n', 'utf8');
+  const output = runNode(WATCH, ['watch', '--run', runDir, '--cursor', join(root, 'cursor.json'), '--once', '--json']);
+  const entries = output.split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const lines = entries.map((entry) => entry.cardHookLine);
+  assert.equal(entries.every((entry) => entry.actionable === true), true);
+  assert.equal(lines.filter((line) => line.startsWith('card 9: failed spawn /nonexistent/hook-xyz ENOENT')).length, 1);
+  assert.equal(lines.filter((line) => line === 'card 4: failed timeout').length, 1);
+  assert.equal(lines.filter((line) => line === 'card 6: failed timeout').length, 1);
+  assert.equal(lines.filter((line) => line === 'card 8: failed exit 2').length, 1);
+  assert.equal(entries.length, 5);
+  const longEntry = entries.find((entry) => entry.taskId === 't5');
+  assert.ok(longEntry);
+  assert.ok(longEntry.cardHookLine.length <= 400, `line has ${longEntry.cardHookLine.length} characters`);
+  assert.ok(longEntry.line.length <= 480, `watch line has ${longEntry.line.length} characters`);
 });
