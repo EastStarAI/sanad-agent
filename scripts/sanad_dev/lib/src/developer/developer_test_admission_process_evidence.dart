@@ -100,45 +100,6 @@ Future<TestAdmissionProcessState> probeTestAdmissionEscapedWork(
   return TestAdmissionProcessState.ambiguous;
 }
 
-typedef _KillNative = Int32 Function(Int32 pid, Int32 signal);
-typedef _KillDart = int Function(int pid, int signal);
-
-_KillDart? _killProbe;
-bool _killProbeResolved = false;
-
-/// Resolves `kill(2)` once so liveness checks are a syscall, not a process.
-_KillDart? _resolveKillProbe() {
-  if (!_killProbeResolved) {
-    _killProbeResolved = true;
-    if (Platform.isMacOS || Platform.isLinux) {
-      try {
-        _killProbe = DynamicLibrary.process()
-            .lookupFunction<_KillNative, _KillDart>('kill');
-      } on Object {
-        _killProbe = null;
-      }
-    }
-  }
-  return _killProbe;
-}
-
-/// True while [target] is a live process.
-///
-/// The CLI polls this every 50 ms while a holder runs, so POSIX uses the
-/// signal-0 syscall directly and only falls back to the `kill` command when the
-/// symbol is unavailable.
-bool sharedTestRunnerProcessAlive(int target) {
-  if (target <= 0) return false;
-  final probe = _resolveKillProbe();
-  if (probe != null) return probe(target, 0) == 0;
-  try {
-    final result = Process.runSync('kill', ['-0', '$target']);
-    return result.exitCode == 0;
-  } on Object {
-    return false;
-  }
-}
-
 /// Default probe: `kill -0` on the pid or the negated process-group id.
 TestAdmissionProcessState probeTestAdmissionProcess(
   int target, {

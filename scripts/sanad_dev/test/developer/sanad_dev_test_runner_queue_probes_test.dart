@@ -539,32 +539,55 @@ exec '${helper.value}' "\$@"
       ];
       try {
         await _waitForRunnerStatus(fixture.stateRoot, 'waiting');
+        final holderPid = await _holderPidFor(fixture.stateRoot);
+        expect(holderPid, isNotNull, reason: 'the holder must be running');
+        expect(sharedTestRunnerProcessAlive(holderPid!), isTrue);
         await counter.writeAsString('');
-        final started = DateTime.now();
+        final clock = Stopwatch()..start();
         await Future<void>.delayed(const Duration(seconds: 3));
-        final elapsed = DateTime.now().difference(started);
+        clock.stop();
+        // Both ends of the window must be the same live, waiting run.
+        await _waitForRunnerStatus(fixture.stateRoot, 'waiting');
+        expect(sharedTestRunnerProcessAlive(holderPid), isTrue);
         final spawned = (await counter.readAsString()).length;
-        final perMinute = spawned * 60000 ~/ elapsed.inMilliseconds;
+        final perMinute = spawned * 60000 ~/ clock.elapsedMilliseconds;
         expect(
           perMinute,
           lessThanOrEqualTo(240),
           reason:
               'a waiting run spawned $spawned helpers in '
-              '${elapsed.inMilliseconds}ms',
+              '${clock.elapsedMilliseconds}ms',
         );
       } finally {
         await slot!.release();
         process.kill();
         await Future.wait(drained);
-        await process.exitCode;
-        await _waitForRunnerIdle(fixture.stateRoot);
+        await process.exitCode.timeout(const Duration(seconds: 10));
       }
+      expect(
+        await _waitForRunnerIdle(fixture.stateRoot),
+        isTrue,
+        reason: 'the bounded wait left a holder request behind',
+      );
     }, skip: Platform.isWindows);
   });
 }
 
+/// Pid of the holder serving [stateRoot], or null when it is not running.
+Future<int?> _holderPidFor(String stateRoot) async {
+  final listing = await Process.run('ps', ['-axo', 'pid=,command=']);
+  if (listing.exitCode != 0) return null;
+  for (final line in listing.stdout.toString().split('\n')) {
+    if (!line.contains('__test-runner-holder') || !line.contains(stateRoot)) {
+      continue;
+    }
+    return int.tryParse(line.trim().split(RegExp(r'\s+')).first);
+  }
+  return null;
+}
+
 /// Waits until no holder request remains under [stateRoot].
-Future<void> _waitForRunnerIdle(String stateRoot) async {
+Future<bool> _waitForRunnerIdle(String stateRoot) async {
   final active = Directory(p.join(stateRoot, 'active'));
   final deadline = DateTime.now().add(const Duration(seconds: 20));
   while (DateTime.now().isBefore(deadline)) {
@@ -572,10 +595,11 @@ Future<void> _waitForRunnerIdle(String stateRoot) async {
         active.listSync().whereType<File>().every(
           (file) => !file.path.endsWith('.request.json'),
         )) {
-      return;
+      return true;
     }
     await Future<void>.delayed(const Duration(milliseconds: 100));
   }
+  return false;
 }
 
 /// Waits for any status document in [state] under [stateRoot].
