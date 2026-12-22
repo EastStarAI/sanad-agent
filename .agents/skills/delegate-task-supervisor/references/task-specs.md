@@ -78,7 +78,9 @@ For source development, use `command: "fvm"`, `args: ["dart", "run", "agent/bin/
 }
 ```
 
-The relay path comes from the installed `claude-delegate` skill, whose flags (`--read-only`, `--session`, `--resume-last`, `--max-turns`, `--max-budget-usd`) are forwarded unchanged. The supervisor validates only `--brief`, `--cd`, and `--out-dir`; with `--out-dir` declared, `resultPath` and `timelinePath` default to that directory's `result.json` and `events.jsonl`, so the observed artifacts match what the relay writes. `implementer: "claude"` is never a Sanad task: `home`, `sourceRoot`, the session pin, and the daemon-turn follow stay Sanad-only, and the Claude Code session id is remembered in the workspace registry for a later `--session <id>` continuation. Claude tasks also require the `claude` CLI to be authenticated (`claude auth status`).
+The relay path comes from the installed `claude-delegate` skill, whose flags (`--read-only`, `--session`, `--resume-last`, `--max-turns`, `--max-budget-usd`) are forwarded unchanged. The supervisor validates only `--brief`, `--cd`, and `--out-dir`; with `--out-dir` declared, `resultPath` and `timelinePath` default to that directory's `result.json` and `events.jsonl`, so the observed artifacts match what the relay writes. `implementer: "claude"` is never a Sanad task: `home` only locates role skills,
+and `sourceRoot`, the session pin, and the daemon-turn follow stay Sanad-only;
+the Claude Code session id is remembered in the workspace registry for a later `--session <id>` continuation. Claude tasks also require the `claude` CLI to be authenticated (`claude auth status`).
 
 ### Remote Sanad (`sanad-client`) Specification Example:
 
@@ -110,7 +112,9 @@ Device ids, remote workspace ids, and remote execution roots describe the target
 
 Remote tasks are streamed rather than file-tailed: the supervisor spawns them with stdin closed (`sanad-client` waits for stdin EOF), mirrors the relayed streams into the run directory, journals lifecycle events live, and captures the terminal `--json` envelope from stdout into `resultPath` (default `<run-dir>/<task-id>.result.json`). The observed timeline is the task's stdout log. Exit codes map to supervisor states instead of the generic success/failure split: `0` completed, `124` timeout, `130` cancelled, `69` blocked (`cause: client_unavailable`), `77` blocked (`cause: client_cli_disabled`), and exit `0` without an envelope `incomplete` (`cause: missing_result_envelope`), so a closed control socket never reads as success. The relay window is the relayed command's `--timeout` plus 30 seconds (300 seconds without one), so set `--timeout` to the expected run length; a run that outlives the window reports `timeout`.
 
-A Sanad task running against a managed custom Home must declare `home: "<absolute-sanad-home>"`. The supervisor validates the path (absolute, existing directory), injects `--home` into the worker invocation, and spawns the worker with `SANAD_HOME` set to that Home and any inherited `SANAD_STATE_HOME` removed, so a detached worker and everything it starts never fall back to the caller's or the default Home (observed standalone/exit 78 and a migrated default Home). Declaring `--home` inside `args` is rejected as ambiguous, and `home` is valid only for Sanad tasks. Secrets and tokens never belong in `home`, briefs, arguments, or specs.
+A Sanad task running against a managed custom Home must declare `home: "<absolute-sanad-home>"`. The supervisor validates the path (absolute, existing directory), injects `--home` into the worker invocation, and spawns the worker with `SANAD_HOME` set to that Home and any inherited `SANAD_STATE_HOME` removed, so a detached worker and everything it starts never fall back to the caller's or the default Home (observed standalone/exit 78 and a migrated default Home). Declaring `--home` inside `args` is rejected as ambiguous. `home` is valid for
+Sanad tasks and, as the role-skills root only, for the relay implementers
+(`agy`, `opencode`, `claude`). Secrets and tokens never belong in `home`, briefs, arguments, or specs.
 
 ## Cards, roles, and the card hook
 
@@ -131,8 +135,10 @@ before it enters the run - at `start`, and at `add`/`enqueue --spec` for a live
 run. The table is read once per submission, and only when a submitted task names
 a role. Skill ids are the backticked names in that role's row, second cell; each
 resolves to `<workspace>/.agents/skills/<id>/SKILL.md`, or to
-`<task home>/skills/<id>/SKILL.md` when the task declares `home`. The row must
-also agree with the union of the `roles` records in `agent/skill_roles.json` and
+`<task home>/skills/<id>/SKILL.md` when the task declares `home`. A relay task
+(`agy`, `opencode`, `claude`) may declare `home` only for this lookup: it has no
+managed Home of its own, so the Home is never injected as `--home` and never
+exported as `SANAD_HOME`. The row must also agree with the union of the `roles` records in `agent/skill_roles.json` and
 `agent/external_skills.json` when the workspace repository has either file.
 Every manifest entry needs a nonblank id and a nonempty list of role names; a
 malformed entry is refused, never skipped.
@@ -153,11 +159,12 @@ Before any other step load every skill below (skill_load, or read the file when 
 
 A brief without the exact final block is refused with the block to append as
 one JSON-escaped string. The intake check assumes the brief and skill
-installations stay unchanged until launch. A remote
-`sanad-client` task cannot receive role skills - the paths are resolved on the
-caller's machine and the target agent may not see them - and an implementer whose
-brief the supervisor cannot read (`opencode`, `agy`, `antigravity`) is refused
-too; both with one actionable line.
+installations stay unchanged until launch. A relay task's brief is its
+`--brief` argument (`agy`, `opencode`, `claude`); a Sanad task's is
+`--brief-file`. A remote `sanad-client` task cannot receive role skills - the
+paths are resolved on the caller's machine and the target agent may not see
+them - and an implementer whose brief the supervisor cannot read
+(`antigravity`) is refused too; both with one actionable line.
 
 `continue` is out of scope: it cannot change the role and does not re-run the
 intake check, so it adds nothing, after a compaction or with `--new-session`.

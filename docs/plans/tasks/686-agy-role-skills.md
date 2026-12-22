@@ -67,8 +67,8 @@ for a Sanad task.
 
 ### G3 - Docs and bundle
 
-- [ ] `references/task-specs.md` owns the relay brief and Home rule.
-- [ ] Bundled skills regenerated with `fvm dart run tool/generate_bundled_skills.dart`; bundle tests pass.
+- [x] `references/task-specs.md` owns the relay brief and Home rule (Role skills, the `home` paragraph, and the Claude paragraph).
+- [x] Bundled skills regenerated with `fvm dart run tool/generate_bundled_skills.dart`; `bundled_skill_manager_test.dart` passes (11 passed, 3.4s).
 
 ### G4 - Verification and delivery
 
