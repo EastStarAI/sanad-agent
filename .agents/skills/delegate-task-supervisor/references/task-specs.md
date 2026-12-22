@@ -128,29 +128,40 @@ shows them when present.
 When the run was started with `--roles-file <path>` (the coordinator's checklist
 file), every task that names a `role` is checked against the `### Roles` table
 before it enters the run - at `start`, and at `add`/`enqueue --spec` for a live
-run. The table is read once per submission. Skill ids are the backticked names in
-that role's row, second cell; each resolves to
-`<workspace>/.agents/skills/<id>/SKILL.md`, or to `<task home>/skills/<id>/SKILL.md`
-when the task declares `home`. The row must also agree with the union of the
-`roles` records in `agent/skill_roles.json` and `agent/external_skills.json` when
-the workspace repository has either file.
+run. The table is read once per submission, and only when a submitted task names
+a role. Skill ids are the backticked names in that role's row, second cell; each
+resolves to `<workspace>/.agents/skills/<id>/SKILL.md`, or to
+`<task home>/skills/<id>/SKILL.md` when the task declares `home`. The row must
+also agree with the union of the `roles` records in `agent/skill_roles.json` and
+`agent/external_skills.json` when the workspace repository has either file.
+Every manifest entry needs a nonblank id and a nonempty list of role names; a
+malformed entry is refused, never skipped.
 
 The spec is refused with one line when the role has no row, a listed skill is
-not installed, or the row differs from the manifests. A remote `sanad-client`
-task cannot receive role skills - the paths are resolved on the caller's machine
-and the target agent may not see them - so it is refused when it names a role
-under a run with the option. On success the sorted list is recorded as
-`roleSkills` on the task and, only after the whole batch is admitted, written
-into the brief the supervisor owns (Sanad and Claude tasks) as
-`## Skills for this role (<role>)`: the directive to load every skill before any
-other step, follow it, and name the loaded skills in the report, then one
-`- <id>: <path>` line per skill. A retry of the same spec replaces that section
-instead of duplicating it. Without `--roles-file`, or without a role, nothing is
-read or written.
+not installed, the row differs from the manifests, or an entry is malformed.
 
-`continue` does not add the list: not for a new attempt, not after a compaction,
-and not with `--new-session`. The delta brief keeps what the caller writes;
-re-injecting it is a listed follow-up.
+**The supervisor never writes a caller's brief.** The coordinator appends the
+canonical load-first block below as the last thing in the brief, with one
+`- <id>: <path>` line per skill, sorted by ID. The block must match on complete
+lines; CRLF and a trailing newline are allowed.
+
+```text
+## Skills for this role (<role>)
+Before any other step load every skill below (skill_load, or read the file when it is not listed) and follow it. Name the loaded skills in the report.
+- <id>: <path>
+```
+
+A brief without the exact final block is refused with the block to append as
+one JSON-escaped string. The intake check assumes the brief and skill
+installations stay unchanged until launch. A remote
+`sanad-client` task cannot receive role skills - the paths are resolved on the
+caller's machine and the target agent may not see them - and an implementer whose
+brief the supervisor cannot read (`opencode`, `agy`, `antigravity`) is refused
+too; both with one actionable line.
+
+`continue` is out of scope: it cannot change the role and does not re-run the
+intake check, so it adds nothing, after a compaction or with `--new-session`.
+Without `--roles-file`, or without a role, nothing is read or checked.
 
 The hook is run-level, configured once at `start --card-hook <command>` and
 stored in the run manifest, so a restarted worker keeps it. At every real

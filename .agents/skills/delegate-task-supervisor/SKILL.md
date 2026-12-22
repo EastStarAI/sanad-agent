@@ -90,7 +90,7 @@ node "<skill-dir>/scripts/supervisor.mjs" start \
   [--roles-file <absolute-checklist-file>]
 ```
 
-The optional `--roles-file` names the coordinator's checklist file: every task that declares a `role` is checked against its `### Roles` row before it enters the run, and the resolved list is written into the brief. The full contract - resolution, refusals, and the remote boundary - is in [references/task-specs.md](references/task-specs.md#role-skills). Without the option nothing changes.
+The optional `--roles-file` names the coordinator's checklist file: every task that declares a `role` is checked read-only against its `### Roles` row and against the load-first block its brief must already carry; the supervisor refuses a brief without it and never writes one. The full contract - resolution, refusals, the exact block, and the remote boundary - is in [references/task-specs.md](references/task-specs.md#role-skills). Without the option nothing changes.
 
 The command returns after the detached supervisor publishes a startup handshake. Record its JSON output (`runDir`, `supervisorPid`, and `cursor`). One supervisor runs per user: while another live supervisor holds the per-user seat (`<configRoot>/delegate-task-supervisor/supervisor-seat.json`), `start` refuses with that pid and run directory and a non-zero exit, and replaces a stale dead-pid record silently; run-scoped commands (`add`, `enqueue`, `status`, `steer`, `watch`) never consult the seat. Artifacts remain outside the source workspace so relay bookkeeping does not dirty the repository. On Windows a missing Explorer-broker handshake is a launch failure, never a reported running task, because the broker keeps an Agent-owned kill-on-close Job from terminating the supervisor.
 

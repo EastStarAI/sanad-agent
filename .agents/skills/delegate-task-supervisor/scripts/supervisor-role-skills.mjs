@@ -1,14 +1,14 @@
 // Role skills: the agreed roles table is the source of the skills a role loads.
-// The brief is the only channel the agent reads, so the list is written there
-// once, after the whole batch is admitted; manifest agreement is checked here
-// instead of by each caller. Without the roles file nothing here is called.
+// The coordinator writes the role's load-first block into the brief; the
+// supervisor only checks it and refuses a brief without it, so it never writes
+// a caller's file. Manifest agreement is checked here instead of by each
+// caller. Without the roles file nothing here is called.
 
 import { readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-import { writeTextAtomic } from './supervisor-core.mjs';
-
-export const ROLE_SKILLS_HEADING = '## Skills for this role';
+const ROLE_SKILLS_HEADING = '## Skills for this role';
+const ROLE_SKILLS_DIRECTIVE = 'Before any other step load every skill below (skill_load, or read the file when it is not listed) and follow it. Name the loaded skills in the report.';
 // Either may be absent outside Sanad: agreement is checked only when one exists.
 const ROLE_MANIFESTS = ['agent/skill_roles.json', 'agent/external_skills.json'];
 
@@ -64,6 +64,16 @@ function installedSkill(id, workspace, home) {
   return null;
 }
 
+// One predicate for every manifest entry: a nonblank string id and a nonempty
+// list of nonblank role names. A malformed entry is refused, never skipped:
+// skipping it could hide an id from the union and falsely pass parity.
+function roleEntry(skill) {
+  if (typeof skill?.id !== 'string' || skill.id.trim() === '') return null;
+  if (!Array.isArray(skill.roles) || skill.roles.length === 0) return null;
+  if (!skill.roles.every((role) => typeof role === 'string' && role.trim() !== '')) return null;
+  return { id: skill.id, roles: skill.roles.map(normalizeRoleName) };
+}
+
 // The union of the `roles` records naming this role, or null when the
 // repository has neither manifest. A malformed shape is an error, never a
 // crash: the one-line refusal is the contract.
@@ -81,11 +91,13 @@ function manifestRoleSkills(workspace, role) {
     }
     found = true;
     if (!Array.isArray(data?.skills)) return { error: `${relative} must contain a skills array` };
-    for (const skill of data.skills) {
-      if (skill?.roles != null && !Array.isArray(skill.roles)) {
-        return { error: `${relative} has a non-list roles record for ${skill?.id ?? 'a skill'}` };
+    for (const raw of data.skills) {
+      const entry = roleEntry(raw);
+      if (!entry) {
+        const named = typeof raw?.id === 'string' ? ` for ${raw.id}` : '';
+        return { error: `${relative} has a malformed entry${named}: need a nonblank id and a nonempty list of role names` };
       }
-      if (skill?.id && (skill.roles ?? []).map(normalizeRoleName).includes(wanted)) ids.add(skill.id);
+      if (entry.roles.includes(wanted)) ids.add(entry.id);
     }
   }
   return found ? { ids: [...ids].sort() } : null;
@@ -125,40 +137,18 @@ export function resolveRoleSkills({ role, workspace, home = null, rows }) {
   return { skills };
 }
 
-/** The brief section: the list first, then the directive to load and report it. */
-export function roleSkillsSection(role, skills) {
+/** The canonical block the coordinator writes into a brief. */
+function roleSkillsBlock(role, skills) {
   return [
     `${ROLE_SKILLS_HEADING} (${role})`,
-    'Before any other step load every skill below (skill_load, or read the file when it is not listed) and follow it. Name the loaded skills in the report.',
+    ROLE_SKILLS_DIRECTIVE,
     ...skills.map(({ id, path }) => `- ${id}: ${path}`),
   ].join('\n');
 }
 
-// Replaces the section an earlier attempt wrote (heading to the next top-level
-// heading) or appends it. Pure, so idempotence is testable without a file.
-export function withRoleSkills(brief, role, skills) {
-  const text = String(brief);
-  const section = roleSkillsSection(role, skills);
-  const lines = text.split('\n');
-  const start = lines.findIndex((line) => line.startsWith(`${ROLE_SKILLS_HEADING} (`));
-  if (start === -1) return `${text.replace(/\s*$/, '')}\n\n${section}\n`;
-  let end = lines.length;
-  for (let index = start + 1; index < lines.length; index += 1) {
-    if (/^##\s/.test(lines[index])) {
-      end = index;
-      break;
-    }
-  }
-  const merged = [...lines.slice(0, start), ...section.split('\n')];
-  if (end < lines.length) merged.push('', ...lines.slice(end));
-  return `${merged.join('\n').replace(/\s*$/, '')}\n`;
-}
-
-/** Writes the section into the brief; returns false when it was already current. */
-export function writeRoleSkills(briefPath, role, skills) {
-  const before = readFileSync(briefPath, 'utf8');
-  const after = withRoleSkills(before, role, skills);
-  if (after === before) return false;
-  writeTextAtomic(briefPath, after);
-  return true;
+/** The exact block to append, or null if it already ends the brief on complete lines. */
+export function missingRoleSkillsBlock(brief, role, skills) {
+  const block = roleSkillsBlock(role, skills);
+  const text = String(brief ?? '').replace(/\r\n/g, '\n').replace(/\n+$/, '');
+  return `\n${text}`.endsWith(`\n${block}`) ? null : block;
 }

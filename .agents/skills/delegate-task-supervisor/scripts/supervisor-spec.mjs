@@ -15,14 +15,14 @@ import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
 import { effectiveTaskArgs, fail, getArgValue } from './supervisor-core.mjs';
 import { normalizeCards, normalizeRole } from './supervisor-cards.mjs';
 import { canonicalWorkspace, identityFor } from './supervisor-registry.mjs';
-import { parseRolesTable, resolveRoleSkills, writeRoleSkills } from './supervisor-role-skills.mjs';
+import { missingRoleSkillsBlock, parseRolesTable, resolveRoleSkills } from './supervisor-role-skills.mjs';
 
 const SUPPORTED_IMPLEMENTERS = new Set(['opencode', 'agy', 'antigravity', 'sanad', 'claude']);
 export const SANAD_CLIENT_COMMAND = /^sanad-client(\.(exe|cmd|bat))?$/;
 const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 const SHELL_META = /[|;&<>$`]/;
 const WINDOWS_BATCH_META = /[|;&<>$`%^!]/;
-function validateTask(item, existingIds = new Set(), runContext = {}) {
+function validateTask(item, existingIds = new Set()) {
   if (!item || typeof item !== 'object') fail('each task must be an object');
   if (!TASK_ID.test(item.id || '')) fail(`invalid task id: ${item.id}`);
   if (existingIds.has(item.id)) fail(`duplicate task id: ${item.id}`);
@@ -361,22 +361,6 @@ function validateTask(item, existingIds = new Set(), runContext = {}) {
     }
   }
 
-  // The role's agreed skills: when the run names the coordinator's checklist,
-  // every role task is resolved against its roles table and refused when the
-  // row cannot be honoured. Validation stays read-only: the list is recorded on
-  // the task and written into its brief by validateSpec after the whole batch
-  // is admitted.
-  let roleSkills = null;
-  if (role && runContext.roleRows) {
-    if (remoteDevice != null) {
-      fail(`task ${item.id} is remote: role skills are resolved on the caller's machine and are not supported for a sanad-client task; drop the role or the run's --roles-file`);
-    }
-    const home = customHome != null ? resolve(customHome) : null;
-    const resolved = resolveRoleSkills({ role, workspace, home, rows: runContext.roleRows });
-    if (resolved.error) fail(`task ${item.id} ${resolved.error}`);
-    roleSkills = resolved.skills;
-  }
-
   return {
     id: item.id,
     implementer: item.implementer,
@@ -384,8 +368,6 @@ function validateTask(item, existingIds = new Set(), runContext = {}) {
     // The card hook's inputs: forwarded verbatim, never interpreted here.
     cards,
     role,
-    // Resolved from the roles table when the run names one; omitted otherwise.
-    ...(roleSkills ? { roleSkills } : {}),
     sourceRoot: item.sourceRoot != null ? resolve(item.sourceRoot) : null,
     home: customHome != null ? resolve(customHome) : null,
     spawnCwd,
@@ -418,9 +400,10 @@ export function validateSpec(raw, existingTasks = null, runContext = {}) {
   if (!raw || !Array.isArray(raw.tasks)) {
     fail('spec must contain a tasks array');
   }
-  // The table is read and parsed once per intake, never once per task.
+  // The table is read and parsed once per submission, and only when a task
+  // names a role: a role-less submission reads nothing.
   let roleRows = null;
-  if (runContext.rolesFile) {
+  if (runContext.rolesFile && raw.tasks.some((item) => item?.role != null)) {
     try {
       roleRows = parseRolesTable(readFileSync(runContext.rolesFile, 'utf8'));
     } catch (error) {
@@ -430,7 +413,7 @@ export function validateSpec(raw, existingTasks = null, runContext = {}) {
   const owners = new Map(Object.entries(existingTasks ?? {}));
   const ids = new Set(owners.keys());
   const tasks = raw.tasks.map((item) => {
-    const task = validateTask(item, ids, { roleRows });
+    const task = validateTask(item, ids);
     // A delta added to a run is where a copied spec bites: every task-specific
     // path must be reset. A whole `start` spec is composed deliberately (and
     // may share one checkout), so the guard applies only when a run already
@@ -442,16 +425,30 @@ export function validateSpec(raw, existingTasks = null, runContext = {}) {
     ids.add(task.id);
     return task;
   });
-  // Admission is complete: only now may a brief change, so a rejected
-  // submission (a later invalid task, or a path already owned by another task)
-  // leaves every brief byte for byte unchanged. The write replaces the
-  // generated section, so a retried submission stays idempotent.
-  for (const task of tasks) {
-    if (!task.roleSkills || !task.briefPath) continue;
-    try {
-      writeRoleSkills(task.briefPath, task.role, task.roleSkills);
-    } catch (error) {
-      fail(`task ${task.id} cannot write its role skills into the brief: ${error.message}`);
+  // Admission is complete and this stays read-only: the caller's brief must
+  // already carry its role's load-first block, and the supervisor never writes
+  // one. A refusal leaves every brief byte for byte unchanged.
+  if (roleRows) {
+    for (const task of tasks) {
+      if (!task.role) continue;
+      if (task.remote) {
+        fail(`task ${task.id} is remote: role skills are resolved on the caller's machine and are not supported for a sanad-client task; drop the role or the run's --roles-file`);
+      }
+      if (!task.briefPath) {
+        fail(`task ${task.id} ${task.implementer} task has no readable brief: role skills cannot be checked; drop the role or the run's --roles-file`);
+      }
+      const resolved = resolveRoleSkills({ role: task.role, workspace: task.workspace, home: task.home, rows: roleRows });
+      if (resolved.error) fail(`task ${task.id} ${resolved.error}`);
+      let brief;
+      try {
+        brief = readFileSync(task.briefPath, 'utf8');
+      } catch (error) {
+        fail(`task ${task.id} cannot read its brief ${task.briefPath}: ${error.message}`);
+      }
+      const missing = missingRoleSkillsBlock(brief, task.role, resolved.skills);
+      if (missing) {
+        fail(`task ${task.id} brief is missing the load-first block for role ${task.role}; add exactly ${JSON.stringify(missing)}`);
+      }
     }
   }
   return tasks;

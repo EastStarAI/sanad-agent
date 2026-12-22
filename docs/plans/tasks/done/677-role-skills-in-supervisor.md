@@ -13,14 +13,15 @@ estimate_rationale: "M: one supervisor module plus wiring, focused tests, and te
 Card 189, part 2 of the roles-table work. Five writers ran without `ponytail`
 because the coordinator forgot it in the brief and it was not installed; nothing
 in code noticed. The roles table is now the agreed source of a role's skills
-(D59), so the supervisor must read it, refuse a task it cannot satisfy, and put
-the list into what the agent receives.
+(D59), so the supervisor reads it, refuses a task it cannot satisfy, and never
+modifies the caller's brief.
 
 ## Goal
 
-A supervisor run started with the coordinator's checklist file gives every task
-with a `role` that role's skill list, refuses the task when the list cannot be
-honoured, and leaves runs without the option exactly as they are today.
+A supervisor run started with the coordinator's checklist file accepts a task
+with a `role` only when its brief already carries that role's load-first block,
+refuses it otherwise with the exact text to add, and leaves runs without the
+option exactly as they are today.
 
 ## Locked decisions
 
@@ -43,16 +44,19 @@ honoured, and leaves runs without the option exactly as they are today.
   `roles` records in `agent/skill_roles.json` and `agent/external_skills.json`
   when the workspace repository has either file. A malformed manifest is a
   difference, not a crash.
-- **What the agent receives:** for a task whose brief the supervisor owns
-  (Sanad and Claude), the resolved list is written into the brief as the last
-  section, `## Skills for this role (<role>)`, with the load-first directive and
-  one `- <id>: <path>` line per skill. The write is idempotent: an existing
-  section is replaced, never duplicated. The list is also kept as
-  `roleSkills` on the task record.
-- **Follow-up, not in this change:** re-sending the list on a `continue` that
-  follows a compaction. A `continue` cannot change the role (no role flag), and
-  the delta brief is written after the initial check, so it is listed in the
-  report as a follow-up.
+- **What the agent receives (owner decision, card 195, 2026-12-22):** the
+  coordinator writes the role's load-first block into the brief; the supervisor
+  never writes a caller's brief. The canonical block is the heading
+  `## Skills for this role (<role>)`, the load-first directive line, and one
+  `- <id>: <path>` line per sorted skill. A task whose brief lacks the block on
+  complete lines (CRLF normalised) is refused with the exact block as one
+  JSON-escaped string. The list is not stored on the task record.
+- **Remote and opaque relays:** a remote `sanad-client` task, or an implementer
+  whose brief the supervisor cannot read, is refused with one actionable line
+  when it names a role under the option. No remote resolution.
+- **Out of scope:** re-sending the list on a `continue` (including after
+  compaction or with `--new-session`) - `continue` cannot change the role and
+  does not re-run the intake check.
 - **Docs rule (one rule, stated once):** an agent loads the skills its brief
   lists; the brief copies them from the agreed roles table; manifests only check
   agreement where the project has them. The on-demand sections are pointers,
@@ -71,13 +75,13 @@ honoured, and leaves runs without the option exactly as they are today.
 ### G1 - Supervisor role skills
 
 - [x] `supervisor-role-skills.mjs` owns table parsing, path resolution,
-      manifest agreement, and the idempotent brief section.
+      manifest agreement, and the canonical block check; it never writes a brief.
 - [x] `--roles-file` is validated at `start`, stored in the manifest, and kept
       across a worker restart.
-- [x] `validateSpec` applies the check to every task with a role and records
-      `roleSkills`; the brief-owning implementers receive the section.
-- [x] Focused tests: table parsing, each refusal, manifest parity, and the
-      idempotent/replacing brief write.
+- [x] `validateSpec` checks every task with a role read-only and stores no
+      `roleSkills`; remote and opaque-relay tasks are refused.
+- [x] Focused tests: table parsing, each refusal, manifest parity, block
+      acceptance and refusal, and an unchanged brief.
 
 ### G1b - One load rule and the superseded wording (coordinator review)
 
@@ -108,9 +112,8 @@ honoured, and leaves runs without the option exactly as they are today.
 
 ### G1e - Review round 2 (coordinator decisions)
 
-- [x] Validation stays read-only: the brief is written only after every task of
-      the batch passed admission and path-ownership checks. Regression: a
-      rejected submission leaves the brief byte for byte unchanged.
+- [x] Round-2 insertion and idempotence items are superseded by G1f: the owner
+decided the supervisor never writes a caller's brief.
 - [x] A malformed manifest (syntactically valid JSON, wrong shape) gives the same
       one-line refusal; the missing-skill line also names the role.
 - [x] A remote task with `--roles-file` is refused with one clear line; the
@@ -123,7 +126,26 @@ honoured, and leaves runs without the option exactly as they are today.
       no null fields when the option is not given; the module ends clearly below
       187 lines.
 - [x] `continue` (including after compaction or with `--new-session`) does not
-      add the list; it stays the listed follow-up and the docs say so plainly.
+      add the list; it stays out of scope and the docs say so in one sentence.
+
+### G1f - Owner decision (card 195): read-only block acceptance
+
+- [x] Owner decision recorded in this file: the supervisor never writes a
+      caller's brief; a brief without its role's load-first block is refused
+      with the exact text to add.
+- [x] One entry predicate validates every manifest entry (nonblank string id,
+      nonempty list of nonblank role strings) before the union, so a malformed
+      entry is refused even when a valid subset matches the table.
+- [x] The canonical block is checked on complete lines (CRLF normalised); a
+      refusal gives the exact block as one JSON-escaped string, not a bare id.
+- [x] Remote and opaque-relay tasks are refused with one actionable line.
+- [x] No `roleSkills` on the task record and no brief write anywhere.
+- [x] `sanad-orchestrator` §4 says the coordinator writes the block and the
+      supervisor refuses a brief without it; no sentence still says the
+      supervisor adds it.
+- [x] `continue` stays out of scope in one documented sentence.
+- [x] Module clearly below 170 lines, wiring at most 40 lines, about 150 test
+      lines.
 
 ### G2 - Verification and delivery
 
@@ -137,17 +159,21 @@ honoured, and leaves runs without the option exactly as they are today.
 ## Acceptance Criteria
 
 - [x] Given a run started with `--roles-file` and a task naming role `writer`,
-      when the spec enters the run, then the task's brief contains the role's
-      skills once, each with a resolved path.
+      when its brief already carries the canonical block, then the task is
+      accepted and the brief is byte for byte unchanged.
+- [x] Given the same task with a brief missing the block or carrying an
+      incomplete one, when the spec is submitted, then the supervisor refuses
+      with one line that contains the exact block as a JSON-escaped string, and
+      the brief is unchanged.
 - [x] Given a roles row naming a skill that is installed nowhere the task can
       see, when the spec is submitted, then the supervisor refuses with one
       line naming the role, the skill, and where it looked.
 - [x] Given a roles row that disagrees with the repository manifests, when the
       spec is submitted, then the refusal names both lists.
 - [x] Given no `--roles-file`, when a task with a role runs, then nothing new
-      happens and no brief is written.
-- [x] Given the same spec submitted twice, then the brief keeps exactly one
-      role-skills section.
+      happens and no roles file is read.
+- [x] Given a remote or opaque-relay task naming a role under the option, then
+      it is refused with one actionable line.
 - [x] Given a `writer` started attempt on an `Owner Review` card, then the card
       is `In Progress`; a `Closed` card and another role's `Owner Review` card
       do not move.

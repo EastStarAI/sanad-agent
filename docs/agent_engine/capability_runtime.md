@@ -332,8 +332,9 @@ list agreed with the owner. A repository skill folder always has exactly one
 entry; a skill no role loads is removed rather than kept unrecorded.
 `agent/bundled_skills.json` remains product-only and carries no `roles` field,
 because bundled skills are end-user product features. The coordinator's roles
-table lists every skill of each role, each brief takes its list from that table, and
-the table matches these records (D59).
+table lists every skill of each role, each brief carries that role's load-first
+block taken from the table, and the supervisor refuses a brief without it while
+checking the table against these records (D59).
 
 ## Platform Tools
 
