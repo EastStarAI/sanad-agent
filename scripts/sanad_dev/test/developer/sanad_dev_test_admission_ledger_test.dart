@@ -144,22 +144,25 @@ void main() {
   });
 
   test(
-    'a group-less reservation is reclaimed only when stale and orphaned',
+    'a group-less reservation is reclaimed when its owner is gone and no work survives',
     () async {
       final base = DateTime.now();
-      final admission = admissionLedger(root, now: () => base);
-      await admission.admit(
-        runId: 'no-group',
-        kind: 'runner',
-        proposals: const [admissionProposal],
-      );
-
       Future<List<String>> attempt(
         String runId, {
         required TestAdmissionProcessState ownerState,
         required Duration later,
       }) async {
-        final next = admissionLedger(root,
+        // One ledger per case: a reclaim in an earlier case must not decide a
+        // later one.
+        final caseRoot = Directory(p.join(root.path, runId))..createSync();
+        final seed = admissionLedger(caseRoot, now: () => base);
+        await seed.admit(
+          runId: 'no-group',
+          kind: 'runner',
+          proposals: const [admissionProposal],
+        );
+        final next = admissionLedger(
+          caseRoot,
           now: () => base.add(later),
           probe: (target, {group = false}) => ownerState,
         );
@@ -173,13 +176,15 @@ void main() {
         return ids;
       }
 
+      // A dead owner with no surviving workload is freed at once, not after
+      // the 30-minute stale TTL.
       expect(
         await attempt(
           'fresh',
           ownerState: TestAdmissionProcessState.gone,
           later: const Duration(minutes: 1),
         ),
-        contains('no-group'),
+        isNot(contains('no-group')),
       );
       expect(
         await attempt(
@@ -197,6 +202,153 @@ void main() {
         ),
         isNot(contains('no-group')),
       );
+    },
+  );
+
+  test('a killed owner without a group frees the next level-2 run', () async {
+    final ledgerRoot = TestAdmissionLedgerRoot(root.path);
+    final probe = p.join(
+      Directory.current.path,
+      'test',
+      'support',
+      'test_admission_ledger_probe.dart',
+    );
+    final killed = await Process.start(Platform.resolvedExecutable, [
+      probe,
+      'admit',
+      '--root',
+      ledgerRoot.directory,
+      '--run',
+      'killed-owner',
+      '--kind',
+      'runner',
+      '--cores',
+      '10',
+      '--cost-cores',
+      '1',
+      '--cost-memory',
+      '$admissionGib',
+      '--pressure',
+      '2',
+      '--hold',
+      '5000',
+    ], workingDirectory: Directory.current.path);
+    final killedOutput = killed.stdout.transform(utf8.decoder).join();
+    final admission = admissionLedger(
+      root,
+      pressure: 2,
+      probe: probeTestAdmissionProcess,
+      retry: const TestAdmissionRetry(
+        attempts: 3,
+        delay: Duration(milliseconds: 50),
+      ),
+    );
+    final deadline = DateTime.now().add(const Duration(seconds: 60));
+    while (!(await reservationIds(admission)).contains('killed-owner')) {
+      if (DateTime.now().isAfter(deadline)) fail('the probe never reserved');
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    killed.kill(ProcessSignal.sigkill);
+    await killed.exitCode;
+    await killedOutput;
+
+    // The waiting request is admitted in the same bounded retry: a dead owner
+    // with no surviving workload is reclaimed at once, not after 30 minutes.
+    final next = await admission.admit(
+      runId: 'next',
+      kind: 'probe',
+      proposals: const [admissionProposal],
+    );
+    expect(next.admitted, isTrue, reason: '${next.waitReason}');
+    expect(await reservationIds(admission), isNot(contains('killed-owner')));
+    await next.lease!.release();
+  });
+
+  test('a gone owner with a surviving workload keeps the charge', () async {
+    final admission = admissionLedger(root);
+    final held = await admission.admit(
+      runId: 'held',
+      kind: 'probe',
+      proposals: const [admissionProposal],
+    );
+    expect(held.admitted, isTrue);
+
+    // Fresh heartbeat and a dead owner: only the marker scan can keep it.
+    final next = admissionLedger(
+      root,
+      pressure: 2,
+      probe: (target, {group = false}) => TestAdmissionProcessState.gone,
+      escapedWorkProbe: (_) async => TestAdmissionProcessState.alive,
+    );
+    final blocked = await next.admit(
+      runId: 'next',
+      kind: 'probe',
+      proposals: const [admissionProposal],
+    );
+    expect(blocked.admitted, isFalse);
+    expect(blocked.waitReason, contains('memory-pressure-2'));
+    expect(await reservationIds(next), contains('held'));
+    await held.lease!.release();
+  });
+
+  test(
+    'a level-2 race between two processes admits one, then the waiter',
+    () async {
+      final ledgerRoot = TestAdmissionLedgerRoot(root.path);
+      final probe = p.join(
+        Directory.current.path,
+        'test',
+        'support',
+        'test_admission_ledger_probe.dart',
+      );
+      final startAt = DateTime.now()
+          .add(const Duration(milliseconds: 800))
+          .millisecondsSinceEpoch;
+      Future<Map<String, dynamic>> run(String id) async {
+        final process = await Process.start(Platform.resolvedExecutable, [
+          probe,
+          'admit',
+          '--root',
+          ledgerRoot.directory,
+          '--run',
+          id,
+          '--kind',
+          'runner',
+          '--cores',
+          '10',
+          '--cost-cores',
+          '1',
+          '--cost-memory',
+          '$admissionGib',
+          '--pressure',
+          '2',
+          '--attempts',
+          '40',
+          '--delay',
+          '50',
+          '--hold',
+          '800',
+          '--start-at',
+          '$startAt',
+        ], workingDirectory: Directory.current.path);
+        final output = await process.stdout.transform(utf8.decoder).join();
+        await process.exitCode;
+        return jsonDecode(output.trim().split('\n').last)
+            as Map<String, dynamic>;
+      }
+
+      final results = await Future.wait([run('race-a'), run('race-b')]);
+      final later = (results[0]['ts_grant'] as int) >
+              (results[1]['ts_grant'] as int)
+          ? results[0]
+          : results[1];
+      for (final result in results) {
+        expect(result['admitted'], isTrue, reason: '${result['wait']}');
+        // Each grant saw only its own charge: never two runs at once.
+        expect(result['outstanding_cores'], 1);
+      }
+      // The loser waited inside its one request and was admitted after.
+      expect(later['attempts'] as int, greaterThan(1));
     },
   );
 

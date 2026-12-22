@@ -499,8 +499,9 @@ the evidence for the owner-only ledger and its cutover state. Owner:
 - Reclaim is conservative: a recorded process group is freed only on a
   confirmed `ESRCH`, while a live, reused, ambiguous, `EPERM`, or failed probe
   keeps it, and reclaim never signals a group. A reservation that has not
-  published a group is freed only when it is older than 30 minutes and its
-  recorded owner process is gone. Binding a reservation to a verified group and
+  published a group is freed at once when its recorded owner process is gone
+  and the marker scan finds no surviving work, and otherwise only when it is
+  older than 30 minutes and its owner is gone. Binding a reservation to a verified group and
   proving no escaped work remain T22b3.
 - Cutover: active for both local entry points. The queue reserves one entry
   per job before lane work and releases it after its lanes drain (T22c G1);
@@ -615,6 +616,10 @@ unknown level keep refusing everything, and level 1 is unchanged.
   second waits and starts after the first ends; two at the same instant admit
   one; level 2 without enough memory refuses with `memory-exhausted`; level 4
   refuses; level 1 is unchanged.
+- Round 2: a group-less reservation whose owner process is gone is reclaimed
+  at once when the marker scan finds no surviving workload, so the next
+  level-2 waiter is admitted inside its same wait; a surviving workload keeps
+  the charge, and the 30-minute stale TTL still applies after that.
 
 ## Focused Wait Behind a Landing Job QA (card 188)
 

@@ -476,11 +476,16 @@ class TestAdmissionLedger {
         continue;
       }
       final owner = entry.ownerPid;
+      final ownerGone =
+          owner != null &&
+          _safeProbe(owner, group: false) == TestAdmissionProcessState.gone;
       final stale =
           at.difference(entry.heartbeatAt) >= testAdmissionLedgerStaleTtl;
-      if (stale &&
-          owner != null &&
-          _safeProbe(owner, group: false) == TestAdmissionProcessState.gone) {
+      // A dead owner frees its charge at once only when no work survives.
+      final abandoned =
+          ownerGone &&
+          await _safeEscapedWorkProbe(entry) == TestAdmissionProcessState.gone;
+      if (abandoned || (stale && ownerGone)) {
         changed = true;
         continue;
       }
