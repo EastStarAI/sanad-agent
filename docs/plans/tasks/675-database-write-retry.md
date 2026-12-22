@@ -1,0 +1,147 @@
+---
+base_branch: main
+merge_into: main
+size: M
+weight: 5
+estimate_lines: 480
+estimate_time: 3h
+estimate_rationale: "M by files touched (one boundary primitive, its two policy owners, two turn-path write helpers) and one concurrency unknown; weight 5 by the shared boundary contract, the many callers that must never run twice, and its real second-connection tests."
+---
+
+# 675 - Database write retry: a short lock must not end a turn
+
+## Goal
+
+A short SQLite write lock no longer fails a turn: every write boundary of the
+agent-state database takes its lock at `BEGIN IMMEDIATE` and retries a
+busy/locked `BEGIN` with the one existing bounded policy, while a caller's
+action is guaranteed to run at most once.
+
+## Problem
+
+Card 184. Three evidence records (study `REPORT.md` §1) show a small history
+write killed by `SqliteException(5): database is locked` after the 5 s busy
+timeout. `AgentStateDatabase.transaction()` retries that contention, but the
+lower write boundary `SqliteTransaction.run/runVoid/joinOrRun` (used by
+message history, session save, fork/soft-rewind, search backfill, provider
+metadata) issues a plain deferred `BEGIN` with no retry at all. The error then
+classifies as `unknown` with an automatic retry budget of 0, so the turn is
+closed as failed instead of retried.
+
+## Locked decisions and scope
+
+Owner decisions (closed, 2026-12-22):
+
+1. Write boundaries in `SqliteTransaction` (`run`, `runVoid`, `joinOrRun` in
+   autocommit) take the lock at `BEGIN IMMEDIATE` and retry a busy/locked
+   `BEGIN` with the existing policy (3 retries, 50/100/200 ms, one warning per
+   retry). Only the `BEGIN` is retried: a caller's action never runs twice.
+   `readSnapshot` stays deferred and is never retried.
+2. The policy exists once: `AgentStateDatabase` uses the same implementation.
+   Its present behaviour (retrying the whole transaction closure) is kept so
+   callers' results stay the same; the difference is recorded in the report.
+3. SQLite calls are synchronous and the busy timeout is 5 s: the longest time
+   one write can block the isolate is measured and recorded, and must not grow
+   past the already retried path.
+4. Single-statement writes on the turn path that run outside any transaction
+   (the history revision bump, session metadata save) come under the same
+   boundary.
+5. An error that survives the retries is the original error and terminal
+   behaviour is unchanged.
+
+Out of scope: recovery classification, waiting notices, scheduled attempts,
+failed-turn files and their contracts (card 63,
+`fix/63-failed-turn-behaviour`); layer 2 lock-hold reduction; any new tuning.
+
+## Gates
+
+### G0 - Task record
+
+- [ ] Confirm `675` is free with `ruby scripts/ci/check_plan_numbers.rb`.
+- [ ] Write this task file and its `docs/llms.txt` line.
+- [ ] Commit the task record.
+
+### G1 - Red tests first
+
+- [ ] `agent/test/evolution/sqlite_transaction_test.dart`: a write boundary
+      retries a busy `BEGIN` on the injected wait seam and succeeds after the
+      second connection releases; `joinOrRun` in autocommit does the same.
+- [ ] Nested call proves no independent retry and one action invocation.
+- [ ] A stale read snapshot that would raise `517` is never entered by a write
+      boundary (it takes `IMMEDIATE` first) and the write succeeds.
+- [ ] `agent/test/evolution/agent_state_database_retry_test.dart`:
+      `MessageHistoryIdentity.persist` in autocommit uses the same policy and
+      the same warning text, and writes its row once.
+- [ ] The turn-path single-statement writes retry under the same boundary.
+- [ ] Confirm each new test fails on the current code (red).
+
+### G2 - One retry policy
+
+- [ ] Extract the bounded loop from `AgentStateDatabase._retryOnBusy` into one
+      shared `BusyRetryPolicy` owner (wait seam injectable, one warning per
+      retry, original error rethrown on exhaustion).
+- [ ] `AgentStateDatabase` delegates to it with unchanged behaviour.
+- [ ] `SqliteTransaction.run/runVoid` default to `BEGIN IMMEDIATE`; the policy
+      wraps `BEGIN` only; `joinOrRun` does the same when in autocommit.
+- [ ] `readSnapshot` keeps a deferred `BEGIN` and the non-retrying policy.
+- [ ] No caller action can run twice; every caller audited.
+
+### G3 - Turn-path single-statement writes
+
+- [ ] The history revision bump joins a caller's boundary, or opens one in
+      autocommit.
+- [ ] The session metadata save on the turn path does the same.
+- [ ] No write helper re-applies a non-idempotent statement on retry.
+
+### G4 - Audit, measurement, documentation
+
+- [ ] Record the caller audit (every `SqliteTransaction` caller and whether its
+      action is safe when `BEGIN` is retried).
+- [ ] Measure and record the worst-case isolate block for one write and compare
+      it with the already retried path.
+- [ ] Update the owning contracts (`agent/lib/evolution/db/AGENTS.md`,
+      `docs/technical/agent_database_schema.md`) and the plan index.
+
+### G5 - Delivery
+
+- [ ] Merge the latest local `main`, resolve, re-run the focused tests and the
+      analyzer.
+- [ ] Run the Agent guard suite (`agent/test/guards`).
+- [ ] Write `REPORT.md` in the out-dir: gate -> change -> evidence, durations,
+      caller audit table, follow-ups.
+- [ ] Move this plan to `docs/plans/tasks/done/`, update `docs/llms.txt`, keep
+      the tree clean and push the branch to `gitlab`.
+
+## Acceptance Criteria
+
+- [ ] Given a second connection holding `BEGIN IMMEDIATE`, when a write goes
+      through any `SqliteTransaction` write boundary, then it retries on the
+      policy's wait seam and commits after the holder releases, and the action
+      body ran exactly once.
+- [ ] Given an exhausted retry budget, when the last `BEGIN` fails, then the
+      thrown error is the original `SqliteException`, not a wrapper.
+- [ ] Given a deferred read snapshot, when `readSnapshot` runs, then it takes no
+      write lock and never retries.
+- [ ] Given `MessageHistoryIdentity.persist` in autocommit under contention,
+      then it uses the one shared policy and emits its warning text.
+- [ ] Given a turn-path single-statement write under contention, then it
+      survives within the bounded policy instead of failing immediately.
+- [ ] Automated coverage proves each of the above with a real second
+      connection on a temporary file database and an injected wait seam.
+
+## Definition of Done
+
+- [ ] `fvm dart analyze` clean for `agent/`.
+- [ ] Focused tests pass through `sanad-dev test`, and the guard suite passes
+      after the final merge of local `main`.
+- [ ] Owning contracts and `docs/technical/agent_database_schema.md` describe
+      the one policy and the BEGIN-only retry.
+- [ ] No real database, primary Home, or runtime was opened or touched.
+- [ ] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---|---|---|---|
+
+Estimate vs actual: time -; lines -; weight -; review rounds -
