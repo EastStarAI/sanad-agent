@@ -115,14 +115,20 @@ The wait is not parsed from provider prose: only the structured
 
 ### G2 - Part 2 (card 199): each attempt's own model
 
-- [ ] Red-first test: two rounds on two providers that share one `result.json`
-      path show each round's own model.
-- [ ] `attemptRoute` reads the stored provider/model from the attempt record;
-      an attempt without them keeps today's file read.
+- [x] Red-first test: two rounds on two providers that share one `result.json`
+      path show each round's own model (`timing_report_test.mjs`: "each round
+      keeps its own model when every attempt shares one result file"; red run
+      printed `provider-last/model-last` for both rounds).
+- [x] `attemptRoute` reads the stored provider/model from the attempt record;
+      an attempt without them keeps today's file read. The write half already
+      exists: the worker stores the settlement digest on `attempts[].result`
+      (`supervisor-worker/launcher.mjs:400-412`, `follower.mjs` settlement), and
+      the report ignored it. `timing_report_test.mjs` 16/16 in 0.73 s.
 
 ### G3 - Documentation and delivery
 
-- [ ] The skill's own references state both behaviours in a few lines.
+- [x] The skill's own references state both behaviours in a few lines
+      (`references/follow-and-observability.md`, `references/scripts.md`).
 - [ ] Focused suites green with durations, then the complete supervisor suite
       once at the end.
 - [ ] Latest local `main` merged, tests rerun.

@@ -464,8 +464,13 @@ function attemptRoute(events, attempt) {
       if (observed.length === 0 || !sameRoute(observed[observed.length - 1], parts)) observed.push(parts);
     }
   }
-  const result = attempt.result?.path ? readJson(attempt.result.path) : null;
-  const terminal = result ? routeParts(result) ?? routeParts(result.route) : null;
+  // The attempt record stores the route it ended on (the worker writes the
+  // result digest at settlement). Every attempt of a task shares one live
+  // result.json, so the file can only prove the last attempt's route: it is read
+  // only for an older record that stored none.
+  const stored = routeParts(attempt.result);
+  const result = stored ? null : (attempt.result?.path ? readJson(attempt.result.path) : null);
+  const terminal = stored ?? (result ? routeParts(result) ?? routeParts(result.route) : null);
   if (observed.length > 0) {
     let model = observed.map((parts) => routeLabel(parts)).join(' → ');
     if (terminal && !sameRoute(observed[observed.length - 1], terminal)) {
