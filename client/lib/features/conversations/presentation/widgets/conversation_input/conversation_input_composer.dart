@@ -178,6 +178,7 @@ class ConversationInputComposer extends StatelessWidget {
     final activeModelId = inputSlice.nextMessageModel?.trim().isNotEmpty == true
         ? inputSlice.nextMessageModel?.trim()
         : selectedSession?.model?.trim();
+    dismissComposerKeyboardForOverlay(context);
     await showDialog<void>(
       context: context,
       requestFocus: !AppPlatform.isMobile,
