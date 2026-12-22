@@ -48,14 +48,17 @@ Evidence: the plan branch was already at `38b1d569` (already up to date, no conf
 
 ## Acceptance Criteria
 
-- [ ] Given a coordinator report between phases or on an event, then it has the sections `Running`, `Done since the last report`, `Next`, `Changed from what was agreed` only when something changed, and `Decisions needed`, and each item is one line with a four-to-five-word title in the owner's language and the task code.
-- [ ] Given nothing is needed from the owner, then the report says so in one line.
-- [ ] Given pending work or a partially answered decision set, then the deferred list and the remaining assumptions still appear, and a done item still names its stage instead of a single "done".
-- [ ] Given the repository text, then it contains no Arabic text and no owner name, and the checklist template names the sections as wording preferences only.
-- [ ] The bundled skills are regenerated, the focused bundle test and the governance validator pass, and `git diff --check` is clean.
+- [-] Given a coordinator report between phases or on an event, then it has the sections `Running`, `Done since the last report`, `Next`, `Changed from what was agreed` only when something changed, and `Decisions needed`, and each item is one line with a four-to-five-word title in the owner's language and the task code.
+- [-] Given nothing is needed from the owner, then the report says so in one line.
+- [-] Given pending work or a partially answered decision set, then the deferred list and the remaining assumptions still appear, and a done item still names its stage instead of a single "done".
+- [-] Given the repository text, then it contains no Arabic text and no owner name, and the checklist template names the sections as wording preferences only.
+- [-] The bundled skills are regenerated, the focused bundle test and the governance validator pass, and `git diff --check` is clean.
 
 ## Definition of Done
 
-- [ ] Focused checks from `agent/` pass: `fvm dart run tool/generate_bundled_skills.dart`, then the bundle test with `TMPDIR` set to an external test temp directory outside any repository; `LANG=en_US.UTF-8 ruby scripts/community/validate_governance.rb`; `git diff --check`.
-- [ ] No tracker product, identifier, endpoint, absolute path, or secret is added.
-- [ ] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+- [-] Focused checks from `agent/` pass: `fvm dart run tool/generate_bundled_skills.dart`, then the bundle test with `TMPDIR` set to an external test temp directory outside any repository; `LANG=en_US.UTF-8 ruby scripts/community/validate_governance.rb`; `git diff --check`.
+- [-] No tracker product, identifier, endpoint, absolute path, or secret is added.
+- [-] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+
+> Archived before the closed-gates guard. Items marked `[-]` were not ticked when this file was
+> archived; the mark records that, not that they were done.

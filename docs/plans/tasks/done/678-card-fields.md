@@ -93,17 +93,17 @@ once in the skills that shape and create them.
 
 ## Acceptance Criteria
 
-- [ ] Given a non-Decision create missing Size, Points, Component and Platform,
+- [-] Given a non-Decision create missing Size, Points, Component and Platform,
       when it runs, then it exits 1 with one line naming all four flags and no
       request is made.
-- [ ] Given a platform value of none, when the card is created, then the CLI
+- [-] Given a platform value of none, when the card is created, then the CLI
       states "not platform-specific" and sends no Platform value.
-- [ ] Given Size passed through the generic field flag, then it is not reported
+- [-] Given Size passed through the generic field flag, then it is not reported
       missing.
-- [ ] Given a Decision card with no fields, then creation proceeds.
-- [ ] Given the skills, then the rule appears once in the Planner and once as a
+- [-] Given a Decision card with no fields, then creation proceeds.
+- [-] Given the skills, then the rule appears once in the Planner and once as a
       sentence in the Coordinator, with no tracker product name.
-- [ ] Given the draft anchors, then each of the three tasks has a real timing
+- [-] Given the draft anchors, then each of the three tasks has a real timing
       table from `docs/plans/tasks/done/`.
 
 ## Definition of Done
@@ -125,3 +125,6 @@ once in the skills that shape and create them.
 | reviewer r2 [review-193-card-fields] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 0.7 | 6.5 | rework round | route terminal-only |
 
 Estimate vs actual: time 60m vs 24.9m wall; lines 220 vs 925; weight 2 vs -; review rounds 2
+
+> Archived before the closed-gates guard. Items marked `[-]` were not ticked when this file was
+> archived; the mark records that, not that they were done.

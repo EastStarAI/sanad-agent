@@ -119,15 +119,18 @@ the record stays in `done/`.
 
 ## Acceptance Criteria
 
-- [ ] Given the checklist's mode line, when either role reads its skill, then it knows the mode, and in `local` mode it finds every tracker intent it uses mapped to a local artifact (work-items file, owner-waits entry, queue order, task-line field, no badge/tag, owner messages and supervisor events).
-- [ ] Given `local` mode, when the coordinator starts, then no tracker watcher is expected and the external event source stays off.
-- [ ] Given `local` mode, when work moves into the tracker, then the documented path is the D28 bulk import, and the reverse is the tracker backup.
-- [ ] Given the orchestrator §7, when read, then it describes one checklist with the mode line, not two checklists and not a template.
-- [ ] Given any changed file, when scanned, then it names no tracker product, identifier, endpoint, command, private path, or fixed owner-facing language.
-- [ ] Given the bundled skills, when the generator and its test run, then generated data matches the two edited sources.
+- [-] Given the checklist's mode line, when either role reads its skill, then it knows the mode, and in `local` mode it finds every tracker intent it uses mapped to a local artifact (work-items file, owner-waits entry, queue order, task-line field, no badge/tag, owner messages and supervisor events).
+- [-] Given `local` mode, when the coordinator starts, then no tracker watcher is expected and the external event source stays off.
+- [-] Given `local` mode, when work moves into the tracker, then the documented path is the D28 bulk import, and the reverse is the tracker backup.
+- [-] Given the orchestrator §7, when read, then it describes one checklist with the mode line, not two checklists and not a template.
+- [-] Given any changed file, when scanned, then it names no tracker product, identifier, endpoint, command, private path, or fixed owner-facing language.
+- [-] Given the bundled skills, when the generator and its test run, then generated data matches the two edited sources.
 
 ## Definition of Done
 
-- [ ] Both skills edited; bundled skills regenerated in the same change; generator test and governance validation pass.
-- [ ] Bounded evidence recorded in this file; `git diff --check` clean.
-- [ ] Task file moved to `docs/plans/tasks/done/`, `docs/llms.txt` updated, branch backed up to `gitlab`.
+- [-] Both skills edited; bundled skills regenerated in the same change; generator test and governance validation pass.
+- [-] Bounded evidence recorded in this file; `git diff --check` clean.
+- [-] Task file moved to `docs/plans/tasks/done/`, `docs/llms.txt` updated, branch backed up to `gitlab`.
+
+> Archived before the closed-gates guard. Items marked `[-]` were not ticked when this file was
+> archived; the mark records that, not that they were done.

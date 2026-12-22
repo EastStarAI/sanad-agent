@@ -76,32 +76,35 @@ G5 evidence (2026-12-17): `git fetch origin && git merge origin/main --no-edit` 
 
 ## Acceptance Criteria
 
-- [ ] Given a successful activation, when compaction completes, then exactly one initial `context_compaction.completed` is published.
-- [ ] Given the first fresh post-boundary confirmation, when it is accepted, then exactly one same-ID enrichment is published with the newly populated confirmed metric and reaches the real broadcaster collecting sink; body/identity unchanged.
-- [ ] Given 100 identical accepted reconciliations after that, when they run, then no additional completed event is published and each accepted repeat returns `true`.
-- [ ] Given the legacy/provider-usage method, when a fresh confirmation, accepted repeat, or rejection occurs, then it emits once on fresh only, silence on repeat/rejection; a mixed-method repeat (post-boundary fresh, legacy same-token repeat) emits no second enrichment, proving the at-most-one limit is shared.
-- [ ] Given one compaction with a 100-chunk eligible usage burst after an unusable/no-input prefix, when the stream completes, then the first confirmation is persisted, exactly one enrichment is published, and the counting coordinator sees one reconciliation for that burst.
-- [ ] Given a later request, different tokens, or route mismatch, when reconciliation is attempted, then existing immutability rules hold (no overwrite, no new completed emission).
-- [ ] Given a repeat confirmation of an already confirmed boundary, when reconciliation runs, then the repository reports `changed == false` with unchanged persisted values and no UPDATE (`SELECT total_changes()` delta unchanged across the repeat on the same connection).
-- [ ] Given the orchestrator cache, when a same-key confirmation succeeds, then later chunks skip the coordinator; when a call is rejected before first success, the next eligible chunk still tries; a changed step or boundary is a miss; a new attempt with the same key after a hit consults once without new enrichment/overwrite; run reset clears a hit; separate orchestrator instances do not share the cache.
-- [ ] Given the change, when the size guard runs, then the repository source is strictly below 1146 lines with the allowlist set to its measured post-format count, and the new owner is <=1000 lines with no allowlist entry.
-- [ ] Given the change, when analyzer and the focused test files run one per process, then they pass.
+- [-] Given a successful activation, when compaction completes, then exactly one initial `context_compaction.completed` is published.
+- [-] Given the first fresh post-boundary confirmation, when it is accepted, then exactly one same-ID enrichment is published with the newly populated confirmed metric and reaches the real broadcaster collecting sink; body/identity unchanged.
+- [-] Given 100 identical accepted reconciliations after that, when they run, then no additional completed event is published and each accepted repeat returns `true`.
+- [-] Given the legacy/provider-usage method, when a fresh confirmation, accepted repeat, or rejection occurs, then it emits once on fresh only, silence on repeat/rejection; a mixed-method repeat (post-boundary fresh, legacy same-token repeat) emits no second enrichment, proving the at-most-one limit is shared.
+- [-] Given one compaction with a 100-chunk eligible usage burst after an unusable/no-input prefix, when the stream completes, then the first confirmation is persisted, exactly one enrichment is published, and the counting coordinator sees one reconciliation for that burst.
+- [-] Given a later request, different tokens, or route mismatch, when reconciliation is attempted, then existing immutability rules hold (no overwrite, no new completed emission).
+- [-] Given a repeat confirmation of an already confirmed boundary, when reconciliation runs, then the repository reports `changed == false` with unchanged persisted values and no UPDATE (`SELECT total_changes()` delta unchanged across the repeat on the same connection).
+- [-] Given the orchestrator cache, when a same-key confirmation succeeds, then later chunks skip the coordinator; when a call is rejected before first success, the next eligible chunk still tries; a changed step or boundary is a miss; a new attempt with the same key after a hit consults once without new enrichment/overwrite; run reset clears a hit; separate orchestrator instances do not share the cache.
+- [-] Given the change, when the size guard runs, then the repository source is strictly below 1146 lines with the allowlist set to its measured post-format count, and the new owner is <=1000 lines with no allowlist entry.
+- [-] Given the change, when analyzer and the focused test files run one per process, then they pass.
 
 ## Definition of Done
 
-- [ ] `cd agent && fvm dart analyze` passes.
-- [ ] Focused tests pass, one file per process:
+- [-] `cd agent && fvm dart analyze` passes.
+- [-] Focused tests pass, one file per process:
   - `cd agent && fvm dart test test/evolution/compaction_boundary_repository_test.dart`
   - `cd agent && fvm dart test test/engine/runtime/compaction_coordinator_test.dart`
   - `cd agent && fvm dart test test/engine/runtime/compaction_streaming_usage_reconciliation_test.dart`
   - `cd agent && fvm dart test test/guards/file_size_ratchet_guard_test.dart`
   - `cd agent && fvm dart test test/interfaces/compaction_lifecycle_broadcaster_test.dart`
   - `cd agent && fvm dart test test/interfaces/compaction_history_parity_test.dart`
-- [ ] Documentation and contracts updated in the same change; graph updated.
-- [ ] No client/protocol/schema/SQL predicate changes; ownership boundaries and size ratchet intact.
-- [ ] Final gate completed: latest `origin/main` merged (never rebased), changed test files rerun one at a time + ratchet + analyzer, branch pushed, PR marked ready.
+- [-] Documentation and contracts updated in the same change; graph updated.
+- [-] No client/protocol/schema/SQL predicate changes; ownership boundaries and size ratchet intact.
+- [-] Final gate completed: latest `origin/main` merged (never rebased), changed test files rerun one at a time + ratchet + analyzer, branch pushed, PR marked ready.
 
 ## Current Status
 
 - Gate: G5 complete — PR #641 ready for review.
 - Remaining: 0% (G0–G5 complete; waiting for review).
+
+> Archived before the closed-gates guard. Items marked `[-]` were not ticked when this file was
+> archived; the mark records that, not that they were done.

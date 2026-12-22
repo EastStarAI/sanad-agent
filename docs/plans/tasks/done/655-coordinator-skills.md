@@ -63,14 +63,17 @@ Move generic coordinator and delegation procedures from one coordinator's privat
 
 ## Acceptance Criteria
 
-- [ ] Each listed procedure exists once in its owning skill and other skills cross-reference it.
-- [ ] The task template, PR lifecycle, and maintainer skill require the `done/` move; the 12 files are moved and `docs/llms.txt` updated.
-- [ ] The bundled-skill generator test passes with the three skills and does not bundle the supervisor's `test/` or `evals/`.
-- [ ] The diff contains no private or machine-specific information.
+- [-] Each listed procedure exists once in its owning skill and other skills cross-reference it.
+- [-] The task template, PR lifecycle, and maintainer skill require the `done/` move; the 12 files are moved and `docs/llms.txt` updated.
+- [-] The bundled-skill generator test passes with the three skills and does not bundle the supervisor's `test/` or `evals/`.
+- [-] The diff contains no private or machine-specific information.
 
 ## Definition of Done
 
-- [ ] Focused analyzer and bundled-skill tests pass with bounded output.
-- [ ] `docs/llms.txt` reflects moved task files.
-- [ ] Graphify index updated after code/skill edits when the graph exists.
-- [ ] Draft PR marked ready after CI and review evidence.
+- [-] Focused analyzer and bundled-skill tests pass with bounded output.
+- [-] `docs/llms.txt` reflects moved task files.
+- [-] Graphify index updated after code/skill edits when the graph exists.
+- [-] Draft PR marked ready after CI and review evidence.
+
+> Archived before the closed-gates guard. Items marked `[-]` were not ticked when this file was
+> archived; the mark records that, not that they were done.
