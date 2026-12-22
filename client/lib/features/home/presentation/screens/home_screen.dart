@@ -1,10 +1,8 @@
 import 'dart:async';
-import 'dart:math' as math;
 
 import 'package:sanad_client/features/settings/data/workspace_security_client.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:flutter/material.dart';
-import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:sanad_client/core/di/injection.dart';
@@ -41,7 +39,9 @@ import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_state.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/conversation_sidebar_scope.dart';
 import 'package:sanad_client/features/home/presentation/widgets/conversation_workspace_layout.dart';
+import 'package:sanad_client/features/home/presentation/widgets/history_transition_overlay.dart';
 import 'package:sanad_client/features/home/presentation/widgets/home_keyboard_dismiss_host.dart';
+import 'package:sanad_client/features/home/presentation/widgets/provider_setup_gate.dart';
 import 'package:sanad_client/features/home/presentation/widgets/home_shell_scaffold.dart';
 import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
@@ -53,7 +53,6 @@ import 'package:sanad_client/features/notifications/presentation/notification_pr
 import 'package:sanad_client/features/home/presentation/widgets/sidebar_drawer.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_readiness_dto.dart';
-import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_setup_flow.dart';
 import 'package:sanad_client/infrastructure/local_tools/local_tool_runtime_service.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_tool_runtime_context.dart';
 import 'package:sanad_client/infrastructure/platform/window_manager_service.dart';
@@ -653,7 +652,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
                         children: [
                           Positioned.fill(child: content),
                           if (_providerSetupDevice != null && deviceContent == null)
-                            _ProviderSetupGate(
+                            ProviderSetupGate(
                               device: _providerSetupDevice!,
                               onReady: (readiness) => _dismissProviderSetupGate(
                                 readiness: readiness,
@@ -674,102 +673,6 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
   }
 }
 
-class _ProviderSetupGate extends StatelessWidget {
-  final DeviceConfig device;
-  final ValueChanged<ProviderReadinessDto> onReady;
-  final VoidCallback onSkip;
-
-  const _ProviderSetupGate({
-    required this.device,
-    required this.onReady,
-    required this.onSkip,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    // A bounded overlay has to fit the device it is shown on: a fixed 760x700
-    // card is clamped by the viewport anyway, so state the clamp explicitly and
-    // give a phone its width back instead of relying on silent clamping.
-    final viewport = MediaQuery.sizeOf(context);
-    final margin = viewport.width < 600 ? 12.0 : 24.0;
-    return Positioned.fill(
-      child: ColoredBox(
-        color: theme.colorScheme.scrim.withValues(alpha: 0.72),
-        child: Center(
-          child: Container(
-            key: const Key('provider_setup_gate'),
-            width: math.min(760, viewport.width - margin * 2),
-            constraints: BoxConstraints(
-              maxWidth: 760,
-              maxHeight: math.min(700, viewport.height - margin * 2),
-            ),
-            margin: EdgeInsets.all(margin),
-            padding: EdgeInsets.all(viewport.width < 600 ? 16 : 24),
-            decoration: BoxDecoration(
-              color: theme.colorScheme.surface,
-              borderRadius: BorderRadius.circular(24),
-              border: Border.all(
-                color: theme.colorScheme.outline.withValues(alpha: 0.16),
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.24),
-                  blurRadius: 36,
-                  spreadRadius: 4,
-                ),
-              ],
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Text(
-                        AppLocalizations.of(context)!.providerSetupRequired,
-                        style: theme.textTheme.headlineSmall?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      key: const Key('provider_setup_gate_close'),
-                      onPressed: onSkip,
-                      icon: const Icon(Icons.close),
-                      tooltip: AppLocalizations.of(
-                        context,
-                      )!.closeProviderSetup,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  AppLocalizations.of(
-                    context,
-                  )!.providerSetupBody(device.name),
-                  style: theme.textTheme.bodyMedium?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                    height: 1.45,
-                  ),
-                ),
-                const SizedBox(height: 20),
-                Expanded(
-                  child: ProviderSetupFlow(
-                    device: device,
-                    showReadyState: false,
-                    onReady: onReady,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
 
 // ─── Main content ─────────────────────────────────────────────────────────────
 
@@ -828,7 +731,7 @@ class _MainContent extends StatelessWidget {
                   children: [
                     Positioned.fill(child: conversation),
                     if (messagesState.showDelayedLoading || messagesState.historyLoadError != null)
-                      _HistoryTransitionOverlay(
+                      HistoryTransitionOverlay(
                         error: messagesState.historyLoadError,
                         onRetry: messagesState.historyLoadError == null
                             ? null
@@ -983,65 +886,3 @@ class _MainContent extends StatelessWidget {
   }
 }
 
-class _HistoryTransitionOverlay extends StatelessWidget {
-  final String? error;
-  final VoidCallback? onRetry;
-
-  const _HistoryTransitionOverlay({this.error, this.onRetry});
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final topOffset = MediaQuery.paddingOf(context).top + 64.0;
-    return Positioned(
-      top: topOffset,
-      left: 16,
-      right: 16,
-      child: Center(
-        child: Material(
-          key: const Key('history_transition_overlay'),
-          color: theme.colorScheme.surfaceContainerHigh,
-          elevation: 4,
-          borderRadius: BorderRadius.circular(12),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-            child: error == null
-                ? Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      SizedBox.square(
-                        dimension: 18,
-                        child: AppProgressIndicator(strokeWidth: 2),
-                      ),
-                      SizedBox(width: 10),
-                      Text(
-                        AppLocalizations.of(context)!.loadingConversation,
-                      ),
-                    ],
-                  )
-                : Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.error_outline_rounded, size: 20),
-                      const SizedBox(width: 10),
-                      Flexible(
-                        child: Text(
-                          AppLocalizations.of(
-                            context,
-                          )!.couldNotLoadConversation,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      TextButton(
-                        key: const Key('retry_history_load_button'),
-                        onPressed: onRetry,
-                        child: Text(AppLocalizations.of(context)!.retry),
-                      ),
-                    ],
-                  ),
-          ),
-        ),
-      ),
-    );
-  }
-}

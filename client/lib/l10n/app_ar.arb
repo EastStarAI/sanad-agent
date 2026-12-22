@@ -1509,6 +1509,7 @@
   "rightPanelDetailsUpdated": "آخر تحديث",
   "rightPanelDetailsDevice": "الجهاز",
   "rightPanelDetailsContextUse": "استخدام السياق",
+  "rightPanelDetailsContextPercent": "{percent}%",
   "rightPanelDetailsContextTokens": "{used} / {window} توكن",
   "rightPanelStateIdle": "خامل",
   "rightPanelStateQueued": "في الانتظار",

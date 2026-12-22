@@ -2716,6 +2716,7 @@
   "rightPanelDetailsUpdated": "Updated",
   "rightPanelDetailsDevice": "Device",
   "rightPanelDetailsContextUse": "Context use",
+  "rightPanelDetailsContextPercent": "{percent}%",
   "rightPanelDetailsContextTokens": "{used} / {window} tokens",
   "rightPanelStateIdle": "Idle",
   "rightPanelStateQueued": "Queued",

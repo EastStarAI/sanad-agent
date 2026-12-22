@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart' as intl;
 
+import '../../../../core/theme/app_typography.dart';
 import '../../../../features/conversations/domain/models/llm_usage_snapshot.dart';
 import '../../../../features/conversations/domain/models/session.dart';
 import '../../../../features/conversations/domain/models/session_execution_snapshot.dart';
@@ -175,9 +176,9 @@ class _DetailRow extends StatelessWidget {
           const SizedBox(height: 2),
           Text(
             value,
-            style: theme.textTheme.bodyMedium?.copyWith(
-              fontFamily: monospace ? 'monospace' : null,
-            ),
+            style: monospace
+                ? AppTypography.mono(textStyle: theme.textTheme.bodyMedium)
+                : theme.textTheme.bodyMedium,
             textDirection: latin ? TextDirection.ltr : null,
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
@@ -224,7 +225,9 @@ class _ContextUsageCard extends StatelessWidget {
                 ),
               ),
               Text(
-                '${(fraction * 100).round()}%',
+                l10n.rightPanelDetailsContextPercent(
+                  (fraction * 100).round(),
+                ),
                 style: theme.textTheme.labelSmall,
               ),
             ],
@@ -241,9 +244,9 @@ class _ContextUsageCard extends StatelessWidget {
               ConversationDetailsTab._number(contextWindow),
             ),
             textDirection: TextDirection.ltr,
-            style: theme.textTheme.labelSmall?.copyWith(
+            style: AppTypography.mono(
+              textStyle: theme.textTheme.labelSmall,
               color: scheme.onSurfaceVariant,
-              fontFamily: 'monospace',
             ),
           ),
         ],
