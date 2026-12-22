@@ -78,27 +78,27 @@ state code. This task keeps its edits out of those files.
 
 ### G0 — Discovery and red tests
 
-- [ ] Re-pin the notice model, card, queued box, slice, and panel anchors on `main` (`892e1f94`).
-- [ ] Red widget tests: message is the main text; hint shown for a mapped reason and absent for `unknown`; `Attempt 2 of 5` beside the countdown; Change model/provider precedes Retry for `model_not_found` while Retry stays; dead Steer hidden; live Steer kept; older failed row has no action.
+- [x] Re-pin the notice model, card, queued box, slice, and panel anchors on `main` (`892e1f94`).
+- [x] Red widget tests: message is the main text; hint shown for a mapped reason and absent for `unknown`; `Attempt 2 of 5` beside the countdown; Change model/provider precedes Retry for `model_not_found` while Retry stays; dead Steer hidden; live Steer kept; older failed row has no action.
 
 ### G1 — Notice text, hint, and attempt
 
-- [ ] `RuntimeNotice` parses `retry_attempt`/`retry_budget` and keeps them in equality.
-- [ ] The card renders the received message as the main text and one localized hint from the reason map (`provider_unavailable` included); an unmapped reason renders no hint.
-- [ ] A waiting notice shows the attempt beside the countdown; a notice without counters is unchanged.
+- [x] `RuntimeNotice` parses `retry_attempt`/`retry_budget` and keeps them in equality.
+- [x] The card renders the received message as the main text and one localized hint from the reason map (`provider_unavailable` included); an unmapped reason renders no hint.
+- [x] A waiting notice shows the attempt beside the countdown; a notice without counters is unchanged.
 
 ### G2 — Action order and owner gates
 
-- [ ] For `model_not_found`, Change model/provider renders first; Retry and Stop keep their existing presence.
-- [ ] `ConversationInputSlice` exposes the live-owner Steer gate from the existing parked notice and blocked snapshot; the queued box hides Steer when it is false and keeps Copy/Delete.
-- [ ] Older `failed_turn` rows keep no Retry/Change action; "Send now" behaviour is not touched.
+- [x] For `model_not_found`, Change model/provider renders first; Retry and Stop keep their existing presence.
+- [x] `ConversationInputSlice` exposes the live-owner Steer gate from the existing parked notice and blocked snapshot; the queued box hides Steer when it is false and keeps Copy/Delete.
+- [x] Older `failed_turn` rows keep no Retry/Change action; "Send now" behaviour is not touched.
 
 ### G3 — Verification and documentation
 
-- [ ] `fvm flutter analyze` clean in `client/`.
-- [ ] Focused suites green in English and Arabic (RTL), with durations: notice card, queued box, failed-turn tile.
-- [ ] Guards green: hardcoded UI strings, file size ratchet; `git diff --check` clean.
-- [ ] `docs/product/client_interface.md` and `docs/llms.txt` updated.
+- [x] `fvm flutter analyze` clean in `client/`.
+- [x] Focused suites green in English and Arabic (RTL), with durations: notice card, queued box, failed-turn tile.
+- [x] Guards green: hardcoded UI strings, file size ratchet; `git diff --check` clean.
+- [x] `docs/product/client_interface.md` and `docs/llms.txt` updated.
 - [ ] Live card check (coordinator-owned; not run by the writer).
 
 ## Acceptance Criteria
@@ -113,12 +113,19 @@ state code. This task keeps its edits out of those files.
 
 ## Definition of Done
 
-- [ ] Analyzer clean and focused tests recorded with durations.
-- [ ] Only the affected files, the guard suites, and the analyzer were run.
-- [ ] Client contracts refreshed where an existing statement became stale; product doc updated.
-- [ ] Commits carry no attribution lines, no Arabic literals in handwritten Dart, and no absolute paths.
-- [ ] Local commits only; no remote push.
+- [x] Analyzer clean and focused tests recorded with durations.
+- [x] Only the affected files, the guard suites, and the analyzer were run.
+- [x] Client contracts refreshed where an existing statement became stale; product doc updated.
+- [x] Commits carry no attribution lines, no Arabic literals in handwritten Dart, and no absolute paths.
+- [x] Local commits only; no remote push.
 - [ ] Gates ticked except the coordinator's live check.
+
+## Status
+
+G0–G2 and the automated half of G3 are complete on `fix/238-error-card`:
+`fvm flutter analyze` clean; 44 focused tests green across the notice card,
+queued box, slice gate, failed-turn tile and both guards (25 s test time) after
+merging local `main`. The live card check stays with the coordinator.
 
 ## Timing
 
