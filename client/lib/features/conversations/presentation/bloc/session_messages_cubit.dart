@@ -1128,9 +1128,6 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     if (agent == null) {
       return;
     }
-    final activeSessionId = state.activeSessionId;
-    final hasActiveNotice =
-        state.runtimeNotice != null && activeSessionId != null && activeSessionId.isNotEmpty;
 
     final trimmedModel = model?.trim();
     final trimmedThinkingMode = thinkingMode?.trim();
@@ -1172,24 +1169,6 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
           trimmedThinkingMode.isEmpty ? null : trimmedThinkingMode,
         );
       }
-    }
-
-    if (hasActiveNotice) {
-      // A route picked while a failure notice owns the session belongs to the
-      // next message, so it is written to the same maps the send reads; the
-      // notice's session route stays untouched until that message is sent.
-      emit(
-        state.copyWith(
-          activeSessionId: activeSessionId,
-          nextMessageProviderId: _nextMessageProviderByAgentId[agent.id],
-          clearNextMessageProviderId: _nextMessageProviderByAgentId[agent.id] == null,
-          nextMessageModel: _nextMessageModelByAgentId[agent.id],
-          clearNextMessageModel: _nextMessageModelByAgentId[agent.id] == null,
-          nextMessageThinkingMode: _nextMessageThinkingByAgentId[agent.id],
-          error: null,
-        ),
-      );
-      return;
     }
 
     _emitCurrentState(error: null);
