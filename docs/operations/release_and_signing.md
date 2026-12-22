@@ -9,7 +9,7 @@ description: "The stable release pipeline, protected signing boundaries, artifac
 
 The public `EastStarAI/sanad-agent` repository owns CI, artifact construction,
 signing orchestration, the release manifest, update-feed generation, and the
-canonical installer sources. The current patch release uses marketing version `1.0.28` and build number `28` for both Sanad Agent and Sanad Client. RC tags use `v1.0.28-rc.N`; Stable uses `v1.0.28`. The unpublished `v1.0.3` candidate tag is retained as failed provenance after its Windows smoke gate rejected a PowerShell reserved-variable collision; it owns no GitHub Release or Production asset. Each later candidate records its increasing build number in the checked-in contract.
+canonical installer sources. The current patch release uses marketing version `1.0.29` and build number `29` for both Sanad Agent and Sanad Client. RC tags use `v1.0.29-rc.N`; Stable uses `v1.0.29`. The unpublished `v1.0.3` candidate tag is retained as failed provenance after its Windows smoke gate rejected a PowerShell reserved-variable collision; it owns no GitHub Release or Production asset. Each later candidate records its increasing build number in the checked-in contract.
 
 Pull-request CI is read-only and never receives signing or deployment credentials. A protected validation-only dispatch from `main` can build the complete signed Agent/Client matrix, including a private IPA, as retained private artifacts without a tag, Draft, Release, TestFlight upload, or deployment. Signing jobs use protected GitHub Environments. Assembly remains contents-read; only the separate Draft and publication jobs receive contents-write.
 
@@ -79,7 +79,12 @@ staging tree declared by its per-target descriptors; hidden entries, missing
 entries, symlinks, special files, and any extra file or directory are refused.
 It then re-uploads the verified bytes into the tag run under the same
 artifact name, so the Draft, the Client-alias job and the Production deployment
-read one artifact from `github.run_id` exactly as before.
+read one artifact from `github.run_id` exactly as before. Store publication is
+the exception that names the artifact-producing run: under promotion the tag run
+skipped the Client build lanes and has no `client-android` or
+`client-ios-private` artifact, so `store-publication-dispatch` passes the
+verified candidate run id as `release_run_id`; on the rebuild path it passes the
+current release run id.
 
 The rollout switch is the repository variable `RELEASE_CANDIDATE_PROMOTION`:
 `enabled` promotes, `shadow` runs every check and reports `would-promote` in the
@@ -113,67 +118,106 @@ filesystem owners that use POSIX-only primitives. The Windows lane runs no Agent
 suite; it runs the one release-contract test its packaging needs.
 
 The rest of the suite is not unproven, it is proven elsewhere: Public CI runs all
-381 agent test files on four Ubuntu shards for every pull request and merge, and
-`.github/workflows/macos-full-suite.yml` runs the same complete suite on
-`macos-26` and `macos-15-intel` on every push to `main`. That workflow is
-deliberately not a required check — it reports on the merge commit and is fixed
-forward — so a red `macOS full suite` run blocks the next release even though it
-does not block a merge. `docs/operations/continuous_integration.md` owns the
-split and the reasons behind it.
+381 agent test files on four Ubuntu shards whenever the Agent lane is selected,
+and `.github/workflows/macos-full-suite.yml` runs the same complete suite on
+`macos-26` and `macos-15-intel`:
+
+- standalone for platform-path pushes to `main`, `workflow_dispatch`, and pull
+  requests carrying the `ci-full` opt-in label;
+- as a reusable job in the daily scheduled Public CI run, bound to that
+  scheduled run's exact commit and required by `All required checks pass`;
+- as a reusable job in `release.yml` on a tag commit, before `validate` and
+  every artifact job.
+
+That workflow is deliberately not a branch-protection required check for pull
+requests — standalone runs report on the requested commit and are fixed forward
+— so a red standalone `macOS full suite` run blocks the next release even
+though it does not block a merge. A tag release does **not** wait for a
+pre-existing standalone run: `release.yml` runs the complete suite itself on the
+tag commit and requires its macOS test jobs before any artifact is built. A
+publishing dispatch (`workflow_dispatch` that can publish) requires a
+same-commit external run whose actual macOS test jobs succeeded; a
+`validation_only` dispatch reports that external evidence as a warning only.
+`docs/operations/continuous_integration.md` owns the split and the reasons
+behind it.
 
 Two consequences are worth stating explicitly, because they are easy to get
 wrong:
 
 - "The release is green" is never evidence that the whole macOS suite is green.
-  Only the subset ran there.
-- A macOS-only regression must be caught by the post-merge workflow before a
-  release tag is cut. The release workflow enforces exactly that, rather than
-  relying on the operator to check it.
+  Only the platform subset runs in the release Agent job; the complete suite is
+  the reusable `macOS full suite` job (tag) or the verified same-commit run
+  (publishing dispatch).
+- A macOS-only regression stops a tag release before any artifact is built: the
+  tag run executes the complete suite on the tag commit before `validate`. If a
+  validation-only dispatch has no green external run, it warns without failing;
+  the tag release still produces and requires its own suite.
 
 ### Release gate on the macOS full suite
 
-`validate` refuses to let a release proceed unless `.github/workflows/macos-full-suite.yml`
-has a **successful run on the exact commit** being released. The check queries
-the Actions API by `head_sha`, so a green suite on a nearby commit, on `main`
-after a later merge, or on the candidate's own release lanes is not accepted as
-evidence for this commit.
+The release gate refuses to let a release proceed without complete macOS test
+jobs succeeding on the **exact commit** being released. It has two proof paths,
+plus the warning-only validation dispatch:
+
+- **Tag push:** a cheap `preflight` job first validates the release contract,
+  the tag/commit identity, and that no immutable or Draft release already
+  exists; a failure there skips the suite and stops the release. The reusable
+  `.github/workflows/macos-full-suite.yml` job (`needs: preflight`,
+  `if: github.ref_type == 'tag'`) then runs and `validate` waits for it.
+  The called workflow forces its gate to run for `workflow_call`, so the sharded
+  and isolated macOS jobs cannot all skip while the workflow reports success.
+  After the reusable job succeeds, `validate` also reads the current run's jobs
+  and requires successful jobs in both test families (`Test agent macOS (...)`
+  and `Test CWD-sensitive suites macOS (...)`). The suite runs in the same
+  workflow run on the tag SHA, so there is no race and no polling.
+- **Publishing dispatch:** `validate` queries the Actions API by `head_sha`,
+  accepts only a **successful same-commit run**, and checks that run's job list:
+  both macOS test families must contain successful jobs and no skipped or failed
+  test job. A gate-only PR run that concludes `success` with both test jobs
+  skipped is refused. A run for a nearby commit, a later `main`, or the
+  candidate's own release lanes is never accepted.
+- **`validation_only` dispatch:** publishes nothing, so missing or unsatisfied
+  external evidence is reported as a warning and not enforced.
 
 The gate runs in `validate`, which `draft`, `publish`, `client-download-aliases`,
 and `production-assets` all depend on, so a failure stops the release before any
 artifact is built. It refuses on every state that is not proof:
 
-| Observed state | Tagged / publishing run | `validation_only` run |
-| --- | --- | --- |
-| Successful run on this commit | passes | passes |
-| No run for this commit | **fails** | warning only |
-| Run still queued or in progress | **fails** | warning only |
-| Run concluded `failure`, `cancelled`, or `timed_out` | **fails** | warning only |
-| Actions API unreadable, or a reply that is not a run list | **fails** | warning only |
+| Observed state | Tagged release | Publishing dispatch | `validation_only` dispatch |
+| --- | --- | --- | --- |
+| Complete macOS test jobs succeed on this commit | same-run reusable job passes and current-run jobs are verified | passes | passes |
+| Gate-only run, or both macOS test jobs skipped/failed | **fails** (reusable suite cannot skip; current-run jobs verified) | **fails** | warning only |
+| No run for this commit | **fails** (reusable suite job fails or does not complete) | **fails** | warning only |
+| Run still queued or in progress | not applicable: `validate` waits for the same-run job | **fails** | warning only |
+| Run concluded `failure`, `cancelled`, or `timed_out` | **fails** | **fails** | warning only |
+| Actions API or job list unreadable | **fails** | **fails** | warning only |
 
-Two details matter for reading the failure:
+Three details matter for reading the failure:
 
-- **A cancelled run does not un-prove the commit.** Any successful run on the
-  commit is accepted even when a later run on the same commit was cancelled.
+- **A cancelled duplicate does not un-prove the commit.** On the dispatch path,
+  any successful same-commit run whose macOS test jobs actually succeeded is
+  accepted even when a later run on the same commit was cancelled.
   `macos-full-suite.yml` keys every run by ref and commit SHA with
   `cancel-in-progress: false`, so a later `main` push cannot cancel an earlier
   commit's suite; the failure message names the newest run so the operator can
   see what happened.
-- **"Still running" is a refusal, not a wait.** The gate does not poll, because a
-  release candidate's macOS jobs compete with that suite for the same five-job
-  account cap. Wait for the suite to finish, then re-run the workflow: the same
-  refusal is what keeps a candidate from being dispatched on top of a running
-  suite.
-- **No successful run on the commit.** A failed suite stays failed, and a commit
-  that never got a push run has no run at all. Dispatch the suite on a ref whose
-  head is exactly that commit (the release tag itself, `gh workflow run
+- **"Still running" is a refusal for a publishing dispatch, not a wait.** The
+  gate does not poll, because a release candidate's macOS jobs compete for the
+  same account cap. Wait for the external suite to finish, then re-run the
+  dispatch; a tag release does not have this problem because its suite is a
+  sequenced job in the same run.
+- **No successful run on the commit for a publishing dispatch.** A failed suite
+  stays failed, and a commit that never got a run has no run at all. Dispatch
+  the suite on a ref whose head is exactly that commit (`gh workflow run
   macos-full-suite.yml --ref <tag>`); its concurrency group includes the commit
   SHA, so it cannot replace or be cancelled by another `main` push. Then re-run
-  the release workflow.
+  the release dispatch. A tag push needs no manual dispatch: its release run
+  invokes the suite automatically before `validate`.
 
 `validation_only` dispatches publish nothing and are the normal way to build the
-matrix before a tag exists, so for them the same evidence is reported as a
-warning. Publication from a dispatch (`request_publication`) and any tagged run
-are the two paths the gate enforces.
+matrix before a tag exists, so for them the external evidence is reported as a
+warning. A tagged run and publication from a dispatch (`request_publication`)
+are the paths the gate enforces.
 
 ### Release run concurrency
 
@@ -564,10 +608,12 @@ this lane publishes without a further approval step, and it reuses the
 TestFlight lane already owns, so it adds no credential.
 
 For a published Stable release, `.github/workflows/release-stores.yml` reuses the
-release's own IPA: it downloads the `client-ios-private` artifact from the release
-run, uploads it through `client/release/ios/upload_ipa.sh` — the same script
-`Internal TestFlight` uses — and then calls this workflow. The lane still never
-builds, signs, or uploads a binary.
+release's own IPA: it downloads the `client-ios-private` artifact from the
+workflow run named by the store dispatch — the promoted candidate run when the
+tag run promoted its candidate, otherwise the current release run — uploads it
+through `client/release/ios/upload_ipa.sh` — the same script `Internal TestFlight`
+uses — and then calls this workflow. The lane still never builds, signs, or
+uploads a binary.
 
 Each App Store Connect behaviour the previous bespoke submission client
 hand-rolled belongs to fastlane instead:
@@ -744,12 +790,19 @@ dispatch. It is still one deliberate step with one owner approval: nothing reach
 a store before the `release-publication` Environment has made the Draft public.
 
 `.github/workflows/release.yml` ends with a short `store-publication-dispatch` job
-that shares the Production Web deploy's exact gate — the same
-`needs: [validate, publish, client-download-aliases]` and the same
-`channel == 'stable'` condition, so it becomes runnable at the same instant the
-Web deploy starts. It only dispatches
+that shares the Production Web deploy's publication prerequisites — a successful
+`publish` and `client-download-aliases` on the Stable channel — and starts in
+parallel with it. It also depends on the already-resolved `candidate` job on a tag
+run so it can name the run that holds the store binaries: when the candidate job
+reports `mode=promote`, its verified candidate run id is passed as
+`release_run_id`; on every other path, including a skipped `candidate` job and a
+non-tag publication dispatch, the current release run id (`github.run_id`) is
+passed regardless of any selected candidate run id. It only dispatches
 `.github/workflows/release-stores.yml` at the released tag
-(`gh workflow run … --ref "$RELEASE_TAG"`) and finishes in seconds.
+(`gh workflow run … --ref "$RELEASE_TAG" -f release_run_id=…`) and finishes in
+seconds. The one extra dependency is already resolved, so the stores still start
+at the same instant as the Web deploy: the stores never wait for the Web deploy
+and the Web deploy never waits for them.
 
 That indirection is the design, not an accident. App Store Connect build
 processing alone is bounded at 30 minutes, and `release.yml`'s completion is what
@@ -785,18 +838,38 @@ own; it can only move an already published release into the stores.
 | Google Play | the release's own `client-android` artifact | `client-android` builds both the bundle and the universal APK with the restored upload keystore, and a release build refuses to start without it (`android/app/build.gradle` throws for every release task), so the lane downloads that artifact and proves it with the shared `verify_android_release.sh` instead of building the same release a second time |
 | App Store | the release's own `client-ios-private` artifact | `client-ios` already runs the single-owner `build_signed_ipa.sh` with the same Apple Distribution identity and the reviewed App Store profile, and `ExportOptions.plist` exports `method = app-store-connect` with `manageAppVersionAndBuildNumber = false`, so the IPA is the store binary with the contracted build number |
 
-The App Store upload downloads that artifact from the release workflow run named by
-the dispatch (`actions/download-artifact` with `run-id`), refuses a run whose
-`head_sha` is not the tag's commit, and passes it to
+Both store jobs read their artifacts from the workflow run named by the dispatch's
+`release_run_id` (`actions/download-artifact` with `run-id`): the promoted
+candidate run when the release was promoted, otherwise the producing release run.
+`release-stores.yml` refuses a named run whose `head_sha` is not the tag's commit,
+and the App Store upload passes the downloaded IPA to
 `client/release/ios/upload_ipa.sh`. That script is the single owner of the upload
 for both `Internal TestFlight` and this lane: it proves the IPA's bundle
 identifier, marketing version, build number, signing team, and absence of
 `get-task-allow` before it writes the App Store Connect key or calls `altool`.
 Private release artifacts are retained for 14 days
-(`RELEASE_ARTIFACT_RETENTION_DAYS`), so both halves of a store re-run are only
-possible while the release's `client-android` and `client-ios-private` artifacts
-exist. After that, a Play re-run builds the bundle again, and the App Store half
-needs a direct `appstore-submit.yml` dispatch.
+(`RELEASE_ARTIFACT_RETENTION_DAYS`) on the artifact-producing run, not for a new
+window starting at promotion. When that run's artifacts expire, a stale
+`release_run_id` does not trigger a Play rebuild; omit the input so the Play lane
+rebuilds the bundle itself. The input is optional: an empty value rebuilds the
+Play bundle and skips the App Store upload. A direct `appstore-submit.yml`
+dispatch can only submit a build already uploaded and processed in App Store
+Connect; it cannot recreate or upload the IPA.
+
+### Store publication recovery
+
+The tag run's `candidate` job summary names the verified candidate run
+(`candidate_run_id`) when the release was promoted. Repeat a failed or missed
+store dispatch for the same tag with the verified candidate run id under
+promotion or the current release workflow run id under rebuild or non-tag
+publication:
+
+```bash
+gh workflow run release-stores.yml \
+  --repo EastStarAI/sanad-agent \
+  --ref "$RELEASE_TAG" \
+  -f release_run_id="$ARTIFACT_RUN_ID"
+```
 
 ### Re-running one store for the same tag
 

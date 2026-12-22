@@ -1,0 +1,257 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:path/path.dart' as p;
+import 'package:sanad_dev/sanad_dev_cli.dart';
+import 'package:sanad_dev/src/infrastructure/secure_runtime_file.dart';
+import 'package:test/test.dart';
+
+import '../support/test_runner_fixture.dart';
+
+void main() {
+  group('shared test runner argument parsing and package resolution', () {
+    test('settings form accepts --queue and --limit; bare --queue prints', () {
+      final on = parseSharedTestRunnerArguments([
+        '--queue',
+        'on',
+        '--limit',
+        '2',
+      ]);
+      expect(on.kind, SharedTestRunnerCommandKind.settings);
+      expect(on.queueOn, isTrue);
+      expect(on.limit, 2);
+      final show = parseSharedTestRunnerArguments(['--queue']);
+      expect(show.kind, SharedTestRunnerCommandKind.settings);
+      expect(show.printOnly, isTrue);
+    });
+
+    test('test form keeps arguments literal and rejects runner options', () {
+      final plain = parseSharedTestRunnerArguments([
+        'test/a_test.dart',
+        '-n',
+        'x',
+      ]);
+      expect(plain.kind, SharedTestRunnerCommandKind.run);
+      expect(plain.testArguments, ['test/a_test.dart', '-n', 'x']);
+      final afterSeparator = parseSharedTestRunnerArguments([
+        '--',
+        '--limit',
+        '9',
+      ]);
+      expect(afterSeparator.kind, SharedTestRunnerCommandKind.run);
+      expect(afterSeparator.testArguments, ['--limit', '9']);
+      expect(
+        () => parseSharedTestRunnerArguments([
+          'test/a_test.dart',
+          '--limit',
+          '3',
+        ]),
+        throwsA(
+          isA<SharedTestRunnerException>().having(
+            (e) => e.exitStatus,
+            'exit',
+            sharedTestRunnerUsageExit,
+          ),
+        ),
+      );
+    });
+
+    test('package resolution selects flutter or dart and rejects unknown', () async {
+      final fixture = SharedTestRunnerFixture();
+      await fixture.setUp();
+      addTearDown(fixture.tearDown);
+      expect(
+        resolveSharedTestRunnerPackage(
+          callerDirectory: p.join(fixture.workspace.path, 'client', 'lib'),
+          workspaceRoot: fixture.workspace.path,
+        ).commandFor(['x']),
+        ['flutter', 'test', 'x'],
+      );
+      expect(
+        resolveSharedTestRunnerPackage(
+          callerDirectory: p.join(fixture.workspace.path, 'agent', 'test'),
+          workspaceRoot: fixture.workspace.path,
+        ).commandFor(['x']),
+        ['dart', 'test', 'x'],
+      );
+      expect(
+        () => resolveSharedTestRunnerPackage(
+          callerDirectory: p.join(fixture.workspace.path, 'other'),
+          workspaceRoot: fixture.workspace.path,
+        ),
+        throwsA(isA<SharedTestRunnerException>()),
+      );
+    });
+  });
+
+  group('shared test runner state and diagnostics', () {
+    final fixture = SharedTestRunnerFixture();
+    late SharedTestRunnerRoot root;
+
+    setUp(() async {
+      await fixture.setUp();
+      root = SharedTestRunnerRoot(fixture.stateRoot);
+    });
+
+    tearDown(() => fixture.tearDown());
+
+    test('tail read and log prune stay bounded and keep active logs', () async {
+      await prepareSharedTestRunnerRoot(root);
+      final big = File(p.join(fixture.root.path, 'big.log'));
+      final lines = List.generate(200000, (i) => 'line-$i');
+      await big.writeAsString('${lines.join('\n')}\n');
+      expect(await readSharedTestRunnerLogTail(big.path), lines.sublist(199995));
+      expect(big.lengthSync(), greaterThan(sharedTestRunnerLogTailByteLimit));
+
+      for (var i = 0; i < sharedTestRunnerLogRetention + 5; i++) {
+        final log = File(root.logPathFor('done-$i'))
+          ..writeAsStringSync('done $i\n');
+        log.setLastModifiedSync(
+          DateTime.now().subtract(Duration(minutes: i)),
+        );
+      }
+      final activeLog = File(root.logPathFor('active'));
+      activeLog.writeAsStringSync('still running\n');
+      activeLog.setLastModifiedSync(
+        DateTime.now().subtract(const Duration(days: 1)),
+      );
+      await secureRuntimeAtomicWrite(
+        root.directory,
+        root.requestPathFor('active'),
+        jsonEncode({'log_path': activeLog.path}),
+      );
+      await pruneSharedTestRunnerLogs(root);
+      final remaining = Directory(root.logsDirectory)
+          .listSync()
+          .whereType<File>()
+          .length;
+      expect(remaining, sharedTestRunnerLogRetention + 1);
+      expect(activeLog.existsSync(), isTrue);
+      expect(File(root.logPathFor('done-0')).existsSync(), isTrue);
+      expect(
+        File(root.logPathFor('done-${sharedTestRunnerLogRetention + 4}'))
+            .existsSync(),
+        isFalse,
+      );
+    });
+
+    test('record append keeps the newest rows at the retention boundary', () async {
+      await prepareSharedTestRunnerRoot(root);
+      final historical = List.generate(
+        sharedTestRunnerRecordRetention - 2,
+        (i) => jsonEncode({'seq': i}),
+      );
+      await File(root.recordsFile).writeAsString('${historical.join('\n')}\n');
+      for (var i = 0; i < 6; i++) {
+        await appendSharedTestRunnerRecord(root, {'seq': 1000 + i});
+      }
+      final rows = await File(root.recordsFile).readAsLines();
+      expect(rows, hasLength(sharedTestRunnerRecordRetention));
+      final seqs = rows
+          .map((line) => (jsonDecode(line) as Map)['seq'] as int)
+          .toList();
+      expect(seqs.first, greaterThanOrEqualTo(2));
+      expect(seqs.last, 1005);
+      expect(seqs, orderedEquals(List.of(seqs)..sort()));
+    });
+
+    test('a failed liveness probe reports alive, a successful one reports gone', () async {
+      final probe = p.join(
+        Directory.current.path,
+        'test',
+        'support',
+        'test_runner_probe_absence.dart',
+      );
+      final failed = await Process.run(
+        Platform.resolvedExecutable,
+        [probe, 'absent-marker'],
+        environment: {'PATH': '/nonexistent-dir'},
+      );
+      expect(failed.exitCode, 0, reason: '${failed.stderr}');
+      expect((failed.stdout as String).trim(), 'alive');
+
+      final gone = await Process.run(Platform.resolvedExecutable, [
+        probe,
+        'absent-marker-$pid-${Random().nextInt(1 << 32)}',
+      ]);
+      expect(gone.exitCode, 0, reason: '${gone.stderr}');
+      expect((gone.stdout as String).trim(), 'gone');
+    });
+
+    test('environ token match is exact and portable across NUL entries', () {
+      final environ = utf8.encode(
+        'PATH=/bin\u0000$sharedTestRunnerRunMarkerVariable=run-1\u0000',
+      );
+      expect(
+        sharedTestRunnerEnvironHasToken(
+          environ,
+          '$sharedTestRunnerRunMarkerVariable=run-1',
+        ),
+        isTrue,
+      );
+      expect(
+        sharedTestRunnerEnvironHasToken(
+          environ,
+          '$sharedTestRunnerRunMarkerVariable=run-',
+        ),
+        isFalse,
+      );
+    });
+
+    test('linux probe fails closed on unreadable entries and ignores vanished ones', () async {
+      final token = '$sharedTestRunnerRunMarkerVariable=run-1';
+      final environ = utf8.encode('$token\u0000');
+      final diagnostics = <String>[];
+      Future<bool> probe(
+        Map<int, Object> outcomes, {
+        int ownPid = 999,
+      }) => sharedTestRunnerProcMarkerProcessAlive(
+        token: token,
+        candidatePids: outcomes.keys,
+        ownPid: ownPid,
+        readEnviron: (entryPid) async {
+          final outcome = outcomes[entryPid]!;
+          if (outcome is List<int>) return outcome;
+          throw outcome;
+        },
+        reportDiagnostic: diagnostics.add,
+      );
+
+      // Unreadable existing process (EACCES) must report alive, never gone.
+      final alive = await probe({
+        42: FileSystemException(
+          'cannot read',
+          '/proc/42/environ',
+          OSError('Permission denied', 13),
+        ),
+      });
+      expect(alive, isTrue);
+      expect(diagnostics, hasLength(1));
+      expect(diagnostics.single, contains('could not read process 42'));
+      expect(diagnostics.single, contains('treating the workload as alive'));
+
+      // Vanished processes (ENOENT/ESRCH) contribute nothing.
+      expect(sharedTestRunnerProcEntryVanished(
+        FileSystemException('gone', '/proc', OSError('No such file', 2)),
+      ), isTrue);
+      expect(sharedTestRunnerProcEntryVanished(
+        FileSystemException('gone', '/proc', OSError('No such process', 3)),
+      ), isTrue);
+      expect(sharedTestRunnerProcEntryVanished(
+        FileSystemException('denied', '/proc', OSError('Permission denied', 13)),
+      ), isFalse);
+      final gone = await probe({
+        43: FileSystemException('gone', '/proc/43/environ', OSError('No such file', 2)),
+        44: FileSystemException('gone', '/proc/44/environ', OSError('No such process', 3)),
+      });
+      expect(gone, isFalse);
+
+      // Matching token, own pid skip, and unmatched readable process.
+      expect(await probe({45: environ}), isTrue);
+      expect(await probe({999: environ}), isFalse);
+      expect(await probe({46: utf8.encode('PATH=/bin\u0000')}), isFalse);
+    });
+  });
+}

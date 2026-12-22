@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_symbols_icons/symbols.dart';
+import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/data/media/mobile_attachment_picker.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
@@ -21,7 +22,7 @@ import 'package:sanad_client/features/conversations/presentation/bloc/conversati
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/controllers/slash_command_text_controller.dart';
-import 'package:sanad_client/features/conversations/presentation/utils/composer_input_router.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/composer_input_router.dart' show ComposerInputRouter, ComposerRouteResult, ComposerRoutableItem;
 import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_slices.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_permission_card.dart';
@@ -29,6 +30,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/convers
 import 'package:sanad_client/features/conversations/presentation/widgets/multiline_submission_shortcuts.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_state.dart';
 import 'package:sanad_client/features/dictation/presentation/widgets/dictation_mic_button.dart';
@@ -62,6 +64,7 @@ class ComposerContainer extends StatelessWidget {
     MessageDeliveryIntent intent,
     SendLatencyStamp? sendStamp,
   }) onSendAttempt;
+  final MessageDeliveryIntent lastSendIntent;
   final VoidCallback? onStop;
   final String? sessionId;
   final Future<bool> Function() onConfirmFullAccess;
@@ -86,6 +89,7 @@ class ComposerContainer extends StatelessWidget {
     required this.chipBgColor,
     required this.onSelectSlashSuggestion,
     required this.onSendAttempt,
+    this.lastSendIntent = MessageDeliveryIntent.auto,
     required this.onStop,
     required this.onConfirmFullAccess,
     required this.agentSelectorKey,
@@ -241,7 +245,11 @@ class ComposerContainer extends StatelessWidget {
         child: composerCard,
       ),
     );
-    return AppPlatform.isMobile ? TextFieldTapRegion(child: focusSurface) : focusSurface;
+    final surface = AppPlatform.isMobile ? TextFieldTapRegion(child: focusSurface) : focusSurface;
+    return _ComposerDeviceOnlineEdge(
+      activeAgent: agentSlice.activeAgent,
+      child: surface,
+    );
   }
 
   Widget _buildAttachmentRail(BuildContext context) {
@@ -256,6 +264,14 @@ class ComposerContainer extends StatelessWidget {
         error: state.attachmentError,
         borderColor: borderColor,
         dimTextColor: dimTextColor,
+        onRetry: (id) {
+          if (cubit.state.isSubmittingMessage) return;
+          cubit.retryFailedSubmission(id);
+          onSendAttempt(
+            intent: lastSendIntent,
+            sendStamp: ConversationLatencyTrace.instance.captureSendStamp(),
+          );
+        },
       ),
     );
   }
@@ -270,6 +286,7 @@ class ComposerContainer extends StatelessWidget {
     final picker = mobileAttachmentPicker ?? MobileAttachmentPicker();
     await _recoverLostMobileCapture(context, picker);
     if (!context.mounted) return;
+    dismissComposerKeyboardForOverlay(context);
     final source = await showAttachmentSourceSheet(context);
     if (source == null || !context.mounted) return;
     switch (source) {
@@ -289,7 +306,7 @@ class ComposerContainer extends StatelessWidget {
     if (!AppPlatform.isAndroid) return;
     final files = await picker.recoverLostCapture();
     if (!context.mounted || files.isEmpty) return;
-    await _routePickedFiles(context, files);
+    await attachFiles(context, files);
   }
 
   Future<void> _pickFromMobileSource(
@@ -307,22 +324,27 @@ class ComposerContainer extends StatelessWidget {
       return;
     }
     if (!context.mounted || files.isEmpty) return;
-    await _routePickedFiles(context, files);
+    await attachFiles(context, files);
   }
 
   Future<void> _pickFiles(BuildContext context) async {
     final files = await (pickAttachmentFiles ?? openFiles)();
-    await _routePickedFiles(context, files);
+    await attachFiles(context, files);
   }
 
-  Future<void> _routePickedFiles(BuildContext context, List<XFile> files) async {
+  /// Routes picked files through the shared composer attachment matrix.
+  ///
+  /// The picker, mobile capture recovery, and the driver-only attach hook all
+  /// use this one entry so attachment behavior is never forked.
+  Future<List<ComposerRouteResult>> attachFiles(BuildContext context, List<XFile> files) async {
     final items = <ComposerRoutableItem>[];
     for (final file in files) {
       items.add(await ComposerRoutableItem.fromXFile(file));
     }
     final cubit = maybeInputCubit(context);
+    var results = const <ComposerRouteResult>[];
     if (cubit != null && items.isNotEmpty) {
-      await ComposerInputRouter.routeItems(
+      results = await ComposerInputRouter.routeItems(
         items: items,
         controller: chatController,
         inputCubit: cubit,
@@ -332,7 +354,13 @@ class ComposerContainer extends StatelessWidget {
         draftScope: ConversationInputCubit.draftScopeKey(deviceId: agentSlice.activeAgent?.id, sessionId: sessionId),
       );
     }
-    chatFocusNode.requestFocus();
+    // A cancelled mobile picker leaves the IME hidden, so focus would raise it
+    // again over the composer; only an attached item returns focus on mobile.
+    // Desktop and web keep their main behavior.
+    if (!AppPlatform.isMobile || items.isNotEmpty) {
+      chatFocusNode.requestFocus();
+    }
+    return results;
   }
 
   Widget _buildBottomRow(BuildContext context) {
@@ -576,6 +604,40 @@ class ComposerContainer extends StatelessWidget {
   }
 }
 
+/// The composer's single Offline->Online edge forwarder for every capability
+/// shape (including catalog-only composers without thinking controls). It stays
+/// mounted for the composer lifetime, so names/snapshot recovery receives one
+/// owner delivery per edge instead of forwarding from individual controls.
+class _ComposerDeviceOnlineEdge extends StatefulWidget {
+  final DeviceConfig? activeAgent;
+  final Widget child;
+
+  const _ComposerDeviceOnlineEdge({
+    required this.activeAgent,
+    required this.child,
+  });
+
+  @override
+  State<_ComposerDeviceOnlineEdge> createState() => _ComposerDeviceOnlineEdgeState();
+}
+
+class _ComposerDeviceOnlineEdgeState extends State<_ComposerDeviceOnlineEdge> {
+  @override
+  void didUpdateWidget(covariant _ComposerDeviceOnlineEdge oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final previous = oldWidget.activeAgent;
+    final current = widget.activeAgent;
+    if (previous == null || current == null) return;
+    if (previous.canonicalDeviceKey != current.canonicalDeviceKey) return;
+    if (previous.isOnline || !current.isOnline) return;
+    if (!getIt.isRegistered<ProviderUsageCubit>()) return;
+    getIt<ProviderUsageCubit>().noteDeviceCameOnline(agent: current);
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 /// Binds the composer's conversation state to the reusable
 /// [ComposerModelChip]: it resolves the effective route, supplies the live
 /// context usage, and forwards a pick to the composer's input cubit.
@@ -618,6 +680,7 @@ class _ComposerBoundModelChip extends StatelessWidget {
       dimTextColor: dimTextColor,
       chipBgColor: chipBgColor,
       borderColor: borderColor,
+      dismissComposerKeyboardOnOpen: true,
       onModelSelected: (providerId, modelId) {
         unawaited(
           context.read<ConversationInputCubit>().selectModel(

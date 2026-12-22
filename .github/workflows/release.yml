@@ -50,13 +50,16 @@ env:
   SANAD_AGENT_CODESIGN_IDENTIFIER: com.eaststarai.sanad.agent
 
 jobs:
-  validate:
+  # Cheap preflight first: reject a malformed tag, a bad release contract, or
+  # an existing immutable/Draft release before spending the complete macOS
+  # suite. The reusable suite waits for this job; `validate` still requires the
+  # suite as proof for a tag release.
+  preflight:
+    name: Validate release contract
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
-      # The release gate reads the `macOS full suite` runs for this commit.
-      actions: read
     outputs:
       version: ${{ steps.contract.outputs.version }}
       artifact_version: ${{ steps.contract.outputs.artifact_version }}
@@ -126,25 +129,107 @@ jobs:
             echo "Release already exists; published and Draft releases are immutable candidates." >&2
             exit 1
           fi
-      # The release boundary must prove macOS, not inherit it. PR385 moved the
-      # complete Agent suite off the release path onto `macOS full suite`, which
-      # runs on every push to `main`, is deliberately not a required check, and
-      # used to cancel superseded runs. So a red, cancelled, or never-started
-      # suite blocked nothing, and "the release is green" only ever proved the
-      # macOS platform subset. This gate closes that hole: publication requires
-      # a successful run of that workflow on this exact commit.
+
+  # A tag release proves the complete macOS suite on the tag commit in this
+  # same workflow run, before `validate` and every artifact job. This removes
+  # the race with an external `macOS full suite` run and rejects gate-only or
+  # skipped runs: the called workflow forces its suite to execute for
+  # `workflow_call`, and `validate` also checks that the actual macOS test jobs
+  # succeeded in this run. The cheap preflight is a prerequisite so an invalid
+  # tag, contract, or existing release never spends the suite.
+  macos-full-suite:
+    name: macOS full suite
+    needs: preflight
+    if: github.ref_type == 'tag'
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/macos-full-suite.yml
+
+  validate:
+    needs: [preflight, macos-full-suite]
+    if: ${{ always() && needs.preflight.result == 'success' && (needs.macos-full-suite.result == 'success' || needs.macos-full-suite.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # The release gate reads the `macOS full suite` runs for this commit on a
+      # dispatch, and the current run's jobs on a tag.
+      actions: read
+    outputs:
+      version: ${{ needs.preflight.outputs.version }}
+      artifact_version: ${{ needs.preflight.outputs.artifact_version }}
+      build: ${{ needs.preflight.outputs.build }}
+      tag: ${{ needs.preflight.outputs.tag }}
+      channel: ${{ needs.preflight.outputs.channel }}
+      manifest: ${{ needs.preflight.outputs.manifest }}
+      appcast: ${{ needs.preflight.outputs.appcast }}
+      prerelease: ${{ needs.preflight.outputs.prerelease }}
+      validation_only: ${{ needs.preflight.outputs.validation_only }}
+    steps:
+      # The release boundary must prove macOS, not inherit it. A tag run calls
+      # `macos-full-suite.yml` as a reusable workflow on the tag commit before
+      # this job, so the complete suite has already finished for the exact SHA.
+      # On a dispatch, this gate reads the external `macOS full suite` runs for
+      # the commit instead. In both paths it requires the actual macOS test jobs
+      # to have executed and succeeded: a PR gate-only run concludes `success`
+      # when both test jobs skip, and that must never count as evidence.
       #
-      # `draft` and `publish` both need this job, so a failure here stops the
-      # release before any artifact is built. A `validation_only` run publishes
-      # nothing, so for it the same evidence is reported and not enforced - that
-      # is the one path where a missing suite is a warning.
+      # `draft` and `publish` both need this job, and every build job depends on
+      # `validate`, so a failure here stops the release before any artifact is
+      # built. A `validation_only` run publishes nothing, so for it missing
+      # external evidence is reported and not enforced - that is the one path
+      # where a missing suite is a warning.
       - name: Require a green macOS full suite on this commit
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.sha }}
-          VALIDATION_ONLY: ${{ steps.contract.outputs.validation_only }}
+          EVENT_NAME: ${{ github.event_name }}
+          RUN_ID: ${{ github.run_id }}
+          MACOS_SUITE_RESULT: ${{ needs.macos-full-suite.result }}
+          VALIDATION_ONLY: ${{ needs.preflight.outputs.validation_only }}
         run: |
           set -euo pipefail
+          # Require the actual macOS test jobs, not only the workflow conclusion:
+          # both test families must contain at least one successful job and no
+          # skipped/failed job. A gate-only run has neither test family.
+          run_has_macos_jobs() {
+            local run_id="$1" jobs job_name conclusion
+            local agent_ok=false isolated_ok=false agent_failed=false isolated_failed=false
+            if ! jobs="$(gh api --paginate \
+              "repos/$GITHUB_REPOSITORY/actions/runs/$run_id/jobs?filter=all&per_page=100" \
+              --jq '.jobs[] | "\(.name)|\(.conclusion)"' 2>"$RUNNER_TEMP/macos-jobs.err")"; then
+              cat "$RUNNER_TEMP/macos-jobs.err" >&2 || true
+              return 1
+            fi
+            while IFS='|' read -r job_name conclusion; do
+              case "$job_name" in
+                *"Test agent macOS ("*)
+                  if [[ "$conclusion" == success ]]; then agent_ok=true; else agent_failed=true; fi
+                  ;;
+                *"Test CWD-sensitive suites macOS ("*)
+                  if [[ "$conclusion" == success ]]; then isolated_ok=true; else isolated_failed=true; fi
+                  ;;
+              esac
+            done <<< "$jobs"
+            [[ "$agent_ok" == true && "$isolated_ok" == true &&
+              "$agent_failed" != true && "$isolated_failed" != true ]]
+          }
+          if [[ "$EVENT_NAME" == push ]]; then
+            # A tagged release: the reusable workflow ran on the tag commit in
+            # this run and `validate` depends on it, so there is no race. Still
+            # verify the test jobs themselves so a skipped gate cannot pass.
+            if [[ "$MACOS_SUITE_RESULT" != success ]]; then
+              echo "::error::Refusing to release: the macOS full suite did not succeed in this run (${MACOS_SUITE_RESULT:-missing})."
+              exit 1
+            fi
+            if ! run_has_macos_jobs "$RUN_ID"; then
+              echo "::error::Refusing to release: macOS test jobs did not execute and succeed in this run for $HEAD_SHA."
+              exit 1
+            fi
+            echo "macOS full suite ran and passed in this run for $HEAD_SHA (run $RUN_ID)."
+            exit 0
+          fi
           runs_url="repos/$GITHUB_REPOSITORY/actions/workflows/macos-full-suite.yml/runs?head_sha=$HEAD_SHA&per_page=100"
           # An unreadable API and a reply that is not a run list are the same
           # missing evidence: reported for validation_only, refused otherwise.
@@ -158,12 +243,21 @@ jobs:
             echo "::error::Could not read the macOS full suite runs for $HEAD_SHA; refusing to publish on unproven macOS coverage."
             exit 1
           fi
-          # Any successful run on this exact commit is the evidence, even when a
-          # later run on the same commit was cancelled: cancelling a duplicate run
-          # does not un-prove the commit.
-          green="$(jq -r --arg sha "$HEAD_SHA" '
+          # Any successful run on this exact commit that executed the actual
+          # macOS test jobs is evidence, even when a later run on the same
+          # commit was cancelled: cancelling a duplicate does not un-prove the
+          # commit. A gate-only run has no test jobs and is skipped here.
+          green=""
+          while IFS=$'\t' read -r run_id url; do
+            [[ -n "$run_id" ]] || continue
+            if run_has_macos_jobs "$run_id"; then
+              green="$url"
+              break
+            fi
+          done < <(jq -r --arg sha "$HEAD_SHA" '
             [.workflow_runs[] | select(.head_sha == $sha and .conclusion == "success")]
-            | sort_by(.created_at) | reverse | (.[0].html_url // empty)' <<< "$runs_json")"
+            | sort_by(.created_at) | reverse
+            | .[] | "\(.id)\t\(.html_url // empty)"' <<< "$runs_json")
           if [[ -n "$green" ]]; then
             echo "macOS full suite is green on $HEAD_SHA: $green"
             exit 0
@@ -176,6 +270,8 @@ jobs:
             reason="no macOS full suite run exists for $HEAD_SHA"
           elif [[ "$status" != completed ]]; then
             reason="the macOS full suite run for $HEAD_SHA is still $status ($event, $url)"
+          elif [[ "$conclusion" == success ]]; then
+            reason="the newest successful macOS full suite run for $HEAD_SHA has no successful macOS test jobs ($event, $url)"
           else
             reason="the newest macOS full suite run for $HEAD_SHA concluded $conclusion ($event, $url)"
           fi
@@ -185,7 +281,7 @@ jobs:
           fi
           {
             echo "::error::Refusing to release: $reason."
-            echo "Wait for a green macOS full suite run on this exact commit, then re-run this workflow."
+            echo "Run the macOS full suite on this exact commit, then re-run this workflow."
           }
           exit 1
 
@@ -526,6 +622,7 @@ jobs:
           mkdir -p ../dist
           ${{ env.DART }} compile exe \
             -DSANAD_AGENT_VERSION=${{ needs.validate.outputs.version }} \
+            -DSANAD_AGENT_COMMIT=${{ github.sha }} \
             bin/sanad_agent.dart \
             -o "../dist/sanad-agent-${{ needs.validate.outputs.artifact_version }}-${{ matrix.platform }}-${{ matrix.architecture }}${{ matrix.extension }}"
       - name: Validate Windows release surface
@@ -553,7 +650,7 @@ jobs:
           New-Item -ItemType Directory -Path ../dist -Force | Out-Null
           cmake -S windows/launcher -B build/windows-launcher -A x64
           cmake --build build/windows-launcher --config Release
-          fvm dart compile exe "-DSANAD_AGENT_VERSION=${{ needs.validate.outputs.version }}" bin/sanad_agent.dart -o "../dist/sanad-agent-${{ needs.validate.outputs.artifact_version }}-windows-x64.exe"
+          fvm dart compile exe "-DSANAD_AGENT_VERSION=${{ needs.validate.outputs.version }}" "-DSANAD_AGENT_COMMIT=${{ github.sha }}" bin/sanad_agent.dart -o "../dist/sanad-agent-${{ needs.validate.outputs.artifact_version }}-windows-x64.exe"
           fvm dart run tool/package_windows_launcher.dart --agent "../dist/sanad-agent-${{ needs.validate.outputs.artifact_version }}-windows-x64.exe" --launcher "build/windows-launcher/out/sanad-launcher.exe"
       # `--verify` disassembles the staged libraries and fails on any
       # instruction above the declared baseline. Installing the disassembler
@@ -629,7 +726,16 @@ jobs:
             "skills/skill-creator/SKILL.md",
             "skills/skill-creator/references/schemas.md",
             "skills/find-skills/LICENSE.txt",
-            "skills/agent-browser/LICENSE.txt"
+            "skills/agent-browser/LICENSE.txt",
+            "skills/sanad-orchestrator/SKILL.md",
+            "skills/sanad-orchestrator/LICENSE",
+            "skills/sanad-delegate/SKILL.md",
+            "skills/sanad-delegate/LICENSE",
+            "skills/delegate-task-supervisor/SKILL.md",
+            "skills/delegate-task-supervisor/LICENSE",
+            "skills/sanad-setup/SKILL.md",
+            "skills/sanad-setup/references/playbooks/firecrawl.md",
+            "skills/sanad-setup/LICENSE.txt"
           ) | ForEach-Object {
             if (-not (Test-Path (Join-Path $sanadHome $_) -PathType Leaf)) {
               throw "Missing extracted bundled skill file: $_"
@@ -888,6 +994,15 @@ jobs:
           test -f "$home/skills/skill-creator/references/schemas.md"
           test -f "$home/skills/find-skills/LICENSE.txt"
           test -f "$home/skills/agent-browser/LICENSE.txt"
+          test -f "$home/skills/sanad-orchestrator/SKILL.md"
+          test -f "$home/skills/sanad-orchestrator/LICENSE"
+          test -f "$home/skills/sanad-delegate/SKILL.md"
+          test -f "$home/skills/sanad-delegate/LICENSE"
+          test -f "$home/skills/delegate-task-supervisor/SKILL.md"
+          test -f "$home/skills/delegate-task-supervisor/LICENSE"
+          test -f "$home/skills/sanad-setup/SKILL.md"
+          test -f "$home/skills/sanad-setup/references/playbooks/firecrawl.md"
+          test -f "$home/skills/sanad-setup/LICENSE.txt"
           # A gateway command must reach the gateway without opening the Agent
           # vault: opening the OS credential vault can make the shipped binary
           # wait in an authorization dialog nobody answers, with no output and
@@ -1444,12 +1559,13 @@ jobs:
   # processing alone is bounded at 30 minutes, and this workflow's completion is
   # what the Discord announcement and the Production surface verifier wait for, so
   # the store work runs in its own workflow that can neither delay this run nor fail
-  # it. The dispatch shares the Production Web deploy's exact gate, so both start at
-  # the same instant: the stores never wait for the Web deploy and the Web deploy
-  # never waits for them.
+  # it. The dispatch shares the publication prerequisites and parallel start with
+  # the Production Web deploy and adds the already-resolved `candidate` job so it
+  # can name the run that holds the store binaries; the stores never wait for the
+  # Web deploy and the Web deploy never waits for them.
   store-publication-dispatch:
     name: Dispatch Stable store publication
-    needs: [validate, publish, client-download-aliases]
+    needs: [validate, publish, client-download-aliases, candidate]
     if: >-
       ${{ always() && !cancelled() && needs.client-download-aliases.result == 'success'
       && needs.validate.outputs.channel == 'stable'
@@ -1471,14 +1587,32 @@ jobs:
           RELEASE_TAG: ${{ needs.validate.outputs.tag }}
           PLAY_SWITCH: ${{ vars.RELEASE_PLAY_PUBLICATION }}
           APPSTORE_SWITCH: ${{ vars.RELEASE_APPSTORE_PUBLICATION }}
+          CANDIDATE_MODE: ${{ needs.candidate.outputs.mode }}
+          CANDIDATE_RUN_ID: ${{ needs.candidate.outputs.candidate_run_id }}
+          TAG_RUN_ID: ${{ github.run_id }}
         run: |
           set -euo pipefail
           # The tag is the ref, so every workflow this one calls runs the released
           # contract, store copy, and signing scripts rather than `main`.
+          # Under promotion this tag run skips the Client build lanes and only
+          # re-uploads the aggregate candidate artifact, so the store workflow must
+          # read `client-android` and `client-ios-private` from the verified
+          # candidate run. Every other path, including a skipped candidate job,
+          # names this release workflow run.
           status=dispatched
-          if ! gh workflow run release-stores.yml \
+          artifact_run_id="$TAG_RUN_ID"
+          if [[ "$CANDIDATE_MODE" == promote ]]; then
+            if [[ "$CANDIDATE_RUN_ID" =~ ^[1-9][0-9]*$ ]]; then
+              artifact_run_id="$CANDIDATE_RUN_ID"
+            else
+              status=failed
+              artifact_run_id=""
+              echo "::error::Promotion reported no valid candidate run id; refusing to dispatch store publication."
+            fi
+          fi
+          if [[ "$status" == dispatched ]] && ! gh workflow run release-stores.yml \
             --ref "$RELEASE_TAG" \
-            -f release_run_id="${{ github.run_id }}"; then
+            -f release_run_id="$artifact_run_id"; then
             status=failed
           fi
           {
@@ -1486,6 +1620,11 @@ jobs:
             printf -- '- Release: %s\n' "$RELEASE_TAG"
             printf -- '- Play switch: %s\n' "${PLAY_SWITCH:-unset}"
             printf -- '- App Store switch: %s\n' "${APPSTORE_SWITCH:-unset}"
+            if [[ -n "$artifact_run_id" ]]; then
+              printf -- '- Artifact run: %s\n' "$artifact_run_id"
+            else
+              printf -- '- Artifact run: none (promotion reported no valid candidate run id)\n'
+            fi
             printf -- '- Run: %s/%s/actions/workflows/release-stores.yml\n' \
               "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY"
             printf '  (runs at the %s ref, in parallel with this run)\n' "$RELEASE_TAG"
@@ -1497,5 +1636,9 @@ jobs:
           # is allowed to fail silently: every step that can degrade the release
           # fails it, and this one cannot degrade the release itself.
           if [[ "$status" != dispatched ]]; then
-            echo "::error::Could not dispatch release-stores.yml at $RELEASE_TAG. Run it by hand: gh workflow run release-stores.yml --ref $RELEASE_TAG"
+            if [[ -n "$artifact_run_id" ]]; then
+              echo "::error::Could not dispatch release-stores.yml at $RELEASE_TAG. Run it by hand: gh workflow run release-stores.yml --repo $GITHUB_REPOSITORY --ref $RELEASE_TAG -f release_run_id=$artifact_run_id"
+            else
+              echo "::error::Could not dispatch release-stores.yml at $RELEASE_TAG because promotion reported no valid candidate run id. Read the verified candidate run id from this run's candidate job summary and follow the recovery procedure in docs/operations/release_and_signing.md."
+            fi
           fi

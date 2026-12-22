@@ -171,8 +171,16 @@ class CanonicalEventTypes {
   static const String toolCall = 'tool_call';
   static const String finalAnswer = 'final_answer';
 
+  /// Additive display-only terminal failure row/event (Plan 460a).
+  static const String failedTurn = 'failed_turn';
+
   static const String getSessionHistory = 'get_session_history';
   static const String sessionHistory = 'session_history';
+
+  /// Bounded whole-session status projection for polling observers. It never
+  /// loads a history page, projects rows, or embeds messages.
+  static const String getSessionStatus = 'get_session_status';
+  static const String sessionStatus = 'session_status';
 
   /// Task 175 — narrow read of the in-flight stream projection. It never
   /// paginates, projects rows, or rebuilds history: it answers with the one
@@ -379,6 +387,11 @@ class CanonicalEventTypes {
       'session.pending_steer_cancel';
   static const String sessionPendingSteerCancelResult =
       'session.pending_steer_cancel_result';
+  // Plan 566: atomic send-now promotion of pending steers.
+  static const String sessionPendingSteerSendNow =
+      'session.pending_steer_send_now';
+  static const String sessionPendingSteerSendNowResult =
+      'session.pending_steer_send_now_result';
   static const String sessionQueuedMessageDelete =
       'session.queued_message_delete';
   static const String sessionQueuedMessageDeleteResult =
@@ -412,6 +425,9 @@ class CanonicalEventTypes {
   static const String providerUsageSupport = 'provider.usage.support';
   static const String providerUsageSupportResult =
       'provider.usage.support_result';
+  // Task 662: CLI explicit usage read (bounded live attempt + last-good cache).
+  static const String providerUsageRead = 'provider.usage.read';
+  static const String providerUsageReadResult = 'provider.usage.read_result';
 
   // ── Task 82: remote device control ────────────────────────────────────
   static const String deviceUpdateCheck = DeviceControlCommands.updateCheck;

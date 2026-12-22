@@ -547,8 +547,10 @@ secrets, and the Device Credential without asking again.
 ## Included skills
 
 Every source or standalone Agent run installs the product-managed
-`skill-creator`, `find-skills`, and `agent-browser` packages into the active
-Sanad Home. The standalone download remains one executable and does not fetch
+`skill-creator`, `find-skills`, `agent-browser`, `sanad-orchestrator`,
+`sanad-planner`, `sanad-delegate`, and `delegate-task-supervisor` packages into the active
+Sanad Home (the supervisor package ships without its `test/` and `evals/`
+folders). The standalone download remains one executable and does not fetch
 these skills from the network. Worktree and test runs use their isolated Homes.
 
 Agent updates reconcile included skills only when the embedded bundle changes.

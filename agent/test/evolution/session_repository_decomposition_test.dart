@@ -4,6 +4,7 @@ import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/db/busy_retry_policy.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/scheduled_task_repository.dart';
 import 'package:sanad_agent/evolution/db/session_db.dart' show SessionDB;
@@ -13,6 +14,7 @@ import 'package:sanad_agent/evolution/db/session_repository.dart';
 import 'package:sanad_agent/evolution/db/suspended_checkpoint_repository.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
+import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
 void main() {
@@ -283,5 +285,98 @@ void main() {
     // `fromState` borrows the caller's connection and must never close it.
     facade.dispose();
     expect(state.db.select('SELECT 1').isNotEmpty, isTrue);
+  });
+
+  test('suspended checkpoint writes retry a busy write under the boundary', () {
+    final repo = SuspendedCheckpointRepository(state);
+    final checkpoint = SuspendedCheckpoint(
+      checkpointId: 'ckpt-lock-1',
+      sessionId: 'sess-lock-1',
+      requestId: 'req-lock-1',
+      toolCallId: 'call-lock-1',
+      toolName: 'shell_exec',
+      status: 'awaiting_permission',
+      toolArguments: const {'command': 'ls'},
+      permissionPayload: const {'type': 'shell'},
+      createdAt: DateTime.utc(2026, 1, 1),
+      updatedAt: DateTime.utc(2026, 1, 1),
+    );
+    state.db.execute('PRAGMA busy_timeout = 50');
+
+    final waits = <Duration>[];
+    T contend<T>(T Function() action) {
+      final holder = sqlite3.open(state.databasePath!);
+      holder.execute('PRAGMA busy_timeout = 50');
+      holder.execute('BEGIN IMMEDIATE');
+      BusyRetryPolicy.defaultWait = (delay) {
+        waits.add(delay);
+        holder.execute('ROLLBACK');
+      };
+      try {
+        return action();
+      } finally {
+        holder.dispose();
+        BusyRetryPolicy.defaultWait = sleep;
+      }
+    }
+
+    contend(() => repo.saveSuspendedCheckpoint(checkpoint));
+    expect(repo.getSuspendedCheckpointByRequestId('req-lock-1'), isNotNull);
+    contend(() => repo.deleteSuspendedCheckpointByToolCallId('call-lock-1'));
+    expect(repo.getSuspendedCheckpointByRequestId('req-lock-1'), isNull);
+
+    repo.saveSuspendedCheckpoint(checkpoint);
+    contend(() => repo.deleteSuspendedCheckpointsForSession('sess-lock-1'));
+    expect(repo.getSuspendedCheckpointByRequestId('req-lock-1'), isNull);
+
+    repo.saveSuspendedCheckpoint(checkpoint);
+    final claimed = contend(
+      () => repo.claimSuspendedCheckpointDecision(
+        requestId: 'req-lock-1',
+        status: 'decision_ready',
+      ),
+    );
+    contend(
+      () => repo.updateSuspendedCheckpointStatus(
+        requestId: 'req-lock-1',
+        status: 'executing_tool',
+      ),
+    );
+    contend(() => repo.deleteSuspendedCheckpointByRequestId('req-lock-1'));
+
+    expect(claimed, isTrue, reason: 'the conditional claim keeps its result');
+    expect(waits, List.filled(6, const Duration(milliseconds: 50)));
+    expect(repo.getSuspendedCheckpointByRequestId('req-lock-1'), isNull);
+  });
+
+  test('the turn-path metadata save retries a busy write under the boundary', () {
+    final messages = SessionMessageRepository(state);
+    final repo = SessionRepository(state, messages);
+    repo.saveSession(
+      SessionState(
+        sessionId: 'decomp-meta-lock',
+        model: 'model-decomp',
+        createdAt: DateTime.utc(2026, 1, 1),
+        updatedAt: DateTime.utc(2026, 1, 1),
+      ),
+    );
+
+    state.db.execute('PRAGMA busy_timeout = 50');
+    final holder = sqlite3.open(state.databasePath!);
+    addTearDown(holder.dispose);
+    holder.execute('PRAGMA busy_timeout = 50');
+    holder.execute('BEGIN IMMEDIATE');
+
+    final waits = <Duration>[];
+    BusyRetryPolicy.defaultWait = (delay) {
+      waits.add(delay);
+      holder.execute('ROLLBACK');
+    };
+    addTearDown(() => BusyRetryPolicy.defaultWait = sleep);
+
+    repo.saveSessionMetadata('decomp-meta-lock', {'key': 'locked'});
+
+    expect(waits, [const Duration(milliseconds: 50)]);
+    expect(repo.getSessionMetadata('decomp-meta-lock'), {'key': 'locked'});
   });
 }

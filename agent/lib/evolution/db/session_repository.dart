@@ -493,10 +493,15 @@ class SessionRepository {
   /// Saves (upserts) arbitrary metrics metadata for the last completed turn
   /// of a session. This is stored as a JSON blob and returned with thread history.
   void saveSessionMetadata(String sessionId, Map<String, dynamic> metadata) {
-    _db.execute(
-      'UPDATE sessions SET metadata = ?, updated_at = ? WHERE session_id = ?',
-      [jsonEncode(metadata), _normalizeDateTime(DateTime.now()), sessionId],
-    );
+    // The turn path calls this outside any transaction, so the one statement
+    // needs the shared write boundary: a held lock must delay it, not fail the
+    // turn, and the update itself is never repeated.
+    SqliteTransaction.joinOrRun(_db, () {
+      _db.execute(
+        'UPDATE sessions SET metadata = ?, updated_at = ? WHERE session_id = ?',
+        [jsonEncode(metadata), _normalizeDateTime(DateTime.now()), sessionId],
+      );
+    });
   }
 
   /// Returns the persisted metadata JSON for a session, or null if none saved yet.

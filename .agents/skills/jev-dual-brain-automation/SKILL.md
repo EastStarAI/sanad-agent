@@ -99,7 +99,7 @@ Use `scripts/dual_brain_browser.py` as the thin observation/action adapter. Neve
 
 ## Sanad integration
 
-For Sanad Client work, load the `Sanad Client Tester` skill and its focused `references/jev-conversation-automation.md` section. Client Tester owns Sanad selectors, runtime rules, the `sanad-dev ui` adapter, and the canonical conversation runner. This skill continues to own only the reusable Jev judgment, confidence, monotonic-phase, circuit-breaker, and System 2 escalation model.
+For Sanad Client work, load the `Sanad Tester` skill and its focused `references/jev-conversation-automation.md` section. Sanad Tester owns Sanad selectors, runtime rules, the `sanad-dev ui` adapter, and the canonical conversation runner. This skill continues to own only the reusable Jev judgment, confidence, monotonic-phase, circuit-breaker, and System 2 escalation model.
 
 ## Confidence and risk
 

@@ -217,11 +217,13 @@ class SanadSocketService implements ISocketService, ISocketGateway {
     required String sessionId,
     required String requestId,
     required List<Map<String, dynamic>> attachments,
+    void Function(int fileIndex, double progress)? onProgress,
   }) => _mediaRelayClient.admitHostedAttachments(
     deviceId: deviceId,
     sessionId: sessionId,
     requestId: requestId,
     attachments: attachments,
+    onProgress: onProgress,
   );
 
   Future<HostedConversationMedia> fetchHostedConversationMedia({

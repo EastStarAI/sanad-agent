@@ -73,6 +73,9 @@ class UserMessageTile extends StatefulWidget {
   final String? sessionId;
   final Future<void> Function(String requestId)? onCancelPendingSteer;
   final bool isCancellingPendingSteer;
+  final Future<void> Function(String messageId)? onSendPendingSteerNow;
+  final bool isSendNowInFlight;
+  final bool supportsPendingSteerSendNow;
   final bool canReplay;
   final bool isEditing;
   final bool isReplayPending;
@@ -98,6 +101,9 @@ class UserMessageTile extends StatefulWidget {
     this.sessionId,
     this.onCancelPendingSteer,
     this.isCancellingPendingSteer = false,
+    this.onSendPendingSteerNow,
+    this.isSendNowInFlight = false,
+    this.supportsPendingSteerSendNow = false,
     this.canReplay = false,
     this.isEditing = false,
     this.isReplayPending = false,
@@ -150,10 +156,21 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
     );
     final pendingState = widget.event.metadata?['pending_steer_state']?.toString();
     final requestId = widget.event.requestId;
+    final messageId = widget.event.messageId;
     final isPending = pendingState == 'pending';
+    final showSendNowAction =
+        widget.supportsPendingSteerSendNow &&
+        widget.onSendPendingSteerNow != null &&
+        messageId != null &&
+        messageId.isNotEmpty;
     final attachments = widget.event.userAttachments;
 
     final textDirection = TextUtils.getTextDirection(widget.event.text);
+    // Full-width attachment rows align to the message's resolved direction;
+    // text-only rows keep their existing ambient-direction layout.
+    final contentDirection = attachments.isNotEmpty
+        ? textDirection
+        : Directionality.of(context);
     final textStyle = (Theme.of(context).textTheme.bodyMedium ?? const TextStyle()).copyWith(
       color: Theme.of(context).colorScheme.onSurface,
       fontSize: 14,
@@ -222,73 +239,76 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                     borderRadius: BorderRadius.circular(16).copyWith(topRight: Radius.zero),
                     child: Padding(
                       padding: const EdgeInsets.all(12),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (attachments.isNotEmpty) ...[
-                            UserAttachmentGrid(
-                              attachments: attachments,
-                              sessionId: _effectiveSessionId,
-                              loader: widget.attachmentMediaLoader,
-                            ),
-                            if (widget.event.text.isNotEmpty) const SizedBox(height: 10),
-                          ],
-                          SelectionArea(
-                            child: Directionality(
-                              textDirection: textDirection,
-                              child: KeyedSubtree(
-                                key: Key(
-                                  'user_message_body:${widget.event.id}',
-                                ),
-                                child: AnimatedSize(
-                                  duration: const Duration(milliseconds: 250),
-                                  curve: Curves.easeInOut,
-                                  alignment: Alignment.topCenter,
-                                  child: (isOverflowing && !_isExpanded)
-                                      ? SizedBox(
-                                          height: maxCollapsedHeight,
-                                          child: ClipRect(
-                                            child: OverflowBox(
-                                              fit: OverflowBoxFit.deferToChild,
-                                              minHeight: 0,
-                                              maxHeight: double.infinity,
-                                              alignment: AlignmentDirectional.topStart,
-                                              child: markdownWidget,
+                      child: Directionality(
+                        textDirection: contentDirection,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (attachments.isNotEmpty) ...[
+                              UserAttachmentGrid(
+                                attachments: attachments,
+                                sessionId: _effectiveSessionId,
+                                loader: widget.attachmentMediaLoader,
+                              ),
+                              if (widget.event.text.isNotEmpty) const SizedBox(height: 10),
+                            ],
+                            SelectionArea(
+                              child: Directionality(
+                                textDirection: textDirection,
+                                child: KeyedSubtree(
+                                  key: Key(
+                                    'user_message_body:${widget.event.id}',
+                                  ),
+                                  child: AnimatedSize(
+                                    duration: const Duration(milliseconds: 250),
+                                    curve: Curves.easeInOut,
+                                    alignment: Alignment.topCenter,
+                                    child: (isOverflowing && !_isExpanded)
+                                        ? SizedBox(
+                                            height: maxCollapsedHeight,
+                                            child: ClipRect(
+                                              child: OverflowBox(
+                                                fit: OverflowBoxFit.deferToChild,
+                                                minHeight: 0,
+                                                maxHeight: double.infinity,
+                                                alignment: AlignmentDirectional.topStart,
+                                                child: markdownWidget,
+                                              ),
                                             ),
-                                          ),
-                                        )
-                                      : markdownWidget,
+                                          )
+                                        : markdownWidget,
+                                  ),
                                 ),
                               ),
                             ),
-                          ),
-                          if (isOverflowing) ...[
-                            // const SizedBox(height: 6),
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  _isExpanded
-                                      ? AppLocalizations.of(context)!.seeLess
-                                      : AppLocalizations.of(context)!.readMore,
-                                  style: AppTypography.text(
-                                    context,
-                                    color: Theme.of(context).colorScheme.primary,
-                                    fontSize: 12,
-                                    fontWeight: FontWeight.w600,
+                            if (isOverflowing) ...[
+                              // const SizedBox(height: 6),
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    _isExpanded
+                                        ? AppLocalizations.of(context)!.seeLess
+                                        : AppLocalizations.of(context)!.readMore,
+                                    style: AppTypography.text(
+                                      context,
+                                      color: Theme.of(context).colorScheme.primary,
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(width: 2),
-                                Icon(
-                                  _isExpanded ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
-                                  size: 14,
-                                  color: Theme.of(context).colorScheme.primary,
-                                ),
-                              ],
-                            ),
+                                  const SizedBox(width: 2),
+                                  Icon(
+                                    _isExpanded ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down,
+                                    size: 14,
+                                    color: Theme.of(context).colorScheme.primary,
+                                  ),
+                                ],
+                              ),
+                            ],
                           ],
-                        ],
+                        ),
                       ),
                     ),
                   ),
@@ -317,15 +337,33 @@ class _UserMessageTileState extends State<UserMessageTile> with SingleTickerProv
                   const SizedBox(width: 8),
                 ],
                 if (isPending) ...[
-                  Text(
-                    AppLocalizations.of(context)!.pendingLabel,
-                    style: AppTypography.text(
-                      context,
-                      color: Theme.of(context).colorScheme.primary,
-                      fontSize: 11,
-                      fontWeight: FontWeight.w600,
+                  if (showSendNowAction)
+                    TextButton(
+                      key: const Key('send_pending_steer_now_button'),
+                      style: TextButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        minimumSize: const Size(0, 24),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onPressed: widget.isSendNowInFlight
+                          ? null
+                          : () => unawaited(widget.onSendPendingSteerNow!(messageId)),
+                      child: Text(
+                        AppLocalizations.of(context)!.sendNow,
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+                      ),
+                    )
+                  else
+                    Text(
+                      AppLocalizations.of(context)!.pendingLabel,
+                      style: AppTypography.text(
+                        context,
+                        color: Theme.of(context).colorScheme.primary,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                  ),
                   const SizedBox(width: 4),
                   if (widget.isCancellingPendingSteer)
                     const SizedBox(

@@ -1,5 +1,6 @@
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/pending_steer_record.dart';
+import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_state.dart';
 
@@ -77,23 +78,38 @@ class PendingSteerProjection {
     final durableEvent = _conversation.events
         .where(
           (event) =>
-              event.id != transientEventId &&
               event.kind == EventKind.userMessage &&
               event.sessionId == record.sessionId &&
-              event.requestId == record.requestId,
+              event.requestId == record.requestId &&
+              (event.id != transientEventId || _isDurableRootUserRow(event)),
         )
         .firstOrNull;
-    final hasTransientProjection = _conversation.events.any(
-      (event) => event.id == transientEventId,
-    );
+    final transientEvent = _conversation.events
+        .where((event) => event.id == transientEventId)
+        .firstOrNull;
+    final hasTransientProjection = transientEvent != null;
     if (durableEvent != null) {
+      if (_isDurableRootUserRow(durableEvent)) {
+        _removeTransientProjection(record.requestId, durableEventId: durableEvent.id);
+        // A first-class root user row owns its durable identity and replay
+        // eligibility. The pending-steer projection must never re-stamp it as
+        // a legacy steer row or synthesize over it.
+        return;
+      }
       _conversation.removeById(transientEventId);
-    } else if (record.state == PendingSteerState.delivered && !hasTransientProjection) {
-      // A delivered lifecycle row is metadata for a durable history message,
-      // not authority to synthesize that message outside the loaded slice.
+    } else if (record.state == PendingSteerState.delivered &&
+        !hasTransientProjection) {
+      // A delivered lifecycle row without an existing transient row is
+      // metadata for a durable message, not authority to synthesize that
+      // message outside the loaded slice.
       return;
     }
-    final base = durableEvent;
+    // Keep an existing transient row through delivery (including lifecycle-
+    // first `user_row` delivery) until the canonical root row replaces it;
+    // reuse that row as base so its attachment thumbnails survive a delivered
+    // payload that omits descriptors.
+    final base = durableEvent ??
+        (record.state == PendingSteerState.delivered ? transientEvent : null);
     _conversation.apply(
       CanonicalEvent(
         id: base?.id ?? transientEventId,
@@ -114,6 +130,7 @@ class PendingSteerProjection {
           if (record.anchorMessageId != null) 'anchor_message_id': record.anchorMessageId,
           if (record.anchorToolCallId != null) 'anchor_tool_call_id': record.anchorToolCallId,
           if (record.historyRevision != null) 'history_revision': record.historyRevision,
+          if (record.attachments.isNotEmpty) 'attachments': record.attachments,
           'input_kind': 'steer',
           'replay_eligible': false,
           ...metadataOverrides,
@@ -166,18 +183,39 @@ class PendingSteerProjection {
     Iterable<PendingSteerRecord> records, {
     required String sessionId,
   }) {
-    final incomingIds = records
+    final incoming = records
         .where((record) => record.sessionId == sessionId)
-        .map((record) => record.requestId)
-        .toSet();
-    final existing = _pendingSteersBySessionId[sessionId] ?? const <String, PendingSteerRecord>{};
-    for (final record in existing.values) {
-      if (!incomingIds.contains(record.requestId) && record.state == PendingSteerState.pending) {
-        _conversation.removeById('user_${record.requestId}');
+        .toList(growable: false);
+    final incomingIds = incoming.map((record) => record.requestId).toSet();
+    final existing = _pendingSteersBySessionId[sessionId];
+    if (existing != null) {
+      // Authoritative hydration replaces this session's local pending set:
+      // records the daemon no longer reports disappear from the map and the
+      // timeline regardless of the state they were last seen in.
+      for (final record in existing.values) {
+        if (!incomingIds.contains(record.requestId)) {
+          _removeTransientProjection(record.requestId);
+        }
       }
+      existing.removeWhere((requestId, _) => !incomingIds.contains(requestId));
+      if (existing.isEmpty) _pendingSteersBySessionId.remove(sessionId);
     }
-    for (final record in records) {
-      if (record.sessionId == sessionId) applyPendingSteer(record);
+    for (final record in incoming) {
+      final key = (record.sessionId, record.requestId);
+      if (_stopRecoveredPendingSteerKeys.contains(key) &&
+          (record.state == PendingSteerState.pending ||
+              record.state == PendingSteerState.delivering)) {
+        continue;
+      }
+      final current = _pendingSteersBySessionId[sessionId]?[record.requestId];
+      if (current != null && record.revision < current.revision) continue;
+      _pendingSteersBySessionId.putIfAbsent(sessionId, () => {})[record.requestId] = record;
+    }
+    final currentRecords = _pendingSteersBySessionId[sessionId];
+    if (sessionId == getCurrentSessionId() && currentRecords != null) {
+      for (final record in currentRecords.values) {
+        _reconcilePendingSteerProjection(record);
+      }
     }
     emitMessages();
   }
@@ -220,5 +258,143 @@ class PendingSteerProjection {
       metadataOverrides: {'pending_cancel_outcome': outcome},
     );
     emitMessages();
+  }
+
+  /// Reconciles the projection against the authoritative send-now result.
+  ///
+  /// Promotion removes the transient pending rows in receipt order; no-op
+  /// outcomes settle their target; errors mutate nothing so the pending row
+  /// stays visible and retryable.
+  void applyPendingSteerSendNowResult(PendingSteerSendNowResult result) {
+    if (result.outcome == PendingSteerSendNowOutcome.error) return;
+    final sessionId = result.sessionId;
+    final isCurrent = sessionId == getCurrentSessionId();
+    final byRequest = _pendingSteersBySessionId[sessionId];
+    var changed = false;
+
+    void removeTransient(String requestId) {
+      if (isCurrent) {
+        _removeTransientProjection(requestId);
+      }
+      changed = true;
+    }
+
+    PendingSteerRecord? findTargetRecord() {
+      if (byRequest == null || result.targetMessageId.isEmpty) return null;
+      for (final record in byRequest.values) {
+        if (record.messageId == result.targetMessageId) return record;
+      }
+      return null;
+    }
+
+    void settleTarget({
+      required PendingSteerState state,
+      String? messageId,
+      String? turnId,
+      bool removeRecord = false,
+    }) {
+      final record = findTargetRecord();
+      if (record != null && byRequest != null) {
+        if (removeRecord) {
+          byRequest.remove(record.requestId);
+        } else {
+          byRequest[record.requestId] = record.copyWith(
+            state: state,
+            revision: record.revision + 1,
+            messageId: messageId,
+            turnId: turnId,
+            deliveryMode: 'user_row',
+            sendNowRequestId: result.requestId.isEmpty ? null : result.requestId,
+          );
+        }
+        removeTransient(record.requestId);
+      }
+      if (isCurrent && result.targetMessageId.isNotEmpty) {
+        final transientMatches = _conversation.events
+            .where(
+              (event) =>
+                  event.kind == EventKind.userMessage &&
+                  event.sessionId == sessionId &&
+                  event.metadata?['message_id']?.toString() == result.targetMessageId &&
+                  event.metadata?['pending_steer_state'] != null,
+            )
+            .map((event) => event.id)
+            .toList(growable: false);
+        for (final id in transientMatches) {
+          _conversation.removeById(id);
+          changed = true;
+        }
+      }
+      if (byRequest != null && byRequest.isEmpty) {
+        _pendingSteersBySessionId.remove(sessionId);
+      }
+    }
+
+    switch (result.outcome) {
+      case PendingSteerSendNowOutcome.promoted:
+        for (final entry in result.promoted) {
+          final record = byRequest?[entry.requestId];
+          if (record != null && byRequest != null) {
+            byRequest[entry.requestId] = record.copyWith(
+              state: PendingSteerState.delivered,
+              revision: record.revision + 1,
+              messageId: entry.messageId,
+              turnId: entry.turnId,
+              deliveryMode: 'user_row',
+              sendNowRequestId: result.requestId.isEmpty ? null : result.requestId,
+            );
+            removeTransient(record.requestId);
+          } else if (isCurrent && entry.requestId.isNotEmpty) {
+            _removeTransientProjection(entry.requestId);
+            changed = true;
+          }
+        }
+        final targetRecord = findTargetRecord();
+        if (targetRecord != null &&
+            !result.promoted.any((entry) => entry.requestId == targetRecord.requestId)) {
+          removeTransient(targetRecord.requestId);
+        }
+        if (byRequest?.isEmpty ?? false) {
+          _pendingSteersBySessionId.remove(sessionId);
+        }
+        break;
+      case PendingSteerSendNowOutcome.alreadyDelivered:
+        settleTarget(
+          state: PendingSteerState.delivered,
+          messageId: result.targetMessageId.isEmpty ? null : result.targetMessageId,
+        );
+        break;
+      case PendingSteerSendNowOutcome.alreadyCancelled:
+        settleTarget(state: PendingSteerState.cancelled);
+        break;
+      case PendingSteerSendNowOutcome.notFound:
+        settleTarget(state: PendingSteerState.cancelled, removeRecord: true);
+        break;
+      case PendingSteerSendNowOutcome.error:
+        return;
+    }
+
+    if (changed && isCurrent) {
+      emitMessages();
+    }
+  }
+
+  /// Removes only the synthetic `user_<requestId>` projection, never a durable
+  /// first-class root row that shares the same live canonical id.
+  void _removeTransientProjection(String requestId, {String? durableEventId}) {
+    final transientId = 'user_$requestId';
+    if (durableEventId != null && transientId == durableEventId) return;
+    final event = _conversation.events
+        .where((candidate) => candidate.id == transientId)
+        .firstOrNull;
+    if (event == null) return;
+    if (_isDurableRootUserRow(event)) return;
+    _conversation.removeById(transientId);
+  }
+
+  bool _isDurableRootUserRow(CanonicalEvent event) {
+    return event.kind == EventKind.userMessage &&
+        event.inputKind == 'root_turn' &&
+        event.metadata?['replay_eligible'] == true;
   }
 }

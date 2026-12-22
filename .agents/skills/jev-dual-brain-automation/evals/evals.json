@@ -20,7 +20,7 @@
       "expected_output": "A keyed Sanad navigation workflow that snapshots before each action and verifies Skills after the transition.",
       "files": [],
       "expectations": [
-        "The workflow loads the Sanad Client Tester requirements.",
+        "The workflow loads the Sanad Tester requirements.",
         "Each decision starts from sanad-dev ui snapshot evidence.",
         "Jev chooses only among current stable widget keys.",
         "Every tap has a post-transition snapshot or find verification.",

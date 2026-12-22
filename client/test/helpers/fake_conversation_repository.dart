@@ -18,6 +18,7 @@ import 'package:sanad_client/features/conversations/domain/models/workspace_tree
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
@@ -44,11 +45,30 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   final Map<String, Map<String, SessionRouteSnapshot>> _routesByAgentId = {};
   final Map<String, StreamController<Map<String, SessionRouteSnapshot>>> _routeControllers = {};
   final StreamController<StopDraftRecovery> _stopRecoveriesController = StreamController.broadcast();
+  final StreamController<StopRecoveryHistorySnapshot> _stopRecoveryHistoryController =
+      StreamController<StopRecoveryHistorySnapshot>.broadcast();
+  final StreamController<PendingSteerSendNowResult> _pendingSteerSendNowResultsController =
+      StreamController<PendingSteerSendNowResult>.broadcast();
   int acknowledgeStopRecoveryCalls = 0;
+  bool acknowledgeStopRecoverySucceeds = true;
+  Completer<void>? acknowledgeStopRecoveryGate;
   final List<Map<String, String?>> acknowledgedStopRecoveries = [];
 
   void emitStopRecovery(StopDraftRecovery recovery) {
     _stopRecoveriesController.add(recovery);
+  }
+
+  void emitStopRecoveryHistory(String sessionId, {String? stopRequestId}) {
+    _stopRecoveryHistoryController.add(
+      StopRecoveryHistorySnapshot(
+        sessionId: sessionId,
+        stopRequestId: stopRequestId,
+      ),
+    );
+  }
+
+  void emitPendingSteerSendNowResult(PendingSteerSendNowResult result) {
+    _pendingSteerSendNowResultsController.add(result);
   }
 
   final List<String> activatedSessionIds = [];
@@ -69,11 +89,22 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   final List<Map<String, String?>> sentMessageRequests = [];
   final List<List<Map<String, dynamic>>> sentAttachmentRequests = [];
   bool failAttachmentAdmission = false;
+  void Function(int fileIndex, double progress)? lastAttachmentUploadProgress;
 
   /// Awaited before attachment admission resolves, to order it against other
   /// client work in tests.
   Future<void> Function()? beforeAttachmentAdmission;
+
+  /// Awaited before a created session is returned, so tests can interleave a
+  /// user session switch while New-conversation creation is still pending.
+  Future<void> Function()? beforeCreateSession;
   final List<Map<String, String?>> steerMessageRequests = [];
+  final List<Map<String, String?>> cancelPendingSteerRequests = [];
+  bool cancelPendingSteerDisconnected = false;
+  Future<void> Function(Map<String, String?> request)? beforeCancelPendingSteer;
+  Future<void> Function(DeviceConfig agent, String sessionId)? onLoadSessionHistory;
+  final List<Map<String, String>> sendPendingSteerNowRequests = [];
+  bool sendPendingSteerNowDisconnected = false;
   final List<String?> stoppedSessionIds = [];
   final List<Map<String, String?>> retriedRuntimeNotices = [];
   final List<Map<String, String?>> continuedRuntimeNotices = [];
@@ -185,6 +216,14 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   Stream<StopDraftRecovery> watchStopRecoveries(DeviceConfig agent) => _stopRecoveriesController.stream;
 
   @override
+  Stream<StopRecoveryHistorySnapshot> watchStopRecoveryHistory(DeviceConfig agent) =>
+      _stopRecoveryHistoryController.stream;
+
+  @override
+  Stream<PendingSteerSendNowResult> watchPendingSteerSendNowResults(DeviceConfig agent) =>
+      _pendingSteerSendNowResultsController.stream;
+
+  @override
   Stream<Map<String, SessionAttentionState>> watchAttentionStates(
     DeviceConfig agent,
   ) async* {
@@ -268,6 +307,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     String? model,
     String? thinkingMode,
   }) async {
+    await beforeCreateSession?.call();
     createdSessionRequests.add({
       'device_id': agent.id,
       'title': title,
@@ -337,8 +377,10 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     required List<Map<String, dynamic>> attachments,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
     SendLatencyStamp? sendStamp,
+    void Function(int fileIndex, double progress)? onAttachmentUploadProgress,
   }) async {
     sentAttachmentRequests.add(attachments);
+    lastAttachmentUploadProgress = onAttachmentUploadProgress;
     await beforeAttachmentAdmission?.call();
     if (failAttachmentAdmission) {
       throw StateError('Attachment admission failed.');
@@ -383,7 +425,38 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     DeviceConfig agent, {
     required String requestId,
     required String sessionId,
-  }) async => 'cancel-$requestId';
+    String? commandRequestId,
+    String? recoveryOwnerToken,
+  }) async {
+    final request = <String, String?>{
+      'device_id': agent.id,
+      'request_id': requestId,
+      'session_id': sessionId,
+      'command_request_id': commandRequestId,
+      'recovery_owner_token': recoveryOwnerToken,
+    };
+    cancelPendingSteerRequests.add(request);
+    await beforeCancelPendingSteer?.call(request);
+    if (cancelPendingSteerDisconnected) return null;
+    return commandRequestId ?? 'cancel-$requestId';
+  }
+
+  @override
+  Future<String?> sendPendingSteerNow(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String messageId,
+    required String requestId,
+  }) async {
+    sendPendingSteerNowRequests.add({
+      'device_id': agent.id,
+      'session_id': sessionId,
+      'message_id': messageId,
+      'request_id': requestId,
+    });
+    if (sendPendingSteerNowDisconnected) return null;
+    return requestId;
+  }
 
   @override
   List<CanonicalEvent> currentQueuedMessages(DeviceConfig agent) =>
@@ -415,7 +488,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   }) async => commandRequestId ?? 'claim-$stopRequestId';
 
   @override
-  Future<void> acknowledgeStopRecovery(
+  Future<bool> acknowledgeStopRecovery(
     DeviceConfig agent, {
     required String sessionId,
     required String stopRequestId,
@@ -423,12 +496,16 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     String? recoveryOwnerToken,
   }) async {
     acknowledgeStopRecoveryCalls++;
+    final gate = acknowledgeStopRecoveryGate;
+    if (gate != null) await gate.future;
+    if (!acknowledgeStopRecoverySucceeds) return false;
     acknowledgedStopRecoveries.add({
       'sessionId': sessionId,
       'stopRequestId': stopRequestId,
       'claimantId': claimantId,
       'recoveryOwnerToken': recoveryOwnerToken,
     });
+    return true;
   }
 
   @override
@@ -446,6 +523,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) async {
     replayRequests.add({
       'session_id': sessionId,
@@ -460,6 +538,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
       'thinking_mode': thinkingMode,
       'confirmed_replay_unsafe': confirmedReplayUnsafe,
       'confirmed_drop_steers': confirmedDropSteers,
+      'require_latest_root': requireLatestRoot,
     });
     return replayResults.isEmpty ? replayResult : replayResults.removeAt(0);
   }
@@ -482,6 +561,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) async {
     replayWithAttachmentRequests.add({
       'session_id': sessionId,
@@ -497,6 +577,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
       'thinking_mode': thinkingMode,
       'confirmed_replay_unsafe': confirmedReplayUnsafe,
       'confirmed_drop_steers': confirmedDropSteers,
+      'require_latest_root': requireLatestRoot,
     });
     if (replayWithAttachmentsException != null) {
       final error = replayWithAttachmentsException!;
@@ -813,6 +894,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
   @override
   Future<List<CanonicalEvent>> loadSessionHistory(DeviceConfig agent, String sessionId) async {
     loadedHistorySessionIds.add(sessionId);
+    await onLoadSessionHistory?.call(agent, sessionId);
     return const [];
   }
 

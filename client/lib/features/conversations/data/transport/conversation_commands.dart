@@ -10,6 +10,7 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:sanad_client/features/conversations/domain/models/history_hydration_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
+import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:sanad_client/features/conversations/data/mappers/device_event_mapper.dart';
 import 'package:sanad_client/features/conversations/data/transport/command_response_errors.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_command_gateway.dart';
@@ -129,6 +130,7 @@ class ConversationCommands {
     required List<Map<String, dynamic>> attachments,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
     SendLatencyStamp? sendStamp,
+    void Function(int fileIndex, double progress)? onAttachmentUploadProgress,
   }) async {
     if (!_gateway.isConnected) return null;
     if (attachments.isEmpty) {
@@ -172,6 +174,7 @@ class ConversationCommands {
         sessionId: sessionId,
         requestId: requestId,
         attachments: attachments,
+        onProgress: onAttachmentUploadProgress,
       );
     }
     if (attachmentIds.length != attachments.length) {
@@ -249,18 +252,42 @@ class ConversationCommands {
   Future<String?> cancelPendingSteer({
     required String requestId,
     required String sessionId,
+    String? commandRequestId,
+    String? recoveryOwnerToken,
   }) async {
     if (!_gateway.isConnected) return null;
-    final commandRequestId = generateConversationRequestId();
+    final effectiveCommandRequestId = commandRequestId ?? generateConversationRequestId();
     _gateway.sendCommand(
       command: 'session.pending_steer_cancel',
       payload: {
         'session_id': sessionId,
         'request_id': requestId,
-        'command_request_id': commandRequestId,
+        'command_request_id': effectiveCommandRequestId,
+        if (recoveryOwnerToken != null && recoveryOwnerToken.isNotEmpty) 'recovery_owner_token': recoveryOwnerToken,
       },
     );
-    return commandRequestId;
+    return effectiveCommandRequestId;
+  }
+
+  /// Sends one explicit atomic send-now intent for a pending steer.
+  ///
+  /// Only the three wire fields are emitted; the client never composes a stop,
+  /// draft-recovery, steer, or resend command to emulate the transition.
+  Future<String?> sendPendingSteerNow({
+    required String sessionId,
+    required String messageId,
+    required String requestId,
+  }) async {
+    if (!_gateway.isConnected) return null;
+    _gateway.sendCommand(
+      command: 'session.pending_steer_send_now',
+      payload: {
+        'request_id': requestId,
+        'session_id': sessionId,
+        'message_id': messageId,
+      },
+    );
+    return requestId;
   }
 
   Future<Session> createSession({
@@ -333,13 +360,13 @@ class ConversationCommands {
     return effectiveRequestId;
   }
 
-  Future<void> acknowledgeStopRecovery({
+  Future<bool> acknowledgeStopRecovery({
     required String sessionId,
     required String stopRequestId,
     String? claimantId,
     String? recoveryOwnerToken,
   }) async {
-    if (!_gateway.isConnected) return;
+    if (!_gateway.isConnected) return false;
     _gateway.sendCommand(
       command: 'session.stop_recovery_ack',
       payload: {
@@ -349,6 +376,7 @@ class ConversationCommands {
         if (recoveryOwnerToken != null && recoveryOwnerToken.isNotEmpty) 'recovery_owner_token': recoveryOwnerToken,
       },
     );
+    return true;
   }
 
   Future<String?> claimStopRecovery({
@@ -383,6 +411,7 @@ class ConversationCommands {
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) async {
     if (!_gateway.isConnected) {
       return const TurnReplayResult(
@@ -404,6 +433,7 @@ class ConversationCommands {
         'action': action.name,
         'confirmed_replay_unsafe': confirmedReplayUnsafe,
         'confirmed_drop_steers': confirmedDropSteers,
+        if (requireLatestRoot) 'require_latest_root': true,
         if (message != null) 'message': message,
         if (attachmentEdits != null) 'attachment_edits': attachmentEdits,
         if (providerInstanceId != null && providerInstanceId.trim().isNotEmpty)
@@ -707,6 +737,24 @@ class ConversationCommands {
 
   Future<void> deleteFolder({required String path}) =>
       _workspace.deleteFolder(path: path);
+
+  Future<WorkspacePolicy> getWorkspacePolicy(String workspacePath) =>
+      _workspace.getWorkspacePolicy(workspacePath);
+
+  Future<WorkspacePolicy> setWorkspacePermissionMode({
+    required String workspaceId,
+    required String workspacePath,
+    required WorkspacePermissionMode mode,
+    String? sessionId,
+  }) => _workspace.setWorkspacePermissionMode(
+    workspaceId: workspaceId,
+    workspacePath: workspacePath,
+    mode: mode,
+    sessionId: sessionId,
+  );
+
+  Stream<WorkspacePolicy> watchWorkspacePolicy(String workspaceId) =>
+      _workspace.watchWorkspacePolicy(workspaceId);
 
   Future<List<CanonicalEvent>> loadSessionHistory(
     String sessionId, {

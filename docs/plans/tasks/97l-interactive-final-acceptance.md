@@ -17,7 +17,7 @@ depends_on: "97e, 97g, 97h, 97i, 97j"
 ## Locked scope and ownership
 
 - التصميم والقبول العام: `docs/plans/97-windows-first-agent-client-performance.md`.
-- الأسطح/المراجع المالكة: `docs/qa_maintenance/windows_first_performance_qa.md`، `.agents/skills/sanad-client-tester/SKILL.md`.
+- الأسطح/المراجع المالكة: `docs/qa_maintenance/windows_first_performance_qa.md`، `.agents/skills/sanad-tester/SKILL.md`.
 - التنفيذ والقياس على Windows؛ لا تُستبدل أدلته بنتائج جهاز أسرع. تحقق بقية المنصات بعد نجاح Windows في 97l؛ 97k متابعة تقريرية غير مانعة وتأتي بعد دمج Plan97.
 - لا إعادة تنفيذ إصلاح مدمج أو منافسة مهمة نشطة؛ مراجعة المصدر والأدلة الحالية أولًا.
 - لا إضعاف للأمان أو durability أو ترتيب الأحداث أو حداثة الواجهة. تغيير كبير منخفض العائد يؤجل بقرار موثق، لا إغلاق زائف.
@@ -31,7 +31,7 @@ depends_on: "97e, 97g, 97h, 97i, 97j"
 
 ### G1 — العمل المحدد
 
-- [ ] اتباع Sanad Client Tester: format/analyze ثم focused ثم full fast حسب النطاق ثم integration عند حدود النظام؛ التفاعل آخر بوابة.
+- [ ] اتباع Sanad Tester: format/analyze ثم focused ثم full fast حسب النطاق ثم integration عند حدود النظام؛ التفاعل آخر بوابة.
 - [ ] تشغيل زوج driver معزول وملكيته وبادج worktree عبر sanad-dev؛ snapshot/find/actions بالـkeys، دون runtime switch أو مساس بالتشغيل الأساسي.
 - [ ] اختبار فتح العميل و20 resize وتغيير الأجهزة والمحادثات والإرسال والتعديل وصفحة المزود والتمرير والأداة البطيئة وStop واستئناف rate-limit وrestart/reload/stop.
 - [ ] مقارنة السجل والواجهة معًا: أحداث ضرورية ظاهرة وحديثة ومرتبة دون تكرار، وقياس GPU منفصل في profile/release؛ فحص الهاتف عبر driver_main وVM endpoint صريح متاح.

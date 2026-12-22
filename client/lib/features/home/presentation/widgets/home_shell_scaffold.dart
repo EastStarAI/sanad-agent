@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_header_actions.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_helpers.dart';
 import 'package:sanad_client/features/home/presentation/widgets/status_bar.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 
@@ -43,6 +44,11 @@ class HomeShellScaffold extends StatelessWidget {
       key: scaffoldKey,
       backgroundColor: Colors.transparent,
       drawer: drawer,
+      // One hook covers the menu button and the edge swipe: the drawer takes
+      // focus on open and would hand it back, with the IME, on close (#488).
+      onDrawerChanged: (isOpened) {
+        if (isOpened) dismissComposerKeyboardForDrawer();
+      },
       body: Column(
         children: [
           Expanded(

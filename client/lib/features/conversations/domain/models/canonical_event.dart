@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'llm_usage_snapshot.dart';
 import 'stream_text_accumulator.dart';
 
@@ -90,8 +92,39 @@ class CanonicalEvent {
   /// A steer whose cancellation is still awaited: the published turn still
   /// reports a pending steer and no cancel outcome has settled yet.
   bool get awaitsSteerCancellation {
-    return metadata?['pending_steer_state']?.toString() == 'pending' &&
-        metadata?['pending_cancel_outcome'] == null;
+    return metadata?['pending_steer_state']?.toString() == 'pending' && metadata?['pending_cancel_outcome'] == null;
+  }
+
+  /// Whether this is a durable display-only failed-turn card.
+  bool get isFailedTurn => kind == EventKind.error && metadata?['display_kind']?.toString().trim() == 'failed_turn';
+
+  String get failedTurnTitle => _metadataText('title') ?? '';
+
+  String get failedTurnMessage => _metadataText('message') ?? '';
+
+  String? get failedTurnProviderMessage => _metadataText('provider_message');
+
+  String? get failedTurnProviderInstanceId => _metadataText('provider_instance_id');
+
+  String? get failedTurnProviderDisplayName => _metadataText('provider_display_name');
+
+  String? get failedTurnModel => _metadataText('model') ?? _metadataText('model_id');
+
+  String? get failedTurnReason => _metadataText('reason');
+
+  String? get repliesToMessageId => _metadataText('replies_to_message_id');
+
+  bool get failedTurnRetryable => metadata?['retryable'] == true;
+
+  List<String> get failedTurnActions {
+    final raw = metadata?['actions'];
+    if (raw is! List) return const [];
+    return raw.map((value) => value.toString().trim()).where((value) => value.isNotEmpty).toList(growable: false);
+  }
+
+  String? _metadataText(String key) {
+    final value = metadata?[key]?.toString().trim();
+    return value == null || value.isEmpty ? null : value;
   }
 
   bool get isReplayableRootTurn {
@@ -219,8 +252,17 @@ class CanonicalEvent {
   /// The input parameters of the tool
   dynamic get toolInput => tool?['input'];
 
-  /// The output/result of the tool
-  dynamic get toolOutput => tool?['output'];
+  /// The output/result of the tool.
+  ///
+  /// Non-shell tiles render tool output as text, so a Stop-class result
+  /// envelope (`{isError, output, duration_ms, terminal_reason}`) is unwrapped
+  /// to its `output` phrase instead of exposing raw JSON. `shell_execute`
+  /// keeps the raw envelope because `TerminalToolTile` parses it directly.
+  dynamic get toolOutput {
+    final raw = tool?['output'];
+    if (toolName == 'shell_execute') return raw;
+    return unwrapStopClassResultOutput(raw);
+  }
 
   /// Whether this event represents an explicit canonical or typed error
   bool get isError {
@@ -296,11 +338,10 @@ class CanonicalEvent {
 
   /// Merges another event into this one (e.g. tool_result into tool_use)
   CanonicalEvent merge(CanonicalEvent other) {
-    final derivedRuntimeMs = other.runtimeMs ??
+    final derivedRuntimeMs =
+        other.runtimeMs ??
         runtimeMs ??
-        (other.timestamp.isAfter(timestamp)
-            ? other.timestamp.difference(timestamp).inMilliseconds
-            : null);
+        (other.timestamp.isAfter(timestamp) ? other.timestamp.difference(timestamp).inMilliseconds : null);
     final otherText = other.text;
     return copyWith(
       text: otherText.isNotEmpty ? otherText : null,
@@ -408,8 +449,7 @@ bool canEnrichToolTerminal(
       existing.revision == null &&
       incoming.revision == null &&
       incoming.status != EventStatus.running &&
-      terminalStatusRank(incoming.status) ==
-          terminalStatusRank(existing.status) &&
+      terminalStatusRank(incoming.status) == terminalStatusRank(existing.status) &&
       incoming.tool?.containsKey('isError') == true &&
       existing.tool?.containsKey('isError') != true;
 }
@@ -466,4 +506,36 @@ LlmUsageSnapshot? _completedCompactionContextUsage(CanonicalEvent event) {
     providerInstanceId: metadata?['provider_instance_id']?.toString(),
     observedAt: event.timestamp,
   );
+}
+
+/// Returns the human `output` phrase of a Stop-class tool result envelope, or
+/// [raw] unchanged for every other shape.
+///
+/// The Agent projects Stop-class terminals as one uniform JSON envelope
+/// `{isError, output, duration_ms, terminal_reason}`. Non-shell tiles render
+/// tool output as text, so this reduces that envelope to its `output` string
+/// instead of displaying raw JSON.
+dynamic unwrapStopClassResultOutput(dynamic raw) {
+  dynamic decoded = raw;
+  if (raw is String) {
+    final trimmed = raw.trim();
+    if (!trimmed.startsWith('{')) return raw;
+    // Cheap substring precheck keeps ordinary JSON tool outputs (which can be
+    // large) from being fully decoded on every tile build.
+    if (!trimmed.contains('"terminal_reason"') || !trimmed.contains('"duration_ms"')) {
+      return raw;
+    }
+    try {
+      decoded = jsonDecode(trimmed);
+    } catch (_) {
+      return raw;
+    }
+  }
+  if (decoded is! Map) return raw;
+  final output = decoded['output'];
+  if (output is! String) return raw;
+  if (decoded['isError'] is! bool) return raw;
+  if (decoded['duration_ms'] is! num) return raw;
+  if (decoded['terminal_reason'] is! String) return raw;
+  return output;
 }

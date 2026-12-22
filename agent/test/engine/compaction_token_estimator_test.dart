@@ -338,4 +338,112 @@ void main() {
       );
     });
   });
+
+  group('Task 635 large payload classification', () {
+    int mediaTokensForEncodedChars(int chars) {
+      final bytes = (chars * 3) ~/ 4;
+      return (bytes / 1024).ceil() * CompactionTokenEstimator.tokensPerKiBMedia;
+    }
+
+    test('a 6.5M-char data URI is classified linearly without throwing', () {
+      final uri = 'data:image/png;base64,${'A' * 6521120}';
+      expect(CompactionTokenEstimator.estimateWirePayload({'url': uri}), 0);
+      expect(
+        CompactionTokenEstimator.estimateMediaTokens([
+          Message(role: MessageRole.user, content: uri),
+        ]),
+        mediaTokensForEncodedChars(6521120),
+      );
+      expect(
+        CompactionTokenEstimator.estimateMessage(
+          Message(role: MessageRole.user, content: uri),
+        ),
+        0,
+      );
+    });
+
+    test('a 6.5M-char homogeneous filler stays on the text estimator', () {
+      final filler = 'A' * 6500000;
+      expect(
+        CompactionTokenEstimator.estimateWirePayload(filler),
+        CompactionTokenEstimator.estimateText(filler),
+      );
+      expect(
+        CompactionTokenEstimator.estimateMediaTokens([
+          Message(role: MessageRole.user, content: filler),
+        ]),
+        0,
+      );
+    });
+
+    test('a 6.5M-char marker-bearing blob is priced as media bytes', () {
+      final blob = '${'A' * 6499999}/';
+      expect(CompactionTokenEstimator.estimateWirePayload({'b': blob}), 0);
+      expect(
+        CompactionTokenEstimator.estimateMediaTokens([
+          Message(role: MessageRole.user, content: blob),
+        ]),
+        mediaTokensForEncodedChars(6500000),
+      );
+    });
+
+    test('data URI matching stays case-insensitive and skips whitespace', () {
+      final upper = 'DATA:IMAGE/PNG;BASE64,QUJDRA==';
+      expect(CompactionTokenEstimator.estimateWirePayload({'url': upper}), 0);
+      expect(
+        CompactionTokenEstimator.estimateMediaTokens([
+          Message(role: MessageRole.user, content: upper),
+        ]),
+        mediaTokensForEncodedChars(8),
+      );
+
+      final spaced = 'data:image/png;base64,QUJD\nREVG';
+      expect(
+        CompactionTokenEstimator.estimateMediaTokens([
+          Message(role: MessageRole.user, content: spaced),
+        ]),
+        mediaTokensForEncodedChars(8),
+      );
+    });
+
+    test('the 500-character long-blob boundary is exact', () {
+      final atBoundary = '${'A' * 499}/';
+      final belowBoundary = '${'A' * 498}/';
+      expect(atBoundary.length, 500);
+      expect(CompactionTokenEstimator.estimateWirePayload({'b': atBoundary}), 0);
+      expect(
+        CompactionTokenEstimator.estimateWirePayload({'b': belowBoundary}),
+        CompactionTokenEstimator.estimateText(belowBoundary),
+      );
+    });
+
+    test('malformed and overlong data prefixes stay text without throwing', () {
+      final empty = 'data:image/png;base64,';
+      expect(
+        CompactionTokenEstimator.estimateWirePayload({'url': empty}),
+        CompactionTokenEstimator.estimateText(empty),
+      );
+      final overlongPrefix = 'data:image/${'a' * 600};base64,QUJD';
+      expect(
+        CompactionTokenEstimator.estimateWirePayload({'url': overlongPrefix}),
+        CompactionTokenEstimator.estimateText(overlongPrefix),
+      );
+      final noSemicolon = 'data:image/png${'a' * 6500000}';
+      expect(
+        CompactionTokenEstimator.estimateWirePayload({'url': noSemicolon}),
+        CompactionTokenEstimator.estimateText(noSemicolon),
+      );
+    });
+
+    test('legacy unanchored prefix before trailing non-base64 text is pinned', () {
+      final prefixed = 'data:image/png;base64,QUJD trailing text';
+      expect(CompactionTokenEstimator.estimateWirePayload({'url': prefixed}), 0);
+      expect(
+        CompactionTokenEstimator.estimateMediaTokens([
+          Message(role: MessageRole.user, content: prefixed),
+        ]),
+        mediaTokensForEncodedChars(4),
+      );
+    });
+  });
 }

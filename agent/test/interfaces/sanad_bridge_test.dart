@@ -461,6 +461,150 @@ void main() {
     );
   });
 
+  group('explicit attachment-bearing steer refusal', () {
+    Future<List<Map<String, dynamic>>> refusalFor(
+      Map<String, dynamic> command,
+    ) async {
+      final emitted = <Map<String, dynamic>>[];
+      final handled = await SanadProtocolBridge().handleCommand(
+        command,
+        (envelope) async => emitted.add(envelope),
+      );
+      expect(handled, isTrue);
+      return emitted;
+    }
+
+    test('steer, session.steer, and think:steer each yield one error', () async {
+      for (final command in <Map<String, dynamic>>[
+        {
+          'command': 'steer',
+          'request_id': 'req-steer-attachments',
+          'payload': {
+            'session_id': 'session-steer',
+            'request_id': 'req-steer-attachments',
+            'message': 'look at this',
+            'attachment_ids': ['att-1'],
+          },
+        },
+        {
+          'command': 'session.steer',
+          'payload': {
+            'session_id': 'session-steer',
+            'request_id': 'req-session-steer',
+            'message': 'look at this',
+            'attachment_ids': ['att-1'],
+          },
+        },
+        {
+          'command': 'think',
+          'payload': {
+            'session_id': 'session-steer',
+            'request_id': 'req-think-steer',
+            'message': 'look at this',
+            'mode': 'steer',
+            'attachment_ids': ['att-1'],
+          },
+        },
+      ]) {
+        final emitted = await refusalFor(command);
+        expect(emitted, hasLength(1));
+        final envelope = emitted.single;
+        expect(envelope['type'], 'event');
+        expect(envelope['event'], 'error');
+        expect(envelope['session_id'], 'session-steer');
+        final payload = envelope['payload'] as Map<String, dynamic>;
+        final requestId = (command['payload'] as Map)['request_id'];
+        expect(payload['session_id'], 'session-steer');
+        expect(payload['request_id'], requestId);
+        expect(payload['code'], 'steer_attachments_unsupported');
+        expect(payload['is_fatal'], isFalse);
+        expect(
+          payload['message'],
+          contains('explicit steer cannot carry attachments'),
+        );
+      }
+    });
+
+    test('an invalid attachment list on an explicit steer is refused once', () async {
+      final emitted = await refusalFor({
+        'command': 'session.steer',
+        'payload': {
+          'session_id': 'session-steer',
+          'request_id': 'req-invalid-attachments',
+          'message': 'look at this',
+          'attachment_ids': ['../bad-id'],
+        },
+      });
+
+      expect(emitted, hasLength(1));
+      final payload = emitted.single['payload'] as Map<String, dynamic>;
+      expect(payload['request_id'], 'req-invalid-attachments');
+      expect(payload['code'], 'steer_attachments_unsupported');
+    });
+
+    test('a text-only steer is not intercepted and still translates', () async {
+      final command = {
+        'command': 'steer',
+        'payload': {
+          'session_id': 'session-steer',
+          'request_id': 'req-text-only',
+          'message': 'keep going',
+        },
+      };
+      final emitted = <Map<String, dynamic>>[];
+      final handled = await SanadProtocolBridge().handleCommand(
+        command,
+        (envelope) async => emitted.add(envelope),
+      );
+
+      expect(handled, isFalse);
+      expect(emitted, isEmpty);
+      final event = CanonicalToAgent.translate(command, 'sanad_gateway');
+      expect(event?.type, 'steer');
+      expect(event?.turnRequest?.requestId, 'req-text-only');
+    });
+
+    test('translate keeps returning null for attachment-bearing steers', () {
+      for (final command in <Map<String, dynamic>>[
+        {
+          'command': 'steer',
+          'payload': {
+            'session_id': 'session-steer',
+            'message': 'look',
+            'attachment_ids': ['att-1'],
+          },
+        },
+        {
+          'command': 'session.steer',
+          'payload': {
+            'session_id': 'session-steer',
+            'message': 'look',
+            'attachment_ids': ['att-1'],
+          },
+        },
+        {
+          'command': 'think',
+          'payload': {
+            'session_id': 'session-steer',
+            'message': 'look',
+            'mode': 'steer',
+            'attachment_ids': ['att-1'],
+          },
+        },
+        {
+          'command': 'think',
+          'payload': {
+            'session_id': 'session-steer',
+            'message': 'look',
+            'attachment_ids': ['att-1', 'att-1'],
+          },
+        },
+      ]) {
+        expect(CanonicalToAgent.translate(command, 'sanad_gateway'), isNull);
+      }
+    });
+  });
+
   group('Sanad Protocol Models', () {
     test('AgentCapabilities toJson follows Protocol v1 schema', () {
       final caps = AgentCapabilities(
@@ -1531,6 +1675,9 @@ void main() {
             updatedAt: DateTime.parse('2026-08-29T00:01:00Z'),
           ),
         );
+        const cancelledEnvelope =
+            '{"isError":true,"output":"Command cancelled by user.",'
+            '"duration_ms":3400,"terminal_reason":"cancelled_by_user"}';
         sessionManager.saveSessionHistory(sessionId, [
           Message(role: MessageRole.user, content: 'Run a command'),
           Message(
@@ -1550,7 +1697,7 @@ void main() {
           Message(
             role: MessageRole.tool,
             toolCallId: 'tool-cancelled-1',
-            content: 'Command cancelled by user.',
+            content: cancelledEnvelope,
             metadata: const {
               'run_id': 'run-cancelled-1',
               'model_step_id': 'step-cancelled-1',
@@ -1589,6 +1736,7 @@ void main() {
         expect(toolResult['started_at'], '2026-08-29T00:00:10.000Z');
         expect(toolResult['terminal_at'], '2026-08-29T00:00:11.000Z');
         expect(toolResult['cleanup_outcome'], 'cancelled');
+        expect(toolResult['output'], cancelledEnvelope);
       },
     );
 

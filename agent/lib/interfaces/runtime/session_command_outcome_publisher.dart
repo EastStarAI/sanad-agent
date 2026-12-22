@@ -1,5 +1,8 @@
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/engine/runtime/tool_terminal_record.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
+import 'package:sanad_agent/evolution/models/pending_steer_send_now.dart';
+import 'package:sanad_agent/evolution/models/stop_recovery_outcome.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 
 /// Shapes the canonical events a session command answers with and hands them to
@@ -64,24 +67,58 @@ class SessionCommandOutcomePublisher {
     );
   }
 
+  void stopDraftRecovery(StopRecoveryOutcome outcome) {
+    _emit(
+      GatewayResponse(
+        sessionId: outcome.sessionId,
+        message: Message(
+          role: MessageRole.system,
+          metadata: {
+            'canonical_event_type': 'session.stop_draft_recovery',
+            'canonical_payload': outcome.toPayload(),
+          },
+        ),
+        isComplete: true,
+      ),
+    );
+  }
+
+  /// The canonical payload of a correlated steer refusal.
+  ///
+  /// One owner for the refusal shape: [steerRejected] publishes it for a
+  /// runtime `steer_only` rejection, and the gateway ingress publishes the
+  /// identical event for an explicit attachment-bearing steer it refuses before
+  /// translation.
+  static Map<String, dynamic> steerRefusalPayload({
+    required String sessionId,
+    required String? requestId,
+    required String code,
+    required String message,
+  }) => {
+    'session_id': sessionId,
+    'request_id': ?requestId,
+    'code': code,
+    'message': message,
+    'is_fatal': false,
+  };
+
   /// Emits the typed rejection for a `steer_only` command that found no live
-  /// owner.
+  /// owner, or for a pending-steer retry whose ordered attachment list differs
+  /// from the durable admission (`request_conflict`).
   ///
   /// A `steer_only` steer exists so a non-interactive caller can never turn a
   /// correction into a fresh turn or a queued turn. The rejection is correlated
-  /// by the command's own `request_id` and names `no_active_turn`, the same code
-  /// the CLI already reports for its own pre-check, so one code means one
-  /// condition for every caller.
+  /// by the command's own `request_id` and names `no_active_turn` (or
+  /// `request_conflict` for a conflicting attachment-list retry), so one code
+  /// means one condition for every caller. The rejection is always published,
+  /// even when the steer carries no request id to correlate it with: a silent
+  /// rejection would leave a caller waiting for an answer that cannot arrive.
   void steerRejected({
     required GatewayEvent event,
     required String? requestId,
     required String code,
     required String message,
   }) {
-    // The rejection is always published, even when the steer carries no request
-    // id to correlate it with. A silent rejection would leave a caller waiting
-    // for an answer that cannot arrive, and the text is still neither queued nor
-    // admitted, so the outcome must be observable either way.
     _emit(
       GatewayResponse(
         sessionId: event.sessionId,
@@ -90,17 +127,115 @@ class SessionCommandOutcomePublisher {
           role: MessageRole.system,
           metadata: {
             'canonical_event_type': 'error',
-            'canonical_payload': {
-              'session_id': event.sessionId,
-              'request_id': ?requestId,
-              'code': code,
-              'message': message,
-              'is_fatal': false,
-            },
+            'canonical_payload': steerRefusalPayload(
+              sessionId: event.sessionId,
+              requestId: requestId,
+              code: code,
+              message: message,
+            ),
           },
         ),
         isComplete: true,
         runId: event.runId,
+      ),
+    );
+  }
+
+  /// Emits one cancelled tool terminal for the live surface, matching the
+  /// shape the stop path has always published.
+  void toolTerminalCancelled({
+    required String sessionId,
+    required ToolTerminalRecord record,
+    String? turnId,
+    String? modelStepId,
+  }) {
+    _emit(
+      GatewayResponse(
+        sessionId: sessionId,
+        message: Message(
+          role: MessageRole.tool,
+          content: record.resultContent,
+          metadata: record.toHistoryMetadata(modelStepId: modelStepId),
+        ),
+        isComplete: true,
+        runId: record.runId,
+        turnId: turnId,
+        modelStepId: modelStepId,
+        toolCallId: record.toolCallId,
+        toolName: record.toolName,
+        isToolResult: true,
+        isToolError: record.isError,
+        isToolCancelled: record.isTerminalCancelled,
+      ),
+    );
+  }
+
+  /// Emits the reused `stopped` acknowledgement.
+  void stopped({
+    required String sessionId,
+    String? runId,
+    String? turnId,
+    String? modelStepId,
+  }) {
+    _emit(
+      GatewayResponse(
+        sessionId: sessionId,
+        message: Message(
+          role: MessageRole.assistant,
+          content: 'Execution stopped.',
+          metadata: {
+            'canonical_event_type': 'stopped',
+            'canonical_payload': {
+              'session_id': sessionId,
+              'run_id': ?runId,
+              'turn_id': ?turnId,
+              'model_step_id': ?modelStepId,
+            },
+          },
+        ),
+        isComplete: true,
+        runId: runId,
+        turnId: turnId,
+        modelStepId: modelStepId,
+      ),
+    );
+  }
+
+  /// Emits one canonical user-message row for a promoted root user message.
+  void promotedUserMessage({
+    required String sessionId,
+    required Message message,
+    required String turnId,
+    String? platformId,
+    String? runId,
+    String? requestId,
+  }) {
+    _emit(
+      GatewayResponse(
+        sessionId: sessionId,
+        platformId: platformId,
+        message: message,
+        isComplete: true,
+        runId: runId,
+        turnId: turnId,
+        requestId: requestId,
+      ),
+    );
+  }
+
+  /// Emits the authoritative `session.pending_steer_send_now_result` event.
+  void pendingSteerSendNowResult(PendingSteerSendNowResult result) {
+    _emit(
+      GatewayResponse(
+        sessionId: result.sessionId,
+        message: Message(
+          role: MessageRole.system,
+          metadata: {
+            'canonical_event_type': 'session.pending_steer_send_now_result',
+            'canonical_payload': result.toPayload(),
+          },
+        ),
+        isComplete: true,
       ),
     );
   }

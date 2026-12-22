@@ -28,9 +28,16 @@ import {
   taskResultForView,
   writeJsonAtomic,
 } from './supervisor-core.mjs';
-import { TERMINAL_STATUSES, isActionableEvent } from './supervisor-events.mjs';
+import {
+  TERMINAL_STATUSES,
+  WATCH_EVENT_VERSION,
+  cardHookFailureReason,
+  isActionableEvent,
+} from './supervisor-events.mjs';
+import { boundCardLine, writeRunningCards } from './supervisor-cards.mjs';
+import { buildWatchSummaries, formatRoute, parseSizeCaps } from './supervisor-summary.mjs';
+import { createExternalEvents, parseExternalSpec } from './supervisor-external.mjs';
 
-const WATCH_EVENT_VERSION = 'delegate-watch-event.v1';
 const CURSOR_VERSION = 'delegate-watch-cursor.v1';
 // Reading the whole journal is deliberate: run journals are small (one record
 // per state change), and a single read gives the watcher a consistent snapshot
@@ -103,6 +110,22 @@ function runIsFinished(runDir) {
     if (tasks.every((task) => TERMINAL_STATUSES.has(task?.status))) return true;
   }
   return false;
+}
+
+/**
+ * D49 level 3 waits for a free seat: true when every watched run is below its
+ * concurrency limit. An unknown limit is not a promise of a free seat, so a run
+ * with active work and no recorded maximum counts as full.
+ */
+function runsHaveFreeSeat(runDirs) {
+  if (!runDirs.length) return true;
+  for (const runDir of runDirs) {
+    const manifest = readManifestQuiet(runDir);
+    const active = Number.isInteger(manifest?.active) ? manifest.active : 0;
+    const max = Number.isInteger(manifest?.maxConcurrency) ? manifest.maxConcurrency : null;
+    if (max == null ? active > 0 : active >= max) return false;
+  }
+  return true;
 }
 
 /**
@@ -317,6 +340,12 @@ export function reconcileRun(runDir) {
       .length;
     manifest.seq = seq;
     writeJsonAtomic(paths.manifest, manifest);
+    // The running-card list is the same projection as the repaired task set:
+    // a card whose only task was just settled must leave it here too, or a
+    // watcher would keep prioritizing a dead run's cards.
+    try {
+      writeRunningCards(paths.runningCards, Object.values(manifest.tasks || {}));
+    } catch {}
   }
   outcome.changed = changed;
   return outcome;
@@ -327,6 +356,13 @@ export function reconcileRun(runDir) {
  * time, and — for a terminal outcome — the result status, artifact path, and
  * any branch/SHA/PR the task published. No second call is needed to triage.
  */
+function validTaskRoute(task) {
+  const route = task?.route ?? null;
+  if (!route || typeof route !== 'object') return null;
+  if (!task?.sessionId || route.sessionId !== task.sessionId) return null;
+  return route;
+}
+
 function enrichWatchEvent(runDir, event) {
   const actionable = isActionableEvent(event);
   const manifest = readManifestQuiet(runDir);
@@ -338,6 +374,34 @@ function enrichWatchEvent(runDir, event) {
     ...event,
     actionable,
   };
+  // A card hook reports one line per card. Success and unchanged lines stay
+  // quiet; each failed line becomes its own low-priority actionable entry, so a
+  // two-card failure is two lines naming two cards instead of one blob. A hook
+  // that could not start, timed out, or exited non-zero without a failed line
+  // still names every card it was asked to move, with the short cause.
+  if (event.kind === 'card_hook') {
+    const failed = Array.isArray(event.failed) ? event.failed : [];
+    const cause = cardHookFailureReason(event);
+    if (cause === null) {
+      enriched.line = `${at ?? '[unknown time]'}  ${event.taskId ?? '?'}  card_hook`
+        + `  ${boundCardLine((event.lines ?? []).join('; ') || 'no output')}`;
+      return enriched;
+    }
+    const reported = failed.length > 0
+      ? failed
+      : (Array.isArray(event.cards) && event.cards.length > 0
+        ? event.cards.map((card) => `card ${card}: ${cause}`)
+        : [cause]);
+    return reported.map((line) => {
+      const bounded = boundCardLine(line);
+      return {
+        ...enriched,
+        actionable: true,
+        cardHookLine: bounded,
+        line: `${at ?? '[unknown time]'}  ${event.taskId ?? '?'}  card_hook  ${bounded}`,
+      };
+    });
+  }
   if (!event.taskId) {
     // A dead supervisor is a run-level fact, so the line names the lost pid and
     // the tasks it left non-terminal instead of pretending a task stalled.
@@ -346,6 +410,33 @@ function enrichWatchEvent(runDir, event) {
         + ` ${(event.nonTerminal ?? []).length} non-terminal task(s): ${(event.nonTerminal ?? []).join(', ')})`
       : (event.cause ? ` (${event.cause})` : '');
     enriched.line = `${at ?? '[unknown time]'}  RUN ${event.to}${detail}`;
+    return enriched;
+  }
+  if (event.kind === 'route_changed') {
+    // Sanad moved the session to another route on its own: name both ends so
+    // the coordinator can see the failover without a second `session show`.
+    const fromLine = formatRoute(event.fromRoute);
+    const toLine = formatRoute(event.toRoute);
+    enriched.fromRoute = event.fromRoute ?? null;
+    enriched.toRoute = event.toRoute ?? null;
+    enriched.route = event.toRoute ?? task?.route ?? null;
+    enriched.line = `${at ?? '[unknown time]'}  ${event.taskId}  route_changed`
+      + `  ${fromLine ?? '?'} -> ${toLine ?? '?'}`;
+    return enriched;
+  }
+  if (event.kind === 'provider_wait') {
+    // The wait is the event: name who is waiting and, when the daemon stated
+    // it, the time the next attempt returns, so the coordinator can decide
+    // without a second read.
+    const who = [event.provider, event.model].filter(Boolean).join('/') || 'provider ?';
+    const waited = Number(event.waitedMs);
+    enriched.provider = event.provider ?? null;
+    enriched.model = event.model ?? null;
+    enriched.resumeAt = event.resumeAt ?? null;
+    enriched.line = `${at ?? '[unknown time]'}  ${event.taskId}  provider_wait  ${who}`
+      + (event.cause ? ` (${event.cause})` : '')
+      + (Number.isFinite(waited) ? `  waited ${formatDuration(waited)}` : '')
+      + (event.resumeAt ? `  resume ${event.resumeAt}` : '');
     return enriched;
   }
   const terminal = TERMINAL_STATUSES.has(event.to);
@@ -367,6 +458,12 @@ function enrichWatchEvent(runDir, event) {
   ];
   if (enriched.elapsed) parts.push(`elapsed ${enriched.elapsed}`);
   if (enriched.attempt > 1) parts.push(`attempt ${enriched.attempt}`);
+  const route = validTaskRoute(task);
+  if (route) {
+    enriched.route = route;
+    const routeLine = formatRoute(route);
+    if (routeLine) parts.push(`route ${routeLine}`);
+  }
   if (result) {
     if (result.status) parts.push(`result ${result.status}`);
     if (result.prUrl) parts.push(`pr ${result.prUrl}`);
@@ -389,7 +486,15 @@ function enrichWatchEvent(runDir, event) {
  */
 export async function watchCommand(options) {
   const runDirs = [...new Set(options.runs.map((entry) => resolve(entry)))];
-  if (!runDirs.length) fail('watch requires at least one --run');
+  let externalSpec = null;
+  if (options.external != null) {
+    try {
+      externalSpec = parseExternalSpec(options.external);
+    } catch (error) {
+      fail(error.message);
+    }
+  }
+  if (!runDirs.length && !externalSpec) fail('watch requires at least one --run or --external');
   for (const runDir of runDirs) {
     if (!existsSync(runDir)) fail(`run directory does not exist: ${runDir}`);
   }
@@ -404,6 +509,12 @@ export async function watchCommand(options) {
   // existing invocation behaves byte-for-byte as before.
   const lingerMs = secondsOption(options, 'linger-sec', 0, '--linger-sec');
   let lingerDeadline = null;
+  try {
+    parseSizeCaps(options.sizeCaps ?? []);
+  } catch (error) {
+    fail(error.message);
+  }
+  const summaryCache = {};
 
   const cursor = loadCursor(cursorPath);
   const runs = runDirs.map((runDir) => ({
@@ -413,10 +524,30 @@ export async function watchCommand(options) {
     handled: cursorSeq(cursor, runDir),
   }));
 
+  // Wake-up plumbing exists before the external source: its stdout and restart
+  // timer announce into this same wait.
+  let wake = null;
+  const announce = () => {
+    const resolver = wake;
+    wake = null;
+    resolver?.();
+  };
+  const waitForWake = () => new Promise((resolvePromise) => { wake = resolvePromise; });
+
+  const events = externalSpec ? createExternalEvents({
+    spec: externalSpec,
+    runningCardsPath: options['running-cards'] ? resolve(options['running-cards']) : null,
+    startOffset: externalSpec.kind === 'file'
+      && cursor.external?.path === externalSpec.path
+      && Number.isInteger(cursor.external.offset)
+      ? cursor.external.offset
+      : 0,
+    announce,
+  }) : null;
+
   const pendingCursor = new Map();
   let inFlight = 0;
   let drained = null;
-  let wake = null;
   let stopped = false;
   const watchers = [];
 
@@ -429,6 +560,7 @@ export async function watchCommand(options) {
       }
     }
     pendingCursor.clear();
+    if (events?.commit(cursor)) changed = true;
     if (changed) saveCursor(cursorPath, cursor);
   };
 
@@ -440,7 +572,7 @@ export async function watchCommand(options) {
   const emit = (entry) => {
     const line = options.json
       ? `${JSON.stringify(entry)}\n`
-      : `${entry.line}\n`;
+      : `${entry.line}\n${entry.summary ? `summary  ${entry.summary}\n` : ''}`;
     inFlight += 1;
     // The cursor advances only after this line is flushed, so a watcher that
     // dies mid-print replays the event instead of losing it.
@@ -464,7 +596,9 @@ export async function watchCommand(options) {
         if (event.seq > boundary) boundary = event.seq;
         if (event.seq <= run.handled) continue;
         const enriched = enrichWatchEvent(run.runDir, event);
-        if (includeAll || enriched.actionable) batch.push(enriched);
+        for (const entry of Array.isArray(enriched) ? enriched : [enriched]) {
+          if (includeAll || entry.actionable) batch.push(entry);
+        }
       }
       if (boundary > (pendingCursor.get(run.runDir) ?? 0)) pendingCursor.set(run.runDir, boundary);
     }
@@ -477,10 +611,43 @@ export async function watchCommand(options) {
     return batch;
   };
 
-  const cycle = async () => {
+  const cycle = async ({ forceExternal = false } = {}) => {
     for (const runDir of runDirs) reconcileRun(runDir);
-    const batch = scan();
+    const localBatch = scan();
+    let batch;
+    if (!events) {
+      batch = localBatch;
+    } else {
+      const external = events.poll();
+      const actionableLocal = localBatch.filter((entry) => entry.actionable);
+      const otherLocal = includeAll ? localBatch.filter((entry) => !entry.actionable) : [];
+      const level3 = forceExternal
+        ? events.flushAll()
+        : events.flushDecision({
+          localActions: actionableLocal.length,
+          seatFree: runsHaveFreeSeat(runDirs),
+        });
+      // D49 order inside one cycle: source notices, level 1 (local work first,
+      // then external events touching it), level 2, the batched level 3.
+      batch = [...external.notices, ...actionableLocal, ...external.level1, ...otherLocal, ...level3];
+    }
+    if (batch.length > 0) {
+      const manifests = runDirs.map((runDir) => readManifestQuiet(runDir));
+      const summaries = buildWatchSummaries({
+        runDirs,
+        manifests,
+        options,
+        cache: summaryCache,
+        entries: batch,
+      });
+      batch.forEach((entry, index) => {
+        entry.summary = summaries[index];
+      });
+    }
     for (const entry of batch) emit(entry);
+    // An external entry is settled only after it is printed: the durable file
+    // offset then advances over it.
+    if (events && batch.length > 0) events.settle(batch);
     for (const run of runs) {
       run.handled = Math.max(run.handled, pendingCursor.get(run.runDir) ?? 0);
     }
@@ -488,13 +655,6 @@ export async function watchCommand(options) {
     flushCursor();
     return batch.length;
   };
-
-  const announce = () => {
-    const resolver = wake;
-    wake = null;
-    resolver?.();
-  };
-  const waitForWake = () => new Promise((resolvePromise) => { wake = resolvePromise; });
 
   for (const dir of new Set(runs.map((run) => dirname(run.journal)))) {
     try {
@@ -524,6 +684,7 @@ export async function watchCommand(options) {
     for (const watcher of watchers) {
       try { watcher.close(); } catch {}
     }
+    events?.stop();
   };
 
   const deadline = { handle: null };
@@ -531,29 +692,34 @@ export async function watchCommand(options) {
     if (deadline.handle) clearTimeout(deadline.handle);
     deadline.handle = null;
   };
+  let timedOut = false;
   // The timeout means "no new actionable event for n seconds". A lingering
   // watcher re-arms it after every printed batch so it keeps that meaning, and a
-  // one-shot watcher keeps its single absolute deadline.
+  // one-shot watcher keeps its single absolute deadline. The timer only asks for
+  // one last cycle: exiting inside it would drop a held external batch and any
+  // queued stdout write.
   const armDeadline = () => {
     stopDeadline();
     if (timeoutMs <= 0) return;
     deadline.handle = setTimeout(() => {
-      stop();
-      process.stderr.write(`supervisor: watch timed out after ${timeoutMs}ms with no new actionable event\n`);
-      process.exit(4);
+      timedOut = true;
+      announce();
     }, timeoutMs);
     if (typeof deadline.handle.unref === 'function') deadline.handle.unref();
   };
   armDeadline();
 
-  const finishIfAllRunsEnded = () => {
-    if (!runDirs.every((runDir) => runIsFinished(runDir))) return false;
-    stop();
-    return true;
-  };
+  const allRunsEnded = () => runDirs.length > 0 && runDirs.every((runDir) => runIsFinished(runDir));
 
   try {
     while (!stopped) {
+      if (timedOut) {
+        await cycle({ forceExternal: true });
+        process.stderr.write(`supervisor: watch timed out after ${timeoutMs}ms with no new actionable event\n`);
+        process.exitCode = 4;
+        stop();
+        return;
+      }
       const printed = await cycle();
       if (once && printed > 0) {
         // A lingering watcher has already reported its first batch; it now keeps
@@ -563,12 +729,17 @@ export async function watchCommand(options) {
           if (lingerDeadline == null) lingerDeadline = Date.now() + lingerMs;
           armDeadline();
         } else {
+          await cycle({ forceExternal: true });
           stop();
           return;
         }
       }
-      if (finishIfAllRunsEnded()) return;
+      if (allRunsEnded()) {
+        await cycle({ forceExternal: true });
+        return;
+      }
       if (lingerDeadline != null && Date.now() >= lingerDeadline) {
+        await cycle({ forceExternal: true });
         stop();
         return;
       }

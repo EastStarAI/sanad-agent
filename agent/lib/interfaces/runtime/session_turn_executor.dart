@@ -13,11 +13,10 @@ import 'package:sanad_agent/interfaces/runtime/turn_executor_trace.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
-import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
+import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
-import 'package:sanad_agent/evolution/db/session_history_revision_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/runtime/session_title_refresher.dart';
@@ -27,6 +26,8 @@ import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/engine/runtime/steer_coordinator.dart';
 import 'package:sanad_agent/interfaces/runtime/local_runtime_orchestrator.dart';
+import 'package:sanad_agent/interfaces/runtime/session_turn_steer_delivery.dart';
+import 'package:sanad_agent/interfaces/runtime/failed_turn_pending_close_coordinator.dart';
 
 class ActiveRun {
   final String sessionId;
@@ -144,6 +145,20 @@ class SessionTurnExecutor {
   final void Function(GatewayResponse) emitResponse;
   final PersistedRuntimeStateRepository? Function() getPersistedState;
 
+  late final FailedTurnPendingCloseCoordinator _pendingCloseCoordinator =
+      FailedTurnPendingCloseCoordinator(
+        getPersistedState: getPersistedState,
+        getRecovery: () => getIt.isRegistered<RuntimeRecoveryService>()
+            ? getIt<RuntimeRecoveryService>()
+            : null,
+        emitResponse: emitResponse,
+      );
+
+  /// Retries any rolled-back failed-turn close against its durable owner before
+  /// admission decides to run or queue the next inbound event.
+  Future<bool> retryPendingFailedTurnCloseBeforeAdmission(GatewayEvent event) =>
+      _pendingCloseCoordinator.retryBeforeAdmission(event);
+
   /// Publishes this turn's live events — tool lifecycle, thought and reasoning
   /// deltas, the in-flight snapshot, and the completed pre-steer segment —
   /// behind this executor's own run-ownership check, so admission stays here.
@@ -248,9 +263,11 @@ class SessionTurnExecutor {
     )
     onRecoveryRequired,
     required FutureOr<void> Function() onTurnComplete,
+    FutureOr<void> Function()? onTurnClosed,
   }) async {
     final runtimeOrchestrator = getIt<LocalRuntimeOrchestrator>();
     final sessionManager = getIt<SessionManager>();
+    final rootPrecommitted = turnRequest.metadata['root_precommitted'] == true;
     final content = turnRequest.message;
     final rawAttachmentIds = turnRequest.metadata['attachment_ids'];
     final hasAttachments =
@@ -320,6 +337,7 @@ class SessionTurnExecutor {
           committedRoot = message;
           final identity = MessageHistoryIdentity.read(message);
           owner.bindTurnId(identity.turnId);
+          if (rootPrecommitted) return;
           emitResponse(
             GatewayResponse(
               sessionId: event.sessionId,
@@ -656,6 +674,36 @@ class SessionTurnExecutor {
           sessionManager.clearInFlightSnapshot(event.sessionId);
         }
       }
+    } on RuntimeTurnFailed catch (failure) {
+      if (activeRun == null || activeRun.stopRequested || !ownsRun(activeRun)) {
+        return;
+      }
+      final target = activeRun;
+      await _pendingCloseCoordinator.closeTurn(
+        sessionId: event.sessionId,
+        platformId: event.platformId,
+        runId: target.runId,
+        generation: target.generation,
+        workItemId: target.workItemId,
+        turnId: target.turnId,
+        record: failure.record,
+        history: agentRunner.history,
+        requestId: turnRequest.requestId,
+        model: agentRunner.activeModel,
+        modelDisplay: agentRunner.activeModelDisplay,
+        provider: agentRunner.activeProvider,
+        modelStepId: agentRunner.currentModelStepId,
+        usage: agentRunner.lastUsage,
+        runtimeMs: agentRunner.runtimeMs,
+        invalidateRun: () {
+          target.invalidated = true;
+          final snapshotRunId = sessionManager.inFlightRunId(event.sessionId);
+          if (snapshotRunId == null || snapshotRunId == target.runId) {
+            sessionManager.clearInFlightSnapshot(event.sessionId);
+          }
+        },
+        onTurnClosed: onTurnClosed,
+      );
     } on ThinkingSelectionException catch (e) {
       if (activeRun == null || !ownsRun(activeRun)) {
         return;
@@ -871,97 +919,23 @@ class SessionTurnExecutor {
     required List<Message> history,
     required List<PendingSteerPlacement> placements,
   }) {
-    final state = getIt<AgentStateDatabase>();
-    final persistedState = getIt<PersistedRuntimeStateRepository>();
-    final sessionManager = getIt<SessionManager>();
-    return state.transaction((transaction) {
-      final persisted = sessionManager.saveSessionHistoryInTransaction(
-        owner.sessionId,
-        history,
-        transaction,
-      );
-      final historyRevision = SessionHistoryRevisionRepository(
-        state,
-      ).readInTransaction(transaction, owner.sessionId)?.value;
-      if (historyRevision == null) {
-        throw StateError(
-          'Session history revision is missing after steer commit.',
-        );
-      }
-      final records = <PendingSteerRecord>[];
-      for (final placement in placements) {
-        final requestId = placement.steer.requestId;
-        if (requestId == null ||
-            placement.anchorIndex < 0 ||
-            placement.anchorIndex >= persisted.length) {
-          continue;
-        }
-        final deliveredAt = persisted[placement.anchorIndex];
-        final deliveredIdentity = MessageHistoryIdentity.isSteer(deliveredAt)
-            ? MessageHistoryIdentity.read(deliveredAt)
-            : _embeddedSteerIdentity(deliveredAt, requestId);
-        if (deliveredIdentity == null || deliveredIdentity.messageId.isEmpty) {
-          throw StateError('Persisted steer identity is missing after commit.');
-        }
-        final anchorIndex = MessageHistoryIdentity.isSteer(deliveredAt)
-            ? placement.anchorIndex - 1
-            : placement.anchorIndex;
-        final anchor = anchorIndex >= 0 ? persisted[anchorIndex] : null;
-        final anchorIdentity = anchor == null
-            ? null
-            : MessageHistoryIdentity.read(anchor);
-        final record = persistedState.pendingInputs.markDelivered(
-          sessionId: owner.sessionId,
-          requestId: requestId,
-          runId: owner.runId,
-          generation: owner.generation,
-          messageId: deliveredIdentity.messageId,
-          turnId: deliveredIdentity.turnId,
-          anchorMessageId: anchorIdentity?.messageId,
-          anchorToolCallId:
-              anchor?.toolCallId ??
-              anchor?.metadata?['tool_call_id']?.toString(),
-          historyRevision: historyRevision,
-          transaction: transaction,
-        );
-        if (record == null) {
-          throw StateError(
-            'Pending steer owner changed during delivery commit.',
-          );
-        }
-        records.add(record);
-      }
-      return PendingSteerDeliveryCommit(history: persisted, records: records);
-    });
+    return commitPendingSteerDeliveryInTransaction(
+      state: getIt<AgentStateDatabase>(),
+      persistedState: getIt<PersistedRuntimeStateRepository>(),
+      sessionManager: getIt<SessionManager>(),
+      sessionId: owner.sessionId,
+      runId: owner.runId,
+      generation: owner.generation,
+      history: history,
+      placements: placements,
+      attachmentStore: getIt.isRegistered<AttachmentStore>()
+          ? getIt<AttachmentStore>()
+          : null,
+    );
   }
 
-  MessageHistoryIdentity? _embeddedSteerIdentity(
-    Message anchor,
-    String requestId,
-  ) {
-    final raw = anchor.metadata?['steer_messages'];
-    if (raw is! List) return null;
-    for (final item in raw) {
-      if (item is! Map || item['request_id']?.toString() != requestId) continue;
-      return MessageHistoryIdentity.read(
-        Message(
-          role: MessageRole.user,
-          content: item['text']?.toString(),
-          metadata: Map<String, dynamic>.from(item),
-        ),
-      );
-    }
-    return null;
-  }
-
-  String? _findLatestDurableTurnId(String sessionId) {
-    final messages = getIt<SessionManager>().getMessages(sessionId);
-    for (final message in messages.reversed) {
-      final turnId = MessageHistoryIdentity.read(message).turnId;
-      if (turnId.isNotEmpty) return turnId;
-    }
-    return null;
-  }
+  String? _findLatestDurableTurnId(String sessionId) =>
+      getIt<SessionManager>().latestActiveTurnId(sessionId);
 
   Message? _findDurableMessage({
     required String sessionId,
@@ -972,25 +946,17 @@ class SessionTurnExecutor {
   }) {
     final trace = TurnStageTrace.current;
     final watch = trace?.begin();
-    final messages = getIt<SessionManager>().getMessages(sessionId);
-    Message? found;
-    for (final message in messages.reversed) {
-      if (message.role != role) continue;
-      final metadata = message.metadata;
-      if (requestId != null && metadata?['request_id'] == requestId) {
-        found = message;
-        break;
-      }
-      if (runId != null && metadata?['run_id'] == runId) {
-        found = message;
-        break;
-      }
-    }
+    final found = getIt<SessionManager>().latestActiveDurableMessage(
+      sessionId: sessionId,
+      role: role,
+      requestId: requestId,
+      runId: runId,
+    );
     recordDurableMessageLookupTrace(
       trace,
       watch,
       stage,
-      messages,
+      found == null ? 0 : 1,
       found != null,
     );
     return found;

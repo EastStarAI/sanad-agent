@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:ffi';
 import 'dart:io';
 
-import 'package:logging/logging.dart';
 import 'package:meta/meta.dart';
 import 'package:sqlite3/open.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -12,6 +11,7 @@ import '../../core/constants.dart';
 import '../../core/sanad_home/sanad_home_bootstrap.dart';
 import '../../core/sanad_home/test_runtime_isolation.dart';
 import '../models/session_search.dart';
+import 'busy_retry_policy.dart';
 import 'migrations/workspace_identity_migration.dart';
 import 'schema/attachments_schema.dart';
 import 'schema/compaction_schema.dart';
@@ -19,7 +19,6 @@ import 'schema/maintenance_schema.dart';
 import 'schema/provider_schema.dart';
 import 'schema/runtime_work_schema.dart';
 import 'schema/scheduling_schema.dart';
-import 'schema/schema_migration_support.dart';
 import 'schema/search_projection_schema.dart';
 import 'schema/sessions_messages_schema.dart';
 import 'schema/user_secrets_schema.dart';
@@ -313,37 +312,14 @@ class AgentStateDatabase {
     });
   }
 
-  static const int _busyRetryAttempts = 3;
-  static const List<Duration> _busyRetryBackoff = [
-    Duration(milliseconds: 50),
-    Duration(milliseconds: 100),
-    Duration(milliseconds: 200),
-  ];
-
-  static final Logger _logger = Logger('AgentStateDatabase');
-
-  /// Runs [action], retrying SQLite busy/locked contentions up to
-  /// [_busyRetryAttempts] times with progressive backoff. Logs a warning for
-  /// each retry; rethrows the original [SqliteException] when exhausted.
-  T _retryOnBusy<T>(T Function() action) {
-    var attempt = 0;
-    while (true) {
-      try {
-        return action();
-      } on SqliteException catch (error) {
-        if (!isBusyOrLocked(error) || attempt >= _busyRetryAttempts) rethrow;
-        final delay =
-            _busyRetryBackoff[attempt.clamp(0, _busyRetryBackoff.length - 1)];
-        attempt++;
-        _logger.warning(
-          'AgentStateDatabase busy (attempt $attempt/$_busyRetryAttempts, '
-          'retrying in ${delay.inMilliseconds}ms): '
-          '${error.message} (code ${error.resultCode})',
-        );
-        _busyRetryWait(delay);
-      }
-    }
-  }
+  /// Runs [action] under the one bounded busy/locked policy this database
+  /// shares with every `SqliteTransaction` write boundary.
+  ///
+  /// [action] is the whole transaction here, so a busy raised inside it
+  /// repeats the callback exactly as before; the policy, backoff, and warning
+  /// text exist once in [BusyRetryPolicy] and are not duplicated here.
+  T _retryOnBusy<T>(T Function() action) =>
+      BusyRetryPolicy(wait: _busyRetryWait).run(action);
 
   /// Applies the full schema and every in-place migration.
   ///

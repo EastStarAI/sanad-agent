@@ -962,6 +962,82 @@ void main() {
     );
   });
 
+  testWidgets('manual scroll persistence stays scoped to the presented session', (tester) async {
+    final sessionOne = [
+      for (var i = 0; i < 40; i += 1)
+        _event(
+          'session-one-$i',
+          EventKind.finalAnswer,
+          _lines(4),
+          eventId: 'history:session-one:${i + 1}:final_answer:0',
+        ),
+    ];
+    final sessionTwo = [
+      for (var i = 0; i < 40; i += 1)
+        _event(
+          'session-two-$i',
+          EventKind.finalAnswer,
+          _lines(4),
+          eventId: 'history:session-two:${i + 1}:final_answer:0',
+        ),
+    ];
+    final anchors = <String, String>{
+      'session-one': 'history:session-one:21:final_answer:0',
+      'session-two': 'history:session-two:11:final_answer:0',
+    };
+    final persisted = <String>[];
+    final selected = ValueNotifier<(String, List<CanonicalEvent>)>(
+      ('session-one', sessionOne),
+    );
+
+    await pumpTestApp(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      child: SizedBox(
+        width: 800,
+        height: 600,
+        child: ValueListenableBuilder<(String, List<CanonicalEvent>)>(
+          valueListenable: selected,
+          builder: (_, fixture, _) => BrainActivityView(
+            messagesStream: null,
+            initialMessages: fixture.$2,
+            onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
+            sessionId: fixture.$1,
+            initialViewportAnchorEventId: anchors[fixture.$1],
+            onViewportAnchorChanged: (eventId) {
+              persisted.add('${fixture.$1}:$eventId');
+              anchors[fixture.$1] = eventId;
+            },
+            visualState: ConversationVisualState.activeSession,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    final listFinder = find.byKey(const Key('chat_messages_list'));
+    final gesture = await tester.startGesture(tester.getCenter(listFinder));
+    await gesture.moveBy(const Offset(0, 80));
+    await tester.pump();
+    await gesture.moveBy(const Offset(0, 80));
+    await tester.pump();
+    await gesture.up();
+
+    // A session swap lands before the queued post-frame persistence callback.
+    selected.value = ('session-two', sessionTwo);
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(persisted.where((entry) => entry.startsWith('session-two:')), isEmpty);
+    expect(anchors['session-two'], 'history:session-two:11:final_answer:0');
+    selected.dispose();
+  });
+
   testWidgets('switching idle sessions restores each saved visible event independently', (tester) async {
     final sessionOne = [
       for (var i = 0; i < 40; i += 1)
@@ -1286,9 +1362,11 @@ void main() {
     expect(find.byKey(const Key('retry_message_button')), findsNothing);
   });
 
-  testWidgets('completed compaction hides replay actions for earlier messages', (
+  testWidgets('completed compaction leaves replay actions on every eligible root', (
     tester,
   ) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     CanonicalEvent replayableUser(String id, DateTime timestamp) => CanonicalEvent(
       id: id,
       kind: EventKind.userMessage,
@@ -1349,8 +1427,8 @@ void main() {
     ]);
     await tester.pump();
     await tester.pump();
-    expect(find.byTooltip('Edit message'), findsNothing);
-    expect(find.byTooltip('Retry message'), findsNothing);
+    expect(find.byTooltip('Edit message'), findsOneWidget);
+    expect(find.byTooltip('Retry message'), findsOneWidget);
 
     messagesController.add([
       replayableUser('before-compaction', DateTime.utc(2026, 7, 18)),
@@ -1361,8 +1439,8 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    expect(find.byTooltip('Edit message'), findsOneWidget);
-    expect(find.byTooltip('Retry message'), findsOneWidget);
+    expect(find.byTooltip('Edit message'), findsNWidgets(2));
+    expect(find.byTooltip('Retry message'), findsNWidgets(2));
   });
 
   testWidgets('followed thinking and final answer growth minimally clears the composer', (tester) async {
@@ -1775,6 +1853,85 @@ void main() {
       reason: 'a request that never reports loading must still release its latch',
     );
     notifier.dispose();
+  });
+
+  testWidgets('shorter refreshed timeline with a new user message keeps the anchor in range', (tester) async {
+    final longerTimeline = [
+      _event('old-user', EventKind.userMessage, 'old prompt'),
+      for (var i = 0; i < 5; i += 1)
+        _event('old-answer-$i', EventKind.finalAnswer, 'old answer $i'),
+    ];
+    await _pumpBrainActivityView(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      initialMessages: longerTimeline,
+      followLatestOnOpen: true,
+    );
+    await tester.pump();
+
+    // A history refresh can replace the timeline with a shorter one whose user
+    // row carries an id absent from the live list (misclassified as a new send).
+    messagesController.add([
+      _event('refreshed-user', EventKind.userMessage, 'refreshed prompt'),
+      _event('refreshed-answer', EventKind.finalAnswer, 'refreshed answer'),
+    ]);
+    await tester.pump();
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    final sliverCounts = tester
+        .widgetList<SliverList>(
+          find.descendant(
+            of: find.byKey(const Key('conversation_timeline_scroll')),
+            matching: find.byType(SliverList),
+          ),
+        )
+        .map((sliver) => (sliver.delegate as SliverChildBuilderDelegate).childCount)
+        .toList();
+    expect(sliverCounts, hasLength(2));
+    expect(sliverCounts.first, inInclusiveRange(0, 1));
+    expect(sliverCounts.last, 2 - sliverCounts.first!);
+    expect(find.byKey(const ValueKey('refreshed-user')), findsOneWidget);
+  });
+
+  testWidgets('empty refreshed timeline resets the anchor without a range error', (tester) async {
+    final longerTimeline = [
+      _event('old-user', EventKind.userMessage, 'old prompt'),
+      for (var i = 0; i < 5; i += 1)
+        _event('old-answer-$i', EventKind.finalAnswer, 'old answer $i'),
+    ];
+    await _pumpBrainActivityView(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      initialMessages: longerTimeline,
+      followLatestOnOpen: true,
+    );
+    await tester.pump();
+
+    messagesController.add(const <CanonicalEvent>[]);
+    await tester.pump();
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const Key('chat_messages_list')), findsNothing);
+
+    messagesController.add([
+      _event('after-empty-user', EventKind.userMessage, 'after empty prompt'),
+      _event('after-empty-answer', EventKind.finalAnswer, 'after empty answer'),
+    ]);
+    await tester.pump();
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const ValueKey('after-empty-user')), findsOneWidget);
   });
 }
 

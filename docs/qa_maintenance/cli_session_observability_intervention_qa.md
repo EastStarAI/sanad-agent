@@ -22,8 +22,30 @@ description: "QA validation matrix for daemon-backed CLI session observability, 
 | Show an unknown session id | `sanad session show does-not-exist` | `Error: Session does-not-exist was not found. Check the id with: sanad session list`; `--json` prints `{"session_id": "does-not-exist", "exit_code": 1, "error_code": "session_not_found"}`. Never `idle`. | 1 |
 | Show session idle | `sanad session show <session-id>` | Authoritative status `idle`, zero pending intervention requests, displays message count and session metadata. | 0 |
 | Show session in JSON mode | `sanad session show <session-id> --json` | Single JSON envelope containing `session_id`, `status` (`needs_input` / `needs_permission` / `running` / `resuming` / `retrying` / `blocked` / `stopping` / `idle`), `execution_state`, `runtime_notice`, `retry`, owner `identities`, `in_flight`, `pending_permission_request`, effective route (`model`, `provider_instance_id`, `route_revision`, `thinking_mode`), timestamps, `message_count`, and a bounded `summary` of user/reply/tool/reasoning counts. The full `messages` payload is **omitted** by default. | 0 |
-| Show session in JSON mode with full history opt-in | `sanad session show <session-id> --json --include-messages` | Same bounded envelope plus the complete `messages` (full conversation/history) payload embedded explicitly. | 0 |
+| Show session in JSON mode with full history opt-in | `sanad session show <session-id> --json --include-messages` | Same bounded envelope plus the complete `messages` (full conversation/history) payload embedded explicitly; the explicit history path issues `get_session_history`. | 0 |
+| Show session default polling path | `sanad session show <session-id> --json` | Default calls `get_session_status` (zero `get_session_history` calls on a current daemon); an older daemon that rejects status as unknown/unsupported or times out the bounded probe falls back once per process to history without masking transport failures. Retry pre-checks use the same path. One probe shares a startup/status/history budget: a live outer budget still gives an unknown daemon a small positive status window, fallback uses the remaining budget only on unsupported/no-response signals, and a spent budget returns a timeout instead of history. | 0 |
+| Show session summary parity with synthetic rows | `sanad session show <session-id> --json` vs `--include-messages` on a session with visible compaction, fork, and automatic-failover rows | `summary` typed counters match history and `message_count` equals all visible history rows, including the synthetic rows; manual route transitions stay excluded. | 0 |
+| Long-session bounded status read | `sanad session show <session-id> --json` on a long tool-heavy session | Status counts come from a narrow streaming scan with no bulk message decode or retention; the response still omits `messages`. | 0 |
 | Show session missing argument | `sanad session show` | Error message `Error: Session ID is required.` and usage instructions. | 1 |
+| Show a session with usage enrichment | `sanad session show <session-id> --json` | Adds persisted `context_usage`/`context_percent` (source `persisted_metadata`) and the allowlisted `provider_usage` projection: `available` with windows/`fetched_at`, `available` with `cached: true` + `age_seconds`/`stale`/`attempt_failure`, or an explicit `not_fetched`/`unsupported`. No secrets, account ids, or credit ids appear. | 0 |
+| Dedicated usage command | `sanad providers usage <instance-id> --json` | Same projection as `session show`; an old daemon yields the explicit `unsupported_command` outcome. Bare `sanad providers --json` remains the provider listing. | 0 |
+| List sessions with opt-in paging | `sanad session list --json --paged --limit 2` | `{sessions, next_cursor, has_more}` with the daemon's page fields; following `next_cursor` reaches an older session. Default `--json` stays a bare array. | 0 |
+| Resolve one arbitrary session id | `sanad session list --session <old-id> --json` | One list-shaped item from a single `get_session_status` point lookup (no `get_sessions` call), including persisted `context_usage`; an unknown id is an empty array. | 0 |
+| Ambiguous point lookup | `sanad session list --session <id> --limit 2` | Usage error before any gateway query. | 2 |
+
+### 1.1 Probe Efficiency, Backoff, and Quiet Logging
+
+Automated coverage: `agent/test/interfaces/platforms/sanad_gateway/session_status_projection_test.dart` (bounded status payload, narrow no-decode long-session scan, whole-session counts, synthetic-row and compaction parity, invisible-row exclusion, no messages/projector), `agent/test/cli/session_command_test.dart` and `agent/test/cli/local_gateway_cli_client_test.dart` (default show/retry zero history, once-per-process fallback, shared probe budget with a near-allowance silent-old-daemon history reply, typed failures), `agent/test/guards/file_size_ratchet_guard_test.dart`, `agent/test/interfaces/platforms/sanad_gateway/quiet_probe_logging_test.dart`, `agent/test/cli/cli_relay_grammar_contract_test.dart`, and the supervisor node suite under `.agents/skills/delegate-task-supervisor/test/`.
+
+| Scenario | Probe / Observation | Expected Signal | Pass Criteria |
+|---|---|---|---|
+| Slow-startup current daemon | Local socket connects slowly but answers `get_session_status` immediately | A small positive status window is still sent while the outer budget is live | Status is returned with zero `get_session_history` requests |
+| Silent old-daemon probe budget | Local socket ignores `get_session_status`; history replies near its request allowance | Status detection is trimmed inside the shared startup/status/history budget; fallback uses the remaining budget, and a spent budget times out without history | One probe finishes within its budget without consuming the legacy history allowance or the supervisor 20s cap |
+| Anonymous status probe logging | Local socket runs `get_session_status` without `client.hello` | FINE socket accept/register/disconnect, read-only command/response records | Zero INFO connect/register/command/response/disconnect records for the probe |
+| Hello-identified client lifecycle | Authenticated socket sends valid `client.hello` then disconnects | One concise INFO connect and one disconnect line carrying the privacy-safe Client tag | No duplicate connect/disconnect INFO, no raw client id |
+| Mutating command logging | Local socket sends `tool_permission_response` | Concise INFO `Received execute_command: tool_permission_response` | Mutating/control commands remain INFO |
+| Follow idle backoff | Supervisor follows a quiet daemon-owned turn | One-shot probe cadence starts at `followPollMs` and doubles idle intervals up to `followPollMaxMs` | Fewer probes per window than fixed base cadence; `idlePolls`/`nextPollAt`/`nextPollMs`/`maxPollMs` persisted and visible in status views |
+| Follow reset and promptness | Activity change, pending question, block, retry, or unreadable probe | Idle backoff resets to base; unreadable probes stay at base | Pending question/block/completion observed promptly; handshake reports `maxPollMs` |
 
 ---
 
@@ -100,8 +122,9 @@ description: "QA validation matrix for daemon-backed CLI session observability, 
 Contract owner: Section 9.5 of `docs/technical/sanad_cli_architecture.md`. A successful
 `session steer` proves the gateway acknowledged the text as a **pending steer** for the
 active turn; it never proves the instruction was applied, which happens at the next
-execution boundary. Every dispatch carries `steer_only: true`, so the daemon itself
-refuses a steer that has no live owner instead of turning it into a turn.
+execution boundary as a separate `role: user`, `input_kind: root_turn` row (never as
+text injected into a tool result). Every dispatch carries `steer_only: true`, so the
+daemon itself refuses a steer that has no live owner instead of turning it into a turn.
 
 | Scenario | CLI Command | Expected Runtime Behavior | Exit Code |
 |---|---|---|---|
@@ -150,6 +173,40 @@ text reappears in the session history instead of being silently dropped.
 This is a documented limitation, not a success path: a caller that must know whether the
 text took effect reads the history or the pending-steer lifecycle, never the exit code.
 
+### 7.2. Atomic Send-Now Promotion and Separate Steer Rows (Plan 566)
+
+The CLI does not expose a send-now command; the Sanad Client dispatches the single
+intent-only `session.pending_steer_send_now` command when the daemon advertises
+`pending_steer_send_now_v1`. The daemon, not the Client, owns the atomic transition.
+
+| Scenario | Trigger | Expected Observation |
+|---|---|---|
+| Capability advertised | Daemon capabilities query | `pending_steer_send_now_v1: true` is present; a Client pending row offers the pressable localized `sendNow` action and keeps Delete pending. |
+| Capability absent | Older daemon without the flag | Client renders the non-interactive `Pending` label; no `session.pending_steer_send_now`, `stop`, `steer`, draft-recovery, or resend command is sent. |
+| Thin intent | Press Send now on pending target M | Exactly one `session.pending_steer_send_now` command carries only `request_id`, `session_id`, and `message_id`; the action is disabled for that target until an authoritative result or pending change settles it. |
+| Atomic interrupt and promotion | Active scripted tool turn with two pending steers | Only the active turn stops; executing tool terminalizes `cancelled` / `user_stop`; ordinary FIFO queued messages remain; composer draft is untouched; both pending rows become separate `root_turn` / `replay_eligible: true` user rows in receipt order sharing one fresh batch `turn_id`; the first receipt-order anchor owns the single promoted queued work item ahead of older queued work and the batch dispatches once for one provider call and one assistant answer. |
+| Event ordering | Same transition | Cancelled tool terminal(s), `stopped` (only when an active turn existed), `session.pending_steer_changed` delivered updates, promoted user rows in receipt order, `session.pending_steer_send_now_result`, execution snapshot, single anchor-owned promoted batch turn dispatch. |
+| Stop after send-now promotion | Promoted batch roots are queued/running when Stop arrives | Stop keeps promoted batch roots as visible ordinary history with their `root_precommitted` markers released and excludes them from draft-recovery items; only genuinely pending steers and ordinary queued work restore to the initiating composer. |
+| Delete pending steer restoration | Delete a pending steer with the Client owner marker | Cancel carries generated command request id and additive `recovery_owner_token`; winning `cancelled` atomically stores `pending_delete` keyed by cancel command id with one pending-steer item, emits `session.stop_draft_recovery`, acks only by matching token, and redelivers on history until ack. The owning Client restores the deleted text once into the target persisted draft even while another or no conversation is selected, leaves the current composer untouched, dedupes across restart, and preserves queued messages; non-cancelled/token-less cancels write nothing. |
+| Replay boundary in batch turn | Replay latest promoted row while an earlier sibling shares its batch `turn_id` | Superseded tail removal matches exact row identity (`request_id`/`message_id`; null session allowed), never widens by `turn_id`, keeps the earlier retained sibling visible and exempt from turn/run tombstones, and adds only a message tombstone with authoritative hydration when the boundary is absent or ambiguous. |
+| Idempotent/no-op/error outcomes | Exact retry, duplicate client intent, terminal target, unknown target, conflict, or failed transaction | Exact retry returns the stored receipt; duplicate/target-terminal returns `already_delivered`/`already_cancelled`; unknown returns `not_found`; reused `request_id` for another target returns `error` / `request_conflict`; failed commit rolls back and returns `storage_unavailable` retryable with the same `request_id`; no-op/error mutates nothing. |
+| Normal steer delivery | `sanad session steer` acknowledged while a tool batch is active | At the next valid post-tool boundary the steer appends as its own user-role root row; tool output is unchanged and contains no steer marker; a late steer after the final boundary also appends a separate user row. |
+| Legacy compatibility | Existing session with embedded tool-result steer markers | Legacy rows remain readable and non-replayable (`input_kind: steer`); no history rewrite occurs; new rows are editable/retryable latest-root targets. |
+| Restart safety | Restart daemon after promotion | Recovery never re-sends or re-promotes delivered rows; durable receipts remain keyed to the session. |
+| Confidentiality | Any failed or no-op command | Pending steer text never appears in result payloads, error messages, stdout, stderr, or logs; only identities, codes, counts, and lifecycle metadata appear. |
+
+Automated coverage: `agent/test/interfaces/runtime/pending_steer_send_now_test.dart`,
+`agent/test/evolution/pending_steer_send_now_coordinator_test.dart`,
+`agent/test/evolution/pending_input_repository_test.dart`,
+`agent/test/interfaces/platforms/sanad_gateway/handlers/session_pending_steer_send_now_command_handler_test.dart`,
+`agent/test/interfaces/task36_protocol_test.dart`, `agent/test/engine/agent_runner_test.dart`,
+`client/test/unit/bloc/pending_steer_send_now_cubit_test.dart`,
+`client/test/unit/bloc/session_messages_cubit_stop_recovery_test.dart`,
+`client/test/unit/services/device_conversation_commands_test.dart`,
+`client/test/unit/services/device_conversation_event_handler_test.dart`,
+`client/test/unit/stores/turn_replay_projection_test.dart`, and
+`client/test/widget/pending_steer_event_tile_test.dart`, all daemon-free.
+
 ---
 
 ## 8. Runtime Recovery Retry (`session retry`)
@@ -174,7 +231,7 @@ session is actually in a retryable recovery state.
 | Typed rejection | `sanad session retry <id> --json` where the daemon answers with a correlated blocked notice (unsafe checkpoint, provider with no default model) | Reported with the gateway's own code, for example `retry_rejected` or `model_not_found`, and the notice title/message are quoted. | 4 |
 | Dispatched but unacknowledged | `sanad session retry <id> --timeout 5` while the session is busy with another resume | No correlated and no session `resuming` transition within the bound reports `retry_unacknowledged` with the request id and advises `sanad session show <id>`; it is never reported as accepted. | 5 |
 | Invalid invocation | `sanad session retry` with no session id, or `--timeout 0`/negative/non-numeric/above 86400 | `Error:` line plus usage on stderr, `error_code: invalid_arguments` in `--json` mode, and no dispatch. | 2 |
-| Session state unreadable | `sanad session retry <id>` where the projection read returns a typed error | `session_state_unreadable` (exit `8`): nothing was sent, so this is not a rejection. | 8 |
+| Session state unreadable | `sanad session retry <id>` where the bounded status/fallback projection read returns a typed error | `session_state_unreadable` (exit `8`): nothing was sent, so this is not a rejection. | 8 |
 | Daemon unreachable | `sanad session retry <id>` with no daemon listening | Fails closed without dispatching and reports the transport code, never "Gateway rejected". | 1 |
 | Exhausted automatic retry | a `provider_timeout` worker that already used its one automatic attempt | The blocked notice states `Automatic retry gave up after 1 attempt; retry manually or choose another provider.`; nothing resumes until this command (or the Client's Retry) is used. | — |
 | Streaming prevented a retry | a `provider_timeout` after output started streaming | The blocked notice states `No automatic retry: the response had already started streaming.` | — |
@@ -200,6 +257,15 @@ restart), all daemon-free.
 | Duplicate intervention across mismatched session | Checkpoint already resolved for session A | A duplicate arrives targeting session B | Gateway returns `outcome: cross_session_mismatch`, errorCode `CROSS_SESSION_MISMATCH` (cross-session validation takes precedence). |
 
 ---
+
+### 9.1 Failed-turn closure and terminal surfaces (460a)
+
+| Scenario | CLI Command | Expected Output / State | Exit Code |
+|---|---|---|---|
+| Show a closed failed session | `sanad session show <session-id> --json` | `latest_failed_turn` carries the bounded descriptor (`message`, optional sanitized `provider_message`, `title`, `retryable`, `actions`, provider/model/reason, root identity) and `summary.failed_turns` counts it; `actions` always includes `retry` for every failure class while `change_provider` keeps the class's existing `uiActions` behavior, and text mode prints the bounded failed-turn summary/descriptor without exposing provider secrets or full content. | 0 |
+| Run a scripted terminal provider or local failure | `sanad run "<prompt>"` | Exits 1 immediately with one bounded `Error:` line preferring the provider message over the daemon message; no timeout wait, no blocked notice, and no final answer. | 1 |
+| Retry a closed failed turn from CLI | `sanad session retry <failed-session-id>` | Refused as not blocked; the CLI does not resume or resend a closed failed turn. Client Retry uses latest-root `session.turn_replay` as a new turn. | 3 |
+| Waiting or ambiguous blocked session retry | `sanad session retry <waiting-or-blocked-id>` | Existing waiting/ambiguous blocked recovery behavior remains unchanged and continues to dispatch `session.runtime_retry`. | 0 |
 
 ## 10. Automated One-Shot Intervention Readiness (In-Process Coverage)
 

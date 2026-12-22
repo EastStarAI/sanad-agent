@@ -19,7 +19,7 @@ To ensure complete user privacy and offline functionality, all conversation logs
 - **Default Windows:** `%USERPROFILE%\.sanad\state.db`
 - **Isolated `sanad-dev` runtime:** `$SANAD_HOME/state.db`. Each linked Git worktree receives one distinct Sanad Home containing both runtime state and identity/provider configuration; the primary checkout uses the ordinary home. External test harnesses may still redirect only state through `SANAD_STATE_HOME`.
 
-`state.db` is owned by a single [AgentStateDatabase](../../agent/lib/evolution/db/agent_state_database.dart) connection (registered as a lazy singleton in DI). It enables `PRAGMA foreign_keys = ON`, runs in WAL journal mode with a 5000ms `busy_timeout`, and applies **all** schema — sessions, messages, scheduled tasks, suspended checkpoints, Plan 29 provider tables (`provider_instances`, `provider_model_cache`, `recent_model_selections`), **and** `agent_maintenance_state` — through one ordered list of per-domain modules under `agent/lib/evolution/db/schema/` (see §10). It also applies the in-place migrations: legacy workspace identity, the `sessions.last_user_message_at` and workspace-id backfill, Plan 53b compaction, and the Plan 83 workspace security policy table. Outer transactions, schema initialization, migrations, and database-wide `VACUUM` retry SQLite busy/locked contention up to 3 times with progressive backoff (50/100/200ms) and a structured warning per retry, rethrowing the underlying `SqliteException` when exhausted; WAL/SHM sidecars (`state.db-wal`, `state.db-shm`, `state.db-journal`) are secured owner-only by `SanadHomeBootstrap.secureDatabaseFilesSync`. `SessionDB`, `ProviderInstanceRepository`, and startup maintenance share this one connection and never open `state.db` a second time. There is no `providers.db`.
+`state.db` is owned by a single [AgentStateDatabase](../../agent/lib/evolution/db/agent_state_database.dart) connection (registered as a lazy singleton in DI). It enables `PRAGMA foreign_keys = ON`, runs in WAL journal mode with a 5000ms `busy_timeout`, and applies **all** schema — sessions, messages, scheduled tasks, suspended checkpoints, Plan 29 provider tables (`provider_instances`, `provider_model_cache`, `recent_model_selections`), **and** `agent_maintenance_state` — through one ordered list of per-domain modules under `agent/lib/evolution/db/schema/` (see §10). It also applies the in-place migrations: legacy workspace identity, the `sessions.last_user_message_at` and workspace-id backfill, Plan 53b compaction, and the Plan 83 workspace security policy table. One shared bounded policy (`BusyRetryPolicy`) retries SQLite busy/locked contention up to 3 times with progressive backoff (50/100/200ms) and a structured warning per retry, rethrowing the underlying `SqliteException` when exhausted: outer transactions, schema initialization, migrations, and database-wide `VACUUM` use it, and so does every `SqliteTransaction` write boundary, which takes its lock at `BEGIN IMMEDIATE` and retries only that `BEGIN`, so a raw boundary never repeats a caller's action (a raw helper that joins `AgentStateDatabase.transaction` is still subject to that outer owner's established replay on an escaping busy, and deferred read snapshots stay unretried). a raw boundary retries that `BEGIN` once, so a fully contended acquisition gives up after a measured 10.6s (two waits at the connection's busy timeout plus one 50ms delay) with no busy timeout ever changed; WAL/SHM sidecars (`state.db-wal`, `state.db-shm`, `state.db-journal`) are secured owner-only by `SanadHomeBootstrap.secureDatabaseFilesSync`. `SessionDB`, `ProviderInstanceRepository`, and startup maintenance share this one connection and never open `state.db` a second time. There is no `providers.db`.
 
 When constructed without an injected `SessionManager`, suspended-checkpoint and resume collaborators acquire one only when a persistence or resume operation first needs session state. Constructing an unused standalone collaborator, including a test double that overrides its persistence methods, does not open or migrate `state.db`; production DI continues to inject the shared manager explicitly.
 
@@ -181,7 +181,7 @@ Maintains message history. Messages are serialized as JSON blobs in the `data` c
 | `turn_id` | `TEXT` | Non-null after Task 51 backfill | Execution-attempt identity shared by the attempt's records |
 | `history_status` | `TEXT` | Non-null, checked `active \| superseded`, default `active` | Visibility for normal history, timeline, and model context |
 | `superseded_by_turn_id` | `TEXT` | Nullable | Replacement `turn_id` after soft rewind |
-| `input_kind` | `TEXT` | Nullable, checked `root_turn \| steer` | Set for user-originated records; null for assistant/tool/system |
+| `input_kind` | `TEXT` | Nullable, checked `root_turn \| steer` | Set for user-originated records; null for assistant/tool/system. New writes (including promoted send-now rows and new steers) are `root_turn`; `steer` is legacy read-only compatibility |
 | `request_id` | `TEXT` | Nullable | Extracted command/steer correlation; never inferred from text |
 | `run_id` | `TEXT` | Nullable | Extracted execution owner when present |
 | `origin_message_id` | `TEXT` | Nullable | Source `message_id` for a copied fork row; the copied row has a new `message_id` |
@@ -194,15 +194,17 @@ Normal reads use `history_status = 'active'` ordered by `id`. Audit or recovery 
 - Compaction must not delete or rewrite summarized rows. Canonical history remains fully queryable for timeline pagination (Task 47).
 - `SessionDB.replaceMessages` remains the replay/supersession and semantic-rewrite path (Task 51) and bumps `sessions.history_revision` in the same write path (Plan 53b). It is not the ordinary root-user append path.
 - Normal root-user acceptance inserts one identified active row and updates `last_user_message_at` plus `history_revision` in one owner transaction. A repeated non-empty raw `request_id` returns the existing active root row without advancing the revision or rewriting the historical prefix.
+- Separate steered and send-now promoted rows are ordinary root-user rows (`input_kind: root_turn`): each owns its own `message_id`, carries a raw `request_id`, and is replay-eligible. Legacy embedded steer rows retain `input_kind: steer` and stay read-only and non-replayable; schema initialization never rewrites them.
 - Session-record reads return route, workspace, title, lineage, ordering, and revision columns without querying or decoding `messages`. Full hydration is explicit and may reuse a bounded in-memory history only while its stored revision equals `sessions.history_revision`.
 - The terminal commit is the only writer of `metadata.terminal_work_item_id` and `metadata.terminal_generation`. Stamping an existing row in place bumps `sessions.history_revision` in the same transaction, so a revision-keyed history cache cannot serve the unstamped copy. `SessionMessageRepository` history rewrites carry the stored stamp forward to any replacement with the same `message_id` that lacks one (Task 111).
+- Terminal provider or deterministic local failures persist one display-only assistant row in `messages` with no schema DDL: `metadata.display_kind = failed_turn` and the descriptor/root identity fields live in message metadata. The same atomic transaction transitions the owned work item to `cancelled`, deletes the session recovery-notice row, and recomputes the execution snapshot. Descriptor `actions` always include `retry` for every failure class, while `change_provider` keeps each class's existing `uiActions` behavior and order; the row is excluded from provider history, compaction, terminal classification, fork terminality, search, and replay-root selection, and a soft rewind supersedes it with the replaced tail.
 - A top-level `metadata`-only patch updates the existing row in place because compaction summaries and semantic anchors exclude that envelope. Role, content, tool, reasoning, and provider-state changes still rewrite the changed suffix so an unsafe summary cannot remain active.
 
 ### 3.2.1. `session_compaction_operations` Table (Plan 53b — implemented Gate B1)
 
-Durable compaction lifecycle rows. Internal summaries are stored here, never as extra `messages` rows.
+Durable compaction lifecycle rows. Internal summaries are stored here, never as extra `messages` rows. A soft-rewind marks affected terminal rows superseded through `superseded_by_turn_id` while keeping `status` (`completed`/`failed`), summary, and diagnostics stored for lookup; marked rows are excluded from active projection boundaries, lifecycle hydration, and fork cloning.
 
-A materialized session fork clones every terminal operation ordered inside its selected message prefix. Each clone owns a new `compaction_id`; its source/tail endpoints are remapped to newly inserted child `messages.id` values and its tail anchor is recomputed in the same transaction. `started` operations and operations whose marker follows the selected final answer are not copied. The latest eligible copied completed row drives the child model projection, while all copied terminal rows remain available for timeline hydration.
+A materialized session fork clones every non-superseded terminal operation ordered inside its selected message prefix. Each clone owns a new `compaction_id`; its source/tail endpoints are remapped to newly inserted child `messages.id` values and its tail anchor is recomputed in the same transaction. `started` operations and operations whose marker follows the selected final answer are not copied. The latest eligible copied completed row drives the child model projection, while all copied terminal rows remain available for timeline hydration.
 
 | Column | Type | Constraints | Description |
 |---|---|---|---|
@@ -242,6 +244,7 @@ A materialized session fork clones every terminal operation ordered inside its s
 | `failure_detail_json` | `TEXT` | Nullable | Redacted diagnostics; optional |
 | `started_at` | `TEXT` | NOT NULL | ISO8601 UTC |
 | `completed_at` | `TEXT` | Nullable | ISO8601 UTC; set once at terminal transition |
+| `superseded_by_turn_id` | `TEXT` | Nullable | Replacement turn id set by soft rewind; marks the terminal operation superseded while retaining the row for diagnostics |
 
 Indexes (B1):
 
@@ -457,7 +460,7 @@ history; the progressive backfill fills them after the database is serving.
 
 ## 4. Provider Tables in `state.db` (Plan 29)
 
-Three tables created inside `state.db` (no separate database file) by `AgentStateDatabase`. They store the **Template/Instance** model that separates static provider templates (`ProviderProfile` in `ProviderRegistry`) from user-created connections (`ProviderInstance`). The schema is owned by the single `AgentStateDatabase` connection and accessed via `ProviderInstanceRepository` (`sanad-agent/agent/lib/core/provider_runtime/provider_instance_repository.dart`), which shares that connection with `SessionDB`. Secrets never live here — they are stored only in the `SecretStore` (the Agent vault `providers:` namespace), keyed by instance UUID.
+Four tables created inside `state.db` (no separate database file) by `AgentStateDatabase`. They store the **Template/Instance** model that separates static provider templates (`ProviderProfile` in `ProviderRegistry`) from user-created connections (`ProviderInstance`), plus the durable provider dispatch hold. The schema is owned by the single `AgentStateDatabase` connection and accessed via `ProviderInstanceRepository` (`sanad-agent/agent/lib/core/provider_runtime/provider_instance_repository.dart`), which shares that connection with `SessionDB`. Secrets never live here — they are stored only in the `SecretStore` (the Agent vault `providers:` namespace), keyed by instance UUID.
 
 ### 4.1. Entity-Relationship
 
@@ -465,6 +468,7 @@ Three tables created inside `state.db` (no separate database file) by `AgentStat
 erDiagram
     provider_instances ||--o{ provider_model_cache : "caches models"
     provider_instances ||--o{ recent_model_selections : "records picks"
+    provider_instances ||--o{ provider_dispatch_holds : "holds usage window"
 
     provider_instances {
         text id PK "UUID"
@@ -552,6 +556,17 @@ Last 5 model picks across the runtime (Plan 29 §10.4). Joined with `provider_in
 
 ---
 
+### 4.5. `provider_dispatch_holds`
+
+Durable provider-instance hold for a validated usage-window reset (Issue 442). The closed account window belongs to the provider instance, not to a session notice: the row survives a Stop, a route change and a daemon restart, is applied before admission even when the instance's local RPM limit is disabled, and is never shortened by a shorter later hint. It holds no secrets and is not foreign-keyed, so a hold row cannot outlive its meaning through a cascade while the instance is temporarily absent.
+
+| Column | Type | Constraints | Description |
+|---|---|---|---|
+| `provider_instance_id` | `TEXT` | Primary Key | Provider instance the hold applies to |
+| `hold_until` | `TEXT` | Not-null | Canonical UTC ISO8601 instant until which dispatch is held |
+
+`ProviderDispatchHoldRepository` (`agent/lib/core/provider_runtime/provider_dispatch_hold_repository.dart`) owns reads and writes; `ProviderRateLimiter` restores it before admission and `RuntimeRecoveryService` publishes a later effective instant to matching live waiting notices immediately when another session extends it.
+
 ## 5. Persisted Runtime State Tables (post-Plan 30)
 
 `session_runtime_notices` remains the durable source for active recovery banners. `session_suspended_runs` and `session_pending_runs` are legacy compatibility tables from the early Plan 30 draft; the durable work-state source of truth is now `session_work_items`. They remain documented here only because existing databases may still contain them during migration work.
@@ -617,6 +632,7 @@ Every non-`cleared` row is projected into a session-history query, so the durabl
 | `limit_rpm` | `INTEGER` | | Rate-limit value (requests/min) |
 | `retry_attempt` | `INTEGER` | | 1-based automatic-retry attempt the notice describes. Null for a row written before the counter existed, which reads as "unknown budget" |
 | `retry_budget` | `INTEGER` | | Automatic-retry budget for the notice's reason. With `retry_attempt` it keeps `retrying (n/N)` and the blocked-vs-retrying decision intact across a daemon restart |
+| `wait_kind` | `TEXT` | | How the deadline reads (Issue 442). Nullable; `usage_reset` marks a validated provider usage-window reset; null is an ordinary wait, and a row written before the column existed keeps that meaning |
 | `actions` | `TEXT` | Not-null, default `'[]'` | JSON array of UI action names |
 | `created_at` | `TEXT` | Not-null | ISO8601 |
 | `updated_at` | `TEXT` | Not-null | ISO8601 |
@@ -699,17 +715,29 @@ does not weaken the one-active-work-item invariant.
 | `state` | `TEXT` | Non-null, CHECK constraint | `pending`, `delivering`, `delivered`, `cancelled`, or `recovered` |
 | `revision` | `INTEGER` | Non-null, greater than zero | Per-record monotonic lifecycle revision |
 | `updated_at` | `TEXT` | Non-null | UTC ISO8601 last transition time |
-| `message_id` | `TEXT` | Nullable | Durable delivered-steer identity; null before delivery and on legacy rows |
+| `message_id` | `TEXT` | Nullable | Durable pending/promoted steer identity; allocated and persisted at admission, reused as the promoted root row's `message_id`; null on pre-existing legacy rows (no backfill) |
 | `turn_id` | `TEXT` | Nullable | Owning execution-attempt identity captured from persisted history |
 | `anchor_message_id` | `TEXT` | Nullable | Durable message after which the steer is projected |
 | `anchor_tool_call_id` | `TEXT` | Nullable | Tool-call anchor used by live projection when applicable |
 | `history_revision` | `INTEGER` | Nullable | Session history revision committed with delivery |
+| `delivery_mode` | `TEXT` | Nullable | Plan 566 additive: `user_row` when delivered as a first-class separate user row; null on legacy rows |
+| `send_now_request_id` | `TEXT` | Nullable | Plan 566 additive: command `request_id` of the atomic send-now promotion that delivered this row; null for normal steer delivery |
+| `attachment_ids` | `TEXT` | Nullable | Plan 622 additive: JSON array of ordered admitted `user_attachments` ids linked by this request id (also the attachment admission id); null for text-only and legacy rows; preserved across state transitions including `recovered` |
+
+No column stores rendered pending attachment metadata: `PendingInputRepository`
+projects additive ordered public `attachments` descriptors at read time from
+`user_attachments` rows matched by the exact session and admission request id,
+while never exposing `relative_path` or bytes. Staged rows remain resolvable
+by exact `(session_id, media_id)` until delivery claims them.
 
 The composite primary key `(session_id, request_id)` makes repeated admission
-idempotent. State transitions use compare-and-set semantics:
+idempotent, and the additive index `idx_session_pending_steers_message` on
+`(session_id, message_id)` addresses the canonical target of send-now. State
+transitions use compare-and-set semantics:
 
 - `pending -> delivering|cancelled|recovered`
-- `delivering -> delivered` after model-history persistence succeeds
+- `pending -> delivered` directly through atomic send-now promotion (`markPromoted`), which also stamps `delivery_mode = 'user_row'` and `send_now_request_id`
+- `delivering -> delivered` after model-history persistence succeeds (`markDelivered` stamps `delivery_mode = 'user_row'` for a first-class row)
 - terminal states remain idempotent self-results and never return to pending
 
 Only a matching `run_id + generation` may reserve or cancel a record. Revision
@@ -717,10 +745,65 @@ increments once for each successful transition and does not change for a
 duplicate command. Cancellation and delivery reservation execute inside the
 same database transaction boundary, so exactly one wins. Delivery updates the
 history rows, steer identity/anchor columns, lifecycle state, and
-`sessions.history_revision` in one aggregate transaction. Existing databases
-receive the nullable placement columns through additive migration; no history
-rewrite is required. User text is never written to logs, though it remains in
-`state.db` because restart and Stop draft recovery must not lose it.
+`sessions.history_revision` in one aggregate transaction. Delivery and atomic
+send-now promotion claim each pending row's ordered `attachment_ids` staged
+`user_attachments` rows into its first-class root user row inside that same
+transaction; a claim mismatch rolls back the whole commit and leaves the steer
+pending. Queued promotion copies the ordered ids from the durable work-item
+`eventMetadata.payload.attachment_ids`. Existing databases receive the
+nullable placement, delivery-mode, send-now-request, and attachment-id columns
+through additive migration; no history rewrite or legacy backfill is required.
+User text is never written to logs, though it remains in `state.db` because
+restart and Stop draft recovery must not lose it.
+
+Pre-existing pending rows whose `message_id` is null are intentionally not
+backfilled. They cannot be addressed directly by send-now: a blank or unknown
+target resolves to `not_found` with no mutation, and Clients cannot render
+`Send now` for a target lacking `message_id`. When another pending target in
+the session is promoted, promotion allocates a fresh UUID for each null-id
+sibling inside the same transaction, persists it as an ordinary promoted root
+row, and records the new `message_id` on the delivered pending row. Promotion
+also persists each promoted root of one batch with `root_precommitted: true`
+and its transaction `history_revision`, sharing one fresh batch `turn_id` owned
+by the first receipt-order anchor row; the anchor owns the single matching
+queued work item. Dispatch clears the batch's markers on its roots in receipt
+order and the runner persists the chronological history for the batch's single
+provider call and one assistant answer; legacy promoted roots without a batch
+turn id keep singleton behavior. Cancellation or deletion of the batch's
+promoted work item clears all `root_precommitted` markers of the batch in place
+on its active persisted root rows (same row ids and chronological order) once no
+member request id retains non-terminal work, and bumps
+`sessions.history_revision` once via `PrecommittedRootRelease`; the root rows
+remain visible ordinary history. Later turns reconcile any leftover flagged row
+whose owning work item is no longer non-terminal.
+
+### 5.6.1. `session_pending_steer_send_now_receipts` (Plan 566)
+
+Stores the durable idempotency receipt for one atomic pending-steer send-now
+command, keyed by the command's raw `(session_id, request_id)`. A receipt is
+written only when the promotion transaction commits `promoted`; no-op and
+error outcomes mutate nothing and store no receipt. The receipt is retained
+with its session and deleted by the table's `ON DELETE CASCADE` foreign key.
+
+| Column | Type | Constraints | Description |
+|---|---|---|---|
+| `session_id` | `TEXT` | PK component, FK -> `sessions.session_id` ON DELETE CASCADE | Owning session |
+| `request_id` | `TEXT` | PK component | Command raw request id |
+| `target_message_id` | `TEXT` | Non-null | Pending steer `message_id` the command targeted |
+| `outcome` | `TEXT` | Non-null | Stored result outcome (`promoted`) |
+| `interrupted_turn_id` | `TEXT` | Nullable | Active turn identity interrupted by the command |
+| `stopped_tool_call_ids` | `TEXT` | Non-null, default `'[]'` | JSON array of committed cancelled tool-call ids |
+| `promoted_json` | `TEXT` | Non-null, default `'[]'` | JSON array of promoted entries (`message_id`, `turn_id`, `request_id`, `role`, `input_kind`, `replay_eligible`); entries of one batch share its fresh `turn_id` |
+| `error_code` | `TEXT` | Nullable | Stored error code for non-promoted receipts when present |
+| `error_message` | `TEXT` | Nullable | Stored redacted error message when present |
+| `created_at` | `TEXT` | Non-null | UTC ISO8601 commit timestamp |
+| `updated_at` | `TEXT` | Non-null | UTC ISO8601 last write timestamp |
+
+Exact retries with the same `(session_id, request_id)` and target return the
+stored outcome without a second interruption or promotion; reusing the same
+`request_id` for a different target returns `request_conflict`; no-op targets
+(`already_delivered`, `already_cancelled`, `not_found`) are evaluated from the
+pending row and do not write a receipt.
 
 ### 5.7. `session_stop_recovery_outcomes` (Task 36)
 
@@ -731,22 +814,35 @@ confirms that it persisted the recovery into the correct local draft.
 |---|---|---|---|
 | `stop_request_id` | `TEXT` | Primary Key | Identity of the accepted Stop command |
 | `session_id` | `TEXT` | Non-null, FK -> `sessions.session_id` ON DELETE CASCADE | Draft/session owner |
-| `items_json` | `TEXT` | Non-null, default `'[]'` | Ordered redacted objects containing `request_id`, `source`, `text`, and receipt order/time |
+| `items_json` | `TEXT` | Non-null, default `'[]'` | Ordered redacted objects containing `request_id`, `source`, `text`, receipt order/time, and optional additive `attachments` descriptors for still-staged files |
 | `created_at` | `TEXT` | Non-null | UTC ISO8601 barrier/capture time |
 | `acknowledged_at` | `TEXT` | Nullable | Set only after the initiating client confirms durable draft storage |
-| `recovery_reason` | `TEXT` | Non-null, default `user_stop` | `user_stop` or `daemon_restart` |
+| `recovery_reason` | `TEXT` | Non-null, default `user_stop` | `user_stop`, `daemon_restart`, or `pending_delete` |
 | `claim_required` | `INTEGER` | Non-null, default `0` | Boolean gate that hides restart-recovered items until a client claims them |
-| `claimed_by` | `TEXT` | Nullable | Private `user_stop` owner token, or winning daemon-restart claim id |
+| `claimed_by` | `TEXT` | Nullable | Private `user_stop`/`pending_delete` owner token, or winning daemon-restart claim id |
 
-`items_json` orders pending steers first by receipt order and queued messages
-second by FIFO sequence. It excludes the original running request, already
-delivered steers, and inputs admitted after the Stop barrier. Replaying the same
-Stop or acknowledgement is idempotent. An unacknowledged row remains available
-after reconnect, but a `user_stop` acknowledgement succeeds only when it
-presents the private `recovery_owner_token` stored in `claimed_by`. That token
-is never included in recovery events or history payloads. Acknowledgement sets
-`acknowledged_at` and clears `items_json` atomically, but never happens before
-the client flushes its draft.
+`stop_request_id` is the accepted Stop command request id for `user_stop`, a
+synthetic reconciliation id for `daemon_restart`, and the accepted pending-steer
+cancel command request id for `pending_delete`. `items_json` orders pending
+steers first by receipt order and queued messages second by FIFO sequence; it
+excludes the original running request, already delivered steers, and inputs
+admitted after the Stop barrier. Already-promoted batch roots are durable
+history and excluded from Stop items while their non-terminal work is still
+cancelled and their `root_precommitted` markers released. A `pending_delete`
+outcome contains exactly one `pending_steer` item carrying the deleted text and
+is written atomically with a winning `cancelled` cancel only when a non-empty
+`recovery_owner_token` is present; non-cancelled outcomes and token-less legacy
+cancels write no row and publish no event. Replaying the same outcome or
+acknowledgement is idempotent. An unacknowledged row remains available after
+reconnect and is returned by history hydration until acknowledged; for
+`pending_delete` it never clears queued messages. A `user_stop` or
+`pending_delete` acknowledgement succeeds only when it presents the private
+`recovery_owner_token` stored in `claimed_by` (the `stop_request_id`/claim
+identity alone is insufficient). That token is never included in recovery events
+or history payloads. Acknowledgement sets `acknowledged_at` and clears
+`items_json` atomically, but never happens before the client flushes its draft.
+
+Each `items_json` entry may include an additive `attachments` array of the still-staged `user_attachments` rows linked by its admission id (`attachment_id`, `safe_name`, `mime_type`, `kind`, `byte_size`), ordered by `created_at` then `attachment_id`; attached rows and text-only items omit it. Stop, `pending_delete`, restart recovery, and recovered-item append populate only `status = 'staged'` rows through `recoveryAttachmentsForAdmission`; recovery never claims rows or resends input, and recovered pending-steer rows retain their `attachment_ids` column.
 
 Restart reconciliation sets `recovery_reason = daemon_restart` and
 `claim_required = 1`. Before `claimed_by` is assigned, wire serialization hides
@@ -756,6 +852,9 @@ guarded by session, Stop id, unacknowledged state, and
 winner exclusive while allowing its retry to remain idempotent. Existing
 databases add these three columns through safe additive migration. A
 daemon-restart acknowledgement likewise requires the winning claimant id.
+Existing `pending_delete` rows remain ordinary unacknowledged outcomes across
+restart (`claim_required = 0`) so history redelivers them once for their owner
+token; startup reconciliation only converts unproven pending/delivering steers.
 
 ### 5.8. Task 36 repository composition
 
@@ -965,8 +1064,8 @@ After readiness:
 | `attachments_schema.dart` | `user_attachments`, the v2 rebuild, and the message-ownership trigger |
 | `scheduling_schema.dart` | `scheduled_tasks`, its additive Task 112 and Task 139 migrations, and `scheduled_task_runs` with its `(schedule_id, run_at DESC)` index |
 | `workspaces_schema.dart` | `workspaces`, plus the additively created `workspace_security_policies` table |
-| `runtime_work_schema.dart` | `suspended_checkpoints`, persisted runtime state, work items, pending steers, stop-recovery outcomes, execution snapshots, route transitions |
-| `provider_schema.dart` | `provider_instances`, `provider_model_cache`, `recent_model_selections` |
+| `runtime_work_schema.dart` | `suspended_checkpoints`, persisted runtime state, work items, pending steers and send-now receipts, stop-recovery outcomes, execution snapshots, route transitions, and the additive notice columns (`session_runtime_notices.wait_kind`) |
+| `provider_schema.dart` | `provider_instances`, `provider_model_cache`, `recent_model_selections`, and the additive `provider_dispatch_holds` table |
 | `compaction_schema.dart` | session projection revisions and `session_compaction_operations` |
 | `maintenance_schema.dart` | `agent_maintenance_state` |
 | `user_secrets_schema.dart` | `user_secret_metadata`: the non-secret metadata of a stored user secret (Task 140), appended last |
@@ -990,6 +1089,12 @@ Task 479 extends all four snapshots by five additive objects each: `search_surfa
 PR 536 extends all four snapshots by one additive column, `sessions.displayed_history_generation` (`INTEGER NOT NULL DEFAULT 0`), through the ordered `safeAddColumn` list, so it lands after `history_revision` and before `lineage_id` in a fresh and in a migrated database alike. It adds no object and moves no earlier column, which is why the two changes compose into one snapshot per label without either one being re-pinned by hand.
 
 Task 153 extends all four snapshots by the same two nullable columns: `session_runtime_notices.retry_attempt` and `session_runtime_notices.retry_budget`, appended after `updated_at` in the fresh `CREATE TABLE` and through `ALTER TABLE` on the legacy fixtures. Both are nullable so an existing row keeps its previous meaning (no counter, no known budget), and no backfill or rewrite of surviving rows is required.
+
+Plan 566 extends all four snapshots additively in `runtime_work_schema.dart`: the two nullable `session_pending_steers` columns `delivery_mode` and `send_now_request_id` (appended after `history_revision`), the `idx_session_pending_steers_message (session_id, message_id)` index, and the `session_pending_steer_send_now_receipts` table with its primary-key autoindex and session foreign key. No existing column, index, trigger, or row is rewritten; legacy pending rows keep both new columns null (and any null `message_id` is not backfilled), remain readable, and are promoted as siblings with a fresh UUID when another target promotes; direct send-now targeting of a null-id row returns `not_found` without mutation.
+
+Plan 622 extends all four snapshots by one additive nullable column in `runtime_work_schema.dart`: `session_pending_steers.attachment_ids` appended after `send_now_request_id`. No existing object, row, or snapshot field otherwise moves; text-only and legacy rows keep it null.
+
+Issue 442 extends all four snapshots by one additive object and one additive nullable column: `provider_dispatch_holds` (`provider_instance_id TEXT PRIMARY KEY`, `hold_until TEXT NOT NULL`) with its primary-key autoindex, created in `provider_schema.dart`, and `session_runtime_notices.wait_kind` (`TEXT`, nullable) appended after `retry_budget` through `safeAddColumn` in `runtime_work_schema.dart`. No existing object, column order, index, trigger, row, or foreign key otherwise moves; `sqlite_master` object count moves from 54 to 55 in every snapshot.
 
 Committed snapshots live in `agent/test/evolution/fixtures/agent_state/*.schema.txt`; the legacy inputs are the sibling `*.sql.txt` files and contain synthetic placeholders only — no user data or secrets. The legacy payloads carry a trailing `.txt` so no final path component ends in `.sql`: the private Production deploy archives this repository and its host-side artifact check rejects archive members ending in `pem`, `key`, `p12`, `pfx`, `dump`, or `sql`. `agent/test/guards/deploy_artifact_suffix_guard_test.dart` enforces that naming rule over every tracked file, with only `client/release/shared/dsa_pub.pem` allowlisted because both clients embed it.
 

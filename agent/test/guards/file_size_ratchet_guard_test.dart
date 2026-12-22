@@ -18,19 +18,19 @@ const int productionLineLimit = 1000;
 /// the same pull request, and a file that drops under [productionLineLimit]
 /// loses its entry.
 const Map<String, int> allowlistedFiles = <String, int>{
-  'lib/cli/client/local_gateway_cli_client.dart': 1247,
-  'lib/cli/oneshot/oneshot_runner.dart': 1496,
+  'lib/cli/client/local_gateway_cli_client.dart': 1159,
+  'lib/cli/oneshot/oneshot_runner.dart': 1486,
   'lib/engine/adapters/base_anthropic_adapter.dart': 1260,
-  'lib/engine/adapters/base_openai_adapter.dart': 1515,
-  'lib/engine/agent_runner.dart': 2025,
+  'lib/engine/adapters/base_openai_adapter.dart': 1509,
+  'lib/engine/agent_runner.dart': 1872,
   'lib/engine/context/context_compaction_engine.dart': 2026,
   'lib/engine/runtime/tool_execution_coordinator.dart': 1053,
-  'lib/evolution/db/compaction_boundary_repository.dart': 1173,
-  'lib/evolution/db/runtime/session_execution_state_coordinator.dart': 1227,
+  'lib/evolution/db/compaction_boundary_repository.dart': 1136,
+  'lib/evolution/db/runtime/session_execution_state_coordinator.dart': 1031,
   'lib/evolution/scheduling/schedule_model.dart': 1143,
   'lib/interfaces/platforms/sanad_gateway/server_sanad_gateway_platform.dart':
       1010,
-  'lib/interfaces/runtime/session_run_orchestrator.dart': 1547,
+  'lib/interfaces/runtime/session_run_orchestrator.dart': 1361,
 };
 
 void main() {
@@ -86,6 +86,26 @@ void main() {
           '${stale.join(', ')}',
     );
   });
+
+  test(
+    'local gateway CLI client allowlist lowers with the extracted query owner',
+    () {
+      const path = 'lib/cli/client/local_gateway_cli_client.dart';
+      final lineCount = File(
+        '${packageRoot.path}/$path',
+      ).readAsLinesSync().length;
+      final allowlistedAt = allowlistedFiles[path];
+      expect(allowlistedAt, isNotNull);
+      expect(
+        allowlistedAt,
+        lessThan(1247),
+        reason:
+            'Extracting the session query family must lower the recorded size; '
+            'the allowlist never goes up.',
+      );
+      expect(allowlistedAt, greaterThanOrEqualTo(lineCount));
+    },
+  );
 
   test('generated sources are excluded from the ratchet', () {
     for (final generatedPath in <String>[

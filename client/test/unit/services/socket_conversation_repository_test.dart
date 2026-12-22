@@ -10,6 +10,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_route_
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
@@ -138,6 +139,7 @@ class _TestConversationClient implements ConversationClient, AttachmentReplayCli
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) async {
     lastReplayWithAttachments = {
       'sessionId': sessionId,
@@ -148,6 +150,7 @@ class _TestConversationClient implements ConversationClient, AttachmentReplayCli
       'action': action,
       'message': message,
       'attachmentEdits': attachmentEdits,
+      'requireLatestRoot': requireLatestRoot,
     };
     return const TurnReplayResult(
       outcome: 'accepted',
@@ -189,6 +192,14 @@ class _TestConversationClient implements ConversationClient, AttachmentReplayCli
 
   @override
   Stream<StopDraftRecovery> get stopRecoveries => const Stream.empty();
+
+  @override
+  Stream<StopRecoveryHistorySnapshot> get stopRecoveryHistory =>
+      const Stream<StopRecoveryHistorySnapshot>.empty();
+
+  @override
+  Stream<PendingSteerSendNowResult> get pendingSteerSendNowResults =>
+      const Stream.empty();
 
   @override
   Stream<Map<String, SessionAttentionState>> get attentionStates => const Stream.empty();
@@ -335,7 +346,19 @@ class _TestConversationClient implements ConversationClient, AttachmentReplayCli
   Future<String?> deleteQueuedMessage({required String requestId, required String sessionId}) async => null;
 
   @override
-  Future<String?> cancelPendingSteer({required String requestId, required String sessionId}) async => null;
+  Future<String?> cancelPendingSteer({
+    required String requestId,
+    required String sessionId,
+    String? commandRequestId,
+    String? recoveryOwnerToken,
+  }) async => null;
+
+  @override
+  Future<String?> sendPendingSteerNow({
+    required String sessionId,
+    required String messageId,
+    required String requestId,
+  }) async => null;
 
   @override
   Future<String?> stop({
@@ -354,12 +377,12 @@ class _TestConversationClient implements ConversationClient, AttachmentReplayCli
   }) async => commandRequestId ?? 'claim-$stopRequestId';
 
   @override
-  Future<void> acknowledgeStopRecovery({
+  Future<bool> acknowledgeStopRecovery({
     required String sessionId,
     required String stopRequestId,
     String? claimantId,
     String? recoveryOwnerToken,
-  }) async {}
+  }) async => true;
 
   @override
   Future<TurnReplayResult> replayTurn({
@@ -375,6 +398,7 @@ class _TestConversationClient implements ConversationClient, AttachmentReplayCli
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) async => const TurnReplayResult(
     outcome: 'accepted',
     safety: TurnReplaySafety.safe,

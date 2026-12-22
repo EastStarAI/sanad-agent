@@ -1,5 +1,6 @@
-1.0.28
+1.0.29
 
-- Attach from Camera or Photo Library on mobile.
-- Conversations created while the app was closed now appear.
+- Edit and retry any earlier message, even before a compaction.
+- Send every pending steer at once with Send now, and keep photos and files attached to a steer.
+- Save images to your photos and keep long conversations smooth on mobile.
 - Reliability fixes.

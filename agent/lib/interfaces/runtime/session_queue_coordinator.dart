@@ -194,6 +194,13 @@ class SessionQueueCoordinator {
     }
   }
 
+  /// Inserts already-committed promoted turns ahead of older queued runs.
+  void prependQueuedRuns(String sessionId, List<QueuedRun> runs) {
+    if (runs.isEmpty) return;
+    final existing = _pendingEvents[sessionId];
+    _pendingEvents[sessionId] = [...runs, ...?existing];
+  }
+
   SessionWorkItem? _insertDurableWorkItem(
     GatewayEvent event,
     AgentTurnRequest request,
@@ -249,4 +256,43 @@ class SessionQueueCoordinator {
   static int javaRandInt() {
     return (DateTime.now().microsecondsSinceEpoch % 1000000).abs();
   }
+}
+
+/// Reads the ordered attachment ids admitted with a steer turn request.
+List<String> turnSteerAttachmentIds(AgentTurnRequest request) =>
+    _normalizedAttachmentIds(request.metadata['attachment_ids']);
+
+/// Resolves the attachment ids a steer keeps across both admission routes.
+///
+/// A promoted queue item retains the original event metadata in its work-item
+/// payload, so its files follow the text into the pending steer instead of
+/// being stranded as staged rows.
+List<String> steerFiles(SessionWorkItem? work, AgentTurnRequest request) =>
+    work != null
+    ? _queuedAttachmentIds(work.payload)
+    : turnSteerAttachmentIds(request);
+
+/// Reads the ordered ids a queued work item retained from its event metadata.
+List<String> queuedSteerAttachmentIds(Object? payload) =>
+    _queuedAttachmentIds(payload);
+
+List<String> _queuedAttachmentIds(Object? payload) {
+  if (payload is! Map) return const [];
+  final eventMetadata = payload['eventMetadata'];
+  if (eventMetadata is! Map) return const [];
+  final eventPayload = eventMetadata['payload'];
+  if (eventPayload is! Map) return const [];
+  return _normalizedAttachmentIds(eventPayload['attachment_ids']);
+}
+
+List<String> _normalizedAttachmentIds(Object? raw) {
+  if (raw is! List) return const [];
+  final seen = <String>{};
+  final ordered = <String>[];
+  for (final value in raw.whereType<String>()) {
+    final id = value.trim();
+    if (id.isEmpty || !seen.add(id)) continue;
+    ordered.add(id);
+  }
+  return List<String>.unmodifiable(ordered);
 }

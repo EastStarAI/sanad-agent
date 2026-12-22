@@ -210,6 +210,7 @@ abstract final class CompactionRequestFactory {
       routeCapabilitySnapshot: routeSnapshot,
       routeCapabilityProfile: profile,
       attachmentStore: attachmentStore,
+      imagePreparationContext: baseOptions?.imagePreparationContext,
       requestClientFactory: baseOptions?.requestClientFactory,
     );
   }

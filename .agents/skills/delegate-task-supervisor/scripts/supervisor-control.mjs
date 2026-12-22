@@ -25,6 +25,7 @@ import {
   writeJsonAtomic,
 } from './supervisor-core.mjs';
 import { validateSpec } from './supervisor-spec.mjs';
+import { manualRetryRefusal, planManualRetry } from './supervisor-retry.mjs';
 import { describeQueuedTask, formatQueueOutcome, queueSnapshot } from './supervisor-views.mjs';
 import { TERMINAL_STATUSES } from './supervisor-events.mjs';
 
@@ -131,8 +132,9 @@ export async function addCommand(options) {
   const runDir = singleRun(options, 'add');
   if (!options.spec) fail('add requires --spec');
   const manifest = loadManifest(runDir);
-  const existingIds = new Set(Object.keys(manifest.tasks || {}));
-  const tasks = validateSpec(readJson(resolve(options.spec), 'task spec'), existingIds);
+  const tasks = validateSpec(readJson(resolve(options.spec), 'task spec'), manifest.tasks ?? {}, {
+    rolesFile: manifest.rolesFile ?? null,
+  });
   try {
     const ack = await sendControlRequest(runDir, {
       type: 'add',
@@ -164,8 +166,9 @@ export async function enqueueCommand(options) {
   let request;
   if (options.spec) {
     const manifest = loadManifest(runDir);
-    const existingIds = new Set(Object.keys(manifest.tasks || {}));
-    const tasks = validateSpec(readJson(resolve(options.spec), 'task spec'), existingIds);
+    const tasks = validateSpec(readJson(resolve(options.spec), 'task spec'), manifest.tasks ?? {}, {
+      rolesFile: manifest.rolesFile ?? null,
+    });
     request = { type: 'enqueue', spec: true, tasks };
   } else {
     let taskIds = [];
@@ -220,6 +223,12 @@ export async function continueCommand(options) {
   if (!existsSync(briefPath) || !statSync(briefPath).isFile()) {
     fail(`--brief-file does not exist: ${briefPath}`);
   }
+  const provider = normalizeRetryRoute(options.provider);
+  const model = normalizeRetryRoute(options.model);
+  const thinkingMode = normalizeRetryRoute(options['thinking-mode']);
+  if (options.provider != null && !provider) fail('--provider must not be empty');
+  if (options.model != null && !model) fail('--model must not be empty');
+  if (options['thinking-mode'] != null && !thinkingMode) fail('--thinking-mode must not be empty');
   const verifyMs = verifyOption(options);
   const manifest = loadManifest(runDir);
   const state = requireTask(manifest, options.task);
@@ -239,8 +248,13 @@ export async function continueCommand(options) {
       taskId: options.task,
       briefPath: resolve(briefPath),
       newSession: options['new-session'] === true,
+      provider,
+      model,
+      thinkingMode,
     });
     const verification = await observeLaunch(runDir, [options.task], { verifyMs });
+    const routeFlags = ack.routeFlags ?? { provider: null, model: null, thinkingMode: null };
+    const routeKept = ack.routeKept === true;
     if (options.json) {
       process.stdout.write(`${JSON.stringify({
         runDir,
@@ -254,6 +268,8 @@ export async function continueCommand(options) {
         newSession: ack.newSession,
         archived: ack.archived,
         archiveDir: ack.archiveDir,
+        routeFlags,
+        routeKept,
         active: ack.active,
         maxConcurrency: ack.maxConcurrency,
         verification,
@@ -263,6 +279,7 @@ export async function continueCommand(options) {
         `Continued task ${ack.taskId} as attempt ${ack.attempt} (previous: ${ack.previousStatus}).`
         + ` Brief: ${ack.briefPath}${ack.newSession ? ' (new session)' : ''}\n`,
       );
+      process.stdout.write(`  route: ${routeKept ? 'none — session route kept' : formatRouteFlags(routeFlags)}\n`);
       if (ack.archived?.length) {
         process.stdout.write(`  archived attempt ${ack.previousAttempt}: ${ack.archiveDir}\n`);
       }
@@ -272,6 +289,15 @@ export async function continueCommand(options) {
   } catch (error) {
     fail(error.message, 1);
   }
+}
+
+// The route a continue actually sent, in the flags a caller reads.
+function formatRouteFlags(route) {
+  const parts = [];
+  if (route?.provider) parts.push(`--provider ${route.provider}`);
+  if (route?.model) parts.push(`--model ${route.model}`);
+  if (route?.thinkingMode) parts.push(`--thinking-mode ${route.thinkingMode}`);
+  return parts.length ? parts.join(' ') : 'none — session route kept';
 }
 
 export async function steerCommand(options) {
@@ -352,6 +378,8 @@ export async function retryCommand(options) {
   if (!state.sessionId) {
     fail(`task ${options.task} has no recorded session id yet; wait until the session is observable, then retry`);
   }
+  const retryPlan = planManualRetry({ status: state.status, provider, model });
+  if (retryPlan.action === 'refuse') fail(manualRetryRefusal(options.task, state.status));
 
   try {
     const ack = await sendControlRequest(runDir, {

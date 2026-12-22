@@ -3,6 +3,7 @@ import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.da
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_helpers.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 
 /// Workspace selector chip: the active workspace label, its loading or locked
@@ -39,6 +40,11 @@ class ComposerWorkspaceChip extends StatelessWidget {
   final Color borderColor;
   final Color dimTextColor;
 
+  /// Whether opening the menu hides the mobile software keyboard first.
+  ///
+  /// The composer opts in; other placements keep the keyboard.
+  final bool dismissComposerKeyboardOnOpen;
+
   /// Loads the workspace list. Called from the menu's open hook only when the
   /// caller holds no workspace and is not already loading.
   final VoidCallback onRefreshWorkspaces;
@@ -64,6 +70,7 @@ class ComposerWorkspaceChip extends StatelessWidget {
     required this.onWorkspaceSelected,
     required this.onWorkspaceCleared,
     required this.onAddNewWorkspace,
+    this.dismissComposerKeyboardOnOpen = false,
   });
 
   @override
@@ -87,6 +94,7 @@ class ComposerWorkspaceChip extends StatelessWidget {
         side: BorderSide(color: borderColor),
       ),
       onOpened: () {
+        if (dismissComposerKeyboardOnOpen) dismissComposerKeyboardForOverlay(context);
         if (availableWorkspaces.isEmpty && !isLoadingWorkspaces) {
           onRefreshWorkspaces();
         }

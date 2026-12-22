@@ -271,13 +271,14 @@ All responses carry `request_id`. Instance mutations broadcast
 
 ### Client Provider Catalog Freshness & Composer Synchronization
 
-Composer components (`_ModelChip`, `ConversationBottomActions`) display the active model along with its provider's friendly name (e.g., `Custom Provider | llama-3`). The client manages provider display names centrally in `ProviderUsageCubit`:
-- **Shared Per-Device Resource**: Display-name catalogs are keyed strictly per device (`_catalogRevisions[deviceId]`, where the cubit uses the agent row id or the local device id without an agent), preventing cross-device leakage and decoupling catalog invalidation from per-instance usage/support request generations (`_deviceRevisions`).
-- **No Time-Based Snapshot Cache**: `ProviderSetupClientImpl.modelSnapshot` coalesces concurrent requests into one wire flight only when scope, protocol target device id, and coordinator transport generation all match; different wire targets never join each other. Each joined caller's binding is revalidated on completion: a retired-binding caller throws `StateError` and receives no publication, while current-binding targets receive a publication tagged with canonical logical identity (`DeviceConfig.canonicalDeviceKey`). A call after completion issues a fresh request, and explicit `model.refresh`/mutation reads remain authoritative. `ProviderRuntimeCubit` reads snapshot and recents independently, preserves a successful snapshot when the recents list fails, applies an authoritative empty snapshot, reloads recents after a manual refresh without a second snapshot read, and falls back to its refresh loop when the initial snapshot read fails.
-- **Immediate Mutation Sync**: When provider instances are created, renamed, or deleted within `ProviderSetupFlow`, the flow publishes updated names directly to `ProviderUsageCubit.updateProviderDisplayNames` strictly from authoritative snapshot generation boundaries (`snapshotGeneration > 0`) emitted by successful cubit loads or mutations. The composer reflects the updated name immediately without requiring an application restart.
-- **Publication Boundary Safety**: UI navigation (e.g. `backToPicker`, `backToInstances`), error clearing, auth cancellations, and load errors never advance `snapshotGeneration` and never publish or wipe the existing catalog. Cached names are preserved across failures and transitions; only authoritative successful removal of an instance clears its display name.
-- **Race Condition Guard**: A monotonic per-device catalog revision counter bails out any delayed, in-flight pre-mutation responses from reinstalling stale display names. Generation authority persists across device clears to eliminate ABA races where pre-clear requests match generation 0, and authoritative mutation snapshots (including empty removals) neutralize in-flight loads.
-- **Unrelated Resource Isolation**: Updating or invalidating the display-name catalog never aborts or drops in-flight usage/support fetches, ensuring seamless UI operations. Quiescent identical name updates with no in-flight fetch are strict no-ops.
+Composer components (`_ModelChip`, `ConversationBottomActions`) display the active model along with its provider's friendly name (e.g., `Custom Provider | llama-3`). Provider display names are a projection of the single accepted owner entry, not a second catalog state machine:
+- **Single Canonical Owner Entry**: `ProviderModelSnapshotOwner` stores one bounded LRU slot per canonical logical device (`DeviceConfig.canonicalDeviceKey`) carrying the accepted `model.snapshot`, its derived display names, freshness/loading/failure/admission markers, and persistent invalidation/capability provenance. `ProviderUsageCubit` exposes `displayNamesFor(canonicalKey)` from that entry and keeps no separate catalog maps, retry cooldown, or catalog revision counters. Composer surfaces resolve names by `activeAgent?.canonicalDeviceKey ?? localDeviceId`; usage/support entries remain row-keyed by target device.
+- **One Acceptance for Names and Thinking**: Future `model.snapshot` results and stream publications share one ordered acceptance decision in `ProviderModelSnapshotCache`. Every accepted snapshot emits its snapshot and display names together, so names and thinking options cannot diverge; name-only updates (authoritative sync or list fallback) keep `snapshotRevision` unchanged so thinking selection is not re-applied. Ordered acceptance rejects retired invalidation/binding/capability generations, pre-cutoff deliveries, and older rollbacks; persistent provenance survives slot eviction and clears that find no slot.
+- **No Time-Based Snapshot Cache**: `ProviderSetupClientImpl.modelSnapshot` coalesces concurrent requests into one wire flight only when scope, protocol target device id, and coordinator transport generation all match; different wire targets never join each other. Each joined caller's binding is revalidated on completion: a retired-binding caller throws `StateError` and receives no publication, while current-binding targets receive a publication tagged with canonical logical identity (`DeviceConfig.canonicalDeviceKey`). A call after completion issues a fresh request, and explicit `model.refresh`/mutation reads remain authoritative. The snapshot/display-name reuse window lives only in `ProviderModelSnapshotOwner`; catalog ensures reuse an accepted snapshot without freshness revalidation and share the binding-keyed raw flights with thinking ensures. `ProviderRuntimeCubit` reads snapshot and recents independently, preserves a successful snapshot when the recents list fails, applies an authoritative empty snapshot, reloads recents after a manual refresh without a second snapshot read, and falls back to its refresh loop when the initial snapshot read fails. Accepted snapshot authority is qualified by the transport binding key carried by the actual response/publication: a fresh thinking hit or catalog token reuse is served only while a side-effect-free current binding identity (existing endpoint resolution, without connecting or touching delivery presence) equals that accepted key. A mismatch retires authority through the ordered path so the current binding fetches once, a failed lookup installs no key and adds no request, and legacy clients without binding support keep the existing no-key path. Incomplete thinking pairs are rejected before slot mutation or dispatch; a catalog read without a route still loads. Cold New Conversation behavior: the seeded provider UUID resolves to its human name only from the owner display-name map (an unmapped UUID is never shown), the thinking level is projected from the resolved descriptor and admitted in memory only (no preference or draft write), a send during pending resolution omits `thinking_mode` while the header keeps its truthful pending state, a resolved route with no valid native default omits the key, and a user explicit choice is carried.
+- **Empty-Snapshot List Fallback**: An accepted snapshot with no display names triggers `ProviderDisplayNameFallback`, the single owner of `provider.instances.list` for this purpose. It deduplicates in-flight lists, validates the exact slot/authority acceptance token after awaiting so cold fallback success and newer-publication/capability-update discard both hold, and suppresses failures (including an empty or blank list) once per accepted snapshot authority until force, invalidation, slot eviction, or an Offline->Online edge. When both thinking recovery and list fallback are eligible, an Online edge records or runs the thinking recovery intent first without arming a pending list flight's immediate post-flight retry and re-evaluates list fallback against the authority it leaves; otherwise it retries just the suppressed or pending list (while a thinking-only consumer starts no list work). Eviction retires fallback suppression bookkeeping while late results remain rejected by the token check. The composer device owner forwards the Offline->Online edge once for every capability shape, including catalog-only composers. Thinking-only ensures never trigger this list request.
+- **Immediate Mutation Sync**: When provider instances are created, renamed, or deleted within `ProviderSetupFlow`, successful snapshot generation boundaries (`snapshotGeneration > 0`) publish authoritative names into the same owner entry request-free (no extra `model.snapshot` or `provider.instances.list`), retiring snapshot authority like invalidation so stale flights and thinking options invalidate together while names remain immediately visible. Identical names with no active catalog work are a zero-emit no-op. Non-forced catalog ensure reuses that setup-supplied authoritative projection (including an authoritative empty map after last-instance removal) across catalog remounts until invalidation, eviction, or a separately admitted snapshot; thinking ensure still re-fetches once after snapshot authority is retired.
+- **Publication Boundary Safety**: UI navigation (e.g., `backToPicker`, `backToInstances`), error clearing, auth cancellations, and load errors never advance `snapshotGeneration` and never publish or wipe existing names. Cached names are preserved across failures and transitions; authoritative successful removal of an instance clears its name through the owner entry.
+- **Unified Invalidation**: Authoritative `clearDevice`, `onInstanceRemoved`, `invalidateProviderDisplayNames`, persistent publication, and targetless `model.cache_updated` invalidate snapshot and display names together through the owner without cancelling unrelated in-flight usage/support fetches. Retired generations are rejected by ordered acceptance/provenance checks.
 
 ### Client Route Thinking Control Refresh Lifecycle
 
@@ -372,6 +373,45 @@ only returned windows, with remaining percentage first, used percentage second,
 a local relative reset time with a full local timestamp tooltip, and an Updated
 footer. Positive reset-credit counts expose the daemon-owned reset flow; zero or
 unknown counts do not render a reset action.
+
+### CLI usage read (Task 662)
+
+`provider.usage.read` → `provider.usage.read_result` is an additive daemon
+command for the Agent CLI: `sanad session show <id>` with the explicit
+enrichment flag and `sanad providers usage <instance-id> [--json]` both consume
+it. The existing `provider.usage.get` wire contract and the Client's usage
+cubit are unchanged.
+
+- **One bounded live attempt per explicit request.** A monotonic ~3 s deadline
+  covers credential resolution, adapter execution, any sequential detail
+  request, and body reads. Expiry aborts the attempt-owned transport, no later
+  request starts, and a late completion cannot publish. The CLI gateway
+  request budget stays above that deadline with response headroom.
+- **In-memory last-good cache only.** No SQLite table or persisted snapshot is
+  added. The daemon cache stores successful readings only, is bounded
+  (64 instances, 4 concurrent attempts), is tagged with the instance's
+  `configRevision` and `credentialRevision`, and is validated before serving a
+  fallback and before publishing a success. Sequence guards keep an older
+  completion from replacing a newer reading; an effective reset, rotation,
+  deletion, or cancellation invalidates the pre-reset entry and never revives
+  it. A failed read never refreshes age.
+- **One allowlisted projection.** `status` (`available`, `unsupported`,
+  `not_fetched`), `provider_instance_id`, `provider_template_id`, `source`,
+  `fetched_at`, `windows`, `available_resets`, optional `applicable_resets`,
+  plus `cached`, `stale`, `age_seconds`, optional `attempt_failure` for a live
+  result, and `reason` for `unsupported`. Opaque credit ids, raw bodies,
+  headers, account ids, and arbitrary exception text never cross it.
+- **Explicit no-data answers.** A template without an adapter answers
+  `unsupported` (`no_usage_adapter_for_template`) with zero credential lookup
+  and zero network I/O; a deleted or absent instance answers `unsupported`
+  (`provider_instance_not_found`) with no fetch and no old data. With no valid
+  reading, a failed attempt is `not_fetched` with a typed failure (`timeout`,
+  `auth_required`, `unavailable`, `failed`) and no invented age or windows.
+- **No new adapters.** Support remains exactly `opencode-go` and
+  `openai-codex` in `ProviderUsageRegistry`; usage success or failure never
+  changes instance readiness. Plain session status/history, session list, and
+  other polling consumers perform zero provider I/O, and an unknown session
+  never fetches.
 
 Legacy provider-wide commands (`provider.list`, `provider.list_configured`,
 `provider.save_api_key`, `provider.save_custom_endpoint`, `provider.remove`,
@@ -533,6 +573,24 @@ An `incomplete` terminal classification triggers at most three semantic
 continuations inside the same turn. This budget is separate from HTTP/network
 retries and remains shared across tool-loop calls in that turn. If the limit is
 exhausted, the last durable assistant message remains explicitly incomplete.
+
+Leaked textual tool-call markup in a no-tool assistant response is classified
+as incomplete by one shared adapter owner used by both Responses and Chat
+routes. The conservative patterns are the Codex/Harmony
+`to=functions.<name>` boundary form, a Codex-CLI shell-JSON call only after an
+action lead-in line, and the recorded DeepSeek DSML complete `invoke` opening
+tag with a `name` attribute (a lone or prose-only opener is not a leak);
+fenced, inline, smart-quoted, straight-quoted, and Markdown blockquoted
+mentions remain ordinary content. Streamed
+content is staged from the first ambiguous candidate derived from the same
+pattern grammar until the final wire call list is known, so leaked bytes never reach the user, non-leak text is released
+unchanged, and a leaked response clears its visible text and drops provider
+message items so the leaked text is never replayed. A leaked response gets at
+most one leak re-request per top-level turn from clean history with an
+outbound-only structured-call instruction (independent of the three ordinary
+incomplete continuations); a further leak raises the typed `turn_failed` path
+with a markup-free manual retry cause and no transport recovery. Only
+structured wire tool calls execute.
 
 If an endpoint rejects replayed reasoning with `invalid_encrypted_content`, the
 adapter marks it as provider-state rejection only when encrypted replay was

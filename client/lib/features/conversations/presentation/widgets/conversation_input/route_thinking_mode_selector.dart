@@ -10,6 +10,7 @@ import 'package:sanad_client/features/conversations/presentation/bloc/conversati
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_state.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/route_thinking_control.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_helpers.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_slices.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
@@ -100,24 +101,6 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
     if (deviceChanged || usesModelChanged || oldProvider != newProvider || oldModel != newModel) {
       _syncRoute(session: session);
     }
-    _refetchWhenDeviceCameOnline(oldWidget.activeAgent);
-  }
-
-  /// The active device coming back Online (for example after an Agent restart)
-  /// can answer again, so a failed snapshot load is retried once instead of
-  /// leaving the Retry chip until a tap or another consumer's load. The owner
-  /// also records the edge while a read is still pending so a late failure
-  /// replays it once against the current binding epoch.
-  void _refetchWhenDeviceCameOnline(DeviceConfig? previous) {
-    final current = widget.activeAgent;
-    if (current == null || previous == null) return;
-    if (previous.canonicalDeviceKey != current.canonicalDeviceKey || previous.isOnline || !current.isOnline) {
-      return;
-    }
-    if (!widget.capabilities.usesModelThinkingControls) return;
-    final owner = _usageCubit();
-    if (owner == null) return;
-    owner.noteDeviceCameOnline(agent: current);
   }
 
   /// Reads the owning composer cubit, or `null` when this control is mounted
@@ -598,6 +581,7 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
       content = PopupMenuButton<String>(
         key: const Key('route_thinking_mode_selector_button'),
         requestFocus: AppPlatform.isMobile ? false : null,
+        onOpened: AppPlatform.isMobile ? () => dismissComposerKeyboardForOverlay(context) : null,
         tooltip: selectedBudgetAnnotation == null
             ? l10n.thinkingModeSelectTooltip
             : l10n.thinkingModeSelectBudgetTooltip(selectedBudgetAnnotation),

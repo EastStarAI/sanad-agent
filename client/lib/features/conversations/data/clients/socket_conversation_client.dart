@@ -4,6 +4,7 @@ import 'dart:async';
 
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
+import 'package:sanad_client/features/conversations/domain/models/device_conversation_store_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_processing_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_query.dart';
@@ -15,7 +16,6 @@ import 'package:sanad_client/features/conversations/data/mappers/unified_device_
 import 'package:sanad_client/features/conversations/data/transport/conversation_command_gateway.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_commands.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_event_handler.dart';
-import 'package:sanad_client/features/conversations/data/transport/conversation_request_id.dart';
 import 'package:sanad_client/features/conversations/data/clients/conversation_resync_coordinator.dart';
 import 'package:sanad_client/features/conversations/domain/conversation_client.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
@@ -27,6 +27,7 @@ import 'package:sanad_client/features/conversations/domain/models/slash_command_
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
@@ -121,6 +122,11 @@ class SocketConversationClient
 
   @override
   Stream<StopDraftRecovery> get stopRecoveries => _store.stopRecoveries;
+  @override
+  Stream<StopRecoveryHistorySnapshot> get stopRecoveryHistory => _store.stopRecoveryHistory;
+
+  @override
+  Stream<PendingSteerSendNowResult> get pendingSteerSendNowResults => _store.pendingSteerSendNowResults;
 
   @override
   Stream<Map<String, SessionAttentionState>> get attentionStates => _store.attentionStates;
@@ -230,6 +236,7 @@ class SocketConversationClient
     required List<Map<String, dynamic>> attachments,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
     SendLatencyStamp? sendStamp,
+    void Function(int fileIndex, double progress)? onAttachmentUploadProgress,
   }) => _commands!.sendMessageWithAttachments(
     message,
     sessionId: sessionId,
@@ -241,6 +248,7 @@ class SocketConversationClient
     attachments: attachments,
     intent: intent,
     sendStamp: sendStamp,
+    onAttachmentUploadProgress: onAttachmentUploadProgress,
   );
 
   @override
@@ -257,19 +265,24 @@ class SocketConversationClient
   }
 
   @override
-  Future<String?> deleteQueuedMessage({
-    required String requestId,
-    required String sessionId,
-  }) => _commands!.deleteQueuedMessage(
-    requestId: requestId,
-    sessionId: sessionId,
-  );
+  Future<String?> deleteQueuedMessage({required String requestId, required String sessionId}) =>
+      _commands!.deleteQueuedMessage(requestId: requestId, sessionId: sessionId);
 
   @override
   Future<String?> cancelPendingSteer({
-    required String requestId,
+    required String requestId, required String sessionId,
+    String? commandRequestId, String? recoveryOwnerToken,
+  }) => _commands!.cancelPendingSteer(
+    requestId: requestId, sessionId: sessionId,
+    commandRequestId: commandRequestId, recoveryOwnerToken: recoveryOwnerToken,
+  );
+
+  @override
+  Future<String?> sendPendingSteerNow({
     required String sessionId,
-  }) => _commands!.cancelPendingSteer(requestId: requestId, sessionId: sessionId);
+    required String messageId,
+    required String requestId,
+  }) => _commands!.sendPendingSteerNow(sessionId: sessionId, messageId: messageId, requestId: requestId);
 
   @override
   Future<String?> stop({
@@ -296,7 +309,7 @@ class SocketConversationClient
   );
 
   @override
-  Future<void> acknowledgeStopRecovery({
+  Future<bool> acknowledgeStopRecovery({
     required String sessionId,
     required String stopRequestId,
     String? claimantId,
@@ -322,6 +335,7 @@ class SocketConversationClient
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) => _commands!.replayTurn(
     sessionId: sessionId,
     targetRequestId: targetRequestId,
@@ -335,6 +349,7 @@ class SocketConversationClient
     thinkingMode: thinkingMode,
     confirmedReplayUnsafe: confirmedReplayUnsafe,
     confirmedDropSteers: confirmedDropSteers,
+    requireLatestRoot: requireLatestRoot,
   );
 
   @override
@@ -352,6 +367,7 @@ class SocketConversationClient
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) => _commands!.replayTurn(
     sessionId: sessionId,
     targetRequestId: targetRequestId,
@@ -366,6 +382,7 @@ class SocketConversationClient
     thinkingMode: thinkingMode,
     confirmedReplayUnsafe: confirmedReplayUnsafe,
     confirmedDropSteers: confirmedDropSteers,
+    requireLatestRoot: requireLatestRoot,
   );
 
   @override
@@ -905,21 +922,10 @@ class SocketConversationClient
 
   @override
   Future<WorkspacePolicy> getWorkspacePolicy(String workspacePath) async {
-    final gateway = _gateway;
-    if (gateway == null) {
+    if (_gateway == null) {
       throw StateError('Command gateway not initialized');
     }
-    final requestId = generateConversationRequestId();
-    final result = await gateway.request(
-      command: 'workspace.get_policy',
-      payload: {'request_id': requestId, 'workspace_path': workspacePath},
-      requestId: requestId,
-    );
-    if (result != null) {
-      final payload = result['payload'] as Map<String, dynamic>? ?? result;
-      return WorkspacePolicy.fromJson(payload);
-    }
-    throw StateError('Failed to get workspace policy');
+    return _commands!.getWorkspacePolicy(workspacePath);
   }
 
   @override
@@ -929,65 +935,23 @@ class SocketConversationClient
     required WorkspacePermissionMode mode,
     String? sessionId,
   }) async {
-    final gateway = _gateway;
-    if (gateway == null) {
+    if (_gateway == null) {
       throw StateError('Command gateway not initialized');
     }
-    final requestId = generateConversationRequestId();
-    final result = await gateway.request(
-      command: 'workspace.set_permission_mode',
-      payload: {
-        'request_id': requestId,
-        'workspace_id': workspaceId,
-        'workspace_path': workspacePath,
-        'permission_mode': mode.value,
-      },
-      requestId: requestId,
+    return _commands!.setWorkspacePermissionMode(
+      workspaceId: workspaceId,
+      workspacePath: workspacePath,
+      mode: mode,
+      sessionId: sessionId,
     );
-    final normalizedSessionId = sessionId?.trim();
-    if (normalizedSessionId != null && normalizedSessionId.isNotEmpty) {
-      // The session-level override is written first: a session started with
-      // `sanad run --allow-all-tools` keeps its own authority until the Agent
-      // clears it, and the picker must never read "Default" while the Agent
-      // still auto-approves that session.
-      final sessionRequestId = generateConversationRequestId();
-      await gateway.request(
-        command: 'set_session_permission_mode',
-        payload: {
-          'request_id': sessionRequestId,
-          'session_id': normalizedSessionId,
-          'permission_mode': mode.value,
-        },
-        requestId: sessionRequestId,
-      );
-    }
-    if (result != null) {
-      final payload = result['payload'] as Map<String, dynamic>? ?? result;
-      return WorkspacePolicy.fromJson(payload);
-    }
-    throw StateError('Failed to set workspace permission mode');
   }
 
   @override
   Stream<WorkspacePolicy> watchWorkspacePolicy(String workspaceId) {
-    final gateway = _gateway;
-    if (gateway == null) {
+    if (_gateway == null) {
       return const Stream.empty();
     }
-    return gateway.events
-        .where((event) {
-          final eventName = event['event'] as String?;
-          if (eventName != 'workspace.policy_changed') return false;
-          final payload = event['payload'] as Map<String, dynamic>? ?? {};
-          return payload['workspace_id'] == workspaceId;
-        })
-        .map((event) {
-          final payload = event['payload'] as Map<String, dynamic>? ?? {};
-          final policyJson = payload['policy'] is Map<String, dynamic>
-              ? payload['policy'] as Map<String, dynamic>
-              : payload;
-          return WorkspacePolicy.fromJson(policyJson);
-        });
+    return _commands!.watchWorkspacePolicy(workspaceId);
   }
 
   void dispose() {

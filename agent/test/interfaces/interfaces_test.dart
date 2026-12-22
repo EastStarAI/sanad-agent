@@ -62,6 +62,14 @@ Future<void> _awaitUntil(bool Function() condition) async {
   fail('Condition was not met within the bounded wait.');
 }
 
+List<GatewayResponse> _captureResponses(MockBasePlatform platform) {
+  final responses = <GatewayResponse>[];
+  when(platform.sendResponse(any)).thenAnswer((invocation) async {
+    responses.add(invocation.positionalArguments.single as GatewayResponse);
+  });
+  return responses;
+}
+
 @GenerateMocks([
   BasePlatform,
   AgentRunner,
@@ -287,6 +295,15 @@ Use the review skill.''',
       (mockSessionManager as dynamic).getSessionRecord(any),
     ).thenAnswer(existingSession);
     when(mockSessionManager.getMessages(any)).thenReturn(const []);
+    when(
+      mockSessionManager.latestActiveDurableMessage(
+        sessionId: anyNamed('sessionId'),
+        role: anyNamed('role'),
+        requestId: anyNamed('requestId'),
+        runId: anyNamed('runId'),
+      ),
+    ).thenReturn(null);
+    when(mockSessionManager.latestActiveTurnId(any)).thenReturn(null);
 
     when(mockSessionManager.saveSessionMetadata(any, any)).thenReturn(null);
     when(mockSessionManager.getSessionMetadata(any)).thenReturn(null);
@@ -510,7 +527,11 @@ Use the review skill.''',
           ),
         ),
       );
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await _awaitUntil(
+        () =>
+            providerStream.hasListener &&
+            repo.findActiveWorkItem('restart-owner-session') != null,
+      );
 
       final item = repo.findActiveWorkItem('restart-owner-session')!;
       final metadata = Map<String, dynamic>.from(item.continuationMetadata)
@@ -565,7 +586,7 @@ Use the review skill.''',
     final eventController = StreamController<GatewayEvent>();
     when(mockPlatform.initialize()).thenAnswer((_) async => {});
     when(mockPlatform.eventStream).thenAnswer((_) => eventController.stream);
-    when(mockPlatform.sendResponse(any)).thenAnswer((_) async => {});
+    final observedResponses = _captureResponses(mockPlatform);
 
     // Mock AgentRunner response
     when(
@@ -602,8 +623,15 @@ Use the review skill.''',
     );
     eventController.add(event);
 
-    // Wait for async processing
-    await Future.delayed(Duration(milliseconds: 100));
+    await _awaitUntil(
+      () => observedResponses.any(
+        (r) =>
+            r.message.role == MessageRole.assistant &&
+            r.isComplete &&
+            !r.isSessionUpdated &&
+            r.message.content == 'Hello world',
+      ),
+    );
 
     verify(
       mockAgentRunner.streamMessage(
@@ -855,7 +883,14 @@ Use the review skill.''',
           ),
         ),
       );
-      await Future.delayed(const Duration(milliseconds: 100));
+      await _awaitUntil(
+        () => responses.any(
+          (r) =>
+              r.message.role == MessageRole.assistant &&
+              r.isComplete &&
+              r.message.content == 'Done',
+        ),
+      );
 
       verify(
         mockPlatform.sendResponse(
@@ -899,7 +934,7 @@ Use the review skill.''',
     final eventController = StreamController<GatewayEvent>();
     when(mockPlatform.initialize()).thenAnswer((_) async => {});
     when(mockPlatform.eventStream).thenAnswer((_) => eventController.stream);
-    when(mockPlatform.sendResponse(any)).thenAnswer((_) async => {});
+    final observedResponses = _captureResponses(mockPlatform);
     when(
       mockAgentRunner.streamMessage(
         any,
@@ -934,7 +969,14 @@ Use the review skill.''',
       ),
     );
 
-    await Future.delayed(Duration(milliseconds: 100));
+    await _awaitUntil(
+      () => observedResponses.any(
+        (r) =>
+            r.message.role == MessageRole.assistant &&
+            r.isComplete &&
+            r.message.content == 'Hello',
+      ),
+    );
 
     verify(
       mockSessionManager.saveSessionMetadata(
@@ -1111,7 +1153,7 @@ Use the review skill.''',
     final eventController = StreamController<GatewayEvent>();
     when(mockPlatform.initialize()).thenAnswer((_) async => {});
     when(mockPlatform.eventStream).thenAnswer((_) => eventController.stream);
-    when(mockPlatform.sendResponse(any)).thenAnswer((_) async => {});
+    final observedResponses = _captureResponses(mockPlatform);
 
     // Mock AgentRunner to throw an internet error
     when(
@@ -1140,8 +1182,14 @@ Use the review skill.''',
     );
     eventController.add(event);
 
-    // Wait for async processing
-    await Future.delayed(Duration(milliseconds: 100));
+    await _awaitUntil(
+      () => observedResponses.any(
+        (r) =>
+            r.message.role == MessageRole.assistant &&
+            r.isComplete &&
+            (r.message.content ?? '').contains('Error'),
+      ),
+    );
 
     // Verify an error response was sent
     verify(
@@ -1178,7 +1226,7 @@ Use the review skill.''',
       );
       when(mirrorPlatform.initialize()).thenAnswer((_) async => {});
       when(mirrorPlatform.eventStream).thenAnswer((_) => Stream.empty());
-      when(mirrorPlatform.sendResponse(any)).thenAnswer((_) async => {});
+      when(mirrorPlatform.sendResponse(any)).thenAnswer((_) async {});
       // mirrorPlatform is sanad_client and opts into user echoes.
       when(mirrorPlatform.shouldReceiveUserEcho).thenReturn(true);
 
@@ -1249,7 +1297,7 @@ Use the review skill.''',
       final eventController = StreamController<GatewayEvent>();
       when(mockPlatform.initialize()).thenAnswer((_) async => {});
       when(mockPlatform.eventStream).thenAnswer((_) => eventController.stream);
-      when(mockPlatform.sendResponse(any)).thenAnswer((_) async => {});
+      final observedResponses = _captureResponses(mockPlatform);
 
       // First call fails, second succeeds
       var callCount = 0;
@@ -1295,7 +1343,14 @@ Use the review skill.''',
           message: Message(role: MessageRole.user, content: 'Hi 2'),
         ),
       );
-      await Future.delayed(Duration(milliseconds: 100));
+      await _awaitUntil(
+        () => observedResponses.any(
+          (r) =>
+              r.message.role == MessageRole.assistant &&
+              r.message.content == 'Recovered' &&
+              r.isComplete,
+        ),
+      );
 
       // Verify both were handled
       verify(
@@ -1348,7 +1403,7 @@ Use the review skill.''',
       final eventController = StreamController<GatewayEvent>();
       when(mockPlatform.initialize()).thenAnswer((_) async => {});
       when(mockPlatform.eventStream).thenAnswer((_) => eventController.stream);
-      when(mockPlatform.sendResponse(any)).thenAnswer((_) async => {});
+      final observedResponses = _captureResponses(mockPlatform);
 
       when(
         mockAgentRunner.streamMessage(
@@ -1380,7 +1435,21 @@ Use the review skill.''',
         ),
       );
 
-      await Future.delayed(Duration(milliseconds: 100));
+      await _awaitUntil(
+        () =>
+            observedResponses.any(
+              (r) =>
+                  r.sessionId == 'new-session' &&
+                  r.isSessionCreated &&
+                  r.message.content == 'Create a new feature',
+            ) &&
+            observedResponses.any(
+              (r) =>
+                  r.message.role == MessageRole.assistant &&
+                  r.message.content == 'Hello' &&
+                  r.isComplete,
+            ),
+      );
 
       // Verify session_created response was sent
       verify(
@@ -1409,7 +1478,7 @@ Use the review skill.''',
       final eventController = StreamController<GatewayEvent>();
       when(mockPlatform.initialize()).thenAnswer((_) async => {});
       when(mockPlatform.eventStream).thenAnswer((_) => eventController.stream);
-      when(mockPlatform.sendResponse(any)).thenAnswer((_) async => {});
+      final observedResponses = _captureResponses(mockPlatform);
 
       gatewayManager.registerPlatform(mockPlatform);
       await gatewayManager.start();
@@ -1430,7 +1499,14 @@ Use the review skill.''',
         ),
       );
 
-      await Future.delayed(Duration(milliseconds: 100));
+      await _awaitUntil(
+        () => observedResponses.any(
+          (r) =>
+              r.sessionId == 'new-thread' &&
+              r.isSessionCreated &&
+              r.message.content == 'مرحبا كيف الحال',
+        ),
+      );
 
       final savedSession =
           verify(mockSessionDb.saveSession(captureAny)).captured.single
@@ -1482,7 +1558,7 @@ Use the review skill.''',
       final eventController = StreamController<GatewayEvent>();
       when(mockPlatform.initialize()).thenAnswer((_) async => {});
       when(mockPlatform.eventStream).thenAnswer((_) => eventController.stream);
-      when(mockPlatform.sendResponse(any)).thenAnswer((_) async => {});
+      final observedResponses = _captureResponses(mockPlatform);
 
       gatewayManager.registerPlatform(mockPlatform);
       await gatewayManager.start();
@@ -1504,7 +1580,12 @@ Use the review skill.''',
         ),
       );
 
-      await Future.delayed(Duration(milliseconds: 100));
+      await _awaitUntil(
+        () => observedResponses.any(
+          (r) =>
+              r.sessionId == 'placeholder-thread' && r.isSessionCreated,
+        ),
+      );
 
       final savedSession =
           verify(mockSessionDb.saveSession(captureAny)).captured.single
@@ -1527,7 +1608,7 @@ Use the review skill.''',
       final eventController = StreamController<GatewayEvent>();
       when(mockPlatform.initialize()).thenAnswer((_) async => {});
       when(mockPlatform.eventStream).thenAnswer((_) => eventController.stream);
-      when(mockPlatform.sendResponse(any)).thenAnswer((_) async => {});
+      final observedResponses = _captureResponses(mockPlatform);
 
       final workspaceDir = Directory('${tempDir.path}/workspace-thread')
         ..createSync(recursive: true);
@@ -1552,7 +1633,12 @@ Use the review skill.''',
         ),
       );
 
-      await Future.delayed(Duration(milliseconds: 100));
+      await _awaitUntil(
+        () => observedResponses.any(
+          (r) =>
+              r.sessionId == 'workspace-thread' && r.isSessionCreated,
+        ),
+      );
 
       final capturedResponses = verify(
         mockPlatform.sendResponse(captureAny),
@@ -1724,9 +1810,9 @@ Use the review skill.''',
       ).thenAnswer((_) => Stream.value('A complete answer.'));
 
       final eventController = StreamController<GatewayEvent>();
-      when(mockPlatform.initialize()).thenAnswer((_) async {});
+      when(mockPlatform.initialize()).thenAnswer((_) async => {});
       when(mockPlatform.eventStream).thenAnswer((_) => eventController.stream);
-      when(mockPlatform.sendResponse(any)).thenAnswer((_) async {});
+      final observedResponses = _captureResponses(mockPlatform);
       gatewayManager.registerPlatform(mockPlatform);
       await gatewayManager.start();
 
@@ -1740,7 +1826,15 @@ Use the review skill.''',
           ),
         ),
       );
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await _awaitUntil(
+        () => observedResponses.any(
+          (r) =>
+              r.sessionId == 'delayed-title-session' &&
+              !r.isSessionUpdated &&
+              r.isComplete &&
+              r.message.content == 'A complete answer.',
+        ),
+      );
       verify(
         mockPlatform.sendResponse(
           argThat(
@@ -1835,9 +1929,9 @@ Use the review skill.''',
       ).thenAnswer((_) => Stream.value('Original answer'));
 
       final eventController = StreamController<GatewayEvent>();
-      when(mockPlatform.initialize()).thenAnswer((_) async {});
+      when(mockPlatform.initialize()).thenAnswer((_) async => {});
       when(mockPlatform.eventStream).thenAnswer((_) => eventController.stream);
-      when(mockPlatform.sendResponse(any)).thenAnswer((_) async {});
+      final observedResponses = _captureResponses(mockPlatform);
       gatewayManager.registerPlatform(mockPlatform);
       await gatewayManager.start();
       eventController.add(
@@ -1847,7 +1941,15 @@ Use the review skill.''',
           message: Message(role: MessageRole.user, content: 'Original prompt'),
         ),
       );
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await _awaitUntil(
+        () => observedResponses.any(
+          (r) =>
+              r.sessionId == 'stale-title-session' &&
+              r.message.role == MessageRole.assistant &&
+              r.isComplete &&
+              r.message.content == 'Original answer',
+        ),
+      );
       titleCompleter.complete((
         title: 'Obsolete Generated Title',
         outcome: TitleAttemptOutcome.generated,
@@ -2058,22 +2160,25 @@ Use the review skill.''',
           'Change direction',
           requestId: 'steer-active-1',
           receivedAt: anyNamed('receivedAt'),
+          attachmentIds: anyNamed('attachmentIds'),
         ),
       ).called(1);
+      bool isPendingSteerChanged(GatewayResponse response) =>
+          response.message.metadata?['canonical_event_type'] ==
+              'session.pending_steer_changed' &&
+          response
+                  .message
+                  .metadata?['canonical_payload']?['request_id'] ==
+              'steer-active-1' &&
+          response.message.metadata?['canonical_payload']?['state'] ==
+              'pending';
+      await _awaitUntil(
+        () => responses.any(isPendingSteerChanged),
+      );
       expect(
         responses,
         contains(
-          predicate<GatewayResponse>(
-            (response) =>
-                response.message.metadata?['canonical_event_type'] ==
-                    'session.pending_steer_changed' &&
-                response
-                        .message
-                        .metadata?['canonical_payload']?['request_id'] ==
-                    'steer-active-1' &&
-                response.message.metadata?['canonical_payload']?['state'] ==
-                    'pending',
-          ),
+          predicate<GatewayResponse>(isPendingSteerChanged),
         ),
       );
 
@@ -2130,6 +2235,7 @@ Use the review skill.''',
           any,
           requestId: anyNamed('requestId'),
           receivedAt: anyNamed('receivedAt'),
+          attachmentIds: anyNamed('attachmentIds'),
         ),
       );
       await responseSubscription.cancel();
@@ -2197,16 +2303,14 @@ Use the review skill.''',
         orchestrator.getQueuedEvents('session-busy-test').first.message.content,
         'Hi 2',
       );
+      bool isQueuedEcho(GatewayResponse response) =>
+          response.message.content == 'Hi 2' &&
+          response.message.metadata?['queued'] == true &&
+          response.message.metadata?['request_id'] == 'queued-request-2';
+      await _awaitUntil(() => responses.any(isQueuedEcho));
       expect(
         responses,
-        contains(
-          predicate<GatewayResponse>(
-            (response) =>
-                response.message.content == 'Hi 2' &&
-                response.message.metadata?['queued'] == true &&
-                response.message.metadata?['request_id'] == 'queued-request-2',
-          ),
-        ),
+        contains(predicate<GatewayResponse>(isQueuedEcho)),
       );
 
       // Complete the first event
@@ -2315,6 +2419,13 @@ Use the review skill.''',
         orchestrator.getQueuedEvents('session-suspended-test'),
         hasLength(1),
       );
+      await _awaitUntil(
+        () => responses.any(
+          (response) =>
+              response.message.content == 'Hi queued later' &&
+              response.message.metadata?['queued'] == true,
+        ),
+      );
       expect(
         responses.where(
           (response) =>
@@ -2351,6 +2462,38 @@ Use the review skill.''',
           ),
         ],
       );
+      var resuming = false;
+      when(
+        mockSessionManager.latestActiveDurableMessage(
+          sessionId: anyNamed('sessionId'),
+          role: anyNamed('role'),
+          requestId: anyNamed('requestId'),
+          runId: anyNamed('runId'),
+        ),
+      ).thenAnswer((invocation) {
+        if (!resuming) return null;
+        final role = invocation.namedArguments[#role] as MessageRole?;
+        final requestId = invocation.namedArguments[#requestId] as String?;
+        if (role != MessageRole.user || requestId != 'req-suspended-1') {
+          return null;
+        }
+        return Message(
+          role: MessageRole.user,
+          content: 'Hi suspended',
+          metadata: const {
+            'request_id': 'req-suspended-1',
+            'message_id': 'message-req-suspended-1',
+            'turn_id': 'turn-req-suspended-1',
+            'input_kind': 'root_turn',
+            'history_status': 'active',
+            'replay_eligible': true,
+          },
+        );
+      });
+      when(
+        mockSessionManager.latestActiveTurnId(any),
+      ).thenAnswer((_) => resuming ? 'turn-req-suspended-1' : null);
+      resuming = true;
       await orchestrator.resumeSuspended('session-suspended-test');
       await Future<void>.delayed(const Duration(milliseconds: 20));
 
@@ -3974,6 +4117,7 @@ Use the review skill.''',
             'adjust the resumed work',
             requestId: 'steer-persisted-answer',
             receivedAt: anyNamed('receivedAt'),
+            attachmentIds: anyNamed('attachmentIds'),
           ),
         ).called(1);
         expect(terminalCommittedSessions, [sessionId]);
@@ -5090,6 +5234,11 @@ Use the review skill.''',
           'work-durable-busy',
         );
         expect(repo.findQueuedWorkItems('session-durable-busy'), hasLength(1));
+        await _awaitUntil(
+          () => responses.any(
+            (response) => response.message.content == 'queue me',
+          ),
+        );
         expect(
           responses
               .singleWhere((response) => response.message.content == 'queue me')
@@ -5216,7 +5365,12 @@ Use the review skill.''',
         recoveryMessage: 'Retrying the saved work item.',
       );
       expect(resumed, equals(ResumeSuspendedResult.claimed));
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await _awaitUntil(
+        () =>
+            repo.findWorkItem('work-c2-fail')?.state ==
+                SessionWorkState.completed &&
+            !orchestrator.hasSuspendedEvent('session-c2-fail'),
+      );
 
       expect(
         repo.findWorkItem('work-c2-fail')?.state,
@@ -5661,7 +5815,11 @@ Use the review skill.''',
 
       final orchestrator = SessionRunOrchestrator();
       await orchestrator.restorePersistedState();
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await _awaitUntil(
+        () =>
+            repo.findWorkItem('work-old')?.state ==
+            SessionWorkState.completed,
+      );
 
       // The old item should have started draining first
       verify(
@@ -6051,7 +6209,11 @@ Use the review skill.''',
         );
         expect(resumed, equals(ResumeSuspendedResult.claimed));
 
-        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await _awaitUntil(
+          () =>
+              repo.findWorkItem('work-blocked-retry')?.state ==
+              SessionWorkState.completed,
+        );
 
         verify(
           mockAgentRunner.resumeStream(
@@ -6259,7 +6421,11 @@ Use the review skill.''',
         );
         expect(resumed, equals(ResumeSuspendedResult.claimed));
 
-        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await _awaitUntil(
+          () =>
+              repo.findWorkItem('work-blocked-change')?.state ==
+              SessionWorkState.completed,
+        );
 
         verify(
           mockAgentRunner.resumeStream(
@@ -6510,7 +6676,11 @@ Use the review skill.''',
 
         final orchestrator = SessionRunOrchestrator();
         await orchestrator.restorePersistedState();
-        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await _awaitUntil(
+          () =>
+              repo.findWorkItem('work-crash-run')?.state ==
+              SessionWorkState.completed,
+        );
 
         // The work item was re-queued, then drained and completed
         final item = repo.findWorkItem('work-crash-run');
@@ -6617,7 +6787,11 @@ Use the review skill.''',
         ).thenAnswer((_) => Stream.value('continued after interruption'));
 
         await SessionRunOrchestrator().restorePersistedState();
-        await Future<void>.delayed(const Duration(milliseconds: 100));
+        await _awaitUntil(
+          () =>
+              repo.findWorkItem('work-crashed-shell')?.state ==
+              SessionWorkState.completed,
+        );
 
         final item = repo.findWorkItem('work-crashed-shell')!;
         expect(item.state, SessionWorkState.completed);
@@ -6719,7 +6893,11 @@ Use the review skill.''',
       );
       addTearDown(responseSubscription.cancel);
       await orchestrator.restorePersistedState();
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await _awaitUntil(
+        () =>
+            repo.findWorkItem('work-controlled-restart')?.state ==
+            SessionWorkState.completed,
+      );
 
       expect(
         repo.findWorkItem('work-controlled-restart')?.state,

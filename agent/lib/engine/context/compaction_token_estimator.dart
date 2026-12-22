@@ -1,8 +1,11 @@
 import 'dart:convert';
 
+import 'package:sanad_agent/capabilities/image/image_media_accounting.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/core/models/user_attachment.dart';
+
+import 'encoded_media_classifier.dart';
 
 /// Conservative token estimator for compaction preflight (Plan 53c C0).
 ///
@@ -25,28 +28,19 @@ abstract final class CompactionTokenEstimator {
   /// Conservative tokens per ~1 KiB of media payload (image/audio/file bytes).
   static const int tokensPerKiBMedia = 85;
 
-  /// Model-facing image accounting (tile class used by OpenAI-compatible
-  /// vision pricing): a base charge per image plus a charge per 512x512 tile
-  /// after the image is fitted to the model's maximum edge and its shortest
-  /// side is scaled to the model's minimum short side.
-  static const int imageBaseTokens = 85;
-  static const int imageTileTokens = 170;
-  static const int imageTileEdge = 512;
-  static const int imageMaxEdge = 2048;
-  static const int imageMinShortSide = 768;
+  /// Model-facing image accounting constants shared with the image owner.
+  static const int imageBaseTokens = ImageMediaAccounting.imageBaseTokens;
+  static const int imageTileTokens = ImageMediaAccounting.imageTileTokens;
+  static const int imageTileEdge = ImageMediaAccounting.imageTileEdge;
+  static const int imageMaxEdge = ImageMediaAccounting.imageMaxEdge;
+  static const int imageMinShortSide = ImageMediaAccounting.imageMinShortSide;
 
   /// Upper bound for one image whose dimensions are not known: the largest
   /// supported model-facing image (2048x2048) at the high-detail tile grid.
   /// Used instead of transport bytes so encoding size can never inflate an
   /// estimate the provider would never charge.
   static const int maxImageTokensPerImage =
-      imageBaseTokens + imageTileTokens * 16;
-
-  static final RegExp _dataUriPattern = RegExp(
-    r'data:[^;]+;base64,([A-Za-z0-9+/=\s]+)',
-    caseSensitive: false,
-  );
-  static final RegExp _longBase64Pattern = RegExp(r'^[A-Za-z0-9+/=\s]{500,}$');
+      ImageMediaAccounting.maxImageTokensPerImage;
 
   /// Text estimate (Task 118b round 5). ASCII costs `ceil(chars / 4)`.
   /// Other text is priced from its encoding, because chars/4 counted Arabic,
@@ -95,57 +89,17 @@ abstract final class CompactionTokenEstimator {
       (rune >= 0xf900 && rune <= 0xfaff) ||
       (rune >= 0xff00 && rune <= 0xffef);
 
-  /// Model-facing cost of one image at the requested detail.
-  ///
-  /// `low` detail is charged the base rate only. Every other detail —
-  /// including canonical `ToolImageDetail.original`, which the tool-result
-  /// wire codec maps to wire `high` — charges the tile grid. The fitted tile
-  /// grid is bounded by [maxImageTokensPerImage], so a thin image that only
-  /// reaches the minimum short side through an extreme upscale can never
-  /// demand hundreds of thousands of tokens. This is a deliberate, bounded
-  /// estimate of model-facing image material and never claims exact vendor
-  /// pricing.
+  /// Model-facing cost of one image at the requested detail, delegated to the
+  /// shared image accounting owner.
   static int estimateImageTokens({
     required int width,
     required int height,
     bool lowDetail = false,
-  }) {
-    if (width <= 0 || height <= 0) {
-      return 0;
-    }
-    if (lowDetail) {
-      return imageBaseTokens;
-    }
-    var scaledWidth = width;
-    var scaledHeight = height;
-    final longest = width > height ? width : height;
-    if (longest > imageMaxEdge) {
-      final scale = imageMaxEdge / longest;
-      scaledWidth = _scaledPixels(width * scale);
-      scaledHeight = _scaledPixels(height * scale);
-    }
-    final shortest = scaledWidth < scaledHeight ? scaledWidth : scaledHeight;
-    if (shortest < imageMinShortSide) {
-      // [shortest] is at least one pixel, so this division stays finite.
-      final scale = imageMinShortSide / shortest;
-      scaledWidth = _scaledPixels(scaledWidth * scale);
-      scaledHeight = _scaledPixels(scaledHeight * scale);
-    }
-    final tilesWide = (scaledWidth / imageTileEdge).ceil();
-    final tilesHigh = (scaledHeight / imageTileEdge).ceil();
-    final tiled = imageBaseTokens + imageTileTokens * tilesWide * tilesHigh;
-    return tiled > maxImageTokensPerImage ? maxImageTokensPerImage : tiled;
-  }
-
-  /// Rounds one fitted image dimension, never to a zero or negative pixel.
-  ///
-  /// A thin positive image (for example `1x10000`) rounds its fitted short
-  /// side to zero before the minimum-short-side scale; keeping at least one
-  /// pixel keeps that division finite instead of producing `NaN`/infinity.
-  static int _scaledPixels(double value) {
-    final rounded = value.round();
-    return rounded < 1 ? 1 : rounded;
-  }
+  }) => ImageMediaAccounting.estimateImageTokens(
+    width: width,
+    height: height,
+    lowDetail: lowDetail,
+  );
 
   static int estimateMessage(Message message) {
     var total = 0;
@@ -226,25 +180,13 @@ abstract final class CompactionTokenEstimator {
   }
 
   /// True for strings that carry encoded media transport rather than text.
-  static bool _isEncodedMediaPayload(String value) {
-    if (_dataUriPattern.hasMatch(value)) {
-      return true;
-    }
-    return _isEncodedMediaBlob(value);
-  }
+  static bool _isEncodedMediaPayload(String value) =>
+      EncodedMediaClassifier.isEncodedMedia(value);
 
   /// Byte-aware pricing for an encoded media payload string, or null for text.
   static int? _encodedMediaBytes(String value) {
-    final dataUri = _dataUriPattern.firstMatch(value);
-    if (dataUri != null) {
-      final encoded = dataUri.group(1)!.replaceAll(RegExp(r'\s'), '');
-      return _tokensForMediaBytes((encoded.length * 3) ~/ 4);
-    }
-    if (_isEncodedMediaBlob(value)) {
-      final encoded = value.replaceAll(RegExp(r'\s'), '');
-      return _tokensForMediaBytes((encoded.length * 3) ~/ 4);
-    }
-    return null;
+    final bytes = EncodedMediaClassifier.encodedBytes(value);
+    return bytes == null ? null : _tokensForMediaBytes(bytes);
   }
 
   /// Model-facing media accounting for one request.
@@ -291,24 +233,8 @@ abstract final class CompactionTokenEstimator {
     return total;
   }
 
-  static bool _looksLikeMediaPayload(String content) {
-    if (_dataUriPattern.hasMatch(content)) {
-      return true;
-    }
-    return _isEncodedMediaBlob(content);
-  }
-
-  /// True only for data-URI payloads or long base64 that includes alphabet markers.
-  /// Homogeneous filler text (e.g. repeated `x`) must stay on the text estimator.
-  static bool _isEncodedMediaBlob(String content) {
-    final trimmed = content.trim();
-    if (!_longBase64Pattern.hasMatch(trimmed)) {
-      return false;
-    }
-    return trimmed.contains('+') ||
-        trimmed.contains('/') ||
-        trimmed.endsWith('=');
-  }
+  static bool _looksLikeMediaPayload(String content) =>
+      EncodedMediaClassifier.isEncodedMedia(content);
 
   static int _tokensForMediaBytes(int bytes) {
     if (bytes <= 0) {

@@ -14,6 +14,7 @@ import 'package:sanad_client/features/conversations/domain/models/workspace_tree
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
@@ -31,6 +32,7 @@ abstract interface class AttachmentSendClient {
     required List<Map<String, dynamic>> attachments,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
     SendLatencyStamp? sendStamp,
+    void Function(int fileIndex, double progress)? onAttachmentUploadProgress,
   });
 }
 
@@ -47,6 +49,7 @@ abstract interface class AttachmentSendRepository {
     required List<Map<String, dynamic>> attachments,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
     SendLatencyStamp? sendStamp,
+    void Function(int fileIndex, double progress)? onAttachmentUploadProgress,
   });
 }
 
@@ -65,6 +68,7 @@ abstract interface class AttachmentReplayClient {
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   });
 }
 
@@ -84,6 +88,7 @@ abstract interface class AttachmentReplayRepository {
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   });
 }
 
@@ -96,6 +101,11 @@ abstract class ConversationRepository {
   Stream<DeviceSuspendedRequest?> watchPendingSuspension(DeviceConfig agent);
   Stream<RuntimeNotice?> watchRuntimeNotice(DeviceConfig agent);
   Stream<StopDraftRecovery> watchStopRecoveries(DeviceConfig agent);
+  Stream<StopRecoveryHistorySnapshot> watchStopRecoveryHistory(DeviceConfig agent) =>
+      const Stream<StopRecoveryHistorySnapshot>.empty();
+  Stream<PendingSteerSendNowResult> watchPendingSteerSendNowResults(
+    DeviceConfig agent,
+  ) => const Stream<PendingSteerSendNowResult>.empty();
   Stream<Map<String, SessionAttentionState>> watchAttentionStates(
     DeviceConfig agent,
   ) => const Stream<Map<String, SessionAttentionState>>.empty();
@@ -154,6 +164,14 @@ abstract class ConversationRepository {
     DeviceConfig agent, {
     required String requestId,
     required String sessionId,
+    String? commandRequestId,
+    String? recoveryOwnerToken,
+  });
+  Future<String?> sendPendingSteerNow(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String messageId,
+    required String requestId,
   });
   Future<String?> stop(
     DeviceConfig agent, {
@@ -167,7 +185,7 @@ abstract class ConversationRepository {
     required String stopRequestId,
     String? commandRequestId,
   });
-  Future<void> acknowledgeStopRecovery(
+  Future<bool> acknowledgeStopRecovery(
     DeviceConfig agent, {
     required String sessionId,
     required String stopRequestId,
@@ -188,6 +206,7 @@ abstract class ConversationRepository {
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) async => const TurnReplayResult(
     outcome: 'unsupported',
     safety: TurnReplaySafety.unknown,

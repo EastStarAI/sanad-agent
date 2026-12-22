@@ -3,15 +3,23 @@ name: Public CI
 on:
   pull_request:
     # Protected review labels are re-verified on demand through
-    # protected-labels.yml, so label changes never restart full CI.
+    # protected-labels.yml, so label changes never restart full CI. The
+    # `ci-full` opt-in label is read at run time instead of adding a label
+    # trigger; re-run the workflow after applying it.
     types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [main]
+    # A release tag runs the full matrix alongside the release pipeline.
+    tags: ['v*']
   # The merge queue is disabled in favour of "require branches to be up to date".
   # This trigger and the merge-group paths below are kept dormant so a rollback to
   # the queue needs no workflow change (see docs/operations/continuous_integration.md).
   merge_group:
   workflow_dispatch:
+  # One daily full run on the default branch. The workflow is scheduled in forks
+  # too, so every job carries the canonical-repository guard and a fork skips it.
+  schedule:
+    - cron: '0 3 * * *'
 
 permissions:
   contents: read
@@ -35,7 +43,9 @@ env:
 jobs:
   classify:
     name: Classify changed paths
+    if: github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent'
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: read
       # The post-merge complement run reads a proof run for the exact tree `main`
@@ -63,6 +73,7 @@ jobs:
       sanad_dev: ${{ steps.paths.outputs.sanad_dev }}
       docs_governance: ${{ steps.paths.outputs.docs_governance }}
       release_security: ${{ steps.paths.outputs.release_security }}
+      full: ${{ steps.paths.outputs.full }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -73,6 +84,9 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.event.after }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -82,6 +96,18 @@ jobs:
               if [[ -z "$BASE_SHA" || -z "$HEAD_SHA" ]] ||
                 ! git merge-base "$BASE_SHA" "$HEAD_SHA" >/dev/null ||
                 ! git diff --name-only "$BASE_SHA...$HEAD_SHA" > "$RUNNER_TEMP/changed"; then
+                classification_failed=true
+                : > "$RUNNER_TEMP/changed"
+              fi
+              ;;
+            push)
+              if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+                # A tag is a full-matrix run; the classifier below forces every lane.
+                : > "$RUNNER_TEMP/changed"
+              elif [[ -z "$PUSH_BEFORE" || -z "$PUSH_AFTER" ||
+                "$PUSH_BEFORE" == 0000000000000000000000000000000000000000 ]] ||
+                ! git cat-file -e "$PUSH_BEFORE^{commit}" 2>/dev/null ||
+                ! git diff --name-only "$PUSH_BEFORE" "$PUSH_AFTER" > "$RUNNER_TEMP/changed"; then
                 classification_failed=true
                 : > "$RUNNER_TEMP/changed"
               fi
@@ -110,6 +136,23 @@ jobs:
           # dependency cannot silently stop being tested.
           lane_inputs=scripts/ci/lane_inputs.txt
           all_patterns=(); native_patterns=(); sanad_dev_patterns=()
+          # Platform-path triggers for the full matrix live in one shared file:
+          # native platform folders under `client/` and `agent/`, dependency
+          # manifests and lockfiles, engine overlays, build and signing
+          # configuration, release tooling, workflows/actions, and install and
+          # upgrade scripts. docs/operations/continuous_integration.md owns the
+          # list and the reason for each group.
+          platform_paths=scripts/ci/platform_paths.txt
+          platform_patterns=()
+          if [[ ! -f "$platform_paths" ]]; then
+            echo "::error::$platform_paths is missing; running the full matrix."
+            classification_failed=true
+          else
+            while IFS= read -r pattern; do
+              [[ -z "$pattern" || "$pattern" == '#'* ]] && continue
+              platform_patterns+=("$pattern")
+            done < "$platform_paths"
+          fi
           match_any() {
             local path="$1"
             shift
@@ -150,6 +193,7 @@ jobs:
           every_lane=false
           native_inputs=false
           sanad_dev_inputs=false
+          platform_changed=false
           # `agent/test/fixtures/cli_relay_grammar.json` is Agent-owned but the
           # Client reads it as a cross-component contract, so a change to it
           # must run the Client lanes too. Add every Agent-to-Client contract
@@ -163,16 +207,49 @@ jobs:
             if match_any "$path" "${all_patterns[@]+"${all_patterns[@]}"}"; then every_lane=true; fi
             if match_any "$path" "${native_patterns[@]+"${native_patterns[@]}"}"; then native_inputs=true; fi
             if match_any "$path" "${sanad_dev_patterns[@]+"${sanad_dev_patterns[@]}"}"; then sanad_dev_inputs=true; fi
+            if match_any "$path" "${platform_patterns[@]+"${platform_patterns[@]}"}"; then platform_changed=true; fi
           done < "$RUNNER_TEMP/changed"
           # A broken classifier must never skip validation, so every path that
-          # matches nothing at all, every non-pull-request event, and every
-          # classification failure still runs everything. A path that matched a
-          # declared lane input is classified, not unmatched, which is what lets
-          # a `scripts/sanad_dev` change stay inside its own lane.
-          if [[ "$EVENT_NAME" != "pull_request" && "$EVENT_NAME" != "merge_group" ]] ||
+          # matches nothing at all, every event without a changed-path diff
+          # (dispatch, schedule), and every classification failure still runs
+          # everything. A path that matched a declared lane input is classified,
+          # not unmatched, which is what lets a `scripts/sanad_dev` change stay
+          # inside its own lane.
+          if [[ "$EVENT_NAME" != "pull_request" && "$EVENT_NAME" != "merge_group" && "$EVENT_NAME" != "push" ]] ||
             [[ "$classification_failed" == true ]] ||
             [[ "$agent$client$docs$release$security$native_inputs$sanad_dev_inputs" == falsefalsefalsefalsefalsefalsefalse ]]; then
             echo "Classifier fallback: running every validation lane."
+            every_lane=true
+          fi
+          # The full OS matrix is reserved for release tags, manual dispatch, the
+          # daily schedule, platform-path pushes to `main`, and a pull request
+          # that opts in with the `ci-full` label. A pull-request label is read at
+          # run time so a re-run sees the current labels; governance keeps Public
+          # CI from restarting on label events.
+          full=false
+          case "$EVENT_NAME" in
+            pull_request)
+              label_status=0
+              scripts/ci/pr_label_check.sh "$PR_NUMBER" ci-full || label_status=$?
+              case "$label_status" in
+                0) full=true ;;
+                1) ;;
+                *)
+                  echo "::error::Could not determine whether pull request #$PR_NUMBER carries ci-full; refusing to guess." >&2
+                  exit "$label_status"
+                  ;;
+              esac
+              ;;
+            push)
+              if [[ "$GITHUB_REF" == refs/tags/* || "$platform_changed" == true || "$classification_failed" == true ]]; then
+                full=true
+              fi
+              ;;
+            workflow_dispatch|schedule)
+              full=true
+              ;;
+          esac
+          if [[ "$full" == true ]]; then
             every_lane=true
           fi
           if [[ "$every_lane" == true ]]; then
@@ -354,7 +431,12 @@ jobs:
           }
           if [[ "$EVENT_NAME" == push ]]; then
             proof=""
-            if prove_from_merge_queue; then
+            if [[ "$full" == true ]]; then
+              # A full-matrix push (tag, platform path, or classifier fallback)
+              # runs every OS lane; a light pull-request proof must never reduce
+              # it to its Linux subset.
+              echo "Full-matrix push runs every lane; not reusing a proof."
+            elif prove_from_merge_queue; then
               complement=true
             elif prove_from_merged_pull_request; then
               complement=true
@@ -398,11 +480,14 @@ jobs:
             echo "sanad_dev=$(keep_proven sanad-dev "$sanad_dev_inputs")"
             echo "docs_governance=$(keep_proven docs-governance "$docs")"
             echo "release_security=$release_security"
+            echo "full=$full"
           } >> "$GITHUB_OUTPUT"
 
   history:
     name: Verify branch history
+    if: github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent'
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - uses: actions/checkout@v6
         with:
@@ -415,8 +500,9 @@ jobs:
 
   agent-checks:
     name: Agent contract checks and analyze
-    needs: classify
-    if: needs.classify.outputs.agent_checks == 'true'
+    # D30 envelope stage 1: analyzers and docs run four-wide after classify/history.
+    needs: [classify, history]
+    if: always() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.agent_checks == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -511,12 +597,14 @@ jobs:
 
   agent-tests:
     name: Test agent (${{ matrix.shard }}/4)
-    needs: classify
-    if: needs.classify.outputs.agent_tests == 'true'
+    # D30 envelope stage 2: agent and client shards share the four-job ceiling.
+    needs: [classify, agent-checks, client-analyze, sensitive-review, supervisor-skill]
+    if: always() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.agent_tests == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         shard: [1, 2, 3, 4]
     env:
@@ -549,8 +637,8 @@ jobs:
   # `docs/operations/continuous_integration.md`.
   supervisor-skill:
     name: Supervisor skill tests
-    needs: classify
-    if: needs.classify.outputs.supervisor_skill == 'true'
+    needs: [classify, history]
+    if: always() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.supervisor_skill == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -565,15 +653,21 @@ jobs:
 
   cli-automation:
     name: CLI automation (${{ matrix.os }})
-    needs: classify
-    if: needs.classify.outputs.cli_automation == 'true'
+    # D30 envelope stage 3: max two CLI jobs overlap native-stt's single job
+    # (3 concurrent jobs, at most 2 macOS).
+    needs: [classify, agent-tests, client-tests]
+    if: always() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.cli_automation == 'true'
     strategy:
       fail-fast: false
+      # D30 hosting envelope: cap the full-matrix fan-out (at most four OS
+      # matrix jobs and two macOS jobs across the full matrix; see the ordering
+      # constraint on sanad-dev-platforms below).
+      max-parallel: 2
       matrix:
         # `ubuntu-24.04-arm` proves the Agent compiles and answers as a native
         # arm64 executable on the same runner family the release matrix uses for
         # the official Linux arm64 artifact.
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-26, windows-2025]
+        os: ${{ fromJSON(needs.classify.outputs.full == 'true' && '["ubuntu-24.04","ubuntu-24.04-arm","macos-26","windows-2025"]' || '["ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     env:
@@ -634,17 +728,20 @@ jobs:
 
   native-stt:
     name: Native dictation (${{ matrix.os }})
-    needs: classify
-    if: needs.classify.outputs.native_stt == 'true'
+    needs: [classify, agent-tests, client-tests]
+    if: always() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.native_stt == 'true'
     strategy:
       fail-fast: false
+      # This is the only matrix with two macOS runners; one at a time keeps the
+      # full matrix within D30's two concurrent macOS jobs.
+      max-parallel: 1
       matrix:
         # `macos-15-intel` is the only genuine Intel evidence: cross-building
         # x86_64 on Apple Silicon would produce an untested slice, so the Intel
         # slice is compiled, loaded, and staged on Intel hardware. The arm64
         # Linux lane builds on its own CPU for the same reason, and the release
         # matrix publishes exactly the slices proven here.
-        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-26, macos-15-intel, windows-2025]
+        os: ${{ fromJSON(needs.classify.outputs.full == 'true' && '["ubuntu-24.04","ubuntu-24.04-arm","macos-26","macos-15-intel","windows-2025"]' || '["ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     env:
@@ -892,8 +989,8 @@ jobs:
 
   client-analyze:
     name: Analyze client
-    needs: classify
-    if: needs.classify.outputs.client_analyze == 'true'
+    needs: [classify, history]
+    if: always() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.client_analyze == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -907,12 +1004,13 @@ jobs:
 
   client-tests:
     name: Test client (${{ matrix.shard }}/4)
-    needs: classify
-    if: needs.classify.outputs.client_tests == 'true'
+    needs: [classify, agent-checks, client-analyze, sensitive-review, supervisor-skill]
+    if: always() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.client_tests == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         shard: [1, 2, 3, 4]
     env:
@@ -948,8 +1046,10 @@ jobs:
 
   client-web:
     name: Web startup composition
-    needs: classify
-    if: needs.classify.outputs.client_web == 'true'
+    # D30 envelope stage 4: sanad-dev, client-web, docs, and release-security
+    # run four-wide after the OS matrices (at most one macOS job).
+    needs: [classify, cli-automation, native-stt]
+    if: always() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.client_web == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -969,12 +1069,16 @@ jobs:
 
   sanad-dev-platforms:
     name: sanad-dev bootstrap (${{ matrix.os }})
-    needs: classify
-    if: needs.classify.outputs.sanad_dev == 'true'
+    # Full-matrix ordering: this lane waits for the CLI matrix so the two lanes
+    # that carry macOS jobs never overlap beyond D30's two macOS jobs and at
+    # most four concurrent full-matrix jobs.
+    needs: [classify, cli-automation, native-stt]
+    if: always() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.sanad_dev == 'true' && (needs.cli-automation.result == 'success' || needs.cli-automation.result == 'skipped')
     strategy:
       fail-fast: false
+      max-parallel: 1
       matrix:
-        os: [ubuntu-24.04, macos-26, windows-2025]
+        os: ${{ fromJSON(needs.classify.outputs.full == 'true' && '["ubuntu-24.04","macos-26","windows-2025"]' || '["ubuntu-24.04"]') }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -1007,17 +1111,28 @@ jobs:
 
   docs-governance:
     name: Validate docs and governance
-    needs: classify
-    if: needs.classify.outputs.docs_governance == 'true'
+    needs: [classify, cli-automation, native-stt]
+    if: always() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.docs_governance == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
+        with:
+          # The archived-gate guard needs the pull-request base commit, like
+          # the classify and history jobs.
+          fetch-depth: 0
       - name: Validate community manifests and skills
         run: ruby scripts/community/validate_governance.rb
       - name: Validate unique active plan numbers
         run: |
           ruby scripts/ci/check_plan_numbers.rb
           scripts/ci/test_plan_numbers.sh
+      - name: Validate closed gates in archived plans
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          ruby scripts/ci/check_done_gates.rb
+          scripts/ci/test_done_gates.sh
       - name: Validate tracked VS Code configuration
         run: |
           test "$(git ls-files '.vscode/*.json' | sort)" = $'.vscode/extensions.json\n.vscode/launch.json\n.vscode/tasks.json'
@@ -1031,8 +1146,8 @@ jobs:
 
   release-security:
     name: Validate release and security boundaries
-    needs: classify
-    if: needs.classify.outputs.release_security == 'true'
+    needs: [classify, cli-automation, native-stt]
+    if: always() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.release_security == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
@@ -1055,6 +1170,10 @@ jobs:
           # or that sits on a job the timer never starts.
           scripts/ci/check_workflow_fork_guards.rb
           scripts/ci/test_workflow_fork_guards.sh
+          scripts/ci/test_pr_label_check.sh
+          scripts/ci/test_platform_paths.sh
+          scripts/ci/test_release_macos_gate.sh
+          scripts/ci/test_hosting_envelope.rb
           ! grep -E 'WINDOWS_SIGNING_PFX|Prepared Authenticode|Authenticode verification' \
             .github/workflows/release.yml scripts/install.ps1 client/release/windows/release.ps1
           grep -F 'environment: release-publication' .github/workflows/release.yml
@@ -1159,6 +1278,7 @@ jobs:
           scripts/release/test_deploy_production_asset.sh
           scripts/release/test_verify_metadata_release_diff.sh
           scripts/release/test_promote_release_candidate.sh
+          scripts/release/test_store_dispatch_step.sh
           grep -F -- '--draft' .github/workflows/release.yml
           grep -F 'release-manifest-rc.json' release/release-contract.json
           grep -F 'appcast-rc.xml' release/release-contract.json
@@ -1188,12 +1308,57 @@ jobs:
           fi
           # Store publication is dispatched, never run inside the release workflow,
           # because the release workflow's completion is what the announcement and
-          # the surface verifier wait for. The dispatch shares the Production Web
-          # deploy's gate, so both start at the same instant.
+          # the surface verifier wait for. The dispatch shares the publication
+          # prerequisites and parallel start with the Production Web deploy; it
+          # adds the already-resolved `candidate` job so it can name the run that
+          # holds the store binaries.
           grep -F 'name: Dispatch Stable store publication' .github/workflows/release.yml
           grep -F 'gh workflow run release-stores.yml' .github/workflows/release.yml
           grep -F -- "--ref \"\$RELEASE_TAG\"" .github/workflows/release.yml
-          test "$(grep -Fc 'needs: [validate, publish, client-download-aliases]' .github/workflows/release.yml)" -ge 2
+          ruby -ryaml - <<'RUBY'
+            release = YAML.load_file(".github/workflows/release.yml")
+            jobs = release.fetch("jobs")
+            shared = %w[validate publish client-download-aliases]
+            abort("production-assets dependencies drifted") unless Array(jobs.dig("production-assets", "needs")) == shared
+            store = jobs.fetch("store-publication-dispatch")
+            unless Array(store["needs"]) == shared + ["candidate"]
+              abort("missing candidate dependency for store-publication-dispatch")
+            end
+            opener = 36.chr + 123.chr * 2
+            closer = 125.chr * 2
+            expected_gate = opener + " always() && !cancelled() && needs.client-download-aliases.result == 'success' && needs.validate.outputs.channel == 'stable' && (vars.RELEASE_PLAY_PUBLICATION == 'enabled' || vars.RELEASE_APPSTORE_PUBLICATION == 'enabled') " + closer
+            gate = store["if"].to_s.gsub(/\s+/, " ").strip
+            abort("store-publication-dispatch gate drifted") unless gate == expected_gate
+            step = Array(store["steps"]).find { |s| s["name"] == "Dispatch the store workflow at the released tag" }
+            abort("store dispatch step missing") unless step
+            env = step.fetch("env")
+            {
+              "CANDIDATE_MODE" => "needs.candidate.outputs.mode",
+              "CANDIDATE_RUN_ID" => "needs.candidate.outputs.candidate_run_id",
+              "TAG_RUN_ID" => "github.run_id"
+            }.each do |key, context|
+              expected = opener + " " + context + " " + closer
+              abort("#{key} env drifted") unless env[key] == expected
+            end
+            run = step["run"].to_s
+            abort("store dispatch must pass the released tag ref") unless run.include?('--ref "$RELEASE_TAG"')
+            abort("store dispatch must pass the selected run id") unless run.include?('-f release_run_id="$artifact_run_id"')
+            abort("store dispatch must gate on promote mode") unless run.include?('if [[ "$CANDIDATE_MODE" == promote ]]; then')
+            abort("store dispatch must require a positive-integer candidate run id") unless run.include?('[[ "$CANDIDATE_RUN_ID" =~ ^[1-9][0-9]*$ ]]')
+            identity = Array(YAML.load_file(".github/workflows/release-stores.yml").dig("jobs", "resolve", "steps")).find { |s| s["id"] == "identity" }
+            abort("release-stores.yml resolve identity step missing") unless identity
+            resolve = identity["run"].to_s.lines.map(&:strip).join("\n")
+            expected_resolve = [
+              %q{run_sha="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RELEASE_RUN_ID" --jq '.head_sha')"},
+              %q{tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq '.sha')"},
+              %q{if [[ "$run_sha" != "$tag_sha" ]]; then},
+              %q{echo "::error::Release run $RELEASE_RUN_ID built $run_sha, not $tag ($tag_sha)."},
+              %q{exit 1},
+              %q{fi}
+            ].join("\n")
+            abort("release-stores.yml missing SHA binding guard") unless resolve.include?(expected_resolve)
+            puts "Store dispatch and release-store run binding checks passed."
+          RUBY
           grep -F 'vars.RELEASE_PLAY_PUBLICATION' .github/workflows/release-stores.yml
           grep -F 'vars.RELEASE_APPSTORE_PUBLICATION' .github/workflows/release-stores.yml
           grep -F 'uses: ./.github/workflows/play-upload.yml' .github/workflows/release-stores.yml
@@ -1308,10 +1473,29 @@ jobs:
             "$RUNNER_TEMP/gitleaks" detect --source . --config .gitleaks.toml --redact --no-banner
           fi
 
+  # The daily full run includes the complete macOS suite on the scheduled
+  # run's exact commit: calling the workflow as a reusable job binds it to
+  # `github.sha` (no detached dispatch that could pick up a newer `main`) and
+  # places its result inside `All required checks pass`. The job is
+  # canonical-repository only so a fork's timer never runs the suite.
+  macos-full-suite:
+    name: macOS full suite on schedule
+    # D30 envelope stage 5: run only after every CI lane (including its macOS
+    # lanes) has finished, so the called suite's two macOS jobs never overlap
+    # CI work. The schedule condition remains canonical-repository only.
+    needs: [sanad-dev-platforms, client-web, docs-governance, release-security]
+    if: github.repository == 'EastStarAI/sanad-agent' && github.event_name == 'schedule'
+    permissions:
+      contents: read
+      pull-requests: read
+    uses: ./.github/workflows/macos-full-suite.yml
+
   sensitive-review:
     name: Verify protected review labels
-    needs: classify
+    needs: [classify, history]
+    if: always() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent')
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: read
       pull-requests: read
@@ -1368,9 +1552,10 @@ jobs:
 
   all-required:
     name: All required checks pass
-    if: always()
-    needs: [classify, history, agent-checks, agent-tests, supervisor-skill, cli-automation, native-stt, client-analyze, client-tests, client-web, sanad-dev-platforms, docs-governance, release-security, sensitive-review]
+    if: always() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent')
+    needs: [classify, history, agent-checks, agent-tests, supervisor-skill, cli-automation, native-stt, client-analyze, client-tests, client-web, sanad-dev-platforms, docs-governance, release-security, sensitive-review, macos-full-suite]
     runs-on: ubuntu-24.04
+    timeout-minutes: 5
     steps:
       - env:
           CLASSIFY: ${{ needs.classify.result }}
@@ -1387,6 +1572,8 @@ jobs:
           DOCS: ${{ needs.docs-governance.result }}
           RELEASE_SECURITY: ${{ needs.release-security.result }}
           SENSITIVE_REVIEW: ${{ needs.sensitive-review.result }}
+          MACOS_FULL_SUITE: ${{ needs.macos-full-suite.result }}
+          EVENT_NAME: ${{ github.event_name }}
           # What the classifier required, lane for lane, in the same order as the
           # results below: a lane it required must have succeeded, not skipped.
           REQUIRED: >-
@@ -1411,3 +1598,13 @@ jobs:
             esac
           done
           test "$SENSITIVE_REVIEW" = success
+          # The daily scheduled run requires the complete macOS suite on this
+          # exact commit; every other event skips that scheduled-only job.
+          if [[ "$EVENT_NAME" == schedule ]]; then
+            if [[ "$MACOS_FULL_SUITE" != success ]]; then
+              echo "::error::The daily macOS full suite did not succeed (${MACOS_FULL_SUITE:-missing})."
+              exit 1
+            fi
+          else
+            test "$MACOS_FULL_SUITE" = skipped
+          fi

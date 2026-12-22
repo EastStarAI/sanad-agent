@@ -20,18 +20,6 @@ class ModelSnapshotAcceptanceToken {
   final int authorityVersion;
 }
 
-/// A catalog read accepted through the owner together with the exact slot
-/// generation token that must still be current after a list fallback awaits.
-class ModelSnapshotCatalogAcceptance {
-  const ModelSnapshotCatalogAcceptance({
-    required this.snapshot,
-    required this.token,
-  });
-
-  final ModelCacheSnapshotDto snapshot;
-  final ModelSnapshotAcceptanceToken token;
-}
-
 /// Transport provenance shared by a `model.snapshot` future result and its
 /// stream publication.
 class SnapshotTransportProvenance {
@@ -135,6 +123,11 @@ class ProviderModelSnapshotSlot {
   String? modelId;
   String? targetKey;
   String? bindingKey;
+
+  /// Transport binding key carried by the actual response or stream
+  /// publication that produced the currently accepted authority. `null` while
+  /// authority came from a legacy wrapper without wire provenance.
+  String? acceptedTransportKey;
   int bindingOrdinal = 0;
   int bindingEpoch = 0;
   int pendingLookups = 0;

@@ -25,6 +25,7 @@ import 'package:sanad_client/features/devices/presentation/bloc/device_state.dar
 import 'package:sanad_client/features/devices/presentation/bloc/gateway_connection_cubit.dart';
 import 'package:sanad_client/features/home/presentation/keyboard_dismiss_wiring.dart';
 import 'package:sanad_client/features/home/presentation/screens/home_screen.dart';
+import 'package:sanad_client/features/home/presentation/widgets/home_shell_scaffold.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_readiness_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
@@ -301,6 +302,60 @@ void main() {
     expect(channelCalls.where((MethodCall call) => call.method == 'update'), hasLength(updateCount));
     expect(tester.takeException(), isNull);
   }, variant: ios);
+
+  group('the side drawer never brings the mobile keyboard back', () {
+    Future<FocusNode> pumpShell(WidgetTester tester) async {
+      final focusNode = FocusNode();
+      addTearDown(focusNode.dispose);
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: kSupportedLocales,
+          home: HomeShellScaffold(
+            showMenuButton: true,
+            drawer: const Drawer(child: SizedBox()),
+            body: Center(child: TextField(key: const Key('composer_field'), focusNode: focusNode)),
+          ),
+        ),
+      );
+      await tester.tap(find.byKey(const Key('composer_field')));
+      await tester.pump();
+      expect(focusNode.hasFocus, isTrue);
+      tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+      await tester.pump();
+      return focusNode;
+    }
+
+    testWidgets('opened by its button', (tester) async {
+      final focusNode = await pumpShell(tester);
+
+      await tester.tap(find.byKey(const Key('nav_menu_btn')));
+      await tester.pumpAndSettle();
+      expect(focusNode.hasFocus, isFalse, reason: 'the drawer takes focus while it is open');
+
+      await tester.tapAt(const Offset(370, 400));
+      await tester.pumpAndSettle();
+      expect(focusNode.hasFocus, isFalse, reason: 'only an explicit composer tap raises the IME again (#488)');
+      expect(tester.testTextInput.hasAnyClients, isFalse);
+    });
+
+    testWidgets('opened by an edge swipe', (tester) async {
+      final focusNode = await pumpShell(tester);
+
+      await tester.dragFrom(const Offset(2, 400), const Offset(360, 0));
+      await tester.pumpAndSettle();
+      expect(focusNode.hasFocus, isFalse, reason: 'the drawer takes focus at drag start');
+
+      await tester.tapAt(const Offset(370, 400));
+      await tester.pumpAndSettle();
+      expect(focusNode.hasFocus, isFalse, reason: 'only an explicit composer tap raises the IME again (#488)');
+      expect(tester.testTextInput.hasAnyClients, isFalse);
+    });
+  });
+
 }
 
 class _InertDeviceClient implements DeviceClient {

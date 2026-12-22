@@ -217,7 +217,9 @@ class _ConversationBottomActionsState extends State<ConversationBottomActions> {
               builder: (context, usageState) {
                 final theme = Theme.of(context);
                 final deviceId = widget.activeAgent?.id ?? getIt<ProviderUsageCubit>().localDeviceId;
-                final providerDisplayNames = usageState.displayNamesFor(deviceId);
+                final logicalDeviceKey =
+                    widget.activeAgent?.canonicalDeviceKey ?? getIt<ProviderUsageCubit>().localDeviceId;
+                final providerDisplayNames = usageState.displayNamesFor(logicalDeviceKey);
                 final activeProviderId = _activeProviderId(selectedSession);
                 double? progress;
                 Color? progressColor;

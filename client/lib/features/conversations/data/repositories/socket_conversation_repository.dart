@@ -17,6 +17,7 @@ import 'package:sanad_client/features/conversations/domain/models/slash_command_
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
@@ -27,6 +28,7 @@ class SocketConversationRepository
     implements
         ConversationRepository,
         ConversationResynchronizationSource,
+        ConversationDeviceReadinessSource,
         ConversationOpenHistoryRefreshSource,
         AttachmentSendRepository,
         AttachmentReplayRepository {
@@ -41,6 +43,15 @@ class SocketConversationRepository
       return (registry as ConversationResynchronizationSource).resynchronizations;
     }
     return const Stream<DeviceConfig>.empty();
+  }
+
+  @override
+  bool isDeviceReadyForRefresh(DeviceConfig agent) {
+    final registry = _clientRegistry;
+    final client = registry is ConversationClientLookupSource
+        ? (registry as ConversationClientLookupSource).existingConversationClientForAgentId(agent.id)
+        : _clientFor(agent);
+    return client != null && client.config.isOnline && client.isConnected;
   }
 
   @override
@@ -90,6 +101,15 @@ class SocketConversationRepository
 
   @override
   Stream<StopDraftRecovery> watchStopRecoveries(DeviceConfig agent) => _clientFor(agent).stopRecoveries;
+
+  @override
+  Stream<StopRecoveryHistorySnapshot> watchStopRecoveryHistory(DeviceConfig agent) =>
+      _clientFor(agent).stopRecoveryHistory;
+
+  @override
+  Stream<PendingSteerSendNowResult> watchPendingSteerSendNowResults(
+    DeviceConfig agent,
+  ) => _clientFor(agent).pendingSteerSendNowResults;
 
   @override
   Stream<Map<String, SessionAttentionState>> watchAttentionStates(
@@ -209,6 +229,7 @@ class SocketConversationRepository
     required List<Map<String, dynamic>> attachments,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
     SendLatencyStamp? sendStamp,
+    void Function(int fileIndex, double progress)? onAttachmentUploadProgress,
   }) {
     final client = _clientFor(agent);
     if (client is! AttachmentSendClient) {
@@ -225,6 +246,7 @@ class SocketConversationRepository
       attachments: attachments,
       intent: intent,
       sendStamp: sendStamp,
+      onAttachmentUploadProgress: onAttachmentUploadProgress,
     );
   }
 
@@ -250,7 +272,26 @@ class SocketConversationRepository
     DeviceConfig agent, {
     required String requestId,
     required String sessionId,
-  }) => _clientFor(agent).cancelPendingSteer(requestId: requestId, sessionId: sessionId);
+    String? commandRequestId,
+    String? recoveryOwnerToken,
+  }) => _clientFor(agent).cancelPendingSteer(
+    requestId: requestId,
+    sessionId: sessionId,
+    commandRequestId: commandRequestId,
+    recoveryOwnerToken: recoveryOwnerToken,
+  );
+
+  @override
+  Future<String?> sendPendingSteerNow(
+    DeviceConfig agent, {
+    required String sessionId,
+    required String messageId,
+    required String requestId,
+  }) => _clientFor(agent).sendPendingSteerNow(
+    sessionId: sessionId,
+    messageId: messageId,
+    requestId: requestId,
+  );
 
   @override
   Future<String?> stop(
@@ -279,7 +320,7 @@ class SocketConversationRepository
   );
 
   @override
-  Future<void> acknowledgeStopRecovery(
+  Future<bool> acknowledgeStopRecovery(
     DeviceConfig agent, {
     required String sessionId,
     required String stopRequestId,
@@ -307,6 +348,7 @@ class SocketConversationRepository
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) => _clientFor(agent).replayTurn(
     sessionId: sessionId,
     targetRequestId: targetRequestId,
@@ -320,6 +362,7 @@ class SocketConversationRepository
     thinkingMode: thinkingMode,
     confirmedReplayUnsafe: confirmedReplayUnsafe,
     confirmedDropSteers: confirmedDropSteers,
+    requireLatestRoot: requireLatestRoot,
   );
 
   @override
@@ -338,6 +381,7 @@ class SocketConversationRepository
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) {
     final client = _clientFor(agent);
     if (client is! AttachmentReplayClient) {
@@ -363,6 +407,7 @@ class SocketConversationRepository
       thinkingMode: thinkingMode,
       confirmedReplayUnsafe: confirmedReplayUnsafe,
       confirmedDropSteers: confirmedDropSteers,
+      requireLatestRoot: requireLatestRoot,
     );
   }
 

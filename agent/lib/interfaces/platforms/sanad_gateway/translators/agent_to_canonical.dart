@@ -6,6 +6,7 @@ import '../../../../evolution/db/message_history_identity.dart';
 import '../../../models/gateway_event.dart';
 import '../../../wire_instant.dart';
 import '../protocol/canonical_events.dart';
+import '../protocol/failed_turn_event_projection.dart';
 
 /// Translates Sanad Agent GatewayResponses to Canonical Protocol events.
 class AgentToCanonical {
@@ -57,6 +58,8 @@ class AgentToCanonical {
         'metadata': ?metadata,
         if (metadata?['request_id'] != null)
           'request_id': metadata?['request_id'],
+        if (metadata?['history_revision'] != null)
+          'history_revision': metadata?['history_revision'],
         ...MessageHistoryIdentity.wireFields(response.message),
       };
     } else if (response.isToolUse) {
@@ -130,6 +133,20 @@ class AgentToCanonical {
         if (terminalMetadata?['cleanup_outcome'] != null)
           'cleanup_outcome': terminalMetadata!['cleanup_outcome'],
       };
+    } else if (MessageHistoryIdentity.isDisplayOnlyFailedTurn(
+      response.message,
+    )) {
+      type = CanonicalEventTypes.failedTurn;
+      final identity = MessageHistoryIdentity.read(response.message);
+      payload = FailedTurnEventProjection.payload(
+        message: response.message,
+        id: identity.messageId.isNotEmpty
+            ? identity.messageId
+            : 'failed_turn_${DateTime.now().millisecondsSinceEpoch}',
+        requestId: response.requestId,
+        runId: response.runId,
+        turnId: response.turnId,
+      );
     } else if (response.isComplete) {
       type = CanonicalEventTypes.finalAnswer;
       payload = {

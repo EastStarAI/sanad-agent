@@ -9,9 +9,7 @@ import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/core/models/user_attachment.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
-import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
-import 'package:sanad_agent/evolution/db/session_history_revision_repository.dart';
 import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
@@ -25,7 +23,6 @@ void main() {
   late AgentStateDatabase state;
   late SessionManager sessions;
   late PersistedRuntimeStateRepository runtime;
-  late CompactionBoundaryRepository compactionBoundaries;
   late AttachmentStore attachmentStore;
   late Directory tempHomeDir;
   late _RecordingOrchestrator orchestrator;
@@ -39,10 +36,6 @@ void main() {
     getIt.registerSingleton<AgentStateDatabase>(state);
     sessions = SessionManager();
     runtime = PersistedRuntimeStateRepository.fromState(state);
-    compactionBoundaries = CompactionBoundaryRepository(
-      state,
-      SessionHistoryRevisionRepository(state),
-    );
     tempHomeDir = Directory.systemTemp.createTempSync('replay_att_test_');
     attachmentStore = AttachmentStore(state, stateHome: tempHomeDir.path);
     orchestrator = _RecordingOrchestrator();
@@ -50,7 +43,6 @@ void main() {
       orchestrator: orchestrator,
       sessionManager: sessions,
       persistedState: runtime,
-      compactionBoundaries: compactionBoundaries,
       bridge: _EnvelopeBridge(),
       attachmentStore: attachmentStore,
       idleWaitTimeout: const Duration(milliseconds: 80),
@@ -117,6 +109,7 @@ void main() {
     List<Map<String, dynamic>>? attachmentEdits,
     bool confirmed = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
     String? providerInstanceId,
     String? modelId,
     String? thinkingMode,
@@ -138,6 +131,7 @@ void main() {
         'attachment_edits': ?attachmentEdits,
         'confirmed_replay_unsafe': confirmed,
         'confirmed_drop_steers': confirmedDropSteers,
+        if (requireLatestRoot) 'require_latest_root': true,
         'provider_instance_id': ?providerInstanceId,
         'model_id': ?modelId,
         'thinking_mode': ?thinkingMode,
@@ -163,7 +157,7 @@ void main() {
     expect(sessions.getMessages(sessionId), hasLength(1));
   });
 
-  test('compacted targets are rejected before Stop or mutation', () async {
+  test('compacted targets replay after idle and drop the compaction', () async {
     sessions.saveSessionHistory(sessionId, [
       Message(
         role: MessageRole.user,
@@ -181,8 +175,10 @@ void main() {
     _insertCompletedCompaction(
       state,
       sessionId: sessionId,
-      sourceRowId: rows.first['id'] as int,
-      tailRowId: rows.last['id'] as int,
+      sourceStartRowId: rows.first['id'] as int,
+      sourceEndRowId: rows.first['id'] as int,
+      tailStartRowId: rows.last['id'] as int,
+      tailEndRowId: rows.last['id'] as int,
     );
     final envelopes = <Map<String, dynamic>>[];
 
@@ -196,13 +192,155 @@ void main() {
       (envelope) async => envelopes.add(envelope),
     );
 
+    expect(envelopes.single['payload']['outcome'], 'accepted');
+    expect(orchestrator.stopCount, 1);
+    expect(orchestrator.events, hasLength(1));
     expect(
-      envelopes.single['payload']['outcome'],
-      'target_precedes_compaction',
+      sessions.getMessages(sessionId).map((message) => message.content),
+      ['compact this'],
     );
+    final retained = state.db.select(
+      'SELECT status, superseded_by_turn_id FROM session_compaction_operations WHERE session_id = ?',
+      [sessionId],
+    );
+    expect(retained, hasLength(1));
+    expect(retained.single['status'], 'completed');
+    expect(retained.single['superseded_by_turn_id'], isNotNull);
+    expect(sessions.getSession(sessionId)!.historyRevision, 2);
+  });
+
+  test('older root target replays after idle and supersedes newer turns', () async {
+    sessions.saveSessionHistory(sessionId, [
+      Message(
+        role: MessageRole.user,
+        content: 'first',
+        metadata: const {'request_id': 'root-1'},
+      ),
+      Message(role: MessageRole.assistant, content: 'first answer'),
+      Message(
+        role: MessageRole.user,
+        content: 'second',
+        metadata: const {'request_id': 'root-2'},
+      ),
+    ]);
+    final stored = sessions.getMessages(sessionId);
+    final target = stored.first;
+    final envelopes = <Map<String, dynamic>>[];
+
+    await handler.handle(
+      command(
+        requestId: 'replacement-older',
+        targetRequestId: 'root-1',
+        targetMessageId: target.metadata?['message_id']?.toString(),
+        targetTurnId: target.metadata?['turn_id']?.toString(),
+      ),
+      (envelope) async => envelopes.add(envelope),
+    );
+
+    expect(envelopes.single['payload']['outcome'], 'accepted');
+    expect(orchestrator.stopCount, 1);
+    expect(orchestrator.events, hasLength(1));
+    expect(
+      sessions.getMessages(sessionId).map((message) => message.content),
+      ['first'],
+    );
+    expect(
+      sessions.getMessages(sessionId, includeSuperseded: true),
+      hasLength(4),
+    );
+    expect(sessions.getSession(sessionId)!.historyRevision, 2);
+  });
+
+  test(
+    'stale failed-card retry is rejected after a revision retry when a newer '
+    'root committed',
+    () async {
+      sessions.saveSessionHistory(sessionId, [
+        Message(
+          role: MessageRole.user,
+          content: 'first',
+          metadata: const {'request_id': 'root-1'},
+        ),
+        Message(role: MessageRole.assistant, content: 'first answer'),
+        Message(
+          role: MessageRole.user,
+          content: 'newer',
+          metadata: const {'request_id': 'root-2'},
+        ),
+        Message(role: MessageRole.assistant, content: 'newer answer'),
+      ]);
+      final target = sessions.getMessages(sessionId).first;
+      final envelopes = <Map<String, dynamic>>[];
+
+      await handler.handle(
+        command(
+          requestId: 'stale-retry-1',
+          targetRequestId: 'root-1',
+          targetMessageId: target.metadata?['message_id']?.toString(),
+          targetTurnId: target.metadata?['turn_id']?.toString(),
+          expectedHistoryRevision: 0,
+          requireLatestRoot: true,
+        ),
+        (envelope) async => envelopes.add(envelope),
+      );
+      expect(
+        envelopes.single['payload']['outcome'],
+        'history_revision_mismatch',
+      );
+      expect(envelopes.single['payload']['history_revision'], 1);
+      expect(orchestrator.stopCount, 0);
+
+      final retryEnvelopes = <Map<String, dynamic>>[];
+      await handler.handle(
+        command(
+          requestId: 'stale-retry-2',
+          targetRequestId: 'root-1',
+          targetMessageId: target.metadata?['message_id']?.toString(),
+          targetTurnId: target.metadata?['turn_id']?.toString(),
+          expectedHistoryRevision: 1,
+          requireLatestRoot: true,
+        ),
+        (envelope) async => retryEnvelopes.add(envelope),
+      );
+      expect(retryEnvelopes.single['payload']['outcome'], 'not_latest_turn');
+      expect(orchestrator.stopCount, 0);
+      expect(orchestrator.events, isEmpty);
+      expect(sessions.getMessages(sessionId), hasLength(4));
+      expect(sessions.getSession(sessionId)!.historyRevision, 1);
+    },
+  );
+
+  test('mismatched target message identity is rejected without mutation', () async {
+    sessions.saveSessionHistory(sessionId, [
+      Message(
+        role: MessageRole.user,
+        content: 'first',
+        metadata: const {'request_id': 'root-1'},
+      ),
+      Message(role: MessageRole.assistant, content: 'first answer'),
+      Message(
+        role: MessageRole.user,
+        content: 'second',
+        metadata: const {'request_id': 'root-2'},
+      ),
+    ]);
+    final stored = sessions.getMessages(sessionId);
+    final envelopes = <Map<String, dynamic>>[];
+
+    await handler.handle(
+      command(
+        requestId: 'replacement-mismatch',
+        targetRequestId: 'root-1',
+        targetMessageId: stored.last.metadata?['message_id']?.toString(),
+        targetTurnId: stored.first.metadata?['turn_id']?.toString(),
+      ),
+      (envelope) async => envelopes.add(envelope),
+    );
+
+    expect(envelopes.single['payload']['outcome'], 'turn_boundary_not_found');
     expect(orchestrator.stopCount, 0);
     expect(orchestrator.events, isEmpty);
-    expect(sessions.getMessages(sessionId), hasLength(2));
+    expect(sessions.getMessages(sessionId), hasLength(3));
     expect(sessions.getSession(sessionId)!.historyRevision, 1);
   });
 
@@ -1181,8 +1319,10 @@ void main() {
 void _insertCompletedCompaction(
   AgentStateDatabase state, {
   required String sessionId,
-  required int sourceRowId,
-  required int tailRowId,
+  required int sourceStartRowId,
+  required int sourceEndRowId,
+  required int tailStartRowId,
+  required int tailEndRowId,
 }) {
   state.db.execute(
     '''
@@ -1205,10 +1345,10 @@ void _insertCompletedCompaction(
       'manual',
       'completed',
       1,
-      sourceRowId,
-      sourceRowId,
-      tailRowId,
-      tailRowId,
+      sourceStartRowId,
+      sourceEndRowId,
+      tailStartRowId,
+      tailEndRowId,
       'provider',
       'model',
       'template',

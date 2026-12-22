@@ -27,10 +27,15 @@ class ProviderModelSnapshotScheduler {
   final Map<String, _RawFlight> _rawFlights = {};
   final Map<String, _EnsureFlight> _ensureFlights = {};
   final Map<String, _PendingFollowUp> _pendingFollowUps = {};
+  final Set<String> _onlineRetrySlots = {};
   int _rawSequence = 0;
   int _requestOrdinal = 0;
 
   bool get _closed => _isClosed();
+
+  void noteDeviceCameOnline(String logicalKey) {
+    _onlineRetrySlots.add(logicalKey);
+  }
 
   int get clientStartSequence {
     try {
@@ -50,14 +55,70 @@ class ProviderModelSnapshotScheduler {
     return _cache.localDeviceId;
   }
 
-  String rowDeviceIdFor(DeviceConfig? agent) => agent?.id ?? _cache.localDeviceId;
+  /// Side-effect-free current transport binding identity, distinguished from
+  /// a lookup failure. A client that returns `null` does not model transport
+  /// binding provenance (legacy no-key support).
+  ({bool ok, String? key}) _currentBindingKey(DeviceConfig? agent) {
+    try {
+      return (ok: true, key: _client.modelSnapshotCurrentBindingKey(agent: agent));
+    } on NoSuchMethodError {
+      return (ok: true, key: null);
+    } on UnimplementedError {
+      return (ok: true, key: null);
+    } catch (_) {
+      return (ok: false, key: null);
+    }
+  }
 
-  Future<String> _resolveBindingKey(DeviceConfig? agent) async {
+  /// Resolves the transport binding for a dispatch, distinguishing legacy
+  /// clients that do not implement binding keys (`''`) from a real lookup
+  /// failure (`null`).
+  Future<String?> _resolveBindingOrNull(DeviceConfig? agent) async {
     try {
       return await _client.modelSnapshotBindingKey(agent: agent);
-    } catch (_) {
+    } on NoSuchMethodError {
       return '';
+    } on UnimplementedError {
+      return '';
+    } catch (_) {
+      return null;
     }
+  }
+
+  /// Whether the slot's accepted snapshot authority was produced on the
+  /// current transport binding. Legacy authority with no wire transport key is
+  /// retained for compatibility. An unknown current lookup is not a change:
+  /// retain previously accepted authority without issuing a request, and never
+  /// treat the last dispatched binding as accepted evidence; a client without
+  /// binding support keeps the existing legacy path.
+  bool _authorityMatchesBinding(ProviderModelSnapshotSlot slot, DeviceConfig? agent) {
+    final accepted = slot.acceptedTransportKey;
+    if (accepted == null) return true;
+    final current = _currentBindingKey(agent);
+    if (!current.ok) return true;
+    if (current.key == null) return true;
+    return current.key == accepted;
+  }
+
+  /// Projects a pending binding lookup into loading when no accepted snapshot
+  /// can cover the pending state, so consumers never render the not-reported
+  /// state while a lookup is still outstanding.
+  void _beginBindingLookup(ProviderModelSnapshotSlot slot, {required bool projectLoading}) {
+    slot.pendingLookups += 1;
+    if (projectLoading) {
+      _cache.markLoading(slot, resetAuthoritative: false);
+    }
+  }
+
+  /// Clears loading left by a completed lookup that admitted no flight. An
+  /// active raw/ensure flight owns its loading state until it settles.
+  void _settleLookupLoading(ProviderModelSnapshotSlot slot) {
+    if (slot.pendingLookups > 0) return;
+    if (slot.activeRaw.isNotEmpty) return;
+    if (_ensureFlights.values.any((flight) => flight.logicalKey == slot.logicalKey && !flight.completed)) {
+      return;
+    }
+    _cache.clearLoading(slot);
   }
 
   bool hasActiveActivityForKey(String logicalKey) {
@@ -71,6 +132,7 @@ class ProviderModelSnapshotScheduler {
   }
 
   void onSlotInvalidated(String logicalKey) {
+    _onlineRetrySlots.remove(logicalKey);
     _ensureFlights.removeWhere((_, flight) => flight.logicalKey == logicalKey);
     _completeFollowUpsFor(logicalKey);
   }
@@ -92,17 +154,28 @@ class ProviderModelSnapshotScheduler {
     bool force = false,
   }) async {
     if (_closed) return null;
+    // An incomplete thinking pair is not a target: reject it before mutating
+    // the slot or dispatching a request. The catalog path still loads a
+    // snapshot without a route.
+    final normalizedProviderId = providerId?.trim();
+    final normalizedModelId = modelId?.trim();
+    if (normalizedProviderId == null ||
+        normalizedProviderId.isEmpty ||
+        normalizedModelId == null ||
+        normalizedModelId.isEmpty) {
+      return null;
+    }
     final logicalKey = logicalDeviceIdFor(agent);
-    final rowKey = rowDeviceIdFor(agent);
     final slot = _cache.obtainSlot(logicalKey, agent: agent);
-    final targetKey = '${providerId?.trim() ?? ''}|${modelId?.trim() ?? ''}';
+    final targetKey = '$normalizedProviderId|$normalizedModelId';
     final targetChanged = slot.targetKey != null && slot.targetKey != targetKey;
-    final fresh = _cache.isFresh(slot);
-    if (!force && !targetChanged && fresh) {
+    final bindingMismatch = slot.snapshotState.hasCatalogState && !_authorityMatchesBinding(slot, agent);
+    final fresh = !targetChanged && !bindingMismatch && _cache.isFresh(slot) && slot.snapshotState.snapshot != null;
+    if (!force && fresh) {
       // A catalog or external publication can populate the slot without a
       // thinking target. Register the admitted target/agent here so the next
       // route change and matching capability events observe this route, while
-      // keeping the fresh hit request-free.
+      // keeping the fresh hit request-free and free of connection work.
       slot.updateTarget(
         targetKey: targetKey,
         providerId: providerId,
@@ -111,8 +184,11 @@ class ProviderModelSnapshotScheduler {
       );
       return slot.snapshotState.snapshot;
     }
+    final onlineRetry = _onlineRetrySlots.remove(slot.logicalKey);
     if (!force &&
+        !onlineRetry &&
         !targetChanged &&
+        !bindingMismatch &&
         !slot.needsCapabilityRefresh &&
         !slot.snapshotState.isLoading &&
         slot.snapshotState.hasError) {
@@ -121,8 +197,14 @@ class ProviderModelSnapshotScheduler {
 
     if (targetChanged) {
       _cache.retireForTargetChange(slot, clientStartSequence);
-      _pendingFollowUpKeysCleanup(slot.logicalKey);
+      _completeFollowUpsFor(slot.logicalKey);
       _rawFlights.removeWhere((_, flight) => flight.logicalKey == slot.logicalKey);
+    } else if (bindingMismatch) {
+      // Authority produced under a different transport binding must not be
+      // shown or allowed to win for the current caller. Retire it so the
+      // current binding fetches once through the normal ordered path.
+      _cache.retireForBindingChange(slot, clientStartSequence);
+      _completeFollowUpsFor(slot.logicalKey);
     }
     slot.updateTarget(
       targetKey: targetKey,
@@ -134,12 +216,13 @@ class ProviderModelSnapshotScheduler {
     final invalidationEpoch = slot.invalidationEpoch;
     final capabilityEpoch = slot.capabilityEpoch;
     final ordinal = ++_requestOrdinal;
-    slot.pendingLookups += 1;
-    String bindingKey;
+    _beginBindingLookup(
+      slot,
+      projectLoading: slot.snapshotState.snapshot == null || targetChanged,
+    );
+    String? bindingKey;
     try {
-      bindingKey = await _resolveBindingKey(agent);
-    } catch (_) {
-      bindingKey = '';
+      bindingKey = await _resolveBindingOrNull(agent);
     } finally {
       slot.pendingLookups -= 1;
     }
@@ -148,9 +231,19 @@ class ProviderModelSnapshotScheduler {
         slot.invalidationEpoch != invalidationEpoch ||
         slot.capabilityEpoch != capabilityEpoch ||
         slot.targetKey != targetKey) {
+      _settleLookupLoading(slot);
       return null;
     }
-    if (!_cache.applyBinding(slot, bindingKey, ordinal)) return null;
+    if (bindingKey == null) {
+      // Lookup failure is not no-key support: never install `''` over a known
+      // binding or treat unknown evidence as another caller's binding.
+      _settleLookupLoading(slot);
+      return null;
+    }
+    if (!_cache.applyBinding(slot, bindingKey, ordinal)) {
+      _settleLookupLoading(slot);
+      return null;
+    }
 
     final flightKey = '${slot.logicalKey}|$targetKey|$bindingKey';
     final existingFlight = _ensureFlights[flightKey];
@@ -163,7 +256,6 @@ class ProviderModelSnapshotScheduler {
         existingFlight,
         flightKey: flightKey,
         agent: agent,
-        rowKey: rowKey,
         providerId: providerId,
         modelId: modelId,
       );
@@ -172,7 +264,6 @@ class ProviderModelSnapshotScheduler {
       slot: slot,
       flightKey: flightKey,
       agent: agent,
-      rowKey: rowKey,
       providerId: providerId,
       modelId: modelId,
       targetKey: targetKey,
@@ -181,26 +272,44 @@ class ProviderModelSnapshotScheduler {
     );
   }
 
-  void _pendingFollowUpKeysCleanup(String logicalKey) {
-    _completeFollowUpsFor(logicalKey);
-  }
-
-  Future<ModelSnapshotCatalogAcceptance?> fetchAcceptedSnapshotForCatalog({
-    required DeviceConfig? agent,
-    required String rowKey,
+  /// Ensures one accepted snapshot for the display-name catalog without
+  /// inventing a thinking target or revalidating an existing snapshot for
+  /// freshness. Request admission is shared with ensure flights through the
+  /// binding-keyed raw flight map.
+  Future<ModelSnapshotAcceptanceToken?> ensureCatalogSnapshot({
+    DeviceConfig? agent,
+    bool force = false,
   }) async {
     if (_closed) return null;
     final logicalKey = logicalDeviceIdFor(agent);
     final slot = _cache.obtainSlot(logicalKey, agent: agent);
+    final authorityMatchesBinding = _authorityMatchesBinding(slot, agent);
+    if (!force &&
+        (slot.snapshotState.snapshot != null || slot.snapshotState.hasAuthoritativeDisplayNames) &&
+        (slot.snapshotState.snapshot == null || authorityMatchesBinding)) {
+      return _cache.currentTokenFor(slot);
+    }
+    final bindingMismatch = slot.snapshotState.hasCatalogState && !authorityMatchesBinding;
+    final onlineRetry = _onlineRetrySlots.remove(slot.logicalKey);
+    if (!force && !onlineRetry && !bindingMismatch) {
+      final targetless = slot.targetKey == null && slot.providerId == null && slot.modelId == null;
+      if (targetless && !slot.needsCapabilityRefresh && !slot.snapshotState.isLoading && slot.snapshotState.hasError) {
+        return null;
+      }
+    }
+    if (bindingMismatch) {
+      _cache.retireForBindingChange(slot, clientStartSequence);
+    }
     final invalidationEpoch = slot.invalidationEpoch;
     final capabilityEpoch = slot.capabilityEpoch;
     final ordinal = ++_requestOrdinal;
-    slot.pendingLookups += 1;
-    String bindingKey;
+    _beginBindingLookup(
+      slot,
+      projectLoading: slot.snapshotState.snapshot == null,
+    );
+    String? bindingKey;
     try {
-      bindingKey = await _resolveBindingKey(agent);
-    } catch (_) {
-      bindingKey = '';
+      bindingKey = await _resolveBindingOrNull(agent);
     } finally {
       slot.pendingLookups -= 1;
     }
@@ -208,35 +317,55 @@ class ProviderModelSnapshotScheduler {
         !identical(_cache.peekSlot(logicalKey), slot) ||
         slot.invalidationEpoch != invalidationEpoch ||
         slot.capabilityEpoch != capabilityEpoch) {
+      _settleLookupLoading(slot);
       return null;
     }
-    if (!_cache.applyBinding(slot, bindingKey, ordinal)) return null;
+    if (bindingKey == null) {
+      // Lookup failure is not no-key support: never install `''` over a known
+      // binding, never bless mismatched authority, and add no per-rebuild
+      // request.
+      _settleLookupLoading(slot);
+      return null;
+    }
+    if (!_cache.applyBinding(slot, bindingKey, ordinal)) {
+      _settleLookupLoading(slot);
+      return null;
+    }
+    if (!force && (slot.snapshotState.snapshot != null || slot.snapshotState.hasAuthoritativeDisplayNames)) {
+      _settleLookupLoading(slot);
+      return _cache.currentTokenFor(slot);
+    }
     final raw = await _requestRaw(
       slot: slot,
       agent: agent,
-      rowKey: rowKey,
       invalidationEpoch: invalidationEpoch,
       bindingEpoch: slot.bindingEpoch,
       capabilityEpoch: capabilityEpoch,
+      force: force,
     );
     if (raw == null) return null;
     final outcome = await raw.outcome;
-    if (outcome.snapshot == null || !outcome.accepted) return null;
-    final token = outcome.token ?? _cache.currentTokenFor(slot);
-    return ModelSnapshotCatalogAcceptance(snapshot: outcome.snapshot!, token: token);
+    if (_closed) return null;
+    if (outcome.snapshot != null && outcome.accepted) {
+      return outcome.token ?? _cache.currentTokenFor(slot);
+    }
+    if (outcome.error != null && raw.matchesEpochs(slot)) {
+      final recorded = _cache.recordFailure(slot, raw.dispatchOrder);
+      if (recorded) _onFailureRecorded?.call(slot);
+    }
+    return null;
   }
 
   Future<ModelCacheSnapshotDto?> _startEnsure({
     required ProviderModelSnapshotSlot slot,
     required String flightKey,
     required DeviceConfig? agent,
-    required String rowKey,
     required String? providerId,
     required String? modelId,
     required String targetKey,
     required String bindingKey,
     required bool resetAuthoritative,
-  }) {
+  }) async {
     if (_closed) return Future.value(null);
     final flight = _EnsureFlight(
       id: ++_rawSequence,
@@ -253,7 +382,6 @@ class ProviderModelSnapshotScheduler {
       flight: flight,
       slot: slot,
       agent: agent,
-      rowKey: rowKey,
       providerId: providerId,
       modelId: modelId,
     );
@@ -275,7 +403,6 @@ class ProviderModelSnapshotScheduler {
     required _EnsureFlight flight,
     required ProviderModelSnapshotSlot slot,
     required DeviceConfig? agent,
-    required String rowKey,
     required String? providerId,
     required String? modelId,
   }) async {
@@ -284,10 +411,10 @@ class ProviderModelSnapshotScheduler {
         final raw = await _requestRaw(
           slot: slot,
           agent: agent,
-          rowKey: rowKey,
           invalidationEpoch: flight.invalidationEpoch,
           bindingEpoch: flight.bindingEpoch,
           capabilityEpoch: flight.capabilityEpoch,
+          force: false,
         );
         if (raw == null) return null;
         final outcome = await raw.outcome;
@@ -323,10 +450,10 @@ class ProviderModelSnapshotScheduler {
   Future<_RawFlight?> _requestRaw({
     required ProviderModelSnapshotSlot slot,
     required DeviceConfig? agent,
-    required String rowKey,
     required int invalidationEpoch,
     required int bindingEpoch,
     required int capabilityEpoch,
+    required bool force,
   }) async {
     final bindingKey = slot.bindingKey ?? '';
     final key = '${slot.logicalKey}|$bindingKey';
@@ -339,7 +466,7 @@ class ProviderModelSnapshotScheduler {
       }
       final existing = _rawFlights[key];
       if (existing != null) {
-        if (identical(existing.slot, slot) && existing.matchesEpochs(slot)) {
+        if (!force && identical(existing.slot, slot) && existing.matchesEpochs(slot)) {
           return existing;
         }
         // A retired same-binding raw flight must finish before a fresh API
@@ -352,7 +479,6 @@ class ProviderModelSnapshotScheduler {
       final raw = _createRaw(
         slot: slot,
         agent: agent,
-        rowKey: rowKey,
         bindingKey: bindingKey,
         invalidationEpoch: invalidationEpoch,
         bindingEpoch: bindingEpoch,
@@ -366,7 +492,6 @@ class ProviderModelSnapshotScheduler {
   _RawFlight _createRaw({
     required ProviderModelSnapshotSlot slot,
     required DeviceConfig? agent,
-    required String rowKey,
     required String bindingKey,
     required int invalidationEpoch,
     required int bindingEpoch,
@@ -377,7 +502,6 @@ class ProviderModelSnapshotScheduler {
       id: ++_rawSequence,
       logicalKey: slot.logicalKey,
       slot: slot,
-      rowKey: rowKey,
       bindingKey: bindingKey,
       dispatchOrder: _cache.allocateOrder(),
       invalidationEpoch: invalidationEpoch,
@@ -408,8 +532,6 @@ class ProviderModelSnapshotScheduler {
             startSequence: result.startSequence,
           ),
           order: raw.dispatchOrder,
-          rowKey: rowKey,
-          updateDisplayNames: true,
         );
         if (decision.accepted) {
           return _RawOutcome.accepted(result.snapshot, decision.token);
@@ -468,7 +590,6 @@ class ProviderModelSnapshotScheduler {
     _EnsureFlight existingFlight, {
     required String flightKey,
     required DeviceConfig? agent,
-    required String rowKey,
     required String? providerId,
     required String? modelId,
   }) {
@@ -476,7 +597,6 @@ class ProviderModelSnapshotScheduler {
     if (pending != null) return pending.completer.future;
     final queued = _PendingFollowUp(
       agent: agent,
-      rowKey: rowKey,
       providerId: providerId,
       modelId: modelId,
     );
@@ -515,6 +635,7 @@ class ProviderModelSnapshotScheduler {
       if (!pending.completer.isCompleted) pending.completer.complete(null);
     }
     _pendingFollowUps.clear();
+    _onlineRetrySlots.clear();
     for (final slot in _cache.slots) {
       slot.activeRaw.clear();
     }
@@ -528,7 +649,6 @@ class _RawFlight {
     required this.id,
     required this.logicalKey,
     required this.slot,
-    required this.rowKey,
     required this.bindingKey,
     required this.dispatchOrder,
     required this.invalidationEpoch,
@@ -539,7 +659,6 @@ class _RawFlight {
   final int id;
   final String logicalKey;
   final ProviderModelSnapshotSlot slot;
-  final String rowKey;
   final String bindingKey;
   final int dispatchOrder;
   final int invalidationEpoch;
@@ -611,13 +730,11 @@ class _EnsureFlight {
 class _PendingFollowUp {
   _PendingFollowUp({
     required this.agent,
-    required this.rowKey,
     required this.providerId,
     required this.modelId,
   });
 
   final DeviceConfig? agent;
-  final String rowKey;
   final String? providerId;
   final String? modelId;
   final Completer<ModelCacheSnapshotDto?> completer = Completer<ModelCacheSnapshotDto?>();

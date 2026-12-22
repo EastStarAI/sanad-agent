@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 enum PendingSteerState { pending, delivering, delivered, cancelled, recovered }
 
 class PendingSteerRecord {
@@ -15,6 +17,15 @@ class PendingSteerRecord {
   final String? anchorMessageId;
   final String? anchorToolCallId;
   final int? historyRevision;
+  final String? deliveryMode;
+  final String? sendNowRequestId;
+  final List<String> attachmentIds;
+
+  /// Public, path-free staged attachment descriptors in admitted order.
+  ///
+  /// Present on pending lifecycle rows when the admission rows are still
+  /// readable; clients render the same attachment grid as delivered rows.
+  final List<Map<String, dynamic>> attachments;
 
   const PendingSteerRecord({
     required this.sessionId,
@@ -31,6 +42,10 @@ class PendingSteerRecord {
     this.anchorMessageId,
     this.anchorToolCallId,
     this.historyRevision,
+    this.deliveryMode,
+    this.sendNowRequestId,
+    this.attachmentIds = const [],
+    this.attachments = const [],
   });
 
   factory PendingSteerRecord.fromRow(Map<String, Object?> row) {
@@ -49,8 +64,33 @@ class PendingSteerRecord {
       anchorMessageId: row['anchor_message_id'] as String?,
       anchorToolCallId: row['anchor_tool_call_id'] as String?,
       historyRevision: row['history_revision'] as int?,
+      deliveryMode: row['delivery_mode'] as String?,
+      sendNowRequestId: row['send_now_request_id'] as String?,
+      attachmentIds: _decodeAttachmentIds(row['attachment_ids']),
     );
   }
+
+  PendingSteerRecord withAttachments(List<Map<String, dynamic>> descriptors) =>
+      PendingSteerRecord(
+        sessionId: sessionId,
+        requestId: requestId,
+        runId: runId,
+        generation: generation,
+        text: text,
+        receivedAt: receivedAt,
+        state: state,
+        revision: revision,
+        updatedAt: updatedAt,
+        messageId: messageId,
+        turnId: turnId,
+        anchorMessageId: anchorMessageId,
+        anchorToolCallId: anchorToolCallId,
+        historyRevision: historyRevision,
+        deliveryMode: deliveryMode,
+        sendNowRequestId: sendNowRequestId,
+        attachmentIds: attachmentIds,
+        attachments: descriptors,
+      );
 
   Map<String, dynamic> toPayload() => {
     'session_id': sessionId,
@@ -67,7 +107,27 @@ class PendingSteerRecord {
     if (anchorMessageId != null) 'anchor_message_id': anchorMessageId,
     if (anchorToolCallId != null) 'anchor_tool_call_id': anchorToolCallId,
     if (historyRevision != null) 'history_revision': historyRevision,
+    if (deliveryMode != null) 'delivery_mode': deliveryMode,
+    if (sendNowRequestId != null) 'send_now_request_id': sendNowRequestId,
+    if (attachmentIds.isNotEmpty) 'attachment_ids': attachmentIds,
+    if (attachments.isNotEmpty) 'attachments': attachments,
   };
+
+  static List<String> _decodeAttachmentIds(Object? raw) {
+    if (raw is! String || raw.trim().isEmpty) return const [];
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! List) return const [];
+      return List<String>.unmodifiable(
+        decoded
+            .whereType<String>()
+            .where((id) => id.trim().isNotEmpty)
+            .map((id) => id.trim()),
+      );
+    } on FormatException {
+      return const [];
+    }
+  }
 }
 
 enum PendingSteerCancelOutcome {

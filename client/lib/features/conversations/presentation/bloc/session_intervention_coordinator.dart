@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:logging/logging.dart';
 import 'package:uuid/uuid.dart';
+import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
@@ -36,23 +38,118 @@ class SessionInterventionCoordinator {
   final Map<String, String> nextMessageModelByAgentId;
   final Map<String, String> nextMessageThinkingByAgentId;
   final DeviceWorkspace? Function(DeviceConfig) selectedWorkspaceForAgent;
+  final bool Function()? getSupportsPendingSteerSendNow;
 
   final Set<String> _initiatedStopRequestIds = {};
   final Map<String, String> _stopRecoveryClaimIds = {};
 
-  /// Stop-recovery acknowledgments already dispatched by this client.
+  /// Stop-recovery acknowledgments currently in flight.
   ///
-  /// A second delivery of the same recovery (a reconnect replay, a duplicate
-  /// stream event, or a rebuilt UI surface) must not dispatch a second
-  /// acknowledgment, so the request id is claimed for the whole in-flight
-  /// window and released only when the attempt settles.
+  /// A concurrent duplicate delivery of the same recovery is suppressed only
+  /// while the attempt is in flight. Once it settles, a redelivery while the
+  /// owner token is still retained re-sends the idempotent acknowledgment.
   final Set<String> _inFlightStopRecoveryAckIds = {};
 
-  /// Releases every in-flight stop-recovery acknowledgment claim.
+  StreamSubscription<PendingSteerSendNowResult>? _pendingSteerSendNowResultSubscription;
+  StreamSubscription<StopDraftRecovery>? _stopRecoverySubscription;
+  StreamSubscription<StopRecoveryHistorySnapshot>? _stopRecoveryHistorySubscription;
+
+  /// Releases every in-flight stop-recovery acknowledgment claim and detaches
+  /// the send-now result stream.
   ///
   /// Called when the owning session surface is torn down or reset so a stale
   /// claim can never suppress a legitimate later acknowledgment.
-  void clearInFlightStopRecoveryAcks() => _inFlightStopRecoveryAckIds.clear();
+  void clearInFlightStopRecoveryAcks() {
+    _inFlightStopRecoveryAckIds.clear();
+    cancelPendingSteerSendNowBinding();
+  }
+
+  /// Binds the authoritative send-now result stream for [agent].
+  void bindPendingSteerSendNow(DeviceConfig agent) {
+    cancelPendingSteerSendNowBinding();
+    _pendingSteerSendNowResultSubscription = conversationRepository
+        .watchPendingSteerSendNowResults(agent)
+        .listen((result) {
+          if (getIsClosed()) return;
+          final target = result.targetMessageId;
+          if (target.isEmpty) return;
+          final current = getState().pendingSteerSendNowInFlightMessageIds;
+          if (!current.contains(target)) return;
+          emit(
+            getState().copyWith(
+              pendingSteerSendNowInFlightMessageIds: {...current}..remove(target),
+            ),
+          );
+        });
+  }
+
+  void cancelPendingSteerSendNowBinding() {
+    unawaited(_pendingSteerSendNowResultSubscription?.cancel());
+    _pendingSteerSendNowResultSubscription = null;
+  }
+
+  /// Binds the device-scoped stop-recovery outcome and authoritative history
+  /// streams that drive the coordinator's acknowledgment and cleanup rules.
+  void bindStopRecoveryStreams(DeviceConfig agent) {
+    unbindStopRecoveryStreams();
+    _stopRecoverySubscription = conversationRepository
+        .watchStopRecoveries(agent)
+        .listen((recovery) => unawaited(applyStopRecovery(agent, recovery)));
+    _stopRecoveryHistorySubscription = conversationRepository
+        .watchStopRecoveryHistory(agent)
+        .listen(
+          (snapshot) => unawaited(applyAuthoritativeStopRecoveryHistory(agent, snapshot)),
+        );
+  }
+
+  void unbindStopRecoveryStreams() {
+    unawaited(_stopRecoverySubscription?.cancel());
+    unawaited(_stopRecoveryHistorySubscription?.cancel());
+    _stopRecoverySubscription = null;
+    _stopRecoveryHistorySubscription = null;
+  }
+
+  Future<void> disposeStopRecoveryStreams() async {
+    final stopRecoverySubscription = _stopRecoverySubscription;
+    final stopRecoveryHistorySubscription = _stopRecoveryHistorySubscription;
+    _stopRecoverySubscription = null;
+    _stopRecoveryHistorySubscription = null;
+    await stopRecoverySubscription?.cancel();
+    await stopRecoveryHistorySubscription?.cancel();
+  }
+
+  /// Keeps only in-flight targets whose pending row is still authoritative.
+  Set<String> prunePendingSteerSendNowInFlight(
+    Iterable<CanonicalEvent> messages,
+  ) {
+    final pendingMessageIds = messages
+        .where(
+          (event) =>
+              event.kind == EventKind.userMessage &&
+              event.metadata?['pending_steer_state'] == 'pending',
+        )
+        .map((event) => event.messageId)
+        .whereType<String>()
+        .toSet();
+    return getState().pendingSteerSendNowInFlightMessageIds
+        .where(pendingMessageIds.contains)
+        .toSet();
+  }
+
+  /// Keeps only cancellation intents whose pending steer still awaits one.
+  Set<String> prunePendingSteerCancellations(
+    Iterable<CanonicalEvent> messages,
+  ) {
+    return getState()
+        .pendingSteerCancellationRequestIds
+        .where(
+          (requestId) => messages.any(
+            (event) =>
+                event.requestId == requestId && event.awaitsSteerCancellation,
+          ),
+        )
+        .toSet();
+  }
 
   SessionInterventionCoordinator({
     required this.conversationRepository,
@@ -67,6 +164,7 @@ class SessionInterventionCoordinator {
     required this.nextMessageModelByAgentId,
     required this.nextMessageThinkingByAgentId,
     required this.selectedWorkspaceForAgent,
+    this.getSupportsPendingSteerSendNow,
   });
 
   Future<void> steerMessage(String text, {required String requestId}) async {
@@ -116,6 +214,19 @@ class SessionInterventionCoordinator {
     final agent = getCurrentAgent();
     final sessionId = getState().activeSessionId;
     if (agent == null || sessionId == null || requestId.isEmpty) return;
+    final commandRequestId = const Uuid().v4();
+    final recoveryOwnerToken = const Uuid().v4();
+    final cache = sessionCubit.conversationCacheRepository;
+    try {
+      await cache?.markStopRecoveryPendingAndFlush(
+        agent.id,
+        sessionId,
+        commandRequestId,
+        ownerToken: recoveryOwnerToken,
+      );
+    } catch (_) {
+      return;
+    }
     emit(
       getState().copyWith(
         pendingSteerCancellationRequestIds: {
@@ -124,17 +235,62 @@ class SessionInterventionCoordinator {
         },
       ),
     );
-    final operationId = await conversationRepository.cancelPendingSteer(
-      agent,
-      requestId: requestId,
-      sessionId: sessionId,
-    );
+    String? operationId;
+    try {
+      operationId = await conversationRepository.cancelPendingSteer(
+        agent,
+        requestId: requestId,
+        sessionId: sessionId,
+        commandRequestId: commandRequestId,
+        recoveryOwnerToken: recoveryOwnerToken,
+      );
+    } catch (_) {
+      operationId = null;
+    }
     if (operationId == null) {
+      try {
+        await cache?.unmarkStopRecoveryPendingAndFlush(
+          agent.id,
+          sessionId,
+          commandRequestId,
+        );
+      } catch (_) {}
       emit(
         getState().copyWith(
           pendingSteerCancellationRequestIds: {
             ...getState().pendingSteerCancellationRequestIds,
           }..remove(requestId),
+        ),
+      );
+    }
+  }
+
+  /// Sends one intent-only `session.pending_steer_send_now` command.
+  ///
+  /// The client never optimistically stops, resends, or mutates authoritative
+  /// rows here; the pending row stays disabled until an authoritative result,
+  /// pending-change, or stopped reconciliation settles the intent.
+  Future<void> sendPendingSteerNow({required String messageId}) async {
+    final agent = getCurrentAgent();
+    final sessionId = getState().activeSessionId;
+    if (agent == null || sessionId == null || sessionId.isEmpty || messageId.isEmpty) return;
+    if (getSupportsPendingSteerSendNow?.call() != true) return;
+    final current = getState().pendingSteerSendNowInFlightMessageIds;
+    if (current.contains(messageId)) return;
+    final requestId = const Uuid().v4();
+    emit(getState().copyWith(pendingSteerSendNowInFlightMessageIds: {...current, messageId}));
+    final acceptedRequestId = await conversationRepository.sendPendingSteerNow(
+      agent,
+      sessionId: sessionId,
+      messageId: messageId,
+      requestId: requestId,
+    );
+    if (acceptedRequestId == null && !getIsClosed()) {
+      emit(
+        getState().copyWith(
+          pendingSteerSendNowInFlightMessageIds: {
+            ...getState().pendingSteerSendNowInFlightMessageIds,
+          }..remove(messageId),
         ),
       );
     }
@@ -218,36 +374,62 @@ class SessionInterventionCoordinator {
         draft?.appliedStopRecoveryIds.contains(recovery.stopRequestId) == true;
     final isOwned = recovery.recoveryReason == 'daemon_restart'
         ? claimedByThisClient || alreadyApplied
-        : (recoveryOwnerToken != null &&
-              recoveryOwnerToken.isNotEmpty &&
-              !alreadyApplied);
+        : (recoveryOwnerToken != null && recoveryOwnerToken.isNotEmpty);
     if (!isOwned) return;
+    final ackByOwnerToken =
+        recovery.recoveryReason == 'user_stop' ||
+        recovery.recoveryReason == 'pending_delete';
     if (_inFlightStopRecoveryAckIds.contains(recovery.stopRequestId)) return;
     _inFlightStopRecoveryAckIds.add(recovery.stopRequestId);
-    try {
-      final changed = await cache.prependStopRecoveryAndFlush(
-        agent.id,
-        recovery.sessionId,
-        stopRequestId: recovery.stopRequestId,
-        texts: recovery.inputs.map((input) => input.text),
-      );
-      if (!changed && !alreadyApplied) {
+    if (alreadyApplied) {
+      try {
+        await cache.flushStopRecoveryDraft();
+      } catch (_) {
         _inFlightStopRecoveryAckIds.remove(recovery.stopRequestId);
         return;
       }
+    } else {
+      try {
+        final changed = await cache.prependStopRecoveryAndFlush(
+          agent.id,
+          recovery.sessionId,
+          stopRequestId: recovery.stopRequestId,
+          texts: recovery.inputs.map((input) => input.text),
+        );
+        if (!changed) {
+          _inFlightStopRecoveryAckIds.remove(recovery.stopRequestId);
+          return;
+        }
+      } catch (_) {
+        _inFlightStopRecoveryAckIds.remove(recovery.stopRequestId);
+        return;
+      }
+    }
+    var acknowledged = false;
+    try {
+      acknowledged = await conversationRepository.acknowledgeStopRecovery(
+        agent,
+        sessionId: recovery.sessionId,
+        stopRequestId: recovery.stopRequestId,
+        claimantId: recovery.recoveryReason == 'daemon_restart' ? recovery.claimedBy : null,
+        recoveryOwnerToken: ackByOwnerToken ? recoveryOwnerToken : null,
+      );
     } catch (_) {
+      acknowledged = false;
+    }
+    if (!acknowledged) {
       _inFlightStopRecoveryAckIds.remove(recovery.stopRequestId);
       return;
     }
-    await conversationRepository.acknowledgeStopRecovery(
-      agent,
-      sessionId: recovery.sessionId,
-      stopRequestId: recovery.stopRequestId,
-      claimantId: recovery.recoveryReason == 'daemon_restart' ? recovery.claimedBy : null,
-      recoveryOwnerToken:
-          recovery.recoveryReason == 'user_stop' ? recoveryOwnerToken : null,
-    );
     _initiatedStopRequestIds.remove(recovery.stopRequestId);
+    if (ackByOwnerToken) {
+      // Local dispatch is not daemon acknowledgement. Keep the owner token
+      // persisted and release the in-flight guard so every history redelivery
+      // re-sends the idempotent ack until authoritative history no longer
+      // carries this outcome.
+      _inFlightStopRecoveryAckIds.remove(recovery.stopRequestId);
+      return;
+    }
     _stopRecoveryClaimIds.remove(recovery.stopRequestId);
     try {
       await cache.clearStopRecoveryClaimAndFlush(
@@ -256,12 +438,43 @@ class SessionInterventionCoordinator {
         recovery.stopRequestId,
       );
     } catch (_) {}
-    if (recovery.recoveryReason == 'user_stop') {
+  }
+
+  /// Clears retained applied owner tokens only when a fresh authoritative
+  /// history snapshot reports no outstanding outcome.
+  ///
+  /// History reports only the newest unacknowledged outcome, so any snapshot
+  /// naming an outcome is inconclusive for every other retained token and
+  /// must never discard it.
+  Future<void> applyAuthoritativeStopRecoveryHistory(
+    DeviceConfig agent,
+    StopRecoveryHistorySnapshot snapshot,
+  ) async {
+    final cache = sessionCubit.conversationCacheRepository;
+    if (cache == null) return;
+    final draft = cache.sessionDraft(agent.id, snapshot.sessionId);
+    if (draft == null) return;
+    if (snapshot.stopRequestId != null) return;
+    final staleStopRequestIds = draft.stopRecoveryOwnerTokens.keys
+        .where(draft.appliedStopRecoveryIds.contains)
+        .toList(growable: false);
+    if (staleStopRequestIds.isEmpty) return;
+    for (final stopRequestId in staleStopRequestIds) {
+      _initiatedStopRequestIds.remove(stopRequestId);
+      _stopRecoveryClaimIds.remove(stopRequestId);
+      _inFlightStopRecoveryAckIds.remove(stopRequestId);
       try {
         await cache.clearStopRecoveryOwnerTokenAndFlush(
           agent.id,
-          recovery.sessionId,
-          recovery.stopRequestId,
+          snapshot.sessionId,
+          stopRequestId,
+        );
+      } catch (_) {}
+      try {
+        await cache.clearStopRecoveryClaimAndFlush(
+          agent.id,
+          snapshot.sessionId,
+          stopRequestId,
         );
       } catch (_) {}
     }
@@ -277,6 +490,7 @@ class SessionInterventionCoordinator {
     List<Map<String, dynamic>>? attachmentEdits,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) async {
     final agent = getCurrentAgent();
     final sessionId = getState().activeSessionId;
@@ -317,6 +531,7 @@ class SessionInterventionCoordinator {
             thinkingMode: getState().nextMessageThinkingMode,
             confirmedReplayUnsafe: confirmedReplayUnsafe,
             confirmedDropSteers: confirmedDropSteers,
+            requireLatestRoot: requireLatestRoot,
           );
     } else {
       result = await repository.replayTurn(
@@ -333,6 +548,7 @@ class SessionInterventionCoordinator {
         thinkingMode: getState().nextMessageThinkingMode,
         confirmedReplayUnsafe: confirmedReplayUnsafe,
         confirmedDropSteers: confirmedDropSteers,
+        requireLatestRoot: requireLatestRoot,
       );
     }
     final nextRevision = result.historyRevision;

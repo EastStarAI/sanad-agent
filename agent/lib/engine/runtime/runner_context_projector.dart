@@ -6,14 +6,17 @@ import '../../core/agent_runtime_service.dart';
 import '../../core/config.dart';
 import '../../core/di.dart';
 import '../../core/models/message.dart';
+import '../../evolution/db/message_history_identity.dart';
 import '../../core/models/user_attachment.dart';
 import '../../evolution/attachments/attachment_store.dart';
 import '../../evolution/compaction/model_projection_builder.dart';
 import '../../evolution/memory/file_memory_store.dart';
 import '../../evolution/models/compaction_operation_record.dart';
 import '../../plugins/plugin_manager.dart';
+import '../../capabilities/image/image_preparation.dart';
 import '../agent_context_assembler.dart';
 import '../history_image_pruner.dart';
+import 'runner_recovery_coordinator.dart';
 import 'turn_route_state.dart';
 
 /// Host interface providing state to [RunnerContextProjector].
@@ -32,6 +35,9 @@ abstract class RunnerContextHost {
 
   /// Whether the admitted turn route accepts image input.
   bool get supportsImageInput;
+
+  /// Provider recovery owner used for terminal local failures.
+  RunnerRecoveryCoordinator get recoveryCoordinator;
   Future<bool> maybeRunPreflightCompaction({
     String? runtimeSystemPrompt,
     required List<Message> prospectiveHistory,
@@ -95,15 +101,24 @@ class RunnerContextProjector {
     effectiveHistory = await host.pluginManager.runPreExecution(
       effectiveHistory,
     );
-    if (await host.maybeRunPreflightCompaction(
-      runtimeSystemPrompt: runtimeSystemPrompt,
-      prospectiveHistory: effectiveHistory,
-    )) {
-      effectiveHistory = buildEffectiveHistory(
+    try {
+      if (await host.maybeRunPreflightCompaction(
         runtimeSystemPrompt: runtimeSystemPrompt,
-      );
-      effectiveHistory = await host.pluginManager.runPreExecution(
-        effectiveHistory,
+        prospectiveHistory: effectiveHistory,
+      )) {
+        effectiveHistory = buildEffectiveHistory(
+          runtimeSystemPrompt: runtimeSystemPrompt,
+        );
+        effectiveHistory = await host.pluginManager.runPreExecution(
+          effectiveHistory,
+        );
+      }
+    } on LocalAttachmentFailure catch (error) {
+      final routing = host.turnRoute.resolveTurnRouting();
+      host.recoveryCoordinator.handleLocalAttachmentFailure(
+        error,
+        providerInstanceId: routing.providerId,
+        modelId: routing.model,
       );
     }
     return _projectUserAttachments(effectiveHistory);
@@ -219,7 +234,7 @@ class RunnerContextProjector {
         );
         activeProjectionBoundary = projection.activeBoundary;
         return HistoryImagePruner.projectForModel(
-          projection.conversationMessages,
+          _requestConversation(projection.conversationMessages),
         );
       } catch (error) {
         _logger.warning(
@@ -228,7 +243,38 @@ class RunnerContextProjector {
       }
     }
     activeProjectionBoundary = null;
-    return HistoryImagePruner.projectForModel(host.history);
+    return HistoryImagePruner.projectForModel(
+      _requestConversation(host.history),
+    );
+  }
+
+  List<Message> _requestConversation(List<Message> messages) {
+    final withoutPending = _withoutPendingPrecommittedRoots(messages);
+    if (!withoutPending.any(MessageHistoryIdentity.isDisplayOnlyFailedTurn)) {
+      return withoutPending;
+    }
+    return withoutPending
+        .where(
+          (message) => !MessageHistoryIdentity.isDisplayOnlyFailedTurn(message),
+        )
+        .toList(growable: false);
+  }
+
+  List<Message> _withoutPendingPrecommittedRoots(List<Message> messages) {
+    if (!messages.any(
+      (message) =>
+          message.role == MessageRole.user &&
+          message.metadata?['root_precommitted'] == true,
+    )) {
+      return messages;
+    }
+    return messages
+        .where(
+          (message) =>
+              !(message.role == MessageRole.user &&
+                  message.metadata?['root_precommitted'] == true),
+        )
+        .toList(growable: false);
   }
 
   String? contextProviderTemplate() {

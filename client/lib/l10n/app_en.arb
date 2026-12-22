@@ -842,6 +842,23 @@
   "@attachmentErrorSendFailed": {
     "description": "Composer feedback when admitting or sending attachments failed; the draft is kept."
   },
+  "attachmentUploading": "Uploading…",
+  "@attachmentUploading": {
+    "description": "Composer attachment rail status while an image upload has no byte progress (the local admission path)."
+  },
+  "attachmentUploadingPercent": "Uploading {percent}%",
+  "@attachmentUploadingPercent": {
+    "description": "Composer attachment rail status for an image whose hosted upload reports real byte progress.",
+    "placeholders": {
+      "percent": {
+        "type": "int"
+      }
+    }
+  },
+  "attachmentUploadFailed": "Upload failed",
+  "@attachmentUploadFailed": {
+    "description": "Composer attachment rail status when an image upload failed; the item keeps its Retry action."
+  },
   "workspaceBrowserTitle": "Choose Workspace",
   "workspaceBrowserNewFolder": "New Folder",
   "workspaceBrowserFolderNameLabel": "Folder Name",
@@ -2052,9 +2069,15 @@
   "readMore": "Read more",
   "seeLess": "See less",
   "pendingLabel": "Pending",
+  "sendNow": "Send now",
   "deletePendingMessage": "Delete pending message",
   "editMessage": "Edit message",
   "retryMessage": "Retry message",
+  "failedTurnTitle": "Turn failed",
+  "failedTurnProviderMessageLabel": "Provider message",
+  "failedTurnRetry": "Retry turn",
+  "failedTurnChangeProvider": "Change model/provider",
+  "failedTurnActionsUnavailable": "Only the latest failed turn can be retried or rerun with another model.",
   "send": "Send",
   "attachmentExistingSemantics": "Existing attachment {name}",
   "@attachmentExistingSemantics": {
@@ -2203,6 +2226,22 @@
   "@runtimeContinuingIn": {
     "placeholders": {
       "duration": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeRetryScheduledAt": "Retry scheduled for {time} (your local time).",
+  "@runtimeRetryScheduledAt": {
+    "placeholders": {
+      "time": {
+        "type": "String"
+      }
+    }
+  },
+  "runtimeLimitResetsAt": "Limit resets at {time} (your local time).",
+  "@runtimeLimitResetsAt": {
+    "placeholders": {
+      "time": {
         "type": "String"
       }
     }
@@ -2371,6 +2410,8 @@
   "copy": "Copy",
   "copied": "Copied",
   "copyToClipboard": "Copy to clipboard",
+  "messageCopiedToClipboard": "Message copied to clipboard",
+  "copyFailedToClipboard": "Failed to copy to clipboard",
   "authenticating": "Authenticating…",
   "completeSignInOnPortal": "Complete sign in on the portal page that opened.\nIf the browser failed to authenticate, cancel and try again.",
   "cancelLogin": "Cancel login",

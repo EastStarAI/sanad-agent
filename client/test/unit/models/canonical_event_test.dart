@@ -4,6 +4,8 @@
 /// conversation events refactor plan.
 library;
 
+import 'dart:convert';
+
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/data/mappers/unified_device_mapper.dart';
@@ -1634,6 +1636,122 @@ void main() {
       );
 
       expect(state.isEmpty, isFalse);
+    });
+  });
+
+  // ──────────────────────────────────────────────────────────────────────────
+  // Stop-class tool result envelope
+  // ──────────────────────────────────────────────────────────────────────────
+
+  group('Stop-class tool result envelope', () {
+    const phrase = 'Command cancelled by user.';
+    final envelope = jsonEncode({
+      'isError': true,
+      'output': phrase,
+      'duration_ms': 3400,
+      'terminal_reason': 'cancelled_by_user',
+    });
+
+    CanonicalEvent toolEvent({
+      required String name,
+      required dynamic output,
+      EventStatus status = EventStatus.cancelled,
+    }) {
+      return CanonicalEvent(
+        id: 'tool-envelope',
+        kind: EventKind.toolCall,
+        status: status,
+        timestamp: DateTime(2026, 1, 1),
+        tool: {
+          'name': name,
+          'output': output,
+          'isError': false,
+        },
+      );
+    }
+
+    test('non-shell tool output unwraps a JSON envelope to its output phrase', () {
+      final event = toolEvent(name: 'file_read', output: envelope);
+
+      expect(event.toolOutput, phrase);
+    });
+
+    test('non-shell tool output unwraps a decoded envelope map', () {
+      final event = toolEvent(
+        name: 'web_search',
+        output: jsonDecode(envelope),
+      );
+
+      expect(event.toolOutput, phrase);
+    });
+
+    test('shell_execute keeps the raw envelope for the terminal tile', () {
+      final event = toolEvent(name: 'shell_execute', output: envelope);
+
+      expect(event.toolOutput, envelope);
+    });
+
+    test('ordinary non-shell output is unchanged', () {
+      final event = toolEvent(
+        name: 'file_read',
+        output: 'file content',
+        status: EventStatus.done,
+      );
+
+      expect(event.toolOutput, 'file content');
+    });
+
+    test('non-envelope JSON output missing envelope keys is unchanged', () {
+      final partial = jsonEncode({
+        'isError': true,
+        'output': phrase,
+      });
+      final event = toolEvent(name: 'file_read', output: partial);
+
+      expect(event.toolOutput, partial);
+    });
+
+    test('ordinary large JSON output without envelope keys is unchanged', () {
+      final large = jsonEncode({
+        'items': List.generate(
+          2000,
+          (index) => {'id': index, 'value': 'x' * 64},
+        ),
+      });
+      expect(large.length, greaterThan(100000));
+      final event = toolEvent(
+        name: 'file_read',
+        output: large,
+        status: EventStatus.done,
+      );
+
+      expect(identical(event.toolOutput, large), isTrue);
+    });
+
+    test('malformed brace-prefixed output without envelope keys is unchanged', () {
+      const malformed = '{not-json payload';
+      final event = toolEvent(name: 'file_read', output: malformed);
+
+      expect(identical(event.toolOutput, malformed), isTrue);
+    });
+
+    test('decoded map without envelope keys is unchanged', () {
+      final map = {'output': phrase, 'isError': true};
+      final event = toolEvent(name: 'file_read', output: map);
+
+      expect(identical(event.toolOutput, map), isTrue);
+    });
+
+    test('envelope with reordered keys still unwraps', () {
+      final reordered = jsonEncode({
+        'terminal_reason': 'agent_interrupted',
+        'duration_ms': 0,
+        'output': phrase,
+        'isError': true,
+      });
+      final event = toolEvent(name: 'web_fetch', output: reordered);
+
+      expect(event.toolOutput, phrase);
     });
   });
 }

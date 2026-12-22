@@ -75,6 +75,28 @@ input uses the database append operation and updates the runner-owned list with
 the returned canonical message rather than reloading and comparing the full
 prefix before the first provider request.
 
+Turn admission never reads full history for identity checks.
+`SessionTurnExecutor._findDurableMessage` and `_findLatestDurableTurnId` resolve
+through bounded single-row lookups owned by `SessionMessageRepository`
+(`latestActiveDurableMessage` for a matching active turn by `requestId` or
+`runId`, `latestActiveTurnId` for the newest active turn id) delegated through
+`SessionDB` and `SessionManager`, instead of decoding the session's active
+message list. `latestActiveTurnId` lets SQL pick the newest qualifying row but
+decodes the identity through `MessageHistoryIdentity.fromRow`, because
+`json_extract` maps JSON booleans to `1`/`0` while the legacy reader used Dart
+string form (`true`/`false`). `LIMIT 1` bounds returned rows and Dart decoding,
+not SQLite scan work: a fresh request id miss can still scan the session's
+active rows and parse their JSON to filter role and identity. The trace
+`find_durable_message` and `post_commit_lookup` markers report the bounded
+result row count (0 or 1).
+
+The `session_history` envelope derives session/fork identity, title, metadata,
+and cursor/revision propagation from the metadata-only session record
+(`getSessionRecord`) plus the bounded history page read; the envelope path never
+hydrates full session history through `getSession`. History snapshot reuse and
+revision validation for turn execution are unchanged and remain owned by
+`SessionManager`.
+
 ---
 
 ## 2. Environment Adaptability (`EnvironmentHints`)
@@ -284,6 +306,13 @@ Consequently a late retry, failure, or notice from A cannot replace B's recovery
 state, and B cannot erase the stopped reason that A needs to exit its own retry
 loop. `AgentRunner` receives the orchestrator-owned run id once and preserves it
 across provider retries, tool continuations, and recursive model calls.
+`RecoveryResumeScheduler` owns when a waiting turn may be woken: the cancelable
+retry wait (exact UTC deadline, no jitter on a validated provider reset, UTC
+recheck and later-hold recheck on fire) and the restored auto-resume timers
+(bound to the scheduled run, request and deadline, claiming an overdue wait
+once through the durable work-ownership check). `RecoveryNoticeCopy` owns the
+default notice title, message and action policy derived from the failure
+reason.
 
 To achieve runtime hardening and durable state, the local agent daemon uses SQLite as a first-class state machine:
 
@@ -381,23 +410,194 @@ Pending steers remain distinct from work items: they are additional user input
 to one active turn, not parallel turns. Their timeline projection therefore
 does not imply model delivery. History exposes delivered steering metadata,
 while runtime hydration separately supplies still-pending records; clients
-merge both by raw request id and latest revision.
+merge both by raw request id and latest revision. New delivery writes separate
+`role: user` root rows (`input_kind: root_turn`, `delivery_mode: user_row`);
+legacy embedded markers remain read-only compatible.
+
+### 5.1.1.0. Attachment-bearing steers (Plan 622)
+
+An ordinary admitted `think` carrying ordered `attachment_ids`, including an
+attachment-only input, remains steer-actionable while an owned `running` or
+`resuming` turn exists; explicit `steer`, `session.steer`, and `think` with
+`mode: steer` commands never carry files. Pending admission persists the
+ordered ids in `session_pending_steers.attachment_ids`, and queue promotion
+copies them from the durable work item's `eventMetadata.payload.attachment_ids`.
+
+Normal delivery through `SteerCoordinator` and atomic Send-now promotion through
+`PendingSteerSendNowCoordinator` load the staged rows, claim them through
+`AttachmentStore.claimAdmissionRows` / the root-row claim validator
+(`steer_attachment_claim.dart`) inside the existing commit transaction, and
+stamp `status = 'attached'` with the delivered root message id. Any missing,
+mismatched, or reordered staged row rolls back the whole commit, leaves the
+steer pending, and keeps the active turn answering; text-only steer semantics
+are unchanged. The delivered row is Plan 566's ordinary `role: user`,
+`input_kind: root_turn`, `replay_eligible: true` root carrying its attachments
+in admitted order, and history projection returns `attachments` through the
+existing user-row branch. The Send-now anchor work item also carries
+`attachment_ids` in its `eventMetadata.payload`.
+
+Active pending-steer records expose additive ordered public `attachments`
+descriptors projected from their staged `user_attachments` rows without adding
+a column or storing paths; snapshots, live lifecycle events, and history
+hydration carry them so Clients render the pending bubble with the same
+attachment grid before acceptance. The authenticated local and hosted media
+routes resolve exact-session still-staged attachments by media id through
+`AttachmentStore.findStagedAttachmentByMediaId` under existing scope and
+digest checks.
+
+The gateway refuses an explicit attachment-bearing steer once before
+translation through `CanonicalToAgent.isAttachmentBearingSteer` and
+`buildSteerAttachmentRefusal` in `protocol/steer_attachment_refusal.dart`:
+`steer`, `session.steer`, or `think` + `mode: steer` with non-empty or invalid
+`attachment_ids` emits one correlated `error` with code
+`steer_attachments_unsupported` and mutates nothing. `SessionCommandOutcomePublisher.steerRefusalPayload` is the single
+payload owner shared with the runtime `steer_only` rejection, and
+`CanonicalToAgent.translate` keeps returning `null` as its fail-closed guard.
+
+### 5.1.1.1. Atomic pending-steer send-now (Plan 566)
+
+`SessionRunOrchestrator.sendPendingSteerNow` enters `SessionSendNowCoordinator`,
+which serializes intents per session (never coalescing distinct request ids)
+on `SessionStopCoordinator`'s shared per-session operation chain; pending-steer
+cancel and full `requestStop` run on that same chain, so neither can interleave
+while send-now is interrupting, promoting, or finalizing. The coordinator
+delegates persistence to the transaction-aware
+`PendingSteerSendNowCoordinator`. Before interrupting anything it resolves
+receipt and target preconditions: exact retry returns the stored receipt,
+reused `request_id` for another target returns `request_conflict`,
+`delivering`/`delivered` returns `already_delivered`,
+`cancelled`/`recovered` returns `already_cancelled`, unknown/other-session
+targets return `not_found`, missing sessions return `session_not_found`, and a
+runtime without persistence returns `pending_steer_unsupported`; all no-op and
+error outcomes mutate nothing and write no receipt.
+
+When promotion proceeds, `SessionStopCoordinator.interruptActiveTurn` interrupts
+only the active turn: it removes buffered pending steers from the runner,
+requests stop, clears recovery/notice/in-flight state, and waits for the run
+stop, leaving ordinary FIFO queued work untouched and producing no stop-draft
+recovery. When a recovered waiting/blocked session has no live `ActiveRun`,
+interruption instead clears `_suspendedEvents`, aborts and clears the
+`RuntimeRecoveryService` notice, deletes the persisted runtime notice and
+suspended checkpoints, and still reports durable interrupted work so the
+promotion path cancels waiting/blocked active items and publishes `stopped`.
+`ToolTerminalizationService.prepareExecutingTools` prepares paired
+`cancelled` / `user_stop` terminals for executing tool calls. One SQLite
+transaction then commits those tool terminals, cancels active work items,
+promotes **every** pending steer in `received_at ASC, request_id ASC` order into
+its own `role: user`, `input_kind: root_turn`, `replay_eligible: true` root row
+(reusing its admission-allocated `message_id`, allocating a fresh UUID when a
+legacy row has null `message_id`, and retaining its own raw `request_id`) in one
+batch turn sharing one fresh batch `turn_id`. Each root with ordered
+`attachment_ids` claims its staged `user_attachments` rows in that same
+transaction and fails the whole promotion on any mismatch, leaving pending and
+staged rows intact. The first receipt-order row is the anchor that owns the
+single matching queued work item, inserted ahead of older queued work using the
+current session route snapshot text-only, and its work-item
+`eventMetadata.payload` carries `attachment_ids`. Sibling rows remain durable
+history in the shared batch turn and never dispatch separately. The transaction
+stamps each promoted root with `root_precommitted: true` and its transaction
+`history_revision`, recomputes the execution snapshot, cancels
+queued sequence collisions, and stores the durable `(session_id, request_id)`
+receipt. Any failure rolls the whole transaction back, leaving every pending
+row retryable with `storage_unavailable` attributed to the same command
+`request_id`. Restart reconciliation treats promoted rows as delivered history
+and never re-sends them.
+
+When promotion returns non-promoted after an interruption (including the
+`storage_unavailable` rollback and an `already_delivered` race), `PendingSteerSendNowCoordinator.finalizeInterruption`
+commits the prepared cancelled tool terminals, cancels the captured active work
+items, and recomputes the execution snapshot in a separate transaction. If
+cleanup hits an unexpected non-SQLite failure, it retries the minimal active-work
+cancellation and snapshot recomputation in a fresh transaction and never leaves
+busy/send-now guards stuck. The coordinator then publishes any committed
+cancelled terminals, the reused `stopped` acknowledgement when work had been
+interrupted, the finalization snapshot, the result, and releases
+busy/send-now/active-run guards and drains queued work so a normal send or
+same-`request_id` retry proceeds normally.
+
+Only after commit does the coordinator publish: committed cancelled tool
+terminals (`status: cancelled`, reason `user_stop`), the reused `stopped`
+acknowledgement when an active turn or durable suspended recovery work was
+interrupted, `session.pending_steer_changed` delivered updates carrying
+`delivery_mode: user_row` and `send_now_request_id`, the promoted canonical
+user rows in receipt order, `session.pending_steer_send_now_result`, the
+committed execution snapshot, and then the single anchor-owned promoted batch
+turn dispatch through queue drain. The pre-committed root rows are marked
+`root_precommitted` so `SessionTurnExecutor`/`AgentRunner` suppress a duplicate
+live user echo while still executing the exact committed batch roots.
+`RunnerContextProjector` omits pending `root_precommitted` user rows from
+model-facing history; at batch dispatch `AgentRunner` partitions the current
+batch roots behind already-dispatched history in receipt order, clears the
+current batch's markers, and saves that chronological history before building
+the provider prompt. The single provider prompt therefore ends with every batch
+root in receipt order, producing one model call and one assistant answer; legacy
+promoted roots without a batch turn id keep singleton behavior. A flagged root
+cannot outlive its queue ownership: when Stop, queued-message deletion,
+recovery/rollback cleanup, or a work-item transition cancels or deletes the
+batch's single promoted work item, `PrecommittedRootRelease` clears the batch's
+`root_precommitted` markers in place on the persisted active root rows once no
+member request id retains non-terminal work (preserving row ids and
+chronological order) and bumps the session history revision once so cached
+snapshots reload. Every later `commitUserMessage` also reconciles any leftover
+flagged roots against durable non-terminal work items as a restart defense in
+depth. Promoted work items run ahead of older queued normal work, and a second
+serialized intent for the same target returns `already_delivered` without a
+second interruption.
+
+### 5.1.1.2. Separate steer rows (Plan 566)
+
+Normal steers stay non-interrupting. `SteerCoordinator` no longer injects steer
+text into a tool result for new writes: at the next valid post-tool boundary
+(after the complete tool batch and before the next model request), it appends
+each reserved steer as its own user message and commits the delivery through
+`SessionExecutionStateCoordinator`/`PendingInputRepository` in one transaction,
+rolling back the appended rows and releasing the reservation on failure. The
+same transaction persists the delivered root row's `history_revision`, and
+after the runner replaces its in-memory history with the committed list,
+`SessionSteerAdmissionCoordinator` publishes the delivered
+`session.pending_steer_changed` update followed by the canonical user row event
+for that `delivery_mode: user_row` delivery (carrying `request_id`,
+`message_id`, `turn_id`, `input_kind: root_turn`, `replay_eligible: true`,
+`history_revision`, and any admitted attachments in order). An attachment
+claim mismatch rolls back the whole steer transaction, keeps the steer pending,
+and lets the active turn answer; text-only steers keep the same path without
+attachments. The subsequent model boundary does not echo a duplicate
+user row, and Clients keep the canonical row live without a history reload. A
+late steer after the final model boundary appends a separate user row without
+`steer: true` and supersedes the pre-steer terminal assistant projection.
+`message_history_identity.dart` no longer stamps new steers as `steer`; legacy
+`steer` rows and embedded tool-result markers remain readable, non-replayable,
+and unmodified. Pre-existing pending rows with null `message_id` are never
+backfilled: they cannot be targeted directly by send-now, but promotion of
+another pending target allocates a fresh UUID for each such sibling row and
+delivers it as an ordinary root row.
 
 ### 5.1.2. Stop barrier and draft recovery (Task 36)
 
 Stop synchronously establishes its barrier before awaiting stream cancellation.
 At that boundary it captures pending steers that have not won delivery and
-queued work items that have not been claimed. It then cancels only that captured
-set, leaving requests admitted after the barrier to the next generation.
-Captured pending inputs retain receipt order, followed by queued inputs in FIFO
-order.
+queued work items that have not been claimed. It cancels captured inputs and any
+non-terminal promoted batch work, leaving requests admitted after the barrier to
+the next generation. Captured pending inputs retain receipt order, followed by
+ordinary queued inputs in FIFO order; already-promoted batch roots are durable
+history and excluded from recovered items while their non-terminal work is
+still cancelled and their `root_precommitted` markers are released.
 
 The resulting draft-recovery payload is durable and keyed by the Stop request
-id. It remains available after transport loss or daemon restart until the
-initiating client acknowledges that the recovered text was persisted to the
-session draft. Outcome replay and acknowledgement are idempotent. The daemon
-never auto-sends recovered text, and shared queue-clear broadcasts do not grant
-another client ownership of the initiating client's local draft.
+id. Each recovered item may carry an additive `attachments` array of the
+still-staged files linked by its admission id (`attachment_id`, `safe_name`,
+`mime_type`, `kind`, `byte_size`), ordered by `created_at` then `attachment_id`;
+only `status = 'staged'` rows are offered, text-only items omit the field, and
+recovered pending rows keep their `attachment_ids`. Stop, `pending_delete`,
+`reconcileAfterRestart`, and recovered-item append all read this metadata
+through `recoveryAttachmentsForAdmission`; recovery never claims staged rows,
+never resends input, and leaves one-use recovery grants and composer
+restored-file previews to a separate follow-up. It remains available after
+transport loss or daemon restart until the initiating client acknowledges that
+the recovered text was persisted to the session draft. Outcome replay and
+acknowledgement are idempotent. The daemon never auto-sends recovered text, and
+shared queue-clear broadcasts do not grant another client ownership of the
+initiating client's local draft.
 
 For an ordinary user Stop, the initiating client generates and durably retains
 a random `recovery_owner_token` before sending the command. The daemon stores
@@ -405,6 +605,22 @@ that token as the outcome owner but never serializes it or `claimed_by` in a
 `user_stop` payload. Only an acknowledgement presenting the same token can
 clear the outcome, so knowledge of the broadcast Stop request id is
 insufficient for another client to apply or discard the draft recovery.
+
+The same durable recovery owner covers pending-steer deletion. The client first
+persists and flushes a pending-delete owner marker, then sends
+`session.pending_steer_cancel` with its command request id and that additive
+`recovery_owner_token`. `StopDraftRecoveryCapture.capturePendingSteerDelete`
+atomically cancels the pending steer and, only when the outcome is `cancelled`
+with a non-empty token, stores `recovery_reason = pending_delete`, the cancel
+command request id as `stop_request_id`, and one `pending_steer` item carrying
+the deleted text; the daemon publishes `session.stop_draft_recovery` after
+commit. Non-cancelled outcomes and token-less legacy commands write no outcome
+and emit no event. Acknowledgement accepts only the matching owner token, and
+history redelivers an unacknowledged outcome until then. The owning client
+applies it once to the target session's persisted draft through the
+device-scoped recovery subscription (deduping by request id across restart),
+even while another conversation or no conversation is selected, without
+touching the current composer; `pending_delete` never clears queued messages.
 
 At daemon startup, `PendingInputRepository.reconcileAfterRestart()` resolves
 every durable `pending` or `delivering` steer before ordinary runtime restore.
@@ -501,18 +717,20 @@ The four largest daemon files were split into focused units with single ownershi
 
 #### Sanad Protocol Bridge (`agent/lib/interfaces/platforms/sanad_gateway/`)
 
-`sanad_protocol_bridge.dart` (813 lines after the SRP Tier 2 split, was 1,325) is a **dispatcher and translator only**. Domain command logic lives in focused handlers under `handlers/`:
+`sanad_protocol_bridge.dart` (973 lines after the SRP Tier 2 split, status-command addition, and Plan 622 refusal extraction, was 1,325) is a **dispatcher and translator only**. `handleCommand` first applies `buildSteerAttachmentRefusal` from `protocol/steer_attachment_refusal.dart` for an explicit attachment-bearing `steer`, `session.steer`, or `think` + `mode: steer` (using `CanonicalToAgent.isAttachmentBearingSteer` and `SessionCommandOutcomePublisher.steerRefusalPayload`) before routing to `CanonicalCommandTranslator`; `CanonicalToAgent.translate` keeps returning `null` as the fail-closed guard. Domain command logic lives in focused handlers under `handlers/`:
 
 | Handler | Owns | Lines |
 |---|---|---|
 | `ProviderCommandHandler` | provider templates/instances/credentials/auth/model commands | ~974 |
-| `SessionQueryHandler` | session list, title, delete, preferences; runtime notice hydration; `session_history` envelope assembly (row projection and synthetic-row placement are delegated to `handlers/session_history/`) | ~683 |
+| `SessionQueryHandler` | session list, title, delete, preferences; runtime notice hydration; `session_history` envelope assembly (row projection and synthetic-row placement are delegated to `handlers/session_history/`) | ~912 |
+| `SessionStatusHandler` | bounded `get_session_status` / `session_status` projection: session payload identity/route/timestamps, execution snapshot, in-flight snapshot, runtime notice, pending request, narrow streaming whole-session summary counts (including visible synthetic history rows), visible compaction count, latest visible compaction; never bulk-decodes/retains message rows, reads a history page, or returns messages | ~149 |
 | `SessionRecoveryCommandHandler` | Plan 30 `runtime_retry` / `runtime_stop` / `runtime_continue_with_provider`; route confirmation (single consumer, therefore kept inside this handler). When a resumed owner is rate-limit waiting, a new recovery command reroutes and wakes that same owner rather than attempting a second claim. | ~330 |
 | `WorkspaceCommandHandler` | workspace list/create/remove/tree, relocation, folder mutations, workspace security policy | ~541 |
 | `McpCommandHandler` | MCP configuration CRUD, import/export, Advanced JSON, OAuth, inspection; sole owner of the MCP confirmation-token salt | ~527 |
 | `CapabilityDiscoveryCommandHandler` | skills and slash-command discovery | ~59 |
 | `ComputerUseCommandHandler` | computer-use permission checks and the computer-use toggle | ~59 |
 | `SessionControlCommandHandler` | device-directed pending-steer cancel, queued-message delete, and the stop-recovery acknowledgment/claim pair | ~111 |
+| `SessionPendingSteerSendNowCommandHandler` | validates the closed `session.pending_steer_send_now` intent payload, maps unsupported/invalid rejections, and delegates to the runtime owner; the runtime publishes the authoritative result | 94 |
 
 Shared managed/cloud admission decisions and the canonical handler envelope live in `handlers/support/`: `ManagedCommandAdmission` owns the `managed_remote` / `cloud_admitted` predicates, the envelope device identity, the recorded-request exemptions, and the confirmation-ticket lifecycle, and `buildAgentEventEnvelope` keeps canonical envelope construction in one place so a handler never imports the bridge it is called from.
 
@@ -520,7 +738,7 @@ Handlers receive `orchestrator`, `runtimeRecovery`, `config`, `agentRuntime`, `p
 
 Wire-name translation is its own owner. `protocol/canonical_command_translator.dart` holds the accepted command set and the canonical event each accepted command produces — the payload-only, session-scoped, and device-directed tables plus the envelope merge of `device_id` / `request_id` — and `SanadProtocolBridge.handleCommand` only dispatches the event it returns (`null` means no owner handles the command). An accepted command's canonical type is its own wire name, so adding a command touches exactly one translator table or branch instead of the bridge.
 
-Session history is projected in two owners behind the handler. `handlers/session_history/session_history_projector.dart` turns durable page rows into canonical history rows — row shapes, stable event ids, terminal-classification input, and the latest context-usage projection — from explicit inputs (page rows, following message, base time, session metadata, active continuation). `handlers/session_history/history_row_placement.dart` decides where the compaction-lifecycle, fork-marker, and automatic-failover rows sit on a page and builds those synthetic rows; `SessionQueryHandler` only resolves the page and runtime state and assembles the envelope.
+Session history is projected in two owners behind the handler. `handlers/session_history/session_history_projector.dart` turns durable page rows into canonical history rows — row shapes, stable event ids, terminal-classification input, and the latest context-usage projection — from explicit inputs (page rows, following message, base time, session metadata, active continuation). `handlers/session_history/history_row_placement.dart` decides where the compaction-lifecycle, fork-marker, and automatic-failover rows sit on a page and builds those synthetic rows; `SessionQueryHandler` only resolves the page and runtime state and assembles the envelope from the metadata-only session record (`getSessionRecord`) without full-history hydration. `handlers/support/session_runtime_projection.dart` shares the pending-request, execution-snapshot, runtime-notice, and session-payload lookups between history and `SessionStatusHandler`, while `SessionMessageRepository`/`SessionManager` own whole-session projected counts and latest-compaction selection (`evolution/compaction/compaction_history_anchor.dart` is shared with history placement).
 
 #### AgentRunner (`agent/lib/engine/`)
 
@@ -531,10 +749,11 @@ Session history is projected in two owners behind the handler. `handlers/session
 | `ToolExecutionCoordinator` | tool batches (sequential/parallel), per-tool checkpoint persistence, safe replay on resume | ~496 |
 | `ContinuationCheckpointCoordinator` | per-turn checkpoint build/restore on the active `SessionWorkItem`; Gate D.1/D.2/D.3 replay-safety rules | ~288 |
 | `TurnRouteState` | per-turn provider/model route override; session-persisted route stays in `SessionManager` | ~252 |
-| `SteerCoordinator` | pending steer queue (volatile), drain before LLM call, inject into tool messages, supersede late steer | ~221 |
+| `SteerCoordinator` | pending steer queue (volatile), ordered attachment ids and atomic root-row claim/rollback, drain before LLM call as separate user rows after tool results, supersede late steer; legacy marker parsing stays read-only compatible | 286 |
+| `RunnerPendingSteerBridge` | runner-facing pending-steer callback bridge and refusal guard that prevents recursive pending-steer dispatch after a refused attachment commit | 140 |
 | `RunnerStreamCoordinator` | the cancellable streaming turn and its detached unwind, streaming consumption, token decoding, reasoning deltas, per-attempt request ids and post-boundary reservations, the one-shot thinking-field retry, the in-stream tool loop, live steering, the per-turn capability admission call and reset, post-commit image-history pruning | ~863 |
 | `RunnerRecoveryCoordinator` | provider error classification, retry budget, automatic failover with capability-profile re-resolve, redacted recovery notices, image, provider-history-projection and thinking rejection notices, contained overflow compaction, thinking-route revalidation on failover and retry wake | ~595 |
-| `RunnerContextProjector` | multi-tier context assembly, pre-execution plugins, effective history projection with its active compaction boundary, agent-local image attachment projection for routes without image input (files are left to the adapter wire discloser) | ~245 |
+| `RunnerContextProjector` | multi-tier context assembly, pre-execution plugins, effective history projection with its active compaction boundary omitting pending `root_precommitted` roots, agent-local image attachment projection for routes without image input (files are left to the adapter wire discloser) | ~271 |
 | `RunnerResumeCoordinator` | checkpoint restore on resume, ambiguous interrupted tools, automatic unknown-outcome neutralization, pending tool-batch replay | ~196 |
 | `RunnerAdmissionGate` | provider admission, in-flight state, atomic restart drain, stop state, cancellation scope lifecycle | ~96 |
 | `RunnerCompactionOrchestrator` | preflight compaction threshold/timeline/seed, cooldown and per-run breaker, pending and confirmed input baselines with wire proof, post-boundary usage reconciliation, dispatch reservations and missing-usage finalization | ~641 |
@@ -543,21 +762,26 @@ Collaborators read live state through `CheckpointContext` and mutate history via
 
 #### SessionRunOrchestrator (`agent/lib/interfaces/runtime/`)
 
-`session_run_orchestrator.dart` (≈1.6k lines) is the lifecycle coordinator and the sole admission and active-run authority. Specialized lifecycle steps are in dedicated coordinators:
+`session_run_orchestrator.dart` (~1.32k lines) is the lifecycle coordinator and the sole admission and active-run authority. Specialized lifecycle steps are in dedicated coordinators:
 
 | Coordinator | Owns | Lines |
 |---|---|---|
 | `SessionInputClassifier` | the pure admission disposition (reject `steer_only`, stale queue promotion, steer, queue, immediate) plus steerability; no state, no mutation | ~109 |
-| `SessionCommandOutcomePublisher` | command-outcome event shape only: message classification, pending-steer change, typed steer rejection, `*_result` outcomes and their wire naming, published through the orchestrator's single response sink | ~141 |
+| `SessionCommandOutcomePublisher` | command-outcome event shape only: message classification, pending-steer change, typed steer rejection, cancelled tools, `stopped`, canonical promoted/steered user rows, `*_result` outcomes and their wire naming, published through the orchestrator's single response sink | ~242 |
 | `SessionCompactAdmission` | manual `/compact` admission ordering and typed outcome, with the busy/compaction projections and the compaction-owner barrier injected as typed callbacks | ~185 |
 | `SessionQueueCoordinator` | in-memory `_pendingEvents`, SQLite queue persistence + route overrides on queued/non-terminal work | ~163 |
 | `SessionRecoveryRestorer` | daemon startup recovery, crash classification (re-queue vs block by `tool_replay_safety`), timer/notice rehydration, queue-only bootstrap | ~371 |
-| `SessionTurnExecutor` | single turn execution, listener subscriptions via `ActiveRun`, exception routing, durable pending-steer delivery commit, and starting the concurrent title on the first stream signal | 961 |
+| `SessionStartupRecoveryCoordinator` | startup orchestration around persisted-state restoration: pending stop-draft reconciliation, restorer construction, `decision_ready` reclaim scheduling, and the restore-failure fallback | ~165 |
+| `SessionTurnExecutor` | single turn execution, listener subscriptions via `ActiveRun`, exception routing, durable pending-steer delivery commit, pre-committed root echo suppression, and starting the concurrent title on the first stream signal | 894 |
+| `PrecommittedRootDispatch` | dispatch-time partition of not-yet-dispatched pre-committed promoted roots behind already-dispatched history, clearing of the current root marker before provider context construction, and defense-in-depth reconciliation of orphaned flagged roots on later turn commits | 99 |
 | `TurnEventPublisher` | live tool lifecycle, thought and reasoning deltas, in-flight snapshot projection, completed pre-steer segment — always behind the executor's run-ownership check | 254 |
 | `SessionTitleRefresher` | admission-time intelligent title start, in-flight guard, bounded retry, compare-and-set publication, charged-only pruned budgets, resolved-provider timeout suppression | 213 |
-| `SessionStopCoordinator` | per-session stop, cancellation, tool terminalization, stop-draft recovery, queue draining, and preserving an interactive user-input wait across a managed daemon stop | ~382 |
+| `SessionStopCoordinator` | per-session stop, cancellation, tool terminalization, stop-draft recovery, queue draining, preserving an interactive user-input wait across a managed daemon stop, active-turn/suspended-recovery interruption for send-now, and the shared per-session operation serialization chain used by stop, cancel, and send-now | 657 |
 | `SessionRestartCheckpointManager` | controlled-restart draining, safe checkpoint polling, interrupted provider-request cancellation | ~291 |
 | `SessionMetadataResolver` | session title, workspace association, and metadata resolution from inbound gateway events | ~128 |
+| `SessionPendingSteerCommandCoordinator` | serialized pending-steer cancel and queued-message delete side effects, runner buffer removal, and outcome publication | 97 |
+| `SessionSteerAdmissionCoordinator` | non-interrupting pending-steer admission, queue-to-steer promotion, runner lifecycle wiring, classified/pending-changed projections, and canonical normal-steer delivered root-row publication | 206 |
+| `SessionSendNowCoordinator` | serialized atomic send-now intent sharing the stop operation chain: receipt/no-op/conflict prechecks, active-turn/suspended interruption, one-transaction promotion, non-promoted finalization, ordered post-commit publication, and next-turn drain | 311 |
 
 `LocalWorkspaceRuntimeService` (≈769 lines) keeps the high-level workspace operations and delegates MCP configuration/OAuth/inspection to `WorkspaceMcpCoordinator` (~668) and tree browsing, folder mutations, preview tokens, path confinement and the managed workspaces root to `WorkspaceFileSystemCoordinator` (~670), which also owns the single managed-remote path resolver confining cloud access to the Home `workspaces` root (Task 123; see [Remote Workspace Folder Mutation Protocol](workspace_folder_mutation_protocol.md)). It remains the owner of the resources it creates, so disposal drains pending filesystem mutations before releasing them. Request-id extraction and provider/model route resolution live in the stateless `session_turn_request_helpers.dart` sibling, so the queue coordinator does not import the orchestrator and the runtime dependency graph remains acyclic.
 
@@ -730,21 +954,46 @@ calls `release()` so a later Stop cannot target a reused PID.
 
 ## Durable Terminal Tool Events (Plan 50d)
 
-Stop terminalizes every `currently_executing_tools` entry into one
-`ToolTerminalRecord` with `status: cancelled` before emitting `stopped`.
-`ToolTerminalizationService` submits the canonical checkpoint output and tool
-history message to `SessionExecutionStateCoordinator`, which validates the
+Stop and atomic send-now terminalize every `currently_executing_tools` entry
+into one `ToolTerminalRecord` with `status: cancelled` and reason `user_stop`
+before emitting `stopped`. `ToolTerminalizationService` prepares the canonical
+checkpoint output and tool history message; `ToolTerminalCommitCoordinator`
+submits them through `SessionExecutionStateCoordinator`, which validates the
 exact work item, run, generation, and non-terminal tool state and commits both
-records in one SQLite transaction. Only records returned as newly committed
-are appended to live runner history and published by `SessionRunOrchestrator`.
+records in one SQLite transaction. Stop commits the terminals through its own
+transaction; send-now composes the same commit inside its single promotion
+transaction so tool terminals, work cancellation, promoted user rows, and the
+receipt roll back together. Only records returned as newly committed are
+appended to live runner history and published by `SessionRunOrchestrator`.
 Repeated calls, a stale owner, or a tool that already has a terminal result are
 no-ops and do not mint another revision.
 
+### Stop-Class Result Envelope
+
+Every Stop-class terminal (`cancelled` or `interrupted`, for any tool) projects
+one JSON result envelope `{isError, output, duration_ms, terminal_reason}` from
+the durable `ToolTerminalRecord`. `output` is the unchanged canonical phrase or
+the partial-plus-interruption text; `duration_ms` is the non-negative integer
+elapsed time from durable `started_at` (`tool_started_at`) to `terminal_at`;
+`terminal_reason` is `cancelled_by_user` for `cancelled` and
+`agent_interrupted` for `interrupted`, while record metadata `reason` keeps
+`user_stop` / `daemon_interrupted`. `ToolTerminalRecord.resultContent` is the
+single serializer: checkpoint output, the committed history message, the live
+cancelled terminal, the recovered interrupted message, and late-result
+isolation all project it. `fromCheckpointOutput` restores the plain `message`
+from the envelope only when the status is Stop-class and the result decodes to
+a map with a string `output` plus both `duration_ms` and `terminal_reason`;
+legacy plain records and every other status keep their plain `message` and are
+never re-read as an envelope.
+
 Stop commits captured work cancellation before acknowledging completion, but
-defers publication of the resulting execution snapshot. Clients therefore
-observe each newly committed cancelled tool terminal first, then `stopped`,
-then the final `idle` or newer-work `queued` snapshot. A client reconnecting
-during bounded cleanup joins this same ordered terminal stream.
+defers publication of the resulting execution snapshot. Send-now publishes each
+committed cancelled tool terminal (with `cancelled` / `user_stop`) before
+`stopped`, then pending changes, promoted user rows, result, and snapshot. For
+Stop, clients therefore observe each newly committed cancelled tool terminal
+first, then `stopped`, then the final `idle` or newer-work `queued` snapshot. A
+client reconnecting during bounded cleanup joins this same ordered terminal
+stream.
 
 The execution checkpoint records each tool's start time when its executing
 marker is created. Cancellation persists that time together with terminal

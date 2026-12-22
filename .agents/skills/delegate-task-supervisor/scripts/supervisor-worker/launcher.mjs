@@ -18,8 +18,10 @@ import { closeSync, existsSync, openSync, readFileSync } from 'node:fs';
 
 import { TERMINAL_STATUSES } from '../supervisor-events.mjs';
 import { parseIsoMillis, readResultDigest, writeJsonAtomic } from '../supervisor-core.mjs';
+import { startCardHook } from '../supervisor-cards.mjs';
 import { recordIdentity } from '../supervisor-registry.mjs';
 import { planLaunchRetry } from '../supervisor-retry.mjs';
+import { clockNowMs, testClockEnabled } from '../supervisor-test-clock.mjs';
 import {
   GROUP_SIGNALS_SUPPORTED,
   signalTaskProcess,
@@ -131,13 +133,14 @@ function lastDiagnosticLine(path) {
       at: new Date().toISOString(),
       exitCode: code,
       signal,
-      elapsedMs: startedAtMs == null ? null : Math.max(0, Date.now() - startedAtMs),
+      elapsedMs: startedAtMs == null ? null : Math.max(0, clockNowMs() - startedAtMs),
       backoffMs: plan.delayMs,
       cause: 'daemon_unavailable',
     };
     state.launchRetries = [...(state.launchRetries ?? []), attempt];
     ctx.notice(task, 'launch_retry', { ...attempt, maxAttempts: plan.maxAttempts });
-    const resumeAt = new Date(Date.now() + plan.delayMs).toISOString();
+    const retryAtMs = clockNowMs() + plan.delayMs;
+    const resumeAt = new Date(retryAtMs).toISOString();
     ctx.transition(task, 'queued', {
       pid: null,
       cause: 'daemon_unavailable',
@@ -146,12 +149,34 @@ function lastDiagnosticLine(path) {
       error: `spawn exited ${code} before a healthy daemon answered; relaunch`
         + ` ${plan.attempt}/${plan.maxAttempts} in ${plan.delayMs}ms`,
     });
-    const timer = setTimeout(() => {
+    const fire = () => {
       ctx.launchRetryTimers.delete(task.id);
       if (ctx.settled.has(task.id)) return;
       if (ctx.manifest.tasks[task.id]?.status !== 'queued') return;
       launchAvailable();
-    }, plan.delayMs);
+    };
+    if (testClockEnabled()) {
+      // A frozen fixture clock is the eligibility barrier: poll the seam until
+      // the fixture advances to the retry deadline, then run the same relaunch.
+      const poll = () => {
+        if (ctx.settled.has(task.id) || ctx.manifest.tasks[task.id]?.status !== 'queued') {
+          ctx.launchRetryTimers.delete(task.id);
+          return;
+        }
+        if (clockNowMs() < retryAtMs) {
+          const next = setTimeout(poll, 20);
+          if (typeof next.unref === 'function') next.unref();
+          ctx.launchRetryTimers.set(task.id, next);
+          return;
+        }
+        fire();
+      };
+      const timer = setTimeout(poll, 20);
+      if (typeof timer.unref === 'function') timer.unref();
+      ctx.launchRetryTimers.set(task.id, timer);
+      return;
+    }
+    const timer = setTimeout(fire, plan.delayMs);
     ctx.launchRetryTimers.set(task.id, timer);
   };
 
@@ -194,7 +219,7 @@ function lastDiagnosticLine(path) {
       : planLaunchRetry({
         exitCode: code,
         startedAtMs: parseIsoMillis(launchState.startedAt),
-        endedAtMs: Date.now(),
+        endedAtMs: clockNowMs(),
         attempts: (launchState.launchRetries ?? []).length,
         maxAttempts: ctx.autoRetry.launchMaxAttempts,
         backoffMs: ctx.autoRetry.launchBackoffMs,
@@ -387,11 +412,48 @@ function lastDiagnosticLine(path) {
           result: digest,
         },
       ];
+      // A continued attempt resends no route flags, so a result naming another
+      // route is the only local evidence of a switch. The shared owner journals
+      // both ends and keeps the change visible in status.
+      ctx.recordRouteChange(task, { attempt: attemptNumber, digest, finishedAt });
       ctx.persist();
     }
 
     ctx.checkRunCompletion();
     launchAvailable();
+  };
+
+  // The card hook runs at every real attempt start - an initial launch and a
+  // `continue` re-dispatch alike, because both go through `launchTask`. It is
+  // fired and forgotten after the spawn and transition, so a slow, hanging, or
+  // failing hook can neither delay nor fail the launch; its report is the only
+  // thing it may add, journaled as one event.
+  const fireCardHook = (task) => {
+    if (!ctx.cardHook || !Array.isArray(task.cards) || task.cards.length === 0) return;
+    try {
+      startCardHook({
+        hook: ctx.cardHook,
+        taskId: task.id,
+        role: task.role,
+        cards: task.cards,
+        onDone: (report) => {
+          try {
+            ctx.notice(task, 'card_hook', report);
+          } catch {}
+        },
+      });
+    } catch (error) {
+      try {
+        ctx.notice(task, 'card_hook', {
+          event: 'started',
+          role: task.role ?? null,
+          cards: [...task.cards],
+          lines: [],
+          failed: [],
+          error: error.message,
+        });
+      } catch {}
+    }
   };
 
   const launchTask = (task) => {
@@ -454,6 +516,10 @@ function lastDiagnosticLine(path) {
       closeTaskFds();
       finishTask(task, 127, null, error);
     });
+    // Only a spawned process is a real attempt start; a spawn that never got a
+    // pid fails through the error handler above and must not be reported to the
+    // card hook as started.
+    if (Number.isInteger(child.pid)) fireCardHook(task);
     if (streamRelay) {
       // `close` fires after both pipes are drained, so the captured envelope is
       // complete before the terminal transition reads it.
@@ -474,7 +540,7 @@ function lastDiagnosticLine(path) {
         // A task waiting out its launch backoff is not ready yet; starting it
         // early would turn every other settlement into a retry bypass.
         const retryAt = parseIsoMillis(taskState.launchRetryAt);
-        if (retryAt != null && retryAt > Date.now()) continue;
+        if (retryAt != null && retryAt > clockNowMs()) continue;
         launchTask(task);
       }
     }

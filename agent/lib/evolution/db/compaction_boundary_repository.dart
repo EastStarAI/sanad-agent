@@ -11,6 +11,7 @@ import 'package:sanad_agent/engine/llm_request_dumper.dart';
 
 import '../models/compaction_operation_codec.dart';
 import '../models/compaction_operation_record.dart';
+import '../models/compaction_usage_reconciliation.dart';
 import 'agent_state_database.dart';
 import 'message_history_identity.dart';
 import 'session_history_revision_repository.dart';
@@ -144,6 +145,7 @@ class CompactionBoundaryRepository {
         SELECT 1 FROM session_compaction_operations
         WHERE session_id = ? AND status = ? AND compaction_id != ?
           AND completed_at > ?
+          AND superseded_by_turn_id IS NULL
         LIMIT 1
         ''',
         [
@@ -186,14 +188,18 @@ class CompactionBoundaryRepository {
         completed.internalSummary!,
       );
       final metrics = completed.metrics!;
-      final candidateDump = candidate.diagnostics?.relativeDumpPath ??
+      final candidateDump =
+          candidate.diagnostics?.relativeDumpPath ??
           LLMRequestDumper.getRelativeDumpPath(
             compactionId: candidate.compactionId,
           );
       final candidateDiagnostics = candidate.diagnostics != null
-          ? (candidate.diagnostics!.relativeDumpPath == null && candidateDump != null
-              ? candidate.diagnostics!.copyWith(relativeDumpPath: candidateDump)
-              : candidate.diagnostics!)
+          ? (candidate.diagnostics!.relativeDumpPath == null &&
+                    candidateDump != null
+                ? candidate.diagnostics!.copyWith(
+                    relativeDumpPath: candidateDump,
+                  )
+                : candidate.diagnostics!)
           : CompactionDurableDiagnostics(
               relativeDumpPath: candidateDump,
               postBoundary: const CompactionPostBoundaryStatus(
@@ -267,27 +273,9 @@ class CompactionBoundaryRepository {
     });
   }
 
-  /// Target outcome of the first confirmed post-boundary input (Task 118
-  /// Stage3A): met when the complete request fits the target recorded over
-  /// the full window `W`. Operations recorded under the earlier usable-budget
-  /// tail-only scope, or without a target, stay `unknown`.
-  static TargetOutcome _targetOutcomeFor(
-    CompactionOperationRecord operation,
-    int inputTokens,
-  ) {
-    final snapshot = operation.diagnostics?.decisionSnapshot;
-    final target = snapshot?['target_request_tokens'];
-    if (snapshot?['target_scope'] != 'context_window' ||
-        target is! num ||
-        target <= 0) {
-      return TargetOutcome.unknown;
-    }
-    return inputTokens <= target ? TargetOutcome.met : TargetOutcome.notMet;
-  }
-
   /// Records the exact post-boundary provider confirmation, binding to the
   /// specific first request that used the compaction boundary and route.
-  CompactionOperationRecord? reconcilePostBoundaryUsage({
+  CompactionUsageReconciliation? reconcilePostBoundaryUsage({
     required String compactionId,
     required String requestId,
     required DateTime observedAt,
@@ -318,7 +306,7 @@ class CompactionBoundaryRepository {
         final matchesRequest =
             postStatus == null || postStatus.requestId == requestId;
         if (matchesRequest && confirmed == inputTokens) {
-          return existing;
+          return CompactionUsageReconciliation.unchanged(existing);
         }
         return null;
       }
@@ -339,7 +327,7 @@ class CompactionBoundaryRepository {
 
       final w = existing.metrics!.contextWindowTokens;
       final double? postInputRatio = w > 0 ? inputTokens / w : null;
-      final targetOutcome = _targetOutcomeFor(existing, inputTokens);
+      final targetOutcome = postBoundaryTargetOutcome(existing, inputTokens);
 
       final updatedPostStatus = CompactionPostBoundaryStatus(
         status: 'confirmed',
@@ -350,8 +338,9 @@ class CompactionBoundaryRepository {
         targetOutcome: targetOutcome,
         postInputRatio: postInputRatio,
       );
-      final updatedDiagnostics = existing.diagnostics!
-          .copyWithPostBoundary(updatedPostStatus);
+      final updatedDiagnostics = existing.diagnostics!.copyWithPostBoundary(
+        updatedPostStatus,
+      );
       final diagnosticsJson = jsonEncode(updatedDiagnostics.toJson());
 
       tx.db.execute(
@@ -374,7 +363,10 @@ class CompactionBoundaryRepository {
         'SELECT * FROM session_compaction_operations WHERE compaction_id = ?',
         [compactionId],
       );
-      return updated.isEmpty ? null : CompactionOperationCodec.fromRow(updated);
+      if (updated.isEmpty) return null;
+      return CompactionUsageReconciliation.confirmed(
+        CompactionOperationCodec.fromRow(updated),
+      );
     });
   }
 
@@ -429,8 +421,9 @@ class CompactionBoundaryRepository {
         observedAt: dispatchedAt,
         targetOutcome: TargetOutcome.unknown,
       );
-      final updatedDiagnostics = existing.diagnostics!
-          .copyWithPostBoundary(updatedPostStatus);
+      final updatedDiagnostics = existing.diagnostics!.copyWithPostBoundary(
+        updatedPostStatus,
+      );
       final diagnosticsJson = jsonEncode(updatedDiagnostics.toJson());
 
       tx.db.execute(
@@ -441,11 +434,7 @@ class CompactionBoundaryRepository {
           AND status = ?
           AND provider_confirmed_request_tokens_after IS NULL
         ''',
-        [
-          diagnosticsJson,
-          compactionId,
-          CompactionStatus.completed.wireValue,
-        ],
+        [diagnosticsJson, compactionId, CompactionStatus.completed.wireValue],
       );
       final updated = tx.db.select(
         'SELECT * FROM session_compaction_operations WHERE compaction_id = ?',
@@ -499,8 +488,9 @@ class CompactionBoundaryRepository {
         missingReason: missingReason,
         targetOutcome: TargetOutcome.unknown,
       );
-      final updatedDiagnostics = existing.diagnostics!
-          .copyWithPostBoundary(updatedPostStatus);
+      final updatedDiagnostics = existing.diagnostics!.copyWithPostBoundary(
+        updatedPostStatus,
+      );
       final diagnosticsJson = jsonEncode(updatedDiagnostics.toJson());
 
       tx.db.execute(
@@ -511,11 +501,7 @@ class CompactionBoundaryRepository {
           AND status = ?
           AND provider_confirmed_request_tokens_after IS NULL
         ''',
-        [
-          diagnosticsJson,
-          compactionId,
-          CompactionStatus.completed.wireValue,
-        ],
+        [diagnosticsJson, compactionId, CompactionStatus.completed.wireValue],
       );
       final updated = tx.db.select(
         'SELECT * FROM session_compaction_operations WHERE compaction_id = ?',
@@ -527,7 +513,7 @@ class CompactionBoundaryRepository {
 
   /// Records the first provider-confirmed input usage after a completed
   /// compaction without changing its canonical boundary or estimate.
-  CompactionOperationRecord? reconcileProviderUsage({
+  CompactionUsageReconciliation? reconcileProviderUsage({
     required String compactionId,
     required int inputTokens,
   }) {
@@ -545,7 +531,9 @@ class CompactionBoundaryRepository {
       }
       final confirmed = existing.metrics!.providerConfirmedRequestTokensAfter;
       if (confirmed != null) {
-        return confirmed == inputTokens ? existing : null;
+        return confirmed == inputTokens
+            ? CompactionUsageReconciliation.unchanged(existing)
+            : null;
       }
       // Fail closed for legacy rows without diagnostics (provenance is unknown)
       if (existing.diagnostics == null) {
@@ -553,7 +541,7 @@ class CompactionBoundaryRepository {
       }
       final w = existing.metrics!.contextWindowTokens;
       final double? postInputRatio = w > 0 ? inputTokens / w : null;
-      final targetOutcome = _targetOutcomeFor(existing, inputTokens);
+      final targetOutcome = postBoundaryTargetOutcome(existing, inputTokens);
       final updatedPostStatus = CompactionPostBoundaryStatus(
         status: 'confirmed',
         observedAt: DateTime.now().toUtc(),
@@ -561,8 +549,9 @@ class CompactionBoundaryRepository {
         targetOutcome: targetOutcome,
         postInputRatio: postInputRatio,
       );
-      final updatedDiagnostics = existing.diagnostics!
-          .copyWithPostBoundary(updatedPostStatus);
+      final updatedDiagnostics = existing.diagnostics!.copyWithPostBoundary(
+        updatedPostStatus,
+      );
       final diagnosticsJson = jsonEncode(updatedDiagnostics.toJson());
 
       tx.db.execute(
@@ -586,7 +575,9 @@ class CompactionBoundaryRepository {
         'SELECT * FROM session_compaction_operations WHERE compaction_id = ?',
         [compactionId],
       );
-      return CompactionOperationCodec.fromRow(updated);
+      return CompactionUsageReconciliation.confirmed(
+        CompactionOperationCodec.fromRow(updated),
+      );
     });
   }
 
@@ -633,9 +624,9 @@ class CompactionBoundaryRepository {
       }
       final claimedPreCall = started.diagnostics?.lastPreCompactionCall;
       if (claimedPreCall != null) {
-        effectiveDiagnostics = (effectiveDiagnostics ??
-                const CompactionDurableDiagnostics())
-            .copyWith(lastPreCompactionCall: claimedPreCall);
+        effectiveDiagnostics =
+            (effectiveDiagnostics ?? const CompactionDurableDiagnostics())
+                .copyWith(lastPreCompactionCall: claimedPreCall);
       }
       final diagnosticsJson = effectiveDiagnostics != null
           ? jsonEncode(effectiveDiagnostics.toJson())
@@ -747,19 +738,8 @@ class CompactionBoundaryRepository {
   }
 
   CompactionOperationRecord? findLatestCompletedForSession(String sessionId) {
-    final rows = _state.db.select(
-      '''
-      SELECT * FROM session_compaction_operations
-      WHERE session_id = ? AND status = ?
-      ORDER BY completed_at DESC, compaction_id DESC
-      LIMIT 1
-      ''',
-      [sessionId, CompactionStatus.completed.wireValue],
-    );
-    if (rows.isEmpty) {
-      return null;
-    }
-    return CompactionOperationCodec.fromRow(rows);
+    final completed = listCompletedForSession(sessionId);
+    return completed.isEmpty ? null : completed.first;
   }
 
   List<CompactionOperationRecord> listCompletedForSession(String sessionId) {
@@ -767,6 +747,7 @@ class CompactionBoundaryRepository {
       '''
       SELECT * FROM session_compaction_operations
       WHERE session_id = ? AND status = ?
+        AND superseded_by_turn_id IS NULL
       ORDER BY completed_at DESC, compaction_id DESC
       ''',
       [sessionId, CompactionStatus.completed.wireValue],
@@ -782,6 +763,7 @@ class CompactionBoundaryRepository {
       '''
       SELECT * FROM session_compaction_operations
       WHERE session_id = ?
+        AND superseded_by_turn_id IS NULL
       ORDER BY started_at ASC, compaction_id ASC
       ''',
       [sessionId],
@@ -806,6 +788,7 @@ class CompactionBoundaryRepository {
       WHERE session_id = ?
         AND status != ?
         AND tail_end_message_id < ?
+        AND superseded_by_turn_id IS NULL
       ORDER BY started_at ASC, compaction_id ASC
       ''',
       [
@@ -898,27 +881,6 @@ class CompactionBoundaryRepository {
       copied++;
     }
     return copied;
-  }
-
-  bool targetPrecedesCompletedCompaction({
-    required String sessionId,
-    required String messageId,
-  }) {
-    final rows = _state.db.select(
-      '''
-      SELECT 1
-      FROM messages AS message
-      JOIN session_compaction_operations AS compaction
-        ON compaction.session_id = message.session_id
-      WHERE message.session_id = ?
-        AND message.message_id = ?
-        AND compaction.status = ?
-        AND message.id <= compaction.tail_end_message_id
-      LIMIT 1
-      ''',
-      [sessionId, messageId, CompactionStatus.completed.wireValue],
-    );
-    return rows.isNotEmpty;
   }
 
   SessionHistoryRevision? historyRevisionForSession(String sessionId) {
@@ -1077,6 +1039,7 @@ class CompactionBoundaryRepository {
       '''
       SELECT 1 FROM session_compaction_operations
       WHERE session_id = ? AND status = ? AND completed_at > ?
+        AND superseded_by_turn_id IS NULL
       LIMIT 1
       ''',
       [

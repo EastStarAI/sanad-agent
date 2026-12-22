@@ -1,19 +1,29 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, watch, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, watch, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import test from 'node:test';
+import test, { beforeEach } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 // The only sanctioned way for a test to signal a process, plus the ownership-
 // proven sweep used by the teardown below. `groupMembers` reads one process
 // group by the id a fixture manifest recorded, never by a name or a pattern.
 import { groupMembers, processCommand, sweepOrphanedFixtures } from './process_guard.mjs';
+import { waitForDurableJournalEvent } from './journal_wait.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
+// Supervisor seat state lives under the user config directory; this file owns a
+// throwaway one so parallel test files and a real local supervisor never share a
+// seat record.
 const SKILL = resolve(HERE, '..');
+process.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), 'delegate-config-supervisor-test-'));
+// A fresh config root per test keeps a supervisor one test left alive from
+// holding the single-instance seat against the next test.
+beforeEach(() => {
+  process.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), 'delegate-config-supervisor-test-'));
+});
 const SUPERVISOR = join(SKILL, 'scripts', 'supervisor.mjs');
 const WATCH_ONCE = join(SKILL, 'scripts', 'watch-once.mjs');
 // The shared journal vocabulary is the same module the scripts use, so a test can
@@ -40,6 +50,8 @@ const { isActionableEvent, TERMINAL_STATUSES } = await import(join(SKILL, 'scrip
 // guard below fails loudly when one is not.
 const FIXTURE_PREFIXES = [
   'delegate-add-enqueue-test-',
+  'delegate-add-path-guard-test-',
+  'delegate-config-supervisor-test-',
   'delegate-auto-retry-auth-test-',
   'delegate-auto-retry-spec-test-',
   'delegate-auto-retry-test-',
@@ -59,6 +71,7 @@ const FIXTURE_PREFIXES = [
   'delegate-continue-test-',
   'delegate-continue-unpinned-log-',
   'delegate-continue-unpinned-test-',
+  'delegate-follow-backoff-test-',
   'delegate-follow-completed-test-',
   'delegate-follow-exhausted-test-',
   'delegate-follow-input-test-',
@@ -77,17 +90,22 @@ const FIXTURE_PREFIXES = [
   'delegate-homeval-test-',
   'delegate-idle-test-',
   'delegate-late-result-test-',
+  'delegate-launch-barrier-test-',
+  'delegate-launch-cancel-test-',
   'delegate-launch-retry-test-',
   'delegate-longlived-test-',
+  'delegate-path-owner-test-',
   'delegate-progress-resume-test-',
   'delegate-progress-signal-test-',
   'delegate-progress-stall-test-',
+  'delegate-provider-wait-run-test-',
   'delegate-queue-report-test-',
   'delegate-queued-stall-test-',
   'delegate-remote-exit-test-',
   'delegate-remote-run-test-',
   'delegate-remote-val-test-',
   'delegate-retry-manual-test-',
+  'delegate-retry-recovery-test-',
   'delegate-retry-refused-by-daemon-test-',
   'delegate-retry-refused-test-',
   'delegate-rootonly-test-',
@@ -410,14 +428,18 @@ test('one open run stays alive after initial tasks settle and later enqueue laun
     process.exit(0);
   `, 'utf8');
 
-  const task = (id) => ({
-    id,
-    implementer: 'opencode',
-    workspace,
-    command: process.execPath,
-    args: [fixture, join(results, id, 'result.json')],
-    resultPath: join(results, id, 'result.json'),
-  });
+  const task = (id) => {
+    const taskRoot = join(workspace, id);
+    mkdirSync(taskRoot, { recursive: true });
+    return {
+      id,
+      implementer: 'opencode',
+      workspace: taskRoot,
+      command: process.execPath,
+      args: [fixture, join(results, id, 'result.json')],
+      resultPath: join(results, id, 'result.json'),
+    };
+  };
 
   const spec1 = join(root, 'spec1.json');
   writeFileSync(spec1, JSON.stringify({ tasks: [task('initial-1')] }), 'utf8');
@@ -486,14 +508,18 @@ test('add, enqueue, and close semantics, duplicate ID rejection, and post-close 
     process.exit(0);
   `, 'utf8');
 
-  const task = (id) => ({
-    id,
-    implementer: 'opencode',
-    workspace,
-    command: process.execPath,
-    args: [fixture, join(results, id, 'result.json')],
-    resultPath: join(results, id, 'result.json'),
-  });
+  const task = (id) => {
+    const taskRoot = join(workspace, id);
+    mkdirSync(taskRoot, { recursive: true });
+    return {
+      id,
+      implementer: 'opencode',
+      workspace: taskRoot,
+      command: process.execPath,
+      args: [fixture, join(results, id, 'result.json')],
+      resultPath: join(results, id, 'result.json'),
+    };
+  };
 
   // Start with empty spec
   const emptySpec = join(root, 'empty.json');
@@ -853,6 +879,173 @@ test('isolated workspaces do not collide across concurrent Sanad tasks', async (
   assert.equal(resolve(resA.spawned_cwd), resolve(worktreeA));
 
   runNode(SUPERVISOR, ['close', '--run', runDir]);
+});
+
+test('an added spec may not keep another task\'s paths', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-path-owner-test-')));
+  const worktreeA = join(root, 'worktree-a');
+  const worktreeB = join(root, 'worktree-b');
+  const sourceRoot = join(root, 'source-root');
+  const outA = join(root, 'out-a');
+  const outB = join(root, 'out-b');
+  for (const dir of [worktreeA, worktreeB, sourceRoot, outA, outB]) mkdirSync(dir, { recursive: true });
+  const briefA = join(root, 'brief-a.md');
+  const briefB = join(outB, 'brief.md');
+  const deltaA = join(outA, 'delta.md');
+  writeFileSync(briefA, 'Brief A', 'utf8');
+  writeFileSync(briefB, 'Brief B', 'utf8');
+  writeFileSync(deltaA, 'Delta A', 'utf8');
+
+  // Validation exits the process on the first violation, so every case runs in
+  // a child process: an accepted spec is proven by its printed task ids and a
+  // rejected one by the message it wrote.
+  const probe = join(root, 'validate.mjs');
+  writeFileSync(probe, `
+    const { validateSpec } = await import(${JSON.stringify(join(SKILL, 'scripts', 'supervisor-spec.mjs'))});
+    const tasks = validateSpec(JSON.parse(process.env.SPEC), JSON.parse(process.env.EXISTING));
+    process.stdout.write(JSON.stringify(tasks.map((task) => task.id)));
+  `, 'utf8');
+  const runProbe = (spec, existing = null) => ({ ...process.env, SPEC: JSON.stringify(spec), EXISTING: JSON.stringify(existing) });
+  const validate = (spec, existing = null) => runNode(probe, [], runProbe(spec, existing));
+
+  // task-a already owns its checkout, its spawn root and its artifact folder.
+  const existingTasks = {
+    'task-a': {
+      id: 'task-a',
+      workspace: worktreeA,
+      spawnCwd: sourceRoot,
+      briefPath: briefA,
+      resultPath: join(outA, 'result.json'),
+      timelinePath: join(outA, 'events.jsonl'),
+    },
+  };
+  const derived = (overrides = {}) => {
+    const workspace = overrides.workspace ?? worktreeB;
+    return {
+      id: overrides.id ?? 'task-b',
+      implementer: 'claude',
+      workspace,
+      command: 'claude',
+      args: [
+        '--brief', overrides.brief ?? briefB,
+        '--cd', workspace,
+        '--out-dir', overrides.outDir ?? outB,
+      ],
+    };
+  };
+  const rejectsSpec = (spec, pattern) => assert.match(
+    runNodeThrows(probe, [], runProbe(spec, existingTasks)),
+    pattern,
+  );
+  const rejects = (task, pattern) => rejectsSpec({ tasks: [task] }, pattern);
+
+  // Every task-specific path of a copied spec is refused.
+  rejects(derived({ workspace: worktreeA }), /task-b workspace .* belongs to task task-a \(workspace/);
+  rejects(derived({ workspace: sourceRoot }), /belongs to task task-a \(execution root/);
+  rejects(derived({ outDir: outA }), /belongs to task task-a/);
+  rejects(derived({ brief: briefA }), /task-b brief .* belongs to task task-a \(brief/);
+  rejects(derived({ brief: deltaA }), /task-b brief .* belongs to task task-a \(out-dir/);
+
+  // A task that resets every path validates, and a second task of the same
+  // submitted batch may not reuse the first one's paths either.
+  assert.equal(validate({ tasks: [derived()] }, existingTasks), '["task-b"]');
+  rejectsSpec({ tasks: [derived(), derived({ id: 'task-c' })] }, /task-c .* belongs to task task-b/);
+  // A whole start spec is composed deliberately and keeps its current freedom.
+  assert.equal(validate({ tasks: [derived({ workspace: worktreeA })] }), '["task-b"]');
+});
+
+test('add on a live run rejects another task\'s paths, including a continued task\'s current brief', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-add-path-guard-test-')));
+  const config = join(root, 'config');
+  mkdirSync(config, { recursive: true });
+  const env = { ...process.env, XDG_CONFIG_HOME: config };
+
+  const worktreeA = join(root, 'worktree-a');
+  const worktreeB = join(root, 'worktree-b');
+  const outA = join(root, 'out-a');
+  const outB = join(root, 'out-b');
+  for (const dir of [worktreeA, worktreeB, outA, outB]) mkdirSync(dir, { recursive: true });
+  const briefA = join(root, 'brief-a.md');
+  const briefB = join(root, 'brief-b.md');
+  const deltaBrief = join(root, 'delta-brief.md');
+  for (const [path, text] of [[briefA, 'Brief A'], [briefB, 'Brief B'], [deltaBrief, 'Delta']]) {
+    writeFileSync(path, text, 'utf8');
+  }
+
+  // The mock writes the artifacts its out-dir declares, so task-a reaches a
+  // terminal status and `continue` becomes legal.
+  const mockSanad = join(root, 'mock-sanad.mjs');
+  writeFileSync(mockSanad, `
+    import {mkdirSync, writeFileSync, appendFileSync} from 'node:fs';
+    import {dirname, resolve} from 'node:path';
+    const args = process.argv.slice(2);
+    let outDir = '';
+    for (let i = 0; i < args.length; i++) if (args[i] === '--out-dir') outDir = args[i + 1];
+    const resPath = resolve(outDir, 'result.json');
+    mkdirSync(dirname(resPath), {recursive:true});
+    writeFileSync(resPath, JSON.stringify({status:'completed', exit_code:0}));
+    appendFileSync(resolve(outDir, 'events.jsonl'), JSON.stringify({type:'completed', status:'completed'}) + '\\\\n');
+    process.exit(0);
+  `, 'utf8');
+  const sanadBin = createSanadWrapper(root, mockSanad);
+
+  const runDir = join(root, 'run');
+  const startSpec = join(root, 'start.json');
+  writeFileSync(startSpec, JSON.stringify({ tasks: [{
+    id: 'task-a',
+    implementer: 'sanad',
+    workspace: worktreeA,
+    command: sanadBin,
+    args: ['run', '--brief-file', briefA, '--workspace', 'ws-a', '--execution-root', worktreeA, '--out-dir', outA],
+  }] }), 'utf8');
+  runNode(SUPERVISOR, ['start', '--spec', startSpec, '--run-dir', runDir], env);
+  await waitForFileChange(runDir, () => {
+    const manifest = JSON.parse(readFileSync(join(runDir, 'manifest.json'), 'utf8'));
+    return manifest.tasks['task-a']?.status === 'completed' ? manifest : null;
+  }, 15_000);
+
+  const derived = (overrides = {}) => {
+    const workspace = overrides.workspace ?? worktreeB;
+    return {
+      id: 'task-b',
+      implementer: 'sanad',
+      workspace,
+      command: sanadBin,
+      args: [
+        'run',
+        '--brief-file', overrides.brief ?? briefB,
+        '--workspace', 'ws-b',
+        '--execution-root', workspace,
+        '--out-dir', overrides.outDir ?? outB,
+      ],
+    };
+  };
+  const addSpec = join(root, 'add.json');
+  const add = (task) => {
+    writeFileSync(addSpec, JSON.stringify({ tasks: [task] }), 'utf8');
+    return runNodeThrows(SUPERVISOR, ['add', '--run', runDir, '--spec', addSpec], env);
+  };
+
+  // The CLI wiring, not just validateSpec: a live manifest rejects a copied
+  // workspace and names both tasks.
+  assert.match(add(derived({ workspace: worktreeA })), /task-b workspace .* belongs to task task-a \(workspace/);
+
+  // `continue` replaces task-a's brief, and the manifest records the new
+  // owner: the delta brief is now task-a's, so a derived spec may not keep it.
+  runNode(SUPERVISOR, ['continue', '--run', runDir, '--task', 'task-a', '--brief-file', deltaBrief], env);
+  await waitForFileChange(runDir, () => {
+    const manifest = JSON.parse(readFileSync(join(runDir, 'manifest.json'), 'utf8'));
+    return manifest.tasks['task-a']?.attempt === 2 && manifest.tasks['task-a']?.status === 'completed'
+      ? manifest
+      : null;
+  }, 20_000);
+  assert.match(add(derived({ brief: deltaBrief })), /task-b brief .* belongs to task task-a \(brief/);
+  assert.equal(
+    JSON.parse(readFileSync(join(runDir, 'manifest.json'), 'utf8')).tasks['task-a'].briefPath,
+    deltaBrief,
+  );
+
+  runNode(SUPERVISOR, ['close', '--run', runDir], env);
 });
 
 test('validation rejects malformed Sanad specs without confusing workspace IDs for commands', () => {
@@ -1849,7 +2042,7 @@ test('sanad-client remote validation requires the relay contract and rejects mal
   assert.equal(accepted.remoteDevice, 'dev-linux-build-node');
   assert.equal(resolve(accepted.timelinePath), resolve(accepted.stdoutPath));
   assert.equal(resolve(accepted.resultPath), resolve(acceptedRun, 'remote-accepted.result.json'));
-  runNode(SUPERVISOR, ['close', '--run', acceptedRun]);
+  runNode(SUPERVISOR, ['close', '--run', acceptedRun, '--wait']);
 
   // 2. Only `-d <device> run` may be relayed: no other Sanad subcommand.
   assert.match(validate({ args: ['-d', 'dev-a', 'session', 'stop', 'sess-1', '--json'] }), /sanad-client invocation must be/);
@@ -2063,11 +2256,19 @@ function pacedTask(fixture, workspace, results, id, delay) {
   return {
     id,
     implementer: 'opencode',
-    workspace,
+    workspace: taskWorkspace(workspace, id),
     command: process.execPath,
     args: [fixture, String(delay), join(out, 'result.json'), taskMarker(results, id)],
     resultPath: join(out, 'result.json'),
   };
+}
+
+// One checkout per task keeps an added spec from inheriting the paths of the
+// task it was derived from; the supervisor requires it for a delta.
+function taskWorkspace(workspace, id) {
+  const dir = join(workspace, id);
+  mkdirSync(dir, { recursive: true });
+  return dir;
 }
 
 function taskMarker(results, id) {
@@ -2104,7 +2305,7 @@ function streamingTask(fixture, workspace, results, id, { runMs, quietMs = 0, ti
   return {
     id,
     implementer: 'opencode',
-    workspace,
+    workspace: taskWorkspace(workspace, id),
     command: process.execPath,
     args: [fixture, String(runMs), String(quietMs), String(tickMs), join(out, 'result.json')],
     resultPath: join(out, 'result.json'),
@@ -2631,14 +2832,36 @@ function writeSanadMock(root) {
           .map((line) => JSON.parse(line)).filter((entry) => entry.kind === 'run').length;
       } catch { return 0; }
     })();
+    const briefText = brief ? readFileSync(brief, 'utf8').trim() : '';
+    const exit78Prefix = 'exit78x';
+    const exit78Count = briefText.startsWith(exit78Prefix)
+      && /^[0-9]+$/.test(briefText.slice(exit78Prefix.length))
+      ? Number(briefText.slice(exit78Prefix.length))
+      : null;
+    const exit78Now = (() => {
+      if (exit78Count == null) return false;
+      if (!log) return true;
+      try {
+        const prior78 = readFileSync(log, 'utf8')
+          .split(String.fromCharCode(10))
+          .filter(Boolean)
+          .map((line) => JSON.parse(line))
+          .filter((entry) => entry.kind === 'run' && entry.exit78 === true
+            && String(entry.briefBody ?? '').trim() === briefText).length;
+        return prior78 < exit78Count;
+      } catch { return true; }
+    })();
     record({
       kind: 'run',
       argv: args,
       brief,
       briefBody: brief ? readFileSync(brief, 'utf8') : null,
+      ...(exit78Count != null ? {exit78: exit78Now} : {}),
     });
     mkdirSync(outDir, {recursive: true});
-    if (priorRuns < Number(process.env.MOCK_78_TIMES || 0)) process.exit(78);
+    if (exit78Count != null) {
+      if (exit78Now) process.exit(78);
+    } else if (priorRuns < Number(process.env.MOCK_78_TIMES || 0)) process.exit(78);
     const timeline = outDir + '/events.jsonl';
     const emit = (entry) => appendFileSync(timeline, JSON.stringify({timestamp: new Date().toISOString(), ...entry}) + '\\n');
 
@@ -2714,9 +2937,25 @@ function writeSanadMock(root) {
       setTimeout(() => emit({type: 'tool_use', part: {type: 'tool', tool: 'edit', state: {status: 'completed', input: {filePath: 'c'}}}}), progressAgain);
     }
 
+    // A turn the daemon is retrying on its own: the event shape a rate limit or
+    // a usage window produces, with an optional stated retry-after.
+    const retryingCause = process.env.MOCK_RETRYING_CAUSE;
+    if (retryingCause) {
+      setTimeout(() => emit({
+        type: 'retrying',
+        data: {
+          status: 'retrying',
+          code: retryingCause,
+          cause: retryingCause,
+          retry_attempt: 1,
+          retry_budget: 3,
+          ...(process.env.MOCK_RETRYING_AFTER ? {retry_after_ms: Number(process.env.MOCK_RETRYING_AFTER)} : {}),
+        },
+      }), Number(process.env.MOCK_RETRYING_AT || 20));
+    }
+
     // A brief whose whole content is a number is a compressed-time duration for
     // this task, so one run can hold tasks with different lengths.
-    const briefText = brief ? readFileSync(brief, 'utf8').trim() : '';
     const runMs = /^\\d+$/.test(briefText) ? Number(briefText) : Number(process.env.MOCK_RUN_MS || 400);
     const complete = () => {
       writeFileSync(outDir + '/result.json', JSON.stringify({
@@ -2751,17 +2990,18 @@ function writeSanadMock(root) {
 }
 
 function sanadTask(root, id, overrides = {}) {
+  const workspace = overrides.workspace || root;
   const outDir = join(root, `out-${id}`);
   return {
     id,
     implementer: 'sanad',
-    workspace: root,
+    workspace,
     command: overrides.command || writeSanadMock(root),
     args: [
       'run',
       '--brief-file', overrides.briefFile || join(root, 'brief.md'),
       '--workspace', 'ws-brief',
-      '--execution-root', root,
+      '--execution-root', workspace,
       '--out-dir', outDir,
       '--events',
     ],
@@ -2793,6 +3033,22 @@ function processIsAlive(pid) {
 
 function readJsonFile(path) {
   return JSON.parse(readFileSync(path, 'utf8'));
+}
+
+// A fixture-owned clock: the worker/read-only queue verdict reads this instant
+// instead of wall time, so eligibility cannot race a test assertion.
+function writeTestClock(path, nowMs) {
+  const temporary = `${path}.tmp`;
+  writeFileSync(temporary, String(nowMs), 'utf8');
+  renameSync(temporary, path);
+}
+
+// A control request that calls `launchAvailable` synchronously before it is
+// acknowledged, used as a deterministic scheduler checkpoint.
+function schedulerCheckpoint(runDir, env) {
+  return JSON.parse(runNode(SUPERVISOR, [
+    'set-concurrency', '--run', runDir, '--max', '1', '--json',
+  ], env));
 }
 
 function waitForCondition(predicate, timeoutMs = 10_000, intervalMs = 50) {
@@ -2998,6 +3254,86 @@ test('progress_stall is journaled once per stall and progress_resumed clears it'
   // The run's supervisor is not the task: it stays alive after the last task
   // settles. Closing it here is what keeps one started supervisor from outliving
   // this test and loading every test that runs after it.
+  runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env);
+});
+
+test('a long provider wait is journaled once and wakes the watcher', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-provider-wait-run-test-')));
+  const runDir = join(root, 'run');
+  const clockPath = join(root, 'clock');
+  const holdPath = join(root, 'hold');
+  writeTestClock(clockPath, Date.now());
+  const env = {
+    ...process.env,
+    MOCK_LOG: join(root, 'mock.log'),
+    // The daemon retries on its own and stays parked: the shape of a usage
+    // window, which publishes no further output while it waits.
+    MOCK_RETRYING_CAUSE: 'rate_limit',
+    MOCK_HOLD_FILE: holdPath,
+    SANAD_SUPERVISOR_TEST_CLOCK_FILE: clockPath,
+  };
+  writeBrief(root, 'brief.md', 'brief');
+  const waiter = sanadTask(root, 'waiter');
+  waiter.args = [...waiter.args, '--provider', 'inst-wait', '--model', 'model-wait'];
+  const specPath = writeSpec(root, [waiter]);
+  runNode(SUPERVISOR, [
+    'start', '--spec', specPath, '--run-dir', runDir, '--max-concurrency', '1',
+    '--progress-stall-ms', '400', '--verify-ms', '0',
+  ], env);
+
+  const entered = await waitForDurableJournalEvent(runDir, {
+    taskId: 'waiter',
+    afterSeq: 0,
+    fixtureBudgetMs: 2_000,
+    timeoutMs: 10_000,
+    predicate: (event) => event.to === 'retrying',
+  });
+  assert.equal(
+    readJournal(runDir).some((event) => event.kind === 'provider_wait'),
+    false,
+    'a wait that just started is not reported',
+  );
+
+  // The fixture clock is the only thing that moves: a real three-minute wait
+  // would never fit a test, and the worker reads this same seam in production.
+  writeTestClock(clockPath, Date.now() + 181_000);
+  const reported = await waitForDurableJournalEvent(runDir, {
+    taskId: 'waiter',
+    afterSeq: entered.event.seq,
+    fixtureBudgetMs: 2_000,
+    timeoutMs: 10_000,
+    predicate: (event) => event.kind === 'provider_wait',
+  });
+  assert.equal(reported.event.provider, 'inst-wait');
+  assert.equal(reported.event.model, 'model-wait');
+  assert.equal(reported.event.cause, 'rate_limit');
+  assert.ok(reported.event.waitedMs >= 180_000);
+
+  // The coordinator interface wakes on it like on the other actionable events.
+  const batch = runNode(SUPERVISOR, [
+    'watch', '--run', runDir, '--cursor', join(root, 'cursor.json'), '--once', '--json', '--timeout-sec', '5',
+  ], env).trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const watched = batch.find((entry) => entry.kind === 'provider_wait');
+  assert.ok(watched, 'watch must print the provider wait');
+  assert.equal(watched.actionable, true);
+  assert.match(watched.line, /provider_wait/);
+  assert.match(watched.line, /inst-wait\/model-wait/);
+  assert.match(watched.line, /waited /);
+
+  // Release the fixture, then close the run this test started.
+  writeFileSync(holdPath, 'release');
+  await waitForDurableJournalEvent(runDir, {
+    taskId: 'waiter',
+    afterSeq: reported.event.seq,
+    fixtureBudgetMs: 2_000,
+    timeoutMs: 10_000,
+    predicate: (event) => event.to === 'completed',
+  });
+  assert.equal(
+    readJournal(runDir).filter((event) => event.kind === 'provider_wait').length,
+    1,
+    'one wait is one event, however many monitor ticks observed it',
+  );
   runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env);
 });
 
@@ -3219,10 +3555,12 @@ test('status --brief summarises several runs with queue, progress, and result fa
   ], 'tasks-a.json');
   runNode(SUPERVISOR, ['start', '--spec', specA, '--run-dir', runA, '--max-concurrency', '1'], gatedEnv);
 
-  // Run B: finished, with result facts.
+  // Run B: finished, with result facts. Two live supervisors cannot share one
+  // per-user seat, so this run uses its own config root.
+  const envB = { ...env, XDG_CONFIG_HOME: join(root, 'config-b') };
   const specB = writeSpec(root, [sanadTask(root, 'done')], 'tasks-b.json');
-  runNode(SUPERVISOR, ['start', '--spec', specB, '--run-dir', runB, '--max-concurrency', '1'], env);
-  runNode(SUPERVISOR, ['close', '--run', runB, '--wait'], env);
+  runNode(SUPERVISOR, ['start', '--spec', specB, '--run-dir', runB, '--max-concurrency', '1'], envB);
+  runNode(SUPERVISOR, ['close', '--run', runB, '--wait'], envB);
 
   try {
     const brief = runNode(SUPERVISOR, ['status', '--run', runA, '--run', runB, '--brief'], env);
@@ -3289,7 +3627,8 @@ test('start and enqueue verify the observed launch and fail on a spawn error', a
   // A queued task is reported as queued with its reason, and that is a success:
   // the launch is not silently claimed.
   const queuedRun = join(root, 'run-queued');
-  const queuedEnv = { ...env, MOCK_RUN_MS: '1500' };
+  // The first run is still live here, so the second one gets its own seat.
+  const queuedEnv = { ...env, MOCK_RUN_MS: '1500', XDG_CONFIG_HOME: join(root, 'config-queued') };
   const queuedSpec = writeSpec(root, [
     sanadTask(root, 'slot'),
     sanadTask(root, 'behind', { briefFile: writeBrief(root, 'brief-behind.md', 'behind') }),
@@ -3304,8 +3643,13 @@ test('start and enqueue verify the observed launch and fail on a spawn error', a
   assert.equal(started.verification.timedOut, false);
 
   // `enqueue` verifies too: the observation follows the acknowledgement.
+  const laterWorkspace = join(root, 'workspace-later');
+  mkdirSync(laterWorkspace, { recursive: true });
   const heldSpec = writeSpec(root, [
-    sanadTask(root, 'later', { briefFile: writeBrief(root, 'brief-later.md', 'later') }),
+    sanadTask(root, 'later', {
+      workspace: laterWorkspace,
+      briefFile: writeBrief(root, 'brief-later.md', 'later'),
+    }),
   ], 'tasks-later.json');
   runNode(SUPERVISOR, ['add', '--run', queuedRun, '--spec', heldSpec], queuedEnv);
   const enqueued = JSON.parse(runNode(SUPERVISOR, [
@@ -3359,7 +3703,8 @@ test('continue re-dispatches a finished task as a numbered attempt and refuses a
   assert.equal(runs[1].argv[runs[1].argv.indexOf('--execution-root') + 1], root);
 
   // A live worker blocks a re-dispatch: one session per task.
-  const liveEnv = { ...env, MOCK_RUN_MS: '30000' };
+  // The first run is still live here, so the second one gets its own seat.
+  const liveEnv = { ...env, MOCK_RUN_MS: '30000', XDG_CONFIG_HOME: join(root, 'config-live') };
   const liveRun = join(root, 'run-live');
   const liveSpec = writeSpec(root, [sanadTask(root, 'busy')], 'tasks-live.json');
   runNode(SUPERVISOR, ['start', '--spec', liveSpec, '--run-dir', liveRun, '--max-concurrency', '1'], liveEnv);
@@ -3634,7 +3979,8 @@ test('steer relays a mid-turn message through the CLI contract and journals only
 
   // Refusals: no recorded session id, and not running.
   const noSessionRun = join(root, 'run-nosession');
-  const noSessionEnv = { ...env, MOCK_SESSION: '', MOCK_RUN_MS: '20000' };
+  // The first run is still live here, so the second one gets its own seat.
+  const noSessionEnv = { ...env, MOCK_SESSION: '', MOCK_RUN_MS: '20000', XDG_CONFIG_HOME: join(root, 'config-nosession') };
   const noSessionSpec = writeSpec(root, [sanadTask(root, 'anonymous')], 'tasks-nosession.json');
   runNode(SUPERVISOR, ['start', '--spec', noSessionSpec, '--run-dir', noSessionRun, '--max-concurrency', '1'], noSessionEnv);
   const noSession = runNodeThrows(SUPERVISOR, [
@@ -3693,7 +4039,7 @@ function writeStaleRunFixture(runDir, tasks, { supervisorDeadNoticed = true } = 
       maxAttempts: 3,
       backoffMs: 30_000,
       launchMaxAttempts: 3,
-      launchBackoffMs: 2_000,
+      launchBackoffMs: 15_000,
     },
     ...(supervisorDeadNoticed ? { supervisorDeadNoticed: true } : {}),
     tasks,
@@ -3806,6 +4152,45 @@ test('retry resumes a blocked task through the CLI contract and journals only it
   runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env);
   const finishedManifest = readJsonFile(manifestPath);
   assert.equal(finishedManifest.tasks['blocked-task'].status, 'completed');
+});
+
+test('a route-changing retry is refused while the daemon is recovering the turn', () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-retry-recovery-test-')));
+  const runDir = join(root, 'run');
+  mkdirSync(runDir, { recursive: true });
+  // A retrying task is mid-recovery: the daemon owns a scheduled attempt, so a
+  // route change would cancel it. The run is stale, so a plain retry reaches the
+  // control path and fails only on the dead supervisor, never on the guard.
+  writeFileSync(join(runDir, 'manifest.json'), JSON.stringify({
+    version: 1,
+    status: 'stale',
+    supervisorPid: null,
+    tasks: {
+      'recovering-task': {
+        id: 'recovering-task',
+        status: 'retrying',
+        sessionId: 'ses_recovering',
+        retryEpisode: 0,
+        retryAttempts: [],
+      },
+    },
+  }), 'utf8');
+
+  const refused = runNodeThrows(SUPERVISOR, [
+    'retry', '--run', runDir, '--task', 'recovering-task', '--provider', 'inst-2', '--model', 'model-2',
+  ]);
+  assert.match(refused, /daemon is recovering the turn/);
+  assert.match(refused, /a finished task continues/);
+  assert.match(refused, /still parked blocked/);
+  // Either route flag refuses on its own.
+  assert.match(
+    runNodeThrows(SUPERVISOR, ['retry', '--run', runDir, '--task', 'recovering-task', '--model', 'model-2']),
+    /daemon is recovering the turn/,
+  );
+
+  // A plain retry is never refused by this guard: it shortens the daemon's wait.
+  const plain = runNodeThrows(SUPERVISOR, ['retry', '--run', runDir, '--task', 'recovering-task']);
+  assert.doesNotMatch(plain, /daemon is recovering the turn/);
 });
 
 test('the spec field opts one task in and another out without a run flag', async () => {
@@ -3957,7 +4342,7 @@ test('the automatic policy retries a transient block with backoff and then repor
     maxAttempts: 2,
     backoffMs: 300,
     launchMaxAttempts: 3,
-    launchBackoffMs: 2_000,
+    launchBackoffMs: 15_000,
   });
 
   const manifestPath = join(runDir, 'manifest.json');
@@ -4041,7 +4426,7 @@ test('a non-transient block is never auto-retried', async () => {
   runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env);
 });
 
-test('a spawn that exits 78 before a healthy daemon is relaunched and recorded', async () => {
+test('a spawn that exits 78 before a healthy daemon is relaunched and recorded', async (t) => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-launch-retry-test-')));
   const runDir = join(root, 'run');
   const logPath = join(root, 'mock.log');
@@ -4049,35 +4434,195 @@ test('a spawn that exits 78 before a healthy daemon is relaunched and recorded',
     ...process.env,
     MOCK_LOG: logPath,
     MOCK_RUN_MS: '300',
-    MOCK_78_TIMES: '2',
   };
-  writeBrief(root, 'brief.md', 'brief');
+  writeBrief(root, 'brief.md', 'exit78x2');
   const specPath = writeSpec(root, [sanadTask(root, 'flaky')], 'tasks-78.json');
+  // Register the fixture teardown before waiting: a failed or timed-out durable
+  // wait must still close the detached supervisor worker for this fixture.
+  t.after(() => {
+    try { runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env); } catch {}
+  });
   runNode(SUPERVISOR, [
     'start', '--spec', specPath, '--run-dir', runDir, '--max-concurrency', '1',
-    '--launch-retry-backoff-ms', '150',
+    '--launch-retry-backoff-ms', '30',
     '--verify-ms', '0',
   ], env);
 
-  const manifestPath = join(runDir, 'manifest.json');
-  const finished = await waitForCondition(() => {
-    const manifest = readJsonFile(manifestPath);
-    return manifest.tasks.flaky?.status === 'completed' ? manifest : null;
-  }, 20_000);
+  const finished = await waitForDurableJournalEvent(runDir, {
+    taskId: 'flaky',
+    afterSeq: 0,
+    fixtureBudgetMs: 2_000,
+    timeoutMs: 10_000,
+    predicate: (event) => event.to === 'completed',
+  });
+  const events = finished.journal;
+  assert.ok(finished.manifest.seq >= finished.event.seq,
+    'the manifest carries the matched terminal transition before the wait resolves');
 
-  const events = readJournal(runDir);
   const relaunches = events.filter((event) => event.kind === 'launch_retry');
   assert.equal(relaunches.length, 2);
   assert.deepEqual(relaunches.map((event) => event.attempt), [1, 2]);
+  assert.deepEqual(relaunches.map((event) => event.backoffMs), [30, 60]);
   assert.ok(relaunches.every((event) => event.exitCode === 78));
   assert.ok(relaunches.every((event) => isActionableEvent(event) === false));
   assert.equal(events.some((event) => event.to === 'failed'), false);
 
-  const state = finished.tasks.flaky;
+  const state = finished.task;
   assert.equal(state.launchRetries.length, 2);
   assert.deepEqual(state.launchRetries.map((entry) => entry.exitCode), [78, 78]);
   assert.equal(state.attempt, 1, 'a relaunch is the same attempt, not a new one');
   assert.match(runNode(SUPERVISOR, ['status', '--run', runDir, '--brief'], env), /launch-retries 2/);
+});
+
+test('cancel clears a pending launch-retry timer before eligibility and never relaunches', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-launch-cancel-test-')));
+  const runDir = join(root, 'run');
+  const logPath = join(root, 'mock.log');
+  const clockPath = join(root, 'test-clock');
+  writeTestClock(clockPath, Date.now());
+  const env = {
+    ...process.env,
+    MOCK_LOG: logPath,
+    SANAD_SUPERVISOR_TEST_CLOCK_FILE: clockPath,
+  };
+  writeBrief(root, 'brief.md', 'exit78x99');
+  const specPath = writeSpec(root, [sanadTask(root, 'flaky')], 'tasks-cancel-queue.json');
+  runNode(SUPERVISOR, [
+    'start', '--spec', specPath, '--run-dir', runDir, '--max-concurrency', '1',
+    '--launch-retry-backoff-ms', '800', '--queued-stall-ms', '10', '--verify-ms', '0',
+  ], env);
+
+  const manifestPath = join(runDir, 'manifest.json');
+  const queued = await waitForDurableJournalEvent(runDir, {
+    taskId: 'flaky',
+    afterSeq: 0,
+    fixtureBudgetMs: 2_000,
+    timeoutMs: 10_000,
+    predicate: (event) => event.to === 'queued' && Boolean(event.launchRetryAt),
+  });
+  const state = queued.task;
+  assert.equal(state.launchRetries.length, 1);
+  assert.equal(state.launchRetries[0].backoffMs, 800);
+  const retryNotice = queued.journal.find((event) => event.taskId === 'flaky'
+    && event.kind === 'launch_retry');
+  assert.equal(retryNotice.backoffMs, 800);
+
+  // While the fixture clock is frozen inside the backoff, a monitor/status read
+  // sees a scheduled wait, not a queue stall.
+  const duringBackoff = JSON.parse(runNode(SUPERVISOR, ['status', '--run', runDir, '--json'], env));
+  assert.equal(duringBackoff.tasks.flaky.queue.reason, 'launch_backoff');
+  assert.equal(duringBackoff.tasks.flaky.queue.stalled, false);
+  assert.equal(readJournal(runDir).some((event) => event.taskId === 'flaky'
+    && event.kind === 'queued_stall'), false);
+
+  const ack = JSON.parse(runNode(SUPERVISOR, [
+    'cancel', '--run', runDir, '--task', 'flaky', '--json',
+  ], env));
+  assert.equal(ack.status, 'aborted');
+  assert.equal(ack.from, 'queued');
+  const aborted = readJsonFile(manifestPath).tasks.flaky;
+  assert.equal(aborted.status, 'aborted');
+  assert.equal(aborted.launchRetryAt, null);
+
+  // Release eligibility, then force a scheduler checkpoint: the cleared timer
+  // must not fire a spawn into an aborted task.
+  writeTestClock(clockPath, Date.parse(state.launchRetryAt) + 1_000);
+  const checkpoint = schedulerCheckpoint(runDir, env);
+  assert.deepEqual(checkpoint.started, []);
+  const runs = readFileSync(logPath, 'utf8').split(/\r?\n/).filter(Boolean)
+    .map((line) => JSON.parse(line)).filter((entry) => entry.kind === 'run');
+  assert.equal(runs.length, 1);
+  assert.equal(readJsonFile(manifestPath).tasks.flaky.status, 'aborted');
+  runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env);
+});
+
+test('a launch retry eligible while the only slot is busy waits and cancel aborts it', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-launch-barrier-test-')));
+  const runDir = join(root, 'run');
+  const logPath = join(root, 'mock.log');
+  const clockPath = join(root, 'test-clock');
+  writeTestClock(clockPath, Date.now());
+  const env = {
+    ...process.env,
+    MOCK_LOG: logPath,
+    MOCK_RUN_MS: '50',
+    SANAD_SUPERVISOR_TEST_CLOCK_FILE: clockPath,
+  };
+  const flakyBrief = writeBrief(root, 'brief-flaky.md', 'exit78x99');
+  const holderBrief = writeBrief(root, 'brief-holder.md', '30000');
+  const specPath = writeSpec(root, [
+    sanadTask(root, 'flaky', { briefFile: flakyBrief }),
+    sanadTask(root, 'holder', { briefFile: holderBrief }),
+  ], 'tasks-barrier.json');
+  runNode(SUPERVISOR, [
+    'start', '--spec', specPath, '--run-dir', runDir, '--max-concurrency', '1',
+    '--launch-retry-backoff-ms', '150', '--verify-ms', '0',
+  ], env);
+
+  const manifestPath = join(runDir, 'manifest.json');
+  const queued = await waitForDurableJournalEvent(runDir, {
+    taskId: 'flaky',
+    afterSeq: 0,
+    fixtureBudgetMs: 2_000,
+    timeoutMs: 10_000,
+    predicate: (event) => event.to === 'queued' && Boolean(event.launchRetryAt),
+  });
+  const flakyQueued = queued.task;
+  assert.equal(flakyQueued.launchRetries.length, 1);
+  assert.equal(flakyQueued.launchRetries[0].backoffMs, 150);
+  const retryNotice = queued.journal.find((event) => event.taskId === 'flaky'
+    && event.kind === 'launch_retry');
+  assert.equal(retryNotice.backoffMs, 150);
+
+  // Fill the only slot while the clock-frozen relaunch is ineligible; the
+  // control request calls launchAvailable synchronously and acknowledges it.
+  const fill = schedulerCheckpoint(runDir, env);
+  assert.deepEqual(fill.started, ['holder']);
+  const holder = await waitForDurableJournalEvent(runDir, {
+    taskId: 'holder',
+    afterSeq: 0,
+    fixtureBudgetMs: 2_000,
+    timeoutMs: 10_000,
+    predicate: (event) => event.to === 'running',
+  });
+  assert.equal(holder.task.status, 'running');
+
+  // Acknowledge the holder before releasing the eligibility gate.
+  writeTestClock(clockPath, Date.parse(flakyQueued.launchRetryAt) + 1_000);
+  const checkpoint = schedulerCheckpoint(runDir, env);
+  assert.deepEqual(checkpoint.started, []);
+
+  const barrier = readJsonFile(manifestPath);
+  assert.equal(barrier.tasks.flaky.status, 'queued');
+  assert.equal(barrier.tasks.holder.status, 'running');
+  assert.equal(barrier.tasks.flaky.launchRetries.length, 1);
+  const status = JSON.parse(runNode(SUPERVISOR, ['status', '--run', runDir, '--json'], env));
+  assert.equal(status.tasks.flaky.queue.reason, 'awaiting_slot');
+
+  const ack = JSON.parse(runNode(SUPERVISOR, [
+    'cancel', '--run', runDir, '--task', 'flaky', '--json',
+  ], env));
+  assert.equal(ack.status, 'aborted');
+  assert.equal(ack.from, 'queued');
+  assert.equal(readJsonFile(manifestPath).tasks.flaky.launchRetryAt, null);
+
+  // Free the slot: the aborted relaunch must never start even though it is due.
+  runNode(SUPERVISOR, ['cancel', '--run', runDir, '--task', 'holder', '--json'], env);
+  await waitForDurableJournalEvent(runDir, {
+    taskId: 'holder',
+    afterSeq: holder.seq,
+    fixtureBudgetMs: 2_000,
+    timeoutMs: 10_000,
+    predicate: (event) => TERMINAL_STATUSES.has(event.to),
+  });
+  const afterSlotFreed = schedulerCheckpoint(runDir, env);
+  assert.deepEqual(afterSlotFreed.started, []);
+  const runs = readFileSync(logPath, 'utf8').split(/\r?\n/).filter(Boolean)
+    .map((line) => JSON.parse(line)).filter((entry) => entry.kind === 'run');
+  const flakyRuns = runs.filter((entry) => Array.isArray(entry.argv)
+    && entry.argv.includes(join(root, 'out-flaky')));
+  assert.equal(flakyRuns.length, 1);
+  assert.equal(readJsonFile(manifestPath).tasks.flaky.status, 'aborted');
   runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env);
 });
 
@@ -4222,13 +4767,15 @@ test('a run with no live tasks reports idle and can close itself when idle', asy
   // An open run with nothing left to do is idle, not running.
   const openRun = join(root, 'run-open');
   const openSpec = writeSpec(root, [sanadTask(root, 'idle')], 'tasks-open.json');
-  runNode(SUPERVISOR, ['start', '--spec', openSpec, '--run-dir', openRun, '--max-concurrency', '1'], env);
+  // The self-closed run above may still be exiting; give this run its own seat.
+  const openEnv = { ...env, XDG_CONFIG_HOME: join(root, 'config-open') };
+  runNode(SUPERVISOR, ['start', '--spec', openSpec, '--run-dir', openRun, '--max-concurrency', '1'], openEnv);
   await waitForCondition(() => readJsonFile(join(openRun, 'manifest.json')).tasks.idle.status === 'completed');
-  const brief = runNode(SUPERVISOR, ['status', '--run', openRun, '--brief'], env);
+  const brief = runNode(SUPERVISOR, ['status', '--run', openRun, '--brief'], openEnv);
   assert.match(brief, /running \(idle\)/);
-  const json = JSON.parse(runNode(SUPERVISOR, ['status', '--run', openRun, '--brief', '--json'], env));
+  const json = JSON.parse(runNode(SUPERVISOR, ['status', '--run', openRun, '--brief', '--json'], openEnv));
   assert.equal(json.runs[0].idle, true);
-  runNode(SUPERVISOR, ['close', '--run', openRun, '--wait'], env);
+  runNode(SUPERVISOR, ['close', '--run', openRun, '--wait'], openEnv);
 });
 
 // ---------------------------------------------------------------------------
@@ -4274,7 +4821,7 @@ function followEnv(root, extra = {}) {
 function startFollowedRun(runDir, specPath, env, extraArgs = []) {
   return JSON.parse(runNode(SUPERVISOR, [
     'start', '--spec', specPath, '--run-dir', runDir, '--max-concurrency', '1',
-    '--verify-ms', '0', '--follow-poll-ms', '100', '--follow-probe-timeout-ms', '5000',
+    '--verify-ms', '0', '--follow-poll-ms', '100', '--follow-poll-max-ms', '400', '--follow-probe-timeout-ms', '5000',
     ...extraArgs,
   ], env));
 }
@@ -4429,6 +4976,7 @@ test('a worker that exits while the daemon owns the turn is followed and its que
   // The follow policy is part of the handshake, never a hidden default.
   assert.deepEqual(started.follow, {
     pollMs: 100,
+    maxPollMs: 400,
     deadlineMs: 3_600_000,
     lostAfterPolls: 3,
     unreadableGraceMs: 300_000,
@@ -4515,6 +5063,102 @@ test('a worker that exits while the daemon owns the turn is followed and its que
   assert.match(finished.note, /daemon session/);
   assert.equal(finished.follow.active, false);
   assert.equal(readJournal(runDir).some((event) => event.to === 'failed'), false);
+  runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env);
+});
+
+test('follow polling backs off while idle, persists next-poll state, and resets on attention', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-follow-backoff-test-')));
+  const runDir = join(root, 'run');
+  const env = followEnv(root);
+  const sessionFile = env.MOCK_SESSION_FILE;
+  writeSessionState(sessionFile, {
+    session_id: 'ses_mock_1',
+    status: 'running',
+    execution_snapshot: { state: 'running' },
+    summary: sessionSummary({ users: 1, replies: 0 }),
+  });
+  writeBrief(root, 'brief.md', 'brief');
+  const specPath = writeSpec(root, [sanadTask(root, 'backoff')], 'tasks-follow-backoff.json');
+  const started = JSON.parse(runNode(SUPERVISOR, [
+    'start', '--spec', specPath, '--run-dir', runDir, '--max-concurrency', '1',
+    '--verify-ms', '0', '--follow-poll-ms', '80', '--follow-poll-max-ms', '320',
+    '--follow-probe-timeout-ms', '5000',
+  ], env));
+  assert.equal(started.follow.pollMs, 80);
+  assert.equal(started.follow.maxPollMs, 320);
+
+  const manifestPath = join(runDir, 'manifest.json');
+  const following = await waitForCondition(() => {
+    const state = readJsonFile(manifestPath).tasks.backoff;
+    return state?.follow?.confirmed === true ? state : null;
+  }, 15_000);
+  assert.equal(following.follow.idlePolls, 0);
+  assert.equal(following.follow.maxPollMs, 320);
+  assert.ok(following.follow.nextPollAt, 'the next poll time is persisted');
+
+  const backedOff = await waitForCondition(() => {
+    const state = readJsonFile(manifestPath).tasks.backoff;
+    return state?.follow?.idlePolls >= 3 ? state : null;
+  }, 6_000);
+  assert.equal(backedOff.follow.nextPollMs, 320, 'idle cadence is capped at maxPollMs');
+  assert.ok(backedOff.follow.nextPollAt);
+
+  const shows = readFileSync(env.MOCK_LOG, 'utf8').split(/\r?\n/).filter(Boolean)
+    .map((line) => JSON.parse(line)).filter((entry) => entry.kind === 'show');
+  assert.ok(shows.length >= 4, 'the immediate probe plus three idle polls');
+  const secondGap = shows[2].time - shows[1].time;
+  const thirdGap = shows[3].time - shows[2].time;
+  assert.ok(secondGap >= 120, `expected the 160ms idle gap, saw ${secondGap}ms`);
+  assert.ok(thirdGap >= 260, `expected the 320ms capped gap, saw ${thirdGap}ms`);
+  const windowMs = shows.at(-1).time - shows[0].time;
+  const fixedPollCount = 1 + Math.floor(windowMs / 80);
+  assert.ok(shows.length < fixedPollCount, 'backoff polls fewer times than a fixed 80ms cadence');
+
+  const briefJson = JSON.parse(runNode(SUPERVISOR, ['status', '--run', runDir, '--brief', '--json'], env));
+  const followView = briefJson.runs[0].tasks.find((task) => task.id === 'backoff').follow;
+  assert.ok(followView.idlePolls >= 3);
+  assert.equal(followView.maxPollMs, 320);
+  assert.equal(followView.nextPollMs, 320);
+  assert.ok(followView.nextPollAt);
+  const briefText = runNode(SUPERVISOR, ['status', '--run', runDir, '--brief'], env);
+  assert.match(briefText, /next-poll /);
+
+  // A pending question is still observed promptly after the idle cadence backed off.
+  const askedAt = Date.now();
+  writeSessionState(sessionFile, {
+    session_id: 'ses_mock_1',
+    status: 'needs_input',
+    updated_at: new Date().toISOString(),
+    execution_snapshot: { state: 'waiting', updated_at: new Date().toISOString() },
+    summary: sessionSummary({ users: 1, replies: 0 }),
+    pending_permission_request: {
+      request_id: 'req-backoff-question',
+      tool_name: 'system_ask_user',
+      questions: [{ question: 'Continue after backoff?' }],
+    },
+  });
+  const asked = await waitForCondition(
+    () => readJournal(runDir).find((event) => event.to === 'needs_input'),
+    3_000,
+  );
+  assert.ok(Date.now() - askedAt < 2_000, 'the pending question must not wait for the capped cadence');
+  assert.equal(asked.intervention.request_id, 'req-backoff-question');
+  const askedState = readJsonFile(manifestPath).tasks.backoff;
+  assert.equal(askedState.follow.idlePolls, 0, 'a transition resets idle backoff');
+  assert.equal(askedState.follow.nextPollMs, 80, 'a transition restores base cadence');
+
+  // An intervention also resets the cadence, so completion is observed promptly.
+  writeSessionState(sessionFile, {
+    session_id: 'ses_mock_1',
+    status: 'idle',
+    execution_snapshot: { state: 'idle' },
+    summary: sessionSummary({ users: 1, replies: 1 }),
+  });
+  const finished = await waitForCondition(() => {
+    const state = readJsonFile(manifestPath).tasks.backoff;
+    return TERMINAL_STATUSES.has(state?.status) ? state : null;
+  }, 3_000);
+  assert.equal(finished.status, 'completed');
   runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env);
 });
 

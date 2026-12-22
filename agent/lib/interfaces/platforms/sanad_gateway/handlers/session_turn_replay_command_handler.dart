@@ -7,7 +7,6 @@ import 'package:sanad_agent/core/models/user_attachment.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 
 import 'package:sanad_agent/core/models/message.dart';
-import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
@@ -27,7 +26,6 @@ class SessionTurnReplayCommandHandler {
   final SessionRunOrchestrator _orchestrator;
   final SessionManager _sessionManager;
   final PersistedRuntimeStateRepository? _persistedState;
-  final CompactionBoundaryRepository? _compactionBoundaries;
   final SanadProtocolBridge _bridge;
   final AttachmentStore? _attachmentStore;
   final Duration _idleWaitTimeout;
@@ -38,7 +36,6 @@ class SessionTurnReplayCommandHandler {
     required SessionRunOrchestrator orchestrator,
     required SessionManager sessionManager,
     PersistedRuntimeStateRepository? persistedState,
-    CompactionBoundaryRepository? compactionBoundaries,
     required SanadProtocolBridge bridge,
     AttachmentStore? attachmentStore,
     Duration idleWaitTimeout = defaultIdleWaitTimeout,
@@ -46,7 +43,6 @@ class SessionTurnReplayCommandHandler {
   }) : _orchestrator = orchestrator,
        _sessionManager = sessionManager,
        _persistedState = persistedState,
-       _compactionBoundaries = compactionBoundaries,
        _bridge = bridge,
        _attachmentStore = attachmentStore,
        _idleWaitTimeout = idleWaitTimeout,
@@ -69,6 +65,7 @@ class SessionTurnReplayCommandHandler {
     final action = event.payload['action']?.toString() ?? 'retry';
     final confirmed = event.payload['confirmed_replay_unsafe'] == true;
     final confirmedDropSteers = event.payload['confirmed_drop_steers'] == true;
+    final requireLatestRoot = event.payload['require_latest_root'] == true;
     final expectedHistoryRevision = _parseRevision(
       event.payload['expected_history_revision'],
     );
@@ -127,7 +124,6 @@ class SessionTurnReplayCommandHandler {
       final replay = TurnReplayService(
         sessionManager: _sessionManager,
         persistedState: _persistedState,
-        compactionBoundaries: _compactionBoundaries,
       );
       final inspection = replay.inspect(
         sessionId: sessionId,
@@ -135,6 +131,7 @@ class SessionTurnReplayCommandHandler {
         targetMessageId: targetMessageId,
         targetTurnId: targetTurnId,
         expectedHistoryRevision: expectedHistoryRevision,
+        requireLatestRoot: requireLatestRoot,
       );
       if (!inspection.canReplay) {
         await _emitResult(
@@ -236,6 +233,7 @@ class SessionTurnReplayCommandHandler {
         targetMessageId: targetMessageId,
         targetTurnId: targetTurnId,
         expectedHistoryRevision: expectedHistoryRevision,
+        requireLatestRoot: requireLatestRoot,
       );
       if (!postIdle.canReplay) {
         await _emitResult(
@@ -306,6 +304,7 @@ class SessionTurnReplayCommandHandler {
           targetMessageId: targetMessageId,
           targetTurnId: targetTurnId,
           expectedHistoryRevision: expectedHistoryRevision,
+          requireLatestRoot: requireLatestRoot,
         );
         await _emitResult(
           emitEnvelope,
@@ -599,21 +598,18 @@ class SessionTurnReplayCommandHandler {
       switch (failure) {
         TurnReplayInspectionFailure.sessionNotFound => 'session_not_found',
         TurnReplayInspectionFailure.targetNotFound => 'turn_boundary_not_found',
-        TurnReplayInspectionFailure.targetIsNotLatestTurn => 'not_latest_turn',
         TurnReplayInspectionFailure.emptyMessage => 'empty_message',
         TurnReplayInspectionFailure.targetNotReplayableInput =>
           'target_not_replayable_input',
         TurnReplayInspectionFailure.identityIncomplete => 'identity_incomplete',
         TurnReplayInspectionFailure.historyRevisionMismatch =>
           'history_revision_mismatch',
-        TurnReplayInspectionFailure.targetPrecedesCompaction =>
-          'target_precedes_compaction',
+        TurnReplayInspectionFailure.notLatestRoot => 'not_latest_turn',
       };
 
   static String _postIdleFailureName(TurnReplayInspectionFailure failure) =>
       switch (failure) {
         TurnReplayInspectionFailure.targetNotFound ||
-        TurnReplayInspectionFailure.targetIsNotLatestTurn ||
         TurnReplayInspectionFailure.identityIncomplete => 'stale_turn_boundary',
         TurnReplayInspectionFailure.historyRevisionMismatch =>
           'stale_turn_boundary',

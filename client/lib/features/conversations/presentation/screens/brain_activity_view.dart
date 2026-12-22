@@ -18,7 +18,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/complet
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_group_tile.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/turn_replay_confirmation_dialog.dart';
+import 'package:sanad_client/features/conversations/presentation/controllers/turn_replay_actions.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
@@ -33,7 +33,13 @@ import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_clock_scope.dart';
-import '../widgets/sidebar/sidebar_composition.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/conversation_tail_follow.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/manual_scroll_anchor_tracker.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/timeline_history_anchors.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/timeline_scroll_metrics_tracker.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/timeline_visible_anchor.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/stream_reveal_timeline_controller.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_geometry.dart';
 
 /// Displays the live conversation timeline as a stream of `CanonicalEvent`s
 /// sourced from the active conversation repository.
@@ -66,6 +72,8 @@ class BrainActivityView extends CompletionPaintTrackedWidget {
   @override
   final SessionExecutionSnapshot? executionSnapshot;
   final Set<String> pendingSteerCancellationRequestIds;
+  final Set<String> pendingSteerSendNowInFlightMessageIds;
+  final bool supportsPendingSteerSendNow;
   final bool hasOlderHistory;
   final bool isOlderHistoryLoading;
   final String? olderHistoryError;
@@ -99,6 +107,8 @@ class BrainActivityView extends CompletionPaintTrackedWidget {
     this.activityEligible = false,
     this.executionSnapshot,
     this.pendingSteerCancellationRequestIds = const {},
+    this.pendingSteerSendNowInFlightMessageIds = const {},
+    this.supportsPendingSteerSendNow = false,
     this.hasOlderHistory = false,
     this.isOlderHistoryLoading = false,
     this.olderHistoryError,
@@ -118,27 +128,28 @@ class BrainActivityView extends CompletionPaintTrackedWidget {
   State<BrainActivityView> createState() => _BrainActivityViewState();
 }
 
-class _BrainActivityViewState extends State<BrainActivityView> with CompletionPaintObserver<BrainActivityView> {
-  static const double _bottomFollowThreshold = 1;
-  static const Duration _newAgentFollowScrollDuration = Duration(milliseconds: 280);
+class _BrainActivityViewState extends State<BrainActivityView>
+    with CompletionPaintObserver<BrainActivityView>, WidgetsBindingObserver {
   static const int _maxAutomaticHistoryFillPages = 3;
   static const int _maxHistoryRetryAttempts = 3;
 
   final ScrollController _scrollController = ScrollController(
     keepScrollOffset: false,
   );
+  late final ConversationTailFollow _tailFollow = ConversationTailFollow(_scrollController);
+  int get _scrollGeneration => _tailFollow.generation;
+  set _scrollGeneration(int value) => _tailFollow.generation = value;
   final GlobalKey _conversationAnchorKey = GlobalKey();
   final GlobalKey _scrollViewportKey = GlobalKey();
   final GlobalKey _composerKey = GlobalKey();
   final Map<String, GlobalKey> _eventViewportKeys = {};
-  double _composerHeight = 140.0;
+  double _composerHeight = ConversationTimelineGeometry.defaultComposerHeight;
   bool _hasMeasuredComposer = false;
   double _visibleContentTopInset = 0;
   double _visibleContentBottomInset = 0;
-  int _scrollGeneration = 0;
-  ScrollMetrics? _lastScrollMetrics;
+  final TimelineScrollMetricsTracker _scrollMetrics = TimelineScrollMetricsTracker();
   bool _awaitingLocalUserMessage = false;
-  bool _hasPendingManualScrollAnchor = false;
+  final ManualScrollAnchorTracker _manualAnchorTracker = ManualScrollAnchorTracker();
   bool _isOpeningSession = true;
   List<CanonicalEvent> _messages = [];
   List<ConversationTimelineItem> _timelineItems = [];
@@ -157,8 +168,10 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
   bool _openAtTail = false;
   bool _hasResolvedOpeningTailAlignment = true;
   double? _openingTailAnchorPixels;
-  bool _autoFollowEligible = false;
-  bool _isFollowingTail = false;
+  bool get _autoFollowEligible => _tailFollow.autoFollowEligible;
+  set _autoFollowEligible(bool value) => _tailFollow.autoFollowEligible = value;
+  bool get _isFollowingTail => _tailFollow.isFollowingTail;
+  set _isFollowingTail(bool value) => _tailFollow.isFollowingTail = value;
   String? _attemptedAnchorEventId;
   int _automaticOlderHistoryFillPages = 0;
   int _automaticNewerHistoryFillPages = 0;
@@ -171,6 +184,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _inlineEditor = InlineTurnEditController(
       l10n: () => AppLocalizations.of(context) ?? AppLocalizationsEn(),
       attachmentCapability: () => widget.attachmentCapability?.call(),
@@ -197,13 +211,66 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reveal.updateReducedMotion(notify: false);
+  }
+
+  @override
+  void didChangeAccessibilityFeatures() {
+    super.didChangeAccessibilityFeatures();
+    if (mounted) _reveal.updateReducedMotion(notify: true);
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _clockTimer?.cancel();
     _clockNotifier.dispose();
     unawaited(_messagesSubscription?.cancel());
     _inlineEditor.dispose();
     _scrollController.dispose();
     super.dispose();
+  }
+
+  late final StreamRevealTimelineController _reveal = StreamRevealTimelineController(
+    scrollController: _scrollController,
+    tailFollow: _tailFollow,
+    isMounted: () => mounted,
+    messages: () => _messages,
+    activityEligible: () => widget.activityEligible,
+    sessionId: () => widget.sessionId,
+    composerSessionId: () => widget.composerSessionId,
+    readReducedMotion: () =>
+        MediaQuery.disableAnimationsOf(context) ||
+        WidgetsBinding.instance.platformDispatcher.accessibilityFeatures.reduceMotion,
+    autoFollowEligible: () => _autoFollowEligible,
+    isFollowingTail: () => _isFollowingTail,
+    hasTimelineItems: () => _timelineItems.isNotEmpty,
+    canActivateTailFollow: () => !(_openAtTail && !_hasResolvedOpeningTailAlignment),
+    viewportBox: () =>
+        _scrollViewportKey.currentContext?.findRenderObject() as RenderBox?,
+    latestEventBox: () {
+      if (_timelineItems.isEmpty) return null;
+      return _eventViewportKeys[_timelineItems.last.id]?.currentContext
+          ?.findRenderObject() as RenderBox?;
+    },
+    visibleContentBottomInset: () => _visibleContentBottomInset,
+    onActivateAtBoundary: () {
+      if (_reveal.usesContinuousAssistantFollow) {
+        _reveal.advanceFollowFrame();
+      } else if (_timelineItems.isNotEmpty) {
+        _revealFollowedEvent(_timelineItems.last.id);
+      }
+    },
+    onChanged: () {
+      if (mounted) setState(() {});
+    },
+  );
+
+  void _handleStopRequested() {
+    _reveal.admitStop();
+    widget.onStop?.call();
   }
 
   void _updateComposerHeight() {
@@ -221,7 +288,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
       WidgetsBinding.instance.addPostFrameCallback((_) => _maybeAutoFillHistory());
     }
     if (!isFirstMeasurement && _isFollowingTail) {
-      _scrollToBottom();
+      _reveal.scrollToBottom();
     }
   }
 
@@ -231,9 +298,13 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
     if (anchorEventId == null || anchorEventId == _attemptedAnchorEventId) {
       return;
     }
-    if (!_isRestorableHistoryAnchor(anchorEventId)) {
+    if (!TimelineHistoryAnchors.isRestorable(widget.sessionId, anchorEventId)) {
       _attemptedAnchorEventId = anchorEventId;
-      final replacement = _nearestRestorableHistoryAnchor();
+      final replacement = TimelineHistoryAnchors.nearestRestorable(
+        widget.sessionId,
+        _timelineItems,
+        _openAnchorIndex,
+      );
       if (replacement != null) {
         widget.onViewportAnchorChanged?.call(replacement);
       }
@@ -248,42 +319,6 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
     }
     _attemptedAnchorEventId = anchorEventId;
     unawaited(widget.onLoadAnchoredHistory!(anchorEventId));
-  }
-
-  bool _isRestorableHistoryAnchor(String eventId) {
-    final sessionId = widget.sessionId;
-    return sessionId != null && eventId.startsWith('history:$sessionId:');
-  }
-
-  String? _restorableHistoryAnchorFor(ConversationTimelineItem item) {
-    for (final event in item.events) {
-      final eventId = event.eventId;
-      if (eventId != null && _isRestorableHistoryAnchor(eventId)) {
-        return eventId;
-      }
-    }
-    return null;
-  }
-
-  int? _nearestRestorableHistoryIndex(int origin) {
-    if (_timelineItems.isEmpty) return null;
-    final boundedOrigin = origin.clamp(0, _timelineItems.length - 1).toInt();
-    for (var distance = 0; distance < _timelineItems.length; distance++) {
-      final before = boundedOrigin - distance;
-      if (before >= 0 && _restorableHistoryAnchorFor(_timelineItems[before]) != null) {
-        return before;
-      }
-      final after = boundedOrigin + distance;
-      if (distance > 0 && after < _timelineItems.length && _restorableHistoryAnchorFor(_timelineItems[after]) != null) {
-        return after;
-      }
-    }
-    return null;
-  }
-
-  String? _nearestRestorableHistoryAnchor() {
-    final index = _nearestRestorableHistoryIndex(_openAnchorIndex);
-    return index == null ? null : _restorableHistoryAnchorFor(_timelineItems[index]);
   }
 
   void _maybeAutoFillHistory() {
@@ -344,6 +379,8 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
     final sessionChanged =
         oldWidget.sessionId != widget.sessionId || oldWidget.composerSessionId != widget.composerSessionId;
     if (sessionChanged) {
+      _manualAnchorTracker.clear();
+      _scrollGeneration++;
       _inlineEditor.cancel(notify: false);
       _attemptedAnchorEventId = null;
       _automaticOlderHistoryFillPages = 0;
@@ -354,6 +391,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
       _newerHistoryRequestPending = false;
       _preferOlderAutoFill = true;
       _forkPendingEventId = null;
+      _reveal.clearBypassedRuns();
     }
     if (!sessionChanged && oldWidget.isOlderHistoryLoading && !widget.isOlderHistoryLoading) {
       _olderHistoryRequestPending = false;
@@ -470,6 +508,9 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
     final previousMessages = _messages;
     final previousWasEmpty = previousMessages.isEmpty;
     final wasFollowingTail = _isFollowingTail;
+    final previousById = <String, CanonicalEvent>{
+      for (final message in previousMessages) message.id: message,
+    };
     final previousIds = previousMessages.map((message) => message.id).toSet();
     final lastExistingIndex = previousIds.isEmpty
         ? -1
@@ -504,15 +545,13 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
     setState(() {
       _messages = List.from(messages);
       _timelineItems = nextTimelineItems;
-      if (!isOpeningSession && newUserIndex < 0 && _timelineItems.isNotEmpty) {
+      if (!isOpeningSession && _timelineItems.isNotEmpty) {
         final projectedAnchor = _timelineItems.indexWhere(
           (item) => item.events.any(
             (event) => previousAnchorEventIds.contains(event.id),
           ),
         );
-        _openAnchorIndex = projectedAnchor >= 0
-            ? projectedAnchor
-            : _openAnchorIndex.clamp(0, _timelineItems.length - 1).toInt();
+        if (projectedAnchor >= 0) _openAnchorIndex = projectedAnchor;
       }
       if (!isOpeningSession) {
         _pendingEntranceEventIds.addAll(
@@ -537,6 +576,11 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
         _autoFollowEligible = true;
         _isFollowingTail = false;
       }
+      // A refreshed snapshot can be shorter than the previous timeline, so the
+      // anchor is normalized after every replacement, including an empty list.
+      _openAnchorIndex = _timelineItems.isEmpty
+          ? 0
+          : _openAnchorIndex.clamp(0, _timelineItems.length - 1).toInt();
     });
     _syncClockTimer();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -556,14 +600,33 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
       return;
     }
 
-    // In-place stream growth never performs an unconditional tail jump. It may
-    // minimally reveal the followed row, or activate follow only when eligible
-    // growth first reaches the composer boundary.
+    // In-place stream growth never performs an unconditional tail jump. A
+    // paced assistant row drives continuous pixel follow through its committed
+    // layout callback; non-paced growth keeps the minimum direct reveal.
     if (!containsNewAgentEvent) {
+      var completedAssistantInPlace = false;
       if (wasFollowingTail) {
-        _revealFollowedEvent(_timelineItems.last.id);
+        for (final message in messages) {
+          final previous = previousById[message.id];
+          if (previous != null &&
+              _reveal.isRunningAssistant(previous) &&
+              _reveal.isAssistantKind(message) &&
+              message.status != EventStatus.running) {
+            completedAssistantInPlace = true;
+            break;
+          }
+        }
+      }
+      if (wasFollowingTail) {
+        if (_reveal.usesContinuousAssistantFollow || completedAssistantInPlace) {
+          // Same-ID completion flushes text on this frame, but its offset must
+          // still converge through the bounded follower rather than a jump.
+          _reveal.scheduleFollowAfterFrame();
+        } else {
+          _revealFollowedEvent(_timelineItems.last.id);
+        }
       } else if (_autoFollowEligible) {
-        _activateTailFollowAtBoundary();
+        _reveal.activateTailFollowAtBoundary();
       } else {
         _scrollGeneration++;
       }
@@ -571,22 +634,18 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
     }
 
     if (wasFollowingTail) {
-      _animateToBottomForNewAgentEvent();
+      final newPacedAssistant = appendedNewEvents.any((event) => _reveal.isRunningAssistant(event)) &&
+          _reveal.usesContinuousAssistantFollow;
+      if (newPacedAssistant) {
+        _reveal.scheduleFollowAfterFrame();
+      } else {
+        _reveal.animateToBottomForNewAgentEvent();
+      }
       return;
     }
     if (_autoFollowEligible) {
-      _activateTailFollowAtBoundary();
+      _reveal.activateTailFollowAtBoundary();
     }
-  }
-
-  int _latestReplayableRootIndex(List<CanonicalEvent> messages) {
-    final latestCompletedCompaction = messages.lastIndexWhere(
-      (event) => event.metadata?['compaction_event'] == true && event.metadata?['compaction_status'] == 'completed',
-    );
-    for (int i = messages.length - 1; i > latestCompletedCompaction; i--) {
-      if (messages[i].isReplayableRootTurn) return i;
-    }
-    return -1;
   }
 
   void _prepareInitialSessionPosition() {
@@ -620,11 +679,13 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
       return;
     }
     final savedAnchorEventId = widget.initialViewportAnchorEventId;
-    if (savedAnchorEventId != null && !_isRestorableHistoryAnchor(savedAnchorEventId)) {
+    if (savedAnchorEventId != null && !TimelineHistoryAnchors.isRestorable(widget.sessionId, savedAnchorEventId)) {
       final transientIndex = _timelineItems.indexWhere(
         (item) => item.containsEventId(savedAnchorEventId),
       );
-      final replacementIndex = _nearestRestorableHistoryIndex(
+      final replacementIndex = TimelineHistoryAnchors.nearestRestorableIndex(
+        widget.sessionId,
+        _timelineItems,
         transientIndex < 0 ? _timelineItems.length - 1 : transientIndex,
       );
       if (replacementIndex != null) {
@@ -632,7 +693,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
         return;
       }
     }
-    final restoredIndex = savedAnchorEventId == null || !_isRestorableHistoryAnchor(savedAnchorEventId)
+    final restoredIndex = savedAnchorEventId == null || !TimelineHistoryAnchors.isRestorable(widget.sessionId, savedAnchorEventId)
         ? -1
         : _timelineItems.indexWhere(
             (item) => item.containsEventId(savedAnchorEventId),
@@ -694,12 +755,6 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
     });
   }
 
-  bool get _isAtBottom {
-    if (!_scrollController.hasClients) return true;
-    final position = _scrollController.position;
-    return position.maxScrollExtent - position.pixels <= _bottomFollowThreshold;
-  }
-
   void _requestOlderHistory() {
     if (!widget.hasOlderHistory ||
         widget.isOlderHistoryLoading ||
@@ -739,32 +794,29 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
     }
   }
 
-  bool _recordScrollMetrics(ScrollMetrics metrics) {
-    final previous = _lastScrollMetrics;
-    _lastScrollMetrics = metrics;
-    return previous != null &&
-        metrics.viewportDimension < previous.viewportDimension &&
-        previous.maxScrollExtent - previous.pixels <= _bottomFollowThreshold;
-  }
-
   bool _handleScrollNotification(Notification notification) {
     if (notification is ScrollMetricsNotification) {
       if (!AppPlatform.isMobile) return false;
-      final shouldPin = notification.depth == 0 && _recordScrollMetrics(notification.metrics);
-      if (shouldPin) _scrollToBottom();
+      final shouldPin = notification.depth == 0 && _scrollMetrics.record(notification.metrics);
+      if (shouldPin) _reveal.scrollToBottom();
       return false;
     }
     if (notification is! ScrollNotification) return false;
-    if (notification.depth == 0) _recordScrollMetrics(notification.metrics);
-    if (notification is UserScrollNotification && notification.direction != ScrollDirection.idle) {
-      _hasPendingManualScrollAnchor = true;
+    if (notification.depth == 0) _scrollMetrics.record(notification.metrics);
+    if (notification is UserScrollNotification &&
+        notification.depth == 0 &&
+        notification.direction != ScrollDirection.idle) {
+      _scrollGeneration++;
+      _manualAnchorTracker.beginUserScroll(
+        sessionId: widget.sessionId,
+        generation: _scrollGeneration,
+      );
       _prefetchNearEdge(
         notification.metrics,
         towardOlder: notification.direction == ScrollDirection.forward,
       );
       _autoFollowEligible = false;
       _isFollowingTail = false;
-      _scrollGeneration++;
     }
     if (notification is ScrollUpdateNotification) {
       final delta = notification.scrollDelta;
@@ -779,47 +831,54 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
         _requestNewerHistory();
       }
     }
-    if (notification is ScrollEndNotification && _hasPendingManualScrollAnchor) {
-      _hasPendingManualScrollAnchor = false;
-      final returnedToTail = _isAtBottom;
+    if (notification is ScrollEndNotification && notification.depth == 0) {
+      final token = _manualAnchorTracker.consumeEnd(
+        sessionId: widget.sessionId,
+      );
+      if (token == null) return false;
+      final returnedToTail = _tailFollow.isWithinManualReturnTolerance();
       _autoFollowEligible = returnedToTail;
       _isFollowingTail = false;
       if (returnedToTail) {
-        _activateTailFollowAtBoundary();
+        _reveal.activateTailFollowAtBoundary();
       }
-      WidgetsBinding.instance.addPostFrameCallback((_) => _persistTopVisibleEvent());
+      final callback = widget.onViewportAnchorChanged;
+      if (token.sessionId != null && callback != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _persistTopVisibleEvent(token: token, callback: callback);
+        });
+      }
     }
     return false;
   }
 
-  void _persistTopVisibleEvent() {
-    if (!mounted || widget.sessionId == null || widget.onViewportAnchorChanged == null) return;
+  void _persistTopVisibleEvent({
+    required ManualScrollAnchorToken token,
+    required ValueChanged<String> callback,
+  }) {
+    if (!_manualAnchorTracker.canPersist(
+      mounted: mounted,
+      token: token,
+      presentedSessionId: widget.sessionId,
+      presentedGeneration: _scrollGeneration,
+      presentedCallback: callback,
+      currentCallback: widget.onViewportAnchorChanged,
+    )) {
+      return;
+    }
     final viewport = _scrollViewportKey.currentContext?.findRenderObject() as RenderBox?;
     if (viewport == null || !viewport.attached) return;
 
-    final viewportOrigin = viewport.localToGlobal(Offset.zero).dy;
-    final viewportTop = viewportOrigin + _visibleContentTopInset;
-    final viewportBottom = viewportOrigin + viewport.size.height - _visibleContentBottomInset;
-    String? topEventId;
-    double? topEventPosition;
-
-    for (final item in _timelineItems) {
-      final eventBox = _eventViewportKeys[item.id]?.currentContext?.findRenderObject() as RenderBox?;
-      if (eventBox == null || !eventBox.attached) continue;
-      final eventTop = eventBox.localToGlobal(Offset.zero).dy;
-      final eventBottom = eventTop + eventBox.size.height;
-      if (eventBottom <= viewportTop || eventTop >= viewportBottom) continue;
-      final anchorEventId = _restorableHistoryAnchorFor(item);
-      if (anchorEventId == null) continue;
-      final visibleTop = eventTop < viewportTop ? viewportTop : eventTop;
-      if (topEventPosition == null || visibleTop < topEventPosition) {
-        topEventPosition = visibleTop;
-        topEventId = anchorEventId;
-      }
-    }
-
+    final topEventId = topVisibleTimelineAnchorEventId(
+      viewport: viewport,
+      topInset: _visibleContentTopInset,
+      bottomInset: _visibleContentBottomInset,
+      items: _timelineItems,
+      eventViewportKeys: _eventViewportKeys,
+      resolveAnchorEventId: (item) => TimelineHistoryAnchors.restorableFor(widget.sessionId, item),
+    );
     _eventViewportKeys.removeWhere((_, key) => key.currentContext == null);
-    if (topEventId != null) widget.onViewportAnchorChanged!(topEventId);
+    if (topEventId != null) callback(topEventId);
   }
 
   void _revealUserMessage(String eventId) {
@@ -845,9 +904,13 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
   void _handleConversationActivityDisplayed(String eventId) {
     if (!mounted) return;
     if (_isFollowingTail) {
-      _revealFollowedEvent(eventId);
+      if (_reveal.usesContinuousAssistantFollow) {
+        _reveal.advanceFollowFrame();
+      } else {
+        _revealFollowedEvent(eventId);
+      }
     } else if (_autoFollowEligible) {
-      _activateTailFollowAtBoundary();
+      _reveal.activateTailFollowAtBoundary();
     }
   }
 
@@ -878,10 +941,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
       final eventBox = _eventViewportKeys[eventId]?.currentContext?.findRenderObject() as RenderBox?;
       if (eventBox == null || !eventBox.attached) {
         final position = _scrollController.position;
-        final probeTarget = position.maxScrollExtent;
-        if ((probeTarget - position.pixels).abs() > 0.5) {
-          _scrollController.jumpTo(probeTarget);
-        }
+        _tailFollow.jumpIfDifferent(position.maxScrollExtent);
         if (remainingFrames > 1) {
           _scheduleEventReveal(
             eventId,
@@ -898,102 +958,24 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
       final visibleBottom = viewportOrigin + viewport.size.height - _visibleContentBottomInset;
       final eventTop = eventBox.localToGlobal(Offset.zero).dy;
       final eventBottom = eventTop + eventBox.size.height;
-      final fullyVisible = eventTop >= visibleTop - 0.5 && eventBottom <= visibleBottom + 0.5;
-      if (fullyVisible && !probedForLayout) return;
-      if (eventBottom <= visibleBottom + 0.5 && !probedForLayout) return;
-
-      final position = _scrollController.position;
-      final target = (position.pixels + eventBottom - visibleBottom).clamp(
-        position.minScrollExtent,
-        position.maxScrollExtent,
+      _tailFollow.revealEvent(
+        eventTop: eventTop,
+        eventBottom: eventBottom,
+        visibleTop: visibleTop,
+        visibleBottom: visibleBottom,
+        probedForLayout: probedForLayout,
       );
-      if ((target - position.pixels).abs() > 0.5) {
-        _scrollController.jumpTo(target);
-      }
     });
   }
 
-  void _animateToBottomForNewAgentEvent() {
-    if (!mounted || _timelineItems.isEmpty) return;
-    final generation = ++_scrollGeneration;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || generation != _scrollGeneration || !_scrollController.hasClients) {
-        return;
-      }
-      final target = _scrollController.position.maxScrollExtent;
-      if ((target - _scrollController.offset).abs() <= 0.5) return;
-      unawaited(_runNewAgentFollowScroll(generation, target));
-    });
+  void _setReplayPending(CanonicalEvent event, bool pending) {
+    if (!mounted) return;
+    setState(() => _replayPendingEventId = pending ? event.id : null);
   }
 
-  Future<void> _runNewAgentFollowScroll(int generation, double target) async {
-    await _scrollController.animateTo(target, duration: _newAgentFollowScrollDuration, curve: Curves.easeOutCubic);
-    if (!mounted || generation != _scrollGeneration || !_scrollController.hasClients) {
-      return;
-    }
-    _jumpToBottomNow();
-  }
-
-  void _scrollToBottom({int remainingFrames = 3}) {
-    if (!mounted || _timelineItems.isEmpty) return;
-    final generation = ++_scrollGeneration;
-    _scheduleBottomSettle(generation, remainingFrames);
-  }
-
-  void _scheduleBottomSettle(int generation, int remainingFrames) {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (generation != _scrollGeneration) return;
-      if (!mounted || !_scrollController.hasClients) return;
-      _jumpToBottomNow();
-      if (remainingFrames > 1) {
-        _scheduleBottomSettle(generation, remainingFrames - 1);
-      }
-    });
-    WidgetsBinding.instance.scheduleFrame();
-  }
-
-  void _jumpToBottomNow() {
-    if (!_scrollController.hasClients) return;
-    _scrollController.jumpTo(_scrollController.position.maxScrollExtent);
-  }
-
-  void _activateTailFollowAtBoundary({int remainingFrames = 2}) {
-    if (!mounted ||
-        !_autoFollowEligible ||
-        _isFollowingTail ||
-        (_openAtTail && !_hasResolvedOpeningTailAlignment) ||
-        _timelineItems.isEmpty) {
-      return;
-    }
-
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted || !_autoFollowEligible || _isFollowingTail) return;
-      final reachedBoundary = _latestContentReachedComposerBoundary();
-      if (reachedBoundary == null && remainingFrames > 1) {
-        _activateTailFollowAtBoundary(remainingFrames: remainingFrames - 1);
-        return;
-      }
-      if (reachedBoundary != true) return;
-      _isFollowingTail = true;
-      _revealFollowedEvent(_timelineItems.last.id);
-    });
-  }
-
-  bool? _latestContentReachedComposerBoundary() {
-    if (_timelineItems.isEmpty) return false;
-    final viewport = _scrollViewportKey.currentContext?.findRenderObject() as RenderBox?;
-    if (viewport == null || !viewport.attached) return null;
-
-    final latestBox = _eventViewportKeys[_timelineItems.last.id]?.currentContext?.findRenderObject() as RenderBox?;
-    if (latestBox != null && latestBox.attached) {
-      final viewportBottom = viewport.localToGlobal(Offset.zero).dy + viewport.size.height - _visibleContentBottomInset;
-      final latestBottom = latestBox.localToGlobal(Offset.zero).dy + latestBox.size.height;
-      return latestBottom >= viewportBottom - 0.5;
-    }
-
-    if (!_scrollController.hasClients) return null;
-    final position = _scrollController.position;
-    return position.maxScrollExtent - position.pixels > 0.5;
+  void _reportReplayError(String error) {
+    BrainActivityView.debugOnReplayError?.call(error);
+    if (mounted) ToastUtils.showError(context, error);
   }
 
   Future<void> _replayTurn(
@@ -1001,77 +983,44 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
     required TurnReplayAction action,
     String? message,
   }) async {
-    final requestId = event.requestId;
-    if (requestId == null || requestId.isEmpty || !event.isReplayableRootTurn || _replayPendingEventId != null) {
+    if (event.requestId == null || !event.isReplayableRootTurn || _replayPendingEventId != null) {
       return;
     }
-    setState(() => _replayPendingEventId = event.id);
     final messagesCubit = context.read<SessionMessagesCubit>();
-    final attachmentEdits = action == TurnReplayAction.edit ? _inlineEditor.serializeAttachments() : null;
-    var confirmedUnsafe = false;
-    var confirmedDropSteers = false;
-    var retriedAfterRevisionMismatch = false;
-    late TurnReplayResult result;
-    try {
-      while (true) {
-        result = await messagesCubit.replayTurn(
-          targetRequestId: requestId,
-          targetMessageId: event.messageId,
-          targetTurnId: event.turnId,
-          action: action,
-          message: message,
-          attachmentEdits: attachmentEdits,
-          confirmedReplayUnsafe: confirmedUnsafe,
-          confirmedDropSteers: confirmedDropSteers,
-        );
-        if (!mounted) return;
-        if (result.outcome == 'history_revision_mismatch' &&
-            !retriedAfterRevisionMismatch &&
-            result.historyRevision != null) {
-          retriedAfterRevisionMismatch = true;
-          continue;
-        }
-        final needsUnsafeConfirmation = result.requiresConfirmation && !confirmedUnsafe;
-        final needsSteerDropConfirmation =
-            (result.requiresSteerDropConfirmation || result.containsSteers) && !confirmedDropSteers;
-        if (needsUnsafeConfirmation || needsSteerDropConfirmation) {
-          final confirmed = await _confirmReplay(
-            action: action,
-            safety: result.safety,
-            confirmsUnsafe: needsUnsafeConfirmation,
-            confirmsSteerDrop: needsSteerDropConfirmation,
-          );
-          if (!mounted) return;
-          if (!confirmed) {
-            return;
-          }
-          confirmedUnsafe = confirmedUnsafe || needsUnsafeConfirmation;
-          confirmedDropSteers = confirmedDropSteers || needsSteerDropConfirmation;
-          continue;
-        }
-        break;
-      }
-      if (result.isAccepted) {
-        _inlineEditor.cancel(notify: false);
-      } else {
-        final error = _turnReplayError(result.outcome);
-        BrainActivityView.debugOnReplayError?.call(error);
-        ToastUtils.showError(context, error);
-      }
-    } catch (_) {
-      if (mounted) {
-        const error = 'Replay outcome could not be confirmed. Check conversation history before retrying.';
-        BrainActivityView.debugOnReplayError?.call(error);
-        ToastUtils.showError(
-          context,
-          error,
-        );
-      }
-    } finally {
-      if (mounted) {
-        setState(() => _replayPendingEventId = null);
-      }
-    }
+    await TurnReplayActions.run(
+      context: context,
+      messagesCubit: messagesCubit,
+      event: event,
+      request: TurnReplayRequest.forRootEvent(
+        event,
+        action: action,
+        message: message,
+        attachmentEdits: action == TurnReplayAction.edit ? _inlineEditor.serializeAttachments() : null,
+      ),
+      onPendingChanged: (pending) => _setReplayPending(event, pending),
+      isMounted: () => mounted,
+      onAccepted: () => _inlineEditor.cancel(notify: false),
+      onError: _reportReplayError,
+    );
+  }
+
+  Future<void> _handleFailedTurnAction(
+    CanonicalEvent event, {
+    required bool changeRoute,
+  }) async {
+    if (_replayPendingEventId != null || event.requestId == null) return;
+    if (!changeRoute && event.repliesToMessageId == null) return;
+    final messagesCubit = context.read<SessionMessagesCubit>();
+    await TurnReplayActions.runFailedTurnAction(
+      context: context,
+      messagesCubit: messagesCubit,
+      event: event,
+      expectedHistoryRevision: messagesCubit.sessionCubit.state.selectedSession?.historyRevision,
+      changeRoute: changeRoute,
+      onPendingChanged: (pending) => _setReplayPending(event, pending),
+      isMounted: () => mounted,
+      onError: _reportReplayError,
+    );
   }
 
   Future<void> _forkSession(CanonicalEvent event) async {
@@ -1099,46 +1048,11 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
     }
   }
 
-  Future<bool> _confirmReplay({
-    required TurnReplayAction action,
-    required TurnReplaySafety safety,
-    required bool confirmsUnsafe,
-    required bool confirmsSteerDrop,
-  }) async {
-    return await showDialog<bool>(
-          context: context,
-          builder: (_) => TurnReplayConfirmationDialog(
-            action: action,
-            safety: safety,
-            confirmsUnsafe: confirmsUnsafe,
-            confirmsSteerDrop: confirmsSteerDrop,
-          ),
-        ) ??
-        false;
-  }
-
-  String _turnReplayError(String outcome) => switch (outcome) {
-    'not_latest_turn' => 'Only the latest user turn can be edited or retried.',
-    'turn_boundary_not_found' => 'This message does not have a reliable turn boundary.',
-    'session_not_idle' => 'Sanad could not finish stopping the active turn.',
-    'already_in_progress' => 'A message edit or retry is already in progress.',
-    'target_not_replayable_input' => 'Steering messages cannot be edited or retried.',
-    'history_revision_mismatch' => 'This conversation changed before the edit could start.',
-    'target_precedes_compaction' => 'Messages before context compaction cannot be edited or retried.',
-    'identity_incomplete' => 'This message does not have a reliable turn boundary.',
-    'steer_reinjection_confirmation_required' => 'Retrying this turn will not send its steering messages again.',
-    'ownership_mismatch' => 'Attachment ownership could not be verified for replay.',
-    'attachments_unsupported' => 'Attachment replay is not supported on this connection.',
-    'missing_session' => 'No active conversation found for replay.',
-    'disconnected' => 'Disconnected from agent. Reconnect and check conversation history before retrying.',
-    'invalid_response' => 'Replay outcome could not be confirmed. Check conversation history before retrying.',
-    'timeout' => 'Replay request timed out. Check conversation history before retrying.',
-    'unconfirmed' => 'Replay outcome could not be confirmed. Check conversation history before retrying.',
-    _ => 'Sanad could not edit or retry this message.',
-  };
-
-  void _handleSendMessage(String message,
-      {MessageDeliveryIntent intent = MessageDeliveryIntent.auto, SendLatencyStamp? sendStamp}) {
+  void _handleSendMessage(
+    String message, {
+    MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    SendLatencyStamp? sendStamp,
+  }) {
     _awaitingLocalUserMessage = true;
     widget.onSendMessage(message, intent: intent, sendStamp: sendStamp);
   }
@@ -1147,8 +1061,8 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
 
   @override
   Widget build(BuildContext context) {
-    final topPadding = MediaQuery.paddingOf(context).top + 48.0;
-    final bottomPadding = _composerHeight + 12.0;
+    final topPadding = ConversationTimelineGeometry.topContentInset(MediaQuery.paddingOf(context).top);
+    final bottomPadding = ConversationTimelineGeometry.bottomContentInset(_composerHeight);
     _visibleContentTopInset = topPadding;
     _visibleContentBottomInset = bottomPadding;
 
@@ -1162,7 +1076,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
         color: Colors.transparent,
         child: Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: SidebarBreakpoints.maxConversationWidth),
+            constraints: const BoxConstraints(maxWidth: ConversationTimelineGeometry.maxContentWidth),
             child: NewChatView(
               onSendMessage: _handleSendMessage,
               onStop: widget.onStop,
@@ -1176,7 +1090,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
       clock: _clockNotifier,
       child: Container(
         color: Colors.transparent,
-        padding: const EdgeInsets.symmetric(horizontal: 8.0),
+        padding: ConversationTimelineGeometry.outerPadding,
         child: Stack(
           children: [
             Positioned.fill(
@@ -1210,6 +1124,9 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
                               final anchor = viewportHeight > 0
                                   ? (anchorPixels / viewportHeight).clamp(0.0, 1.0).toDouble()
                                   : 0.0;
+                              final anchorIndex = _timelineItems.isEmpty
+                                  ? 0
+                                  : _openAnchorIndex.clamp(0, _timelineItems.length - 1).toInt();
 
                               return SizedBox.expand(
                                 key: _scrollViewportKey,
@@ -1226,16 +1143,19 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
                                       anchor: anchor,
                                       slivers: [
                                         SliverPadding(
-                                          padding: EdgeInsets.fromLTRB(8, topPadding, 8, 0),
+                                          padding: ConversationTimelineGeometry.sliverPadding(
+                                            top: topPadding,
+                                            bottom: 0,
+                                          ),
                                           sliver: SliverList.builder(
-                                            itemCount: _openAnchorIndex,
+                                            itemCount: anchorIndex,
                                             itemBuilder: (context, index) {
-                                              final itemIndex = _openAnchorIndex - index - 1;
+                                              final itemIndex = anchorIndex - index - 1;
                                               final item = _timelineItems[itemIndex];
                                               return Center(
                                                 child: ConstrainedBox(
                                                   constraints: const BoxConstraints(
-                                                    maxWidth: SidebarBreakpoints.maxConversationWidth,
+                                                    maxWidth: ConversationTimelineGeometry.maxContentWidth,
                                                   ),
                                                   child: _buildViewportTrackedItem(item),
                                                 ),
@@ -1245,16 +1165,19 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
                                         ),
                                         SliverPadding(
                                           key: _conversationAnchorKey,
-                                          padding: EdgeInsets.fromLTRB(8, 8, 8, bottomPadding),
+                                          padding: ConversationTimelineGeometry.sliverPadding(
+                                            top: ConversationTimelineGeometry.anchorSliverTopGap,
+                                            bottom: bottomPadding,
+                                          ),
                                           sliver: SliverList.builder(
-                                            itemCount: _timelineItems.length - _openAnchorIndex,
+                                            itemCount: _timelineItems.length - anchorIndex,
                                             itemBuilder: (context, index) {
-                                              final itemIndex = _openAnchorIndex + index;
+                                              final itemIndex = anchorIndex + index;
                                               final item = _timelineItems[itemIndex];
                                               return Center(
                                                 child: ConstrainedBox(
                                                   constraints: const BoxConstraints(
-                                                    maxWidth: SidebarBreakpoints.maxConversationWidth,
+                                                    maxWidth: ConversationTimelineGeometry.maxContentWidth,
                                                   ),
                                                   child: _buildViewportTrackedItem(item),
                                                 ),
@@ -1290,7 +1213,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
                     child: Center(
                       child: ConstrainedBox(
                         constraints: const BoxConstraints(
-                          maxWidth: SidebarBreakpoints.maxConversationWidth,
+                          maxWidth: ConversationTimelineGeometry.maxContentWidth,
                         ),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
@@ -1320,7 +1243,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
                               ),
                             ConversationInputPanel(
                               onSendMessage: _handleSendMessage,
-                              onStop: widget.onStop,
+                              onStop: widget.onStop == null ? null : _handleStopRequested,
                               sessionId: widget.composerSessionId ?? widget.sessionId,
                             ),
                           ],
@@ -1390,14 +1313,22 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
   String _toolGroupExpansionId(ConversationTimelineItem item) => 'tool-group:${item.id}';
 
   Widget _buildEventTile(CanonicalEvent event) {
-    final latestRootIndex = _latestReplayableRootIndex(_messages);
-    final canReplay = !widget.hasNewerHistory && latestRootIndex >= 0 && _messages[latestRootIndex].id == event.id;
+    final failedLatestRoot =
+        event.isFailedTurn &&
+        failedTurnRootIsLatest(
+          _messages,
+          event,
+          hasNewerHistory: widget.hasNewerHistory,
+        );
+    final canReplay = !widget.hasNewerHistory && event.isReplayableRootTurn;
     final canFork = event.isForkableFinalAnswer;
     return BlocSelector<ConversationInputCubit, ConversationInputState, String?>(
       selector: (state) => state.pendingSuspendedRequest?.toolName,
       builder: (context, pendingToolName) => EventTile(
         key: ValueKey(event.id),
         event: event,
+        streamRevealBypassed: _reveal.isAssistantStreamBypassed(event),
+        onStreamedRevealLayout: _reveal.handleStreamedRevealLayout,
         sessionId: widget.sessionId,
         viewImageMediaLoader: widget.viewImageMediaLoader,
         userAttachmentMediaLoader: widget.userAttachmentMediaLoader,
@@ -1417,6 +1348,11 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
             context.read<ConversationInputCubit>().cancelPendingSteer(requestId: requestId),
         isCancellingPendingSteer:
             event.requestId != null && widget.pendingSteerCancellationRequestIds.contains(event.requestId),
+        onSendPendingSteerNow: (messageId) =>
+            context.read<ConversationInputCubit>().sendPendingSteerNow(messageId: messageId),
+        isSendNowInFlight:
+            event.messageId != null && widget.pendingSteerSendNowInFlightMessageIds.contains(event.messageId),
+        supportsPendingSteerSendNow: widget.supportsPendingSteerSendNow,
         canReplay: canReplay,
         isEditing: _inlineEditor.isEditing(event.id),
         isReplayPending: _replayPendingEventId == event.id,
@@ -1428,8 +1364,7 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
             : null,
         onRemoveEditAttachment: _inlineEditor.isEditing(event.id) ? _inlineEditor.removeAttachment : null,
         onRetryEditAttachment: _inlineEditor.isEditing(event.id) ? _inlineEditor.retryAttachment : null,
-        onDismissEditAttachmentError:
-            _inlineEditor.isEditing(event.id) ? _inlineEditor.dismissAttachmentError : null,
+        onDismissEditAttachmentError: _inlineEditor.isEditing(event.id) ? _inlineEditor.dismissAttachmentError : null,
         onBeginEdit: canReplay ? () => _inlineEditor.begin(event) : null,
         onCancelEdit: _inlineEditor.cancel,
         onSubmitEdit: canReplay
@@ -1442,7 +1377,15 @@ class _BrainActivityViewState extends State<BrainActivityView> with CompletionPa
                 ),
               )
             : null,
-        onRetry: canReplay ? () => _replayTurn(event, action: TurnReplayAction.retry) : null,
+        onRetry: event.isFailedTurn
+            ? (failedLatestRoot
+                  ? () => _handleFailedTurnAction(event, changeRoute: false)
+                  : null)
+            : (canReplay ? () => _replayTurn(event, action: TurnReplayAction.retry) : null),
+        isLatestActiveRoot: failedLatestRoot,
+        onChangeModelProvider: failedLatestRoot && event.failedTurnActions.contains('change_provider')
+            ? () => _handleFailedTurnAction(event, changeRoute: true)
+            : null,
         canFork: canFork,
         isForkPending: _forkPendingEventId == event.id,
         onFork: canFork ? () => _forkSession(event) : null,

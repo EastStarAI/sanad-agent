@@ -126,6 +126,18 @@ void main() {
       expect(result, 0);
       expect(stdoutBuffer.toString(), contains('Sanad Agent'));
       expect(stdoutBuffer.toString(), contains('Version:'));
+      expect(stdoutBuffer.toString(), contains('Commit:'));
+    });
+
+    test('printVersion reports the build commit it was given', () async {
+      final sink = StringBuffer();
+      await printVersion(
+        versionOverride: '1.2.3',
+        commitOverride: 'abcdef1234567890',
+        output: sink,
+      );
+      expect(sink.toString(), contains('Version: 1.2.3'));
+      expect(sink.toString(), contains('Commit: abcdef1234567890'));
     });
 
     test('-v alias prints version and returns 0', () async {
