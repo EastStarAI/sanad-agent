@@ -292,7 +292,7 @@ class PendingInputRepository {
   PendingSteerRecord? markPromoted({
     required String sessionId,
     required String requestId,
-    required String commandRequestId,
+    required String? commandRequestId,
     required String messageId,
     required String turnId,
     required int historyRevision,

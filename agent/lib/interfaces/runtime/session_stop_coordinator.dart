@@ -193,6 +193,10 @@ class SessionStopCoordinator {
     Iterable<String> bufferedSteerRequestIds,
   ) async {
     final activeRun = _turnExecutor.getActiveRun(sessionId);
+    // A manual reservation is not a turn: Send now cancels only that exact
+    // owner, synchronously, and leaves every other notice untouched.
+    final manualOwner = activeRun == null ? _manualOwners[sessionId] : null;
+    final manualStopped = manualOwner?.requestStop() ?? false;
     final stoppedRunId = activeRun?.runId;
     final stoppedTurnId = activeRun?.turnId;
     final stoppedModelStepId = activeRun?.agentRunner.currentModelStepId;
@@ -253,6 +257,19 @@ class SessionStopCoordinator {
       }
       store?.deleteNotice(sessionId);
       store?.deleteSuspendedCheckpointsForSession(sessionId);
+    }
+
+    if (manualStopped) {
+      _logger.info(
+        'Send now: cancelling manual compaction for session $sessionId',
+      );
+      // requestStop() invalidated the scope (aborting its provider wait);
+      // cancelling the claimed row and settling releases the owner so a slow
+      // stop never holds the queue and a late commit cannot win the fence.
+      if (getIt.isRegistered<CompactionCoordinator>()) {
+        getIt<CompactionCoordinator>().cancelClaimed(manualOwner!.compactionId);
+      }
+      settleManualOwner(manualOwner!);
     }
 
     String? toolWorkItemId;

@@ -1,4 +1,5 @@
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
@@ -6,6 +7,7 @@ import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 
+import 'manual_compaction_reservation.dart';
 import 'session_command_outcome_publisher.dart';
 import 'session_queue_coordinator.dart';
 import 'session_turn_executor.dart';
@@ -41,12 +43,7 @@ class SessionSteerAdmissionCoordinator {
     GatewayEvent event,
     AgentTurnRequest turnRequest,
   ) {
-    final commandRequestId =
-        (event.metadata['payload'] as Map?)?['command_request_id']
-            ?.toString()
-            .trim();
-    final isQueuePromotion =
-        commandRequestId != null && commandRequestId.isNotEmpty;
+    final isQueuePromotion = isQueuePromotionEvent(event);
     final requestId = turnRequest.requestId ?? requestIdForEvent(event);
     final work = isQueuePromotion && requestId != null
         ? _persistedState()?.workItems.findByRequestId(
@@ -57,16 +54,37 @@ class SessionSteerAdmissionCoordinator {
     return steerFiles(work, turnRequest);
   }
 
+  /// Whether the event is an explicit queue promotion command.
+  static bool isQueuePromotionEvent(GatewayEvent event) {
+    final commandRequestId =
+        (event.metadata['payload'] as Map?)?['command_request_id']
+            ?.toString()
+            .trim();
+    return commandRequestId != null && commandRequestId.isNotEmpty;
+  }
+
+  /// Admits one steer under [activeRun] or, when it is null, under the live
+  /// manual reservation identified by [ownerRunId]/[ownerGeneration].
+  ///
+  /// A repeated request id is never admitted twice: existing durable work
+  /// keeps its classification and nothing is revived or run again.
   void admit({
     required GatewayEvent event,
-    required ActiveRun activeRun,
-    required String requestId,
+    required ActiveRun? activeRun,
+    String? ownerRunId,
+    int? ownerGeneration,
+    required String? requestId,
     required String text,
     required List<String> attachmentIds,
     required bool isQueuePromotion,
-    required String commandRequestId,
+    required String? commandRequestId,
     required SessionManager sessionManager,
   }) {
+    if (requestId == null) return;
+    if (text.isEmpty && attachmentIds.isEmpty) return;
+    final runId = activeRun?.runId ?? ownerRunId;
+    final generation = activeRun?.generation ?? ownerGeneration ?? 0;
+    if (runId == null) return;
     final receivedAt = DateTime.now().toUtc();
     final store = _persistedState();
     var pending = store?.pendingInputs.find(event.sessionId, requestId);
@@ -75,6 +93,7 @@ class SessionSteerAdmissionCoordinator {
       requestId,
     );
     if (isQueuePromotion) {
+      if (activeRun == null) return;
       final promotedIds = attachmentIds.isNotEmpty
           ? attachmentIds
           : queuedSteerAttachmentIds(existingWork?.payload);
@@ -92,7 +111,7 @@ class SessionSteerAdmissionCoordinator {
           sessionId: event.sessionId,
           type: 'session.queued_message_steer_result',
           targetRequestId: requestId,
-          commandRequestId: commandRequestId,
+          commandRequestId: commandRequestId ?? requestId,
           outcome: SessionCommandOutcomePublisher.wireName(
             promoted.outcome.name,
           ),
@@ -119,8 +138,8 @@ class SessionSteerAdmissionCoordinator {
       pending ??= store?.pendingInputs.insertPending(
         sessionId: event.sessionId,
         requestId: requestId,
-        runId: activeRun.runId,
-        generation: activeRun.generation,
+        runId: runId,
+        generation: generation,
         text: text,
         receivedAt: receivedAt,
         attachmentIds: attachmentIds,
@@ -130,8 +149,8 @@ class SessionSteerAdmissionCoordinator {
         ? PendingSteerRecord(
             sessionId: event.sessionId,
             requestId: requestId,
-            runId: activeRun.runId,
-            generation: activeRun.generation,
+            runId: runId,
+            generation: generation,
             text: text,
             receivedAt: receivedAt,
             state: PendingSteerState.pending,
@@ -141,8 +160,8 @@ class SessionSteerAdmissionCoordinator {
           )
         : null;
     if (pending == null ||
-        pending.runId != activeRun.runId ||
-        pending.generation != activeRun.generation ||
+        pending.runId != runId ||
+        pending.generation != generation ||
         pending.state.name != 'pending') {
       _outcomePublisher.pendingSteerChanged(event.platformId, pending);
       return;
@@ -158,7 +177,7 @@ class SessionSteerAdmissionCoordinator {
       );
       return;
     }
-    if (store != null) {
+    if (store != null && activeRun != null) {
       activeRun.agentRunner.configurePendingSteerLifecycle(
         runId: activeRun.runId,
         generation: activeRun.generation,
@@ -172,14 +191,16 @@ class SessionSteerAdmissionCoordinator {
             ),
       );
     }
-    activeRun.agentRunner.steerEvent(
-      text,
-      requestId: requestId,
-      receivedAt: receivedAt,
-      messageId: pending.messageId,
-      turnId: activeRun.turnId,
-      attachmentIds: pending.attachmentIds,
-    );
+    if (activeRun != null) {
+      activeRun.agentRunner.steerEvent(
+        text,
+        requestId: requestId,
+        receivedAt: receivedAt,
+        messageId: pending.messageId,
+        turnId: activeRun.turnId,
+        attachmentIds: pending.attachmentIds,
+      );
+    }
     sessionManager.recordCanonicalUserMessageAccepted(
       event.sessionId,
       receivedAt,
@@ -190,7 +211,7 @@ class SessionSteerAdmissionCoordinator {
         sessionId: event.sessionId,
         type: 'session.queued_message_steer_result',
         targetRequestId: requestId,
-        commandRequestId: commandRequestId,
+        commandRequestId: commandRequestId ?? requestId,
         outcome: 'promoted',
       );
     }
@@ -199,6 +220,51 @@ class SessionSteerAdmissionCoordinator {
       requestId: requestId,
       classification: 'steer',
     );
+  }
+
+  /// Admits one Auto message under a live manual reservation, returning false
+  /// and mutating nothing otherwise.
+  ///
+  /// A waiting notice is honoured only when it belongs to the reservation; a
+  /// generic parked turn or another owner's notice keeps its state untouched.
+  bool admitAutoUnderManualOwner({
+    required GatewayEvent event,
+    required AgentTurnRequest turnRequest,
+    required ManualCompactionReservation? owner,
+    required RuntimeNotice? notice,
+    required bool draining,
+    required SessionManager sessionManager,
+  }) {
+    if (owner == null ||
+        draining ||
+        isQueuePromotionEvent(event) ||
+        turnRequest.deliveryIntent != MessageDeliveryIntent.auto) {
+      return false;
+    }
+    // An explicit steer is aimed at the compaction itself, so it may target the
+    // reservation's notice before the claim; an ordinary composer message owns
+    // steers only once the reservation is the claimed live owner.
+    if (event.type != 'steer' && !owner.isClaimed) return false;
+    final requestId = turnRequest.requestId ?? requestIdForEvent(event);
+    final text = event.message.content?.trim() ?? '';
+    final attachmentIds = attachmentIdsFor(event, turnRequest);
+    if (requestId == null || (text.isEmpty && attachmentIds.isEmpty)) {
+      return false;
+    }
+    if (!owner.ownsNotice(notice)) return false;
+    admit(
+      event: event,
+      activeRun: null,
+      ownerRunId: owner.compactionId,
+      ownerGeneration: owner.cancellationScope.generation,
+      requestId: requestId,
+      text: text,
+      attachmentIds: attachmentIds,
+      isQueuePromotion: false,
+      commandRequestId: null,
+      sessionManager: sessionManager,
+    );
+    return true;
   }
 
   static bool _sameOrderedAttachmentIds(List<String> left, List<String> right) {

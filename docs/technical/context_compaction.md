@@ -964,6 +964,17 @@ no summary, metrics or failure reason, so the prior boundary stays active.
 The manual scope is allocated by the admission owner, which closes it on every
 exit; a borrowed turn scope is never closed by compaction.
 
+Send now during a compaction (619b1s) follows the tool rule for all three
+origins: it interrupts the parent turn (or the exact manual reservation),
+promotes every still-pending steer in receipt order into one fresh batch ahead
+of ordinary FIFO, and continues the conversation. A manual reservation owns
+those pending rows; when it reaches a terminal untouched, the same durable batch
+commit hands them off at their normal FIFO position without a Send now receipt.
+When Send now won the cancellation (the started row is still started after the
+synchronous invalidation), the promoted work payload carries the boolean
+`compaction_cancel_promoted` once so the runner can skip repeating the cancelled
+compaction; a committed boundary is kept and never marked.
+
 The manual owner is also part of the Stop decision (619b1). `SessionStopCoordinator`
 reads the orchestrator's one owner map, counts a live owner as work,
 invalidates it synchronously beside the active run, and commits the exact

@@ -29,11 +29,13 @@ class SessionCompactAdmission {
     required SessionOperationSerializer serializeOperation,
     required void Function(String sessionId) drainNextQueuedEvent,
     required SessionExecutionStateCoordinator? Function() executionState,
+    void Function(ManualCompactionReservation reservation)? handOffPending,
   }) : _owners = owners,
        _isSessionBusy = isSessionBusy,
        _serializeOperation = serializeOperation,
        _drainNextQueuedEvent = drainNextQueuedEvent,
-       _executionState = executionState;
+       _executionState = executionState,
+       _handOffPending = handOffPending;
 
   final Map<String, ManualCompactionReservation> _owners;
 
@@ -44,6 +46,7 @@ class SessionCompactAdmission {
   final SessionOperationSerializer _serializeOperation;
   final void Function(String sessionId) _drainNextQueuedEvent;
   final SessionExecutionStateCoordinator? Function() _executionState;
+  final void Function(ManualCompactionReservation reservation)? _handOffPending;
 
   /// The legacy no-change reply: no boundary moved and no new token is added.
   static Map<String, dynamic> _noOp(String sessionId, String requestId) => {
@@ -234,6 +237,7 @@ class SessionCompactAdmission {
         request: request,
         force: true,
         onClaimed: () {
+          reservation.markClaimed();
           _claimedCompactionIds.add(request.compactionId);
           _projectManualOwner(request.sessionId);
           if (!claimed.isCompleted) claimed.complete();
@@ -293,6 +297,7 @@ class SessionCompactAdmission {
   /// projecting.
   void settleOwner(ManualCompactionReservation r, {bool drain = false}) {
     if (!identical(_owners[r.sessionId], r)) return;
+    final handOff = r.isClaimable;
     _owners.remove(r.sessionId);
     _claimedCompactionIds.remove(r.compactionId);
     final settled = r.settle();
@@ -307,6 +312,9 @@ class SessionCompactAdmission {
       }
       if (drain) _projectManualOwner(r.sessionId);
     } finally {
+      // An untouched terminal hands its reserved rows off once, at the normal
+      // FIFO position; a Send now or Stop that cancelled first took them.
+      if (handOff) _handOffPending?.call(r);
       if (drain && settled) _drainNextQueuedEvent(r.sessionId);
     }
   }

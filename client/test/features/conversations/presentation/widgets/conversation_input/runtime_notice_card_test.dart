@@ -7,8 +7,8 @@ import 'package:sanad_client/l10n/app_localizations.dart';
 void main() {
   Widget host(
     RuntimeNotice notice, {
-    VoidCallback? onStop,
     VoidCallback? onRetry,
+    VoidCallback? onStop,
     VoidCallback? onChangeProvider,
     Locale? locale,
   }) => MaterialApp(
@@ -22,8 +22,8 @@ void main() {
           borderColor: const Color(0xFF888888),
           inputBgColor: const Color(0xFFFFFFFF),
           dimTextColor: const Color(0xFF555555),
-          onStop: onStop,
           onRetry: onRetry,
+          onStop: onStop,
           onChangeProvider: onChangeProvider,
         ),
       ),

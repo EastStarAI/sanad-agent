@@ -119,6 +119,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         serializeOperation: _stopCoordinator.serializeSessionOperation,
         drainNextQueuedEvent: _drainNextQueuedEvent,
         executionState: () => persistedState?.executionState,
+        handOffPending: _sendNowCoordinator.handOffManualPending,
       );
 
   /// Optional durable store for suspended runs and queued messages. Wired by
@@ -370,13 +371,9 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       _compactingSessionOwners[sessionId];
 
   @visibleForTesting
-  void debugEnterCompactionBarrier(String sessionId) {
-    _compactingSessionOwners[sessionId] = ManualCompactionReservation(
-      sessionId: sessionId,
-      compactionId: 'debug-barrier',
-      requestId: 'debug-barrier',
-    );
-  }
+  void debugEnterCompactionBarrier(String sessionId) =>
+      _compactingSessionOwners[sessionId] =
+          ManualCompactionReservation.debugBarrier(sessionId);
 
   @visibleForTesting
   void debugExitCompactionBarrier(String sessionId) {
@@ -761,10 +758,20 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       // publication, reservation, and queue mutation below stays here.
       final steerRequestId = turnRequest.requestId ?? requestIdForEvent(event);
       final steerText = event.message.content?.trim() ?? '';
-      final steerAttachmentIds = _steerAdmission.attachmentIdsFor(
-        event,
-        turnRequest,
-      );
+      final steerAttachmentIds =
+          _steerAdmission.attachmentIdsFor(event, turnRequest);
+      final steerActionable = steerRequestId != null &&
+          (steerText.isNotEmpty || steerAttachmentIds.isNotEmpty);
+      if (_steerAdmission.admitAutoUnderManualOwner(
+        event: event,
+        turnRequest: turnRequest,
+        owner: _compactingSessionOwners[event.sessionId],
+        notice: activeRecoveryNotice,
+        draining: _controlledRestartDraining,
+        sessionManager: sessionManager,
+      )) {
+        return;
+      }
       final disposition = _inputClassifier.classify(
         controlledRestartDraining: _controlledRestartDraining,
         deliveryIntent: turnRequest.deliveryIntent,
@@ -772,13 +779,11 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         ownsRun: _turnExecutor.ownsRun,
         durableActiveWork: durableActiveWork,
         activeRecoveryNotice: activeRecoveryNotice,
+        steerRequested: event.type == 'steer',
         steerOnlyRequested:
-            event.type == 'steer' &&
             (event.metadata['payload'] as Map?)?['steer_only'] == true,
         isQueuePromotionCommand: isQueuePromotionCommand,
-        steerActionable:
-            steerRequestId != null &&
-            (steerText.isNotEmpty || steerAttachmentIds.isNotEmpty),
+        steerActionable: steerActionable,
         hasOlderWork: () =>
             _controlledRestartDraining ||
             isSessionBusy(event.sessionId) ||
@@ -808,10 +813,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         );
         return;
       }
-      if (disposition == SessionInputDisposition.steer &&
-          activeRun != null &&
-          steerRequestId != null &&
-          (steerText.isNotEmpty || steerAttachmentIds.isNotEmpty)) {
+      if (disposition == SessionInputDisposition.steer && activeRun != null) {
         _steerAdmission.admit(
           event: event,
           activeRun: activeRun,

@@ -75,8 +75,13 @@ class PromotedSteerDispatch {
 }
 
 /// Result of one send-now promotion attempt.
+///
+/// [_result] stays private so the passive handoff can commit the same batch
+/// without inventing a Send now result: [result] is only read by a caller that
+/// had a command to answer.
 class SendNowPromotionCommit {
-  final PendingSteerSendNowResult result;
+  final PendingSteerSendNowResult? _result;
+  PendingSteerSendNowResult get result => _result!;
   final bool exactReceiptRetry;
   final List<String> committedToolCallIds;
   final List<PendingSteerRecord> promotedRecords;
@@ -85,16 +90,17 @@ class SendNowPromotionCommit {
   final SessionExecutionSnapshotChange? executionChange;
 
   const SendNowPromotionCommit({
-    required this.result,
+    PendingSteerSendNowResult? result,
     this.exactReceiptRetry = false,
     this.committedToolCallIds = const [],
     this.promotedRecords = const [],
     this.publicationRows = const [],
     this.dispatch,
     this.executionChange,
-  });
+  }) : _result = result;
 
-  bool get promoted => result.outcome == PendingSteerSendNowOutcome.promoted;
+  bool get promoted =>
+      _result?.outcome == PendingSteerSendNowOutcome.promoted;
 }
 
 class _PromotionConflict implements Exception {
@@ -251,6 +257,7 @@ class PendingSteerSendNowCoordinator {
     required String commandRequestId,
     required List<String> activeWorkItemIds,
     String? interruptedTurnId,
+    bool compactionCancelled = false,
     String? toolWorkItemId,
     String? toolRunId,
     int? toolGeneration,
@@ -266,6 +273,7 @@ class PendingSteerSendNowCoordinator {
           commandRequestId: commandRequestId,
           activeWorkItemIds: activeWorkItemIds,
           interruptedTurnId: interruptedTurnId,
+          compactionCancelled: compactionCancelled,
           toolWorkItemId: toolWorkItemId,
           toolRunId: toolRunId,
           toolGeneration: toolGeneration,
@@ -297,6 +305,34 @@ class PendingSteerSendNowCoordinator {
         requestId: commandRequestId,
         messageId: messageId,
       );
+    }
+  }
+
+  /// Passively hands off [ownerRunId]'s still-pending rows as one ordinary
+  /// batch at its normal FIFO position, without a Send now receipt.
+  ///
+  /// Returns null (and commits nothing) when the owner has no pending row or
+  /// the transaction fails, so the rows stay retryable.
+  SendNowPromotionCommit? handOff({
+    required String sessionId,
+    required String ownerRunId,
+  }) {
+    try {
+      final commit = _state.transaction(
+        (tx) => _promoteInTransaction(
+          tx,
+          sessionId: sessionId,
+          messageId: null,
+          commandRequestId: null,
+          activeWorkItemIds: const [],
+          interruptedTurnId: null,
+          prepend: false,
+          ownedByRunId: ownerRunId,
+        ),
+      );
+      return commit.dispatch == null ? null : commit;
+    } catch (_) {
+      return null;
     }
   }
 
@@ -399,28 +435,33 @@ class PendingSteerSendNowCoordinator {
   SendNowPromotionCommit _promoteInTransaction(
     AgentStateTransaction tx, {
     required String sessionId,
-    required String messageId,
-    required String commandRequestId,
+    required String? messageId,
+    required String? commandRequestId,
     required List<String> activeWorkItemIds,
     required String? interruptedTurnId,
-    required String? toolWorkItemId,
-    required String? toolRunId,
-    required int? toolGeneration,
-    required Map<String, Map<String, dynamic>> checkpointOutputs,
-    required Map<String, Message> toolHistoryMessages,
+    bool prepend = true,
+    String? ownedByRunId,
+    bool compactionCancelled = false,
+    String? toolWorkItemId,
+    String? toolRunId,
+    int? toolGeneration,
+    Map<String, Map<String, dynamic>> checkpointOutputs = const {},
+    Map<String, Message> toolHistoryMessages = const {},
   }) {
-    final receipt = _pendingInputs.findSendNowReceipt(
-      sessionId,
-      commandRequestId,
-      transaction: tx,
-    );
+    final receipt = commandRequestId == null
+        ? null
+        : _pendingInputs.findSendNowReceipt(
+            sessionId,
+            commandRequestId,
+            transaction: tx,
+          );
     if (receipt != null) {
       if (receipt.targetMessageId != messageId) {
         return SendNowPromotionCommit(
           result: _errorResult(
             sessionId: sessionId,
-            requestId: commandRequestId,
-            messageId: messageId,
+            requestId: commandRequestId!,
+            messageId: messageId!,
             outcome: PendingSteerSendNowOutcome.error,
             code: PendingSteerSendNowErrorCodes.requestConflict,
             message:
@@ -441,6 +482,9 @@ class PendingSteerSendNowCoordinator {
       [sessionId],
     );
     if (sessionRows.isEmpty) {
+      if (commandRequestId == null || messageId == null) {
+        return const SendNowPromotionCommit();
+      }
       return SendNowPromotionCommit(
         result: _errorResult(
           sessionId: sessionId,
@@ -454,31 +498,33 @@ class PendingSteerSendNowCoordinator {
     }
     final sessionRow = sessionRows.first;
 
-    final target = _pendingInputs.findByMessageId(
-      sessionId,
-      messageId,
-      transaction: tx,
-    );
-    if (target == null) {
-      return SendNowPromotionCommit(
-        result: _errorResult(
-          sessionId: sessionId,
-          requestId: commandRequestId,
-          messageId: messageId,
-          outcome: PendingSteerSendNowOutcome.notFound,
-          code: PendingSteerSendNowErrorCodes.pendingSteerNotFound,
-          message: 'The pending steer target was not found in this session.',
-        ),
+    if (messageId != null) {
+      final target = _pendingInputs.findByMessageId(
+        sessionId,
+        messageId,
+        transaction: tx,
       );
-    }
-    final terminal = _terminalResultForState(
-      target,
-      sessionId: sessionId,
-      messageId: messageId,
-      requestId: commandRequestId,
-    );
-    if (terminal != null) {
-      return SendNowPromotionCommit(result: terminal);
+      if (target == null) {
+        return SendNowPromotionCommit(
+          result: _errorResult(
+            sessionId: sessionId,
+            requestId: commandRequestId!,
+            messageId: messageId,
+            outcome: PendingSteerSendNowOutcome.notFound,
+            code: PendingSteerSendNowErrorCodes.pendingSteerNotFound,
+            message: 'The pending steer target was not found in this session.',
+          ),
+        );
+      }
+      final terminal = _terminalResultForState(
+        target,
+        sessionId: sessionId,
+        messageId: messageId,
+        requestId: commandRequestId!,
+      );
+      if (terminal != null) {
+        return SendNowPromotionCommit(result: terminal);
+      }
     }
 
     var committedToolCallIds = const <String>[];
@@ -506,17 +552,28 @@ class PendingSteerSendNowCoordinator {
 
     final pending = _pendingInputs
         .findForSession(sessionId, transaction: tx)
-        .where((record) => record.state == PendingSteerState.pending)
+        .where(
+          (record) =>
+              record.state == PendingSteerState.pending &&
+              (ownedByRunId == null || record.runId == ownedByRunId),
+        )
         .toList(growable: false);
     if (pending.isEmpty) {
+      // A handoff has nothing to deliver; a Send now that lost every row to a
+      // concurrent promotion/cancel must roll back.
+      if (ownedByRunId != null) return const SendNowPromotionCommit();
       throw const _PromotionConflict();
     }
-
-    _workItems.shiftQueuedWorkItemSequences(
-      sessionId,
-      1,
-      transaction: tx,
-    );
+    if (prepend) {
+      _workItems.shiftQueuedWorkItemSequences(
+        sessionId,
+        1,
+        transaction: tx,
+      );
+    }
+    final batchSequence = prepend
+        ? 0
+        : _workItems.nextWorkItemSeq(sessionId);
 
     final now = DateTime.now().toUtc();
     final nowIso = now.toIso8601String();
@@ -621,6 +678,7 @@ class PendingSteerSendNowCoordinator {
       if (index != 0) continue;
       final eventMetadata = <String, dynamic>{
         'root_precommitted': true,
+        if (compactionCancelled) 'compaction_cancel_promoted': true,
         CommandAuthority.payloadKey: CommandAuthority.current.value,
         'command': 'think',
         'payload': {
@@ -640,7 +698,7 @@ class PendingSteerSendNowCoordinator {
             'work_${DateTime.now().microsecondsSinceEpoch}_${_uuid.v4()}',
         sessionId: sessionId,
         requestId: row.requestId,
-        sequence: 0,
+        sequence: batchSequence,
         providerInstanceId: providerInstanceId,
         modelId: modelId,
         workspaceId: workspaceId,
@@ -671,20 +729,22 @@ class PendingSteerSendNowCoordinator {
       tx,
       preserveStopping: false,
     );
-    final savedReceipt = _pendingInputs.saveSendNowReceipt(
-      sessionId: sessionId,
-      requestId: commandRequestId,
-      targetMessageId: messageId,
-      outcome: PendingSteerSendNowOutcome.promoted.wireName,
-      interruptedTurnId: interruptedTurnId,
-      stoppedToolCallIds: committedToolCallIds,
-      promoted: entries,
-      transaction: tx,
-      now: now,
-    );
+    final savedReceipt = commandRequestId == null
+        ? null
+        : _pendingInputs.saveSendNowReceipt(
+            sessionId: sessionId,
+            requestId: commandRequestId,
+            targetMessageId: messageId!,
+            outcome: PendingSteerSendNowOutcome.promoted.wireName,
+            interruptedTurnId: interruptedTurnId,
+            stoppedToolCallIds: committedToolCallIds,
+            promoted: entries,
+            transaction: tx,
+            now: now,
+          );
 
     return SendNowPromotionCommit(
-      result: savedReceipt.toResult(),
+      result: savedReceipt?.toResult(),
       committedToolCallIds: committedToolCallIds,
       promotedRecords: promotedRecords,
       publicationRows: publicationRows,
