@@ -351,6 +351,16 @@ Round 6 applies the critic's sections 2 and 4 to `bacb06c3`:
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 113.0 | 33.4 | seat wait, rework round | 6 attempts; route terminal-only; seat wait 3.2m; rework round 30.2m |
+| agy | gemini-helium-medium (terminal) | 0.9 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-219-compaction-session-state] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 3.2 | 3.5 | seat wait | route terminal-only |
+| reviewer r2 [review-219-compaction-session-state] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 5.5 | 23.5 | seat wait, rework round | route terminal-only; seat wait 1.3m; rework round 22.1m |
+| reviewer r3 [review-219-compaction-session-state] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 6.2 | 38.7 | rework round, unclassified | route changed from a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol to 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash; route terminal-only; rework round 38.5m; unclassified 0.3m |
+| agy | - | - | - | - | task did not start |
+| agy | - | - | - | - | task did not start |
+| agy | - | - | - | - | task did not start |
+| critic | gemini-helium-high (terminal) | 2.6 | 6.8 | seat wait | route terminal-only |
+| agy | gemini-helium-high (terminal) | 2.5 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 240m vs 154.3m wall; lines 600 vs 4300; weight 5 vs -; review rounds 3

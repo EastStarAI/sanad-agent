@@ -217,6 +217,7 @@ class SessionCompactAdmission {
       'session_id': sessionId,
       'request_id': requestId,
       'outcome': 'accepted',
+      'phase': 'admitted',
       'compaction_id': reserved.compactionId,
     };
   }
@@ -286,8 +287,10 @@ class SessionCompactAdmission {
       _executionState()?.recompute(sessionId);
 
   /// Settles the exact owner once: clears the owner map, its claimed id and
-  /// its exact wait notice, projects the released state, and drains only when
-  /// the settlement won, even if the projection throws.
+  /// its exact wait notice, projects on the admission release path, and drains
+  /// only when the settlement won, even if the projection throws. Stop clears
+  /// and publishes the state itself, so it calls this without draining or
+  /// projecting.
   void settleOwner(ManualCompactionReservation r, {bool drain = false}) {
     if (!identical(_owners[r.sessionId], r)) return;
     _owners.remove(r.sessionId);
@@ -302,7 +305,7 @@ class SessionCompactAdmission {
           exactOwner: true,
         );
       }
-      _projectManualOwner(r.sessionId);
+      if (drain) _projectManualOwner(r.sessionId);
     } finally {
       if (drain && settled) _drainNextQueuedEvent(r.sessionId);
     }
