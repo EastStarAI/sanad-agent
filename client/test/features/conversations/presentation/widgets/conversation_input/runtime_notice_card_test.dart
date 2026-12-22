@@ -219,6 +219,7 @@ void main() {
           reason: 'rate_limit',
           title: 'Too many requests',
           message: 'Wait or switch provider.',
+          providerMessage: 'Wait or switch provider.',
           resumeAt: DateTime.now().add(const Duration(seconds: 45)),
         ),
       ),
@@ -285,6 +286,7 @@ void main() {
           reason: 'rate_limit',
           title: 'Too many requests',
           message: 'Slow down.',
+          providerMessage: 'Slow down.',
           resumeAt: DateTime.now().add(const Duration(seconds: 45)),
           retryAttempt: 2,
           retryBudget: 5,
@@ -308,6 +310,8 @@ void main() {
           status: 'waiting',
           reason: 'rate_limit',
           title: 'Too many requests',
+          message: 'Slow down.',
+          providerMessage: 'Slow down.',
           resumeAt: DateTime.now().add(const Duration(seconds: 45)),
         ),
       ),
@@ -398,6 +402,7 @@ void main() {
           status: 'waiting',
           reason: 'rate_limit',
           title: 'Too many requests',
+          providerMessage: 'Slow down.',
           resumeAt: DateTime.now().add(const Duration(seconds: 45)),
           retryAttempt: 6,
           retryBudget: 5,
@@ -448,6 +453,7 @@ void main() {
           status: 'waiting',
           reason: 'rate_limit',
           title: 'Too many requests',
+          providerMessage: 'Slow down.',
           resumeAt: DateTime.now().add(const Duration(seconds: 45)),
           retryAttempt: 2,
           retryBudget: 5,
@@ -459,5 +465,274 @@ void main() {
 
     expect(find.text(ar.runtimeHintRateLimit), findsOneWidget);
     expect(find.text(ar.runtimeRetryAttempt(2, 5)), findsOneWidget);
+  });
+
+  testWidgets('every known reason shows its localized title in both languages', (
+    tester,
+  ) async {
+    // English must equal the Agent's own title (RecoveryNoticeCopy) so the card
+    // says the same thing in both directions; Arabic is read from the ARB.
+    final ar = lookupAppLocalizations(const Locale('ar'));
+    final cases = <String, (String, String Function(AppLocalizations))>{
+      'auth': ('Authentication failed', (l) => l.runtimeTitleAuth),
+      'billing': ('Insufficient credits', (l) => l.runtimeTitleBilling),
+      'rate_limit': ('Rate limit reached', (l) => l.runtimeTitleRateLimit),
+      'upstream_rate_limit': (
+        'Rate limit reached',
+        (l) => l.runtimeTitleRateLimit,
+      ),
+      'overloaded': ('Provider overloaded', (l) => l.runtimeTitleOverloaded),
+      'provider_unavailable': (
+        'Provider unavailable',
+        (l) => l.runtimeTitleProviderUnavailable,
+      ),
+      'timeout': ('Request timed out', (l) => l.runtimeTitleTimeout),
+      'network_error': ('Connection failed', (l) => l.runtimeTitleNetwork),
+      'tls_certificate': ('SSL certificate error', (l) => l.runtimeTitleTls),
+      'context_overflow': (
+        'Context too long',
+        (l) => l.runtimeTitleContextOverflow,
+      ),
+      'payload_too_large': (
+        'Request too large',
+        (l) => l.runtimeTitlePayloadTooLarge,
+      ),
+      'invalid_request': ('Invalid request', (l) => l.runtimeTitleInvalidRequest),
+      'model_not_found': ('Model not found', (l) => l.runtimeTitleModelNotFound),
+      'content_policy_blocked': (
+        'Blocked by content policy',
+        (l) => l.runtimeTitleContentPolicy,
+      ),
+      'tool_runtime_error': (
+        'Tool execution failed',
+        (l) => l.runtimeTitleToolRuntime,
+      ),
+      'local_runtime_error': (
+        'Runtime error',
+        (l) => l.runtimeTitleLocalRuntime,
+      ),
+      'storage_full': ('Storage full', (l) => l.runtimeTitleStorageFull),
+    };
+    for (final entry in cases.entries) {
+      for (final locale in const [Locale('en'), Locale('ar')]) {
+        await tester.pumpWidget(
+          host(
+            RuntimeNotice(
+              sessionId: 'session-1',
+              status: 'blocked',
+              reason: entry.key,
+              title: 'Agent title',
+            ),
+            locale: locale,
+          ),
+        );
+        await tester.pump();
+        final expected = locale.languageCode == 'ar'
+            ? entry.value.$2(ar)
+            : entry.value.$1;
+        expect(
+          find.text(expected),
+          findsOneWidget,
+          reason: '${entry.key} in ${locale.languageCode}',
+        );
+      }
+    }
+  });
+
+  testWidgets('an unmapped reason keeps the Agent title as sent', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      host(
+        const RuntimeNotice(
+          sessionId: 'session-1',
+          status: 'blocked',
+          reason: 'unknown',
+          title: 'OpenCodeGo Error',
+        ),
+        locale: const Locale('ar'),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('OpenCodeGo Error'), findsOneWidget);
+  });
+
+  testWidgets('the provider name stays as sent inside the localized title', (
+    tester,
+  ) async {
+    final ar = lookupAppLocalizations(const Locale('ar'));
+    await tester.pumpWidget(
+      host(
+        const RuntimeNotice(
+          sessionId: 'session-1',
+          status: 'blocked',
+          reason: 'provider_unavailable',
+          title: 'OpenCodeGo Provider unavailable',
+          providerDisplayName: 'OpenCodeGo',
+        ),
+        locale: const Locale('ar'),
+      ),
+    );
+    await tester.pump();
+
+    expect(
+      find.text(ar.runtimeTitleWithProvider('OpenCodeGo', ar.runtimeTitleProviderUnavailable)),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('an old payload keeps the Agent text and adds no sentence', (
+    tester,
+  ) async {
+    // Same shape an older Agent sends: no provider_message, the retry sentence
+    // inside message, counters beside it.
+    final notice = RuntimeNotice.fromJson({
+      'session_id': 'session-1',
+      'status': 'waiting',
+      'reason': 'rate_limit',
+      'title': 'Rate limit reached',
+      'message': 'Too many requests. Retrying automatically in 30s (attempt 1 of 3).',
+      'resume_at': DateTime.now()
+          .add(const Duration(seconds: 30))
+          .toUtc()
+          .toIso8601String(),
+      'retry_attempt': 1,
+      'retry_budget': 3,
+    });
+    await tester.pumpWidget(host(notice, locale: const Locale('ar')));
+    await tester.pump();
+
+    expect(
+      find.textContaining('Retrying automatically in 30s (attempt 1 of 3).'),
+      findsOneWidget,
+      reason: 'the Agent text is shown as it is',
+    );
+    expect(find.textContaining('Continuing automatically in'), findsNothing);
+    expect(find.byKey(const Key('runtime_notice_attempt')), findsNothing);
+    expect(find.byKey(const Key('runtime_notice_gave_up')), findsNothing);
+  });
+
+  testWidgets('the countdown uses plural-aware Arabic units', (tester) async {
+    final ar = lookupAppLocalizations(const Locale('ar'));
+    final resumeAt = DateTime.now().add(
+      const Duration(seconds: 8, milliseconds: 500),
+    );
+    await tester.pumpWidget(
+      host(
+        RuntimeNotice(
+          sessionId: 'session-1',
+          status: 'waiting',
+          reason: 'overloaded',
+          title: 'Provider overloaded',
+          message: 'Busy.',
+          providerMessage: 'Busy.',
+          resumeAt: resumeAt,
+          retryAttempt: 1,
+          retryBudget: 5,
+        ),
+        locale: const Locale('ar'),
+      ),
+    );
+    await tester.pump();
+
+    expect(
+      find.textContaining(
+        ar.runtimeContinuingIn(ar.runtimeDurationSeconds(8)),
+      ),
+      findsOneWidget,
+    );
+
+    await tester.pumpWidget(
+      host(
+        RuntimeNotice(
+          sessionId: 'session-1',
+          status: 'waiting',
+          reason: 'overloaded',
+          title: 'Provider overloaded',
+          message: 'Busy.',
+          providerMessage: 'Busy.',
+          resumeAt: DateTime.now().add(
+            const Duration(seconds: 90, milliseconds: 500),
+          ),
+          retryAttempt: 2,
+          retryBudget: 5,
+        ),
+        locale: const Locale('ar'),
+      ),
+    );
+    await tester.pump();
+
+    expect(
+      find.textContaining(
+        ar.runtimeContinuingIn(ar.runtimeDurationMinutesSeconds(1, 30)),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a restored retry keeps its last attempt (5 of 5)', (
+    tester,
+  ) async {
+    final ar = lookupAppLocalizations(const Locale('ar'));
+    final notice = RuntimeNotice.fromJson({
+      'session_id': 'session-1',
+      'status': 'waiting',
+      'reason': 'timeout',
+      'title': 'Request timed out',
+      'message': 'The request took too long. Retrying automatically in 20s (attempt 5 of 5).',
+      'provider_message': 'The request took too long.',
+      'resume_at': DateTime.now()
+          .add(const Duration(seconds: 20))
+          .toUtc()
+          .toIso8601String(),
+      'retry_attempt': 5,
+      'retry_budget': 5,
+    });
+    await tester.pumpWidget(host(notice, locale: const Locale('ar')));
+    await tester.pump();
+
+    expect(
+      find.text(ar.runtimeRetryAttemptLast(5, 5)),
+      findsOneWidget,
+      reason: 'a restored ladder is still the last attempt, not a new one',
+    );
+    expect(find.textContaining('(attempt 5 of 5)'), findsNothing);
+  });
+
+  testWidgets('an exhausted retry says it gave up, in both languages', (
+    tester,
+  ) async {
+    final ar = lookupAppLocalizations(const Locale('ar'));
+    final notice = RuntimeNotice.fromJson({
+      'session_id': 'session-1',
+      'status': 'blocked',
+      'reason': 'provider_unavailable',
+      'title': 'Provider unavailable',
+      'message': 'Down. Automatic retry gave up after 5 attempts; retry manually or choose another provider.',
+      'provider_message': 'Down.',
+      'retry_attempt': 5,
+      'retry_budget': 5,
+    });
+    await tester.pumpWidget(host(notice, locale: const Locale('ar')));
+    await tester.pump();
+
+    expect(find.text(ar.runtimeRetryGaveUp(5)), findsOneWidget);
+    expect(
+      find.textContaining('Automatic retry gave up'),
+      findsNothing,
+      reason: 'the English sentence inside the Agent text is not shown twice',
+    );
+
+    await tester.pumpWidget(host(notice, locale: const Locale('en')));
+    await tester.pump();
+
+    expect(
+      find.text(
+        'Automatic retry gave up after 5 attempts; retry manually or choose '
+        'another provider.',
+      ),
+      findsOneWidget,
+    );
   });
 }

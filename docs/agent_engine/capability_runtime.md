@@ -281,6 +281,31 @@ does not advance the bundle revision and does not prevent daemon startup.
 Source, standalone, worktree, and test runs use the same manager and differ only
 by their active `SANAD_HOME`.
 
+The state file (`skills/.sanad-managed.json`, `schema_version: 1`) also records
+`bundle_generation`, a monotone integer the generator raises from the present
+generated file: changed content becomes that file's number plus one and
+unchanged content keeps it, so it is never typed by hand. The revision is a
+digest and has no order, and the app version cannot separate two builds of one
+version, so the
+generation is the only value that tells a build whether the state was written
+by a newer one. A build whose generation is lower changes nothing in the skills
+folder, keeps the state file as written, and prints one line saying so. Equal
+numbers with different revisions still reconcile when each build starts; the
+number cannot tell those builds apart. A missing, non-integer, or non-positive
+field reads as generation `0` without dropping the recorded skill ownership.
+A matching revision restores the generation without scanning skill folders;
+a different revision reconciles normally. An already-released binary without
+the guard can still overwrite bundled content and drop this field when it
+rewrites state. An interrupted run clears the revision, but the generation
+still fences out older builds that have the guard.
+
+To deliberately downgrade, stop both builds, back up the state file, and edit
+`<SANAD_HOME>/skills/.sanad-managed.json` to remove only the
+`bundle_generation` property (leave valid JSON). Start the intended older
+build first. Keep the `skills` entries and folders intact: the normal
+reconciliation can then downgrade unmodified managed skills while preserving
+user edits and deletions.
+
 A successful `skill_load` result contains one source-path header followed by
 the original skill Markdown; model-visible results omit duplicated input,
 frontmatter, provenance, and shadowing diagnostics. The user-scope registry

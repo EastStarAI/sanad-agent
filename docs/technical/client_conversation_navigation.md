@@ -321,17 +321,24 @@ granted only by an authoritative active-tail opening or by the user manually
 returning to the bottom. Active tail follow remains separate and starts only
 when an eligible structurally new event reaches the visible composer boundary.
 A new agent event enters visually through a paint-only 220ms fade/slide
-transition. When active tail follow was already set, the viewport also follows
-that structural event with one latest-generation 280ms `easeOutCubic` scroll,
-then directly corrects any final extent drift. Eligible-but-inactive activation
-and every non-structural placement remain direct.
+transition. When active tail follow was already set, the viewport follows every
+row that appears or grows at the tail -- assistant text, tool start and result,
+tool-group open/close, notices, compaction rows, user rows, and the
+streaming-to-finished transition -- through the same bounded per-frame pixel
+follower as streamed text, never a fixed-duration scroll. Streamed text keeps the 12 px
+step cap; a larger remaining distance is covered by at least `followCatchUpSharePerFrame`
+(0.18) of the distance per frame, meeting the cap continuously at about 67 px, so a tall
+row arrives within about a second instead of crawling. The share is a floor at every
+residual, so small text residuals also move slightly faster (the stream test's largest
+step moved from 5.74 to 6.41 px). Eligible-but-inactive
+activation and every non-structural placement remain direct.
 The opacity and transform subtree exists only during that interval; completion
 returns the row to its raw child under a non-composited layout measurement box.
 History rows, user rows, and repeated updates to the same event id do not replay
 that transition, and events do not retain per-row repaint boundaries. Updating an existing thinking, reasoning, or final-answer row
 preserves the exact viewport while follow is disabled. While active follow is
-set, growth moves only by the minimum direct delta needed when the row bottom
-crosses behind the composer; fully visible growth does not move. Any manual
+set, growth converges to the tail extent through the bounded follower; fully
+visible growth with no residual does not move. Any manual
 movement away clears eligibility and active follow immediately, and later events
 cannot restore either state. A manual return to the bottom restores eligibility
 and boundary-gated minimal follow.
