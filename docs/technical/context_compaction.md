@@ -211,8 +211,12 @@ enum CompactionTrigger { manual, auto, overflow }
 Terminal states are explicit; no implicit "active" beyond `started`.
 
 ```dart
-enum CompactionStatus { started, completed, failed }
+enum CompactionStatus { started, completed, failed, cancelled }
 ```
+
+`cancelled` (Plan 619a) is a terminal outcome distinct from `failed`: it carries
+no failure reason, candidate, summary or metrics, and it never changes the active
+projection. Its protocol projection is the legacy failed shape (§9.3).
 
 ### 4.3 `CompactionFailureReason`
 
@@ -480,7 +484,7 @@ The pair is an ordered bound over rows belonging to the session, not a promise
 that every integer between the endpoints exists. `messages.id` is global and
 edit/retry suffix replacement leaves valid AUTOINCREMENT gaps.
 
-### 8.3 Lifecycle (`started → completed | failed`)
+### 8.3 Lifecycle (`started → completed | failed | cancelled`)
 
 ```text
 claim (INSERT started)
@@ -488,6 +492,7 @@ claim (INSERT started)
   -> activation transaction (B1/B3)
       -> completed (summary + metrics persisted)  => authoritative projection
       -> failed (typed failure_reason)           => prior projection unchanged
+      -> cancelled (owner stopped it; no summary) => prior projection unchanged
 ```
 
 Range preparation is synchronous and precedes the claim. The claim and
@@ -503,7 +508,7 @@ Rules:
    `provider_confirmed_request_tokens_after` from null to the first provider
    input-usage value observed on the same route after activation.
 3. Restart with `started` and no terminal row ⇒ classify `failed` with `interrupted`; never activate partial summary.
-4. `started` and `failed` boundaries do **not** change active model projection.
+4. `started`, `failed` and `cancelled` boundaries do **not** change active model projection.
 5. Only the latest **`completed`** boundary whose ranges still resolve against live `messages.id` values is eligible for projection (see §8.7).
 
 Partial unique index (B1): at most one `started` row per `session_id`.
@@ -911,6 +916,38 @@ ordinary request, and the pre-send fit check (Task 118b), which skips the
 ordinary request when the request plus the output reservation exceeds `W` and
 records `full_pass_skipped: presend_over_window`.
 
+### 8.13 Cancellation scope and the cancelled terminal (Plan 619a)
+
+One `RunCancellationScope` owns each compaction and travels in
+`LLMRequestOptions.cancellationScope`. Manual admission mints it before
+preparation, keyed by the `compaction_id`, and passes that exact instance;
+automatic and overflow compaction reuse the current `ActiveRun` scope. There is
+no separate compaction cancel API: the existing Stop path closes the scope, and
+`CompactionRequestFactory` rejects a closed scope before normalization can drop
+it.
+
+The scope is checked before every provider attempt (full, chunk, reduce and the
+legacy summarizer), after every answer, before the durable claim, before
+activation, and before ordinary dispatch or retry. `CompactionCancelled` is a
+typed cancellation, never a provider failure: it opens no breaker, raises no
+failure notice and does not close the turn as failed.
+
+- Before the claim: no compaction row is written and no lifecycle event is
+  emitted.
+- After the claim: the committed started row is finalized as `cancelled` through
+  the started-row guard, and the cancelled terminal is emitted once, by the
+  writer that committed it.
+- A late provider answer after cancellation is discarded; it cannot activate a
+  boundary.
+
+Stop and activation cannot both commit: the first terminal write wins and the
+loser is a stale no-op that emits nothing (§8.3 rule 1). The cancelled row keeps
+no summary, metrics or failure reason, so the prior boundary stays active.
+
+Downgrade limit: an older Agent binary's status CHECK rejects `cancelled` rows,
+so there is no in-place downgrade. The migration widens the CHECK in place by a
+transactional table rebuild that preserves every column, constraint and index.
+
 ## 9. Orchestration and Protocol Contract (Task 53d)
 
 ### 9.1 Session lifecycle ownership
@@ -967,6 +1004,16 @@ deterministic identity `context_compaction:<compaction_id>:<status>`. Live
 delivery and history hydration must reconstruct the same transition
 `event_id`; started, completed, and failed must never collapse onto the bare
 operation id.
+
+A cancelled operation keeps the legacy wire form (B4): event type
+`context_compaction.failed`, `status: failed`, and an additive
+`operation_status: cancelled`, with the transition id
+`context_compaction:<compaction_id>:cancelled` in live and history alike. A new
+Client normalizes `operation_status` before decoding so the cancelled terminal
+is distinct from a real failure, while an old Client still renders a terminal
+failed tile instead of an endless spinner. The correlated
+`session.compact_result` keeps its legacy shape: accepted at admission, with no
+late terminal reply, and no toast is guaranteed on an old Client.
 
 History merge uses `retained_tail_range.end` as the causal anchor: the logical
 lifecycle row is inserted after that durable message row and before the first

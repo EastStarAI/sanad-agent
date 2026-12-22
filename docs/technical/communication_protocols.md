@@ -1476,11 +1476,20 @@ on the same event kind that history renders.
 Compaction history is causally anchored after the durable retained-tail end row
 and before the first later canonical message. Its real lifecycle timestamps are
 display metadata, not the merge key, because ordinary history rows may carry
-synthetic timestamps. A terminal `completed` or `failed` transition is
-immutable for its logical `compaction_id`. A completed transition may be
+synthetic timestamps. A terminal `completed`, `failed` or `cancelled`
+transition is immutable for its logical `compaction_id`. A completed transition may be
 republished with the same deterministic `event_id` exactly once when
 `provider_confirmed_request_tokens_after` first becomes available; repeated
 identical confirmations are daemon no-ops that emit nothing and write nothing.
 Status, causal position, ranges, estimate fields, and summary do not change.
 Payloads expose `before_measurement_kind` and keep the confirmed after-value
 distinct from `estimated_request_tokens_after`.
+
+A cancelled compaction is projected in the legacy wire form: type
+`context_compaction.failed`, `status: failed`, and an additive
+`operation_status: cancelled`, with `event_id`
+`context_compaction:<compaction_id>:cancelled` in both live delivery and history.
+The additive field is what distinguishes it from a failure; the durable row
+keeps `cancelled` and carries no failure reason, summary or metrics. A Client
+that predates the field sees a terminal failed tile, which is why the legacy
+status is never `cancelled` on the wire.

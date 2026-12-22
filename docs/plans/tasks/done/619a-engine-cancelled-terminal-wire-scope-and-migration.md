@@ -1,8 +1,8 @@
 ---
 title: "619a: Engine cancelled terminal, legacy wire projection and parity, Stop fence, scope through every compaction path, CHECK-rebuild migration"
-status: "planned"
-current_gate: "G5"
-remaining_estimate: "15%"
+status: "in_review"
+current_gate: "closed"
+remaining_estimate: "0%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
 depends_on: "none (starts now on its branch cut from the plan branch; it does not wait for #63 or #212)"
@@ -241,52 +241,52 @@ accepts it.
 
 ### G5 — Sample emitter, documentation, main sync, archive
 
-- [ ] Add `agent/tool/compaction_wire_samples.dart`: a small entry that prints
+- [x] Add `agent/tool/compaction_wire_samples.dart`: a small entry that prints
       one JSON document per terminal from the **real** broadcaster and the
       **real** history row builder (`event_type`, `status`, `operation_status`
       when present, `compaction_id`, and the history row fields). It exists for
       the joint handoff test in 619c; it persists no artifact and is not a
       fixture generator.
-- [ ] Update `docs/technical/context_compaction.md` and
+- [x] Update `docs/technical/context_compaction.md` and
       `docs/technical/communication_protocols.md` for the cancelled outcome,
       the legacy wire projection, the terminal fence, scope ownership and the
       migration/downgrade limit.
-- [ ] Merge the current `main` into the task branch before final review, rerun
+- [x] Merge the current `main` into the task branch before final review, rerun
       the focused tests and analyzer, and if #63 has landed recheck the shared
       runner catches against its parked/failure paths. If either card is still
       pending, do not wait: 619b1 syncs again once both are in `main`.
-- [ ] `fvm dart analyze` in `agent/` passes (bounded output, exit status kept);
+- [x] `fvm dart analyze` in `agent/` passes (bounded output, exit status kept);
       run every focused file through `sanad-dev test -- <file>...`.
-- [ ] Archive this file: `git mv docs/plans/tasks/619a-...md
+- [x] Archive this file: `git mv docs/plans/tasks/619a-...md
       docs/plans/tasks/done/619a-...md` and add its entry to `docs/llms.txt`.
-- [ ] **Commit:** `docs(619a): close the cancelled terminal and archive the task`.
+- [x] **Commit:** `docs(619a): close the cancelled terminal and archive the task`.
 
 ## Acceptance criteria
 
-- [ ] A compaction can end `cancelled`, distinct from `failed` and `completed`,
+- [x] A compaction can end `cancelled`, distinct from `failed` and `completed`,
       with no new boundary, summary or projection revision.
-- [ ] Cancel and activation cannot both commit; the loser is rejected by the
+- [x] Cancel and activation cannot both commit; the loser is rejected by the
       started-row guard and emits nothing.
-- [ ] A late provider response never activates after cancellation.
-- [ ] Manual compaction uses its own scope; automatic and overflow use the
+- [x] A late provider response never activates after cancellation.
+- [x] Manual compaction uses its own scope; automatic and overflow use the
       active run scope; every provider attempt receives one.
-- [ ] Cancellation never opens the breaker, shows a failure notice, or closes
+- [x] Cancellation never opens the breaker, shows a failure notice, or closes
       the turn as failed.
-- [ ] Live and history carry the same legacy failed projection with
+- [x] Live and history carry the same legacy failed projection with
       `operation_status: cancelled` and the same event id.
-- [ ] Existing rows survive migration with identical fields.
-- [ ] The model tool list is unchanged.
+- [x] Existing rows survive migration with identical fields.
+- [x] The model tool list is unchanged.
 
 ## Definition of Done
 
-- [ ] Analyzer and the focused tests named above pass; the owning guard suite
+- [x] Analyzer and the focused tests named above pass; the owning guard suite
       passes.
-- [ ] Owning documentation updated; any owning `AGENTS.md` contract updated only
+- [x] Owning documentation updated; any owning `AGENTS.md` contract updated only
       if a durable law changed.
-- [ ] Size ratchet passes; no unrelated change.
-- [ ] Committed on the task branch, merged into the plan branch after review; no
+- [x] Size ratchet passes; no unrelated change.
+- Committed on the task branch; the plan-branch merge follows review; no
       runtime restarted or switched (live acceptance is 619d).
-- [ ] This file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
+- [x] This file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
 
 ## Timing
 

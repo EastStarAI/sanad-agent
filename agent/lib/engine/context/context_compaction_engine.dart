@@ -17,6 +17,7 @@ import 'package:sanad_agent/evolution/compaction/compaction_summary_projection.d
 import 'compaction_continuity_validator.dart';
 import 'compaction_request_budget.dart';
 import 'compaction_summary_prompt.dart';
+import 'compaction_full_pass_fit.dart';
 import 'compaction_summarizer.dart';
 import 'compaction_tail_selector.dart';
 import 'compaction_token_estimator.dart';
@@ -182,84 +183,6 @@ class ContextCompactionEngine {
       }
     }
     return _estimatedMeasurement(request);
-  }
-
-  /// The conservative reservation: the fallback when no capability declares
-  /// one, and the ceiling for any declared value. Bounded to a quarter of the
-  /// window like the internal reservation of tiny windows
-  /// ([calculateEffectiveInputWindow]), so a small window never assumes an
-  /// output it could not hold.
-  int _fallbackReservation(CompactionEngineRequest request) {
-    final window = request.inputLimitTokens ?? request.contextWindowTokens;
-    final quarter = (window * 0.25).floor();
-    final fallback = _recoveryPolicy.fallbackOutputReservationTokens;
-    return fallback < quarter ? fallback : quarter;
-  }
-
-  /// Pre-send fit check of the full summary pass (Task 118b): the whole
-  /// summary request (the projection, the appended instruction and the
-  /// tools) plus the output the provider reserves must fit the window `W`.
-  /// Returns the decision fields when it cannot, or `null` when it fits.
-  /// The reservation comes from route capability: settings
-  /// ([LLMRequestOptions.maxOutputTokens]), then provider metadata or
-  /// models.dev ([CompactionEngineRequest.outputReservationTokens]), then
-  /// the documented conservative fallback. It is a planning value only;
-  /// no output cap is sent.
-  Future<Map<String, dynamic>?> _fullPassFit(
-    CompactionEngineRequest request,
-    List<Message> base,
-    String instruction,
-  ) async {
-    final settings = request.providerRequestOptions.maxOutputTokens;
-    final (declared, source) = settings != null && settings > 0
-        ? (settings, 'settings')
-        : request.outputReservationTokens != null &&
-              request.outputReservationTokens! > 0
-        ? (
-            request.outputReservationTokens!,
-            request.outputReservationSource ?? 'route_capability',
-          )
-        : (null, 'fallback');
-    // A wrong skip costs at least one extra billed pass and summary quality;
-    // a wrong send costs one unbilled provider rejection. So the reservation
-    // is bounded by the conservative ceiling (the fallback value, itself at
-    // most a quarter of W) even when a much larger output is declared.
-    // A settings value is sent on the wire with the pass, so the provider
-    // reserves exactly it and it is used as is.
-    final ceiling = _fallbackReservation(request);
-    final exact = source == 'settings';
-    final reservation = declared == null
-        ? ceiling
-        : exact || declared <= ceiling
-        ? declared
-        : ceiling;
-    final capped = declared != null && !exact && declared > ceiling;
-    final summaryRequest = [
-      ...base,
-      Message(role: MessageRole.user, content: instruction),
-    ];
-    int? requestTokens;
-    final meter = request.wireMeter;
-    if (meter != null) {
-      try {
-        requestTokens = (await meter(summaryRequest))?.estimatedTokens;
-      } catch (_) {
-        requestTokens = null;
-      }
-    }
-    requestTokens ??=
-        CompactionTokenEstimator.estimateMessages(summaryRequest) +
-        CompactionTokenEstimator.estimateMediaTokens(summaryRequest) +
-        CompactionTokenEstimator.estimateToolSchemas(_toolSchemas(request));
-    final window = request.inputLimitTokens ?? request.contextWindowTokens;
-    if (requestTokens + reservation <= window) return null;
-    return {
-      'full_pass_skipped': 'presend_over_window',
-      'presend_request_tokens': requestTokens,
-      'output_reservation_tokens': reservation,
-      'output_reservation_source': source,
-      if (capped) 'output_reservation_capped': true,
-    };
   }
 
   /// Prices every candidate retained tail as transmitted (Task 118 Stage3A
@@ -838,7 +761,15 @@ class ContextCompactionEngine {
       }
       final immutableBase = List<Message>.unmodifiable(base);
       var instruction = CompactionSummaryPrompt.buildJsonInstruction();
-      final presend = await _fullPassFit(request, immutableBase, instruction);
+      final presend = await CompactionFullPassFit(
+        fallbackOutputReservationTokens:
+            _recoveryPolicy.fallbackOutputReservationTokens,
+      ).evaluate(
+        request,
+        base: immutableBase,
+        instruction: instruction,
+        toolSchemas: _toolSchemas(request),
+      );
       if (presend != null) {
         // The full pass cannot fit the window next to the output the
         // provider reserves; it would be rejected or truncated, so go
