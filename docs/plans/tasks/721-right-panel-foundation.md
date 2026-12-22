@@ -104,3 +104,10 @@ This task lands alone on `main`.
 - [ ] Docked only while the conversation keeps 360 px; sheet on native mobile and narrow non-mobile.
 - [ ] Phone-width test: 390x844 Arabic RTL covers open, Back, swipe, chevron, inset and rotation.
 - [ ] No change when the panel is closed.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---|---|---|---|
+
+Estimate vs actual: time -; lines -; weight -; review rounds -

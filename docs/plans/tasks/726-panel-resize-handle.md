@@ -69,3 +69,10 @@ preference.
 - [ ] The conversation never goes under 360.
 - [ ] RTL drags in the expected direction.
 - [ ] No handle on a phone; phone-width test at 390x844 passes.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---|---|---|---|
+
+Estimate vs actual: time -; lines -; weight -; review rounds -
