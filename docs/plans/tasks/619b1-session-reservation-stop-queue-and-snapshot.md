@@ -55,7 +55,19 @@ by the same Stop decision that captures queued work.
   seam (619b1s owns them), so this task must not drain or hand off on its own.
 - Do not replace the reservation with a query of `started` rows, and do not let
   manual admission masquerade as a steerable or replaceable turn.
-- **#63:** rebase onto it first and use its chain and one accepted Send/claim
+- **Owner baseline (corrected 2026-12-22).** #63, #212, #201 and #202 are all
+  in `main` (`84308752`), and this branch is cut from it: a failed turn parks
+  and resumes (#63);
+  `agent/lib/evolution/db/runtime/provider_admission_wait.dart` parks and
+  wakes the exact waiting owner and keeps its callback and Stop fence (#212);
+  an immediate Send is admitted in
+  `SessionSendAdmissionCoordinator.admitImmediate` on the same per-session
+  chain as Stop (#201); and startup and the running queue share one
+  `_canDrainQueue` guard and one bounded claim retry (#202). This task adds no
+  second admission, wait, retry or stop path. Gate items those owners already
+  satisfy are dropped: G1's merge (the base already contains it) and any new
+  drain or wait transition (the existing one is reused, not rebuilt).
+- **#63:** use its chain and one accepted Send/claim
   path for manual busy/Stop, not a second chain or drain. The lease must not look
   like parked failed-turn work. Preserve exact work-item CAS, prepared tool
   terminals and publish-only recovery clear; do not revive legacy failed-turn
@@ -85,25 +97,30 @@ by the same Stop decision that captures queued work.
 
 ## Reference map at head (repository-relative)
 
-- `agent/lib/interfaces/runtime/session_compact_admission.dart:44-114,140-183`
-  — barrier checks, preparation awaits, awaited `runCompaction`.
-- `agent/lib/interfaces/runtime/session_run_orchestrator.dart:310-330,640-663,733-752,1162-1189`
-  — busy/compaction projections, owner map, classifier, queue drain.
-- `agent/lib/interfaces/runtime/session_stop_coordinator.dart:73-147,348-540`
-  — the serialization chain, `requestStop`, capture, tool terminalization,
-  queue removal and the single drain.
-- `agent/lib/evolution/db/runtime/session_execution_state_coordinator.dart:927-968`
-  — `_recomputeInTransaction` and `preserveStopping`.
-- `agent/lib/evolution/db/runtime/session_execution_snapshot_repository.dart:45-119`
-  — snapshot fields and update.
-- `agent/lib/core/provider_runtime/runtime_recovery_service.dart:374-430`
-  and `.../runtime_notice.dart:14-17,74-75,127-143,168-173` — the wait notice,
+- `agent/lib/interfaces/runtime/session_compact_admission.dart:33-39,49-215`
+  — barrier checks (`:53`, `:63`), the started-row check, preparation awaits
+  (`:120-129`), the owner entry (`:168`), the awaited `runCompaction` (`:170`)
+  and its `finally` release (`:209`).
+- `agent/lib/interfaces/runtime/session_run_orchestrator.dart:82-83,115-121,340-375,677-700,780-790,1127-1170`
+  — the compaction owner map and projections, the admission wiring, the owner
+  entry/release, the classifier's older-work projection, and the single
+  `_canDrainQueue` guard with its bounded claim retry.
+- `agent/lib/interfaces/runtime/session_stop_coordinator.dart:74-122,111-159,382-575`
+  — the serialization chain, `requestStop`, and `_executeStop` (capture, tool
+  terminalization, queue removal, durable cancel and the single drain).
+- `agent/lib/evolution/db/runtime/session_execution_state_coordinator.dart:923-974`
+  — `recomputeCommittedInTransaction` and `_recomputeInTransaction` with
+  `preserveStopping`.
+- `agent/lib/evolution/db/runtime/session_execution_snapshot_repository.dart:45-146`
+  — snapshot fields and the transactional update.
+- `agent/lib/core/provider_runtime/runtime_recovery_service.dart:395-460`
+  and `.../runtime_notice.dart:14-17,75,80-125,169-175` — the wait notice,
   its owner fields and its action set.
 - `agent/lib/interfaces/platforms/sanad_gateway/handlers/session_recovery_command_handler.dart:184-300`
   — `continue_with_provider`: today it reads the session's active notice
   without matching the request id.
-- `fix/63-failed-turn-behaviour` (head `20d41646`; work commits `de851417`,
-  `5d244387`, `d18dc987`) and `fix/212-promote-after-wait` (`a79b0a5e`).
+- #63 (`failed-turn behaviour`) and #212 (`provider_admission_wait.dart`) are
+  merged in `main`; no task branch is rebased onto separately.
 
 ## Gates
 
