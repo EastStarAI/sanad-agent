@@ -16,6 +16,7 @@ import 'package:sanad_client/features/conversations/domain/models/device_workspa
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
+import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_entry.dart';
@@ -563,6 +564,40 @@ void main() {
         'provider_instance_id': null,
         'model_id': null,
       },
+    );
+  });
+
+  test('retryRuntimeNotice dispatches while a message is queued', () async {
+    const notice = RuntimeNotice(
+      sessionId: 'session-1',
+      requestId: 'req-queued',
+      status: 'blocked',
+      reason: 'invalid_request',
+      title: 'Invalid request',
+      actions: ['stop', 'changeProvider', 'retry'],
+    );
+
+    messagesCubit.emitState(
+      const SessionMessagesState().copyWith(
+        runtimeNotice: notice,
+        queuedMessages: [
+          CanonicalEvent(
+            id: 'queued-1',
+            kind: EventKind.userMessage,
+            text: 'queued message',
+            timestamp: DateTime(2026, 1, 1),
+          ),
+        ],
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    await inputCubit.retryRuntimeNotice();
+
+    expect(
+      conversationRepository.retriedRuntimeNotices.single['request_id'],
+      'req-queued',
+      reason: 'a queued message never hides the Retry action',
     );
   });
 

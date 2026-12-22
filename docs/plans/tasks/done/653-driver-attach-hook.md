@@ -63,9 +63,9 @@ Let a live tester attach one or more local image files to the running Client com
 - [x] REOPENED (re-check 1): the CLI tracks whether the attach RPC was actually sent; a post-send timeout reports `data.dispatched: "unknown"` with `rpc_sent: true` and a do-not-retry warning, never `dispatched: false`; post-send timeout test uses a hanging fake VM service. Closed in 15f4f4e8 (`scripts/flutter_driver_cli/flutter_vm_controller.dart`; `client/test/unit/scripts/flutter_driver_cli_test.dart`, 98 tests).
 
 ### G5 — Live verification
-- [ ] (coordinator live check pending) No driver-enabled runtime was launched in this delivery turn per scope; static/widget/CLI coverage proves the hook, and live attach evidence remains a coordinator-owned follow-up on a driver runtime.
-- [ ] (coordinator live check pending) On a driver-enabled runtime (consent/permission per runtime rules), open a conversation with an attachments-capable capability, run `sanad-dev ui attach --path <tmp-image.png>`, observe the attachment rail tile via snapshot, send, and observe upload/sending/completion without OS input.
-- [ ] (coordinator live check pending) Confirm at least one negative path (missing file) fails closed with a stable code.
+- [-] (coordinator live check pending) No driver-enabled runtime was launched in this delivery turn per scope; static/widget/CLI coverage proves the hook, and live attach evidence remains a coordinator-owned follow-up on a driver runtime.
+- [-] (coordinator live check pending) On a driver-enabled runtime (consent/permission per runtime rules), open a conversation with an attachments-capable capability, run `sanad-dev ui attach --path <tmp-image.png>`, observe the attachment rail tile via snapshot, send, and observe upload/sending/completion without OS input.
+- [-] (coordinator live check pending) Confirm at least one negative path (missing file) fails closed with a stable code.
 
 ### G6 — Delivery
 - [x] BLOCKER 5 (review): investigate the "Supervisor skill tests" CI failure at d21ec06f (pre-existing vs PR-caused), fix if PR-caused, report either way; add required `type/*`/`comp/*` labels. Finding: not PR-caused — the failing test is `2026-12-17/continue-restores-launch-budget` (20 s timing wait) in `.agents/skills/delegate-task-supervisor/test/incident_regression_test.mjs`, which the PR does not modify; the lane runs only because `.agents/skills/*` maps to `agent=true`; `main` run 50186169642 (head 7cb696fe) passed the lane (job 154771473992), and three targeted local reruns passed. PR #654 labeled `type/feature`, `comp/client`, `comp/tools`.
@@ -86,5 +86,8 @@ Let a live tester attach one or more local image files to the running Client com
 - [x] `fvm flutter analyze` in `client/` passes; focused client unit/widget/guard tests pass.
 - [x] `fvm dart analyze` and focused tests in `scripts/sanad_dev/` pass (standalone package ownership).
 - [x] Technical spec, QA matrix, tester skill reference, and `client/AGENTS.md` updated.
-- [ ] Live acceptance evidence deferred to coordinator (coordinator live check pending; no driver runtime launched in this delivery turn).
+- [-] Live acceptance evidence deferred to coordinator (coordinator live check pending; no driver runtime launched in this delivery turn).
 - [x] Task file status/checkboxes updated; branch pushed; PR opened for #653 and marked ready.
+
+> Archived before the closed-gates guard. Items marked `[-]` were not ticked when this file was
+> archived; the mark records that, not that they were done.

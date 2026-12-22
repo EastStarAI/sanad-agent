@@ -560,6 +560,7 @@ void main() {
           message: 'waiting',
           providerInstanceId: 'prov-wait',
           resumeAt: futureResume.toUtc().toIso8601String(),
+          actions: const ['stop', 'retry', 'changeProvider'],
         );
         persisted.upsertNotice(
           sessionId: 's-block',
@@ -579,6 +580,12 @@ void main() {
           RuntimeNoticeStatus.waiting,
         );
         expect(recovery.hasActiveNotice('s-block'), isFalse);
+        expect(
+          recovery.activeNotice('s-wait')!.actions,
+          isNot(contains(RuntimeNoticeAction.retry)),
+          reason:
+              'the restored wait owns an automatic attempt, so Retry is absent',
+        );
         expect(recovery.cancelToken('s-wait'), isA<Future<void>>());
         expect(persisted.findNotice('s-block')?.status, equals('blocked'));
       },

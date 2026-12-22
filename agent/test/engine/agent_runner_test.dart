@@ -1008,13 +1008,22 @@ class _PreviewTool extends MockTool {
   );
 }
 
-Future<RuntimeTurnFailed> _expectClosedTurn(Future<Object?> action) async {
+/// Waits for the turn to park: a terminal provider failure keeps the request
+/// resumable and publishes the recovery notice instead of closing the turn.
+Future<RuntimeNotice> _expectParkedTurn(
+  Future<Object?> action, {
+  required RuntimeRecoveryService recovery,
+  required String sessionId,
+}) async {
   try {
     await action;
-    fail('expected RuntimeTurnFailed');
-  } on RuntimeTurnFailed catch (failure) {
-    return failure;
+    fail('expected RuntimeRecoveryRequired');
+  } on RuntimeRecoveryRequired {
+    // Expected: the failure is parked, not closed.
   }
+  final notice = recovery.activeNotice(sessionId);
+  expect(notice, isNotNull, reason: 'a parked turn keeps its notice');
+  return notice!;
 }
 
 void main() {
@@ -3139,17 +3148,18 @@ void main() {
             existingSessionId: session.sessionId,
           );
 
-          final failure = await _expectClosedTurn(runner.sendMessage('hi'));
+          final notice = await _expectParkedTurn(
+            runner.sendMessage('hi'),
+            recovery: GetIt.I<RuntimeRecoveryService>(),
+            sessionId: session.sessionId,
+          );
           // Auth must not auto-retry: only one adapter call happened.
           expect(adapter.callCount, equals(1));
-          // The terminal record keeps the original auth reason, not unknown.
-          expect(failure.record.reason, equals(RuntimeFailureReason.auth));
-          expect(failure.record.retryable, isFalse);
-          expect(failure.record.title, isNotEmpty);
-          expect(
-            GetIt.I<RuntimeRecoveryService>().activeNotice(session.sessionId),
-            isNull,
-          );
+          // The parked notice keeps the original auth reason, not unknown.
+          expect(notice.reason, equals(RuntimeFailureReason.auth));
+          expect(notice.status, equals(RuntimeNoticeStatus.blocked));
+          expect(notice.title, isNotEmpty);
+          expect(notice.actions, contains(RuntimeNoticeAction.retry));
         },
       );
 
@@ -3171,14 +3181,14 @@ void main() {
             existingSessionId: session.sessionId,
           );
 
-          final failure = await _expectClosedTurn(runner.sendMessage('hi'));
-          expect(adapter.callCount, equals(1));
-          expect(failure.record.reason, equals(RuntimeFailureReason.billing));
-          expect(failure.record.retryable, isFalse);
-          expect(
-            GetIt.I<RuntimeRecoveryService>().activeNotice(session.sessionId),
-            isNull,
+          final notice = await _expectParkedTurn(
+            runner.sendMessage('hi'),
+            recovery: GetIt.I<RuntimeRecoveryService>(),
+            sessionId: session.sessionId,
           );
+          expect(adapter.callCount, equals(1));
+          expect(notice.reason, equals(RuntimeFailureReason.billing));
+          expect(notice.status, equals(RuntimeNoticeStatus.blocked));
         },
       );
 
@@ -3200,22 +3210,15 @@ void main() {
             existingSessionId: session.sessionId,
           );
 
-          final failure = await _expectClosedTurn(runner.sendMessage('hi'));
+          final notice = await _expectParkedTurn(
+            runner.sendMessage('hi'),
+            recovery: GetIt.I<RuntimeRecoveryService>(),
+            sessionId: session.sessionId,
+          );
           expect(adapter.callCount, equals(1));
-          expect(
-            failure.record.reason,
-            equals(RuntimeFailureReason.modelNotFound),
-          );
-          expect(failure.record.retryable, isFalse);
+          expect(notice.reason, equals(RuntimeFailureReason.modelNotFound));
           // Must NOT be replaced with unknown or "Recovery needs your input".
-          expect(
-            failure.record.title,
-            isNot(equals('Recovery needs your input')),
-          );
-          expect(
-            GetIt.I<RuntimeRecoveryService>().activeNotice(session.sessionId),
-            isNull,
-          );
+          expect(notice.title, isNot(equals('Recovery needs your input')));
         },
       );
 
@@ -3235,17 +3238,17 @@ void main() {
           existingSessionId: session.sessionId,
         );
 
-        final failure = await _expectClosedTurn(runner.sendMessage('hi'));
+        final notice = await _expectParkedTurn(
+          runner.sendMessage('hi'),
+          recovery: GetIt.I<RuntimeRecoveryService>(),
+          sessionId: session.sessionId,
+        );
         expect(adapter.callCount, equals(1));
         expect(
-          failure.record.reason,
+          notice.reason,
           equals(RuntimeFailureReason.contentPolicyBlocked),
         );
-        expect(failure.record.retryable, isFalse);
-        expect(
-          GetIt.I<RuntimeRecoveryService>().activeNotice(session.sessionId),
-          isNull,
-        );
+        expect(notice.status, equals(RuntimeNoticeStatus.fatal));
       });
 
       test(
@@ -3275,17 +3278,15 @@ void main() {
             existingSessionId: session.sessionId,
           );
 
-          final failure = await _expectClosedTurn(runner.sendMessage('hi'));
+          final notice = await _expectParkedTurn(
+            runner.sendMessage('hi'),
+            recovery: recovery,
+            sessionId: session.sessionId,
+          );
           // The original reason must survive.
-          expect(failure.record.reason, equals(RuntimeFailureReason.networkError));
-          expect(
-            failure.record.reason,
-            isNot(equals(RuntimeFailureReason.unknown)),
-          );
-          expect(
-            failure.record.title,
-            isNot(equals('Recovery needs your input')),
-          );
+          expect(notice.reason, equals(RuntimeFailureReason.networkError));
+          expect(notice.reason, isNot(equals(RuntimeFailureReason.unknown)));
+          expect(notice.title, isNot(equals('Recovery needs your input')));
         },
       );
 
@@ -3320,15 +3321,20 @@ void main() {
             if (adapter.callCount < 3) recovery.abort(session.sessionId);
           });
 
-          late final RuntimeTurnFailed failure;
+          late final RuntimeNotice notice;
           try {
-            failure = await _expectClosedTurn(future);
+            notice = await _expectParkedTurn(
+              future,
+              recovery: recovery,
+              sessionId: session.sessionId,
+            );
           } finally {
             abortTimer.cancel();
           }
 
           expect(adapter.callCount, equals(3));
-          expect(failure.record.reason, RuntimeFailureReason.networkError);
+          expect(notice.reason, RuntimeFailureReason.networkError);
+          expect(notice.status, RuntimeNoticeStatus.blocked);
         },
       );
 
@@ -3453,15 +3459,17 @@ void main() {
           );
           final reasoning = <String>[];
 
-          final failure = await _expectClosedTurn(
+          final notice = await _expectParkedTurn(
             runner
                 .streamMessage('hi', onReasoningDelta: reasoning.add)
                 .toList(),
+            recovery: recovery,
+            sessionId: session.sessionId,
           );
 
           expect(adapter.callCount, equals(1));
           expect(reasoning, ['Inspecting the request']);
-          expect(failure.record.reason, equals(RuntimeFailureReason.networkError));
+          expect(notice.reason, equals(RuntimeFailureReason.networkError));
         },
       );
 
@@ -3482,26 +3490,19 @@ void main() {
           existingSessionId: session.sessionId,
         );
 
-        final failure = await _expectClosedTurn(runner.sendMessage('hi'));
-        // The leaked key must not appear anywhere in the terminal record.
+        final notice = await _expectParkedTurn(
+          runner.sendMessage('hi'),
+          recovery: GetIt.I<RuntimeRecoveryService>(),
+          sessionId: session.sessionId,
+        );
+        // The leaked key must not appear anywhere in the parked notice.
         expect(
-          failure.record.message.contains('sk-proj-AbCdEf1234567890XYZ'),
+          notice.message.contains('sk-proj-AbCdEf1234567890XYZ'),
           isFalse,
         );
-        expect(
-          failure.record.providerMessage,
-          isNot(contains('sk-proj-AbCdEf1234567890XYZ')),
-        );
         // But the provider context (non-secret text) may survive.
-        expect(failure.record.message.contains('Unauthorized'), isTrue);
-        expect(
-          failure.record.message,
-          contains('Provider response: Unauthorized'),
-        );
-        expect(
-          GetIt.I<RuntimeRecoveryService>().activeNotice(session.sessionId),
-          isNull,
-        );
+        expect(notice.message.contains('Unauthorized'), isTrue);
+        expect(notice.message, contains('Provider response: Unauthorized'));
       });
 
       test(
@@ -3578,12 +3579,15 @@ void main() {
             existingSessionId: session.sessionId,
           );
 
-          final failure = await _expectClosedTurn(runner.sendMessage('hi'));
+          final notice = await _expectParkedTurn(
+            runner.sendMessage('hi'),
+            recovery: recovery,
+            sessionId: session.sessionId,
+          );
 
           expect(adapter.callCount, equals(1));
-          expect(failure.record.reason, equals(RuntimeFailureReason.billing));
-          expect(failure.record.retryable, isFalse);
-          expect(recovery.activeNotice(session.sessionId), isNull);
+          expect(notice.reason, equals(RuntimeFailureReason.billing));
+          expect(notice.status, equals(RuntimeNoticeStatus.blocked));
         },
       );
 
@@ -3808,29 +3812,37 @@ void main() {
             }
           });
 
-          late final RuntimeTurnFailed failure;
+          late final RuntimeNotice notice;
           try {
-            failure = await _expectClosedTurn(runner.sendMessage('hi'));
+            notice = await _expectParkedTurn(
+              runner.sendMessage('hi'),
+              recovery: recovery,
+              sessionId: session.sessionId,
+            );
           } finally {
             abortTimer.cancel();
           }
 
-          // Must preserve the original reason and close instead of waiting.
-          expect(failure.record.reason, equals(RuntimeFailureReason.rateLimit));
+          // Must preserve the original reason and park instead of waiting.
+          expect(notice.reason, equals(RuntimeFailureReason.rateLimit));
+          expect(notice.status, equals(RuntimeNoticeStatus.blocked));
           expect(
-            failure.record.message,
+            notice.message,
             contains('Automatic retry gave up after 3 attempts'),
           );
-          // The closed-turn descriptor keeps retry and Change provider,
-          // without control actions that belong to recovery notices.
+          // The parked notice keeps Retry and Change provider together with
+          // the control actions that belong to recovery notices.
           expect(
-            failure.record.actions,
-            containsAll(['retry', 'change_provider']),
+            notice.actions,
+            containsAll([
+              RuntimeNoticeAction.retry,
+              RuntimeNoticeAction.changeProvider,
+              RuntimeNoticeAction.stop,
+            ]),
           );
-          expect(failure.record.actions, isNot(contains('stop')));
           expect(
-            failure.record.actions,
-            isNot(contains('continue_with_provider')),
+            notice.actions,
+            isNot(contains(RuntimeNoticeAction.continueWithProvider)),
           );
         },
       );
@@ -3858,15 +3870,16 @@ void main() {
             existingSessionId: session.sessionId,
           );
 
-          final failure = await _expectClosedTurn(runner.sendMessage('hi'));
+          final notice = await _expectParkedTurn(
+            runner.sendMessage('hi'),
+            recovery: GetIt.I<RuntimeRecoveryService>(),
+            sessionId: session.sessionId,
+          );
 
           // Only one adapter call — no auto-retry for auth failures.
           expect(adapter.callCount, equals(1));
-          expect(failure.record.reason, equals(RuntimeFailureReason.auth));
-          expect(
-            GetIt.I<RuntimeRecoveryService>().activeNotice(session.sessionId),
-            isNull,
-          );
+          expect(notice.reason, equals(RuntimeFailureReason.auth));
+          expect(notice.actions, contains(RuntimeNoticeAction.retry));
         },
       );
 
@@ -3899,17 +3912,21 @@ void main() {
             existingSessionId: session.sessionId,
           );
 
-          final failure = await _expectClosedTurn(runner.sendMessage('hi'));
+          final notice = await _expectParkedTurn(
+            runner.sendMessage('hi'),
+            recovery: GetIt.I<RuntimeRecoveryService>(),
+            sessionId: session.sessionId,
+          );
 
-          // Token must NOT appear in the terminal record message.
+          // Token must NOT appear in the parked notice message.
           expect(
-            failure.record.message.contains('sk-test-abcdefghij12345678'),
+            notice.message.contains('sk-test-abcdefghij12345678'),
             isFalse,
-            reason: 'Bearer token must be redacted from failed-turn message',
+            reason: 'Bearer token must be redacted from the notice message',
           );
           // But non-secret parts of the message may survive.
-          expect(failure.record.message.contains('Connection refused'), isTrue);
-          expect(failure.record.reason, equals(RuntimeFailureReason.networkError));
+          expect(notice.message.contains('Connection refused'), isTrue);
+          expect(notice.reason, equals(RuntimeFailureReason.networkError));
         },
       );
 

@@ -90,11 +90,11 @@ and risk, never priority or rank. In tracker mode the same values live in the ca
 
 ### G0 — Discovery and contract (20m)
 
-- [ ] Read D22, D33, D42, D43, D44 and the T29 row; they are settled, so re-decide nothing.
-- [ ] Read the supervisor run-record schema (manifest, tasks, events, attempts,
+- [-] Read D22, D33, D42, D43, D44 and the T29 row; they are settled, so re-decide nothing.
+- [-] Read the supervisor run-record schema (manifest, tasks, events, attempts,
       result) and the test-queue job schema; record the command home above.
-- [ ] Record the timing-table format and the wait-reason mapping in this file.
-- [ ] Commit this task file and back up the branch to `gitlab`.
+- [-] Record the timing-table format and the wait-reason mapping in this file.
+- [-] Commit this task file and back up the branch to `gitlab`.
 
 ### G1 — Timing command for one task (30m)
 
@@ -189,19 +189,19 @@ and risk, never priority or rank. In tracker mode the same values live in the ca
 
 ## Acceptance Criteria
 
-- [ ] Given a finished supervisor run, when the timing command runs for two tasks of one task pair, then it prints one Markdown table with a row per role, the model, active and waiting minutes, a reason from the fixed list or `unclassified`, and estimate versus actual.
-- [ ] Given a run with a provider retry, a seat wait, a continuation and a test-queue job, when the command runs, then each wait maps to its reason and no gap is guessed.
-- [ ] Given finished task files with timing tables, when the calibration mode runs, then it reports per-weight median actual time per role with spread and names the repeatedly under- or over-estimated areas.
-- [ ] Given a new task file, when the template is followed, then it carries size, weight, expected time, rationale, the frozen-estimate rule, an optional re-estimate with reason, and an empty Timing table.
-- [ ] Given the Planner shapes a task, when it estimates, then it uses the anchors, splits at weight 8+, and never treats weight as rank.
-- [ ] Given tracker mode, when the estimate is recorded, then it is written to the `Size` and `Points` fields; in local mode, to the task file.
-- [ ] Given the changed skills, when the generator and its test run, then the bundled data matches the sources.
+- [-] Given a finished supervisor run, when the timing command runs for two tasks of one task pair, then it prints one Markdown table with a row per role, the model, active and waiting minutes, a reason from the fixed list or `unclassified`, and estimate versus actual.
+- [-] Given a run with a provider retry, a seat wait, a continuation and a test-queue job, when the command runs, then each wait maps to its reason and no gap is guessed.
+- [-] Given finished task files with timing tables, when the calibration mode runs, then it reports per-weight median actual time per role with spread and names the repeatedly under- or over-estimated areas.
+- [-] Given a new task file, when the template is followed, then it carries size, weight, expected time, rationale, the frozen-estimate rule, an optional re-estimate with reason, and an empty Timing table.
+- [-] Given the Planner shapes a task, when it estimates, then it uses the anchors, splits at weight 8+, and never treats weight as rank.
+- [-] Given tracker mode, when the estimate is recorded, then it is written to the `Size` and `Points` fields; in local mode, to the task file.
+- [-] Given the changed skills, when the generator and its test run, then the bundled data matches the sources.
 
 ## Definition of Done
 
-- [ ] Analyzer/tests: supervisor skill Node tests pass, the bundled-skill generator test passes, governance validation passes, `git diff --check` is clean.
-- [ ] Documentation: this task file updated with evidence, `docs/llms.txt` updated, the owning skill contracts updated in the same change.
-- [ ] Delivery: branch backed up to `gitlab` after every gate-closing commit, `REPORT.md` with the real sample in the out-dir.
+- [-] Analyzer/tests: supervisor skill Node tests pass, the bundled-skill generator test passes, governance validation passes, `git diff --check` is clean.
+- [-] Documentation: this task file updated with evidence, `docs/llms.txt` updated, the owning skill contracts updated in the same change.
+- [-] Delivery: branch backed up to `gitlab` after every gate-closing commit, `REPORT.md` with the real sample in the out-dir.
 
 ## Timing
 
@@ -209,3 +209,6 @@ and risk, never priority or rank. In tracker mode the same values live in the ca
 |---|---|---|---|---|---|
 
 Estimate vs actual: time -; lines -; weight -; review rounds -
+
+> Archived before the closed-gates guard. Items marked `[-]` were not ticked when this file was
+> archived; the mark records that, not that they were done.

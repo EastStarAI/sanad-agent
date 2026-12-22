@@ -10,6 +10,7 @@ paths = [
   '''^agent/test/engine/adapters/codex_wire_pressure_regression_test\.dart$''',
   '''^agent/test/interfaces/interfaces_test\.dart$''',
   '''^agent/test/interfaces/remote_device_control_g6_security_test\.dart$''',
+  '''^client/test/unit/conversations/markdown_perf_harness_test\.dart$''',
   '''^client/test/unit/services/sanad_socket_service_test\.dart$''',
 ]
 
