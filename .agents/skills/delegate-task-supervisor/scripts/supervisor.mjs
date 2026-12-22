@@ -130,8 +130,9 @@ reads to prioritize external events. Without --card-hook nothing runs.
 
 The optional run-level --roles-file <path> names the coordinator's checklist
 file. Every task that names a \`role\` is checked against its \`### Roles\` row
-before it enters the run, and the resolved skill list is written into the
-task's brief. The full contract is in references/task-specs.md (\`Role skills\`).
+before it enters the run, and its brief must already carry the role's
+load-first block: the supervisor never writes it and refuses a brief without
+it. The full contract is in references/task-specs.md (\`Role skills\`).
 Without --roles-file nothing changes.
 
 Concurrency is always reported. When --max-concurrency is omitted, start uses
