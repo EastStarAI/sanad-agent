@@ -20,9 +20,9 @@ the size guard's ten ratchet violations.
 
 - Fix each failure where its cause lives (test fixture or production), never by
   raising a recorded size.
-- Part 1 (size guard) is deferred when it needs more than about 400 moved
-  lines: list size, limit and excess per file, then report options with
-  numbers instead of moving code.
+- Owner decision (card 209, 12-22): split all ten over-limit files and keep the
+  700-line limit; the split follows the separation of responsibilities. The
+  400-line stop of the first brief no longer applies; option A is approved.
 - Part 3 (lane runs the whole suite) is delivered only when the whole package
   suite is green.
 
@@ -37,13 +37,25 @@ the size guard's ten ratchet violations.
 
 - [x] `test/cli/sanad_dev_runtime_fingerprint_test.dart` is green (4/4, 5.5 s): the fixture checkout now ignores `agent/native/.stt-prepare.log` like the repository does, so `git add --all` no longer commits it and `git checkout` no longer refuses to overwrite it.
 
-### G2 - Part 1: size guard
+### G2 - Size guard: one gate per file
 
-- [ ] `test/cli/sanad_dev_size_guard_test.dart` is green.
-- [ ] Each over-limit file is split into cohesive owners with at most the 700-line limit (250 for `cli.dart`), callers using the owner, no compression or arbitrary extraction.
+Sizes are lines today; the limit is 700 (250 for `cli.dart`). Each split leaves
+room below the limit and keeps test names and assertions unchanged.
 
-Deferred by the brief's escape clause: the minimum is 3157 moved lines, far
-above about 400. Options are recorded in the report.
+- [ ] G2.1 `lib/src/developer/developer_test_shard_scratch.dart` (706): the shard-scratch input inventory (scanned node model, Git tracked inventory, recursive scan, included-byte accounting) leaves to `developer_test_shard_scratch_inventory.dart`.
+- [ ] G2.2 `lib/src/developer/developer_test_admission.dart` (722): machine capacity sampling (memory source, capacity model, platform parsers, macOS available-memory computation, capacity reader) leaves to `developer_test_admission_capacity.dart`.
+- [ ] G2.3 `lib/src/developer/developer_test_queue_graph.dart` (932): code-only path classification (path predicate and pinned extension sets) leaves to `developer_test_queue_graph_paths.dart`; output-tree inspection (tree model, inspector, root-marker check) leaves to `developer_test_queue_graph_output_tree.dart`.
+- [ ] G2.4 `lib/src/developer/developer_test_queue_lane_runners.dart` (913): the sharded package lane (dependency resolution, workspace preparation, shard plans, scratch inputs, shard listing/execution and the isolated pass) leaves to `developer_test_queue_sharded_lane.dart`.
+- [ ] G2.5 `lib/src/developer/developer_test_admission_ledger.dart` (1073): the durable ledger document model (root, reservation entry, pending request, document codec) leaves to `developer_test_admission_ledger_document.dart`; process evidence probes (process state, marker-file probe, escaped-work probe) leave to `developer_test_admission_process_evidence.dart`.
+- [ ] G2.6 `test/developer/sanad_dev_test_queue_performance_test.dart` (1485): shared lane fixtures (capacity constants, agent/client/sanad-dev lane fixtures, JSON path helper) leave to `test/support/test_queue_lane_fixtures.dart`; the file-shard executor and plan behaviour tests leave to `test/developer/sanad_dev_test_shard_executor_test.dart`.
+- [ ] G2.7 `test/developer/sanad_dev_test_runner_test.dart` (1308): the "shared test runner process probes" group leaves to `test/developer/sanad_dev_test_runner_process_probes_test.dart`.
+- [ ] G2.8 `test/developer/sanad_dev_test_queue_graph_test.dart` (1251): the `rebuildTestQueueGraph` group leaves to `test/developer/sanad_dev_test_queue_graph_rebuild_test.dart`; the post-advance hook group leaves to `test/developer/sanad_dev_test_queue_graph_post_advance_test.dart`.
+- [ ] G2.9 `test/developer/sanad_dev_test_queue_lanes_test.dart` (901): the "admission decision" group leaves to `test/developer/sanad_dev_test_admission_decision_test.dart`.
+- [ ] G2.10 `test/developer/sanad_dev_test_admission_ledger_test.dart` (866): shared ledger test helpers leave to `test/support/test_admission_ledger_fixtures.dart`; the fit, order and grant tests leave to `test/developer/sanad_dev_test_admission_ledger_fit_test.dart`.
+
+Each gate closes when its file and every new owner are under the limit and the
+owning test files are green; `test/cli/sanad_dev_size_guard_test.dart` proves
+the whole G2 group at the end.
 
 ### G3 - Part 3: lane runs the whole tool suite
 
