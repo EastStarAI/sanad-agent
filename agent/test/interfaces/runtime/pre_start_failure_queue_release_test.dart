@@ -391,6 +391,69 @@ void main() {
     },
   );
 
+  test(
+    'startup claim failure re-drives the restored head once without another '
+    'Send',
+    () async {
+      const sessionId = 's-startup-claim';
+      const requestId = 'req-startup-claim';
+      await createSession(sessionId);
+
+      runtime.insertWorkItem(
+        SessionWorkItem(
+          workItemId: 'work-startup-claim',
+          sessionId: sessionId,
+          requestId: requestId,
+          sequence: 1,
+          state: SessionWorkState.queued,
+          attempt: 0,
+          payload: const {
+            'message': 'start me',
+            'eventMetadata': {},
+            'runId': requestId,
+          },
+          createdAt: DateTime.now(),
+          updatedAt: DateTime.now(),
+        ),
+      );
+
+      // Storage fault: the claim UPDATE aborts while the marker row exists.
+      state.db.execute('CREATE TABLE claim_fault (id INTEGER PRIMARY KEY)');
+      state.db.execute('INSERT INTO claim_fault (id) VALUES (1)');
+      state.db.execute('''
+        CREATE TRIGGER fail_claim
+        BEFORE UPDATE ON session_work_items
+        WHEN (SELECT COUNT(*) FROM claim_fault) > 0
+        BEGIN
+          SELECT RAISE(ABORT, 'claim blocked');
+        END;
+      ''');
+
+      await orchestrator.restorePersistedState();
+      expect(adapter.calls, 0, reason: 'a failed claim never dispatches');
+      expect(
+        orchestrator.getQueuedEvents(sessionId).map((event) => event.runId),
+        [requestId],
+        reason: 'the restored head stays in its FIFO place',
+      );
+      expect(
+        runtime.workItems.findByRequestId(sessionId, requestId)?.state,
+        SessionWorkState.queued,
+      );
+
+      // Fault clears: the bounded re-drive drains the restored head once.
+      state.db.execute('DELETE FROM claim_fault');
+      final terminal = await terminalFor(requestId);
+      expect(terminal.message.content, contains('ok'));
+      expect(adapter.calls, 1);
+      expect(orchestrator.getQueuedEvents(sessionId), isEmpty);
+      expect(
+        runtime.workItems.findByRequestId(sessionId, requestId)?.state,
+        SessionWorkState.completed,
+      );
+    },
+  );
+
   test('exhausted storage keeps the queue instead of rejecting the Send',
       () async {
     const sessionId = 's-g3-exhausted';

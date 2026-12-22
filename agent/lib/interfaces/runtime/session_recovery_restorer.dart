@@ -576,25 +576,7 @@ class SessionRecoveryRestorer {
       if (activeWorkItem == null &&
           !hasActiveRecoveryNotice &&
           queue.isNotEmpty) {
-        final nextRun = _queueCoordinator.claimNext(sessionId);
-        if (nextRun != null) {
-          _busySessions.add(sessionId);
-          Future.microtask(
-            () => TurnStageTrace.runIn(
-              nextRun.trace,
-              () => _runTurnCallback(
-                event: nextRun.event,
-                turnRequest: nextRun.request,
-                agentRunner: getIt<AgentRunner>(param1: sessionId),
-                isResume: nextRun.isResume,
-              ),
-            ),
-          );
-        } else {
-          _logger.warning(
-            'Queue bootstrap could not claim the oldest queued work item for session $sessionId.',
-          );
-        }
+        _bootstrapQueueHead(sessionId);
       }
 
       if (activeWorkItem != null &&
@@ -610,6 +592,42 @@ class SessionRecoveryRestorer {
       _logger.info(
         'Restored $restoredSuspendedCount suspended run(s) and '
         '$restoredQueuedCount queued message(s) from session_work_items table',
+      );
+    }
+  }
+
+  /// Claims and starts the restored FIFO head.
+  ///
+  /// A failed claim never dequeues, so the head stays in place and is
+  /// re-driven with the same bounded policy the running queue uses; an
+  /// exhausted failure leaves it for recovery.
+  void _bootstrapQueueHead(String sessionId, {int attempt = 0}) {
+    final nextRun = _queueCoordinator.claimNext(sessionId);
+    if (nextRun != null) {
+      _busySessions.add(sessionId);
+      Future.microtask(
+        () => TurnStageTrace.runIn(
+          nextRun.trace,
+          () => _runTurnCallback(
+            event: nextRun.event,
+            turnRequest: nextRun.request,
+            agentRunner: getIt<AgentRunner>(param1: sessionId),
+            isResume: nextRun.isResume,
+          ),
+        ),
+      );
+      return;
+    }
+    final retained = _queueCoordinator.hasQueuedEvents(sessionId);
+    if (retained &&
+        !_queueCoordinator.scheduleClaimRetry(
+          attempt,
+          (nextAttempt) =>
+              _bootstrapQueueHead(sessionId, attempt: nextAttempt),
+        )) {
+      _logger.warning(
+        'Queue bootstrap could not claim the oldest queued work item for '
+        'session $sessionId; the queue is retained for recovery.',
       );
     }
   }

@@ -1198,12 +1198,12 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       // Re-drive a transient storage failure without waiting for another Send,
       // bounded; an exhausted failure leaves the queue for recovery to retry.
       final retained = _queueCoordinator.getQueuedEvents(sessionId).isNotEmpty;
-      if (attempt + 1 < SessionQueueCoordinator.claimMaxAttempts && retained) {
-        Timer(
-          SessionQueueCoordinator.claimRetryDelay,
-          () => _drainNextQueuedEvent(sessionId, attempt: attempt + 1),
-        );
-      } else if (retained) {
+      if (retained &&
+          !_queueCoordinator.scheduleClaimRetry(
+            attempt,
+            (nextAttempt) =>
+                _drainNextQueuedEvent(sessionId, attempt: nextAttempt),
+          )) {
         _logger.warning(
           'Queued claim for session $sessionId kept failing; '
           'the queue is retained for recovery.',
