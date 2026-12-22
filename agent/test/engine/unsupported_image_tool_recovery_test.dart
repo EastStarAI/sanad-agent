@@ -632,7 +632,8 @@ model_capabilities:
         apiKeyOverride: 'test-key',
         baseUrlOverride: 'http://127.0.0.1:8088/v1',
         client: MockClient((request) async {
-          return http.Response('Internal Server Error Occurred', 500);
+          // A client error no class claims: it parks without an automatic retry.
+          return http.Response('Unrelated Error Occurred', 418);
         }),
       );
 
@@ -664,9 +665,8 @@ model_capabilities:
       expect(notice, isNotNull);
       expect(notice!.reason, RuntimeFailureReason.unknown);
       expect(notice.status, RuntimeNoticeStatus.blocked);
-      // Standard notice should have provider response text appended
-      expect(notice.message, contains('Provider response:'));
-      expect(notice.message, contains('Internal Server Error Occurred'));
+      // The provider's own text leads the standard notice.
+      expect(notice.message, startsWith('Unrelated Error Occurred'));
       expect(notice.actions, contains(RuntimeNoticeAction.retry));
     },
   );

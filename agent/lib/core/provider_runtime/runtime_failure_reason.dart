@@ -1,3 +1,4 @@
+import 'package:sanad_agent/core/provider_runtime/provider_error_envelope.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/core/storage/storage_full_failure.dart';
 
@@ -14,6 +15,7 @@ enum RuntimeFailureReason {
   rateLimit,
   upstreamRateLimit,
   overloaded,
+  providerUnavailable,
   timeout,
   networkError,
   tlsCertificate,
@@ -87,9 +89,22 @@ enum RuntimeFailureReason {
           noticeStatus: RuntimeNoticeStatus.waiting,
           severity: RuntimeNoticeSeverity.warning,
           retryable: true,
-          allowAutoFailover: false,
+          allowAutoFailover: true,
           allowManualRetry: true,
           uiActions: [RuntimeNoticeAction.stop, RuntimeNoticeAction.retry],
+        );
+      case providerUnavailable:
+        return const FailureDecision(
+          noticeStatus: RuntimeNoticeStatus.waiting,
+          severity: RuntimeNoticeSeverity.warning,
+          retryable: true,
+          allowAutoFailover: true,
+          allowManualRetry: true,
+          uiActions: [
+            RuntimeNoticeAction.stop,
+            RuntimeNoticeAction.retry,
+            RuntimeNoticeAction.changeProvider,
+          ],
         );
       case timeout:
       case networkError:
@@ -97,7 +112,7 @@ enum RuntimeFailureReason {
           noticeStatus: RuntimeNoticeStatus.blocked,
           severity: RuntimeNoticeSeverity.error,
           retryable: true,
-          allowAutoFailover: false,
+          allowAutoFailover: true,
           allowManualRetry: true,
           uiActions: [
             RuntimeNoticeAction.retry,
@@ -121,7 +136,7 @@ enum RuntimeFailureReason {
           noticeStatus: RuntimeNoticeStatus.blocked,
           severity: RuntimeNoticeSeverity.error,
           retryable: false,
-          allowAutoFailover: false,
+          allowAutoFailover: true,
           allowManualRetry: false,
           uiActions: [RuntimeNoticeAction.changeProvider],
         );
@@ -217,6 +232,12 @@ enum RuntimeFailureReason {
         text.contains('content policy') ||
         text.contains('content_filter') ||
         text.contains('content filter');
+    // Parse the structured provider envelope once. Status arms consult it
+    // only where the status alone is generic (400 invalid request, bare 5xx,
+    // no status, or an in-stream structured error); auth, billing, policy,
+    // overflow, rate-limit and true model-not-found precedence is decided
+    // before it.
+    final isProviderUnavailable = ProviderErrorEnvelope.parse(body).isTransient;
     switch (statusCode) {
       case 400:
         // Some providers return 400 for an invalid/unknown model id.
@@ -228,6 +249,9 @@ enum RuntimeFailureReason {
         // OpenAI-compatible providers often return 400 for context overflow.
         if (text.contains('context length') || text.contains('maximum context')) {
           return RuntimeFailureReason.contextOverflow;
+        }
+        if (isProviderUnavailable) {
+          return RuntimeFailureReason.providerUnavailable;
         }
         return RuntimeFailureReason.invalidRequest;
       case 401:
@@ -300,16 +324,20 @@ enum RuntimeFailureReason {
             text.contains('total request limit')) {
           return RuntimeFailureReason.rateLimit;
         }
-        return RuntimeFailureReason.unknown;
+        // No sharper cause yet: fall through to the shared body patterns so
+        // auth, billing, policy, overflow and model-not-found keep precedence.
+        break;
       default:
-        if (statusCode != null && statusCode >= 500) {
-          return RuntimeFailureReason.unknown;
-        }
         break;
     }
     // Pattern match for common error strings without a status code.
     if (isModelNotFoundBody) {
       return RuntimeFailureReason.modelNotFound;
+    }
+    if (text.contains('invalid api key') ||
+        text.contains('incorrect api key') ||
+        text.contains('invalid_api_key')) {
+      return RuntimeFailureReason.auth;
     }
     // A local full disk is never a provider failure; it is checked before the
     // generic network/timeout patterns so its text cannot be misclassified.
@@ -394,6 +422,13 @@ enum RuntimeFailureReason {
         text.contains('validation error') ||
         text.contains('unprocessable entity')) {
       return RuntimeFailureReason.invalidRequest;
+    }
+    if (isProviderUnavailable) {
+      return RuntimeFailureReason.providerUnavailable;
+    }
+    // A 5xx that matched no sharper body class is the provider being down.
+    if (statusCode != null && statusCode >= 500) {
+      return RuntimeFailureReason.providerUnavailable;
     }
     return RuntimeFailureReason.unknown;
   }

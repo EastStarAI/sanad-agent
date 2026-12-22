@@ -12,6 +12,11 @@ class RuntimeNotice extends Equatable {
   final DateTime? resumeAt;
   final int? retryAfterMs;
   final int? requestsPerMinuteLimit;
+
+  /// Automatic attempt counters for the current failure, published by the
+  /// Agent as `retry_attempt` / `retry_budget`. Absent on an older row.
+  final int? retryAttempt;
+  final int? retryBudget;
   final List<String> actions;
   final int? executionRevision;
 
@@ -37,6 +42,8 @@ class RuntimeNotice extends Equatable {
     this.resumeAt,
     this.retryAfterMs,
     this.requestsPerMinuteLimit,
+    this.retryAttempt,
+    this.retryBudget,
     this.actions = const <String>[],
     this.executionRevision,
     this.waitKind,
@@ -62,6 +69,8 @@ class RuntimeNotice extends Equatable {
       resumeAt: _parseDateTime(json['resume_at']),
       retryAfterMs: (json['retry_after_ms'] as num?)?.toInt(),
       requestsPerMinuteLimit: (limitMap['requests_per_minute'] as num?)?.toInt(),
+      retryAttempt: (json['retry_attempt'] as num?)?.toInt(),
+      retryBudget: (json['retry_budget'] as num?)?.toInt(),
       actions: (json['actions'] as List?)?.map((value) => value.toString()).toList() ?? const <String>[],
       executionRevision: (json['execution_revision'] as num?)?.toInt(),
       waitKind: json['wait_kind']?.toString(),
@@ -89,6 +98,8 @@ class RuntimeNotice extends Equatable {
     resumeAt,
     retryAfterMs,
     requestsPerMinuteLimit,
+    retryAttempt,
+    retryBudget,
     actions,
     executionRevision,
     waitKind,
