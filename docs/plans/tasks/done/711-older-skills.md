@@ -48,6 +48,12 @@ Two builds with the same number and different content behave as today: the one
 that starts last wins. The committed `--check` output keeps that combination a
 mistake, not a normal state.
 
+**Decided by the coordinator after the review (2026-12-22):** `--check` compares
+content and does not judge the number. The file is generated and never typed, a
+number that is too high stays monotone and removes nothing, and a tie keeps
+today's behaviour. A trusted baseline for the number in CI would cost more than
+the case is worth.
+
 ## Compatibility
 
 - **No valid value in the state:** a missing, non-integer, or non-positive
@@ -115,6 +121,8 @@ Start the intended older build first.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 16.6 | 0.4 | rework round | 2 attempts; route terminal-only |
+| reviewer r1 [review-283-older-skills] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 6.3 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 30m vs 23.6m wall; lines 50 vs 352; weight 2 vs -; review rounds 1
