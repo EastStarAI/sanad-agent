@@ -329,7 +329,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
   }
 
   void _requestMissingSavedAnchor() {
-    if (!mounted || _hasPendingCards) return;
+    if (!mounted || _openAtTail || _hasPendingCards) return;
     final anchorEventId = widget.initialViewportAnchorEventId;
     if (anchorEventId == null || anchorEventId == _attemptedAnchorEventId) {
       return;

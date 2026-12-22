@@ -9,6 +9,7 @@ import 'package:sanad_client/features/conversations/domain/models/message_delive
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
+import 'package:sanad_client/features/conversations/domain/models/stream_text_accumulator.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_visual_state.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
@@ -164,9 +165,12 @@ void main() {
     String sessionId = 'session-1',
     String? initialViewportAnchorEventId,
     ValueChanged<String>? onViewportAnchorChanged,
+    Future<void> Function(String)? onLoadAnchoredHistory,
+    Future<void> Function()? onLoadOlderHistory,
     Locale locale = const Locale('en'),
     Size size = const Size(1280, 800),
     bool followLatestOnOpen = false,
+    bool activityEligible = false,
     ValueChanged<String>? onSendMessage,
   }) async {
     tester.view.physicalSize = size;
@@ -196,10 +200,15 @@ void main() {
       capabilities: capabilities,
       child: BrainActivityView(
         sessionId: sessionId,
+        composerSessionId: sessionId,
         visualState: ConversationVisualState.activeSession,
         followLatestOnOpen: followLatestOnOpen,
+        activityEligible: activityEligible,
         initialViewportAnchorEventId: initialViewportAnchorEventId,
         onViewportAnchorChanged: onViewportAnchorChanged,
+        onLoadAnchoredHistory: onLoadAnchoredHistory,
+        hasOlderHistory: onLoadOlderHistory != null,
+        onLoadOlderHistory: onLoadOlderHistory,
         messagesStream: messagesController.stream,
         initialMessages: initialMessages,
         onSendMessage: (text, {intent = MessageDeliveryIntent.auto, sendStamp}) => onSendMessage?.call(text),
@@ -587,21 +596,22 @@ void main() {
     }
 
     final base = longMessages();
+    final text = StreamTextAccumulator()..append('Streaming chunk 1');
     final running = CanonicalEvent(
       id: 'ans-run',
       kind: EventKind.finalAnswer,
       status: EventStatus.running,
       timestamp: DateTime.utc(2026, 12, 22, 11),
       sessionId: 'session-1',
-      text: 'Streaming chunk 1',
-    );
+    ).copyWith(textView: text.view);
     final req = permissionRequest(id: 'perm-grow');
-    await pumpView(tester, initialMessages: [...base, running], pending: [req], followLatestOnOpen: true, size: const Size(800, 600));
+    await pumpView(tester, initialMessages: [...base, running], pending: [req], followLatestOnOpen: true, activityEligible: true, size: const Size(800, 600));
     await settleFrames();
     final controller = tester.widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll'))).controller!;
     final composerTop = tester.getTopLeft(find.byKey(const Key('chat_input'))).dy;
 
-    messagesController.add([...base, running.copyWith(text: 'Streaming chunk 1\nStreaming chunk 2\nStreaming chunk 3')]);
+    text.append('\nStreaming chunk 2\nStreaming chunk 3');
+    messagesController.add([...base, running.copyWith(textView: text.view)]);
     await settleFrames();
     expect(tester.getBottomLeft(find.byKey(const ValueKey('pending_card:perm-grow'))).dy, lessThan(composerTop));
 
@@ -634,7 +644,8 @@ void main() {
     await settleFrames();
     final readOffset = controller.offset;
 
-    messagesController.add([...base, running.copyWith(text: 'Streaming chunk 1\nchunk 2\nchunk 3\nchunk 4')]);
+    text.append('\nStreaming chunk 4');
+    messagesController.add([...base, running.copyWith(textView: text.view)]);
     await settleFrames();
     await tester.runAsync(() async {
       final cleared = inputCubit.stream.firstWhere((s) => s.effectivePendingSuspendedRequests.isEmpty);
@@ -689,6 +700,53 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('pending_card:perm-fork')), findsOneWidget);
     expect(reported, isEmpty);
+  });
+
+  testWidgets('waiting cards skip anchor restore until reopen without blocking older history', (tester) async {
+    const anchorId = 'history:session-1:1:user_message:0';
+    final recent = longMessages();
+    final requested = <String>[];
+    var olderPages = 0;
+    await pumpView(
+      tester,
+      initialMessages: recent,
+      pending: [permissionRequest()],
+      initialViewportAnchorEventId: anchorId,
+      onLoadAnchoredHistory: (id) async => requested.add(id),
+      onLoadOlderHistory: () async => olderPages++,
+    );
+    await tester.pumpAndSettle();
+    expect(requested, isEmpty);
+    expect(olderPages, 0);
+
+    final scroll = find.byKey(const Key('conversation_timeline_scroll'));
+    final controller = tester.widget<CustomScrollView>(scroll).controller!;
+    controller.jumpTo(controller.position.minScrollExtent);
+    await tester.pumpAndSettle();
+    await tester.drag(scroll, const Offset(0, 300));
+    await tester.pumpAndSettle();
+    expect(olderPages, greaterThan(0));
+    expect(requested, isEmpty);
+
+    await tester.runAsync(() async {
+      final resolved = inputCubit.stream.firstWhere((s) => s.effectivePendingSuspendedRequests.isEmpty);
+      sessionMessagesCubit.emitState(sessionMessagesCubit.state.copyWith(clearPendingSuspendedRequest: true));
+      await resolved;
+    });
+    await tester.pumpAndSettle();
+    final updated = [...recent, sampleMessages.last.copyWith(timestamp: DateTime.utc(2026, 12, 22, 11), status: EventStatus.done)];
+    messagesController.add(updated);
+    await tester.pumpAndSettle();
+    expect(requested, isEmpty, reason: 'answering does not replace the currently displayed history window');
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await pumpView(
+      tester,
+      initialMessages: updated,
+      initialViewportAnchorEventId: anchorId,
+      onLoadAnchoredHistory: (id) async => requested.add(id),
+    );
+    expect(requested, [anchorId]);
   });
 
   testWidgets('switching A to B with reused requestId never shows A card or draft in B', (tester) async {
