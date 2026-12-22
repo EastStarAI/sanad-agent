@@ -14,9 +14,6 @@ class TransientRetryLadder {
     Duration(seconds: 60),
   ];
 
-  /// Retries allowed for a temporary provider failure.
-  static const int maxRetries = 5;
-
   /// Retries allowed for an unavailable model.
   static const int modelUnavailableRetries = 1;
 
@@ -32,7 +29,7 @@ class TransientRetryLadder {
   /// The automatic-retry budget for [reason], or null when another owner
   /// decides it.
   static int? budgetFor(RuntimeFailureReason reason) {
-    if (isTemporary(reason)) return maxRetries;
+    if (isTemporary(reason)) return delays.length;
     if (reason == RuntimeFailureReason.modelNotFound) {
       return modelUnavailableRetries;
     }

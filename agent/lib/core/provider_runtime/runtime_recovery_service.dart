@@ -681,7 +681,18 @@ class RuntimeRecoveryService {
       _currentRunIds[sessionId] = effectiveRunId;
     }
     final now = DateTime.now();
-    final carried = carriedRetryCounters(_active[sessionId], providerInstanceId);
+    // Only an automatic resume of the same request continues the bound; a
+    // manual Retry, a new message or a provider change starts from zero.
+    final previous = _active[sessionId];
+    final previousProvider = previous?.providerInstanceId;
+    final carried =
+        reason == 'auto_resume' &&
+            previous?.retryAttempt != null &&
+            (providerInstanceId == null ||
+                previousProvider == null ||
+                previousProvider == providerInstanceId)
+        ? previous
+        : null;
     final resolvedProviderDisplayName =
         providerDisplayName ?? _providerDisplayName(providerInstanceId);
     final notice = RuntimeNotice(
@@ -689,7 +700,7 @@ class RuntimeRecoveryService {
       requestId: requestId,
       runId: effectiveRunId,
       status: RuntimeNoticeStatus.resuming,
-      reason: RuntimeFailureReason.unknown,
+      reason: carried?.reason ?? RuntimeFailureReason.unknown,
       severity: RuntimeNoticeSeverity.info,
       title: 'Resuming…',
       message:
@@ -697,8 +708,8 @@ class RuntimeRecoveryService {
           'Continuing with ${resolvedProviderDisplayName ?? 'the current provider'}.',
       providerInstanceId: providerInstanceId,
       providerDisplayName: resolvedProviderDisplayName,
-      retryAttempt: carried?.attempt,
-      retryBudget: carried?.budget,
+      retryAttempt: carried?.retryAttempt,
+      retryBudget: carried?.retryBudget,
       actions: const [],
       createdAt: now,
       updatedAt: now,

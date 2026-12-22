@@ -143,6 +143,19 @@ class _WakeHost extends _Host {
   void clearTurnCapabilityProfile() {}
 }
 
+/// A host with no durable owner, like a delegated tool run: the runner has no
+/// work item, run or generation to claim a retry on.
+class _OwnerlessHost extends _WakeHost {
+  @override
+  String? get authoritativeRunId => null;
+
+  @override
+  String? get authoritativeWorkItemId => null;
+
+  @override
+  int? get authoritativeGeneration => null;
+}
+
 /// Minimal bridge: returns the event envelope unchanged so the chain test reads
 /// exactly the payload the local transport sends.
 class _EnvelopeBridge extends SanadProtocolBridge {
@@ -1326,11 +1339,12 @@ void main() {
       int attempt = 0,
       int statusCode = 503,
       String body = overloadBody,
+      Map<String, String> headers = const {},
     }) => RunnerRecoveryCoordinator(host).handleRuntimeFailure(
       LlmHttpException(
         statusCode: statusCode,
         body: body,
-        headers: const {},
+        headers: headers,
         operation: 'chat.completions',
       ),
       providerInstanceId: 'provider-1',
@@ -1428,7 +1442,7 @@ void main() {
         () async {
       isolatedRecovery.reportFailure(
         sessionId: 'session-1',
-        reason: RuntimeFailureReason.providerUnavailable,
+        reason: RuntimeFailureReason.overloaded,
         providerInstanceId: 'provider-1',
         requestId: 'turn-1',
         runId: 'run-1',
@@ -1491,6 +1505,160 @@ void main() {
         retryAttempt: 4,
         retryBudget: 5,
         waitKind: RuntimeNotice.waitKindUsageWindowReset,
+      );
+      final host = _WakeHost();
+
+      final future = fail(host, attempt: 0);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(isolatedRecovery.activeNotice('session-1')!.retryAttempt, 1);
+      expect(timers.last.duration, const Duration(seconds: 15));
+
+      timers.last.fire();
+      expect(await future, isTrue);
+    });
+
+    test('a short Retry-After never shortens the ladder step', () async {
+      final host = _WakeHost();
+      final future = fail(host, headers: const {'retry-after': '2'});
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(
+        timers.last.duration,
+        const Duration(seconds: 15),
+        reason: 'the ladder owns the delay; a 2s hint is shorter',
+      );
+
+      timers.last.fire();
+      expect(await future, isTrue);
+    });
+
+    test('a longer Retry-After extends the ladder step', () async {
+      final host = _WakeHost();
+      final future = fail(host, headers: const {'retry-after': '90'});
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(timers.last.duration, const Duration(seconds: 90));
+
+      timers.last.fire();
+      expect(await future, isTrue);
+    });
+
+    test('a runner without a durable owner never enters the ladder', () async {
+      final host = _OwnerlessHost();
+
+      // Parking is immediate: the failure is reported blocked and handed back
+      // to the caller, and no ladder wait is scheduled.
+      await expectLater(
+        Future.sync(() => fail(host, attempt: 0)),
+        throwsA(isA<RuntimeRecoveryRequired>()),
+      );
+
+      expect(timers, isEmpty);
+      final notice = isolatedRecovery.activeNotice('session-1')!;
+      expect(notice.status, RuntimeNoticeStatus.blocked);
+      expect(notice.actions, contains(RuntimeNoticeAction.retry));
+    });
+
+    Future<void> restoreAndWake({
+      required RuntimeFailureReason reason,
+      String? waitKind,
+      required String resumeReason,
+    }) async {
+      final persisted = PersistedRuntimeStateRepository(isolatedState.db);
+      persisted.upsertNotice(
+        sessionId: 'session-1',
+        requestId: 'turn-1',
+        runId: 'run-1',
+        status: 'waiting',
+        reason: reason.name,
+        title: 'Wait',
+        message: 'waiting',
+        providerInstanceId: 'provider-1',
+        resumeAt: clock
+            .add(const Duration(seconds: 40))
+            .toUtc()
+            .toIso8601String(),
+        retryAttempt: 4,
+        retryBudget: 5,
+        waitKind: waitKind,
+        actions: const ['stop'],
+      );
+      isolatedRecovery.attachResumeHandler((notice) async {
+        isolatedRecovery.emitResuming(
+          sessionId: notice.sessionId,
+          reason: resumeReason,
+          requestId: 'turn-1',
+          providerInstanceId: 'provider-1',
+        );
+      });
+      isolatedRecovery.restoreActiveNotices();
+      // The restored wait fires at its original deadline: advance the fake
+      // clock so the scheduler's UTC recheck claims it instead of rescheduling.
+      clock = clock.add(const Duration(seconds: 40));
+      timers.last.fire();
+      await Future<void>.delayed(Duration.zero);
+    }
+
+    test(
+      'a restored automatic retry of the same class continues the bound',
+      () async {
+        await restoreAndWake(
+          reason: RuntimeFailureReason.overloaded,
+          resumeReason: 'auto_resume',
+        );
+        final host = _WakeHost();
+
+        final future = fail(host, attempt: 0);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        expect(isolatedRecovery.activeNotice('session-1')!.retryAttempt, 5);
+        expect(timers.last.duration, const Duration(seconds: 60));
+
+        timers.last.fire();
+        expect(await future, isTrue);
+      },
+    );
+
+    test('a restored usage wait never seeds the transient ladder', () async {
+      await restoreAndWake(
+        reason: RuntimeFailureReason.rateLimit,
+        waitKind: RuntimeNotice.waitKindUsageWindowReset,
+        resumeReason: 'auto_resume',
+      );
+      final host = _WakeHost();
+
+      final future = fail(host, attempt: 0);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(isolatedRecovery.activeNotice('session-1')!.retryAttempt, 1);
+      expect(timers.last.duration, const Duration(seconds: 15));
+
+      timers.last.fire();
+      expect(await future, isTrue);
+    });
+
+    test('a manual Retry starts from zero', () async {
+      await restoreAndWake(
+        reason: RuntimeFailureReason.providerUnavailable,
+        resumeReason: 'manual_retry',
+      );
+      final host = _WakeHost();
+
+      final future = fail(host, attempt: 0);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(isolatedRecovery.activeNotice('session-1')!.retryAttempt, 1);
+      expect(timers.last.duration, const Duration(seconds: 15));
+
+      timers.last.fire();
+      expect(await future, isTrue);
+    });
+
+    test('a restored retry of another class starts from zero', () async {
+      await restoreAndWake(
+        reason: RuntimeFailureReason.timeout,
+        resumeReason: 'auto_resume',
       );
       final host = _WakeHost();
 
