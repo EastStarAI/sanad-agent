@@ -41,6 +41,9 @@ post_install do |installer|
     flutter_additional_macos_build_settings(target)
     target.build_configurations.each do |config|
       config.build_settings['MACOSX_DEPLOYMENT_TARGET'] = '12.0'
+      # Xcode 27's ld misaligns LINKEDIT when it strips a chained-fixups Rust
+      # proc-macro dylib, so dyld refuses to load it (card 257).
+      config.build_settings['CARGO_PROFILE_RELEASE_STRIP'] = 'none'
     end
   end
 end
