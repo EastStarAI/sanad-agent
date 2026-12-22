@@ -71,7 +71,13 @@ void main() {
       final linkedContext = await resolveTestQueueContext(
         callerDirectory: linkedPath,
       );
+      final linkedSubfolder = p.join(linkedPath, 'scripts', 'sanad_dev');
+      await Directory(linkedSubfolder).create(recursive: true);
+      final linkedSubContext = await resolveTestQueueContext(
+        callerDirectory: linkedSubfolder,
+      );
       expect(linkedContext.stateDir, mainContext.stateDir);
+      expect(linkedSubContext.stateDir, mainContext.stateDir);
       expect(
         p.equals(linkedContext.primaryRoot, mainContext.primaryRoot),
         isTrue,

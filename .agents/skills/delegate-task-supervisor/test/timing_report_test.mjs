@@ -326,6 +326,37 @@ test('task mode attributes the model per attempt from attempt evidence only', ()
   }
 });
 
+test('each round keeps its own model when every attempt shares one result file', () => {
+  const root = tempRoot();
+  try {
+    const fixture = buildRun(root);
+    // The defect: every attempt of a task writes the same result.json, so the
+    // file holds the last attempt's route by the time the report runs.
+    const shared = path.join(fixture.root, 'out', 'shared', 'result.json');
+    writeJson(shared, { provider: 'provider-last', model: 'model-last' });
+    const manifestPath = path.join(fixture.runDir, 'manifest.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+    const write = manifest.tasks['write-100-demo'];
+    // Each attempt stored its own route when it ended.
+    write.attempts[0].result = { path: shared, provider: 'provider-a', model: 'model-a' };
+    write.attempts[1].result = { path: shared, provider: 'provider-b', model: 'model-b' };
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+
+    const args = ['task', '--run', fixture.runDir, '--task', 'write-100-demo', '--queue-dir', fixture.queueDir];
+    const output = run(args);
+    assert.match(output, /writer \| provider-a\/model-a \(terminal\) → provider-b\/model-b \(terminal\)/);
+    assert.doesNotMatch(output, /provider-last|model-last/);
+
+    // An attempt recorded before the route was stored keeps today's read.
+    delete write.attempts[1].result.provider;
+    delete write.attempts[1].result.model;
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2));
+    assert.match(run(args), /provider-a\/model-a \(terminal\) → provider-last\/model-last \(terminal\)/);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('queue matching keeps branch identity and the task run window', () => {
   const root = tempRoot();
   try {

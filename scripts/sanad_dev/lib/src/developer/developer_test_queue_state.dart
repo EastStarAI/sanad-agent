@@ -80,9 +80,13 @@ Future<T> withTestQueueQueueLock<T>(
 Future<TestQueueContext> resolveTestQueueContext({
   required String callerDirectory,
 }) async {
-  Future<ProcessResult> git(List<String> arguments) async {
+  Future<ProcessResult> git(List<String> arguments, {String? from}) async {
     try {
-      return await Process.run('git', ['-C', callerDirectory, ...arguments]);
+      return await Process.run('git', [
+        '-C',
+        from ?? callerDirectory,
+        ...arguments,
+      ]);
     } on ProcessException {
       throw const TestQueueException(
         'Git is not installed or could not be found in your PATH.',
@@ -97,7 +101,12 @@ Future<TestQueueContext> resolveTestQueueContext({
     );
   }
   final workspaceRoot = toplevel.stdout.toString().trim();
-  final commonResult = await git(['rev-parse', '--git-common-dir']);
+  // Relative `--git-common-dir` answers are relative to the directory Git
+  // ran in, so ask from the toplevel and resolve against it everywhere.
+  final commonResult = await git([
+    'rev-parse',
+    '--git-common-dir',
+  ], from: workspaceRoot);
   if (commonResult.exitCode != 0) {
     throw const TestQueueException(
       'Could not resolve the shared Git common directory.',

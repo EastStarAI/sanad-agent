@@ -140,6 +140,8 @@ entry native-stt agent/tool/ensure_native_stt.dart
           .join('\n');
       expect(joined, contains('test_workflow_fork_guards.sh'));
       expect(joined, contains('check_workflow_fork_guards.rb'));
+      expect(joined, contains('check_done_gates.rb'));
+      expect(joined, contains('test_done_gates.sh'));
       expect(joined, contains('Select and verify validated candidate'));
       expect(joined, contains('RELEASE_CANDIDATE_PROMOTION'));
       expect(joined, contains('promote_release_candidate.sh'));
