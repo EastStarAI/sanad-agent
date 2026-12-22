@@ -213,7 +213,13 @@ class RuntimeRecoveryService {
             )
             .toList();
 
-        final effectiveActions = actionsList;
+        // The same Retry rule as a live notice: a restored wait that owns an
+        // automatic attempt never offers a manual Retry, while a parked row
+        // keeps it.
+        final effectiveActions = RecoveryNoticeCopy.withRetryRule(
+          actionsList,
+          status: statusVal,
+        );
 
         // A restored notice keeps the attempt counters it was persisted with, so
         // a turn recovered after a restart still reports `retrying (n/N)` and
@@ -574,9 +580,6 @@ class RuntimeRecoveryService {
     final effectiveActions = RecoveryNoticeCopy.normalizeActions(
       baseActions,
       status: effectiveStatus,
-      // O3: a parked failure always offers Retry, for every failure class. An
-      // automatic attempt that is already scheduled owns the turn instead.
-      retryAvailable: !waitingForAutomaticRetry,
     );
     final notice = RuntimeNotice(
       sessionId: sessionId,

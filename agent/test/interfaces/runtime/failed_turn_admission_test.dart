@@ -348,6 +348,20 @@ void main() {
     expect(failedRows(sessionId), isEmpty);
     expect(orchestrator.hasSuspendedEvent(sessionId), isTrue);
 
+    // Seed a real legacy failed_turn row: it stays in the timeline but is
+    // display-only, so the carrying provider request must never include it.
+    sessions.saveSessionHistory(sessionId, [
+      ...sessions.getMessages(sessionId),
+      Message(
+        role: MessageRole.assistant,
+        content: 'Invalid API key provided.',
+        metadata: const {
+          'display_kind': 'failed_turn',
+          'request_id': 'req-fails',
+        },
+      ),
+    ]);
+
     await orchestrator.handleEvent(
       think(sessionId, 'req-next', message: 'after failure'),
     );
@@ -365,6 +379,15 @@ void main() {
       SessionWorkState.cancelled,
     );
 
+    expect(
+      sessions
+          .getMessages(sessionId)
+          .where(
+            (message) => message.metadata?['display_kind'] == 'failed_turn',
+          ),
+      hasLength(1),
+      reason: 'the seeded failed_turn row stays in the timeline',
+    );
     final providerRequest = adapter.histories.last;
     expect(
       providerRequest.where(
@@ -663,7 +686,7 @@ void main() {
       );
       expect(
         runtime.findWorkItem('work-resume-fail')?.state,
-        isNot(SessionWorkState.cancelled),
+        SessionWorkState.blocked,
       );
       expect(failedRows(sessionId), isEmpty);
     },
@@ -834,6 +857,21 @@ void main() {
       runtime.workItems.findByRequestId(sessionId, 'req-next-legacy')?.state,
       SessionWorkState.queued,
   );
+
+      // A new message replaces the preserved legacy owner instead of
+      // resuming it, then the queue drains in FIFO order.
+      await restored.handleEvent(
+        think(sessionId, 'req-after-legacy', message: 'after legacy'),
+      );
+      await terminalFor('req-next-legacy');
+      await terminalFor('req-after-legacy');
+
+      expect(
+        runtime.workItems.findByRequestId(sessionId, 'req-legacy')?.state,
+        SessionWorkState.cancelled,
+      );
+      expect(runtime.findNotice(sessionId), isNull);
+      expect(adapter.calls, 2, reason: 'the legacy request is never resumed');
   });
 
   test('a restart preserves an ambiguous legacy blocked owner', () async {

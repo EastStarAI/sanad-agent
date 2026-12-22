@@ -1,4 +1,6 @@
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
+import 'package:sanad_agent/core/provider_runtime/recovery_notice_copy.dart';
+import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/core/provider_thinking/session_route_thinking_control.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_route_preference_store.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_selection_resolver.dart';
@@ -109,12 +111,18 @@ class SessionRuntimeProjection {
       return null;
     }
     final payload = Map<String, dynamic>.from(persisted.toPayload());
-    // A scheduled wait can be shortened by a manual retry, so the recovery
-    // actions are widened for every projected state, not only `blocked`.
+    // The same Retry rule as a live or hydrated notice: a parked failure keeps
+    // Retry, while a scheduled wait already owns its next attempt and must not
+    // offer a manual one. Stop and Change provider stay reachable for every
+    // projected recovery state.
+    final status = RuntimeNoticeStatus.values.firstWhere(
+      (value) => value.name == persisted.status,
+      orElse: () => RuntimeNoticeStatus.blocked,
+    );
     final actions = <String>{
       ...((payload['actions'] as List?) ?? const []).map((e) => e.toString()),
       'stop',
-      'retry',
+      if (RecoveryNoticeCopy.retryAvailableFor(status)) 'retry',
       'changeProvider',
     }.toList();
     payload['actions'] = actions;

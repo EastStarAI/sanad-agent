@@ -73,15 +73,27 @@ queued FIFO messages remain intact, so Retry or a new message decides the
 parked request. Ambiguous checkpoints and interactive waits remain untouched.
 
 A terminal provider failure parks the request: it is never treated as a
-closed turn. The recovery service publishes the `blocked`, `waiting`, or
-`fatal` notice (Retry is always among a parked notice's actions; an automatic
-retry in progress is not manually retryable), the owned work item becomes
-`blocked` or `waiting`, and the suspended run stays resumable. No
-`failed_turn` row is written. A new message while parked replaces the failed
-request: the parked request is cancelled exactly once, its notice and
-checkpoints are cleared, and the new turn starts immediately carrying both the
-failed user message and the new one; Retry without a new message resumes the
-parked request. A daemon restart preserves the parked owner and notice.
+closed turn. The recovery service publishes the `blocked` or `fatal` notice, the
+owned work item becomes `blocked`, and the suspended run stays resumable. No
+`failed_turn` row is written. A terminal failure with no owned automatic
+attempt is always parked blocked, with no deadline and no `waiting` state. One
+Retry rule applies to live events, hydration, and the persisted fallback:
+Retry is offered while the request is parked, and absent while an automatic
+attempt is scheduled. A new message while parked replaces the failed request:
+inside the per-session serialization chain, one SQLite transaction writes the
+new message's queued row, cancels exactly the parked work item, commits the
+prepared tool terminals, deletes the notice and suspended checkpoints, and
+recomputes the execution snapshot. Memory and events (suspended run, notice,
+tool terminals, stopped acknowledgement, FIFO entry) change only after that
+commit, and the new turn then starts immediately carrying both the failed user
+message and the new one. A failed transaction changes nothing and reports the
+message as not accepted, exactly like a storage failure. Completed tool results
+and the partial streamed answer of the failed turn stay in history as an
+interrupted turn keeps them. A crash after the commit leaves only the queued
+row, which startup recovery drains; a crash before it leaves the parked owner
+and notice intact. A waiting request keeps its wake-and-resume semantics
+instead of being replaced, and Retry without a new message resumes the parked
+request. A daemon restart preserves the parked owner and notice.
 
 A deterministic local runner failure (image capability, history projection,
 thinking-wire rejection, storage full) throws `RuntimeTurnFailed` instead and

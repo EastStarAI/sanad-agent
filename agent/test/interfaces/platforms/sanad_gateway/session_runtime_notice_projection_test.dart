@@ -144,8 +144,10 @@ void main() {
     expect(map['resume_at'], isNotNull);
     expect(
       (map['actions'] as List).toSet(),
-      containsAll(<String>{'stop', 'retry', 'changeProvider'}),
-      reason: 'a scheduled wait can be shortened by a manual retry',
+      isNot(contains('retry')),
+      reason:
+          'an automatic attempt is scheduled, so the projected notice must not '
+          'offer a manual Retry for the request that is about to run again',
     );
   });
 
@@ -184,6 +186,11 @@ void main() {
     expect(notice['status'], 'blocked');
     expect(notice['retry_attempt'], 3);
     expect(notice['retry_budget'], 3);
+    expect(
+      (notice['actions'] as List).toSet(),
+      containsAll(<String>{'stop', 'retry', 'changeProvider'}),
+      reason: 'a parked failure keeps Retry',
+    );
 
     final retry = RuntimeRetryState.fromProjection(payload);
     expect(retry.isAutoRetrying, isFalse);

@@ -213,7 +213,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
           ? getIt<RuntimeRecoveryService>()
           : null,
       resumeInFlight: _isResumeAlreadyInFlight,
-      drainNextQueuedEvent: _drainNextQueuedEvent,
+      queueCoordinator: _queueCoordinator,
     );
     _steerAdmission = SessionSteerAdmissionCoordinator(
       getPersistedState: () => persistedState,
@@ -834,14 +834,28 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
           return;
         }
         final enqueueWatch = trace?.begin();
-        final queuedWork = _queueCoordinator.enqueue(
-          event.sessionId,
-          event,
-          queuedTurnRequest,
-          SessionWorkState.queued,
+        // O2: a new message while a provider failure is parked replaces the
+        // failed request instead of resuming it first. The replacement writes
+        // this message's queued row in the same transaction that cancels the
+        // parked work, so nothing is acknowledged before that commit.
+        final replaced = await _blockedRequestReplacement.replaceForNewMessage(
+          sessionId: event.sessionId,
+          event: event,
+          request: queuedTurnRequest,
           trace: trace,
         );
-        recordEnqueueTrace(trace, enqueueWatch, queuedWork != null, true);
+        if (replaced) {
+          recordEnqueueTrace(trace, enqueueWatch, true, true);
+        } else {
+          final queuedWork = _queueCoordinator.enqueue(
+            event.sessionId,
+            event,
+            queuedTurnRequest,
+            SessionWorkState.queued,
+            trace: trace,
+          );
+          recordEnqueueTrace(trace, enqueueWatch, queuedWork != null, true);
+        }
         sessionManager.recordCanonicalUserMessageAccepted(
           event.sessionId,
           receivedAt,
@@ -875,11 +889,10 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
           );
         }
 
-        // O2: a new message while a provider failure is parked replaces the
-        // failed request instead of resuming it first.
-        if (await _blockedRequestReplacement.replaceForNewMessage(
-          sessionId: event.sessionId,
-        )) {
+        // The queued acknowledgement above is now the first observable
+        // effect: the row and the parked-owner cancellation are committed.
+        if (replaced) {
+          _drainNextQueuedEvent(event.sessionId);
           return;
         }
 

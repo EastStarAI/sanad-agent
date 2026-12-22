@@ -805,40 +805,25 @@ class RunnerRecoveryCoordinator {
       return true;
     }
 
-    final budgetExhaustedWaiting =
-        exhaustedAutomaticRetries &&
-        reason.decision().noticeStatus == RuntimeNoticeStatus.waiting;
-    // A deadline is published only when it is a trusted provider reset. A
-    // fallback cadence never masquerades as one, and an exhausted waiting
-    // budget keeps the trusted deadline it was given.
-    final Duration? terminalRetryAfter =
-        trustedRetryAfter ??
-        (usageWindowEnvelope || budgetExhaustedWaiting ? null : retryAfter);
     final displayName = recovery.providerDisplayName(providerInstanceId);
     final retryNote = automaticRetryNote(
       attempt: attempt,
       budget: budget,
       streamStarted: streamStarted,
     );
-    // A terminal provider failure parks the conversation: the notice stays
-    // visible and the request remains resumable. The closed usage-window path
-    // keeps its truthful notice: an untrusted reset is an honest blocked
-    // billing wall, while a validated reset that reached this terminal path
-    // publishes its absolute deadline without promising an automatic retry.
+    // A terminal provider failure owns no automatic attempt, so it is always
+    // parked: waiting would promise a retry that does not exist, and a deadline
+    // would make a reader (or a restart) treat it as scheduled. A fatal reason
+    // keeps its fatal status; every waiting-class reason becomes blocked.
     recovery.reportFailure(
       sessionId: host.sessionId,
       reason: reason,
       providerInstanceId: providerInstanceId,
       requestId: host.turnRoute.turnRequestId,
-      retryAfter: terminalRetryAfter,
-      resumeAt: canonicalDueAt,
-      waitKind: waitKind,
       message:
           '${buildNoticeMessage(reason, providerBody, displayName, usageWindowEnvelope: usageWindowEnvelope)}'
           '$retryNote',
-      // No safe retry is scheduled on this path: a validated reset deadline
-      // that reached it is terminal, never a promised automatic retry.
-      forceBlocked: budgetExhaustedWaiting || canonicalDueAt != null,
+      forceBlocked: true,
       runId: host.authoritativeRunId,
       // The terminal notice names the budget the run already spent, so a
       // reader sees an exhausted retry instead of guessing from prose. Counters

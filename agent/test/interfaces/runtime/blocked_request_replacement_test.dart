@@ -15,12 +15,16 @@ import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
+import 'package:sanad_agent/capabilities/tools/base_tool.dart';
+import 'package:sanad_agent/capabilities/models/tool_schema.dart';
 import 'package:sanad_agent/capabilities/runtime/local_runtime_catalog.dart';
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/agent_response.dart';
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/core/models/tool_call.dart';
+import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
@@ -51,6 +55,10 @@ class _ScriptedAdapter implements LLMAdapter {
   /// When set, the next provider call waits until the test releases it.
   Completer<void>? holdNext;
 
+  /// When set, call 1 asks for the echo tool and call 2 streams a partial
+  /// answer before failing terminally.
+  bool toolThenPartialFailure = false;
+
   @override
   Future<AgentResponse> generateResponse(
     List<dynamic> history, {
@@ -72,6 +80,34 @@ class _ScriptedAdapter implements LLMAdapter {
   }) async* {
     calls++;
     histories.add(history.whereType<Message>().toList(growable: false));
+    if (toolThenPartialFailure) {
+      if (calls == 1) {
+        yield AgentResponse(
+          isToolCall: true,
+          message: Message(
+            role: MessageRole.assistant,
+            toolCalls: [
+              ToolCall(id: 'tool-1', name: 'echo_tool', arguments: const {}),
+            ],
+          ),
+        );
+        return;
+      }
+      if (calls == 2) {
+        yield AgentResponse(
+          message: Message(
+            role: MessageRole.assistant,
+            content: 'partial answer',
+          ),
+        );
+        throw const LlmHttpException(
+          statusCode: 401,
+          body: 'Unauthorized',
+          headers: {},
+          operation: 'generateStream',
+        );
+      }
+    }
     final hold = holdNext;
     holdNext = null;
     if (hold != null) await hold.future;
@@ -93,6 +129,27 @@ class _ScriptedAdapter implements LLMAdapter {
 
   @override
   Future<List<ModelOption>> getAvailableModels() async => const [];
+}
+
+class _EchoTool extends BaseTool {
+  @override
+  ToolSchema get schema => ToolSchema(
+    name: 'echo_tool',
+    description: 'Returns a fixed result.',
+    parameters: const {},
+  );
+
+  @override
+  Future<ToolExecutionResult> executeResult(
+    Map<String, dynamic> args, {
+    ToolContext? context,
+  }) async => ToolExecutionResult.text('echo result');
+
+  @override
+  Future<String> execute(
+    Map<String, dynamic> args, {
+    ToolContext? context,
+  }) async => (await executeResult(args, context: context)).displayText;
 }
 
 class _NoopMcpRuntimeManager extends McpRuntimeManager {
@@ -170,7 +227,7 @@ void main() {
     getIt.registerFactoryParam<AgentRunner, String?, dynamic>(
       (sessionId, _) => AgentRunner(
         adapter,
-        ToolsRegistry(),
+        ToolsRegistry()..registerTool(_EchoTool()),
         sessions,
         existingSessionId: sessionId,
       ),
@@ -447,42 +504,54 @@ void main() {
     expect(orchestrator.getQueuedEvents(sessionId), isEmpty);
   });
 
-  test('Retry and a new message together never run the failed request twice',
-      () async {
-    const sessionId = 's-63-race';
-    await createSession(sessionId);
-    await orchestrator.handleEvent(think(sessionId, 'req-1', 'first'));
-    await waitFor(
-      () => recovery.activeNotice(sessionId)?.status ==
-          RuntimeNoticeStatus.blocked,
-    );
+  test(
+    'a new message wins the race: the failed request is cancelled and Retry '
+    'never runs it again',
+    () async {
+      const sessionId = 's-63-race-send';
+      await createSession(sessionId);
+      await orchestrator.handleEvent(think(sessionId, 'req-1', 'first'));
+      await waitFor(
+        () => recovery.activeNotice(sessionId)?.status ==
+            RuntimeNoticeStatus.blocked,
+      );
 
-    final retry = orchestrator.resumeSuspended(
-      sessionId,
-      recoveryReason: 'manual_retry',
-      recoveryMessage: 'The agent is retrying the last request.',
-    );
-    final send = orchestrator.handleEvent(think(sessionId, 'req-2', 'second'));
-    await Future.wait([retry, send]);
-    await waitFor(
-      () =>
-          !orchestrator.isSessionBusy(sessionId) &&
-          orchestrator.getQueuedEvents(sessionId).isEmpty,
-      reason: 'the session settles after the race',
-    );
+      // Hold the carrying turn so Retry arrives after the replacement
+      // committed but while the new turn is still in flight.
+      final hold = Completer<void>();
+      adapter.holdNext = hold;
+      final send = orchestrator.handleEvent(
+        think(sessionId, 'req-2', 'second'),
+      );
+      await waitFor(
+        () => adapter.calls == 2,
+        reason: 'the carrying turn is dispatched and held',
+      );
+      final retry = orchestrator.resumeSuspended(
+        sessionId,
+        recoveryReason: 'manual_retry',
+        recoveryMessage: 'The agent is retrying the last request.',
+      );
+      await retry;
+      hold.complete();
+      await send;
+      await terminalFor('req-2');
+      await waitFor(() => !orchestrator.isSessionBusy(sessionId));
 
-    // Either Retry won (the failed request ran once more, then the queued
-    // message) or the replacement won (only the carrying turn ran).
-    expect(adapter.calls, lessThanOrEqualTo(3));
-    expect(
-      adapter.histories
-          .where((history) => userContents(history).join('|') == 'first')
-          .length,
-      lessThanOrEqualTo(2),
-      reason: 'the failed request is never executed twice',
-    );
-    expect(adapter.histories.last.last.content, 'second');
-  });
+      expect(
+        adapter.histories.map(userContents).toList(),
+        [
+          ['first'],
+          ['first', 'second'],
+        ],
+        reason: 'the failed request never runs again',
+      );
+      expect(
+        runtime.workItems.findByRequestId(sessionId, 'req-1')?.state,
+        SessionWorkState.cancelled,
+      );
+    },
+  );
 
   test('a new message while a retry is already running queues as today',
       () async {
@@ -527,7 +596,75 @@ void main() {
       SessionWorkState.completed,
       reason: 'Retry resumed the parked request instead of replacing it',
     );
+    expect(adapter.calls, 3);
+    expect(adapter.histories.map(userContents).toList(), [
+      ['first'],
+      ['first'],
+      ['first', 'second'],
+    ], reason: 'the failed request runs once more, then the message follows');
   });
+
+  test(
+    'a completed tool result and the partial reply of the failed turn '
+    'survive replacement',
+    () async {
+      const sessionId = 's-63-partial';
+      await createSession(sessionId);
+      adapter.toolThenPartialFailure = true;
+
+      await orchestrator.handleEvent(think(sessionId, 'req-1', 'first'));
+      await waitFor(
+        () =>
+            recovery.activeNotice(sessionId)?.status ==
+                RuntimeNoticeStatus.blocked &&
+            adapter.calls == 2,
+        reason: 'the tool round completes and the next stream fails',
+      );
+
+      expect(
+        sessions
+            .getMessages(sessionId)
+            .where(
+              (message) =>
+                  message.role == MessageRole.tool &&
+                  message.toolCallId == 'tool-1',
+            ),
+        hasLength(1),
+        reason: 'the completed tool result is durable',
+      );
+
+      await orchestrator.handleEvent(think(sessionId, 'req-2', 'second'));
+      final terminal = await terminalFor('req-2');
+      expect(terminal.message.content, contains('ok'));
+
+      final wire = adapter.histories.last;
+      expect(userContents(wire), ['first', 'second']);
+      final calledIds = wire
+          .where((message) => message.role == MessageRole.assistant)
+          .expand((message) => message.toolCalls ?? const <ToolCall>[])
+          .map((call) => call.id)
+          .toList();
+      final resultIds = wire
+          .where((message) => message.role == MessageRole.tool)
+          .map((message) => message.toolCallId)
+          .toList();
+      expect(
+        resultIds,
+        calledIds,
+        reason: 'every tool call keeps its paired result on the wire',
+      );
+      expect(
+        wire.where(
+          (message) =>
+              message.role == MessageRole.assistant &&
+              (message.content ?? '').contains('partial answer'),
+        ),
+        hasLength(1),
+        reason: 'the partial answer is kept as an interrupted turn keeps it',
+      );
+      expect(sessions.hasInFlightSnapshot(sessionId), isFalse);
+    },
+  );
 
   test('Stop then a new message starts a fresh turn', () async {
     const sessionId = 's-63-stop-send';

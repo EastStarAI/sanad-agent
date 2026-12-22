@@ -4,6 +4,7 @@ import 'package:sanad_agent/core/secrets_redactor.dart';
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'session_run_trace.dart';
 import 'session_turn_request_helpers.dart';
@@ -83,18 +84,65 @@ class SessionQueueCoordinator {
     final item = _insertDurableWorkItem(event, request, state);
     final admittedState = item?.state ?? state;
     if (admittedState == SessionWorkState.queued) {
-      _pendingEvents
-          .putIfAbsent(sessionId, () => [])
-          .add(
-            QueuedRun(
-              event: event,
-              request: request,
-              workItemId: item?.workItemId,
-              trace: trace,
-            ),
-          );
+      rememberQueuedRun(
+        sessionId,
+        event,
+        request,
+        workItemId: item?.workItemId,
+        trace: trace,
+      );
     }
     return item;
+  }
+
+  /// Inserts the queued row for [event] inside an already-open transaction.
+  ///
+  /// The caller owns the surrounding aggregate commit, so the in-memory FIFO
+  /// is untouched here: it is appended only through [rememberQueuedRun] after
+  /// that commit succeeds.
+  SessionWorkItem enqueueInTransaction(
+    AgentStateTransaction transaction,
+    String sessionId,
+    GatewayEvent event,
+    AgentTurnRequest request,
+  ) {
+    final repo = _getPersistedState();
+    if (repo == null) {
+      throw StateError('Queued work requires persisted runtime state.');
+    }
+    final arguments = _workItemArguments(event, request);
+    return repo.workItems.enqueueWorkItem(
+      workItemId: arguments.workItemId,
+      sessionId: sessionId,
+      requestId: arguments.requestId,
+      providerInstanceId: arguments.providerInstanceId,
+      modelId: arguments.modelId,
+      workspaceId: arguments.workspaceId,
+      payload: arguments.payload,
+      attempt: arguments.attempt,
+      state: SessionWorkState.queued,
+      transaction: transaction,
+    );
+  }
+
+  /// Appends an already-committed queued row to the in-memory FIFO.
+  void rememberQueuedRun(
+    String sessionId,
+    GatewayEvent event,
+    AgentTurnRequest request, {
+    String? workItemId,
+    TurnStageTrace? trace,
+  }) {
+    _pendingEvents
+        .putIfAbsent(sessionId, () => [])
+        .add(
+          QueuedRun(
+            event: event,
+            request: request,
+            workItemId: workItemId,
+            trace: trace,
+          ),
+        );
   }
 
   QueuedRun? claimNext(String sessionId) {
@@ -209,10 +257,45 @@ class SessionQueueCoordinator {
     final repo = _getPersistedState();
     if (repo == null) return null;
 
-    final arguments = (
+    final arguments = _workItemArguments(event, request);
+    if (state == SessionWorkState.running) {
+      return repo.admitWorkItem(
+        workItemId: arguments.workItemId,
+        sessionId: event.sessionId,
+        requestId: arguments.requestId,
+        providerInstanceId: arguments.providerInstanceId,
+        modelId: arguments.modelId,
+        workspaceId: arguments.workspaceId,
+        payload: arguments.payload,
+        attempt: arguments.attempt,
+      );
+    }
+    return repo.enqueueWorkItem(
+      workItemId: arguments.workItemId,
+      sessionId: event.sessionId,
+      requestId: arguments.requestId,
+      providerInstanceId: arguments.providerInstanceId,
+      modelId: arguments.modelId,
+      workspaceId: arguments.workspaceId,
+      payload: arguments.payload,
+      attempt: arguments.attempt,
+      state: state,
+    );
+  }
+
+  ({
+    String workItemId,
+    String requestId,
+    String? providerInstanceId,
+    String? modelId,
+    String? workspaceId,
+    Map<String, dynamic> payload,
+    int attempt,
+  })
+  _workItemArguments(GatewayEvent event, AgentTurnRequest request) {
+    return (
       workItemId:
           'work_${DateTime.now().millisecondsSinceEpoch}_${javaRandInt()}',
-      sessionId: event.sessionId,
       requestId:
           request.requestId ??
           event.runId ??
@@ -227,29 +310,6 @@ class SessionQueueCoordinator {
         'thinkingMode': request.thinkingMode,
       }),
       attempt: 0,
-    );
-    if (state == SessionWorkState.running) {
-      return repo.admitWorkItem(
-        workItemId: arguments.workItemId,
-        sessionId: arguments.sessionId,
-        requestId: arguments.requestId,
-        providerInstanceId: arguments.providerInstanceId,
-        modelId: arguments.modelId,
-        workspaceId: arguments.workspaceId,
-        payload: arguments.payload,
-        attempt: arguments.attempt,
-      );
-    }
-    return repo.enqueueWorkItem(
-      workItemId: arguments.workItemId,
-      sessionId: arguments.sessionId,
-      requestId: arguments.requestId,
-      providerInstanceId: arguments.providerInstanceId,
-      modelId: arguments.modelId,
-      workspaceId: arguments.workspaceId,
-      payload: arguments.payload,
-      attempt: arguments.attempt,
-      state: state,
     );
   }
 

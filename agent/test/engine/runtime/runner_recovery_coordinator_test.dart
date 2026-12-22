@@ -294,7 +294,11 @@ void main() {
       () async {
         final coordinator = RunnerRecoveryCoordinator(_RetryHost());
         final notices = <RuntimeNotice>[];
+        final waitingActions = <RuntimeNoticeAction>[];
         recovery.attachNoticeSink((payload) {
+          if (payload['status'] == 'waiting') {
+            waitingActions.addAll(recovery.activeNotice('session-1')!.actions);
+          }
           notices.add(
             RuntimeNotice(
               sessionId: payload['session_id'] as String,
@@ -335,8 +339,45 @@ void main() {
               'attempt 1 of 1 is scheduled, so the turn must not read as stopped',
         );
         expect(waiting.message, contains('Retrying automatically'));
+        expect(
+          waitingActions,
+          isNot(contains(RuntimeNoticeAction.retry)),
+          reason:
+              'an automatic attempt is scheduled, so a manual Retry would '
+              'target a request that is about to run again on its own',
+        );
       },
     );
+
+    test('an overloaded automatic wait offers no manual Retry', () async {
+      final coordinator = RunnerRecoveryCoordinator(_RetryHost());
+      final emitted = <(RuntimeNoticeStatus, List<RuntimeNoticeAction>)>[];
+      recovery.attachNoticeSink((payload) {
+        final active = recovery.activeNotice('session-1');
+        if (active != null) emitted.add((active.status, active.actions));
+      });
+
+      await coordinator.handleRuntimeFailure(
+        httpFailure(503, 'provider overloaded'),
+        providerInstanceId: 'provider-1',
+        modelId: 'gpt-4o',
+        attempt: 0,
+        streamStarted: false,
+        failedProviderInstanceIds: <String>{},
+      );
+
+      final waiting = emitted.firstWhere(
+        (entry) => entry.$1 == RuntimeNoticeStatus.waiting,
+      );
+      expect(
+        waiting.$2,
+        isNot(contains(RuntimeNoticeAction.retry)),
+        reason:
+            'the overloaded wait owns the next attempt, so the notice offers '
+            'Stop and Change provider only',
+      );
+      expect(waiting.$2, contains(RuntimeNoticeAction.stop));
+    });
 
     test(
       'an exhausted retry budget parks the turn with RuntimeRecoveryRequired',
@@ -399,9 +440,40 @@ void main() {
       );
     });
 
-    test('a bare provider 500 parks the turn with Retry', () async {
+    test('a terminal overload after streaming parks blocked with no deadline',
+        () async {
       final coordinator = RunnerRecoveryCoordinator(_RetryHost());
 
+      await expectLater(
+        coordinator.handleRuntimeFailure(
+          httpFailure(503, 'provider overloaded'),
+          providerInstanceId: 'provider-1',
+          modelId: 'gpt-4o',
+          attempt: 0,
+          streamStarted: true,
+          failedProviderInstanceIds: <String>{},
+        ),
+        throwsA(isA<RuntimeRecoveryRequired>()),
+      );
+
+      final notice = recovery.activeNotice('session-1');
+      expect(notice, isNotNull);
+      expect(
+        notice!.status,
+        RuntimeNoticeStatus.blocked,
+        reason: 'no automatic attempt is owned, so the failure is parked',
+      );
+      expect(
+        notice.resumeAt,
+        isNull,
+        reason: 'a parked failure promises no deadline',
+      );
+      expect(notice.isAutomaticRetryPending, isFalse);
+      expect(notice.actions, contains(RuntimeNoticeAction.retry));
+    });
+
+    test('a bare provider 500 parks the turn with Retry', () async {
+      final coordinator = RunnerRecoveryCoordinator(_RetryHost());
       await expectLater(
         coordinator.handleRuntimeFailure(
           httpFailure(500, 'internal server error'),
@@ -789,8 +861,12 @@ void main() {
       expect(notice['retry_budget'], 3);
       expect(
         (notice['actions'] as List),
-        containsAll(<String>['stop', 'retry', 'changeProvider']),
+        containsAll(<String>['stop', 'changeProvider']),
+        reason:
+            'the scheduled attempt owns the request, so no manual Retry is '
+            'offered while it waits',
       );
+      expect((notice['actions'] as List), isNot(contains('retry')));
 
       final retry = RuntimeRetryState.fromProjection(atWait);
       expect(retry.executionState, 'waiting');
@@ -1003,8 +1079,12 @@ void main() {
 
       final notice = isolatedRecovery.activeNotice('session-1');
       expect(notice!.status, RuntimeNoticeStatus.blocked);
-      expect(notice.waitKind, RuntimeNotice.waitKindUsageWindowReset);
-      expect(notice.resumeAt, isNotNull);
+      expect(
+        notice.resumeAt,
+        isNull,
+        reason: 'no automatic attempt owns the turn, so no deadline is promised',
+      );
+      expect(notice.waitKind, isNull);
       expect(notice.isAutomaticRetryPending, isFalse);
       expect(timers, isEmpty, reason: 'no retry timer exists for this notice');
     });
