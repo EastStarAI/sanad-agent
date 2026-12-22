@@ -63,6 +63,8 @@ An immediate (idle-conversation) Send is admitted on the same per-session serial
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 36.2 | 5.1 | seat wait, rework round | 2 attempts; route terminal-only; seat wait 3.7m; rework round 1.4m |
+| reviewer r1 [review-201-send-stop-order-r2] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 8.7 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 45m vs 50.6m wall; lines 70 vs 485; weight 3 vs -; review rounds 1
