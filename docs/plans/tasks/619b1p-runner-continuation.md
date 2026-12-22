@@ -1,0 +1,177 @@
+---
+title: "619b1p: Runner continuation after a promoted batch — marker consumption, no compaction bounce, hard overflow, in-turn no-click delivery"
+status: "planned"
+current_gate: "Not started"
+remaining_estimate: "100%"
+priority: "high"
+parent_plan: docs/plans/619-context-compaction-first-class-operation.md
+depends_on: "619b1s"
+base_branch: plan/619-compaction-first-class-operation
+merge_into: plan/619-compaction-first-class-operation
+size: M
+weight: 5
+estimate_time: "3h"
+estimate_lines: 420
+estimate_rationale: "M by files touched, weight 5 by the model-step boundary where a wrong bypass or a second summary corrupts the turn. Lines cover about 120 production lines (marker read and expiry, hard-overflow stop, post-compaction steer commit) and about 300 test lines (payload counts, no second summary, retry/reprojection, late cancelled response)."
+---
+
+# 619b1p — Runner Continuation
+
+## Goal
+
+Consume the promoted-batch marker for exactly the first logical model step,
+deliver a no-click steer at the right post-compaction boundary, and stop a
+promoted attempt honestly on hard overflow instead of re-compacting or claiming
+an answer.
+
+## Locked decisions and scope
+
+- Consume **only** the promoted-batch marker across its first logical step and
+  apply the in-turn post-compaction steer delivery rule; block repeat summary on
+  hard overflow, not on subsequent turns.
+- The marker is daemon-owned, keyed `compaction_cancel_promoted`, stamped by
+  619b1s on the exact promoted work payload in existing durable metadata. Never
+  trust a Client-supplied marker and never stash one on the old runner.
+- Existing overflow policy applies: zero auto-retry budget and no auto-failover.
+  The soft threshold is not proof of hard overflow.
+- No session-wide cooldown, failed-compaction notice, threshold change or new
+  wire/DB field.
+- No Client change (619c), no schema change, no pending-table change.
+
+## Exact rules
+
+### Marker consumption
+
+Bypass preflight **and** overflow compaction for the first ordinary model step
+of the promoted batch, including its retries and reprojection, and expire the
+bypass at the next logical model step or turn. Unrelated Send now during tools
+behaves as before. Ordinary later turns can compact again.
+
+### Hard overflow
+
+Dispatch the un-compacted projection once when it is not known unfit. If it is
+definitively unfit or the provider rejects it, stop the promoted attempt with
+the existing context-overflow failure/recovery surface and its available route
+action. Leave the original boundary and the promoted message/attachments intact
+so the user can choose a viable route or compact explicitly before continuing.
+No automatic compaction loop and no claim that a model answered.
+
+### No click, in-turn delivery
+
+Do not summarize a pending steer. After the compaction settles and while the
+parent is still allowed to continue, commit pending user rows through the
+existing steer-delivery transaction before the next ordinary request, then
+rebuild the provider projection (after overflow, before its retry). No extra
+request and no fake tool row. If the attempt cannot continue, retain
+pending/recovery state; Stop uses normal capture. Use
+`appendPendingSteersAsUserRows`, not the after-assistant supersession variant,
+and only at a valid post-compaction boundary.
+
+## Reference map at head (repository-relative)
+
+- `agent/lib/engine/runtime/runner_compaction_orchestrator.dart:115-130,413-419`
+  and `agent/lib/engine/agent_runner.dart:318` — the per-run breaker reset.
+- `agent/lib/engine/runtime/runner_recovery_coordinator.dart:131-141,242-243,494-501`
+  and `agent/lib/core/provider_runtime/runtime_failure_reason.dart:128-137` —
+  overflow policy and reason.
+- `agent/lib/engine/runtime/runner_stream_coordinator.dart:394-409,691-696,786-801`
+  — the pre-API drain and its limits.
+- `agent/lib/engine/runtime/steer_coordinator.dart:102-125,159-172,178-255` —
+  pending steer delivery.
+
+## Gates
+
+Each gate is one commit. Write the named tests first and confirm they fail for
+the expected reason before implementing.
+
+### G1 — Baseline
+
+- [ ] Merge 619b1s into the task branch; confirm the marker key
+      `compaction_cancel_promoted`, its durable metadata location, and the
+      claim/restore path.
+- [ ] Run unchanged
+      `agent/test/engine/runtime/compaction_preflight_integration_test.dart`,
+      `compaction_overflow_recovery_test.dart` and
+      `agent/test/engine/steer_coordinator_test.dart`; record the green
+      baseline.
+- [ ] **Commit:** `chore(619b1p): sync the promoted-batch baseline`.
+
+### G2 — Marker consumption and no compaction bounce
+
+- [ ] **Red:** extend
+      `agent/test/engine/runtime/compaction_preflight_integration_test.dart`
+      and `compaction_overflow_recovery_test.dart`: the first ordinary step of
+      a marked batch skips preflight and overflow compaction, including
+      retries/reprojection; the bypass expires at the next logical step, which
+      may compact again; an unmarked batch is unchanged; a Client-supplied
+      marker is ignored. It fails because the marker is not read.
+- [ ] **Implement:** read the daemon marker from the claimed work payload, apply
+      the bypass for exactly one logical step, and expire it.
+- [ ] **Green:** both files pass.
+- [ ] **Commit:** `feat(619b1p): continue the promoted batch without a bounce`.
+
+### G3 — Hard overflow
+
+- [ ] **Red:** extend
+      `agent/test/engine/runtime/compaction_overflow_recovery_test.dart`: the
+      un-compacted projection is dispatched once when not known unfit; a
+      definitive unfitness or provider rejection stops with the existing
+      context-overflow surface and route action, keeps the boundary and the
+      promoted message/attachments, and never fabricates an answer or loops
+      back into a summary. It fails because the promoted step re-enters
+      compaction.
+- [ ] **Implement:** the hard-overflow stop using the existing policy, distinct
+      from the soft threshold.
+- [ ] **Green:** the file passes, plus
+      `agent/test/engine/runtime/runner_recovery_coordinator_test.dart`.
+- [ ] **Commit:** `fix(619b1p): stop a promoted attempt honestly on hard overflow`.
+
+### G4 — In-turn no-click delivery
+
+- [ ] **Red:** extend
+      `agent/test/engine/steer_coordinator_test.dart` and
+      `agent/test/engine/runtime/runner_stream_coordinator_test.dart`: a
+      pending steer is absent from the summary payload and present exactly once
+      in the first ordinary dispatch or its retry; it is committed through the
+      existing steer-delivery transaction after the compaction settles and
+      before that request; the projection is rebuilt after overflow before the
+      retry; no extra request or fake tool row; a failed attempt retains the
+      pending state; a late cancelled response never dispatches for the old run.
+      It fails because the steer can wait through the next response.
+- [ ] **Implement:** the post-compaction safe-point commit with
+      `appendPendingSteersAsUserRows`.
+- [ ] **Green:** both files pass.
+- [ ] **Commit:** `feat(619b1p): deliver a no-click steer at the post-compaction boundary`.
+
+### G5 — Documentation, verification, archive
+
+- [ ] Update `docs/technical/context_compaction.md` for the marker lifetime and
+      the hard-overflow stop.
+- [ ] `fvm dart analyze` in `agent/` passes (bounded output, exit status kept);
+      run every focused file above through `sanad-dev test -- <file>...`.
+- [ ] Archive this file: `git mv docs/plans/tasks/619b1p-...md
+      docs/plans/tasks/done/619b1p-...md` and add its entry to `docs/llms.txt`.
+- [ ] **Commit:** `docs(619b1p): close the runner continuation and archive the task`.
+
+## Acceptance criteria
+
+- [ ] A marked promoted batch runs its first ordinary step with no preflight or overflow summary, including retries, and ordinary later turns compact normally.
+- [ ] Hard overflow ends the promoted attempt with the existing context-overflow surface, keeps the boundary and promoted content, and makes no claim that a model answered.
+- [ ] A no-click steer appears once in the first ordinary payload, never in the summary, and the projection is rebuilt before the retry.
+- [ ] No extra model request, fake tool row or new wire/DB field is created.
+- [ ] A late cancelled response never dispatches for the old run.
+
+## Definition of Done
+
+- [ ] Analyzer and the focused tests named above pass; the owning guard suite passes.
+- [ ] Owning documentation updated; no `AGENTS.md` change unless a durable law changed.
+- [ ] Size ratchet passes; no unrelated change.
+- [ ] Committed on the task branch, merged into the plan branch after review; no runtime restarted or switched (live acceptance is 619d).
+- [ ] This file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---|---|---|---|
+
+Estimate vs actual: time -; lines -; weight -; review rounds -

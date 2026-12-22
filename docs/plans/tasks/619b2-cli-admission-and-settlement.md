@@ -89,8 +89,10 @@ the expected reason before implementing.
       acknowledgement is retained; a different session or id is ignored; one
       deadline expires into the existing unacknowledged notice; no second send
       happens; an old reply without the marker returns immediately, with
-      `accepted` + id and `completed` both exit 0. They fail because the CLI has
-      no correlated settlement and treats `accepted` as final success.
+      `accepted` + id and `completed` both exit 0; a manual compaction cancelled
+      through Send now settles the existing compact id returned by admission,
+      not the promoted request id. They fail because the CLI has no correlated
+      settlement and treats `accepted` as final success.
 - [ ] **Implement:** one bounded settlement helper in
       `local_gateway_cli_client.dart` modelled on `_steerAckFor` (subscribe
       first, buffer, match, cancel in `finally`), and map its result in both

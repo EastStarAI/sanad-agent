@@ -46,6 +46,10 @@ by the same Stop decision that captures queued work.
 - Capture the queue and invalidate in the same Stop decision; cancel only
   captured work; preserve later Sends; release only the matching owner; drain
   FIFO once after settlement.
+- Manual reservation exposes a stable owner identity and a shared post-commit
+  release/cancel seam; it is not an `ActiveRun`. Stop keeps the captured-queue
+  rule. Send now and passive steer handoff are downstream consumers of this
+  seam (619b1s owns them), so this task must not drain or hand off on its own.
 - Do not replace the reservation with a query of `started` rows, and do not let
   manual admission masquerade as a steerable or replaceable turn.
 - **#63:** rebase onto it first and use its chain and one accepted Send/claim
@@ -138,8 +142,9 @@ the expected reason before implementing.
       `agent/test/interfaces/runtime/pre_start_failure_queue_release_test.dart`:
       only work captured by the Stop decision is cancelled; a Send after
       synchronous invalidation stays queued; the matching owner is released and
-      another is not; exactly one FIFO drain follows; idle only when no later
-      work exists. Add a **completion-first** Stop through the real session path
+      another is not, without an early drain while the interruption chain owns
+      handoff; exactly one FIFO drain follows; idle only when no later work
+      exists. Add a **completion-first** Stop through the real session path
       (not only the repository): the committed boundary stays, the containing
       turn and captured queue are still cancelled, and no second terminal is
       emitted. They fail because the manual owner is not part of the decision.

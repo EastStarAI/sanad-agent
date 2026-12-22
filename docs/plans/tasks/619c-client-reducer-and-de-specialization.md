@@ -140,10 +140,18 @@ the expected reason before implementing.
       started/completed/failed keep the current centered shape, labels and
       details; tool tiles are unchanged; Stop comes from
       `SessionExecutionSnapshot.canStop` with no compaction-specific wiring.
-      They fail while cancelled cannot be represented.
+      Extend `client/test/widget/pending_steer_event_tile_test.dart` and
+      `client/test/unit/bloc/pending_steer_send_now_cubit_test.dart` (including
+      capability off): with a running compaction tile and a daemon pending row,
+      the existing `pending_steer_send_now_v1` capability/path shows the button
+      on that row, not on the tile; one click sends one intent and never Stop or
+      resend; canonical updates replace the row once with no extra toast. They
+      fail while cancelled cannot be represented and the button is not tied to
+      the pending row.
 - [ ] **Implement:** render cancelled in the existing tile; keep
-      `composer_send_stop_button.dart` unchanged.
-- [ ] **Green:** the file passes, plus
+      `composer_send_stop_button.dart` unchanged; reuse the existing pending-row
+      Send now state and event format with no new Client state.
+- [ ] **Green:** the three files pass, plus
       `client/test/widget/conversation_input_composer_toggle_test.dart`.
 - [ ] Capture the cancelled-tile screenshot and record its path in this task's
       evidence; the coordinator attaches it to the card before owner review.
