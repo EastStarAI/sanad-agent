@@ -1,0 +1,65 @@
+---
+base_branch: main
+merge_into: main
+size: M
+weight: 3
+estimate_lines: 260
+estimate_time: 60m
+estimate_rationale: "M across driver extensions, CLI batch runner, sanad_dev flag forwarding, four recipes, key guard test, and two skills; weight 3 by targeted tests and one writer role."
+---
+
+## Goal
+Make live UI verification fast and resilient by adding recorded JSON recipes with `--var` substitution, fixing batch/driver friction (`optional`, `obscured` false positives, controller-backed `enter_text` verification, post-transition settling, and `batch -h` example), and updating the tester/orchestrator skills.
+
+## Locked Decisions and Scope
+- Reuse existing `client/lib/driver/`, `scripts/flutter_driver_cli/`, and `scripts/sanad_dev/` paths; no new package or abstraction.
+- Do not add a key-press step, connector recipes, decision-model changes, or product defect fixes.
+- `UiVerification` wire values stay unchanged; skipped optional steps report `skipped: true` with `verification: "none"`.
+- No runtime started or stopped; live verification belongs to the tester role.
+
+## Gates
+
+### G0 — Task Plan
+- [x] Record `docs/plans/tasks/728-recorded-ui-recipes.md` with goal, gates, and acceptance criteria.
+
+### G1 — Driver and CLI Tool Fixes (red first)
+- [ ] Batch step `"optional": true` skips (counts as skipped, not failed) when its target is absent and continues the batch.
+- [ ] `obscured` refuses only when the topmost hit does not belong to the target (fixing ancestor gesture detectors while keeping real overlays/clips/absorbing wrappers refused) and names the covering page or element.
+- [ ] `enter_text` verifies the field's controller text without echoing the value, and `inspect_ui` reads non-obscured `TextFormField` controller text.
+- [ ] A batch reads a settled fresh tree after a step that changed the page before the next step runs.
+- [ ] `sanad-dev ui batch -h` shows one complete runnable example including `--var` and `optional`.
+- [ ] `--var name=value` (repeatable) substitutes `{{name}}` placeholders before parsing JSON recipes; malformed entries and missing values fail before connecting; `sanad-dev` forwards `--var` as a value-taking flag.
+
+### G2 — Repository Recipes and Key Guard (red first)
+- [ ] Add `provider-add-openai.json`, `conversation-send.json`, `settings-language-toggle.json`, and `settings-open-each-page.json` under `client/test/interactive/recipes/`.
+- [ ] Remove `client/test/interactive/sample_recipe.json` and update its reference in `.agents/skills/sanad-tester/references/interactive-ui-testing.md`.
+- [ ] Add one unit test reading every recipe under `client/test/interactive/recipes/` and proving each fixed key still exists in `client/lib/`.
+
+### G3 — Skills and Bundled Output
+- [ ] Update `.agents/skills/sanad-tester/SKILL.md`: recipe first, then batch, single commands only for exploring; Test Home data stays; live report MUST contain `Result`, `Obstacles` (what, minutes lost, how passed, what removes it), and `Time` (per scenario and total), replacing the existing vague line.
+- [ ] Update `.agents/skills/sanad-orchestrator/SKILL.md` with one line: after each live test the coordinator reads `Obstacles` and decides: small fix, existing card, or new card.
+- [ ] Regenerate bundled skills via `agent/tool/generate_bundled_skills.dart` and verify `--check`.
+
+### G4 — Verification and Delivery
+- [ ] Focused tests for driver, `flutter_driver_cli`, `sanad_dev`, and recipes pass; analyzers clean.
+- [ ] `test/guards` pass for every changed package; `check_plan_numbers.rb` and `check_done_gates.rb main` pass.
+- [ ] Local commits only, no push, no attribution lines.
+
+## Acceptance Criteria
+- [ ] Given a batch step with `"optional": true` whose target is absent, when `runBatch` runs, then the step reports `success: true`, `skipped: true`, and subsequent steps still execute.
+- [ ] Given a target wrapped in a gesture detector with `HitTestBehavior.opaque`, when `describeObstruction` runs, then it returns `null`; given a real overlay or route above the target, it returns `obscured: true` naming the covering element or page.
+- [ ] Given a `TextFormField` or `TextField` backed by a controller, when `enter_text` runs, then controller text is verified without echoing the entered value.
+- [ ] Given a batch step that changes the page followed by another step, when `runBatch` runs, then it settles the tree before running the next step.
+- [ ] Given a recipe containing `{{placeholders}}`, when `batch --file ... --var name=value` runs, then values are substituted safely before parsing, and missing values fail before connecting.
+- [ ] Every fixed key in `client/test/interactive/recipes/*.json` is verified present in `client/lib/` by a unit test.
+
+## Definition of Done
+- [ ] All gates G0–G4 checked and verified.
+- [ ] Updated docs (`scripts/flutter_driver_cli/AGENTS.md` if contract changed) and regenerated bundled skills committed.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---|---|---|---|
+
+Estimate vs actual: time -; lines -; weight -; review rounds -
