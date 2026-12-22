@@ -222,6 +222,9 @@ contained, so the pre-archive merge was up to date.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 64.7 | 24.4 | rework round | 3 attempts; route terminal-only; rework round 24.4m |
+| reviewer r1 [review-221-compaction-client] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 9.7 | 5.3 | seat wait | route terminal-only |
+| reviewer r2 [review-221-compaction-client] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 3.0 | 16.8 | rework round | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 180m vs 89.1m wall; lines 250 vs 2567; weight 5 vs -; review rounds 2
