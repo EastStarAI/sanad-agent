@@ -3306,7 +3306,7 @@ void main() {
       );
 
       test(
-        '503 upstream reset gets three total attempts before closing',
+        '503 upstream reset parks an ownerless runner after one attempt',
         () async {
           final adapter = _CallCountAdapter(
             onCall: () => throw LlmHttpException(
@@ -3329,27 +3329,19 @@ void main() {
             existingSessionId: session.sessionId,
           );
 
-          final future = runner.streamMessage('hi').toList();
-          final abortTimer = Timer.periodic(const Duration(milliseconds: 10), (
-            _,
-          ) {
-            if (adapter.callCount < 3) recovery.abort(session.sessionId);
-          });
+          // No durable owner: 694 decision 5 keeps main's short path, so the
+          // ladder schedules no wait this runner could not claim.
+          final notice = await _expectParkedTurn(
+            runner.streamMessage('hi').toList(),
+            recovery: recovery,
+            sessionId: session.sessionId,
+          );
 
-          late final RuntimeNotice notice;
-          try {
-            notice = await _expectParkedTurn(
-              future,
-              recovery: recovery,
-              sessionId: session.sessionId,
-            );
-          } finally {
-            abortTimer.cancel();
-          }
-
-          expect(adapter.callCount, equals(3));
+          expect(adapter.callCount, equals(1));
           expect(notice.reason, RuntimeFailureReason.networkError);
           expect(notice.status, RuntimeNoticeStatus.blocked);
+          expect(notice.retryAttempt, isNull);
+          expect(notice.retryBudget, isNull);
         },
       );
 
