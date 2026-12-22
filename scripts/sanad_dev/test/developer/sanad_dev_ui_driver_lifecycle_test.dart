@@ -69,27 +69,29 @@ void main() {
       expect(sanad_dev.uiDriverDescendantPids(tree, 200), isEmpty);
     });
 
-    test('kills a real grandchild so it cannot keep acting after a timeout',
-        () async {
-      // sh is the child (the `fvm` wrapper); sleep is its grandchild (the
-      // `dart` process that would otherwise keep driving the UI).
-      final process = await Process.start('sh', [
-        '-c',
-        'sleep 300 & echo \$!; wait',
-      ]);
-      final grandchildLine = await process.stdout
-          .transform(const SystemEncoding().decoder)
-          .firstWhere((line) => line.trim().isNotEmpty)
-          .timeout(const Duration(seconds: 10));
-      final grandchild = int.tryParse(grandchildLine.trim());
-      expect(grandchild, isNotNull);
+    test(
+      'kills a real grandchild so it cannot keep acting after a timeout',
+      () async {
+        // sh is the child (the `fvm` wrapper); sleep is its grandchild (the
+        // `dart` process that would otherwise keep driving the UI).
+        final process = await Process.start('sh', [
+          '-c',
+          'sleep 300 & echo \$!; wait',
+        ]);
+        final grandchildLine = await process.stdout
+            .transform(const SystemEncoding().decoder)
+            .firstWhere((line) => line.trim().isNotEmpty)
+            .timeout(const Duration(seconds: 10));
+        final grandchild = int.tryParse(grandchildLine.trim());
+        expect(grandchild, isNotNull);
 
-      sanad_dev.killUiDriverProcessTree(process.pid);
+        sanad_dev.killUiDriverProcessTree(process.pid);
 
-      final gone = await _waitUntil(() => !_isAlive(grandchild!));
-      expect(gone, isTrue, reason: 'grandchild sleep survived the tree kill');
-      expect(_isAlive(process.pid), isFalse);
-    });
+        final gone = await _waitUntil(() => !_isAlive(grandchild!));
+        expect(gone, isTrue, reason: 'grandchild sleep survived the tree kill');
+        expect(_isAlive(process.pid), isFalse);
+      },
+    );
 
     test('aborts a compile that exceeds its deadline', () async {
       final stopwatch = Stopwatch()..start();
@@ -136,14 +138,14 @@ void main() {
         expect(payload['results'], hasLength(2));
 
         expect(
-          sanad_dev.uiDriverPartialBatchReport('${directory.path}/missing.json'),
+          sanad_dev.uiDriverPartialBatchReport(
+            '${directory.path}/missing.json',
+          ),
           isNull,
         );
-        report.writeAsStringSync(jsonEncode({
-          'steps_total': 1,
-          'completed': 0,
-          'results': [],
-        }));
+        report.writeAsStringSync(
+          jsonEncode({'steps_total': 1, 'completed': 0, 'results': []}),
+        );
         expect(sanad_dev.uiDriverPartialBatchReport(report.path), isNull);
       } finally {
         if (directory.existsSync()) directory.deleteSync(recursive: true);
@@ -152,101 +154,198 @@ void main() {
   });
 
   group('sanad-dev ui owner window activation', () {
-    const bundle =
-        '/repo/client/build/macos/Build/Products/Debug/sanad_client.app';
-    const executable = '$bundle/Contents/MacOS/sanad_client';
+    const clientDir = '/repo/.agent/worktrees/test-home/client';
+    const otherClientDir = '/repo/.agent/worktrees/test-home-2/client';
+    const primaryClientDir = '/repo/client';
+    const appExecutable =
+        '$clientDir/build/macos/Build/Products/Debug/Sanad.app/Contents/MacOS/Sanad';
+    const psOutput =
+        '''
+15575 15561 /fvm/dart-sdk/bin/dartvm
+18991 15575 $appExecutable
+19080 15575 /fvm/dart-sdk/bin/dart
+35582 24376 $otherClientDir/build/macos/Build/Products/Debug/Sanad.app/Contents/MacOS/Sanad
+10037  8318 $primaryClientDir/build/macos/Build/Products/Debug/Sanad.app/Contents/MacOS/Sanad
+''';
 
-    test('derives the bundle root from the running executable', () {
-      expect(sanad_dev.uiDriverBundlePath(executable), bundle);
-      expect(sanad_dev.uiDriverBundlePath('/usr/local/bin/tool'), isNull);
-      expect(sanad_dev.uiDriverBundlePath(null), isNull);
+    test('finds only the app pid owned by the selected Client', () {
+      expect(
+        sanad_dev.uiDriverApplicationProcessId(
+          psOutput: psOutput,
+          ownerPid: 15575,
+          clientDirectory: clientDir,
+        ),
+        18991,
+      );
+      expect(
+        sanad_dev.uiDriverApplicationProcessId(
+          psOutput: psOutput,
+          ownerPid: 15575,
+          clientDirectory: '$clientDir/',
+        ),
+        18991,
+      );
+      expect(
+        sanad_dev.uiDriverApplicationProcessId(
+          psOutput: psOutput,
+          ownerPid: 15575,
+          clientDirectory: primaryClientDir,
+        ),
+        isNull,
+      );
     });
 
-    test('does nothing without a macOS pid', () async {
+    test(
+      'never activates the owner pid, even if it looks like the app',
+      () async {
+        final commands = <String>[];
+        final activated = await sanad_dev.activateUiDriverOwnerWindow(
+          pid: 18991,
+          clientDirectory: clientDir,
+          isMacOS: true,
+          runCommand: (executable, _) async {
+            commands.add(executable);
+            return ProcessResult(
+              0,
+              0,
+              executable == 'ps' ? psOutput : 'true',
+              '',
+            );
+          },
+        );
+        expect(activated, isFalse);
+        expect(commands, ['ps']);
+      },
+    );
+
+    test('returns null when no app child or several app children match', () {
       expect(
-        await sanad_dev.activateUiDriverOwnerWindow(pid: null, isMacOS: true),
+        sanad_dev.uiDriverApplicationProcessId(
+          psOutput: '15575 15561 /fvm/dart-sdk/bin/dartvm\n',
+          ownerPid: 15575,
+          clientDirectory: clientDir,
+        ),
+        isNull,
+      );
+      expect(
+        sanad_dev.uiDriverApplicationProcessId(
+          psOutput: '$psOutput\n19999 15575 $appExecutable\n',
+          ownerPid: 15575,
+          clientDirectory: clientDir,
+        ),
+        isNull,
+      );
+    });
+
+    test('does nothing without a macOS pid or client directory', () async {
+      expect(
+        await sanad_dev.activateUiDriverOwnerWindow(
+          pid: null,
+          clientDirectory: clientDir,
+          isMacOS: true,
+        ),
         isFalse,
       );
       expect(
-        await sanad_dev.activateUiDriverOwnerWindow(pid: 42, isMacOS: false),
+        await sanad_dev.activateUiDriverOwnerWindow(
+          pid: 15575,
+          clientDirectory: '',
+          isMacOS: true,
+        ),
         isFalse,
       );
+      final commands = <String>[];
+      expect(
+        await sanad_dev.activateUiDriverOwnerWindow(
+          pid: 15575,
+          clientDirectory: clientDir,
+          isMacOS: false,
+          runCommand: (executable, _) async {
+            commands.add(executable);
+            return ProcessResult(0, 0, psOutput, '');
+          },
+        ),
+        isFalse,
+      );
+      expect(commands, isEmpty);
     });
 
-    test('activates the single live instance of the owning bundle', () async {
-      final opened = <List<String>>[];
+    test('activates the exact descendant app pid via AppKit', () async {
+      final commands = <(String, List<String>)>[];
       final activated = await sanad_dev.activateUiDriverOwnerWindow(
-        pid: 42,
+        pid: 15575,
+        clientDirectory: clientDir,
         isMacOS: true,
-        readArguments: (pid) => [executable],
-        bundleProcessIds: (path) async => [42],
-        openApplication: (executable, arguments) async {
-          opened.add(arguments);
-          return ProcessResult(0, 0, '', '');
+        runCommand: (executable, arguments) async {
+          commands.add((executable, arguments));
+          if (executable == 'ps') return ProcessResult(0, 0, psOutput, '');
+          return ProcessResult(0, 0, 'true\n', '');
         },
       );
 
       expect(activated, isTrue);
-      expect(opened, [
-        ['-a', bundle],
-      ]);
+      expect(commands.length, 2);
+      expect(commands[0].$1, 'ps');
+      expect(commands[0].$2, ['-ww', '-axo', 'pid=,ppid=,comm=']);
+      expect(commands[1].$1, 'osascript');
+      expect(commands[1].$2.take(3), ['-l', 'JavaScript', '-e']);
+      expect(
+        commands[1].$2[3],
+        contains('runningApplicationWithProcessIdentifier(18991)'),
+      );
+      expect(commands[1].$2[3], contains('activateWithOptions(3)'));
     });
 
-    test('skips activation when the discovered pid is dead', () async {
-      var openCalls = 0;
-      final activated = await sanad_dev.activateUiDriverOwnerWindow(
-        pid: 42,
-        isMacOS: true,
-        // An empty argument vector is how a vanished pid is observed.
-        readArguments: (pid) => const [],
-        bundleProcessIds: (path) async => [42],
-        openApplication: (executable, arguments) async {
-          openCalls++;
-          return ProcessResult(0, 0, '', '');
-        },
-      );
+    test(
+      'returns false when no matching app exists or activation fails',
+      () async {
+        var osascriptCalls = 0;
+        expect(
+          await sanad_dev.activateUiDriverOwnerWindow(
+            pid: 99999,
+            clientDirectory: clientDir,
+            isMacOS: true,
+            runCommand: (executable, arguments) async {
+              if (executable == 'osascript') osascriptCalls++;
+              return ProcessResult(0, 0, psOutput, '');
+            },
+          ),
+          isFalse,
+        );
+        expect(osascriptCalls, 0);
 
-      expect(activated, isFalse);
-      expect(openCalls, 0);
-    });
+        expect(
+          await sanad_dev.activateUiDriverOwnerWindow(
+            pid: 15575,
+            clientDirectory: clientDir,
+            isMacOS: true,
+            runCommand: (executable, arguments) async {
+              if (executable == 'ps') return ProcessResult(0, 0, psOutput, '');
+              return ProcessResult(0, 0, 'false\n', '');
+            },
+          ),
+          isFalse,
+        );
+      },
+    );
 
-    test('skips activation when several instances share the bundle', () async {
-      var openCalls = 0;
-      final activated = await sanad_dev.activateUiDriverOwnerWindow(
-        pid: 42,
-        isMacOS: true,
-        readArguments: (pid) => [executable],
-        bundleProcessIds: (path) async => [42, 43],
-        openApplication: (executable, arguments) async {
-          openCalls++;
-          return ProcessResult(0, 0, '', '');
-        },
-      );
-
-      expect(activated, isFalse);
-      expect(openCalls, 0);
-    });
-
-    test('skips activation when the pid exited during the liveness scan',
-        () async {
-      var reads = 0;
-      var openCalls = 0;
-      final activated = await sanad_dev.activateUiDriverOwnerWindow(
-        pid: 42,
-        isMacOS: true,
-        readArguments: (pid) {
-          reads++;
-          return reads == 1 ? [executable] : const [];
-        },
-        bundleProcessIds: (path) async => [42],
-        openApplication: (executable, arguments) async {
-          openCalls++;
-          return ProcessResult(0, 0, '', '');
-        },
-      );
-
-      expect(activated, isFalse);
-      expect(openCalls, 0);
+    test('continues when osascript fails or does not finish', () async {
+      for (final reply in <Future<ProcessResult> Function()>[
+        () async => ProcessResult(0, 1, 'true\n', 'refused'),
+        () => Completer<ProcessResult>().future,
+      ]) {
+        final result = await sanad_dev
+            .activateUiDriverOwnerWindow(
+              pid: 15575,
+              clientDirectory: clientDir,
+              isMacOS: true,
+              runCommand: (executable, _) async => executable == 'ps'
+                  ? ProcessResult(0, 0, psOutput, '')
+                  : reply(),
+            )
+            .timeout(const Duration(seconds: 5));
+        expect(result, isFalse);
+      }
     });
 
     test('only UI-changing commands may take focus', () {
@@ -265,9 +364,12 @@ void main() {
         );
       }
       expect(
-        sanad_dev
-            .planUiDriverRun(['tap', '--key', 'k', '--no-activate'])
-            .activatesUi,
+        sanad_dev.planUiDriverRun([
+          'tap',
+          '--key',
+          'k',
+          '--no-activate',
+        ]).activatesUi,
         isFalse,
       );
     });

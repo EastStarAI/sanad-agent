@@ -11,13 +11,13 @@ import 'package:sanad_agent/core/auth/colocated_auth_coupling.dart';
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/di.dart';
-import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/core/sanad_home/loopback_policy.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_identity.dart';
 import 'package:sanad_agent/core/utils/logger.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_service.dart';
 import 'package:sanad_agent/interfaces/models/delivery/models.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'package:sanad_agent/interfaces/notifications/client_instance_profiles.dart';
 import 'package:sanad_agent/interfaces/platforms/base_platform.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_credentials.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/local_gateway_endpoint_record.dart';
@@ -29,6 +29,7 @@ import 'package:sanad_agent/interfaces/runtime/daemon_restart_coordinator.dart';
 import 'capabilities_loader.dart';
 import 'delivery_presence_controller.dart';
 import 'local_daemon/http_control_routes.dart';
+import 'local_daemon/local_e2e_fixture_handler.dart';
 import 'local_daemon/local_media_stream_handler.dart';
 import 'sanad_protocol_bridge.dart';
 import 'protocol/authenticated_command_origin.dart';
@@ -52,6 +53,12 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
   final ColocatedAuthCoupling? _injectedAuthCoupling;
   final Future<void> Function()? beforeUpgradeAuthentication;
   final DeliveryPresenceController? deliveryPresence;
+
+  /// Per-instance display facts registered by an authenticated `client.hello`:
+  /// the interface locale notification copy is rendered in, and whether the
+  /// instance can raise a notification at all.
+  final ClientInstanceProfiles? clientProfiles;
+
   final ViewImageMediaHistoryLoader? viewImageMediaHistoryLoader;
 
   @override
@@ -175,6 +182,7 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
     ColocatedAuthCoupling? authCoupling,
     this.beforeUpgradeAuthentication,
     this.deliveryPresence,
+    this.clientProfiles,
     this.viewImageMediaHistoryLoader,
     PlatformRuntimeBridge? platformRuntimeBridge,
     ToolResultMediaStore? toolResultMediaStore,
@@ -371,7 +379,13 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
             || identifiedOrigin != null;
         _clients.remove(socket);
         _socketDeviceIds.remove(socket);
-        _clientInstances.remove(socket);
+        // The instance registration belongs to this socket: release only this
+        // connection's claim, so a reconnect or a second window holding the
+        // same instance id keeps the locale and capability it announced.
+        clientProfiles?.forget(
+          _clientInstances.remove(socket),
+          connectionKey: socket,
+        );
         _clientOrigins.remove(socket);
         deliveryPresence?.removeLocalMember(socket);
         _platformRuntimeBridge.unregisterChannel(
@@ -436,9 +450,19 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
         });
         return;
       }
+      // Display facts only: the locale notification copy is rendered in and
+      // whether this instance can notify at all. Absent values keep the
+      // documented fallback; they never grant or deny anything. The facts are
+      // held per connection so one closing socket cannot erase a registration
+      // another live socket still holds.
+      final previousInstanceId = _clientInstances[socket];
       final wasIdentified = _clientInstances.containsKey(socket)
           || _clientOrigins.containsKey(socket);
       _clientInstances[socket] = instanceId;
+      if (previousInstanceId != null && previousInstanceId != instanceId) {
+        clientProfiles?.forget(previousInstanceId, connectionKey: socket);
+      }
+      clientProfiles?.registerFromHello(envelope, connectionKey: socket);
       _clientOrigins[socket] = AuthenticatedCommandOrigin.fromLocalHello(
         envelope,
       );
@@ -497,7 +521,7 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
       }
       final canonicalEvent = CanonicalEvent.fromJson(eventMap);
       if (_e2eTestModeEnabled &&
-          await _handleE2eFixtureProtocolEvent(socket, canonicalEvent)) {
+          await handleLocalE2eFixtureProtocolEvent(canonicalEvent)) {
         return;
       }
       await handleIncomingProtocolEvent(
@@ -557,8 +581,20 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
     }
 
     final commandName = commandEnvelope['command'] ?? 'unknown';
+    // The local envelope has no authenticated origin block, so the instance id
+    // bound by this socket's `client.hello` travels with the command. It is
+    // routing identity for notification targeting, never an authority: a
+    // client-supplied `origin_client` or `client_instance_id` is dropped before
+    // translation, so only the hello-bound id can name this connection.
+    final clientInstanceId = _clientInstances[socket];
+    final routedEnvelope = Map<String, dynamic>.from(commandEnvelope)
+      ..remove('origin_client')
+      ..remove('client_instance_id');
+    if (clientInstanceId != null) {
+      routedEnvelope['client_instance_id'] = clientInstanceId;
+    }
     final gatewayEvent = _protocolBridge.translateCommand(
-      commandEnvelope,
+      routedEnvelope,
       platformId,
     );
     if (gatewayEvent == null) {
@@ -586,41 +622,6 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
     );
 
     _eventController.add(gatewayEvent);
-  }
-
-  Future<bool> _handleE2eFixtureProtocolEvent(
-    WebSocket socket,
-    CanonicalEvent event,
-  ) async {
-    switch (event.type) {
-      case 'debug.runtime_notice_wait':
-        if (!getIt.isRegistered<RuntimeRecoveryService>()) {
-          return true;
-        }
-        final sessionId =
-            event.sessionId ?? event.payload['session_id']?.toString() ?? '';
-        if (sessionId.isEmpty) {
-          return true;
-        }
-        final retryAfterMs =
-            int.tryParse(event.payload['retry_after_ms']?.toString() ?? '') ??
-            30000;
-        // Notice-only: the fixture never acquires a turn owner, so it cannot
-        // park, wake, or claim a turn.
-        getIt<RuntimeRecoveryService>().reportRateLimitWait(
-          sessionId: sessionId,
-          providerInstanceId:
-              event.payload['provider_instance_id']?.toString() ??
-              'e2e-provider',
-          retryAfter: Duration(milliseconds: retryAfterMs),
-          requestId: event.payload['request_id']?.toString(),
-          limit: int.tryParse(
-            event.payload['requests_per_minute']?.toString() ?? '',
-          ),
-        );
-        return true;
-    }
-    return false;
   }
 
   Map<String, dynamic>? _decodeMessage(dynamic data) {
