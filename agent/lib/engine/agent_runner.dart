@@ -724,6 +724,7 @@ class AgentRunner with ModelStepImagePreparationHost
   );
 
   void _beginModelStep() {
+    _compactionOrchestrator.beginLogicalModelStep();
     currentModelStepId = 'model_step_${const Uuid().v4()}';
     beginModelStepImagePreparation(attachmentStore, cancellationScope);
     _metricsTracker?.beginInvocation();
@@ -1681,6 +1682,14 @@ class AgentRunner with ModelStepImagePreparationHost
   @override
   void markCompactionFailure() =>
       _compactionOrchestrator.markCompactionFailure();
+
+  @override
+  bool get promotedBatchStep => _compactionOrchestrator.promotedBatchStep;
+
+  /// Arms the promoted-batch continuation for the next logical model step.
+  /// Only the daemon-owned promotion dispatch calls this.
+  void armPromotedBatchContinuation() =>
+      _compactionOrchestrator.armPromotedBatchContinuation();
 
   @override
   List<Message> buildEffectiveHistory({String? runtimeSystemPrompt}) =>

@@ -256,6 +256,7 @@ class SessionTurnExecutor {
     required AgentRunner agentRunner,
     String? workItemId,
     bool isResume = false,
+    bool promotedBatchContinuation = false,
     required void Function(
       GatewayEvent event,
       AgentTurnRequest request,
@@ -332,6 +333,11 @@ class SessionTurnExecutor {
         workItemId: workItemId,
         generation: generation,
       );
+      // The claimed promoted batch continues after a cancelled compaction:
+      // arm its first logical step now that the run flags are reset.
+      if (promotedBatchContinuation) {
+        agentRunner.armPromotedBatchContinuation();
+      }
       if (!isResume) {
         agentRunner.configureRootMessageCommitted((message) {
           final echoWatch = trace?.begin();

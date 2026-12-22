@@ -87,6 +87,10 @@ abstract class RunnerRecoveryHost {
 
   /// Opens the per-run automatic-compaction breaker.
   void markCompactionFailure();
+
+  /// Whether the current logical model step is the first step of a promoted
+  /// batch: it is dispatched un-compacted and stops honestly on hard overflow.
+  bool get promotedBatchStep;
 }
 
 /// Coordinates runtime error handling, automatic failover, retry budgets,
@@ -496,6 +500,9 @@ class RunnerRecoveryCoordinator {
     // run (Task 118), and the overflow falls through to the recovery notice.
     if (reason == RuntimeFailureReason.contextOverflow &&
         !streamStarted &&
+        // A promoted batch dispatches its un-compacted projection once: a
+        // provider rejection is hard overflow, never another summary attempt.
+        !host.promotedBatchStep &&
         !overflowCompactionRetried &&
         !host.autoCompactionBlockedForRun &&
         getIt.isRegistered<CompactionCoordinator>() &&

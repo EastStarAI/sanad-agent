@@ -1,8 +1,8 @@
 ---
 title: "619b1p: Runner continuation after a promoted batch — marker consumption, no compaction bounce, hard overflow, in-turn no-click delivery"
 status: "in progress"
-current_gate: "G2"
-remaining_estimate: "75%"
+current_gate: "G3"
+remaining_estimate: "50%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
 depends_on: "619b1s"
@@ -102,17 +102,17 @@ the expected reason before implementing.
 
 ### G2 — Marker consumption and no compaction bounce
 
-- [ ] **Red:** extend
+- [x] **Red:** extend
       `agent/test/engine/runtime/compaction_preflight_integration_test.dart`
       and `compaction_overflow_recovery_test.dart`: the first ordinary step of
       a marked batch skips preflight and overflow compaction, including
       retries/reprojection; the bypass expires at the next logical step, which
       may compact again; an unmarked batch is unchanged; a Client-supplied
       marker is ignored. It fails because the marker is not read.
-- [ ] **Implement:** read the daemon marker from the claimed work payload, apply
+- [x] **Implement:** read the daemon marker from the claimed work payload, apply
       the bypass for exactly one logical step, and expire it.
-- [ ] **Green:** both files pass.
-- [ ] **Commit:** `feat(619b1p): continue the promoted batch without a bounce`.
+- [x] **Green:** both files pass.
+- [x] **Commit:** `feat(619b1p): continue the promoted batch without a bounce`.
 
 ### G3 — Hard overflow
 

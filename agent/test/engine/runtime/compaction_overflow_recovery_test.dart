@@ -424,6 +424,54 @@ void main() {
   });
 
   test(
+    'a promoted batch step stops on hard overflow instead of re-compacting',
+    () async {
+      final before = sessions.getMessages('session-overflow');
+      runner.armPromotedBatchContinuation();
+      runner.beginModelStep();
+
+      final recovered = await runner.debugTryOverflowCompactionRecovery(
+        error: const LlmHttpException(
+          statusCode: 400,
+          body: 'maximum context length exceeded',
+          headers: {},
+          operation: 'chat.completions',
+        ),
+        providerInstanceId: 'provider-1',
+        modelId: 'gpt-4o',
+      );
+
+      expect(recovered, isFalse);
+      expect(triggers, isEmpty, reason: 'hard overflow must not re-enter compaction');
+      expect(
+        boundaries.listLifecycleForSession('session-overflow'),
+        isEmpty,
+        reason: 'no summary may be started for the promoted attempt',
+      );
+      expect(
+        sessions.getMessages('session-overflow'),
+        hasLength(before.length),
+        reason: 'the boundary and the promoted content stay intact',
+      );
+
+      runner.beginModelStep();
+      final recoveredNext = await runner.debugTryOverflowCompactionRecovery(
+        error: const LlmHttpException(
+          statusCode: 400,
+          body: 'maximum context length exceeded',
+          headers: {},
+          operation: 'chat.completions',
+        ),
+        providerInstanceId: 'provider-1',
+        modelId: 'gpt-4o',
+      );
+
+      expect(recoveredNext, isTrue);
+      expect(triggers, contains(CompactionTrigger.overflow));
+    },
+  );
+
+  test(
     'skips overflow compaction after visible stream output started',
     () async {
       final recovered = await runner.debugTryOverflowCompactionRecovery(

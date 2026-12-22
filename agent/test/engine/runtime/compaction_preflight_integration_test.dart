@@ -799,6 +799,45 @@ compaction:
     );
   });
 
+  test(
+    'a promoted batch skips preflight on its first step and compacts on the next',
+    () async {
+      sessions.replaceMessages('session-preflight', [
+        Message(role: MessageRole.user, content: 'goal: continue the promoted batch'),
+        for (var index = 0; index < 500; index++)
+          Message(
+            role: MessageRole.user,
+            content: 'large request $index ${'x' * 1_000}',
+          ),
+      ]);
+      runner.armPromotedBatchContinuation();
+      runner.beginModelStep();
+
+      await runner.debugPrepareProviderHistory();
+
+      expect(
+        boundaries.listLifecycleForSession('session-preflight'),
+        isEmpty,
+        reason:
+            'the promoted first step must not summarize the batch it continues',
+      );
+
+      runner.beginModelStep();
+      await runner.debugPrepareProviderHistory();
+
+      final pressure = runner.debugLastPreflightPressure;
+      expect(
+        boundaries.listLifecycleForSession('session-preflight'),
+        isNotEmpty,
+        reason:
+            'the bypass covers exactly one logical step '
+            '(pressure=${pressure?.estimatedRequestTokens}/'
+            '${pressure?.thresholdTokens} exceeds=${pressure?.exceedsThreshold} '
+            'history=${runner.history.length})',
+      );
+    },
+  );
+
   group('Task 118 item 2: overflow path respects the per-run breaker', () {
     const overflowError = LlmHttpException(
       statusCode: 400,

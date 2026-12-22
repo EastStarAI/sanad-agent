@@ -1057,6 +1057,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     required AgentRunner agentRunner,
     bool isResume = false,
     String? workItemId,
+    bool promotedBatchContinuation = false,
   }) async {
     await _turnExecutor.runTurn(
       event: event,
@@ -1064,6 +1065,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       agentRunner: agentRunner,
       isResume: isResume,
       workItemId: workItemId,
+      promotedBatchContinuation: promotedBatchContinuation,
       onRecoveryRequired: _handleRecoveryRequired,
       onTurnComplete: () {
         if (_sendNowInFlight.contains(event.sessionId)) return;
@@ -1160,6 +1162,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
           agentRunner: getIt<AgentRunner>(param1: sessionId),
           isResume: nextRun.isResume,
           workItemId: nextRun.workItemId,
+          promotedBatchContinuation: nextRun.promotedBatchContinuation,
         ),
       ),
     );
