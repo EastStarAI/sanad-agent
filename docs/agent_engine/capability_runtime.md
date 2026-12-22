@@ -220,6 +220,21 @@ does not advance the bundle revision and does not prevent daemon startup.
 Source, standalone, worktree, and test runs use the same manager and differ only
 by their active `SANAD_HOME`.
 
+The state file (`skills/.sanad-managed.json`, `schema_version: 1`) also records
+`bundle_generation`, a monotone integer bumped in `agent/bundled_skills.json`
+whenever the bundled content changes. The revision is a digest and has no
+order, and the app version cannot separate two builds of one version, so the
+generation is the only value that tells a build whether the state was written
+by a newer one. A build whose generation is lower changes nothing in the skills
+folder, keeps the state file as written, and prints one line saying so. A state
+file without the field is a pre-guard state: it reads as generation `0`, so it
+is older and is reconciled as before. An older already-released binary has no
+guard and can still overwrite; only builds containing this check protect the
+folder. An intended downgrade is explicit: delete the state file (and the
+bundled skill folders to rebuild), because unrecorded folders are preserved as
+user-owned. An interrupted run clears the revision, so any build reconciles
+again.
+
 A successful `skill_load` result contains one source-path header followed by
 the original skill Markdown; model-visible results omit duplicated input,
 frontmatter, provenance, and shadowing diagnostics. The user-scope registry

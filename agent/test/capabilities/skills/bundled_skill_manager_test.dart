@@ -60,12 +60,12 @@ void main() {
   test('new revision updates unchanged skill and installs new skill', () {
     _manager(boundary, 'v1', [
       _skill('alpha', {'SKILL.md': '# Alpha v1'}),
-    ]).reconcileSync();
+    ], generation: 1).reconcileSync();
 
     final result = _manager(boundary, 'v2', [
       _skill('alpha', {'SKILL.md': '# Alpha v2', 'script.sh': 'echo ok'}),
       _skill('beta', {'SKILL.md': '# Beta'}),
-    ]).reconcileSync();
+    ], generation: 2).reconcileSync();
 
     expect(result.updated, 1);
     expect(result.installed, 1);
@@ -74,6 +74,34 @@ void main() {
       '# Alpha v2',
     );
     expect(File('${home.path}/skills/beta/SKILL.md').existsSync(), isTrue);
+  });
+
+  test('older generation never removes or downgrades newer skills', () {
+    _manager(boundary, 'v2', [
+      _skill('alpha', {'SKILL.md': '# Alpha v2'}),
+      _skill('beta', {'SKILL.md': '# Beta'}),
+    ], generation: 2).reconcileSync();
+
+    final result = _manager(boundary, 'v1', [
+      _skill('alpha', {'SKILL.md': '# Alpha v1'}),
+    ], generation: 1).reconcileSync();
+
+    expect(result.newerGeneration, 2);
+    expect(
+      File('${home.path}/skills/alpha/SKILL.md').readAsStringSync(),
+      '# Alpha v2',
+    );
+    expect(Directory('${home.path}/skills/beta').existsSync(), isTrue);
+    final state =
+        jsonDecode(
+              File(
+                '${home.path}/skills/.sanad-managed.json',
+              ).readAsStringSync(),
+            )
+            as Map<String, dynamic>;
+    expect(state['schema_version'], 1);
+    expect(state['bundle_revision'], 'v2');
+    expect(state['bundle_generation'], 2);
   });
 
   test('new revision preserves user-modified managed skill', () {
@@ -238,8 +266,14 @@ void main() {
 BundledSkillManager _manager(
   SanadHomeBootstrap home,
   String revision,
-  List<BundledSkill> skills,
-) => BundledSkillManager(home: home, bundleRevision: revision, skills: skills);
+  List<BundledSkill> skills, {
+  int generation = 1,
+}) => BundledSkillManager(
+  home: home,
+  bundleRevision: revision,
+  bundleGeneration: generation,
+  skills: skills,
+);
 
 BundledSkill _skill(String id, Map<String, String> files) {
   return BundledSkill(

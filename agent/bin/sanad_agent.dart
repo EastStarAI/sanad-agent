@@ -97,7 +97,13 @@ void main(List<String> arguments) async {
       arguments.contains('-q');
   try {
     final result = BundledSkillManager().reconcileSync();
-    if (!result.fastPath &&
+    final newerGeneration = result.newerGeneration;
+    if (newerGeneration != null) {
+      final message =
+          'Bundled skills left unchanged: bundle generation $newerGeneration '
+          'was written by a newer Sanad.';
+      (machineOutput ? stderr : stdout).writeln(message);
+    } else if (!result.fastPath &&
         (result.installed + result.updated + result.removed) > 0) {
       final message =
           'Bundled skills synchronized: '

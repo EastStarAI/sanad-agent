@@ -59,6 +59,10 @@ _Bundle _readManifest(File file, Directory repoRoot) {
   if (rows is! List || rows.isEmpty) {
     throw FormatException('Bundled skills must not be empty.');
   }
+  final generation = decoded['generation'];
+  if (generation is! int || generation < 1) {
+    throw FormatException('Bundled skills generation must be positive.');
+  }
 
   final skills = <_Skill>[];
   final files = <_BundledFile>[];
@@ -176,7 +180,12 @@ _Bundle _readManifest(File file, Directory repoRoot) {
   final revision = sha256
       .convert(utf8.encode(revisionInput.toString()))
       .toString();
-  return _Bundle(skills: skills, files: files, revision: revision);
+  return _Bundle(
+    skills: skills,
+    files: files,
+    revision: revision,
+    generation: generation,
+  );
 }
 
 void _walk(
@@ -237,6 +246,7 @@ String _render(_Bundle bundle) {
     ..writeln("import 'dart:convert';")
     ..writeln("import 'dart:io';")
     ..writeln()
+    ..writeln("const bundledSkillsGeneration = ${bundle.generation};")
     ..writeln("const bundledSkillsRevision = '${bundle.revision}';")
     ..writeln('const bundledSkills = <BundledSkill>[');
   for (final skill in bundle.skills) {
@@ -339,10 +349,12 @@ class _Bundle {
     required this.skills,
     required this.files,
     required this.revision,
+    required this.generation,
   });
   final List<_Skill> skills;
   final List<_BundledFile> files;
   final String revision;
+  final int generation;
 }
 
 class _Skill {

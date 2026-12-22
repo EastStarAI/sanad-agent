@@ -1,0 +1,106 @@
+---
+title: "Card 283 - An older Sanad never removes or downgrades newer bundled skills"
+description: "Order the managed-skill state by a monotone bundle generation so an older build leaves a newer build's skills untouched, and say so once."
+base_branch: main
+merge_into: main
+size: S
+weight: 2
+estimate_lines: 50
+estimate_time: 30m
+estimate_rationale: "S by one guard in the manager, one constant in the generated bundle, and one startup line; weight 2 because the order value is a contract shared by every build that writes the same Home."
+---
+
+# Card 283 - An older Sanad never removes or downgrades newer bundled skills
+
+## Goal
+
+Two Sanad builds share one Home. The build that starts last must not remove or
+downgrade the bundled skills a newer build installed, and an ordinary update
+must keep working.
+
+## The order: bundle generation, not version or revision
+
+`skills/.sanad-managed.json` recorded only `bundle_revision`, a SHA-256 digest.
+A digest has no order, so the last binary that started always won.
+
+The state now also records `bundle_generation`: a positive integer in
+`agent/bundled_skills.json`, emitted as `bundledSkillsGeneration` and compared
+as `state.bundleGeneration > bundleGeneration`.
+
+- **Why not the app version:** two builds of one version exist (development,
+  and a hotfix cut from an older commit). A version alone cannot order them,
+  and a hotfix with a higher version can still carry an older bundle, so a
+  version-first order would let it downgrade newer skills.
+- **Why not the revision:** it is a digest; equal or different says nothing
+  about which bundle came first.
+- The generation describes the bundled *content*, so whoever has the higher
+  generation has the newer content, whatever its version.
+
+The generation is bumped by hand whenever the bundle changes; a remembered
+bump is the one weakness of this order.
+
+Ties (same generation, different revision) proceed as today: the committed
+`--check` output makes that combination a mistake, not a normal state.
+
+## Compatibility
+
+- **No value in the state:** a state written before this guard reads as
+  generation `0`, so it is older and is reconciled exactly as before. The schema
+  stays `schema_version: 1`; an older build ignores the unknown field and can
+  still read the file.
+- **Older build after newer:** it changes nothing in the skills folder, writes
+  no state, and prints one line naming the generation it found.
+- **Already released binaries cannot be repaired:** a binary shipped before
+  this change has no guard and still overwrites. Only builds containing this
+  change protect the folder.
+- **Interrupted run:** progress writes clear `bundle_revision` (unchanged), so
+  any build reconciles again.
+
+## Intended downgrade
+
+The guard is not bypassed automatically. A user who deliberately installs an
+older build must delete `<SANAD_HOME>/skills/.sanad-managed.json` (and the
+bundled skill folders to rebuild): without state, mismatching folders are
+preserved as user-owned, so the older bundle only installs skills that are
+absent. User-installed skills are never touched.
+
+## Gates
+
+### G0 - Order and guard
+- [x] `generation` added to `agent/bundled_skills.json`, emitted to
+      `generated_bundled_skills.dart`, and read by the manager.
+- [x] A lower-generation build returns before any write and leaves the state
+      file intact.
+- [x] The startup line reports the newer generation once.
+
+### G1 - Coverage
+- [x] Test: newer state, then older generation -> nothing changed on disk or in
+      state.
+- [x] Test: an ordinary update from an older generation still updates and
+      installs.
+
+## Acceptance Criteria
+
+- [x] Running an older build after a newer one leaves every skill file and the
+      state file byte-identical.
+- [x] An ordinary update still updates unchanged managed skills and installs
+      new ones.
+- [x] The state file keeps `schema_version: 1` and remains readable by a build
+      that does not know `bundle_generation`.
+
+## Definition of Done
+
+- [x] `fvm dart analyze` on the changed sources: no issues.
+- [x] Focused tests in `bundled_skill_manager_test.dart` and
+      `generate_bundled_skills_test.dart` pass; `generate_bundled_skills.dart
+      --check` is clean.
+- [x] `docs/agent_engine/capability_runtime.md` states the order and the
+      compatibility rules.
+- [x] Local commit only; no push, no runtime, no Home mutation.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---|---|---|---|
+
+Estimate vs actual: time -; lines -; weight -; review rounds -

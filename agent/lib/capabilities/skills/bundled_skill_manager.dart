@@ -13,6 +13,7 @@ class BundledSkillSyncResult {
     this.updated = 0,
     this.removed = 0,
     this.preserved = 0,
+    this.newerGeneration,
   });
 
   final bool fastPath;
@@ -20,12 +21,17 @@ class BundledSkillSyncResult {
   final int updated;
   final int removed;
   final int preserved;
+
+  /// The generation a newer build recorded, when this build left everything
+  /// alone instead of reconciling.
+  final int? newerGeneration;
 }
 
 class BundledSkillManager {
   BundledSkillManager({
     SanadHomeBootstrap? home,
     this.bundleRevision = bundledSkillsRevision,
+    this.bundleGeneration = bundledSkillsGeneration,
     this.skills = bundledSkills,
   }) : _home = home ?? SanadHomeBootstrap.identity();
 
@@ -33,12 +39,24 @@ class BundledSkillManager {
 
   final SanadHomeBootstrap _home;
   final String bundleRevision;
+
+  /// Monotone order of the bundled content; [bundleRevision] is only a digest
+  /// and cannot tell which of two bundles is newer.
+  final int bundleGeneration;
   final List<BundledSkill> skills;
 
   BundledSkillSyncResult reconcileSync() {
     final state = _readState();
     if (state.bundleRevision == bundleRevision) {
       return const BundledSkillSyncResult(fastPath: true);
+    }
+    // A newer build wrote this state: its bundle may carry skills this one
+    // lacks, so reconciling would delete or downgrade them.
+    if (state.bundleGeneration > bundleGeneration) {
+      return BundledSkillSyncResult(
+        fastPath: false,
+        newerGeneration: state.bundleGeneration,
+      );
     }
 
     _home.ensureDirectoryPathSync('skills');
@@ -150,6 +168,7 @@ class BundledSkillManager {
     }
 
     state.bundleRevision = bundleRevision;
+    state.bundleGeneration = bundleGeneration;
     _writeState(state);
     return BundledSkillSyncResult(
       fastPath: false,
@@ -181,8 +200,10 @@ class BundledSkillManager {
           entries[item.key] = _ManagedEntry(originHash: hash, status: status);
         }
       }
+      final generation = raw['bundle_generation'];
       return _ManagedState(
         bundleRevision: raw['bundle_revision']?.toString() ?? '',
+        bundleGeneration: generation is int ? generation : 0,
         entries: entries,
       );
     } on Object {
@@ -207,6 +228,7 @@ class BundledSkillManager {
     final content = jsonEncode({
       'schema_version': 1,
       'bundle_revision': state.bundleRevision,
+      'bundle_generation': state.bundleGeneration,
       'skills': skillsJson,
     });
     _home.writeSecretBytesSync(statePath, utf8.encode(content));
@@ -235,11 +257,18 @@ class _ManagedEntry {
 }
 
 class _ManagedState {
-  _ManagedState({required this.bundleRevision, required this.entries});
+  _ManagedState({
+    required this.bundleRevision,
+    required this.entries,
+    this.bundleGeneration = 0,
+  });
 
   factory _ManagedState.empty() =>
       _ManagedState(bundleRevision: '', entries: <String, _ManagedEntry>{});
 
   String bundleRevision;
+
+  /// `0` means the state predates the generation field, so it is older.
+  int bundleGeneration;
   final Map<String, _ManagedEntry> entries;
 }
