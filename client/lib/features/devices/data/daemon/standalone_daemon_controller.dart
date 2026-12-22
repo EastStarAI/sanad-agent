@@ -20,7 +20,11 @@ class StandaloneDaemonController implements LocalDaemonController {
     this.bootstrapInstallerFactory,
     this.healthProvider,
     this.executableProbeTimeout = defaultExecutableProbeTimeout,
+    this.restartProbeDelays = LocalDaemonController.defaultRestartProbeDelays,
   });
+
+  /// Probe schedule used by [waitForDaemonRecovery]; tests shorten it.
+  final List<Duration> restartProbeDelays;
 
   /// Upper bound for a read-only probe of the installed executable. A legacy
   /// or damaged binary must never block pairing indefinitely.
@@ -294,28 +298,36 @@ class StandaloneDaemonController implements LocalDaemonController {
 
   @override
   Future<bool> restartDaemon() async {
-    final running = await isDaemonRunning();
-    if (running) {
-      try {
-        final uri = Uri.parse('${LocalDaemonController.defaultUrl}/restart').replace(
-          queryParameters: {
-            'timeout_seconds': LocalDaemonController.restartSafetyTimeout.inSeconds.toString(),
-          },
-        );
-        final response = await _gatewayClient.post(uri).timeout(LocalDaemonController.restartRequestTimeout);
-        if (response.statusCode == 200) {
-          // Wait for service to auto-restart via launchd/systemd KeepAlive
-          await Future<void>.delayed(const Duration(milliseconds: 1500));
-          if (await isDaemonRunning()) {
-            return true;
-          }
-        }
-      } catch (_) {}
+    if (!await isDaemonRunning()) return startDaemon();
+    if (!await requestDaemonRestart()) {
       // A failed safe restart must not fall back to an undeclared force kill.
       return false;
     }
+    // The supervised child exits and its supervisor starts a replacement;
+    // wait for it instead of probing once.
+    if (await waitForDaemonRecovery(delays: restartProbeDelays)) return true;
+    // An old executable or a stopped service may never bring it back: start
+    // the registered service once and wait again. Never retry in a loop.
+    if (!await startDaemon()) return false;
+    return waitForDaemonRecovery(delays: restartProbeDelays);
+  }
 
-    return startDaemon();
+  /// Posts the controlled restart and reports whether the Agent accepted it.
+  ///
+  /// Overridden in tests so the wait and the single fallback around it are the
+  /// behavior under test.
+  Future<bool> requestDaemonRestart() async {
+    try {
+      final uri = Uri.parse('${LocalDaemonController.defaultUrl}/restart').replace(
+        queryParameters: {
+          'timeout_seconds': LocalDaemonController.restartSafetyTimeout.inSeconds.toString(),
+        },
+      );
+      final response = await _gatewayClient.post(uri).timeout(LocalDaemonController.restartRequestTimeout);
+      return response.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
   }
 
   @override

@@ -195,9 +195,9 @@ class SourceDaemonController implements LocalDaemonController {
         );
         final response = await _gatewayClient.post(uri).timeout(LocalDaemonController.restartRequestTimeout);
         if (response.statusCode == 200) {
-          // Wait for supervisor or manual runner to restart it
-          await Future<void>.delayed(const Duration(milliseconds: 1500));
-          return await isDaemonRunning();
+          // The supervisor (or a manual runner) starts the replacement; wait
+          // for it instead of probing once.
+          return await waitForDaemonRecovery();
         }
       } catch (e) {
         _logger.severe('Failed to request remote restart: $e');
