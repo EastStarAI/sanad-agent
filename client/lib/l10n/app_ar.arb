@@ -1494,5 +1494,9 @@
   "notificationActionOpen": "فتح",
   "notificationActionAllowOnce": "السماح مرة واحدة",
   "notificationActionAllowSession": "السماح لهذه الجلسة",
-  "notificationActionDeny": "رفض"
+  "notificationActionDeny": "رفض",
+  "rightPanelTitle": "اللوحة",
+  "rightPanelOpenTooltip": "فتح اللوحة",
+  "rightPanelCloseTooltip": "إغلاق اللوحة",
+  "rightPanelCloseTabTooltip": "إغلاق التبويب"
 }

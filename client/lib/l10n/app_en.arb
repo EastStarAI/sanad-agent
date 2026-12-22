@@ -2701,5 +2701,9 @@
   "notificationActionOpen": "Open",
   "notificationActionAllowOnce": "Allow once",
   "notificationActionAllowSession": "Allow for this session",
-  "notificationActionDeny": "Deny"
+  "notificationActionDeny": "Deny",
+  "rightPanelTitle": "Panel",
+  "rightPanelOpenTooltip": "Open panel",
+  "rightPanelCloseTooltip": "Close panel",
+  "rightPanelCloseTabTooltip": "Close tab"
 }

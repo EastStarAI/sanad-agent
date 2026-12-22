@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_symbols_icons/symbols.dart';
@@ -12,6 +13,10 @@ import 'package:sanad_client/features/conversations/presentation/widgets/session
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/sidebar_composition.dart';
 import 'package:sanad_client/features/home/data/sidebar_preferences.dart';
 import 'package:sanad_client/features/home/presentation/widgets/workspace_shortcut_handler.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_widths.dart';
+import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_host.dart';
 import 'package:sanad_client/infrastructure/platform/window_manager_service.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/app_platform.dart';
@@ -23,11 +28,18 @@ class ConversationWorkspaceLayout extends StatefulWidget {
   final bool showChrome;
   final SidebarPreferences? sidebarPreferences;
 
+  /// Right panel state shared with the app bar action and the sheet. When
+  /// null the layout is exactly the pre-panel workspace.
+  final RightPanelController? rightPanelController;
+  final RightPanelTabRegistry? rightPanelTabRegistry;
+
   const ConversationWorkspaceLayout({
     super.key,
     required this.child,
     this.showChrome = true,
     this.sidebarPreferences,
+    this.rightPanelController,
+    this.rightPanelTabRegistry,
   });
 
   @override
@@ -52,6 +64,7 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
   @override
   void initState() {
     super.initState();
+    widget.rightPanelController?.addListener(_onRightPanelChanged);
     _sidebarPreferences =
         widget.sidebarPreferences ??
         (getIt.isRegistered<SharedPreferences>() ? SidebarPreferences(getIt<SharedPreferences>()) : null);
@@ -64,6 +77,44 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
           )
           .toDouble();
     }
+  }
+
+  @override
+  void didUpdateWidget(covariant ConversationWorkspaceLayout oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.rightPanelController != widget.rightPanelController) {
+      oldWidget.rightPanelController?.removeListener(_onRightPanelChanged);
+      widget.rightPanelController?.addListener(_onRightPanelChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.rightPanelController?.removeListener(_onRightPanelChanged);
+    super.dispose();
+  }
+
+  /// The panel's open state and tab set change the Row itself, so the layout
+  /// rebuilds on them; the panel body rebuilds through its own host.
+  void _onRightPanelChanged() {
+    if (mounted) setState(() {});
+  }
+
+  /// Docked width for this workspace, or null when the panel is closed or the
+  /// conversation would drop under its budget and the sheet presents instead.
+  double? _dockWidthFor(double maxWidth) {
+    final controller = widget.rightPanelController;
+    if (controller == null || !controller.isOpen) return null;
+    final pinnedWidth = _isPinned ? _sidebarWidth + _resizeHandleWidth : 0.0;
+    return RightPanelWidths.dockWidth(maxWidth - pinnedWidth);
+  }
+
+  /// Escape closes one level of the panel and never touches global
+  /// navigation: the active file tab first, otherwise the panel itself.
+  void _handleEscape() {
+    final controller = widget.rightPanelController;
+    if (controller == null || !controller.isOpen) return;
+    if (!controller.closeActiveFileTab()) controller.dismiss();
   }
 
   void togglePin() {
@@ -291,24 +342,39 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
       historyController: historyController,
       onToggleSidebar: togglePin,
       onNavigate: (destination) => navigate(destination, 'shortcut'),
-      child: Stack(
-        children: [
-          Row(
-            // A Row inside an RTL Directionality lays out its children from
-            // the right edge automatically, so the same child order works
-            // for both directions and keeps the conversation space reserved.
-            children: [
-              permanentSidebar,
-              Transform.translate(
-                offset: Offset(
-                  isRtl ? (isMacOS ? 8 : (_resizeHandleWidth / 2)) : (isMacOS ? -8 : -(_resizeHandleWidth / 2)),
-                  0,
-                ),
-                child: resizeHandle,
-              ),
-              Expanded(child: widget.child),
-            ],
-          ),
+      child: CallbackShortcuts(
+        bindings: <ShortcutActivator, VoidCallback>{
+          const SingleActivator(LogicalKeyboardKey.escape): _handleEscape,
+        },
+        child: Stack(
+          children: [
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final dockWidth = _dockWidthFor(constraints.maxWidth);
+                return Row(
+                  // A Row inside an RTL Directionality lays out its children from
+                  // the right edge automatically, so the same child order works
+                  // for both directions and keeps the conversation space reserved.
+                  children: [
+                    permanentSidebar,
+                    Transform.translate(
+                      offset: Offset(
+                        isRtl ? (isMacOS ? 8 : (_resizeHandleWidth / 2)) : (isMacOS ? -8 : -(_resizeHandleWidth / 2)),
+                        0,
+                      ),
+                      child: resizeHandle,
+                    ),
+                    Expanded(child: widget.child),
+                    if (dockWidth != null)
+                      RightPanelHost(
+                        width: dockWidth,
+                        controller: widget.rightPanelController!,
+                        registry: widget.rightPanelTabRegistry!,
+                      ),
+                  ],
+                );
+              },
+            ),
           if (!_isPinned)
             // Hover trigger area on the edge (16 pixels)
             Positioned(
@@ -368,7 +434,8 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
               ),
             ),
           ),
-        ],
+          ],
+        ),
       ),
     );
   }

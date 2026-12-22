@@ -43,6 +43,9 @@ import 'package:sanad_client/features/conversations/presentation/widgets/sidebar
 import 'package:sanad_client/features/home/presentation/widgets/conversation_workspace_layout.dart';
 import 'package:sanad_client/features/home/presentation/widgets/home_keyboard_dismiss_host.dart';
 import 'package:sanad_client/features/home/presentation/widgets/home_shell_scaffold.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
+import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_app_bar_action.dart';
 import 'package:sanad_client/features/notifications/presentation/notification_presence_reporter.dart';
 import 'package:sanad_client/features/home/presentation/widgets/sidebar_drawer.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
@@ -250,10 +253,14 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
   String? _skippedDeviceId;
   StreamSubscription<DeletedSessionIdentity>? _deletedSessionSubscription;
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
+  late final RightPanelController _rightPanelController;
+  late final RightPanelTabRegistry _rightPanelTabRegistry;
 
   @override
   void initState() {
     super.initState();
+    _rightPanelController = RightPanelController();
+    _rightPanelTabRegistry = RightPanelTabRegistry();
     _applyInitialSessionSelection();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -274,6 +281,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
   @override
   void dispose() {
     unawaited(_deletedSessionSubscription?.cancel());
+    _rightPanelController.dispose();
     super.dispose();
   }
 
@@ -524,6 +532,21 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
 
   @override
   Widget build(BuildContext context) {
+    // The panel's state is per device and conversation: binding during build
+    // silently resets it when either changes, before the subtree rebuilds.
+    final activeDeviceId = context.select<DeviceCubit, String?>(
+      (cubit) => switch (cubit.state) {
+        DeviceActive(:final activeAgent) => activeAgent.id,
+        _ => null,
+      },
+    );
+    final conversationId =
+        context.select<SessionMessagesCubit, String?>(
+          (cubit) => cubit.state.activeSessionId ?? cubit.state.requestedSessionId,
+        ) ??
+        context.select<SessionCubit, String?>((cubit) => cubit.state.selectedSession?.id);
+    _rightPanelController.bind(deviceId: activeDeviceId, sessionId: conversationId);
+
     return BlocListener<SessionCubit, SessionState>(
       listenWhen: (previous, current) {
         final previousSession = previous.selectedSession;
@@ -588,9 +611,20 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
                 final deviceContent = widget.deviceContent;
                 final content = isDesktop
                     ? ConversationWorkspaceLayout(
-                        child: deviceContent ?? const _MainContent(isMobile: false),
+                        rightPanelController: _rightPanelController,
+                        rightPanelTabRegistry: _rightPanelTabRegistry,
+                        child:
+                            deviceContent ??
+                            _MainContent(
+                              isMobile: false,
+                              rightPanelController: _rightPanelController,
+                            ),
                       )
-                    : (deviceContent ?? const _MainContent(isMobile: true));
+                    : (deviceContent ??
+                          _MainContent(
+                            isMobile: true,
+                            rightPanelController: _rightPanelController,
+                          ));
                 return SchedulesChromeScope(
                   child: HomeKeyboardDismissHost(
                     hasDeviceContent: deviceContent != null,
@@ -723,8 +757,9 @@ class _ProviderSetupGate extends StatelessWidget {
 
 class _MainContent extends StatelessWidget {
   final bool isMobile;
+  final RightPanelController? rightPanelController;
 
-  const _MainContent({required this.isMobile});
+  const _MainContent({required this.isMobile, this.rightPanelController});
 
   @override
   Widget build(BuildContext context) {
@@ -764,6 +799,9 @@ class _MainContent extends StatelessWidget {
                           device: activeDevice,
                           isMobile: isMobile,
                           onMenuPressed: isMobile ? () => Scaffold.of(context).openDrawer() : null,
+                          trailingAction: rightPanelController == null
+                              ? null
+                              : RightPanelAppBarAction(controller: rightPanelController!),
                         ),
                       ),
                   ],
