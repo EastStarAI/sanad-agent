@@ -90,15 +90,16 @@ void main() {
           providerInstanceId: 'inst-a',
           requestsPerMinute: 0,
           limiter: limiterB,
-          cancelToken: cancel.future,
+          cancelToken: () => cancel.future,
           onRateLimited:
               ({
                 required String providerInstanceId,
                 required Duration retryAfter,
                 int? limit,
                 DateTime? usageHoldUntil,
-              }) async {
+              }) {
                 notices.add((retryAfter: retryAfter, limit: limit));
+                return true;
               },
         );
 
@@ -159,7 +160,7 @@ void main() {
         providerInstanceId: 'inst-a',
         requestsPerMinute: 0,
         limiter: limiter,
-        cancelToken: cancel.future,
+        cancelToken: () => cancel.future,
       );
 
       final future = wrapped.generateStream(const []).toList();

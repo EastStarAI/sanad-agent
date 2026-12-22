@@ -25,6 +25,18 @@ has immutable ownership composed from session, work item, run id, and generation
 In-memory busy, queue, and cancellation maps are projections; durable work state
 owns admission and restart recovery.
 
+A provider-admission wait receives its turn owner (work item, run, generation)
+from the caller and parks only that exact owner, and only while it is `running`
+or `resuming`, in one transaction before anything is published. When the wait
+ends, only the same owner in `waiting` is woken, and the resuming notice is
+published after that commit; any refusal cancels the request before a provider
+call, so a stop, a newer generation, or a replaced run is never adopted by an
+older wait. A request without a turn owner (every compaction summary today)
+still waits on the same limiter but never parks, wakes, claims a turn, or writes
+a turn notice; compaction identity is owned by plan 619. Cancellation is read
+per wait rather than captured once, so a later wait in the same turn observes
+the provider change that targets it.
+
 `SessionQueueCoordinator` manages FIFO and route rewrites.
 `SessionTurnExecutor` binds stream callbacks to an active run and delegates model
 execution to `AgentRunner`; its `TurnEventPublisher` publishes that run's live
