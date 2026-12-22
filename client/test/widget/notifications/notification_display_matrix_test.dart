@@ -43,8 +43,7 @@ class _FakeAdapter implements NotificationPlatformAdapter {
   @override
   Future<void> initialize({
     NotificationPlatformResponseCallback? onResponse,
-    Map<NotificationActionIntent, String> approvalActionLabels =
-        const <NotificationActionIntent, String>{},
+    Map<NotificationActionIntent, String> approvalActionLabels = const <NotificationActionIntent, String>{},
     Map<NotificationKind, String> kindLabels = const <NotificationKind, String>{},
   }) async {
     initialized = true;
@@ -72,7 +71,6 @@ class _FakeAdapter implements NotificationPlatformAdapter {
     return true;
   }
 
-
   @override
   Future<bool> openSystemSettings() async => false;
 
@@ -86,7 +84,8 @@ NotificationActionRouter _idleActionRouter(DateTime Function() clock) {
   return NotificationActionRouter(
     readPendingAsk: (String sessionId) => null,
     openSession: (payload) async {},
-    respondToAsk: (DeviceSuspendedRequest request, NotificationActionIntent intent, NotificationPayload payload) async {},
+    respondToAsk:
+        (DeviceSuspendedRequest request, NotificationActionIntent intent, NotificationPayload payload) async {},
     clock: clock,
   );
 }
@@ -116,6 +115,7 @@ Map<String, dynamic> _ask({
     'session_id': sessionId,
     'request_id': requestId,
     'payload': <String, dynamic>{
+      'event_id': eventId,
       'kind': kind,
       'urgency': 'high',
       'title': 'Approve the command?',
@@ -397,7 +397,7 @@ void main() {
     testWidgets('withdraws an ask notification on canonical notification.withdraw', (tester) async {
       await mount(tester);
       await service.handleEvent(_permissionRequest());
-      final decision = await service.handleEvent(_ask());
+      final decision = await service.handleEvent(_ask(eventId: 'ask-1'));
       expect(decision!.outcome.name, 'display');
       final presentedId = adapter.shown.single.id;
 
@@ -423,8 +423,51 @@ void main() {
       expect(adapter.cancelled, <int>[presentedId]);
     });
 
-    testWidgets('an approval pressed on the notification reaches the ask responder',
-        (tester) async {
+    testWidgets('a withdrawal for another ask never cancels the newer ask of the session', (tester) async {
+      await mount(tester);
+      await service.handleEvent(_permissionRequest());
+      final first = await service.handleEvent(_ask(eventId: 'ask-1'));
+      expect(first!.outcome.name, 'display');
+      final second = await service.handleEvent(_ask(eventId: 'ask-2'));
+      expect(second!.outcome.name, 'display');
+      final newerId = adapter.shown.last.id;
+
+      await service.handleEvent(<String, dynamic>{
+        'type': 'device_event',
+        'event': 'notification.withdraw',
+        'event_id': 'evt-withdraw-stale',
+        'session_id': 's1',
+        'payload': <String, dynamic>{
+          'notification': <String, dynamic>{
+            'instruction': 'withdraw',
+            'event_id': 'ask-1',
+            'request_id': 'r1',
+            'kind': 'permission_request',
+            'reason': 'resolved',
+          },
+        },
+      });
+      expect(adapter.cancelled, isEmpty, reason: 'the stale id names an older ask');
+
+      await service.handleEvent(<String, dynamic>{
+        'type': 'device_event',
+        'event': 'notification.withdraw',
+        'event_id': 'evt-withdraw-current',
+        'session_id': 's1',
+        'payload': <String, dynamic>{
+          'notification': <String, dynamic>{
+            'instruction': 'withdraw',
+            'event_id': 'ask-2',
+            'request_id': 'r1',
+            'kind': 'permission_request',
+            'reason': 'resolved',
+          },
+        },
+      });
+      expect(adapter.cancelled, <int>[newerId]);
+    });
+
+    testWidgets('an approval pressed on the notification reaches the ask responder', (tester) async {
       await mount(tester);
       // The action path is wired exactly as the bridge wires it: the router
       // answers through the pending ask, never from the notification payload.
@@ -523,14 +566,19 @@ void main() {
   group('per-device urgency ceiling on a real dispatch', () {
     testWidgets('a lowered kind reaches the platform at the ceiling, not the Agent value', (tester) async {
       await mount(tester);
-      preferences = const NotificationPreferences()
-          .withKindUrgency(NotificationKind.permissionRequest, NotificationUrgency.normal);
+      preferences = const NotificationPreferences().withKindUrgency(
+        NotificationKind.permissionRequest,
+        NotificationUrgency.normal,
+      );
 
       final decision = await service.handleEvent(_ask());
 
       expect(decision!.shouldDisplay, isTrue);
-      expect(adapter.shown.single.urgency, NotificationUrgency.normal,
-          reason: 'the device ceiling is applied where every route converges');
+      expect(
+        adapter.shown.single.urgency,
+        NotificationUrgency.normal,
+        reason: 'the device ceiling is applied where every route converges',
+      );
     });
 
     testWidgets('an untouched kind keeps the Agent urgency', (tester) async {
@@ -591,8 +639,7 @@ void main() {
 
       final decision = await service.raiseTestNotification(title: 'Test title', body: 'Test body');
 
-      expect(decision!.shouldDisplay, isTrue,
-          reason: 'the user asked for this notification right now');
+      expect(decision!.shouldDisplay, isTrue, reason: 'the user asked for this notification right now');
       expect(adapter.shown, hasLength(1));
     });
 
@@ -603,8 +650,11 @@ void main() {
       final decision = await service.raiseTestNotification(title: 'Test title', body: 'Test body');
 
       expect(decision!.outcome, NotificationDisplayOutcome.presentationFailed);
-      expect(decision.shouldDisplay, isFalse,
-          reason: 'the settings allowed it and the platform still refused, so nothing was shown');
+      expect(
+        decision.shouldDisplay,
+        isFalse,
+        reason: 'the settings allowed it and the platform still refused, so nothing was shown',
+      );
       expect(adapter.shown, isEmpty);
       expect(service.presentedCount, 0, reason: 'a failed call is not a presented notification');
     });

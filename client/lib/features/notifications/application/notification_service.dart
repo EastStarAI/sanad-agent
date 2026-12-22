@@ -59,25 +59,23 @@ class NotificationService {
     NotificationQuietWindow? quietWindow,
     EventDeduplicator? deduplicator,
     DateTime Function()? clock,
-  })  : _adapter = adapter,
-        _eventStreams = eventStreams,
-        _copyResolver = copyResolver,
-        _readPreferences = readPreferences,
-        _readPermission = readPermission,
-        _readPresence = readPresence,
-        _actionRouter = actionRouter,
-        _readApprovalActionLabels = readApprovalActionLabels ?? _noApprovalLabels,
-        _readKindLabels = readKindLabels ?? _noKindLabels,
-        _askRegistry = askRegistry ?? NotificationAskRegistry(),
-        _quietWindow = quietWindow ?? NotificationQuietWindow(),
-        _deduplicator = deduplicator ?? EventDeduplicator(maxEntries: 512),
-        _clock = clock ?? DateTime.now;
+  }) : _adapter = adapter,
+       _eventStreams = eventStreams,
+       _copyResolver = copyResolver,
+       _readPreferences = readPreferences,
+       _readPermission = readPermission,
+       _readPresence = readPresence,
+       _actionRouter = actionRouter,
+       _readApprovalActionLabels = readApprovalActionLabels ?? _noApprovalLabels,
+       _readKindLabels = readKindLabels ?? _noKindLabels,
+       _askRegistry = askRegistry ?? NotificationAskRegistry(),
+       _quietWindow = quietWindow ?? NotificationQuietWindow(),
+       _deduplicator = deduplicator ?? EventDeduplicator(maxEntries: 512),
+       _clock = clock ?? DateTime.now;
 
-  static Map<NotificationActionIntent, String> _noApprovalLabels() =>
-      const <NotificationActionIntent, String>{};
+  static Map<NotificationActionIntent, String> _noApprovalLabels() => const <NotificationActionIntent, String>{};
 
   static Map<NotificationKind, String> _noKindLabels() => const <NotificationKind, String>{};
-
 
   final NotificationPlatformAdapter _adapter;
   final List<Stream<Map<String, dynamic>>> _eventStreams;
@@ -102,6 +100,7 @@ class NotificationService {
   final DateTime Function() _clock;
   final List<StreamSubscription<Map<String, dynamic>>> _subscriptions = [];
   final Set<String> _presented = <String>{};
+  final Map<String, String> _presentedEventIds = <String, String>{};
 
   /// The identity `session_id` of the user's test notification.
   ///
@@ -167,10 +166,12 @@ class NotificationService {
       _logger.warning('notification permission could not be published', error, stack);
     }
     for (final stream in _eventStreams) {
-      _subscriptions.add(stream.listen(
-        (event) => unawaited(handleEvent(event)),
-        onError: (Object error) => _logger.warning('notification event stream error', error),
-      ));
+      _subscriptions.add(
+        stream.listen(
+          (event) => unawaited(handleEvent(event)),
+          onError: (Object error) => _logger.warning('notification event stream error', error),
+        ),
+      );
     }
     _coldStartOutcome = await _adoptColdStartInteraction();
     _logger.info(
@@ -236,7 +237,9 @@ class NotificationService {
 
     if (event['event'] == NotificationPayload.withdrawEventName) {
       final sessionId = _withdrawSessionId(event);
-      if (sessionId != null) await _withdrawAsk(sessionId);
+      if (sessionId != null) {
+        await _withdrawAsk(sessionId, eventId: _withdrawEventId(event));
+      }
       return null;
     }
 
@@ -270,12 +273,11 @@ class NotificationService {
   /// for a notification nobody saw.
   NotificationDisplayDecision _presentationFailure(
     NotificationDisplayDecision decided,
-  ) =>
-      NotificationDisplayDecision(
-        NotificationDisplayOutcome.presentationFailed,
-        kind: decided.kind,
-        sessionId: decided.sessionId,
-      );
+  ) => NotificationDisplayDecision(
+    NotificationDisplayOutcome.presentationFailed,
+    kind: decided.kind,
+    sessionId: decided.sessionId,
+  );
 
   /// Presents [payload], returning whether the platform accepted the call.
   ///
@@ -312,6 +314,9 @@ class NotificationService {
     try {
       await _adapter.show(request);
       _presented.add(payload.collapseKey);
+      if (payload.eventId.isNotEmpty) {
+        _presentedEventIds[payload.collapseKey] = payload.eventId;
+      }
       _logger.info('raised ${payload.kind.wire} notification');
       return true;
     } catch (error, stack) {
@@ -424,23 +429,45 @@ class NotificationService {
     return null;
   }
 
-  /// Withdraws every ask notification of [sessionId] once the ask is resolved.
+  /// The ask identity carried by a withdrawal's notification block.
+  ///
+  /// Matches the block `event_id` a dispatch carries (the Agent's derived
+  /// ask id), never the per-instruction envelope id. An older withdrawal that
+  /// carries no block id leaves it null so cancellation falls back to the
+  /// session prefix.
+  static String? _withdrawEventId(Map<String, dynamic> event) {
+    final payload = event['payload'];
+    if (payload is! Map) return null;
+    final block = payload['notification'];
+    if (block is! Map) return null;
+    final id = block['event_id']?.toString().trim();
+    return id == null || id.isEmpty ? null : id;
+  }
+
+  /// Withdraws ask notifications of [sessionId] once the ask is resolved.
   ///
   /// An ask is notified as either kind (a permission request or a user
   /// question), and each kind has its own collapse identity, so the session
-  /// prefix withdraws whichever one was shown. A platform without package
-  /// identity (unpackaged Windows) cannot cancel a presented toast; the call is
-  /// still made so a packaged build withdraws it, and the stale interaction is
-  /// rejected separately.
-  Future<void> _withdrawAsk(String sessionId) async {
+  /// prefix withdraws whichever one was shown. When the withdrawal names an
+  /// ask identity, only the presented notification with that identity is
+  /// cancelled, so a stale withdrawal cannot close a newer ask of the same
+  /// session. A platform without package identity (unpackaged Windows) cannot
+  /// cancel a presented toast; the call is still made so a packaged build
+  /// withdraws it, and the stale interaction is rejected separately.
+  Future<void> _withdrawAsk(String sessionId, {String? eventId}) async {
     final prefix = 'ask\u0000$sessionId\u0000';
     final keys = _presented.where((key) {
       if (!key.startsWith(prefix)) return false;
       final kind = NotificationKind.fromWire(key.substring(prefix.length));
-      return kind == NotificationKind.permissionRequest || kind == NotificationKind.userQuestion;
+      if (kind != NotificationKind.permissionRequest && kind != NotificationKind.userQuestion) {
+        return false;
+      }
+      if (eventId == null) return true;
+      return _presentedEventIds[key] == eventId;
     }).toList();
     for (final key in keys) {
       _presented.remove(key);
+      _presentedEventIds.remove(key);
       try {
         await _adapter.cancel(NotificationCollapseKey.notificationId(key));
         _logger.fine('withdrew resolved ask notification');
@@ -496,6 +523,7 @@ class NotificationService {
     }
     _subscriptions.clear();
     _presented.clear();
+    _presentedEventIds.clear();
     _askRegistry.clear();
     _quietWindow.clear();
   }
