@@ -686,7 +686,11 @@ The documentation row deliberately runs before the asset row and matches
 `none`. A requested driver-mode change (the running pair has no
 `lib/driver_main.dart` Client) also selects `stop + run`. The start commit is the
 `source_commit` recorded in the launcher lease at launch; a lease that predates
-that field yields a note and inspects the working tree only.
+that field yields a note and inspects the working tree only. A proved-healthy
+Agent restart never moves `source_commit`: it writes the restart sidecar below,
+which only `status` and `inventory` report, because the running Client may not
+have loaded that range yet and no fingerprint covers a committed change it never
+applied.
 
 After a successful `apply`, the command records a per-path content snapshot in
 `<runtime directory>/apply-baseline.json`: the repository-relative path of every
@@ -735,7 +739,18 @@ artifact, and with no prepared artifact at all every command asks for `setup`.
 product version (`Runtime version:`) from the Client pubspec. When the launcher
 lease records a commit that value wins; a lease that predates the field, or no
 lease at all, falls back to the worktree `HEAD`, so the line always names a commit
-instead of a placeholder.
+instead of a placeholder. A proved-healthy Agent restart wins over the lease:
+the restart command reads the worktree `HEAD` just before it sends the restart
+request and, once the replacement is proved healthy, writes
+`dev/runtime-restart-source-<agent port>.json` beside the lease with the launcher
+id, runtime nonce, and commit. Only the restart command writes that sidecar, so
+the lease is never rewritten and no launcher write can be lost. `status` and
+`inventory` report its commit only while both identities still match the live
+lease; a leftover file from another launcher is ignored, and the file is deleted
+wherever the lease is deleted. The read-before-request leaves a small window: a
+checkout between that read and the supervisor spawning the child can make the
+recorded commit differ from the child's actual source. That window is accepted
+rather than closed with another lock.
 
 ### `sanad-dev inventory` is one read-only view
 
@@ -901,6 +916,11 @@ A `pull_request` object carries `number`, `state` (`OPEN`, `CLOSED`, `MERGED`),
 `skipped`, or `missing`; `upstream_state` is `none`, `tracking`, or `gone`;
 `removal` is `safe` or `keep`; `pull_request_lookup` is `not_requested`, `ok`,
 `unavailable`, or `timeout`.
+
+The `source_commit` of a runtime row is the reported commit: the restart
+sidecar's commit when its launcher id and runtime nonce match the lease,
+otherwise the lease's launch commit (or the worktree `HEAD` when neither is
+recorded).
 
 The document is stable: a key is added rather than renamed or removed, and the
 `class`, `state`, `kind`, and `removal` values are the lowercase names used by

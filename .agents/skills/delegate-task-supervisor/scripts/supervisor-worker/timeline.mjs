@@ -19,6 +19,7 @@ import {
 import { basename, dirname } from 'node:path';
 
 import { retryAfterMs } from '../supervisor-retry.mjs';
+import { WAIT_RESCAN_MS } from '../supervisor-core.mjs';
 
 export function createTimelineObserver(ctx) {
   // One processed timeline record. Local tasks tail an artifact file and remote
@@ -205,7 +206,15 @@ export function createTimelineObserver(ctx) {
           readAvailable();
         }
       });
-      ctx.timelineWatchers.set(task.id, watcher);
+      // A dropped event must not stall the turn: rescan beside the watcher and
+      // clear the timer whenever the watcher is closed at task exit.
+      const rescan = setInterval(readAvailable, WAIT_RESCAN_MS).unref();
+      ctx.timelineWatchers.set(task.id, {
+        close() {
+          clearInterval(rescan);
+          watcher.close();
+        },
+      });
     } catch {
       // If watching fails, fall back
     }
