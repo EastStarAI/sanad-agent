@@ -20,6 +20,7 @@ TestAdmissionLedger admissionLedger(
   int costCores = 1,
   int costMemory = admissionGib,
   int costConcurrency = 1,
+  int? pressure,
   TestAdmissionRetry retry = const TestAdmissionRetry(
     attempts: 1,
     delay: Duration.zero,
@@ -35,6 +36,7 @@ TestAdmissionLedger admissionLedger(
     loadAverage: load,
     freeMemoryBytes: free,
     totalMemoryBytes: total,
+    memoryPressureLevel: pressure,
   ),
   costTable: TestAdmissionCostTable(
     costs: {

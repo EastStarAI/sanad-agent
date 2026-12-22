@@ -5,9 +5,14 @@ import 'package:test/test.dart';
 import 'package:sanad_dev/src/runtime/ownership/runtime_ownership.dart';
 
 void main() {
-  RuntimeLauncherRecord record(String home) => RuntimeLauncherRecord(
-    launcherId: 'launcher-1',
-    runtimeNonce: 'nonce-1',
+  RuntimeLauncherRecord record(
+    String home, {
+    String sourceCommit = '',
+    String launcherId = 'launcher-1',
+    String runtimeNonce = 'nonce-1',
+  }) => RuntimeLauncherRecord(
+    launcherId: launcherId,
+    runtimeNonce: runtimeNonce,
     launcherPid: 901,
     launcherProcessIdentity: 'started-at-and-command',
     workspaceHash: 'abcdef12',
@@ -19,6 +24,7 @@ void main() {
     vmServicePorts: const [51091],
     status: 'running',
     updatedAt: DateTime.utc(2026, 7, 29),
+    sourceCommit: sourceCommit,
   );
 
   test(
@@ -132,6 +138,96 @@ void main() {
     expect(validate(running: false), contains('stale'));
     expect(validate(identity: 'reused-pid'), contains('PID was reused'));
     expect(validate(nonce: 'wrong'), contains('nonce'));
+  });
+
+  group('restart source commit', () {
+    test('a matching restart record reports its commit', () async {
+      final home = await Directory.systemTemp.createTemp('sanad-restart-home');
+      addTearDown(() => home.delete(recursive: true));
+      final lease = record(home.path, sourceCommit: 'aaaa1111');
+      await writeRuntimeLauncherRecord(lease);
+
+      await recordRestartedAgentSourceCommit(
+        record: lease,
+        commit: 'bbbb2222',
+        restartHealthy: true,
+      );
+
+      expect(await readReportedRuntimeSourceCommit(lease), 'bbbb2222');
+    });
+
+    test(
+      'a missing record or another launcher reports the launch commit',
+      () async {
+        final home = await Directory.systemTemp.createTemp(
+          'sanad-restart-home',
+        );
+        addTearDown(() => home.delete(recursive: true));
+        final lease = record(home.path, sourceCommit: 'aaaa1111');
+
+        expect(await readReportedRuntimeSourceCommit(lease), 'aaaa1111');
+
+        await recordRestartedAgentSourceCommit(
+          record: record(
+            home.path,
+            sourceCommit: 'aaaa1111',
+            launcherId: 'launcher-2',
+            runtimeNonce: 'nonce-2',
+          ),
+          commit: 'bbbb2222',
+          restartHealthy: true,
+        );
+
+        expect(await readReportedRuntimeSourceCommit(lease), 'aaaa1111');
+      },
+    );
+
+    test('a failed restart writes nothing and keeps the lease', () async {
+      final home = await Directory.systemTemp.createTemp('sanad-restart-home');
+      addTearDown(() => home.delete(recursive: true));
+      final lease = record(home.path, sourceCommit: 'aaaa1111');
+      await writeRuntimeLauncherRecord(lease);
+      final leaseBytes = await File(
+        runtimeLauncherRecordPath(home.path, 58091),
+      ).readAsBytes();
+
+      await recordRestartedAgentSourceCommit(
+        record: lease,
+        commit: 'bbbb2222',
+        restartHealthy: false,
+      );
+
+      expect(
+        File(runtimeRestartSourceCommitPath(home.path, 58091)).existsSync(),
+        isFalse,
+      );
+      expect(
+        await File(runtimeLauncherRecordPath(home.path, 58091)).readAsBytes(),
+        leaseBytes,
+      );
+    });
+
+    test('a healthy restart never rewrites the lease', () async {
+      final home = await Directory.systemTemp.createTemp('sanad-restart-home');
+      addTearDown(() => home.delete(recursive: true));
+      final lease = record(home.path, sourceCommit: 'aaaa1111');
+      await writeRuntimeLauncherRecord(lease);
+      final leaseBytes = await File(
+        runtimeLauncherRecordPath(home.path, 58091),
+      ).readAsBytes();
+
+      await recordRestartedAgentSourceCommit(
+        record: lease,
+        commit: 'bbbb2222',
+        restartHealthy: true,
+      );
+
+      expect(
+        await File(runtimeLauncherRecordPath(home.path, 58091)).readAsBytes(),
+        leaseBytes,
+      );
+      expect(await readReportedRuntimeSourceCommit(lease), 'bbbb2222');
+    });
   });
 
   test(
