@@ -90,6 +90,7 @@ void main() {
               'accessTokenRef': accessRef,
               'refreshTokenRef': refreshRef,
               'grantedScopes': ['vso.work'],
+              'resourceIndicatorsSupported': true,
               'tokenExpiry': '2027-01-01T00:00:00.000Z',
             },
             'toolSelection': {
@@ -456,6 +457,7 @@ void main() {
     final server = (document['mcpServers'] as Map)['azure-devops'] as Map;
     final oauth = server['oauth'] as Map;
     expect(oauth['grantedScopes'], ['vso.work']);
+    expect(oauth['resourceIndicatorsSupported'], isTrue);
     expect(oauth['tokenExpiry'], '2027-01-01T00:00:00.000Z');
     expect(oauth['accessTokenRef'], accessRef);
     expect(server['disabledTools'], ['wit_delete', 'wit_create']);

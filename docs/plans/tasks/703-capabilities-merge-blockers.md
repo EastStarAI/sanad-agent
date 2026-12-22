@@ -87,9 +87,9 @@ OAuth or connector decision.
       callback is interpreted.
 
 ### G6 — Partial save keeps the RFC 8707 decision
-- [ ] Red test first: a partial save of a connector whose stored document says
+- [x] Red test first: a partial save of a connector whose stored document says
       `resourceIndicatorsSupported: true` keeps it.
-- [ ] `workspace_mcp_coordinator.dart` preserves it like the other daemon-owned
+- [x] `workspace_mcp_coordinator.dart` preserves it like the other daemon-owned
       OAuth fields.
 
 ### G7 — Merge and verification
