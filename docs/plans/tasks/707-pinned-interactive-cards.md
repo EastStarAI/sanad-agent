@@ -30,7 +30,7 @@ The owner saw the live result and replaced the fixed tray above the composer: ca
 - Route new-card appearance through `BrainActivityView`'s existing `_reveal.scheduleFollowAfterFrame()` / `StreamRevealTimelineController` follow path (card 262, no second path) and treat the pending cards box as `latestEventBox` when present.
 - Update `BrainActivityView`'s `waitingIndicator` selector to match any pending request tool name instead of only the first.
 - Keep `ClarifyingQuestionCard`, `PermissionRequestCard`, and `SecretRequestCard` texts, buttons, and keyboard shortcuts unchanged; they take desktop focus only when no other widget owns it so a new card never steals focus from the composer, and the cards container is a semantics live region so a new card is announced.
-- Leave the Agent untouched; ceiling 160 net production lines.
+- Leave the Agent untouched; ceiling 210 net production lines (raised from 160 in round 3 to keep the review's draft-retention, focus, and live-region safety repairs).
 
 ## Gates
 
@@ -59,7 +59,14 @@ The owner saw the live result and replaced the fixed tray above the composer: ca
 - [x] Rename `PinnedInteractiveCards` / `pinned_*` symbols and keys to `PendingInteractiveCards` / `pending_*`.
 - [x] Route new-card appearance and opening alignment through the existing card 262 follow path (`_reveal.scheduleFollowAfterFrame()` / `latestEventBox`).
 - [x] Update tests for scrolling away, scrolling back, staying last after a newer message, following only when at the end, opening a conversation with a waiting card, tall card on a phone, focus/digit guard, live-region announcement, Arabic RTL, and reconnect dedupe.
-- [x] Update owning docs (`client/lib/features/conversations/presentation/AGENTS.md`, `docs/technical/execution_trust_and_permission_authority.md`); net production diff `+173` vs `main` (`+181` before round 2, noting round-1 review `0acd601e5` added focus/announcement guards).
+- [x] Update owning docs (`client/lib/features/conversations/presentation/AGENTS.md`, `docs/technical/execution_trust_and_permission_authority.md`); net production diff `+173` vs `main` (`+181` before round 2, `+207` after review `ca1ba11d`).
+
+### G5 — Round 3: review closure (follow growth/resolve & session isolation)
+- [x] Raise ceiling to 210 net production lines in this task file and keep total `client/lib` Dart net diff <= 210 (`+205`).
+- [x] Filter pending cards by the presented `widget.sessionId` and key card state/item by `sessionId:requestId` so A→B with the same `requestId` shows zero stale card or draft, not for one frame.
+- [x] Guard `_requestMissingSavedAnchor()` when `_hasPendingCards` is true so a waiting card wins initial opening without overwriting the saved reading anchor.
+- [x] Add tests: running answer + Deny expand + resolve (at tail and while reading higher up), waiting card wins over saved older anchor without overwriting it, waiting fork, and A→B switch with both waiting and same `requestId`.
+- [x] Merge `main`, run affected tests, analyzer, and landing checks, and commit locally.
 
 ## Acceptance Criteria
 - [x] Composer input and Send stay visible and usable with a question, permission, or secret card pending.

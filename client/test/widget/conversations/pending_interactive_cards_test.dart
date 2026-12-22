@@ -50,9 +50,9 @@ void main() {
   late DeviceConfig agent;
   late StreamController<List<CanonicalEvent>> messagesController;
 
-  DeviceSuspendedRequest permissionRequest({String id = 'perm-1', DateTime? createdAt}) => DeviceSuspendedRequest(
+  DeviceSuspendedRequest permissionRequest({String id = 'perm-1', String sessionId = 'session-1', DateTime? createdAt}) => DeviceSuspendedRequest(
     requestId: id,
-    sessionId: 'session-1',
+    sessionId: sessionId,
     toolName: 'shell_execute',
     permissionClass: 'shell_execution',
     scope: 'once',
@@ -85,10 +85,10 @@ void main() {
     createdAt: createdAt,
   );
 
-  DeviceSuspendedRequest secretRequest({String id = 'sec-1', DateTime? createdAt, int fieldCount = 1}) =>
+  DeviceSuspendedRequest secretRequest({String id = 'sec-1', String sessionId = 'session-1', DateTime? createdAt, int fieldCount = 1}) =>
       DeviceSuspendedRequest(
         requestId: id,
-        sessionId: 'session-1',
+        sessionId: sessionId,
         toolName: DeviceSuspendedRequest.secretRequestToolName,
         permissionClass: 'secret_request',
         scope: 'once',
@@ -161,6 +161,9 @@ void main() {
     WidgetTester tester, {
     required List<CanonicalEvent> initialMessages,
     List<DeviceSuspendedRequest> pending = const [],
+    String sessionId = 'session-1',
+    String? initialViewportAnchorEventId,
+    ValueChanged<String>? onViewportAnchorChanged,
     Locale locale = const Locale('en'),
     Size size = const Size(1280, 800),
     bool followLatestOnOpen = false,
@@ -175,7 +178,7 @@ void main() {
 
     sessionMessagesCubit.emitState(
       SessionMessagesState(
-        activeSessionId: 'session-1',
+        activeSessionId: sessionId,
         messages: initialMessages,
         nextMessageProviderId: 'p1',
         nextMessageModel: 'm1',
@@ -192,9 +195,11 @@ void main() {
       conversationInputCubit: inputCubit,
       capabilities: capabilities,
       child: BrainActivityView(
-        sessionId: 'session-1',
+        sessionId: sessionId,
         visualState: ConversationVisualState.activeSession,
         followLatestOnOpen: followLatestOnOpen,
+        initialViewportAnchorEventId: initialViewportAnchorEventId,
+        onViewportAnchorChanged: onViewportAnchorChanged,
         messagesStream: messagesController.stream,
         initialMessages: initialMessages,
         onSendMessage: (text, {intent = MessageDeliveryIntent.auto, sendStamp}) => onSendMessage?.call(text),
@@ -570,5 +575,175 @@ void main() {
     expect(find.byKey(const ValueKey('pending_card:perm-1')), findsOneWidget);
     expect(find.byKey(const ValueKey('pending_card:ask-1')), findsOneWidget);
     expect(find.byKey(const ValueKey('pending_card:sec-1')), findsOneWidget);
+  });
+
+  testWidgets('follows running answer, Deny expansion, and resolution at tail, never jumps while scrolled up', (
+    tester,
+  ) async {
+    Future<void> settleFrames() async {
+      for (var i = 0; i < 60; i++) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+    }
+
+    final base = longMessages();
+    final running = CanonicalEvent(
+      id: 'ans-run',
+      kind: EventKind.finalAnswer,
+      status: EventStatus.running,
+      timestamp: DateTime.utc(2026, 12, 22, 11),
+      sessionId: 'session-1',
+      text: 'Streaming chunk 1',
+    );
+    final req = permissionRequest(id: 'perm-grow');
+    await pumpView(tester, initialMessages: [...base, running], pending: [req], followLatestOnOpen: true, size: const Size(800, 600));
+    await settleFrames();
+    final controller = tester.widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll'))).controller!;
+    final composerTop = tester.getTopLeft(find.byKey(const Key('chat_input'))).dy;
+
+    messagesController.add([...base, running.copyWith(text: 'Streaming chunk 1\nStreaming chunk 2\nStreaming chunk 3')]);
+    await settleFrames();
+    expect(tester.getBottomLeft(find.byKey(const ValueKey('pending_card:perm-grow'))).dy, lessThan(composerTop));
+
+    await tester.tap(find.byKey(const ValueKey('permission_option_deny')));
+    await settleFrames();
+    expect(find.byKey(const ValueKey('permission_deny_comment_input')), findsOneWidget);
+    expect(tester.getBottomLeft(find.byKey(const ValueKey('pending_card:perm-grow'))).dy, lessThan(composerTop));
+    expect(controller.offset, moreOrLessEquals(controller.position.maxScrollExtent, epsilon: 2));
+
+    await tester.runAsync(() async {
+      final done = inputCubit.stream.firstWhere((s) => s.effectivePendingSuspendedRequests.isEmpty);
+      sessionMessagesCubit.emitState(sessionMessagesCubit.state.copyWith(clearPendingSuspendedRequest: true));
+      await done;
+    });
+    await settleFrames();
+    expect(find.byKey(const ValueKey('pending_card:perm-grow')), findsNothing);
+    expect(controller.offset, moreOrLessEquals(controller.position.maxScrollExtent, epsilon: 2));
+
+    // Repeat while reading higher up: offset must not move.
+    final req2 = permissionRequest(id: 'perm-above');
+    await tester.runAsync(() async {
+      final shown = inputCubit.stream.firstWhere((s) => s.effectivePendingSuspendedRequests.isNotEmpty);
+      sessionMessagesCubit.emitState(
+        sessionMessagesCubit.state.copyWith(pendingSuspendedRequest: req2, pendingSuspendedRequests: [req2]),
+      );
+      await shown;
+    });
+    await settleFrames();
+    await tester.drag(find.byKey(const Key('chat_messages_list')), const Offset(0, 320));
+    await settleFrames();
+    final readOffset = controller.offset;
+
+    messagesController.add([...base, running.copyWith(text: 'Streaming chunk 1\nchunk 2\nchunk 3\nchunk 4')]);
+    await settleFrames();
+    await tester.runAsync(() async {
+      final cleared = inputCubit.stream.firstWhere((s) => s.effectivePendingSuspendedRequests.isEmpty);
+      sessionMessagesCubit.emitState(sessionMessagesCubit.state.copyWith(clearPendingSuspendedRequest: true));
+      await cleared;
+    });
+    await settleFrames();
+    expect(controller.offset, closeTo(readOffset, 1.0));
+  });
+
+  testWidgets('waiting card wins over saved older anchor without overwriting it, including on a waiting fork', (
+    tester,
+  ) async {
+    final reported = <String>[];
+    await pumpView(
+      tester,
+      initialMessages: longMessages(),
+      pending: [permissionRequest(id: 'perm-anchor')],
+      initialViewportAnchorEventId: 'm-0',
+      followLatestOnOpen: false,
+      onViewportAnchorChanged: reported.add,
+      size: const Size(800, 600),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('pending_card:perm-anchor')), findsOneWidget);
+    expect(find.textContaining('Line 0 '), findsNothing);
+    expect(reported, isEmpty);
+
+    reported.clear();
+    final forkMsgs = [
+      ...longMessages(),
+      CanonicalEvent(
+        id: 'fork-1',
+        kind: EventKind.informational,
+        status: EventStatus.done,
+        timestamp: DateTime.utc(2026, 12, 22, 11, 5),
+        sessionId: 'session-fork',
+        text: 'Forked here',
+        metadata: const {'informational_kind': 'session_fork'},
+      ),
+    ];
+    await pumpView(
+      tester,
+      sessionId: 'session-fork',
+      initialMessages: forkMsgs,
+      pending: [permissionRequest(id: 'perm-fork', sessionId: 'session-fork')],
+      initialViewportAnchorEventId: 'm-0',
+      followLatestOnOpen: false,
+      onViewportAnchorChanged: reported.add,
+      size: const Size(800, 600),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('pending_card:perm-fork')), findsOneWidget);
+    expect(reported, isEmpty);
+  });
+
+  testWidgets('switching A to B with reused requestId never shows A card or draft in B', (tester) async {
+    final reqA = secretRequest(id: 'shared-req', sessionId: 'session-a');
+    final reqB = secretRequest(id: 'shared-req', sessionId: 'session-b');
+    final msgsA = [
+      CanonicalEvent(id: 'a1', kind: EventKind.userMessage, status: EventStatus.done, timestamp: DateTime.utc(2026, 12, 22, 10), sessionId: 'session-a', text: 'A'),
+    ];
+    final msgsB = [
+      CanonicalEvent(id: 'b1', kind: EventKind.userMessage, status: EventStatus.done, timestamp: DateTime.utc(2026, 12, 22, 10), sessionId: 'session-b', text: 'B'),
+    ];
+    await pumpView(tester, sessionId: 'session-a', initialMessages: msgsA, pending: [reqA]);
+    await tester.pumpAndSettle();
+    final fieldA = find.byKey(const Key('secret_input_TOKEN_0'));
+    await tester.enterText(fieldA, 'secret-from-a');
+    await tester.pump();
+    expect(tester.widget<TextField>(fieldA).controller!.text, 'secret-from-a');
+
+    // Switch view to B BEFORE inputCubit drops A's request: zero frame of A card or draft.
+    await pumpTestApp(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      conversationInputCubit: inputCubit,
+      capabilities: capabilities,
+      child: BrainActivityView(
+        sessionId: 'session-b',
+        visualState: ConversationVisualState.activeSession,
+        messagesStream: messagesController.stream,
+        initialMessages: msgsB,
+        onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
+      ),
+    );
+    await tester.pump();
+    expect(find.byKey(const ValueKey('pending_card:shared-req')), findsNothing);
+    expect(find.text('secret-from-a'), findsNothing);
+
+    // Emit B's request with the SAME requestId: fresh empty field.
+    await tester.runAsync(() async {
+      final ready = inputCubit.stream.firstWhere((s) => s.effectivePendingSuspendedRequests.singleOrNull?.sessionId == 'session-b');
+      sessionMessagesCubit.emitState(
+        SessionMessagesState(
+          activeSessionId: 'session-b',
+          messages: msgsB,
+          nextMessageProviderId: 'p1',
+          nextMessageModel: 'm1',
+          pendingSuspendedRequest: reqB,
+          pendingSuspendedRequests: [reqB],
+        ),
+      );
+      await ready;
+    });
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('pending_card:shared-req')), findsOneWidget);
+    expect(tester.widget<TextField>(find.byKey(const Key('secret_input_TOKEN_0'))).controller!.text, isEmpty);
   });
 }

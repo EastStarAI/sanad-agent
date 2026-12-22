@@ -5,6 +5,7 @@ import 'dart:async';
 
 import 'package:sanad_client/features/conversations/data/repositories/view_image_media_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_visual_state.dart';
@@ -142,7 +143,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
   final GlobalKey _conversationAnchorKey = GlobalKey();
   final GlobalKey _scrollViewportKey = GlobalKey();
   final GlobalKey _composerKey = GlobalKey();
-  static const _pendingCardsItemKey = ValueKey('pending-cards-tail');
+  ValueKey<String> get _pendingCardsItemKey => ValueKey('pending-cards-tail:${widget.sessionId ?? ''}');
   final GlobalKey _pendingCardsKey = GlobalKey();
   bool _hasPendingCards = false;
   bool _syncedInitialPending = false;
@@ -237,8 +238,11 @@ class _BrainActivityViewState extends State<BrainActivityView>
     super.dispose();
   }
 
+  List<DeviceSuspendedRequest> _pendingRequestsFor(ConversationInputState s) =>
+      widget.sessionId == null ? const [] : s.effectivePendingSuspendedRequests.where((r) => r.sessionId == widget.sessionId).toList(growable: false);
+
   bool _pendingChanged(ConversationInputState p, ConversationInputState c) =>
-      !listEquals(p.effectivePendingSuspendedRequests, c.effectivePendingSuspendedRequests);
+      !listEquals(_pendingRequestsFor(p), _pendingRequestsFor(c));
 
   Widget _buildPendingCards() => NotificationListener<SizeChangedLayoutNotification>(
     onNotification: (_) {
@@ -248,10 +252,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
     child: SizeChangedLayoutNotifier(
       child: BlocBuilder<ConversationInputCubit, ConversationInputState>(
         buildWhen: _pendingChanged,
-        builder: (context, state) => PendingInteractiveCards(
-          key: _pendingCardsKey,
-          requests: state.effectivePendingSuspendedRequests,
-        ),
+        builder: (context, state) => PendingInteractiveCards(key: _pendingCardsKey, requests: _pendingRequestsFor(state)),
       ),
     ),
   );
@@ -267,7 +268,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
   void _syncInitialPendingCards() {
     if (_syncedInitialPending || widget.visualState.isNewConversation) return;
     _syncedInitialPending = true;
-    if (context.read<ConversationInputCubit>().state.effectivePendingSuspendedRequests.isEmpty) return;
+    if (_pendingRequestsFor(context.read<ConversationInputCubit>().state).isEmpty) return;
     _hasPendingCards = true;
     _prepareInitialSessionPosition();
   }
@@ -328,7 +329,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
   }
 
   void _requestMissingSavedAnchor() {
-    if (!mounted) return;
+    if (!mounted || _hasPendingCards) return;
     final anchorEventId = widget.initialViewportAnchorEventId;
     if (anchorEventId == null || anchorEventId == _attemptedAnchorEventId) {
       return;
@@ -427,6 +428,9 @@ class _BrainActivityViewState extends State<BrainActivityView>
       _preferOlderAutoFill = true;
       _forkPendingEventId = null;
       _reveal.clearBypassedRuns();
+      _syncedInitialPending = true;
+      _hasPendingCards = !widget.visualState.isNewConversation &&
+          _pendingRequestsFor(context.read<ConversationInputCubit>().state).isNotEmpty;
     }
     if (!sessionChanged && oldWidget.isOlderHistoryLoading && !widget.isOlderHistoryLoading) {
       _olderHistoryRequestPending = false;
@@ -1095,7 +1099,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
         child: BlocListener<ConversationInputCubit, ConversationInputState>(
           listenWhen: _pendingChanged,
           listener: (context, state) {
-            final hasPending = state.effectivePendingSuspendedRequests.isNotEmpty;
+            final hasPending = _pendingRequestsFor(state).isNotEmpty;
             if (_hasPendingCards != hasPending) setState(() => _hasPendingCards = hasPending);
             _reveal.scheduleFollowAfterFrame();
           },
@@ -1332,7 +1336,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
     return BlocSelector<ConversationInputCubit, ConversationInputState, ToolWaitingIndicator>(
       selector: (state) {
         if (event.status != EventStatus.running ||
-            !state.effectivePendingSuspendedRequests.any((r) => r.toolName == event.toolName)) {
+            !state.effectivePendingSuspendedRequests.any((r) => r.sessionId == widget.sessionId && r.toolName == event.toolName)) {
           return ToolWaitingIndicator.none;
         }
         return event.toolName == 'system_ask_user' ? ToolWaitingIndicator.question : ToolWaitingIndicator.permission;
