@@ -2,9 +2,10 @@
 #
 # Prove an Android release artifact set carries the contracted store identity.
 #
-# Single owner of the Android identity proof. Two callers use it:
+# Single owner of the Android identity proof. Callers:
 #   build_signed_aab.sh            pre-flight (declared identity) and after the build
-#   the Play store publication     on the artifact the release workflow built
+#   release.yml (client-android)   on the built APK and App Bundle before upload
+#   play-upload.yml               on the reused release artifacts
 #
 # What it proves, in order, so nothing expensive runs before a cheap check fails:
 #   1. android/app/build.gradle declares the expected applicationId.

@@ -448,14 +448,14 @@ Pages inactive:                                 0.
       expect(granted.admitted, isTrue);
       expect(granted.runs, 1);
 
-      // Job 38 recorded pressure level 2: the guard still vetoes on its own.
+      // Job 38 recorded pressure level 2 (warning): it now admits one run.
       final pressured = decideTestAdmission(
         capacity: capacity(available, pressure: 2),
         costTable: testAdmissionDefaultCostTable,
         proposals: agent,
       );
-      expect(pressured.admitted, isFalse);
-      expect(pressured.waitReason, 'capacity-unavailable: memory-pressure-2');
+      expect(pressured.admitted, isTrue);
+      expect(pressured.runs, 1);
     });
 
     test('load average and memory pressure parse honestly', () {

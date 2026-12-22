@@ -464,7 +464,7 @@ Future<TestQueueLaneOutcome> executeTestQueueLanes({
   );
   // The lane executor drained every owned child before returning, so the
   // durable charge is released only on that verified completion. A thrown or
-  // killed job keeps its reservation for owner-gone reclaim or the stale TTL.
+  // killed job keeps its reservation until owner-gone reclaim.
   await lease.release();
   return outcome;
 }

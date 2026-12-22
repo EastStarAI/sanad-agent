@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { execFileSync, spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, watch, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, watch, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import test, { beforeEach } from 'node:test';
+import test, { beforeEach, mock } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 // The only sanctioned way for a test to signal a process, plus the ownership-
@@ -1916,6 +1917,119 @@ test('observer records start timing and cancellation without manufacturing durat
   } else {
     assert.equal(finalRecord.endedAt, null, 'endedAt remains null on hard kill');
   }
+});
+
+test('a follow view drains appended lines when the watcher delivers no event', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'follow-rescan-test-'));
+  const runDir = join(root, 'run');
+  const out = join(root, 'out');
+  mkdirSync(join(runDir, 'observers'), { recursive: true });
+  mkdirSync(out, { recursive: true });
+  const timelinePath = join(out, 'events.jsonl');
+  writeFileSync(timelinePath, `${JSON.stringify({ type: 'start', timestamp: new Date().toISOString() })}\n`, 'utf8');
+  writeFileSync(join(runDir, 'events.jsonl'), '', 'utf8');
+  writeFileSync(join(runDir, 'manifest.json'), JSON.stringify({
+    version: 'delegate-supervisor.v1',
+    runDir,
+    supervisorPid: process.pid,
+    status: 'running',
+    closed: false,
+    seq: 1,
+    startedAt: new Date().toISOString(),
+    finishedAt: null,
+    maxConcurrency: 1,
+    tasks: {
+      rescan_task: {
+        id: 'rescan_task',
+        implementer: 'sanad',
+        workspace: root,
+        status: 'running',
+        timelinePath,
+        timelineFormat: 'jsonl',
+        stdoutPath: join(runDir, 'rescan.stdout.log'),
+        stderrPath: join(runDir, 'rescan.stderr.log'),
+        resultPath: null,
+        pid: process.pid,
+        startedAt: new Date().toISOString(),
+      },
+    },
+  }, null, 2), 'utf8');
+
+  // The watcher is stubbed before the CLI loads it, so no change notification
+  // can reach the follow loop: only its periodic rescan can deliver new lines.
+  const noWatch = join(root, 'no-watch.cjs');
+  writeFileSync(noWatch, `require('node:fs').watch = () => {
+    const keepAlive = setInterval(() => {}, 60_000);
+    return { close() { clearInterval(keepAlive); } };
+  };\n`, 'utf8');
+  const child = spawn(process.execPath, [
+    '--require', noWatch,
+    SUPERVISOR, 'timeline', '--run', runDir, '--task', 'rescan_task', '--follow',
+  ], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let stdout = '';
+  child.stdout.on('data', (chunk) => { stdout += chunk; });
+  const exit = new Promise((resolvePromise) => child.once('exit', resolvePromise));
+
+  const observerFile = join(runDir, 'observers', `${child.pid}.json`);
+  try {
+    await waitForCondition(() => existsSync(observerFile), 8_000);
+    // Let the CLI finish registering the watcher before appending.
+    await sleep(100);
+    const line = (text) => `${JSON.stringify({ type: 'text', timestamp: new Date().toISOString(), part: { text } })}\n`;
+    appendFileSync(timelinePath, line('rescan-first مرحبًا'), 'utf8');
+    await waitForCondition(() => stdout.includes('rescan-first مرحبًا'), 950);
+    appendFileSync(timelinePath, line('rescan-second'), 'utf8');
+    await waitForCondition(() => stdout.includes('  text  rescan-second\n'), 950);
+  } finally {
+    child.kill();
+    await exit;
+  }
+  if (process.platform !== 'win32') assert.equal(child.exitCode, 0, 'SIGTERM closes the follow view');
+  assert.equal(stdout.split('rescan-first').length - 1, 1, 'first line printed exactly once');
+  assert.equal(stdout.split('rescan-second').length - 1, 1, 'second line printed exactly once');
+  assert.ok(stdout.indexOf('rescan-first') < stdout.indexOf('rescan-second'), 'lines keep their order');
+});
+
+test('the worker timeline observer rescans on a missed event and stops rescanning on close', () => {
+  const root = mkdtempSync(join(tmpdir(), 'observe-rescan-test-'));
+  const timelinePath = join(root, 'events.jsonl');
+  writeFileSync(timelinePath, '', 'utf8');
+  const fixture = join(root, 'observe_rescan.mjs');
+  const timelineModule = join(SKILL, 'scripts', 'supervisor-worker', 'timeline.mjs');
+  writeFileSync(fixture, `
+    import { createRequire } from 'node:module';
+
+    // Stub the watcher before any ESM import of node:fs fixes its binding.
+    const require = createRequire(import.meta.url);
+    const fs = require('node:fs');
+    fs.watch = () => ({ close() {} });
+    const { appendFileSync } = fs;
+    const { createTimelineObserver } = await import(${JSON.stringify(timelineModule)});
+
+    const timelinePath = process.argv[2];
+    const seen = [];
+    const ctx = {
+      settled: new Set(),
+      timelineWatchers: new Map(),
+      manifest: { tasks: { t1: { id: 't1', status: 'running' } } },
+      recordTaskSession: () => {},
+      transition: (_task, _type, extra) => seen.push(extra.cause ?? null),
+    };
+    createTimelineObserver(ctx).observeTimeline({ id: 't1', timelinePath }, null);
+    appendFileSync(timelinePath, JSON.stringify({ type: 'blocked', data: { cause: 'no-event-a' } }) + '\\n');
+    appendFileSync(timelinePath, JSON.stringify({ type: 'blocked', data: { cause: 'no-event-b' } }) + '\\n');
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 900));
+    ctx.timelineWatchers.get('t1').close();
+    appendFileSync(timelinePath, JSON.stringify({ type: 'blocked', data: { cause: 'after-close' } }) + '\\n');
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 600));
+    if (JSON.stringify(seen) !== JSON.stringify(['no-event-a', 'no-event-b'])) {
+      console.error('observed ' + JSON.stringify(seen));
+      process.exit(1);
+    }
+    console.log('observed ' + JSON.stringify(seen));
+  `, 'utf8');
+  const output = execFileSync(process.execPath, [fixture, timelinePath], { encoding: 'utf8', timeout: 5_000 });
+  assert.match(output, /observed \["no-event-a","no-event-b"\]/);
 });
 
 // Remote `sanad-client` delegation: the supervisor drives the loopback Client
@@ -4472,6 +4586,95 @@ test('a spawn that exits 78 before a healthy daemon is relaunched and recorded',
   assert.deepEqual(state.launchRetries.map((entry) => entry.exitCode), [78, 78]);
   assert.equal(state.attempt, 1, 'a relaunch is the same attempt, not a new one');
   assert.match(runNode(SUPERVISOR, ['status', '--run', runDir, '--brief'], env), /launch-retries 2/);
+});
+
+test('an early launch-retry timer re-arms for the remaining backoff instead of forgetting the relaunch', async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-launch-retry-test-')));
+  const { createLauncher } = await import(
+    join(SKILL, 'scripts', 'supervisor-worker', 'launcher.mjs')
+  );
+  const task = {
+    id: 'early',
+    workspace: root,
+    spawnCwd: root,
+    command: process.execPath,
+    args: ['-e', 'process.exit(78)'],
+  };
+  const state = {
+    id: 'early',
+    status: 'queued',
+    startedAt: new Date().toISOString(),
+    stdoutPath: join(root, 'stdout.log'),
+    stderrPath: join(root, 'stderr.log'),
+    launchRetries: [],
+  };
+  const transitions = [];
+  const ctx = {
+    active: 0,
+    children: new Map(),
+    forceKillTimers: new Map(),
+    timelineWatchers: new Map(),
+    launchRetryTimers: new Map(),
+    settled: new Set(),
+    taskList: [task],
+    taskMap: new Map([[task.id, task]]),
+    manifest: { maxConcurrency: 1, tasks: { [task.id]: state } },
+    maxConcurrency: 1,
+    autoRetry: { launchMaxAttempts: 3, launchBackoffMs: 30 },
+    notice: () => {},
+    persist: () => {},
+    observeTimeline: () => {},
+    checkRunCompletion: () => {},
+    transition: (_task, status, fields = {}) => {
+      transitions.push(status);
+      state.status = status;
+      Object.assign(state, fields);
+    },
+  };
+
+  // The retry timer is captured instead of scheduled, so the test fires it
+  // exactly 1 ms before the deadline: a Node timer may fire up to a millisecond
+  // early, and that early fire is the recorded defect (card 241). Only Date is
+  // faked, because the deadline is wall-clock time and the test moves it to the
+  // deadline without waiting.
+  const armed = [];
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, delay) => {
+    const handle = { fn, delay, unref() {} };
+    armed.push(handle);
+    return handle;
+  };
+  mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  t.after(() => {
+    globalThis.setTimeout = realSetTimeout;
+    mock.timers.reset();
+  });
+
+  const launcher = createLauncher(ctx);
+  launcher.launchAvailable();
+  await once(ctx.children.get('early'), 'exit');
+  assert.equal(state.status, 'queued');
+  assert.equal(state.launchRetries.length, 1);
+  assert.deepEqual(armed.map((handle) => handle.delay), [30]);
+
+  // 1 ms early: launchAvailable would still refuse the task, so the callback
+  // must arm again for the remaining millisecond instead of being forgotten.
+  mock.timers.tick(29);
+  armed[0].fn();
+  assert.equal(armed.length, 2, 'an early timer must re-arm for the remaining time');
+  assert.equal(state.launchRetries.length, 1, 'an early fire is not a relaunch');
+  assert.equal(state.status, 'queued');
+
+  // At the deadline the re-armed timer relaunches the task.
+  mock.timers.tick(1);
+  armed[1].fn();
+  assert.equal(transitions.filter((status) => status === 'running').length, 2);
+  assert.equal(state.status, 'running');
+
+  // The relaunched child exits 78 on its own; settling it drops the next retry
+  // so the test leaves no timer or process behind.
+  ctx.settled.add('early');
+  await once(ctx.children.get('early'), 'exit');
 });
 
 test('cancel clears a pending launch-retry timer before eligibility and never relaunches', async () => {

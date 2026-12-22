@@ -170,6 +170,7 @@ abstract final class CompactionOperationCodec {
       'filesAndPaths': summary.filesAndPaths,
       'pendingAsks': summary.pendingAsks,
       'remainingWork': summary.remainingWork,
+      'loadedSkillNames': summary.loadedSkillNames,
     });
     return _redactor.redact(encoded);
   }
@@ -190,6 +191,8 @@ abstract final class CompactionOperationCodec {
       filesAndPaths: map['filesAndPaths'] as String?,
       pendingAsks: map['pendingAsks'] as String?,
       remainingWork: map['remainingWork'] as String?,
+      loadedSkillNames:
+          (map['loadedSkillNames'] as List?)?.cast<String>() ?? const [],
     );
   }
 

@@ -14,3 +14,7 @@
 3295c39d5d08d0ff47a9dddbde367f47f534c712:scripts/sanad_dev/test/infrastructure/sanad_dev_foreign_worktree_activity_test.dart:curl-auth-header:101
 3295c39d5d08d0ff47a9dddbde367f47f534c712:scripts/sanad_dev/test/infrastructure/sanad_dev_foreign_worktree_activity_test.dart:curl-auth-header:102
 3295c39d5d08d0ff47a9dddbde367f47f534c712:scripts/sanad_dev/test/infrastructure/sanad_dev_foreign_worktree_activity_test.dart:curl-auth-header:103
+# Made-up "sk-proj-AbCdEf..." value in the test that proves provider messages are
+# redacted: the task commit and the squash commit that published it.
+22dcc03744286f17b48d8b315738dd9e035d3e57:agent/test/core/provider_runtime/runtime_failure_reason_test.dart:generic-api-key:516
+dbf57a484f201ae958605f31a02fd28454fe4fd6:agent/test/core/provider_runtime/runtime_failure_reason_test.dart:generic-api-key:537
