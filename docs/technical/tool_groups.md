@@ -161,7 +161,7 @@ path narrows what the model sees but never restores what was disabled:
   it with the same named `permission_denied` reason the executor reports;
 - `ToolsRegistry.resolveExecution` returns no resolution for a blocked name, so a call
   by the tool's own name is refused by policy instead of being wrapped for the bridge.
--
+
 A connector tool narrowed off by the tool-control document (global baseline or
 workspace narrowing, including the connector master switch) is refused the same
 way even when the turn withheld it before registration: the registry classifies
