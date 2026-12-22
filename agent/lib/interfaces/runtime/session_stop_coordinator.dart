@@ -17,6 +17,13 @@ import 'session_command_outcome_publisher.dart';
 import 'session_queue_coordinator.dart';
 import 'session_turn_executor.dart';
 
+/// The Stop entry point a Stop-all dispatches through.
+typedef SessionStopDispatch = Future<void> Function(
+  String sessionId, {
+  bool forceEmitStopped,
+  bool preserveInteractiveWait,
+});
+
 /// Coordinates graceful and authoritative session stopping, active run
 /// cancellation, tool terminalization, stop draft recovery, and queue draining.
 class SessionStopCoordinator {
@@ -158,6 +165,31 @@ class SessionStopCoordinator {
       ),
     );
     return future;
+  }
+
+  /// Stops every session a daemon shutdown owns, including a session whose
+  /// only owner is a manual compaction reservation. The caller supplies its
+  /// own [requestStop] so an orchestrator override still applies.
+  Future<void> requestStopAll({
+    required SessionStopDispatch requestStop,
+    bool preserveInteractiveWaits = false,
+  }) async {
+    final sessionIds = <String>{
+      ..._busySessions,
+      ..._suspendedEvents.keys,
+      ..._queueCoordinator.sessionIds,
+      ..._turnExecutor.activeSessionIds,
+      ..._manualOwners.keys,
+    };
+    await Future.wait(
+      sessionIds.map(
+        (sessionId) => requestStop(
+          sessionId,
+          forceEmitStopped: true,
+          preserveInteractiveWait: preserveInteractiveWaits,
+        ),
+      ),
+    );
   }
 
   /// Interrupts only the active turn for an atomic pending-steer send-now.

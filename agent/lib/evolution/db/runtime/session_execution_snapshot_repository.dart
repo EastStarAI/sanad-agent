@@ -21,6 +21,17 @@ class SessionExecutionSnapshotRepository {
     return SessionExecutionSnapshot.fromRow(rows.first);
   }
 
+  /// Every persisted snapshot that is not the virtual idle projection.
+  List<SessionExecutionSnapshot> findNonIdleSnapshots() {
+    final rows = _state.db.select(
+      'SELECT * FROM session_execution_snapshots WHERE state != ?',
+      [SessionExecutionState.idle.name],
+    );
+    return rows
+        .map(SessionExecutionSnapshot.fromRow)
+        .toList(growable: false);
+  }
+
   Map<String, SessionExecutionSnapshot> findSnapshots(
     Iterable<String> sessionIds,
   ) {

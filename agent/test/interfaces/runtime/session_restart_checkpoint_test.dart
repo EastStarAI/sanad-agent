@@ -431,7 +431,7 @@ void main() {
 
   test('controlled restart drain refuses suspended resume claims', () async {
     final orchestrator = SessionRunOrchestrator();
-    orchestrator.beginControlledRestartDrain();
+    await orchestrator.beginControlledRestartDrain();
 
     expect(
       await orchestrator.resumeSuspended(
@@ -446,6 +446,50 @@ void main() {
       await orchestrator.resumeSuspended('restart-session'),
       ResumeSuspendedResult.missing,
     );
+  });
+
+  group('manual compaction owner across drain and Stop-all', () {
+    test('controlled drain rejects a new manual compact', () async {
+      final orchestrator = SessionRunOrchestrator();
+      await orchestrator.beginControlledRestartDrain();
+      addTearDown(orchestrator.cancelControlledRestartDrain);
+
+      final reply = await orchestrator.handleCompactCommand(
+        sessionId: 'restart-session',
+        requestId: 'req-drain-compact',
+      );
+
+      expect(reply['outcome'], 'session_busy');
+      expect(orchestrator.isSessionCompacting('restart-session'), isFalse);
+    });
+
+    test('controlled drain stops a live manual owner through Stop', () async {
+      final orchestrator = SessionRunOrchestrator();
+      orchestrator.debugEnterCompactionBarrier('restart-session');
+      final owner = orchestrator.manualCompactionOwner('restart-session')!;
+      expect(owner.isClaimable, isTrue);
+
+      await orchestrator.beginControlledRestartDrain();
+      addTearDown(orchestrator.cancelControlledRestartDrain);
+
+      expect(orchestrator.manualCompactionOwner('restart-session'), isNull);
+      expect(owner.isClaimable, isFalse);
+    });
+
+    test('Stop-all stops a reservation-only session', () async {
+      final orchestrator = SessionRunOrchestrator();
+      orchestrator.debugEnterCompactionBarrier('restart-session');
+      final owner = orchestrator.manualCompactionOwner('restart-session')!;
+
+      await orchestrator.requestStopAll();
+
+      expect(orchestrator.manualCompactionOwner('restart-session'), isNull);
+      expect(owner.isClaimable, isFalse);
+
+      // A later reservation is a new owner and is never cleared by that stop.
+      orchestrator.debugEnterCompactionBarrier('restart-session');
+      expect(orchestrator.isSessionCompacting('restart-session'), isTrue);
+    });
   });
 }
 

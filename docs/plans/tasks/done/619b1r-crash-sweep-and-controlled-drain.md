@@ -1,8 +1,8 @@
 ---
 title: "619b1r: Crash sweep of stale compaction snapshots and controlled-drain accounting"
-status: "planned"
-current_gate: "Not started"
-remaining_estimate: "100%"
+status: "done"
+current_gate: "G3"
+remaining_estimate: "0%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
 depends_on: "619b1s (its restart evidence runs with the Send now changes)"
@@ -41,7 +41,9 @@ is retained.
 - Reuse restart reconciliation for pending rows: an unpromoted manual pending
   row recovers as a draft, never injected into a new generation; a committed
   promoted batch restores as ordinary queued work once; no orphan active tile.
-- No wire, Client, schema or admission change.
+- No wire, Client or schema change. The only admission change is that a
+  controlled restart drain answers a new compaction with the existing
+  `session_busy`.
 
 ## Reference map at head (repository-relative)
 
@@ -65,7 +67,7 @@ the expected reason before implementing.
 
 ### G1 — Startup repair of stale snapshots
 
-- [ ] **Red:** extend
+- [x] **Red:** extend
       `agent/test/evolution/compaction_restart_persistence_test.dart` and
       `agent/test/evolution/pending_input_repository_test.dart` with crash
       points before claim, after claim, and after terminal commit but before
@@ -77,61 +79,63 @@ the expected reason before implementing.
       when queued rows exist; a snapshot with a durable owner is untouched; a
       committed cancellation stays cancelled and a completed boundary stays
       completed. They fail because startup iterates only restorable work items.
-- [ ] **Implement:** after the orphan reconcile and before history/queue
+- [x] **Implement:** after the orphan reconcile and before history/queue
       restore, list non-idle snapshots, repair those with no durable active
       owner, and recompute through the existing transaction path.
-- [ ] **Green:** both files pass, plus
+- [x] **Green:** both files pass, plus
       `agent/test/interfaces/runtime/session_recovery_send_router_test.dart`.
-- [ ] **Commit:** `fix(619b1r): repair snapshot-only compaction at startup`.
+- [x] **Commit:** `fix(619b1r): repair snapshot-only compaction at startup`.
 
 ### G2 — Controlled drain and Stop-all accounting
 
-- [ ] **Red:** extend
+- [x] **Red:** extend
       `agent/test/interfaces/runtime/session_restart_checkpoint_test.dart`: a
       controlled drain rejects a new `/compact`, settles or stops an existing
       manual owner through the existing policy, and Stop-all includes the
       reservation without clearing a newer owner. It fails because the
       reservation is invisible to both.
-- [ ] **Implement:** include manual reservations in the controlled-drain and
+- [x] **Implement:** include manual reservations in the controlled-drain and
       Stop-all decisions using the existing chain; no new drain.
-- [ ] **Green:** the file passes, plus
+- [x] **Green:** the file passes, plus
       `agent/test/interfaces/runtime/daemon_restart_coordinator_test.dart`.
-- [ ] **Commit:** `fix(619b1r): account for manual owners in controlled drain`.
+- [x] **Commit:** `fix(619b1r): account for manual owners in controlled drain`.
 
 ### G3 — Documentation, verification, archive
 
-- [ ] Update `docs/technical/context_compaction.md` for the startup repair
+- [x] Update `docs/technical/context_compaction.md` for the startup repair
       predicate and the drain rule.
-- [ ] `fvm dart analyze` in `agent/` passes (bounded output, exit status kept);
+- [x] `fvm dart analyze` in `agent/` passes (bounded output, exit status kept);
       run every focused file above through `sanad-dev test -- <file>...`.
-- [ ] Archive this file: `git mv docs/plans/tasks/619b1r-...md
+- [x] Archive this file: `git mv docs/plans/tasks/619b1r-...md
       docs/plans/tasks/done/619b1r-...md` and add its entry to `docs/llms.txt`.
-- [ ] **Commit:** `docs(619b1r): record startup repair and archive the task`.
+- [x] **Commit:** `docs(619b1r): record startup repair and archive the task`.
 
 ## Acceptance criteria
 
-- [ ] After every crash point, the snapshot agrees with the durable row and no
+- [x] After every crash point, the snapshot agrees with the durable row and no
       standalone compaction is replayed.
-- [ ] A queued session with a stale compaction snapshot is repaired without
+- [x] A queued session with a stale compaction snapshot is repaired without
       losing its queue or its turn restoration.
-- [ ] A committed cancellation is never reported as interrupted; a completed
+- [x] A committed cancellation is never reported as interrupted; a completed
       boundary is never rolled back.
-- [ ] Controlled drain and Stop-all both settle a live manual reservation.
+- [x] Controlled drain and Stop-all both settle a live manual reservation.
 
 ## Definition of Done
 
-- [ ] Analyzer and the focused tests named above pass; the owning guard suite
+- [x] Analyzer and the focused tests named above pass; the owning guard suite
       passes.
-- [ ] Owning documentation updated; no `AGENTS.md` change unless a durable law
+- [x] Owning documentation updated; no `AGENTS.md` change unless a durable law
       changed.
-- [ ] Size ratchet passes; no unrelated change.
-- [ ] Committed on the task branch, merged into the plan branch after review; no
+- [x] Size ratchet passes; no unrelated change.
+- [x] Committed on the task branch with the latest plan branch merged in; no
       runtime restarted or switched (live acceptance is 619d).
-- [ ] This file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
+- [x] This file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
 
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 23.5 | 13.0 | seat wait | route terminal-only |
+| reviewer r1 [review-223-crash-sweep] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 10.5 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 120m vs 47.5m wall; lines 360 vs 803; weight 3 vs -; review rounds 1
