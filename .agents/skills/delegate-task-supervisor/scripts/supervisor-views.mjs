@@ -635,7 +635,8 @@ export function statusCommand(options) {
 function printVerboseStatus(manifest, options, runCount = 1) {
   const closedIndicator = manifest.closed ? ' (closed)' : '';
   const idleIndicator = manifest.idle ? ' (idle)' : '';
-  process.stdout.write(`RUN ${manifest.status}${closedIndicator}${idleIndicator}  seq=${manifest.seq}  supervisor=${manifest.supervisorPid}\n`);
+  const handoverIndicator = manifest.handover ? ' (handover pending)' : '';
+  process.stdout.write(`RUN ${manifest.status}${closedIndicator}${idleIndicator}${handoverIndicator}  seq=${manifest.seq}  supervisor=${manifest.supervisorPid}\n`);
   // The code is reported next to the pid because a live supervisor running
   // stale code is the difference between a fixed defect and an unfixed one.
   process.stdout.write(`${codeStalenessLine(manifest.code, manifest.codeStaleness)}\n`);

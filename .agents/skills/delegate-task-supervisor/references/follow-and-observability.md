@@ -55,6 +55,10 @@ sanad session permission <session-id> -r <request-id> --allow --home <task-Home>
 
 Report the request to the user first and let them decide; the supervisor never answers on an operator's behalf, and it never journals the answer. An unanswered question is repeated in the next status report after 10 minutes, and the task stays parked until the owner answers it or cancels the task. A followed task is still cancelled with `cancel --run <dir> --task <id>`: the daemon session is stopped and the task settles `cancelled` without waiting for a process that no longer exists. `continue` needs a terminal task, so it applies after the follow ends, never during it.
 
+## Handover to a new supervisor
+
+A run can change supervisor without changing its run directory. `handover` persists each in-flight Sanad task's follow record (an existing one keeps its confirmed baseline), writes `handover: {at, fromPid}` into the manifest, and then SIGKILLs the `sanad run` transports: SIGTERM would make `sanad run` request a daemon stop, which ends the very turn the follow is meant to keep observing. A relay task is refused because its turn is its child process, and a Sanad task that has no session id yet is refused because there is nothing durable to follow. `start --run-dir <same> --take-over` restores the manifest instead of rebuilding it: statuses, attempts, follows, the queue, and the journal sequence continue, a terminal record already in the journal is adopted rather than settled twice, and `ctx.seq` never restarts below a watcher cursor. While a handover is pending the run is left alone by `reconcileRun`, and `status` prints `(handover pending)`.
+
 ## Recovery after an outage
 
 - A task is one conversation across its attempts. A re-dispatch after an attempt stopped ends the old daemon session first (`sanad session stop <id>`) and confirms it is idle; never run two turns in one session.

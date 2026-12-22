@@ -733,6 +733,28 @@ function waitForRunCompletion(runDir, timeoutMs = 60_000) {
   });
 }
 
+// The run keeps its state; only the seat changes. The command returns once the
+// old supervisor exited, so the next `start` finds a stale seat, not a live one.
+export async function handoverCommand(options) {
+  const runDir = singleRun(options, 'handover');
+  try {
+    const { supervisorPid } = loadManifest(runDir);
+    const ack = await sendControlRequest(runDir, { type: 'handover' });
+    // A bound on a stuck process, not an expected wait: the worker exits right
+    // after acknowledging.
+    const deadline = Date.now() + 10_000;
+    while (processIsAlive(supervisorPid) && Date.now() < deadline) {
+      await new Promise((done) => setTimeout(done, 100));
+    }
+    if (processIsAlive(supervisorPid)) fail(`the handed-over supervisor (pid ${supervisorPid}) is still running`);
+    process.stdout.write(options.json
+      ? `${JSON.stringify({ runDir, ...ack }, null, 2)}\n`
+      : `Handed over ${runDir}: tasks ${(ack.tasks ?? []).join(', ') || 'none'}\n`);
+  } catch (error) {
+    fail(error.message, 1);
+  }
+}
+
 export async function closeCommand(options) {
   const runDir = singleRun(options, 'close');
   const abortQueued = options['abort-queued'] === true;

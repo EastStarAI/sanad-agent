@@ -728,7 +728,43 @@ function replaceBriefArgument(args, briefPath) {
     return { dir, files };
   };
 
+  // Hand the run to a new supervisor. A Sanad turn belongs to the daemon, so its
+  // transport may go while the follow record observes the turn; a relay owns its
+  // turn inside its child, so there is nothing durable to hand over.
+  const handoverTask = () => {
+    const live = [...ctx.children.keys()]
+      .map((id) => ctx.manifest.tasks[id])
+      .filter((state) => state && !TERMINAL_STATUSES.has(state.status));
+    for (const state of live) {
+      const task = ctx.taskMap.get(state.id);
+      if (task?.implementer !== 'sanad' || task?.remote === true) {
+        return { ok: false, error: `handover refused: relay task ${state.id} (pid ${state.pid ?? 'none'}) owns its turn in its child process; cancel it first` };
+      }
+      if (!state.sessionId) return { ok: false, error: `handover refused: task ${state.id} has no recorded session id yet` };
+    }
+    ctx.handingOver = true;
+    for (const state of live) {
+      ctx.stopFollow(state.id);
+      // The follow record is the handover record: an existing one keeps its
+      // confirmed baseline, a new one is written without an immediate probe.
+      if (state.follow?.active !== true) {
+        ctx.beginFollow(ctx.taskMap.get(state.id), { status: state.status, cause: state.cause ?? 'handover' }, { probe: false });
+      }
+    }
+    ctx.manifest.handover = { at: new Date().toISOString(), fromPid: process.pid };
+    ctx.persist();
+    // The acknowledgement is written before this runs. SIGKILL and never
+    // SIGTERM: `sanad run` answers SIGTERM by stopping the daemon turn.
+    setImmediate(() => {
+      for (const state of live) signalTaskProcess(ctx.manifest.tasks[state.id], ctx.children.get(state.id) ?? null, 'SIGKILL');
+      process.exit(0);
+    });
+    return { ok: true, handover: ctx.manifest.handover, tasks: live.map((state) => state.id) };
+  };
+
   function handleRequest(req) {
+    if (ctx.handingOver && req.type !== 'handover') return { ok: false, error: 'the run is being handed over' };
+
     if (req.type === 'add') {
       if (ctx.manifest.closed) {
         return { ok: false, error: 'cannot add tasks to closed run' };
@@ -853,6 +889,10 @@ function replaceBriefArgument(args, briefPath) {
         queued: queueSnapshot(ctx.manifest).queued.length,
         tasks: queueOutcomes(ctx.manifest, started),
       };
+    }
+
+    if (req.type === 'handover') {
+      return handoverTask();
     }
 
     if (req.type === 'close') {

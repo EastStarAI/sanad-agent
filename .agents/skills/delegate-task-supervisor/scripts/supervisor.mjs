@@ -62,6 +62,7 @@ import {
   closeCommand,
   continueCommand,
   enqueueCommand,
+  handoverCommand,
   observeLaunch,
   retryCommand,
   setConcurrencyCommand,
@@ -95,6 +96,8 @@ const HELP = `delegate-task-supervisor
 
 Usage:
   supervisor.mjs start --spec <tasks.json> --run-dir <absolute-dir> [--max-concurrency <n>] [--queued-stall-ms <n>] [--progress-stall-sec <n>] [--verify-sec <n>] [--card-hook <command>] [--roles-file <path>] [--auto-retry] [--auto-retry-grace-ms <n>] [--auto-retry-backoff-ms <n>] [--auto-retry-max-attempts <n>] [--follow-poll-ms <n>] [--follow-poll-max-ms <n>] [--follow-deadline-ms <n>] [--follow-lost-polls <n>] [--follow-unreadable-grace-ms <n>] [--cancel-force-kill-ms <n>] [--close-when-idle]
+  supervisor.mjs start --run-dir <absolute-dir> --take-over
+  supervisor.mjs handover --run <dir> [--json]
   supervisor.mjs add --run <dir> --spec <tasks.json> [--json]
   supervisor.mjs enqueue --run <dir> (--task <id> | --tasks <id1,id2> | --spec <tasks.json>) [--verify-sec <n>] [--json]
   supervisor.mjs cancel --run <dir> --task <id> [--json]
@@ -237,6 +240,7 @@ const BOOLEAN_FLAGS = new Set([
   'close-when-idle',
   'new-session',
   'auto-retry',
+  'take-over',
 ]);
 
 function parseOptions(argv) {
@@ -273,17 +277,25 @@ function parseOptions(argv) {
 }
 
 async function startCommand(options) {
-  if (!options.spec || !options['run-dir']) fail('start requires --spec and --run-dir');
+  if (!options['run-dir']) fail('start requires --run-dir');
   if (!isAbsolute(options['run-dir'])) fail('--run-dir must be absolute');
   const runDir = resolve(options['run-dir']);
+  const takeOver = options['take-over'] === true;
+  if (!options.spec && !takeOver) fail('start requires --spec (or --take-over)');
   assertSupervisorSeatFree();
   const paths = runPaths(runDir);
   mkdirSync(runDir, { recursive: true });
   mkdirSync(paths.requests, { recursive: true });
+  const previous = takeOver && existsSync(paths.manifest) ? readJson(paths.manifest, 'run manifest') : null;
   if (existsSync(paths.manifest) || existsSync(paths.journal)) {
-    fail(`run directory already contains supervisor state: ${runDir}`);
+    if (!takeOver) fail(`run directory already contains supervisor state: ${runDir}`);
+    // A handover is the only reason to start over existing state: the seat is
+    // dead and the manifest says the next supervisor is expected.
+    if (!previous?.handover) fail(`--take-over needs a run that was handed over: ${runDir}`);
+  } else if (takeOver) {
+    fail(`--take-over needs an existing run: ${runDir}`);
   }
-  const spec = readJson(resolve(options.spec), 'task spec');
+  const spec = options.spec ? readJson(resolve(options.spec), 'task spec') : null;
   // The roles file is run-level state like the card hook: read once here, kept
   // in the manifest, and used by every later add/enqueue against this run.
   let rolesFile = null;
@@ -294,13 +306,15 @@ async function startCommand(options) {
       fail(`--roles-file must be an existing file: ${rolesFile}`);
     }
   }
-  const tasks = validateSpec(spec, null, { rolesFile });
+  const tasks = spec ? validateSpec(spec, null, { rolesFile }) : null;
   // Concurrency is never a hidden default: the effective value is validated,
   // persisted, and printed by `start`. Omitting the flag means one slot per spec
   // task, so a fresh run never silently queues behind a single slot.
-  const maxConcurrency = options['max-concurrency'] == null
-    ? Math.max(1, tasks.length)
-    : Number(options['max-concurrency']);
+  const maxConcurrency = takeOver
+    ? previous.maxConcurrency
+    : (options['max-concurrency'] == null
+      ? Math.max(1, tasks.length)
+      : Number(options['max-concurrency']));
   if (!Number.isInteger(maxConcurrency) || maxConcurrency < 1) {
     fail('--max-concurrency must be a positive integer');
   }
@@ -334,7 +348,7 @@ async function startCommand(options) {
   // `--auto-retry` enables the policy for the whole run; a spec may enable or
   // disable it per task, and only an enabling default is inherited.
   const autoRetry = retryPolicy({
-    enabled: options['auto-retry'] === true || spec.autoRetry === true,
+    enabled: options['auto-retry'] === true || spec?.autoRetry === true,
     graceMs: integerOption(options, 'auto-retry-grace-ms', DEFAULT_AUTO_RETRY_GRACE_MS, '--auto-retry-grace-ms', 1),
     maxAttempts: integerOption(options, 'auto-retry-max-attempts', DEFAULT_AUTO_RETRY_MAX_ATTEMPTS, '--auto-retry-max-attempts', 1),
     backoffMs: integerOption(options, 'auto-retry-backoff-ms', DEFAULT_AUTO_RETRY_BACKOFF_MS, '--auto-retry-backoff-ms', 1),
@@ -360,8 +374,13 @@ async function startCommand(options) {
   // is reported by the handshake and passed to the worker, so a compressed value
   // in a test or a diagnosis is the same value everywhere.
   const cancelForceKillMs = integerOption(options, 'cancel-force-kill-ms', CANCEL_FORCE_KILL_MS, '--cancel-force-kill-ms', 1);
-  writeJsonAtomic(paths.tasks, { version: 'delegate-task-spec.v1', tasks });
-  writeJsonAtomic(paths.manifest, {
+  const launchIds = takeOver ? Object.keys(previous.tasks ?? {}) : tasks.map((task) => task.id);
+  // A take-over replays the recorded configuration instead of inventing one.
+  const summary = takeOver
+    ? { cursor: previous.seq ?? 0, code: previous.code, cardHook: previous.cardHook, maxConcurrency: previous.maxConcurrency, queuedStallMs: previous.queuedStallMs, progressStallMs: previous.progressStallMs, autoRetry: previous.autoRetry, follow: previous.follow, cancelForceKillMs: previous.cancelForceKillMs, closeWhenIdle: previous.closeWhenIdle, tasks: launchIds.length, tookOver: true }
+    : { cursor: 0, code, cardHook, maxConcurrency, queuedStallMs, progressStallMs, autoRetry, follow, cancelForceKillMs, closeWhenIdle, tasks: launchIds.length };
+  if (!takeOver) writeJsonAtomic(paths.tasks, { version: 'delegate-task-spec.v1', tasks });
+  if (!takeOver) writeJsonAtomic(paths.manifest, {
     version: 'delegate-supervisor.v1',
     runDir,
     supervisorPid: null,
@@ -390,27 +409,12 @@ async function startCommand(options) {
 
   if (process.platform === 'win32') {
     try {
-      const brokerPath = writeWindowsWorkerBroker(runDir, paths, maxConcurrency, queuedStallMs, progressStallMs, autoRetry, follow, closeWhenIdle, cancelForceKillMs, cardHook);
+      const brokerPath = writeWindowsWorkerBroker(runDir, paths, summary.maxConcurrency, summary.queuedStallMs, summary.progressStallMs, summary.autoRetry, summary.follow, summary.closeWhenIdle, summary.cancelForceKillMs, summary.cardHook);
       launchThroughWindowsExplorer(brokerPath);
       const running = waitForWindowsWorkerHandshake(paths);
       recordSupervisorSeat(running.supervisorPid, runDir);
-      const verification = await observeLaunch(runDir, tasks.map((task) => task.id), { verifyMs });
-      process.stdout.write(`${JSON.stringify({
-        runDir,
-        supervisorPid: running.supervisorPid,
-        cursor: 0,
-    code,
-    cardHook,
-    maxConcurrency,
-        queuedStallMs,
-        progressStallMs,
-        autoRetry,
-        follow,
-        cancelForceKillMs,
-        closeWhenIdle,
-        tasks: tasks.length,
-        verification,
-      })}\n`);
+      const verification = await observeLaunch(runDir, launchIds, { verifyMs });
+      process.stdout.write(`${JSON.stringify({ runDir, supervisorPid: running.supervisorPid, ...summary, verification })}\n`);
       if (verification.spawnFailed.length) process.exit(1);
     } catch (error) {
       fail(error.message, 1);
@@ -423,14 +427,15 @@ async function startCommand(options) {
     SCRIPT_PATH,
     '__worker',
     '--run', runDir,
-    '--max-concurrency', String(maxConcurrency),
-    '--queued-stall-ms', String(queuedStallMs),
-    '--progress-stall-ms', String(progressStallMs),
-    ...workerRetryArgs(autoRetry),
-    ...workerFollowArgs(follow),
-    '--cancel-force-kill-ms', String(cancelForceKillMs),
-    ...workerCardArgs(cardHook),
-    ...(closeWhenIdle ? ['--close-when-idle'] : []),
+    '--max-concurrency', String(summary.maxConcurrency),
+    '--queued-stall-ms', String(summary.queuedStallMs),
+    '--progress-stall-ms', String(summary.progressStallMs),
+    ...workerRetryArgs(summary.autoRetry),
+    ...workerFollowArgs(summary.follow),
+    '--cancel-force-kill-ms', String(summary.cancelForceKillMs),
+    ...workerCardArgs(summary.cardHook),
+    ...(summary.closeWhenIdle ? ['--close-when-idle'] : []),
+    ...(takeOver ? ['--take-over'] : []),
   ], {
     detached: true,
     windowsHide: true,
@@ -441,22 +446,8 @@ async function startCommand(options) {
   recordSupervisorSeat(child.pid, runDir);
   // A launch is only reported after it is observed: every submitted task must
   // be running, honestly queued behind busy slots, or visibly failed.
-  const verification = await observeLaunch(runDir, tasks.map((task) => task.id), { verifyMs });
-  process.stdout.write(`${JSON.stringify({
-    runDir,
-    supervisorPid: child.pid,
-    cursor: 0,
-    code,
-    maxConcurrency,
-    queuedStallMs,
-    progressStallMs,
-    autoRetry,
-    follow,
-    cancelForceKillMs,
-    closeWhenIdle,
-    tasks: tasks.length,
-    verification,
-  })}\n`);
+  const verification = await observeLaunch(runDir, launchIds, { verifyMs });
+  process.stdout.write(`${JSON.stringify({ runDir, supervisorPid: child.pid, ...summary, verification })}\n`);
   if (verification.spawnFailed.length) process.exit(1);
 }
 
@@ -506,6 +497,7 @@ async function main() {
     case 'watch': await watchCommand(options); break;
     case 'set-concurrency': await setConcurrencyCommand(options); break;
     case 'close': await closeCommand(options); break;
+    case 'handover': await handoverCommand(options); break;
     case 'status': statusCommand(options); break;
     case 'inspect': inspectCommand(options); break;
     case 'timeline': timelineCommand(options); break;

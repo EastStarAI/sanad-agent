@@ -11,8 +11,10 @@
 // owner is called until the composition root invokes `runWorker`. That is what
 // lets the other modules be created in any order and still share one context.
 
-import { appendFileSync, mkdirSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+
+import { TERMINAL_STATUSES } from '../supervisor-events.mjs';
 
 import {
   DEFAULT_AUTO_RETRY_BACKOFF_MS,
@@ -51,8 +53,40 @@ import {
 } from '../supervisor-core.mjs';
 import { writeRunningCards } from '../supervisor-cards.mjs';
 
+// The journal is the run's exactly-once record: a take-over reads it once for the
+// highest sequence (a cursor never replays one) and every settled (task, attempt).
+function readJournalState(journalPath) {
+  const state = { seq: 0, terminal: new Map() };
+  if (!existsSync(journalPath)) return state;
+  for (const line of readFileSync(journalPath, 'utf8').split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    let event;
+    try { event = JSON.parse(line); } catch { continue; }
+    if (Number.isInteger(event?.seq)) state.seq = Math.max(state.seq, event.seq);
+    if (!event?.taskId || !TERMINAL_STATUSES.has(event.to)) continue;
+    const { seq, taskId, implementer, workspace, from, to, at, ...adopted } = event;
+    state.terminal.set(`${taskId}:${adopted.attempt ?? 1}`, { to, at, adopted });
+  }
+  return state;
+}
+
 export function createWorkerContext(options) {
   const runDir = resolve(options.run || '');
+  const paths = runPaths(runDir);
+  // What the previous manifest recorded before this worker took over. `start`
+  // wrote the code this run executes and the run-level card hook, and a
+  // handover left the whole run record here, so it is read before any policy.
+  const previousManifest = (() => {
+    try {
+      return readJson(paths.manifest, 'run manifest');
+    } catch {
+      return null;
+    }
+  })();
+  // A take-over continues the handed-over run with exactly the policy it had.
+  const takeOver = options['take-over'] === true;
+  if (takeOver && !previousManifest?.handover) fail('--take-over needs a handed-over run');
+  const journalState = takeOver ? readJournalState(paths.journal) : { seq: 0, terminal: new Map() };
   let maxConcurrency = Number(options['max-concurrency']);
   const queuedStallMs = options['queued-stall-ms'] == null
     ? DEFAULT_QUEUED_STALL_MS
@@ -90,7 +124,6 @@ export function createWorkerContext(options) {
     unreadableGraceMs: integerOption(options, 'follow-unreadable-grace-ms', DEFAULT_FOLLOW_UNREADABLE_GRACE_MS, '--follow-unreadable-grace-ms', 1),
     probeTimeoutMs: integerOption(options, 'follow-probe-timeout-ms', DEFAULT_FOLLOW_PROBE_TIMEOUT_MS, '--follow-probe-timeout-ms', 1),
   });
-  const paths = runPaths(runDir);
   mkdirSync(paths.requests, { recursive: true });
   const initialTasks = readJson(paths.tasks, 'normalized tasks').tasks
     .map((task) => withRunPaths(task, runDir));
@@ -112,9 +145,12 @@ export function createWorkerContext(options) {
     paths,
     taskMap,
     taskList,
-    seq: 0,
+    // Never restarted inside a run directory: a cursor at or below it skips nothing.
+    seq: Math.max(previousManifest?.seq ?? 0, journalState.seq),
     active: 0,
-    queueSeq: initialTasks.length,
+    queueSeq: previousManifest?.queueSeq ?? initialTasks.length,
+    // Set during a handover: nothing may be launched or re-armed after it.
+    handingOver: false,
     settled: new Set(),
     timelineWatchers: new Map(),
     children: new Map(),
@@ -132,19 +168,6 @@ export function createWorkerContext(options) {
   };
 
   const workerStartedAt = clockNowIso();
-  // What the previous manifest recorded before this worker took over. `start`
-  // wrote the code this run executes and the run-level card hook, and the
-  // worker rewrites the manifest from scratch, so both are carried forward
-  // instead of being dropped: `status` keeps comparing the code with
-  // origin/main, and a restarted worker keeps calling the same hook even when
-  // the flag is not repeated on its command line.
-  const previousManifest = (() => {
-    try {
-      return readJson(paths.manifest, 'run manifest');
-    } catch {
-      return null;
-    }
-  })();
   const startedCode = previousManifest?.code ?? null;
   // The hook command stays opaque here: the supervisor forwards it and knows
   // nothing about what it does or which platform it talks to.
@@ -152,6 +175,12 @@ export function createWorkerContext(options) {
   // The roles file is run-level state like the hook: a restarted worker keeps
   // it so a later add/enqueue still checks role skills against the same table.
   const rolesFile = previousManifest?.rolesFile ?? null;
+  const taskStates = Object.fromEntries(initialTasks.map((task, index) => [task.id,
+    (takeOver ? previousManifest.tasks?.[task.id] : null) ?? {
+      ...publicTask(task, runDir, 'queued'),
+      queuedAt: workerStartedAt,
+      queuedSeq: index + 1,
+    }]));
   const manifest = {
     version: 'delegate-supervisor.v1',
     runDir,
@@ -173,12 +202,34 @@ export function createWorkerContext(options) {
     cancelForceKillMs: ctx.cancelForceKillMs,
     closeWhenIdle: ctx.closeWhenIdle,
     queueSeq: ctx.queueSeq,
-    tasks: Object.fromEntries(initialTasks.map((task, index) => [task.id, {
-      ...publicTask(task, runDir, 'queued'),
-      queuedAt: workerStartedAt,
-      queuedSeq: index + 1,
-    }])),
+    tasks: taskStates,
   };
+  if (takeOver) {
+    // The handover record is spent once the seat is taken: only what a new
+    // supervisor owns is replaced, every other recorded field survives.
+    Object.assign(manifest, previousManifest, {
+      supervisorPid: process.pid,
+      status: 'running',
+      handover: null,
+      seq: ctx.seq,
+      tasks: taskStates,
+    });
+    for (const [id, state] of Object.entries(manifest.tasks)) {
+      // No running worker exists after a handover: only the daemon turn remains.
+      if (state.status === 'running') state.status = 'following';
+      const terminal = journalState.terminal.get(`${id}:${state.attempt ?? 1}`);
+      if (TERMINAL_STATUSES.has(state.status)) ctx.settled.add(id);
+      else if (terminal) {
+        // The manifest write was lost with the old supervisor: adopt the
+        // journal's outcome instead of settling the attempt twice.
+        Object.assign(state, terminal.adopted, {
+          status: terminal.to,
+          stateSince: terminal.adopted.finishedAt ?? terminal.at,
+        });
+        ctx.settled.add(id);
+      }
+    }
+  }
   ctx.manifest = manifest;
 
   // The manifest is the only state a read-only `status` sees, so the live
@@ -251,6 +302,8 @@ export function createWorkerContext(options) {
     const event = {
       seq: ctx.seq,
       taskId: task.id,
+      // Keyed with the task id, this makes a terminal record exactly-once.
+      attempt: state.attempt ?? 1,
       implementer: task.implementer,
       workspace: task.workspace,
       from,

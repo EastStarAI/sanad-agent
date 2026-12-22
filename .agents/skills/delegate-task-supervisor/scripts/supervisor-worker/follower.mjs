@@ -483,7 +483,8 @@ export function createFollower(ctx) {
     try {
       const probe = await ctx.runAuxiliaryCommand(invocation, task, probeTimeoutMs);
       const current = ctx.manifest.tasks[task.id];
-      if (!current || !isFollowing(current)) return;
+      // A handover means this supervisor is exiting: the answer belongs to the next one.
+      if (!current || !isFollowing(current) || ctx.handingOver) return;
       // A non-zero exit still carries a machine-readable payload: `session show
       // --json` prints its own `error_code` for every failure, and
       // `session_not_found` is the only one that proves the session is gone.
@@ -605,6 +606,12 @@ export function createFollower(ctx) {
     // reason says so instead of claiming the worker left a turn in flight.
     const groupAlive = state.follow.workerExit?.groupAlive === true;
     state.follow.reason = groupAlive ? 'worker_exited_group_alive' : 'worker_exited_turn_in_flight';
+    // A restored follow already carries the durable status: confirming it in
+    // place avoids a bounce through `following` that wakes a watcher twice.
+    if (state.follow.restored === true) {
+      applyFollowSnapshot(task, snapshot);
+      return;
+    }
     ctx.transition(task, 'following', {
       pid: null,
       kind: 'following',
@@ -660,7 +667,7 @@ export function createFollower(ctx) {
   // timer and `nextPollAt`.
   const scheduleFollowTimer = (task, { unreadable = false } = {}) => {
     const state = ctx.manifest.tasks[task.id];
-    if (!state || !isFollowing(state) || ctx.settled.has(task.id)) return;
+    if (!state || !isFollowing(state) || ctx.settled.has(task.id) || ctx.handingOver) return;
     const follow = state.follow;
     const pollMs = follow.pollMs ?? ctx.followPolicyConfig.pollMs;
     const maxPollMs = follow.maxPollMs ?? ctx.followPolicyConfig.maxPollMs ?? pollMs;
@@ -683,7 +690,7 @@ export function createFollower(ctx) {
 
   // A worker exit that may leave a live turn behind: record the exit, archive the
   // early artifact, and probe the durable session before anything is journaled.
-  const beginFollow = (task, exit) => {
+  const beginFollow = (task, exit, { probe = true } = {}) => {
     const state = ctx.manifest.tasks[task.id];
     if (!state) return;
     const since = new Date().toISOString();
@@ -744,10 +751,22 @@ export function createFollower(ctx) {
     ctx.persist();
     // The first probe is immediate: the turn may already be over, and making the
     // operator wait a whole interval for a fact already available helps nobody.
+    // A handover persists the record without probing: this supervisor is exiting.
+    if (!probe) return;
     pollFollow(task).catch((error) => {
       ctx.notice(task, 'follow_poll_error', { error: String(error?.message ?? error).slice(0, 400) });
     });
   };
 
-  return { isFollowing, beginFollow, settleFollow };
+  // Re-arm a follow a handover persisted: same record, same confirmed baseline.
+  const resumeFollow = (task) => {
+    const state = ctx.manifest.tasks[task.id];
+    if (!state || !isFollowing(state) || ctx.settled.has(task.id)) return;
+    state.follow.restored = true;
+    pollFollow(task).catch((error) => ctx.notice(task, 'follow_poll_error', { error: String(error?.message ?? error).slice(0, 400) }));
+  };
+
+  const stopFollow = (id) => { stopFollowTimer(id); ctx.followInFlight.delete(id); };
+
+  return { isFollowing, beginFollow, settleFollow, resumeFollow, stopFollow };
 }
