@@ -321,6 +321,9 @@ accepts it.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 108.4 | 11.2 | rework round | 2 attempts; route terminal-only |
+| reviewer r1 [review-216-compaction-engine] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 9.8 | 0.0 | - | route terminal-only |
+| reviewer r2 [review-216-compaction-engine] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 4.8 | 26.9 | rework round | route changed from a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol to 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash; route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 300m vs 125m wall; lines 800 vs 3357; weight 5 vs -; review rounds 2
