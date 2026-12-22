@@ -51,7 +51,7 @@ room below the limit and keeps test names and assertions unchanged.
 [x] G2.7 `test/developer/sanad_dev_test_runner_test.dart` (1308): the "shared test runner process probes" group leaves to `test/developer/sanad_dev_test_runner_process_probes_test.dart`.
 [x] G2.8 `test/developer/sanad_dev_test_queue_graph_test.dart` (1251): the `rebuildTestQueueGraph` group leaves to `test/developer/sanad_dev_test_queue_graph_rebuild_test.dart`; the post-advance hook group leaves to `test/developer/sanad_dev_test_queue_graph_post_advance_test.dart`.
 [x] G2.9 `test/developer/sanad_dev_test_queue_lanes_test.dart` (901): the "admission decision" group leaves to `test/developer/sanad_dev_test_admission_decision_test.dart`.
-- [ ] G2.10 `test/developer/sanad_dev_test_admission_ledger_test.dart` (866): shared ledger test helpers leave to `test/support/test_admission_ledger_fixtures.dart`; the fit, order and grant tests leave to `test/developer/sanad_dev_test_admission_ledger_fit_test.dart`.
+[x] G2.10 `test/developer/sanad_dev_test_admission_ledger_test.dart` (866): shared ledger test helpers leave to `test/support/test_admission_ledger_fixtures.dart`; the fit, order and grant tests leave to `test/developer/sanad_dev_test_admission_ledger_fit_test.dart`.
 
 Each gate closes when its file and every new owner are under the limit and the
 owning test files are green; `test/cli/sanad_dev_size_guard_test.dart` proves
