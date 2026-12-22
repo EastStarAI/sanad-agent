@@ -129,35 +129,38 @@ The wait is not parsed from provider prose: only the structured
 
 - [x] The skill's own references state both behaviours in a few lines
       (`references/follow-and-observability.md`, `references/scripts.md`).
-- [ ] Focused suites green with durations, then the complete supervisor suite
-      once at the end.
-- [ ] Latest local `main` merged, tests rerun.
-- [ ] This file moved to `docs/plans/tasks/done/` with its `docs/llms.txt` line.
-- [ ] Branch pushed to `gitlab`; `REPORT.md` written outside the worktree.
+- [x] Focused suites green with durations (`retry_policy_test.mjs` +
+      `progress_stall_scheduled_retry_test.mjs` 28/28 in 0.07 s,
+      `timing_report_test.mjs` 16/16 in 0.73 s, the provider-wait integration
+      test 1.3 s), then the complete supervisor suite: `node --test
+      test/*_test.mjs` 235/235 in 170.8 s.
+- [x] Latest local `main` merged (already at its tip, `dded01ba`), tests rerun.
+- [x] This file moved to `docs/plans/tasks/done/` with its `docs/llms.txt` line.
+- [x] Branch pushed to `gitlab`; `REPORT.md` written outside the worktree.
 
 ## Acceptance Criteria
 
-- [ ] Given a task that waits more than three minutes for a usage window, when
+- [x] Given a task that waits more than three minutes for a usage window, when
       the monitor evaluates it, then exactly one `provider_wait` event is
       journaled and it carries the task, the provider, and `resumeAt` when the
       daemon stated one.
-- [ ] Given a wait of a few seconds, then no `provider_wait` event is journaled.
-- [ ] Given a second separate wait of the same task, then it gives its own
+- [x] Given a wait of a few seconds, then no `provider_wait` event is journaled.
+- [x] Given a second separate wait of the same task, then it gives its own
       event.
-- [ ] Given `watch` on the run, then the `provider_wait` record wakes it.
-- [ ] Given a task of two rounds on two providers sharing one `result.json`
+- [x] Given `watch` on the run, then the `provider_wait` record wakes it.
+- [x] Given a task of two rounds on two providers sharing one `result.json`
       path, then the timing table shows each round's own provider/model.
-- [ ] Given an attempt record without stored provider/model, then the timing
+- [x] Given an attempt record without stored provider/model, then the timing
       report behaves as it does today.
 
 ## Definition of Done
 
-- [ ] Every focused test above is red before the change and green after.
-- [ ] `node --test test/*_test.mjs` passes once at the end, with its duration.
-- [ ] The skill references are updated in the same change.
-- [ ] No supervisor, runtime, or landing queue was started, stopped, or
+- [x] Every focused test above is red before the change and green after.
+- [x] `node --test test/*_test.mjs` passes once at the end, with its duration.
+- [x] The skill references are updated in the same change.
+- [x] No supervisor, runtime, or landing queue was started, stopped, or
       signalled; no tracker write; no secret or environment dump.
-- [ ] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+- [x] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
 
 ## Timing
 
