@@ -75,6 +75,8 @@ Split from 619b1 on 2026-12-22 because it is its own write-and-review cycle.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 63.2 | 15.6 | seat wait, rework round | 2 attempts; route terminal-only; seat wait 6.8m; rework round 8.9m |
+| reviewer r1 [review-243-compaction-wait-banner] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 5.9 | 4.5 | seat wait | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 60m vs 89.5m wall; lines 140 vs 704; weight 3 vs -; review rounds 1
