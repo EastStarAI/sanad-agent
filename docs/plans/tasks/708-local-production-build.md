@@ -4,7 +4,7 @@ merge_into: main
 size: S
 weight: 3
 estimate_lines: 220
-line_ceiling: 185
+line_ceiling: 230
 estimate_time: 3h
 estimate_rationale: "S by scope (one local script, one doc section, no product code) and weight 3 by the daily-runtime exposure; under 8 because launchd, codesign and the service CLI already exist and the risky steps (Keychain/TCC, the live switch) are owner-present gates."
 ---
@@ -20,7 +20,7 @@ The owner's daily Sanad is the ordinary installed pair - a Developer ID-signed m
 - **The installed release is the design.** `~/.sanad` stays the Home (`scripts/install.sh:130-143`), port 58085 stays the default (`agent/lib/core/config.dart:23,384-385`), and launchd owns the Agent (`agent/lib/core/setup/service_manager.dart:498`). Decision 282 (C) rejects both changing `scripts/install.sh` and a symlinked launcher.
 - **Two verbs.** `build` writes one immutable per-commit directory; `install` is the only mutator. Manual rollback is `install --commit <previous-sha>` from a kept build (`local-build` keeps the current and the previous one), and the way back to the source pair is `~/.sanad/bin/sanad service uninstall` then `sanad-dev run` on the same Home.
 - **Build is atomic.** It compiles, signs and verifies in a staging directory on the same volume, writes `version`, `commit` and the binary `sha256` last, and renames the directory to `~/.sanad/local-build/<sha>/` only when complete; a failed build changes no build directory.
-- **Install is a transaction.** It records the pre-state (LaunchAgent plist, binary, app, running), keeps the old files under `local-build/.txn`, writes its marker, and restores fail-closed - by the trap or by the next invocation before any other step - after a failure or a kill between the two renames. There is no destructive `.previous` erasure.
+- **Install is a transaction.** It reads the pre-state (LaunchAgent plist, binary, app, running), keeps the old files under `local-build/.txn`, copies the immutable build beside each target and renames the copy in, and restores fail-closed - by the trap or by the next invocation before any other step - after a failure or a kill between the renames. There is no destructive `.previous` erasure. The plist is read from the user's home (`$HOME/Library/LaunchAgents`), never from the Sanad Home.
 - **The served proof is the process, not the file.** Success requires the old daemon PID gone, the port listener whose `ps -ww -o command=` is exactly `"$SANAD_BIN daemon"` (anchored, never a substring), a different start time, `/health` reporting the built version with `is_source:false` (`http_control_routes.dart:128-155`), and the installed binary's sha256 equal to the build manifest. `/health` has no commit field, so the commit is proved by the manifest hash.
 - **The supervisor, not a hard stop.** `sanad daemon` is a supervisor and the served daemon is its `--child-process` child, so `install` renames the new files into place while the old Agent runs (a rename leaves the running process alive), then posts `/restart` with the token from `$SANAD_HOME/.local_token` (`agent/lib/interfaces/platforms/sanad_gateway/local_gateway_credentials.dart:19`); the child exits at its checkpoint and the supervisor starts the new file (`agent/lib/core/hot_restart_manager.dart`, `decideSupervisedChildExit`). `service start` (or `service install` only when no plist existed before) covers a stopped Agent. The supervisor process itself stays the old build until the service is started again, which matters only for supervisor-level changes. A refusal restores the files and restarts once.
 - **The Client is quit, never killed.** A running `/Applications/Sanad.app` is identified by its exact executable path, asked to quit, and the script stops when it does not. It is reopened after a successful install.
@@ -54,6 +54,8 @@ The owner's daily Sanad is the ordinary installed pair - a Developer ID-signed m
 - [x] Preflight refuses any other runtime on the port (it names `sanad-dev stop`) and never stops it.
 - [x] A running Client at the exact app path is asked to quit; if it does not, the script stops with nothing changed.
 - [x] The two renames happen while the old Agent runs, then `/restart` makes the child exit at its checkpoint so the supervisor starts the new build; the served proof requires the new child PID with a later start time.
+- [x] The build stays complete after an install: the swap copies it beside the target, so `install --commit <previous>` works again.
+- [x] The plist is read from the user's home, so a failed update never uninstalls the owner's service.
 - [x] Any failure after the swap restores the pre-state by rename and restarts once: files, service (started only if a plist existed, `service uninstall` otherwise) and app; a failed fresh install leaves no plist.
 - [x] A kill between the renames is recovered by the next run before any other step.
 - [x] Success requires the served proof above, then prunes builds to the current and previous one.
@@ -82,7 +84,7 @@ The owner's daily Sanad is the ordinary installed pair - a Developer ID-signed m
 ## Definition of Done
 
 - The owner's daily pair runs from the signed local production build on the same Home and port, resumes a running task across an update, and returns to the source pair on demand.
-- Script and document together stay within the 185-line ceiling; the tracked stub test stays within 60 lines; `~/.sanad-signing` is only named, never opened.
+- Script and document together stay within the 230-line ceiling; the tracked stub test stays within 80 lines; `~/.sanad-signing` is only named, never opened.
 
 ## Out of scope
 
