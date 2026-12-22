@@ -42,6 +42,13 @@ branch **before** the plan lands.
   worktree.
 - No product behaviour change beyond a fix justified by a failing gate; such a
   fix opens a new task instead of being hidden here.
+- **Known red (2026-12-22):** `F.53.3` in
+  `agent/e2e_test/context_compaction_daemon_e2e_test.dart` is the only
+  knowingly red test: after a fork the child compaction tile lands after the
+  later answer instead of the retained-tail causal order (§9.3), and it fails
+  identically on `main`. Its card subject is "F.53.3 fork history violates the
+  retained-tail causal order" and the fix is that card's scope, not this
+  task's; the test stays as it is here.
 
 - **Decided 2026-12-22 (card 234), replaces G2 as written:** no whole suite runs
   locally. G2 is the affected tests of the plan and both analyzers; the whole

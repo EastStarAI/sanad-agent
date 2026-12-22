@@ -71,24 +71,23 @@ Live observability: with `LOG_LEVEL=FINE`, every automatic pressure decision log
 
 ## Live Send now matrix (619d)
 
-Run on an isolated Test Home of the merged plan branch, with an explicit `--home`, driver mode, and this environment's own worktree. Never the primary user Home.
+Each row is its own run on an isolated Test Home of the merged plan branch: explicit `--home`, driver mode, this environment's own worktree, never the primary user Home.
 
-1. Fixture: `cd agent && fvm dart run tool/scripted_provider.dart --port 58999 --log /tmp/compaction-fixture.jsonl --hold-summary`. It prints the base URL and the release path; every request appends `<seq> <kind> messages=<n> latest=<first 160 chars>`.
-2. Provider: Settings → Providers → add an OpenAI-compatible instance with base URL `http://127.0.0.1:58999/v1`, any non-empty fixture API key, and model `scripted-model`.
-3. A held summary writes `/tmp/compaction-fixture.jsonl.summary-ready`; release it with `touch /tmp/compaction-fixture.jsonl.summary-release`.
-4. Seed an eligible boundary and enough history for soft preflight pressure while an ordinary request still fits.
+1. Fixture per row: `cd agent && fvm dart run tool/scripted_provider.dart --port 58999 --log /tmp/619d-<row>.jsonl --hold-summary --count STEER_,FIFO_`. A start truncates the log and clears the release file; it prints the base URL and the release path.
+2. Provider: Settings → Providers → OpenAI-compatible, base URL `http://127.0.0.1:58999/v1`, key `fixture-key`, model `scripted-model`. A loopback route has `W = 16000`, so the automatic threshold is `14400`.
+3. New conversation: send one message of 60000 ASCII characters (`python3 -c "print('s' * 60000)" | pbcopy`, paste, Enter), wait for `scripted-answer`, then send `GO`.
 
 | # | Action | Expected screen | Expected fixture log |
 |---|---|---|---|
-| 1 | `/compact` on the idle conversation; while the started tile is visible send steer A (auto, optionally with a sibling or attachment), then FIFO B (queue) | Started compaction tile; the provider-wait banner with Stop and Change provider; A's tile pending with Send now; B queued | One `summary` line and no `ordinary` line for A: the held summary excludes A |
-| 2 | Click Send now once; never press Stop | One cancelled compaction tile; the old turn interrupted with no subsequent dispatch; queue and draft intact; A's same row becomes a canonical root of the new batch | Exactly one `ordinary ... latest=STEER_A`, then `ordinary ... latest=FIFO_B`, with no `summary` line between them; A's siblings appear once |
-| 3 | `touch /tmp/compaction-fixture.jsonl.summary-release`, then reload | No boundary or revision activation from the loser, no duplicate row, and no compaction toast | One `released` line; no second `summary` before A |
-| 4 | Repeat 1–3 on an idle `/compact` with no previous turn | Same as 2–3 | Same ordering as 2–3 |
-| 5 | Forced hard overflow: send `__SANAD_E2E_OVERFLOW__` | A persists; the honest existing context-limit feedback; no fabricated answer | One `overflow` line, no repeat `summary`, and no `ordinary` answer |
-| 6 | Settle without clicking: release the summary and let the compaction complete | Completed tile; the pending row stays out of the summary and no duplicate appears | It reaches the first following in-turn request or the overflow retry, or a FIFO batch after manual settlement |
-| 7 | Optional rate limit: send `__SANAD_E2E_RATE_LIMIT__` | The existing rate-limit feedback | One `rate_limit` line (HTTP 429, `Retry-After: 30`) |
-| 8 | Skew 1, new Client + old Agent | One dispatch, no special toast, no synthetic Stop; old events and history accepted | One summary request and no `ordinary` resend for A; automated citation: `client/test/widget/compact_command_dispatch_test.dart` "an old-Agent compact reply is one dispatch with no special toast and no synthetic Stop" |
-| 9 | Skew 2, old Client + new Agent | The old Client shows a terminal failed tile for a cancelled compaction | If no old Client build exists in the Test environment, record the live gap and cite `agent/test/interfaces/compaction_lifecycle_broadcaster_test.dart` ("an old Client must render a terminal failed tile") and `client/test/unit/mappers/compaction_wire_handoff_test.dart` ("the legacy status field keeps an old Client on the failed tile") |
+| 1 | Owner proof. While the started tile is visible send `STEER_A` (Enter), then `FIFO_B` (Cmd+Enter) | Automatic compaction tile; the turn's provider-wait banner with Stop and Change provider; `STEER_A` pending with Send now; `FIFO_B` queued | `summary ... STEER_A=0 FIFO_B=0`: the held summary excludes both |
+| 2 | Click Send now once; never Stop | One cancelled tile; the turn interrupted with no next request for it; queue and draft intact; `STEER_A` keeps its row as a new root | One `ordinary ... STEER_A=1 FIFO_B=0`, then its `answered`, with no `summary` between |
+| 3 | `touch /tmp/619d-<row>.jsonl.summary-release`, then reload | No boundary or revision from the loser, no duplicate row, no compaction toast | `released`; the first summary still `STEER_A=0`; no second `ordinary ... STEER_A=1 FIFO_B=0` |
+| 4 | Idle variant, no interrupted turn: `/compact` on an idle conversation, then `STEER_A`, then Send now | Started tile with Stop; no turn banner and no interrupted turn; one cancelled tile; `STEER_A` becomes a root | `summary ... STEER_A=0`, then one `ordinary ... STEER_A=1` and its `answered`; no second `summary` |
+| 5 | Hard overflow in promoted A: as row 1 but send `STEER_A __SANAD_E2E_OVERFLOW__`, then Send now | A persists; the existing context-limit feedback; no fabricated answer | `ordinary ... STEER_A=1`; `overflow`; one recovery `summary`; after release the retry logs `overflow` again; no second recovery `summary` and no `answered` for A |
+| 6 | Settle without clicking (fresh row): send `STEER_A`, do not click, release the summary | Completed tile; no duplicate; A absent from the summary; `scripted-answer` for A | `summary ... STEER_A=0`; `released`; one `ordinary ... STEER_A=1` and its `answered` |
+| 7 | Optional rate limit: send `__SANAD_E2E_RATE_LIMIT__` | The existing rate-limit feedback | `rate_limit` (HTTP 429, `Retry-After: 30`) |
+| 8 | Skew 1, new Client + old Agent | One dispatch, no special toast, no synthetic Stop; old events and history accepted | One summary request and no resend; citation `client/test/widget/compact_command_dispatch_test.dart` |
+| 9 | Skew 2, old Client + new Agent: `/compact` with a held summary, then Stop in the old Client | The old Client shows a terminal failed tile for the cancelled compaction | One `summary`, then the cancellation; release it. If no old Client build exists, record the live gap and cite `agent/test/interfaces/compaction_lifecycle_broadcaster_test.dart` and `client/test/unit/mappers/compaction_wire_handoff_test.dart` |
 
 ## Evidence checklist
 
