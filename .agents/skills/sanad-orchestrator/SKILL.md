@@ -23,6 +23,8 @@ Run a situation check at session start, after every compaction, before dispatchi
 
 The board has eight statuses: `Backlog`, `To Do`, `In Progress`, `Decision`, `Blocked`, `Agentic Review`, `Owner Review`, `Closed`. A bug is a card type or tag, never a status. The cycle's rules hold in both modes; in `local` mode only its tracker operations are substituted through the mapping in `sanad-planner` ("Work-state mode").
 
+A card the Coordinator creates follows the Planner's "Estimation" rule for Size, Points, Component and Platform (Decision cards are exempt).
+
 - **Pick from your own tag.** Take cards carrying this coordinator's tag whose start condition holds: cards in `To Do` by priority first, then by a rank inside the column — read-only, because the Planner sets rank and the owner's change wins — or a `bug` card wherever it sits.
 - **Start.** When the task names its card and a card hook is configured, dispatch moves the card: the supervisor runs the hook as the attempt starts, so the card is set when the attempt starts without a coordinator command. Otherwise setting the card to `In Progress` is the first execution write, by hand, before any work begins.
 - **Run.** Dispatch the work to a sub-agent; the card links its task file, branch, and pull request.
