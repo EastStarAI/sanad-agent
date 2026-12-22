@@ -82,7 +82,9 @@ once in the skills that shape and create them.
 - [x] Focused tests in both repositories and the bundled-skills check pass:
       tracker 96 tests in 1.520s; bundled-skills 12 tests in 3068ms; analyze
       clean in 10s.
-- [x] Latest local `main` merged (already an ancestor).
+- [x] Latest local `main` merged: main advanced to `8cb01796` during delivery
+      (test-queue job 51), so it was merged after the delivery commit with no
+      conflict.
 - [x] Committed, and the repository branch pushed to `gitlab` only.
 - [x] `REPORT.md` in the out-dir.
 
