@@ -11,7 +11,7 @@ Record one section per row. The right column names where the value comes from; n
 | Section | What it records | Where the value comes from |
 |---|---|---|
 | Tracker and board | The tracker in use and the board or project this coordinator works on. | The owner names them; the installed tracker CLI shows what exists. |
-| Intent to command | For each intent this skill uses (read card, create card, set status, set rank, link, comment, attach, query by tag): the concrete operation, its arguments, and the field names it reads or writes. | The tracker CLI's own help and README, with the owner confirming names and field types. |
+| Intent to command | For each intent this skill uses (read card, create card, set status, set rank, link, comment, attach, update description, query by tag): the concrete operation, its arguments, and the field names it reads or writes. | The tracker CLI's own help and README, with the owner confirming names and field types. |
 | Account | The dedicated tracker account for this machine, one account per machine, so the watcher can recognise the coordinator's own changes. | The owner creates it; record only its name, never a credential. |
 | Credential location | The file that holds the account's credential, its owner-only permissions, and how a prompt is answered. | The owner's installation; record the path, never the value. |
 | Inbox | The reader name and the file holding the inbox read key. | The owner creates the key; record the path, never the value. |
@@ -68,6 +68,7 @@ The agent never:
 | link | <operation> | <fields> |
 | comment | <operation> | <fields> |
 | attach | <operation> | <fields> |
+| update description | <operation> | <fields> |
 | query by tag | <operation> | <fields> |
 
 ## Capabilities

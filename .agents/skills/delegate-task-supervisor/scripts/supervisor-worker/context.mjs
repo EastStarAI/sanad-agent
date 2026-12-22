@@ -49,6 +49,7 @@ import {
   withRunPaths,
   writeJsonAtomic,
 } from '../supervisor-core.mjs';
+import { writeRunningCards } from '../supervisor-cards.mjs';
 
 export function createWorkerContext(options) {
   const runDir = resolve(options.run || '');
@@ -131,18 +132,23 @@ export function createWorkerContext(options) {
   };
 
   const workerStartedAt = clockNowIso();
-  // `start` recorded which code this run executes before the worker took over.
-  // The worker rewrites the manifest from scratch, so it carries that record
-  // forward instead of dropping it: `status` compares it with origin/main for the
-  // whole life of the run, which is the whole point of recording it (a run two
-  // merged fixes behind must not report itself as current).
-  const startedCode = (() => {
+  // What the previous manifest recorded before this worker took over. `start`
+  // wrote the code this run executes and the run-level card hook, and the
+  // worker rewrites the manifest from scratch, so both are carried forward
+  // instead of being dropped: `status` keeps comparing the code with
+  // origin/main, and a restarted worker keeps calling the same hook even when
+  // the flag is not repeated on its command line.
+  const previousManifest = (() => {
     try {
-      return readJson(paths.manifest, 'run manifest').code ?? null;
+      return readJson(paths.manifest, 'run manifest');
     } catch {
       return null;
     }
   })();
+  const startedCode = previousManifest?.code ?? null;
+  // The hook command stays opaque here: the supervisor forwards it and knows
+  // nothing about what it does or which platform it talks to.
+  const cardHook = options['card-hook'] ?? previousManifest?.cardHook ?? null;
   const manifest = {
     version: 'delegate-supervisor.v1',
     runDir,
@@ -153,6 +159,7 @@ export function createWorkerContext(options) {
     startedAt: workerStartedAt,
     finishedAt: null,
     code: startedCode,
+    cardHook,
     maxConcurrency: ctx.maxConcurrency,
     active: ctx.active,
     queuedStallMs: ctx.queuedStallMs,
@@ -176,6 +183,16 @@ export function createWorkerContext(options) {
     manifest.active = ctx.active;
     manifest.queueSeq = ctx.queueSeq;
     writeJsonAtomic(paths.manifest, manifest);
+  };
+
+  // The run's running-card file is a projection of the live task set, kept by
+  // the worker itself on every state change so `watch --running-cards` never
+  // reads a list the supervisor did not write. It is an ordering hint, so a
+  // write failure is never allowed to fail a transition.
+  const syncRunningCards = () => {
+    try {
+      writeRunningCards(paths.runningCards, Object.values(manifest.tasks));
+    } catch {}
   };
 
   // The normalized task list is the worker's own input, but a real launch change
@@ -233,6 +250,7 @@ export function createWorkerContext(options) {
     };
     appendFileSync(paths.journal, `${JSON.stringify(event)}\n`, 'utf8');
     persist();
+    syncRunningCards();
   };
 
   // Non-transition notices (`queued_stall`, `cancel_requested`, `session_stop`)
@@ -297,6 +315,8 @@ export function createWorkerContext(options) {
   ctx.transition = transition;
   ctx.notice = notice;
   ctx.recordRouteChange = recordRouteChange;
+  ctx.updateRunningCards = syncRunningCards;
+  ctx.cardHook = cardHook;
 
   return ctx;
 }

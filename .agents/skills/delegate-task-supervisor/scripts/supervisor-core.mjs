@@ -71,10 +71,10 @@ export function sleepSync(milliseconds) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
 }
 
-export function writeJsonAtomic(path, value) {
+export function writeTextAtomic(path, text) {
   mkdirSync(dirname(path), { recursive: true });
   const temporary = `${path}.${process.pid}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+  writeFileSync(temporary, text, 'utf8');
   const deadline = Date.now() + 2_000;
   while (true) {
     try {
@@ -87,6 +87,10 @@ export function writeJsonAtomic(path, value) {
       sleepSync(25);
     }
   }
+}
+
+export function writeJsonAtomic(path, value) {
+  writeTextAtomic(path, `${JSON.stringify(value, null, 2)}\n`);
 }
 
 export function getArgValue(args, taskId, ...flags) {
@@ -229,6 +233,7 @@ export function runPaths(runDir) {
     manifest: join(runDir, 'manifest.json'),
     journal: join(runDir, 'events.jsonl'),
     tasks: join(runDir, 'tasks.json'),
+    runningCards: join(runDir, 'running-cards.txt'),
     requests: join(runDir, 'requests'),
     supervisorLog: join(runDir, 'supervisor.log'),
   };
@@ -268,6 +273,10 @@ export function publicTask(task, runDir, initialStatus = 'queued') {
     remote: task.remote ?? false,
     remoteDevice: task.remoteDevice ?? null,
     status: initialStatus,
+    // The card numbers a task names and the role it runs as: the supervisor
+    // forwards them to the machine's card hook and knows nothing else about them.
+    cards: task.cards ?? [],
+    role: task.role ?? null,
     pid: null,
     startedAt: null,
     finishedAt: null,

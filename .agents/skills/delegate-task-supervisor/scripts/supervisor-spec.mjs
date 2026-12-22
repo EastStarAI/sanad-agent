@@ -13,6 +13,7 @@ import { existsSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
 
 import { effectiveTaskArgs, fail, getArgValue } from './supervisor-core.mjs';
+import { normalizeCards, normalizeRole } from './supervisor-cards.mjs';
 import { canonicalWorkspace, identityFor } from './supervisor-registry.mjs';
 
 const SUPPORTED_IMPLEMENTERS = new Set(['opencode', 'agy', 'antigravity', 'sanad', 'claude']);
@@ -57,6 +58,15 @@ function validateTask(item, existingIds = new Set()) {
   // The brief the task reads, recorded so a later `add` can prove that a
   // derived spec no longer points at another task's brief.
   let briefPath = null;
+
+  // The card a delegated attempt belongs to, and the role it runs as: the
+  // machine's card hook decides what the role means, so the supervisor only
+  // carries them. A task that names cards must name its role too.
+  const { cards, error: cardsError } = normalizeCards(item.cards);
+  if (cardsError) fail(`task ${item.id} ${cardsError}`);
+  const { role, error: roleError } = normalizeRole(item.role);
+  if (roleError) fail(`task ${item.id} ${roleError}`);
+  if (cards && !role) fail(`task ${item.id} role is required when cards is set`);
 
   // Per-task opt-in/opt-out of the run's automatic retry policy. A task that
   // says nothing inherits the run default; `null` is what records that.
@@ -354,6 +364,9 @@ function validateTask(item, existingIds = new Set()) {
     id: item.id,
     implementer: item.implementer,
     workspace,
+    // The card hook's inputs: forwarded verbatim, never interpreted here.
+    cards,
+    role,
     sourceRoot: item.sourceRoot != null ? resolve(item.sourceRoot) : null,
     home: customHome != null ? resolve(customHome) : null,
     spawnCwd,
