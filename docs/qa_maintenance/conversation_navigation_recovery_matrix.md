@@ -112,7 +112,7 @@ This matrix covers recovery scenarios for Plan 32e: navigation history, deletion
 | V1.15 | Open authoritative active work whose complete content is shorter than the viewport | Timeline is top-aligned before paint; no empty upper page or bottom-attached content appears | ✅ Automated |
 | V1.16 | A new user message arrives through widget-state projection in a non-empty active session | It receives minimal reveal and never rebuilds the opening anchor or moves to the top | ✅ Automated |
 | V1.17 | A structurally new agent event appears | A 220ms paint-only fade/slide runs once; completion removes transition composition, hover geometry stays fixed, and same-id updates do not animate | ✅ Automated |
-| V1.18 | A structurally new agent event arrives while active tail follow is already set | Scroll remains in progress before 280ms, uses ease-out motion toward the new extent, then settles at the exact tail | ✅ Automated |
+| V1.18 | A structurally new agent event arrives while active tail follow is already set | No animated scroll starts; the bounded follower advances at most 12 logical px per frame toward the new extent and settles at the exact tail | ✅ Automated |
 | V1.19 | A history refresh replaces the timeline with a shorter snapshot whose user row carries a changed `id` | No exception; the open anchor stays in range and the refreshed timeline renders without a range error | ✅ Automated |
 | V1.20 | A history refresh replaces the timeline with an empty snapshot | No exception; the anchor resets into range and the timeline renders normally when messages return | ✅ Automated |
 
