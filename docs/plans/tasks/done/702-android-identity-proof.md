@@ -68,6 +68,10 @@ estimate_rationale: "S by files touched (two workflows, one operations page, tas
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | gemini-helium-high (terminal) | 3.0 | 5.1 | seat wait | route terminal-only |
+| reviewer r1 [review-98-android-identity] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 2.9 | 15.7 | seat wait | route terminal-only |
+| writer r2 | gemini-helium-high (terminal) | 0.7 | 6.3 | seat wait | route terminal-only |
+| reviewer r2 [review-98-android-identity] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 1.6 | 11.1 | seat wait, rework round | route terminal-only; seat wait 0.9m; rework round 10.1m |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 30m vs 39.8m wall; lines 50 vs 123; weight 2 vs -; review rounds 2
