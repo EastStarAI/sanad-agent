@@ -72,31 +72,19 @@ import UserNotifications
 final class SanadPushBridge: NSObject, FlutterPlugin, FlutterStreamHandler {
     static let methodChannelName = "com.eaststarai.sanad/mobilePush"
     static let eventChannelName = "com.eaststarai.sanad/mobilePushEvents"
-    static let tapIdKey = "tap_id"
 
-    /// Same bound as the Android bridge: the oldest tap is dropped first, and a
-    /// tap disappears only when the engine acknowledges it.
-    private static let maxPendingTaps = 16
+    private typealias Core = SanadPushCore<SanadPushBridge, FlutterEventSink>
 
-    /// One shared instance: the delegate callbacks and the plugin share state.
-    private static var shared: SanadPushBridge?
+    /// One core for the process: the token and the unacknowledged taps outlive
+    /// both the engine and this plugin instance.
+    private static let core = Core()
     private static var notificationDelegate: SanadNotificationDelegate?
 
-    /// All of the state below is static because it must outlive both the engine
-    /// and the plugin instance: a tap that launched the process arrives before
-    /// either exists, and an engine replacement must find the unacknowledged
-    /// taps again. The notification center and the method channel callbacks
-    /// both run on the main thread, so no lock is needed.
-    private static var pendingMessages: [[String: String]] = []
-    private static var pendingTaps: [[String: String]] = []
-    private static var nextTapId: UInt64 = 1
-    private static var deviceToken: String?
-
-    private var eventSink: FlutterEventSink?
+    /// This engine's registration; only the active binding may act.
+    private var binding: Core.Binding?
 
     static func register(with registrar: FlutterPluginRegistrar) {
-        let bridge = shared ?? SanadPushBridge()
-        shared = bridge
+        let bridge = SanadPushBridge()
 
         let methods = FlutterMethodChannel(
             name: methodChannelName,
@@ -109,14 +97,25 @@ final class SanadPushBridge: NSObject, FlutterPlugin, FlutterStreamHandler {
             binaryMessenger: registrar.messenger()
         )
         events.setStreamHandler(bridge)
+
+        // Attaching retires the previous engine's binding: its channels are
+        // cleared and its later listen/cancel/ack calls are ignored.
+        bridge.binding = core.attach(engine: bridge) {
+            methods.setMethodCallHandler(nil)
+            events.setStreamHandler(nil)
+        }
     }
 
     // MARK: - FlutterPlugin
 
     func handle(_ call: FlutterMethodCall, result: @escaping FlutterResult) {
+        guard let binding = binding else {
+            result(FlutterMethodNotImplemented)
+            return
+        }
         switch call.method {
         case "currentToken":
-            result(Self.tokenPayload())
+            result(["value": Self.core.currentToken(), "provider": "apns"])
         case "ensureRegistration":
             // Registering for remote notifications is what obtains the APNs
             // token. It does not ask the user for permission: that stays an
@@ -127,12 +126,12 @@ final class SanadPushBridge: NSObject, FlutterPlugin, FlutterStreamHandler {
             result(nil)
         case "takeInitialMessage":
             // A non-destructive peek, the same contract as the Android bridge.
-            result(Self.pendingTaps.first)
+            result(Self.core.peekInitialMessage(binding))
         case "takePendingInteractions":
-            result(Self.pendingTaps)
+            result(Self.core.takePendingInteractions(binding) ?? [])
         case "ackInteraction":
-            let tapId = (call.arguments as? [String: Any])?[Self.tapIdKey] as? String ?? ""
-            result(Self.acknowledge(tapId))
+            let tapId = (call.arguments as? [String: Any])?[SanadPushContract.tapIdKey] as? String ?? ""
+            result(Self.core.acknowledge(binding, tapId: tapId))
         case "setVisibleSession":
             // Dart decides foreground presentation; the mirror is accepted so
             // both platforms answer the same channel contract.
@@ -148,16 +147,14 @@ final class SanadPushBridge: NSObject, FlutterPlugin, FlutterStreamHandler {
         withArguments arguments: Any?,
         eventSink events: @escaping FlutterEventSink
     ) -> FlutterError? {
-        eventSink = events
-        for message in Self.pendingMessages {
-            events(message)
-        }
-        Self.pendingMessages.removeAll()
+        guard let binding = binding else { return nil }
+        Self.core.listen(binding, sink: events)
         return nil
     }
 
     func onCancel(withArguments arguments: Any?) -> FlutterError? {
-        eventSink = nil
+        guard let binding = binding else { return nil }
+        Self.core.cancel(binding)
         return nil
     }
 
@@ -178,12 +175,7 @@ final class SanadPushBridge: NSObject, FlutterPlugin, FlutterStreamHandler {
 
     static func handleDeviceToken(_ data: Data) {
         let token = data.map { String(format: "%02x", $0) }.joined()
-        deviceToken = token
-        emit([
-            "type": "token",
-            "value": token,
-            "provider": "apns"
-        ])
+        emit(core.recordToken(token))
     }
 
     static func handleRegistrationFailure(_ error: Error) {
@@ -197,11 +189,12 @@ final class SanadPushBridge: NSObject, FlutterPlugin, FlutterStreamHandler {
     /// The operating system's own copy is suppressed by the caller, so this
     /// message is the single entry: the Dart pipeline applies the foreground
     /// rule, the user's preferences, and `event_id` dedupe against the socket
-    /// copy, exactly as it does for an Android data message.
+    /// copy, exactly as it does for an Android data message. A display with no
+    /// listening engine is dropped: this delegate only runs while the app is in
+    /// the foreground, where an engine exists, and parking it would be an
+    /// unbounded second queue.
     static func handleArrival(_ notification: UNNotification) {
-        var data = flatten(notification.request.content.userInfo)
-        data["type"] = "message"
-        emit(data)
+        emit(core.displayMessage(flatten(notification.request.content.userInfo)))
     }
 
     /// Records one interaction in the bounded FIFO and tells Dart which action
@@ -213,34 +206,16 @@ final class SanadPushBridge: NSObject, FlutterPlugin, FlutterStreamHandler {
     static func handleResponse(_ response: UNNotificationResponse) {
         guard response.notification.request.trigger is UNPushNotificationTrigger else { return }
         guard response.actionIdentifier != UNNotificationDismissActionIdentifier else { return }
-        var data = flatten(response.notification.request.content.userInfo)
-        data["type"] = "interaction"
         // The default action means "the user opened the notification"; anything
         // else is the action the registered category offered.
-        data["action_id"] = response.actionIdentifier == UNNotificationDefaultActionIdentifier
+        let actionId = response.actionIdentifier == UNNotificationDefaultActionIdentifier
             ? "open"
             : response.actionIdentifier
-        enqueueInteraction(data)
-    }
-
-    private static func enqueueInteraction(_ data: [String: String]) {
-        let tapId = "tap-\(nextTapId)"
-        nextTapId += 1
-        var message = data
-        message[tapIdKey] = tapId
-        if pendingTaps.count >= maxPendingTaps {
-            pendingTaps.removeFirst()
-        }
-        pendingTaps.append(message)
-        emit(message)
-    }
-
-    /// Acknowledges one tap only when it is still queued.
-    private static func acknowledge(_ tapId: String) -> Bool {
-        guard !tapId.isEmpty else { return false }
-        let before = pendingTaps.count
-        pendingTaps.removeAll { $0[tapIdKey] == tapId }
-        return pendingTaps.count != before
+        let (message, sink) = core.enqueueInteraction(
+            flatten(response.notification.request.content.userInfo),
+            actionId: actionId
+        )
+        sink?(message)
     }
 
     private static func flatten(_ userInfo: [AnyHashable: Any]) -> [String: String] {
@@ -259,44 +234,9 @@ final class SanadPushBridge: NSObject, FlutterPlugin, FlutterStreamHandler {
         return flat
     }
 
-    private static func tokenPayload() -> [String: Any] {
-        guard let token = deviceToken, !token.isEmpty else {
-            return ["value": "", "provider": "apns"]
-        }
-        return ["value": token, "provider": "apns"]
-    }
-
-    /// Delivers to the listening engine, or holds the message until one listens.
+    /// Delivers to the listening engine, or drops the message when none listens.
     private static func emit(_ message: [String: String]) {
-        if let sink = shared?.eventSink {
-            sink(message)
-            return
-        }
-        pendingMessages.append(message)
-    }
-}
-
-/// Exactly-once ownership of one system completion handler.
-///
-/// The delegate this app forwards to may ignore a payload it does not own and
-/// never call the handler (flutter_local_notifications does exactly that), and
-/// the system expects every response to complete. The first call wins, and the
-/// forwarder completes it itself when the other delegate returned without doing
-/// so.
-private final class CompletionOnce<Value> {
-    private let handler: (Value) -> Void
-    private var completed = false
-
-    init(_ handler: @escaping (Value) -> Void) {
-        self.handler = handler
-    }
-
-    var isPending: Bool { !completed }
-
-    func call(_ value: Value) {
-        guard !completed else { return }
-        completed = true
-        handler(value)
+        core.activeSink()?(message)
     }
 }
 
@@ -327,30 +267,37 @@ final class SanadNotificationDelegate: NSObject, UNUserNotificationCenterDelegat
             return
         }
         // Everything else keeps the behavior it had before this delegate existed.
-        let once = CompletionOnce(completionHandler)
         let selector = #selector(
             UNUserNotificationCenterDelegate.userNotificationCenter(
                 _:willPresent:withCompletionHandler:
             )
         )
-        if let previous = previous, previous.responds(to: selector) {
-            previous.userNotificationCenter?(
-                center,
-                willPresent: notification,
-                withCompletionHandler: { once.call($0) }
-            )
-        } else if let fallback = fallback, fallback.responds(to: selector) {
-            fallback.userNotificationCenter?(
-                center,
-                willPresent: notification,
-                withCompletionHandler: { once.call($0) }
-            )
-        }
-        // The forwarded delegate may not own this payload; the system still
-        // needs its completion, and the wrapper makes it exactly once.
-        if once.isPending {
-            once.call([])
-        }
+        SanadCallback.forward(
+            [
+                SanadCallback.Handler<UNNotificationPresentationOptions>(
+                    responds: previous?.responds(to: selector) ?? false,
+                    deliver: { callback in
+                        self.previous?.userNotificationCenter?(
+                            center,
+                            willPresent: notification,
+                            withCompletionHandler: callback
+                        )
+                    }
+                ),
+                SanadCallback.Handler<UNNotificationPresentationOptions>(
+                    responds: fallback?.responds(to: selector) ?? false,
+                    deliver: { callback in
+                        self.fallback?.userNotificationCenter?(
+                            center,
+                            willPresent: notification,
+                            withCompletionHandler: callback
+                        )
+                    }
+                ),
+            ],
+            fallback: [],
+            completion: completionHandler
+        )
     }
 
     func userNotificationCenter(
@@ -363,27 +310,36 @@ final class SanadNotificationDelegate: NSObject, UNUserNotificationCenterDelegat
             completionHandler()
             return
         }
-        let once = CompletionOnce(completionHandler)
         let selector = #selector(
             UNUserNotificationCenterDelegate.userNotificationCenter(
                 _:didReceive:withCompletionHandler:
             )
         )
-        if let previous = previous, previous.responds(to: selector) {
-            previous.userNotificationCenter?(
-                center,
-                didReceive: response,
-                withCompletionHandler: { once.call(()) }
-            )
-        } else if let fallback = fallback, fallback.responds(to: selector) {
-            fallback.userNotificationCenter?(
-                center,
-                didReceive: response,
-                withCompletionHandler: { once.call(()) }
-            )
-        }
-        if once.isPending {
-            once.call(())
-        }
+        SanadCallback.forward(
+            [
+                SanadCallback.Handler<Void>(
+                    responds: previous?.responds(to: selector) ?? false,
+                    deliver: { callback in
+                        self.previous?.userNotificationCenter?(
+                            center,
+                            didReceive: response,
+                            withCompletionHandler: { callback(()) }
+                        )
+                    }
+                ),
+                SanadCallback.Handler<Void>(
+                    responds: fallback?.responds(to: selector) ?? false,
+                    deliver: { callback in
+                        self.fallback?.userNotificationCenter?(
+                            center,
+                            didReceive: response,
+                            withCompletionHandler: { callback(()) }
+                        )
+                    }
+                ),
+            ],
+            fallback: (),
+            completion: completionHandler
+        )
     }
 }
