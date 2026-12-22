@@ -1,0 +1,97 @@
+---
+title: "248 — The error card speaks the interface language"
+description: "The Client renders the runtime-notice title and retry sentence from the reason and the published numbers in English and Arabic; the Agent adds the card body without its English retry sentence as an additive field."
+base_branch: main
+merge_into: main
+size: M
+weight: 3
+estimate_lines: 85
+estimate_time: "3h"
+estimate_rationale: "M by one additive wire field threaded through the live notice, its durable row and the Client card; weight 3 because a wrong fallback repeats or hides the only recovery sentence."
+---
+
+# 248 — The error card speaks the interface language
+
+Card 248, the Client half of parent card 65, on top of the retry ladder
+(`docs/plans/tasks/done/694-retry-ladder.md`) and the error card
+(`docs/plans/tasks/done/695-error-card.md`), which recorded this as "a separate
+card".
+
+## Goal
+
+In the Arabic interface the composer error card is Arabic: its title and its
+retry sentence are written by the Client from the wire `reason` and the
+published numbers. The provider's own message and name stay exactly as sent.
+In the English interface the same text reads as today, once. The terminal, an
+old Client and saved conversations keep the Agent's English text.
+
+## Field inventory
+
+| Card input | Wire name | Reaches the Client? |
+| --- | --- | --- |
+| reason | `reason` | yes — `RuntimeNotice.fromJson` |
+| attempt | `retry_attempt` | yes, on a waiting notice and on an exhausted parked one |
+| budget | `retry_budget` | yes, same places |
+| next time | `resume_at`, `retry_after_ms` | yes, while a resume is scheduled |
+
+None of the four is missing. What is missing is the card **body** without the
+Agent's English retry sentence: `runner_recovery_coordinator.dart` appends
+`Retrying automatically in Ns (attempt A of B).` or `Automatic retry gave up
+after N attempts…` to `message`, and no number can rebuild where that sentence
+starts. The Client must not parse it, so the Agent has to say where the body
+ends.
+
+## Locked decisions
+
+- The Agent adds one additive field, `provider_message`: the body it already
+  built (the provider's message when it sent one, else the generic sentence),
+  without the retry sentence. `message` stays byte-identical for the terminal,
+  an old Client and saved conversations. When the retry sentence is not
+  rebuildable from numbers (`streamStarted`), `provider_message` is the full
+  message so nothing is lost.
+- The field is persisted with the notice row: a restart restores the same split
+  (a restored retry keeps `5 of 5` and its body).
+- The Client localizes only the title and the retry sentence. The provider
+  message and name are never translated.
+- An unmapped or `unknown` reason keeps the Agent's title.
+- An old payload has no `provider_message`: the Client renders the Agent's
+  title fallback and `message` as-is, and renders no second retry sentence.
+- No English sentence is parsed in the Client.
+- No new conversation state, no second action owner.
+
+## Gates
+
+### G0 — Plan
+- [ ] Write and commit this task file before any code.
+
+### G1 — Wire
+- [ ] Red: a waiting notice payload carries `provider_message` equal to the body while `message` keeps the retry sentence; a restored notice keeps it.
+- [ ] Add `providerMessage` to `RuntimeNotice`, persist it in `session_runtime_notices`, restore it, and set it in `RunnerRecoveryCoordinator`.
+
+### G2 — Card
+- [ ] Red: the reason table in `en` and `ar`; an old payload; countdown, last attempt, gave-up and restored `5 of 5` in both locales.
+- [ ] Localize the title from `reason` + provider name, render `provider_message ?? message`, and build the retry sentence from `retry_attempt`/`retry_budget`/`resume_at` with ICU plurals in the ARB files.
+
+### G3 — Verification and delivery
+- [ ] Affected tests and `fvm dart analyze` / `fvm flutter analyze` with durations.
+- [ ] `client/AGENTS.md` corrected; task file kept active; local commit only.
+
+## Acceptance criteria
+
+- [ ] Arabic: every card string is Arabic except the provider's message and name.
+- [ ] English: the retry sentence appears once.
+- [ ] `unknown`/unmapped reason keeps the Agent's title; an old payload shows its text as-is.
+- [ ] Countdown, last attempt, gave-up and restored `5 of 5` have en and ar forms with correct Arabic plurals.
+
+## Definition of Done
+
+- [ ] Analyzers clean; focused tests recorded with durations.
+- [ ] Owning document updated.
+- [ ] Commit author `Sanad Agent <sanad-agent@eaststarai.com>`, no attribution lines, no push.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---|---|---|---|
+
+Estimate vs actual: time -; lines -; weight -; review rounds -
