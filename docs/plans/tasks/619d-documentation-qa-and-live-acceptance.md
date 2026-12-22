@@ -43,6 +43,14 @@ branch **before** the plan lands.
 - No product behaviour change beyond a fix justified by a failing gate; such a
   fix opens a new task instead of being hidden here.
 
+- **Decided 2026-12-22 (card 234), replaces G2 as written:** no whole suite runs
+  locally. G2 is the affected tests of the plan and both analyzers; the whole
+  suites run once on GitHub with the plan's pull request.
+- **Decided 2026-12-22:** a writer does G1, the e2e extension and the
+  deterministic provider fixture; a separate tester runs G3 on the Test Home the
+  coordinator hands over, with that fixture where a step needs a held or failing
+  provider, and the real provider for the rest.
+
 ## Gates
 
 ### G1 — QA runbook and documentation gaps
