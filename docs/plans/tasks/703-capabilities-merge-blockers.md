@@ -1,0 +1,141 @@
+---
+base_branch: main
+merge_into: main
+size: M
+weight: 5
+estimate_lines: 130
+estimate_time: 4h
+estimate_rationale: "M by six independent review blockers across one Client and three Agent owners plus tests; weight 5 by six red-to-green gates and two analyzers."
+---
+
+# Capabilities Merge Blockers (Card 74)
+
+## Goal
+
+The finished capabilities and connectors plan can land on `main` without losing a
+credential, hiding a workspace, dropping a Client command, or honouring a stale
+OAuth or connector decision.
+
+## Locked decisions and scope
+
+- The plan is accepted; this task repairs review findings only and does not
+  reopen a product decision.
+- Two reviews named the same credential blocker
+  (`sanad_settings_store.dart` cleanup); the coordinator checked the other
+  accepted findings in the code and they are in scope:
+  1. Credential cleanup prunes credentials a pending workspace migration may
+     still import.
+  2. A new Client with an older Agent hides the custom connectors that
+     `list_mcp_servers` still serves when `list_connector_catalog` is
+     unsupported.
+  3. Three CLI tests assert a listing contract `main` no longer prints.
+  4. Connector enablement compares names case-sensitively while the effective
+     server merge is case-insensitive.
+  5. Discovered OAuth authorization/token endpoints are not scheme-checked,
+     the Client opens any scheme, and an error callback is handled before its
+     state is checked.
+  6. A partial connector save drops `resourceIndicatorsSupported`.
+- Least code: reuse the existing owners. No new store, table, command, or wire
+  field.
+- Out of scope: the Figma catalog entry and its registration name (owner
+  decision), and the reviews' `Follow-ups` items that the coordinator did not
+  accept into this task.
+- Ceiling: 130 net production lines. Above it, stop and report before writing
+  more.
+- No runtime is started, no sign-in is opened, and no secret is read or printed.
+
+## Gates
+
+### G0 — Task record
+- [ ] This task file is written and committed.
+
+### G1 — Credential cleanup keeps what a pending migration may import
+- [ ] Red test first, on an existing Home and an unopened workspace whose
+      legacy connector document still references vault credentials.
+- [ ] Removing an unrelated connector does not delete those credentials.
+- [ ] When it cannot be known that no document still needs a credential, the
+      credential is kept: a leftover is acceptable, a lost sign-in is not.
+- [ ] The fix is at the owner in `sanad_settings_store.dart`.
+
+### G2 — New Client, older Agent
+- [ ] Red widget or controller test first: `list_connector_catalog` fails while
+      `list_mcp_servers` succeeds.
+- [ ] Custom connectors stay visible and manageable; only the catalog part is
+      unavailable, and the error view is not shown for a catalog-only failure.
+- [ ] New visible text goes through the localization files in English and
+      Arabic.
+
+### G3 — CLI listing tests follow main
+- [ ] The three failing cases in `agent/test/cli/mcp_list_command_test.dart`
+      assert `main`'s command output.
+- [ ] The command itself is unchanged.
+
+### G4 — Connector name identity
+- [ ] Red test first: a connector the global document disables stays disabled
+      when a workspace names it with another letter case, for offering and for
+      execution.
+- [ ] The name is normalized in one place in `tool_group_policy.dart`, the same
+      way `readEffectiveMcpServers` merges names.
+
+### G5 — OAuth endpoint trust and callback state
+- [ ] Red test first: a discovered authorization or token endpoint that is
+      plaintext HTTP on a non-loopback host is rejected where
+      `registrationEndpoint` is validated; loopback HTTP stays allowed.
+- [ ] Red test first: the Client opens an authorization address only when its
+      scheme is `http` or `https`.
+- [ ] In the callback listener, the returned state is checked before an error
+      callback is interpreted.
+
+### G6 — Partial save keeps the RFC 8707 decision
+- [ ] Red test first: a partial save of a connector whose stored document says
+      `resourceIndicatorsSupported: true` keeps it.
+- [ ] `workspace_mcp_coordinator.dart` preserves it like the other daemon-owned
+      OAuth fields.
+
+### G7 — Merge and verification
+- [ ] Latest local `main` merged into the branch.
+- [ ] The tests named here, the settings migration tests,
+      `agent/test/guards`, and both analyzers rerun together through
+      `sanad-dev test`, with durations recorded; no whole suite.
+- [ ] Owning docs updated only where they are now wrong.
+- [ ] This task file moved to `docs/plans/tasks/done/` and indexed in
+      `docs/llms.txt`.
+
+## Acceptance criteria
+
+- [ ] Given a legacy workspace connector document that was never imported,
+      when an unrelated connector is removed, then every `mcp-secret://`
+      reference in that document still resolves.
+- [ ] Given an Agent that does not answer `list_connector_catalog`, when the
+      Connectors tab loads, then custom connectors from `list_mcp_servers` are
+      listed and their detail, enable, tool, and remove actions work.
+- [ ] Given `sanad mcp list` on an empty, populated, or malformed Home, then its
+      tests assert the sentences and table `main` prints.
+- [ ] Given a global document that disables `GitHub`, when a workspace names
+      `github`, then the connector is not offered and its tools do not execute.
+- [ ] Given discovery that advertises a plaintext non-loopback authorization or
+      token endpoint, then the flow refuses before any request carries a
+      credential.
+- [ ] Given an authorization address that is not `http`/`https`, then the
+      Client does not hand it to the platform.
+- [ ] Given an error callback with a foreign state, then the flow does not
+      treat it as this flow's refusal.
+- [ ] Given a connector saved with `resourceIndicatorsSupported: true`, when a
+      tool toggle saves it partially, then the stored value is still true.
+- [ ] Both analyzers are clean and every named focused test passes.
+
+## Definition of Done
+
+- [ ] Each gate is red first, then green, with the evidence recorded here.
+- [ ] `fvm dart analyze` in `agent/` and `fvm flutter analyze` in `client/` are
+      clean.
+- [ ] Net production lines stay at or under the ceiling.
+- [ ] Committed locally; no push.
+- [ ] Task file moved to `done/` and `docs/llms.txt` updated.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---:|---:|---|---|
+
+Estimate vs actual: time -; lines -; weight -; review rounds -
