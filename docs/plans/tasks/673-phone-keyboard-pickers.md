@@ -46,6 +46,8 @@ On Android and iOS, opening the thinking-level menu, the model picker, or the at
 - [x] Add `after a picker closes, only an explicit composer tap raises the keyboard again`.
 - [x] Run the files and record that the new expectations fail on current main because the input connection is still attached.
 
+Red run: `sanad-dev test test/widget/composer_tap_outside_focus_test.dart test/widget/dictation_model_sheet_test.dart` - exit 1, 9 failures, each `Expected: false / Actual: true` (focus and input connection still attached), 16.0 s test time plus 90.6 s queue wait, log `1797902171050-63415-249ce.log`.
+
 ### G2 - Implementation
 
 - [x] Add `dismissComposerKeyboardForOverlay()` to `composer_helpers.dart`: mobile-only `FocusManager.instance.primaryFocus?.unfocus()`.
@@ -72,6 +74,8 @@ On Android and iOS, opening the thinking-level menu, the model picker, or the at
 - [x] `fvm flutter analyze` in `client/` is clean.
 - [x] `sanad-dev test test/widget/composer_tap_outside_focus_test.dart` passes.
 - [ ] Owner's iPhone check (recorded on the card): for the thinking, model, attachment, permission, workspace, agent, full-access, and dictation surfaces - the keyboard hides on open, the surface is not covered, it stays hidden on close, and a field tap restores it; iOS interactive pull still works and Android back closes without restoring.
+
+Green run: same command - 43 passed, exit 0, 10.8 s (10.0 s after merging `main`), log `1797902594472-74803-e4465.log`. Analyzer: No issues found.
 
 ## Acceptance Criteria
 
