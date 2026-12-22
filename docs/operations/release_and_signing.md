@@ -1045,6 +1045,8 @@ checks add only `actions: read` to the existing `contents: read` and
 
 `scripts/local_primary/build_macos.sh` builds the pair for one full SHA; installing it is this attended runbook (decision D, card 285), not code. Run one command at a time in an external zsh terminal with no concurrent update, official-feed action or app relaunch; stop on any mismatch.
 
+The Client's Rust pods build with cargo's implicit release strip pass disabled (`CARGO_PROFILE_RELEASE_STRIP=none`, set in `client/macos/Podfile`): under Xcode 27's linker, stripping a chained-fixups proc-macro dylib (deployment target 12.0+) leaves a misaligned LINKEDIT string pool that dyld refuses to load, which surfaced as `can't find crate for proc_macro_error_attr` (card 257).
+
 Set once: `H=$HOME/.sanad`; `BIN=$H/bin/sanad`; `APP=/Applications/Sanad.app`; `LABEL=com.eaststarai.sanad.agent`; `JOB=gui/$(id -u)/$LABEL`; `PL=$HOME/Library/LaunchAgents/$LABEL.plist`; `export SANAD_HOME="$H"`; `unset SANAD_STATE_HOME SANAD_SERVICE_INSTANCE`; `read -r 'PORT?Actual Home gateway port (normally 58085): '`.
 
 After the owner's Finder certificate import and Always Allow prompt, enter the exact commit whose required checks passed: `read -r 'SHA?Green full commit SHA: '`. Set `TMPDIR` to an existing scratch directory with room for the checkout and build products, then run `scripts/local_primary/build_macos.sh --commit "$SHA" --identity 'Developer ID Application: NanoSoft LY LLC (UC2824B99G)'`. An existing SHA is never replaced.
