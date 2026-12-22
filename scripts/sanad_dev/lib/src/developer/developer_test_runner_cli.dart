@@ -200,7 +200,7 @@ Future<void> _handleSharedTestRunnerRun(
         stdout.writeln(_sharedTestRunnerWaitLine(status));
       }
       if (status.state == 'done') {
-        await reportSharedTestRunnerDone(status, logPath, runId);
+        await _reportSharedTestRunnerDone(status, logPath);
         exitCode = status.exit ?? sharedTestRunnerStateErrorExit;
         return;
       }
@@ -210,7 +210,7 @@ Future<void> _handleSharedTestRunnerRun(
       if (!sharedTestRunnerProcessAlive(holderPid)) {
         final finalStatus = readSharedTestRunnerStatusSync(statusPath);
         if (finalStatus != null && finalStatus.state == 'done') {
-          await reportSharedTestRunnerDone(finalStatus, logPath, runId);
+          await _reportSharedTestRunnerDone(finalStatus, logPath);
           exitCode = finalStatus.exit ?? sharedTestRunnerStateErrorExit;
           return;
         }

@@ -203,10 +203,9 @@ Future<List<String>> readSharedTestRunnerLogTail(
 }
 
 /// Prints one finished run's bounded log tail and final status line.
-Future<void> reportSharedTestRunnerDone(
+Future<void> _reportSharedTestRunnerDone(
   SharedTestRunnerStatus status,
   String logPath,
-  String runId,
 ) async {
   for (final line in await readSharedTestRunnerLogTail(logPath)) {
     stdout.writeln(line);

@@ -128,7 +128,6 @@ Future<int> runSharedTestRunnerHolderCommand(
   TestAdmissionLedgerLease? lease;
   var settings = SharedTestRunnerSettings.defaultOff;
   try {
-    var announcedWaiting = false;
     var announcedLimit = -1;
     while (true) {
       final admission = await withSharedTestRunnerCoordinationLock(
@@ -150,8 +149,7 @@ Future<int> runSharedTestRunnerHolderCommand(
         slot = admission.slot;
         break;
       }
-      if (!announcedWaiting || announcedLimit != settings.limit) {
-        announcedWaiting = true;
+      if (announcedLimit != settings.limit) {
         announcedLimit = settings.limit;
         await writeSharedTestRunnerStatus(
           root,
