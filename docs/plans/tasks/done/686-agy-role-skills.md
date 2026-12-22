@@ -95,6 +95,8 @@ for a Sanad task.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 32.3 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-215-agy-role-skills] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 5.7 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 45m vs 38.5m wall; lines 120 vs 394; weight 2 vs -; review rounds 1
