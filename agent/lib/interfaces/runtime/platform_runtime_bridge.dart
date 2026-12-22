@@ -5,11 +5,14 @@ import 'package:meta/meta.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_elicitation.dart';
 import 'package:sanad_agent/capabilities/secrets/secret_acquisition.dart';
 import 'package:sanad_agent/core/di.dart';
-import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/interfaces/models/delivery/models.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_ask.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_dispatcher.dart';
+import 'package:sanad_agent/interfaces/notifications/notification_kind.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_session_channel.dart';
+import 'package:sanad_agent/interfaces/runtime/runtime_event_channel.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_resume_service.dart';
 
@@ -56,10 +59,20 @@ class ResolvedPermissionRecord {
 }
 
 class PlatformRuntimeBridge {
-  PlatformRuntimeBridge({SecretAcquisition? secretAcquisition})
-    : _secretAcquisitionProvided = secretAcquisition;
+  PlatformRuntimeBridge({
+    SecretAcquisition? secretAcquisition,
+    NotificationDispatcher? notifications,
+  }) : _secretAcquisitionProvided = secretAcquisition,
+       _notifications = notifications;
 
   final SecretAcquisition? _secretAcquisitionProvided;
+
+  /// The Agent's notification owner.
+  ///
+  /// Optional so a host that runs the bridge without notifications (unit
+  /// tests, an embedded runtime) keeps working: an absent dispatcher means the
+  /// bridge decides nothing about notifying, exactly as before plan 174.
+  final NotificationDispatcher? _notifications;
   late final SecretAcquisition _secretAcquisition =
       _secretAcquisitionProvided ?? SecretAcquisition();
 
@@ -78,14 +91,18 @@ class PlatformRuntimeBridge {
   final Map<String, ResolvedPermissionRecord> _resolvedPermissionRequests = {};
   final Map<String, Completer<Map<String, dynamic>>> _pendingToolCalls = {};
   final Map<String, OriginContext> _sessionOrigins = {};
-  RuntimeResponseSink? _responseSink;
+  late final RuntimeEventChannel _events = RuntimeEventChannel(
+    sessionEmitters: _sessionResponseEmitters,
+    sessionChannels: _sessionChannels,
+    sessionDeviceIds: _sessionDeviceIds,
+  );
 
   void attachResponseSink(RuntimeResponseSink sink) {
-    _responseSink = sink;
+    _events.responseSink = sink;
   }
 
   void detachResponseSink() {
-    _responseSink = null;
+    _events.responseSink = null;
   }
 
   void registerSessionOrigin(String sessionId, OriginContext origin) {
@@ -316,13 +333,16 @@ class PlatformRuntimeBridge {
     final origin = _sessionOrigins[sessionId];
     final delivery = _deliveryForOrigin(origin, requestId: requestId);
     final clock = Stopwatch()..start();
-    await _emitRuntimeEvent(
+    final eventId = NotificationAsk.eventIdFor(sessionId, requestId);
+    await _events.emit(
       sessionId: sessionId,
       eventType: CanonicalEventTypes.toolPermissionRequest,
       payload: {...payload, 'request_id': requestId, 'session_id': sessionId},
       delivery: delivery,
       origin: origin,
+      eventId: eventId,
     );
+    _notifyAskCreated(pending: pending, eventId: eventId, origin: origin);
 
     try {
       final future = completer.future;
@@ -379,7 +399,7 @@ class PlatformRuntimeBridge {
         ? const DeliveryPolicy.platformFamily(PlatformFamily.sanadClient)
         : DeliveryPolicy.hardware(targetHardwareId: targetHardwareId);
 
-    await _sendProtocolEvent(
+    await _events.sendProtocolEvent(
       sessionId: sessionId,
       eventType: CanonicalEventTypes.platformToolCall,
       payload: {
@@ -766,12 +786,7 @@ class PlatformRuntimeBridge {
       }
     }
 
-    final sink = _responseSink;
-    final emitter =
-        _sessionResponseEmitters[sessionId] ??
-        (sink == null
-            ? null
-            : (GatewayResponse response) async => sink(response));
+    final emitter = _events.emitterFor(sessionId);
 
     if (resumeService != null && emitter != null) {
       final claimCompleter = Completer<PermissionDecisionOutcome>();
@@ -885,17 +900,61 @@ class PlatformRuntimeBridge {
     required String outcome,
     required DeliveryPolicy delivery,
     required OriginContext? origin,
-  }) => _emitRuntimeEvent(
-    sessionId: sessionId,
-    eventType: CanonicalEventTypes.toolPermissionResolved,
-    payload: {
-      'session_id': sessionId,
-      'request_id': requestId,
-      'outcome': outcome,
-    },
-    delivery: delivery,
-    origin: origin,
-  );
+  }) async {
+    try {
+      await _events.emit(
+        sessionId: sessionId,
+        eventType: CanonicalEventTypes.toolPermissionResolved,
+        payload: {
+          'session_id': sessionId,
+          'request_id': requestId,
+          'outcome': outcome,
+        },
+        delivery: delivery,
+        origin: origin,
+      );
+    } finally {
+      // Resolution is the only event that ends an ask for good, so the
+      // notification is withdrawn here and nowhere else. A late or concurrent
+      // response resolves to `already_resolved`; the dispatcher has already
+      // retired the ask, so it withdraws nothing twice. Withdrawal must not
+      // depend on the resolution event reaching its transport: a failed emit
+      // must never leave the escalation timer armed after an answer.
+      _notifications?.onAskResolved(
+        sessionId: sessionId,
+        requestId: requestId,
+        reason: outcome == 'already_resolved'
+            ? NotificationWithdrawReason.alreadyResolved
+            : NotificationWithdrawReason.resolved,
+      );
+    }
+  }
+
+  /// Hands one live suspension to the notification owner.
+  ///
+  /// The ask is reduced to the excerpt a notification may carry; the full
+  /// suspension payload never leaves this method.
+  void _notifyAskCreated({
+    required PendingPermissionEntry pending,
+    required String eventId,
+    required OriginContext? origin,
+  }) {
+    final notifications = _notifications;
+    if (notifications == null) return;
+    final isUserInput = pending.isUserQuestion || pending.isSecretRequest;
+    notifications.onAskCreated(
+      ask: NotificationAsk.fromSuspension(
+        sessionId: pending.sessionId,
+        requestId: pending.requestId,
+        eventId: eventId,
+        kind: isUserInput
+            ? NotificationKind.userQuestion
+            : NotificationKind.permissionRequest,
+        payload: pending.payload,
+      ),
+      origin: origin,
+    );
+  }
 
   void _rememberPermissionResolution(
     String requestId,
@@ -911,66 +970,6 @@ class PlatformRuntimeBridge {
         _resolvedPermissionRequests.keys.first,
       );
     }
-  }
-
-  Future<void> _emitRuntimeEvent({
-    required String sessionId,
-    required String eventType,
-    required Map<String, dynamic> payload,
-    required DeliveryPolicy delivery,
-    required OriginContext? origin,
-  }) async {
-    final eventId = EventId.generate();
-    final response = GatewayResponse(
-      sessionId: sessionId,
-      platformId: origin?.platformId,
-      eventId: eventId,
-      origin: origin,
-      delivery: delivery,
-      message: Message(
-        role: MessageRole.assistant,
-        metadata: {
-          'canonical_event_type': eventType,
-          'canonical_payload': payload,
-        },
-      ),
-    );
-    final sink = _responseSink;
-    if (sink != null) {
-      sink(response);
-      return;
-    }
-    final emitter = _sessionResponseEmitters[sessionId];
-    if (emitter != null) {
-      await emitter(response);
-      return;
-    }
-
-    await _sendProtocolEvent(
-      sessionId: sessionId,
-      eventType: eventType,
-      payload: {...payload, 'event_id': eventId, 'delivery': delivery.toJson()},
-    );
-  }
-
-  Future<void> _sendProtocolEvent({
-    required String sessionId,
-    required String eventType,
-    required Map<String, dynamic> payload,
-  }) async {
-    final channel = _sessionChannels[sessionId];
-    if (channel == null) {
-      throw StateError(
-        'No local platform client is attached to session $sessionId.',
-      );
-    }
-
-    await channel.sendProtocolEvent(eventType, {
-      ...payload,
-      if (_sessionDeviceIds[sessionId] != null)
-        'device_id': _sessionDeviceIds[sessionId],
-      'session_id': sessionId,
-    });
   }
 
   String _nextRequestId(String prefix) {

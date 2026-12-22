@@ -1,6 +1,7 @@
 import Cocoa
 import FlutterMacOS
 import ApplicationServices
+import UserNotifications
 
 class MainFlutterWindow: NSWindow {
     /// Retains the plain-text paste monitor so a second `awakeFromNib` cannot
@@ -65,6 +66,18 @@ class MainFlutterWindow: NSWindow {
                      NSWorkspace.shared.open(url)
                   }
                   result(trusted)
+             } else if call.method == "checkNotificationAuthorization" {
+                 // The plugin flattens UNAuthorizationStatus; undecided is only visible here.
+                 UNUserNotificationCenter.current().getNotificationSettings { settings in
+                     let answer: String
+                     switch settings.authorizationStatus {
+                     case .notDetermined: answer = "notDetermined"
+                     case .denied: answer = "denied"
+                     case .authorized, .provisional: answer = "granted"
+                     @unknown default: answer = "unavailable"
+                     }
+                     DispatchQueue.main.async { result(answer) }
+                 }
              } else {
                  result(FlutterMethodNotImplemented)
              }

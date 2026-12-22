@@ -23,7 +23,7 @@
 // Nothing here knows a command name, so every other script may import it.
 
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 
 import { TERMINAL_STATUSES } from './supervisor-events.mjs';
@@ -282,6 +282,7 @@ export function publicTask(task, runDir, initialStatus = 'queued') {
     // forwards them to the machine's card hook and knows nothing else about them.
     cards: task.cards ?? [],
     role: task.role ?? null,
+    ...(task.startAfter ? { startAfter: task.startAfter } : {}),
     pid: null,
     startedAt: null,
     finishedAt: null,
@@ -316,6 +317,32 @@ export function publicTask(task, runDir, initialStatus = 'queued') {
     progressStall: null,
     progressStallMs: task.progressStallMs ?? null,
   };
+}
+
+// Shared by launch and status. Report freshness is measured against this
+// attempt's start without moving or deleting the coordinator's report.
+export function startAfterVerdict(manifest, id) {
+  const named = manifest.tasks?.[id];
+  if (!named) return { reason: 'missing_task' };
+  if (named.status !== 'completed') {
+    return TERMINAL_STATUSES.has(named.status) || named.status === 'blocked'
+      ? { reason: named.status }
+      : {};
+  }
+  if (!named.briefPath) return { reason: 'no_report' };
+  const path = join(dirname(named.briefPath), 'REPORT.md');
+  try {
+    const startedAt = parseIsoMillis(named.startedAt);
+    const report = statSync(path);
+    if (!report.isFile()) return { reason: 'no_report' };
+    if ((startedAt == null && named.attempt > 1) || report.mtimeMs < (startedAt ?? 0)) {
+      return { reason: 'stale_report' };
+    }
+    const first = readFileSync(path, 'utf8').split('\n', 1)[0].trim();
+    return first === 'READY' ? { ready: true } : { reason: 'not_ready' };
+  } catch {
+    return { reason: 'no_report' };
+  }
 }
 
 function firstNonEmptyLine(value) {

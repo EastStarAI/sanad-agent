@@ -106,8 +106,8 @@ description: "Static, managed-runtime, live interaction, and platform compatibil
 | Windows host | FVM child execution uses shell resolution for the platform wrapper |
 | Help request with no runtime | Help remains available, and `sanad-dev ui -h` documents the launcher-only options (`--wall-timeout`, `--home`, `--activate`, `--no-activate`) together with the `verified`/`verification` contract |
 | Transient missing Client | Discovery is retried once before the missing-Client failure is reported |
-| Owning window not frontmost | The owner bundle is activated before a UI-changing command (tap, enter-text, scroll, batch) and never before snapshot, find, wait-for, screenshot, or hover; activation failure never blocks the action and never raises a system prompt |
-| Owning window liveness | Activation is skipped when the discovered pid has exited, no longer belongs to that bundle, or shares the bundle with a second live instance; `open` is never called and no new Client instance is launched |
+| Selected macOS window covered while two other Sanad windows are open | Only the app PID below the selected Client owner is activated before a UI-changing command, never before snapshot, find, wait-for, screenshot, or hover; no system prompt or new Client instance |
+| Selected macOS app missing or ambiguous, or activation refused or timed out | One stderr warning; the UI action still runs |
 | Activation opt-out | `--no-activate` disables activation for the invocation without changing the forwarded action |
 | Missing Client package configuration | Fails closed with the setup recovery command instead of a compile error |
 

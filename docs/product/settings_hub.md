@@ -34,6 +34,32 @@ The selected font applies to every text surface in the Client: conversation cont
 
 The primary color defaults to **Neutral**, a near-black accent in the Light and Dark styles. Each theme style resolves its own palette instead of tinting one shared seed: Midnight keeps a light neutral accent on its dark surface, and Sepia keeps a warm brown one. A saved legacy `blue` choice maps to Neutral, so an existing profile is never left without a selection.
 
+## Notifications
+
+Settings → Notifications states the platform's notification permission and owns
+the global plus per-kind switches. Every Agent-owned kind is on by default; a
+kind the user turns off is silenced on this Client but never cancels the Agent's
+escalation to their other devices.
+
+Desktop shows a native OS notification for an ask that is still news. The browser
+Client follows the same rules with one extra condition: **on iPhone and iPad, web
+notifications work only in the Sanad app installed from the Safari share menu
+(Add to Home Screen)**. A Safari tab cannot request notification permission, so
+the page explains the install requirement and offers no permission button
+instead of pretending it can work. The same page states when a build carries no
+push configuration, when this browser has no notification surface, when the
+browser blocked notifications for the site (the user allows them in the site
+settings; the Client cannot open that pane for them), and when delivery could not
+be registered with the account. That last state persists until the relay accepts
+the registration and offers a retry, so the page never reports a delivery it does
+not have.
+
+Turning browser notifications on is always an explicit action on this page.
+Turning them off, or signing out, withdraws the browser subscription from the
+account. Browser and operating-system settings — including Focus and
+Notification Summary on iOS — always win; the product documents that instead of
+trying to override it.
+
 ## Privacy & Security
 
 Selecting a device reveals Overview, Providers, **Privacy & Security**, and its Workspaces. Privacy & Security currently contains **Secrets** (Task 140). Capabilities is reached from the conversation sidebar instead.
