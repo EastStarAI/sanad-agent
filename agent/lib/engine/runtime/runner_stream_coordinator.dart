@@ -56,6 +56,10 @@ abstract class RunnerStreamHost {
   RunCancellationScope? get cancellationScope;
   bool shouldParallelizeToolBatch(List<ToolCall> toolCalls);
 
+  /// Provider instance ids that already failed during the current turn,
+  /// carried across its model steps and resumes so none is retried within it.
+  Set<String> get failedProviderIds;
+
   /// Compaction boundary of the provider projection built for the current
   /// request, or `null` when it has none.
   CompactionOperationRecord? get activeProjectionBoundary;
@@ -241,6 +245,8 @@ class RunnerStreamCoordinator {
   }) async* {
     if (host.admissionGate.stopRequested) return;
     host.admissionGate.resetStopRequested();
+    // A new user turn starts with no failed providers; a resume keeps them.
+    host.failedProviderIds.clear();
     host.memoryStore.resetConsolidationFailures();
     host.resetMetricsTracker(receivedAt);
     final effectiveRequestId = requestId ?? host.turnRoute.turnRequestId;
@@ -437,7 +443,7 @@ class RunnerStreamCoordinator {
     }
 
     final attemptsByProviderInstanceId = <String, int>{};
-    final failedProviderInstanceIds = <String>{};
+    final failedProviderInstanceIds = host.failedProviderIds;
     var thinkingFieldRetried = false;
     DispatchedReservation? dispatchedReservation;
     while (true) {

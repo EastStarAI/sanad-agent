@@ -324,17 +324,20 @@ enum RuntimeFailureReason {
             text.contains('total request limit')) {
           return RuntimeFailureReason.rateLimit;
         }
-        // A 5xx that matched no sharper cause is the provider being down.
-        return RuntimeFailureReason.providerUnavailable;
+        // No sharper cause yet: fall through to the shared body patterns so
+        // auth, billing, policy, overflow and model-not-found keep precedence.
+        break;
       default:
-        if (statusCode != null && statusCode >= 500) {
-          return RuntimeFailureReason.providerUnavailable;
-        }
         break;
     }
     // Pattern match for common error strings without a status code.
     if (isModelNotFoundBody) {
       return RuntimeFailureReason.modelNotFound;
+    }
+    if (text.contains('invalid api key') ||
+        text.contains('incorrect api key') ||
+        text.contains('invalid_api_key')) {
+      return RuntimeFailureReason.auth;
     }
     // A local full disk is never a provider failure; it is checked before the
     // generic network/timeout patterns so its text cannot be misclassified.
@@ -421,6 +424,10 @@ enum RuntimeFailureReason {
       return RuntimeFailureReason.invalidRequest;
     }
     if (isProviderUnavailable) {
+      return RuntimeFailureReason.providerUnavailable;
+    }
+    // A 5xx that matched no sharper body class is the provider being down.
+    if (statusCode != null && statusCode >= 500) {
       return RuntimeFailureReason.providerUnavailable;
     }
     return RuntimeFailureReason.unknown;

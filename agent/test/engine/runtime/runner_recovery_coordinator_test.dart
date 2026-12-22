@@ -888,7 +888,7 @@ void main() {
       expect(notice['retry_budget'], 3);
       expect(
         (notice['actions'] as List),
-        containsAll(<String>['stop', 'changeProvider']),
+        containsAll(<String>['stop', 'change_provider']),
         reason:
             'the scheduled attempt owns the request, so no manual Retry is '
             'offered while it waits',

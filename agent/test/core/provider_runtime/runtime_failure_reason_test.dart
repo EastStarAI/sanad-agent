@@ -249,6 +249,27 @@ void main() {
       }
     });
 
+    test('5xx bodies keep their specific class over providerUnavailable', () {
+      const cases = <String, RuntimeFailureReason>{
+        'insufficient credits': RuntimeFailureReason.billing,
+        'rate limit exceeded': RuntimeFailureReason.rateLimit,
+        'content policy violation': RuntimeFailureReason.contentPolicyBlocked,
+        'maximum context length exceeded': RuntimeFailureReason.contextOverflow,
+        'Invalid API key': RuntimeFailureReason.auth,
+        'Unknown Model, please check the model code.':
+            RuntimeFailureReason.modelNotFound,
+      };
+      for (final status in [500, 501, 502, 503]) {
+        cases.forEach((body, expected) {
+          expect(
+            RuntimeFailureReason.classify(statusCode: status, body: body),
+            expected,
+            reason: 'HTTP $status with "$body" must keep its own class',
+          );
+        });
+      }
+    });
+
     test('structured 400 server_error body → providerUnavailable', () {
       expect(
         RuntimeFailureReason.classify(
@@ -494,7 +515,7 @@ void main() {
         '{"error":{"code":503,"message":"The model is overloaded. Please '
         'try again later.","status":"UNAVAILABLE"}}',
       );
-      expect(envelope.errorCode, isNull, reason: 'only string tokens parse');
+      expect(envelope.errorType, isNull, reason: 'Gemini has no error.type');
       expect(envelope.message, 'The model is overloaded. Please try again later.');
     });
 
@@ -527,13 +548,22 @@ void main() {
       );
     });
 
+    test('an HTML error page is not a usable message', () {
+      final envelope = ProviderErrorEnvelope.parse(
+        '<!DOCTYPE html><html><head><title>502 Bad Gateway</title></head>'
+        '<body><h1>502 Bad Gateway</h1><hr><center>nginx</center></body>'
+        '</html>',
+      );
+      expect(envelope.message, isNull);
+      expect(envelope.isTransient, isFalse);
+    });
+
     test('nested map or list values never become provider copy', () {
       final nested = ProviderErrorEnvelope.parse(
         '{"error":{"type":"server_error","code":{"inner":"CODE"},'
         '"message":{"detail":"NESTED-DETAIL"}}}',
       );
       expect(nested.message, isNull);
-      expect(nested.errorCode, isNull);
       expect(nested.errorType, 'server_error');
       final topLevel = ProviderErrorEnvelope.parse(
         '{"message":["ARRAY"],"error":{"message":["LIST"]}}',

@@ -104,6 +104,18 @@ projection test is added only because no existing test covers that projection.
 - [x] Update the owning contracts and the provider document (`docs/technical/provider_protocol.md`) for the envelope classification, `provider_unavailable`, provider-primary copy and the failover set.
 - [x] Merge the latest local `main`, rerun the focused tests, tick the gates, move this file to `docs/plans/tasks/done/`, update `docs/llms.txt`, and run `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main`.
 
+## Round 2 gates (review findings)
+
+Reopened and re-closed: G0 red tests, G1 envelope/classifier, G2 provider-primary copy, G3 projection token, G4 verification.
+
+- [x] Red-first tests for every review point: URL credentials and `acct_` ids in the redactor; 500/501/502/503 bodies naming insufficient credits, rate limit, content policy, maximum context, `Invalid API key` and `Unknown Model`; an HTML error page; a persisted notice projecting wire action tokens; a Codex Responses stream `error` event.
+- [x] 5xx precedence: a 5xx body is matched against the shared no-status patterns first (with an auth body check), and only then falls back to `provider_unavailable`; `errorCode` and the duplicate redact-and-bound copy are removed (terminal records delegate to the envelope).
+- [x] An HTML error page yields no provider copy, so the generic sentence is used; no HTML stripping.
+- [x] Codex Responses stream `error` events throw the same `LlmHttpException` the HTTP path uses (no second parser) and reach the same classifier.
+- [x] Persisted notice actions are normalized once in the payload owner to wire snake_case; the recovery restorer writes `change_provider`.
+- [x] The failed-provider set is turn-scoped on the turn route, shared by every model step and resume, exposed through the stream host, and cleared only at a new-turn entry; the failover test asserts the carry and the clear (red when the stream loop uses a local set).
+- [x] Verification together with durations: affected tests 371 passed (7.1 s), agent guards 43 passed (14.1 s), `fvm dart analyze` clean (4 s); file-size ratchet green with no allowlist increase.
+
 ## Acceptance criteria
 
 - [x] The card's exact error body classifies as `providerUnavailable`, while auth, billing, policy, overflow and model-not-found keep precedence.
@@ -124,4 +136,4 @@ projection test is added only because no existing test covers that projection.
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---|---|---|---|
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time -; lines +35 production in Round 2; weight -; review rounds 2

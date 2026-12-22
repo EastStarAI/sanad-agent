@@ -3,8 +3,12 @@ import 'dart:io';
 import 'package:get_it/get_it.dart';
 import 'package:sanad_agent/cli/models/runtime_retry_state.dart';
 import 'package:sanad_agent/core/constants.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
 import 'package:sanad_agent/core/provider_runtime/recovery_notice_copy.dart';
+import 'package:sanad_agent/core/provider_runtime/runtime_failure_reason.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
+import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
@@ -249,6 +253,31 @@ void main() {
       (notice['actions'] as List).toSet(),
       isNot(contains('retry')),
       reason: 'the stored legacy Retry is stripped before projection',
+    );
+  });
+
+  test('a notice persisted by reportFailure projects wire action tokens', () {
+    final sessionId = sessions.createSession('model').sessionId;
+    holdWorkItem(sessionId, state: SessionWorkState.blocked);
+    final recovery = RuntimeRecoveryService(
+      ProviderInstanceRepository.fromDatabase(state.db),
+      ProviderRateLimiter(),
+    )..attachPersistedState(persisted);
+    addTearDown(() => recovery.clear(sessionId));
+    recovery.reportFailure(
+      sessionId: sessionId,
+      reason: RuntimeFailureReason.auth,
+      providerInstanceId: 'provider-opencode-go',
+    );
+
+    final notice = Map<String, dynamic>.from(
+      historyPayload(sessionId)['runtime_notice'] as Map,
+    );
+    expect(notice['actions'], contains('change_provider'));
+    expect(
+      notice['actions'],
+      isNot(contains('changeProvider')),
+      reason: 'the durable row stores enum names, the projection is wire',
     );
   });
 

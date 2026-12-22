@@ -40,13 +40,10 @@ class ProviderErrorEnvelope {
   /// Lowercased `error.type` value when the body carried a structured error.
   final String? errorType;
 
-  /// Lowercased `error.code` value when the body carried a structured error.
-  final String? errorCode;
-
   /// Sanitized, bounded, redacted provider message, or null when absent.
   final String? message;
 
-  const ProviderErrorEnvelope({this.errorType, this.errorCode, this.message});
+  const ProviderErrorEnvelope({this.errorType, this.message});
 
   /// Whether this envelope signals a transient provider-side failure.
   bool get isTransient {
@@ -68,8 +65,10 @@ class ProviderErrorEnvelope {
     try {
       decoded = jsonDecode(raw);
     } on FormatException {
-      // Not JSON: the bounded plain-text fallback below owns this body.
-      return ProviderErrorEnvelope(message: _sanitize(raw));
+      // An HTML error page is markup, not a usable message: fall back to the
+      // generic sentence instead of showing it (no HTML stripping).
+      if (raw.startsWith('<')) return const ProviderErrorEnvelope();
+      return ProviderErrorEnvelope(message: sanitizeMessage(raw));
     }
     if (decoded is! Map) return const ProviderErrorEnvelope();
     final map = Map<dynamic, dynamic>.from(decoded);
@@ -78,14 +77,13 @@ class ProviderErrorEnvelope {
       final errorMap = Map<dynamic, dynamic>.from(error);
       return ProviderErrorEnvelope(
         errorType: _token(errorMap['type']),
-        errorCode: _token(errorMap['code']),
-        message: _sanitize(_text(errorMap['message'])),
+        message: sanitizeMessage(_text(errorMap['message'])),
       );
     }
     if (error is String) {
-      return ProviderErrorEnvelope(message: _sanitize(error));
+      return ProviderErrorEnvelope(message: sanitizeMessage(error));
     }
-    return ProviderErrorEnvelope(message: _sanitize(_text(map['message'])));
+    return ProviderErrorEnvelope(message: sanitizeMessage(_text(map['message'])));
   }
 
   static String? _token(Object? value) {
@@ -103,7 +101,11 @@ class ProviderErrorEnvelope {
     return trimmed.isEmpty ? null : trimmed;
   }
 
-  static String? _sanitize(String? value) {
+  /// Sanitizes [value] into bounded, redacted provider copy.
+  ///
+  /// The one owner of the redact-and-bound rule for provider text; terminal
+  /// failure records call it instead of keeping a second copy.
+  static String? sanitizeMessage(String? value) {
     final trimmed = value?.trim();
     if (trimmed == null || trimmed.isEmpty) return null;
     final redacted = _secretsRedactor.redact(trimmed);
