@@ -8,7 +8,12 @@ import UserNotifications
         _ application: UIApplication,
         didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?
     ) -> Bool {
-        return super.application(application, didFinishLaunchingWithOptions: launchOptions)
+        let launched = super.application(application, didFinishLaunchingWithOptions: launchOptions)
+        // Installed before the response of a tap that started this process can
+        // be delivered: the system sends it right after launch, and a delegate
+        // set only at engine initialization would lose it.
+        SanadPushBridge.installNotificationDelegate()
+        return launched
     }
 
     /// With the UIScene life cycle the `FlutterViewController` comes from the
@@ -16,12 +21,13 @@ import UserNotifications
     /// registered on the engine bridge instead of on the app delegate.
     func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
         GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
-        // The push bridge is registered after the plugins so the per-event
-        // foreground hook can preserve whatever notification delegate they
-        // installed.
+        // The push bridge is registered after the plugins so the notification
+        // delegate wraps whatever chain they installed instead of replacing it.
         if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "SanadPushBridge") {
             SanadPushBridge.register(with: registrar)
         }
+        // Idempotent: re-wraps whatever delegate the engine or a plugin set
+        // during initialization, keeping the launch-time chain intact.
         SanadPushBridge.installNotificationDelegate()
     }
 
@@ -46,9 +52,7 @@ import UserNotifications
 /// The iOS half of the mobile push boundary.
 ///
 /// The Dart side owns every notification rule; this part only moves bytes between
-/// APNs and the Flutter engine, and answers the one question the operating system
-/// asks before Dart can be involved: should a remote notification be presented
-/// while the app is in the foreground?
+/// APNs and the Flutter engine.
 ///
 /// Two facts shape the implementation and are recorded in
 /// `docs/technical/mobile_push_delivery.md`:
@@ -56,16 +60,15 @@ import UserNotifications
 /// - No provider credentials live here. APNs identifies the app by its signing
 ///   identity and the `aps-environment` entitlement, so nothing secret ships in
 ///   the bundle and no third-party push SDK is linked.
-/// - Foreground presentation is decided per event, never globally. A remote
-///   notification for the session already on screen is not presented, because the
-///   in-app prompt is the surface for it; any other session is presented as a
-///   banner with sound and its category actions.
+/// - The foreground case has one presentation owner. The operating system asks
+///   this app before Dart sees the arrival, so the bridge forwards the payload to
+///   the Dart pipeline and answers "present nothing": the Client then applies its
+///   foreground rule (in-app only for the session on screen, a heads-up banner
+///   otherwise) and raises exactly one entry carrying the copy that came over the
+///   socket, deduplicated against it by `event_id`.
 final class SanadPushBridge: NSObject, FlutterPlugin, FlutterStreamHandler {
     static let methodChannelName = "com.eaststarai.sanad/mobilePush"
     static let eventChannelName = "com.eaststarai.sanad/mobilePushEvents"
-
-    /// The canonical envelope key the Dart parser reads.
-    static let envelopeKey = "sanad_envelope"
 
     /// One shared instance: the delegate callbacks and the plugin share state.
     private static var shared: SanadPushBridge?
@@ -74,7 +77,6 @@ final class SanadPushBridge: NSObject, FlutterPlugin, FlutterStreamHandler {
     private var eventSink: FlutterEventSink?
     private var pendingMessages: [[String: Any]] = []
     private var pendingLaunch: [String: Any]?
-    private var visibleSessionId: String?
     private var deviceToken: String?
 
     static func register(with registrar: FlutterPluginRegistrar) {
@@ -113,9 +115,8 @@ final class SanadPushBridge: NSObject, FlutterPlugin, FlutterStreamHandler {
             pendingLaunch = nil
             result(launch)
         case "setVisibleSession":
-            let arguments = call.arguments as? [String: Any]
-            let sessionId = arguments?["session_id"] as? String
-            visibleSessionId = (sessionId?.isEmpty ?? true) ? nil : sessionId
+            // Dart decides foreground presentation; the mirror is accepted so
+            // both platforms answer the same channel contract.
             result(nil)
         default:
             result(FlutterMethodNotImplemented)
@@ -172,18 +173,16 @@ final class SanadPushBridge: NSObject, FlutterPlugin, FlutterStreamHandler {
         NSLog("Sanad push registration failed: %@", error.localizedDescription)
     }
 
-    /// The presentation options for one foreground delivery.
+    /// Hands one foreground arrival to Dart, the only presentation owner.
     ///
-    /// Only the exact session on screen is silent; every other arrival is a
-    /// heads-up banner, so the user is neither interrupted by the prompt already
-    /// in front of them nor missed anywhere else.
-    static func foregroundOptions(for notification: UNNotification) -> UNNotificationPresentationOptions {
-        guard notification.request.trigger is UNPushNotificationTrigger else { return [] }
-        let sessionId = sessionIdentifier(in: notification.request.content.userInfo)
-        if let visible = shared?.visibleSessionId, !visible.isEmpty, sessionId == visible {
-            return []
-        }
-        return [.banner, .sound, .list]
+    /// The operating system's own copy is suppressed by the caller, so this
+    /// message is the single entry: the Dart pipeline applies the foreground
+    /// rule, the user's preferences, and `event_id` dedupe against the socket
+    /// copy, exactly as it does for an Android data message.
+    static func handleArrival(_ notification: UNNotification) {
+        var data = flatten(notification.request.content.userInfo)
+        data["type"] = "message"
+        shared?.emit(data)
     }
 
     /// Records the interaction and tells Dart which action was pressed.
@@ -198,20 +197,6 @@ final class SanadPushBridge: NSObject, FlutterPlugin, FlutterStreamHandler {
             ? "open"
             : response.actionIdentifier
         shared?.deliver(data)
-    }
-
-    private static func sessionIdentifier(in userInfo: [AnyHashable: Any]) -> String? {
-        if let sessionId = userInfo["session_id"] as? String, !sessionId.isEmpty {
-            return sessionId
-        }
-        guard
-            let raw = userInfo[envelopeKey] as? String,
-            let data = raw.data(using: .utf8),
-            let envelope = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-            let sessionId = envelope["session_id"] as? String,
-            !sessionId.isEmpty
-        else { return nil }
-        return sessionId
     }
 
     private static func flatten(_ userInfo: [AnyHashable: Any]) -> [String: String] {
@@ -273,7 +258,10 @@ final class SanadNotificationDelegate: NSObject, UNUserNotificationCenterDelegat
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
         if notification.request.trigger is UNPushNotificationTrigger {
-            completionHandler(SanadPushBridge.foregroundOptions(for: notification))
+            // Dart presents this arrival; the operating system copy would be a
+            // second entry with the relay's copy instead of the socket's.
+            SanadPushBridge.handleArrival(notification)
+            completionHandler([])
             return
         }
         // Everything else keeps the behavior it had before this delegate existed.
