@@ -5,7 +5,6 @@ import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/conversation_details_tab.dart';
-import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 /// The conversation details tab.
@@ -19,9 +18,7 @@ void main() {
     title: 'Quarterly planning',
     modelDisplay: 'Sanad Savant',
     modelProvider: 'anthropic',
-    thinkingMode: 'auto',
-    workspacePath:
-        '/Volumes/Storage/development/projects/desktop-agent/sanad-agent/.agent/worktrees/feat-721-right-panel/client/lib/features/right_panel',
+    workspacePath: '/agent/workspaces/quarterly-planning/reports/operations/archive/previous-quarter/drafts',
     createdAt: DateTime(2026, 1, 1),
     updatedAt: DateTime(2026, 1, 2),
   );
@@ -41,7 +38,6 @@ void main() {
     DeviceConfig? device,
     SessionExecutionSnapshot? execution,
     LlmUsageSnapshot? usage,
-    WorkspacePermissionMode? permissionMode,
     Locale locale = const Locale('en'),
   }) async {
     tester.view.devicePixelRatio = 1.0;
@@ -58,7 +54,6 @@ void main() {
             device: device,
             execution: execution,
             usage: usage,
-            permissionMode: permissionMode,
           ),
         ),
       ),
@@ -76,17 +71,13 @@ void main() {
         inputTokens: 45000,
         contextWindowTokens: 200000,
       ),
-      permissionMode: WorkspacePermissionMode.fullAccess,
     );
 
     expect(find.text('Quarterly planning'), findsOneWidget);
     expect(find.text('Running'), findsOneWidget);
     expect(find.text(session.workspacePath!), findsOneWidget);
     expect(find.text('Sanad Savant'), findsOneWidget);
-    expect(find.text('Full Access'), findsOneWidget);
-    expect(find.text('anthropic'), findsOneWidget);
-    expect(find.text('auto'), findsOneWidget);
-    expect(find.text('Updated'), findsOneWidget);
+    expect(find.text('anthropic'), findsNothing);
     expect(find.text('Mac Studio · Connected'), findsOneWidget);
     expect(find.text('23%'), findsOneWidget);
     expect(find.text('45,000 / 200,000 tokens'), findsOneWidget);
@@ -155,6 +146,5 @@ void main() {
     expect(find.text('الجهاز'), findsOneWidget);
     expect(find.text('قيد التشغيل'), findsOneWidget);
     expect(find.text('استخدام السياق'), findsOneWidget);
-    expect(find.text('آخر تحديث'), findsOneWidget);
   });
 }

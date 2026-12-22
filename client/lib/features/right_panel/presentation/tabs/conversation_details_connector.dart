@@ -11,7 +11,6 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/features/right_panel/presentation/tabs/conversation_details_tab.dart';
-import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 
 /// Feeds the conversation details tab from the app's live state.
 ///
@@ -37,16 +36,12 @@ class ConversationDetailsConnector extends StatelessWidget {
     final usage = context.select<SessionMessagesCubit, LlmUsageSnapshot?>(
       (cubit) => latestContextUsage(cubit.state.messages),
     );
-    final permissionMode = context.select<SessionMessagesCubit, WorkspacePermissionMode>(
-      (cubit) => cubit.state.permissionMode,
-    );
 
     return ConversationDetailsTab(
       session: session,
       device: device,
       execution: execution,
       usage: usage,
-      permissionMode: permissionMode,
     );
   }
 }

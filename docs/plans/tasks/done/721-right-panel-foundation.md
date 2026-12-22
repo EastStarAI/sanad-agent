@@ -89,10 +89,7 @@ This task lands alone on `main`.
 - [x] **Commit:** `feat(721): show conversation details`.
 
 ### G5 - Richer details only if it fits
-- [x] **Red:** if the estimate holds, permission mode, provider, thinking mode and timestamps render; otherwise list them as later.
-- [x] **Implement:** the extra rows.
-- [x] **Green:** the extended test.
-- [x] **Commit:** `feat(721): extend conversation details`.
+- [x] Defer permission mode, provider, thinking mode and timestamps: the first slice exceeded its estimate. Keep the six short details from G4.
 
 ### G6 - Verification and archive
 - [x] `fvm flutter analyze`, focused tests, archive the task with timing and UI evidence.
