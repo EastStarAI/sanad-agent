@@ -58,11 +58,11 @@ OAuth or connector decision.
 - [x] The fix is at the owner in `sanad_settings_store.dart`.
 
 ### G2 — New Client, older Agent
-- [ ] Red widget or controller test first: `list_connector_catalog` fails while
+- [x] Red widget or controller test first: `list_connector_catalog` fails while
       `list_mcp_servers` succeeds.
-- [ ] Custom connectors stay visible and manageable; only the catalog part is
+- [x] Custom connectors stay visible and manageable; only the catalog part is
       unavailable, and the error view is not shown for a catalog-only failure.
-- [ ] New visible text goes through the localization files in English and
+- [x] New visible text goes through the localization files in English and
       Arabic.
 
 ### G3 — CLI listing tests follow main

@@ -433,19 +433,49 @@ void main() {
       }
     });
 
-    testWidgets('a failed catalog read is bounded and retryable', (tester) async {
+    testWidgets('a catalog-only failure keeps custom connectors manageable', (
+      tester,
+    ) async {
       client.failCatalog = true;
+      client.serverSnapshot = _serverSnapshot(serverName: 'my-own-server');
       await pumpTab(tester);
 
       final l10n = await AppLocalizations.delegate.load(const Locale('en'));
-      expect(find.text(l10n.connectorsDirectoryFailed), findsOneWidget);
-      expect(find.byKey(const Key('connectors_directory_retry')), findsOneWidget);
+      // The server listing still answered, so its connector is listed and the
+      // directory is not replaced by a failure view.
+      expect(
+        find.byKey(const Key('connectors_entry_my-own-server')),
+        findsOneWidget,
+      );
+      expect(find.text(l10n.connectorsCatalogUnavailable), findsOneWidget);
+      expect(find.text(l10n.connectorsDirectoryFailed), findsNothing);
 
-      client.failCatalog = false;
-      await tester.tap(find.byKey(const Key('connectors_directory_retry')));
+      // It stays manageable: its detail opens with the custom actions.
+      await tester.tap(
+        find.byKey(const Key('connectors_entry_my-own-server')),
+      );
+      await _pumpFrames(tester);
+      expect(
+        find.byKey(const Key('connectors_detail_dialog_my-own-server')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('connectors_detail_edit_my-own-server')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('connectors_remove_my-own-server')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const Key('connectors_detail_close')));
       await _pumpFrames(tester);
 
-      expect(find.text(l10n.connectorsDirectoryFailed), findsNothing);
+      // Retrying after the Agent answers again restores the catalog rows.
+      client.failCatalog = false;
+      await tester.tap(find.byKey(const Key('connectors_catalog_retry')));
+      await _pumpFrames(tester);
+      expect(find.text(l10n.connectorsCatalogUnavailable), findsNothing);
       expect(find.byKey(const Key('connectors_entry_linear')), findsOneWidget);
     });
 

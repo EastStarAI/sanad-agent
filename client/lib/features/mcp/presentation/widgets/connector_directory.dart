@@ -26,6 +26,7 @@ class ConnectorDirectory extends StatelessWidget {
     required this.query,
     required this.searchController,
     required this.filter,
+    this.catalogNotice,
     required this.category,
     required this.onQueryChanged,
     required this.onFilterChanged,
@@ -50,6 +51,10 @@ class ConnectorDirectory extends StatelessWidget {
   final String query;
   final TextEditingController searchController;
   final ConnectorStateFilter filter;
+
+  /// A bounded notice shown above the list, or null. The directory stays
+  /// interactive: it reports one unavailable source without hiding the rest.
+  final Widget? catalogNotice;
 
   /// Selected category token, or null for every category.
   final String? category;
@@ -194,6 +199,10 @@ class ConnectorDirectory extends StatelessWidget {
                   );
                 },
               ),
+              if (catalogNotice != null) ...[
+                const SizedBox(height: 10),
+                catalogNotice!,
+              ],
             ],
           ),
         ),

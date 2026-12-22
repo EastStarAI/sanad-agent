@@ -405,6 +405,7 @@
   "connectorsDirectoryEmpty": "لا توجد موصلات متاحة على هذا الجهاز.",
   "connectorsSearchEmpty": "لا يوجد موصل يطابق «{query}».",
   "connectorsDirectoryFailed": "تعذّر تحميل الموصلات.",
+  "connectorsCatalogUnavailable": "دليل الموصلات غير متاح على هذا الوكيل. لا يزال بإمكانك إدارة الموصلات المخصّصة.",
   "connectorsOffline": "هذا الجهاز غير متصل. تعود الموصلات عند إعادة الاتصال.",
   "connectorsStateNotConnected": "لم يُربط بعد",
   "connectorsStateConnected": "مربوط",

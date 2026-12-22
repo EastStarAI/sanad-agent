@@ -625,6 +625,7 @@
     }
   },
   "connectorsDirectoryFailed": "Connectors could not be loaded.",
+  "connectorsCatalogUnavailable": "The connector catalog is unavailable on this Agent. Custom connectors can still be managed.",
   "connectorsOffline": "This device is offline. Connectors return when it reconnects.",
   "connectorsStateNotConnected": "Not connected",
   "connectorsStateConnected": "Connected",

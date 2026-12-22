@@ -89,6 +89,10 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
   String _query = '';
   bool _loading = true;
   bool _failed = false;
+
+  /// True when this Agent cannot serve the connector catalog. Custom
+  /// connectors from the server listing stay available.
+  bool _catalogUnavailable = false;
   String? _openDetailKey;
 
   @override
@@ -185,6 +189,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
   void _startForDevice() {
     _loading = widget.device.isOnline;
     _failed = false;
+    _catalogUnavailable = false;
     if (_loading) unawaited(_load());
   }
 
@@ -193,25 +198,49 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
   Future<void> _loadOnce() async {
     final client = context.read<McpRuntimeClient>();
     final device = widget.device;
+    final McpRuntimeSnapshot snapshot;
     try {
-      final results = await Future.wait<Object>([
-        client.listConnectorCatalog(device: device, workspaceId: _workspaceId),
-        client.listServers(device: device, workspaceId: _workspaceId),
-      ]);
-      if (!mounted || widget.device.id != device.id) return;
-      setState(() {
-        _applyCatalog(results[0] as ConnectorCatalogSnapshot);
-        _applyServerSnapshot(results[1] as McpRuntimeSnapshot);
-        _loading = false;
-        _failed = false;
-      });
-      unawaited(_loadToolsForInstalled());
+      snapshot = await client.listServers(
+        device: device,
+        workspaceId: _workspaceId,
+      );
     } catch (_) {
       if (!mounted || widget.device.id != device.id) return;
       setState(() {
         _loading = false;
         _failed = true;
       });
+      return;
+    }
+    if (!mounted || widget.device.id != device.id) return;
+    final catalog = await _readCatalog(client, device);
+    if (!mounted || widget.device.id != device.id) return;
+    setState(() {
+      if (catalog != null) _applyCatalog(catalog);
+      _applyServerSnapshot(snapshot);
+      _catalogUnavailable = catalog == null;
+      _loading = false;
+      _failed = false;
+    });
+    unawaited(_loadToolsForInstalled());
+  }
+
+  /// The connector catalog, or null when this Agent cannot serve it.
+  ///
+  /// The catalog command is additive: an Agent that predates it never answers,
+  /// so the request times out. The server listing is independent and stays
+  /// usable, so a missing catalog narrows this surface instead of failing it.
+  Future<ConnectorCatalogSnapshot?> _readCatalog(
+    McpRuntimeClient client,
+    DeviceConfig device,
+  ) async {
+    try {
+      return await client.listConnectorCatalog(
+        device: device,
+        workspaceId: _workspaceId,
+      );
+    } catch (_) {
+      return null;
     }
   }
 
@@ -635,14 +664,12 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
         config: config.copyWith(disabledTools: disabledTools),
         toolSelection: selection,
       );
-      final catalog = await client.listConnectorCatalog(
-        device: widget.device,
-        workspaceId: _workspaceId,
-      );
+      final catalog = await _readCatalog(client, widget.device);
       if (!mounted) return;
       setState(() {
         _applyServerSnapshot(snapshot);
-        _applyCatalog(catalog);
+        if (catalog != null) _applyCatalog(catalog);
+        _catalogUnavailable = catalog == null;
       });
     } catch (_) {
       if (!mounted) return;
@@ -655,15 +682,15 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
   }
 
   Future<void> _reloadCatalog() async {
-    try {
-      final catalog = await context.read<McpRuntimeClient>()
-          .listConnectorCatalog(device: widget.device, workspaceId: _workspaceId);
-      if (!mounted) return;
-      setState(() => _applyCatalog(catalog));
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _failed = true);
-    }
+    final catalog = await _readCatalog(
+      context.read<McpRuntimeClient>(),
+      widget.device,
+    );
+    if (!mounted) return;
+    setState(() {
+      if (catalog != null) _applyCatalog(catalog);
+      _catalogUnavailable = catalog == null;
+    });
   }
 
   Future<void> _toggleEnabled(
@@ -942,6 +969,9 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
       searchController: _searchController,
       filter: _filter,
       category: _category,
+      catalogNotice: _catalogUnavailable
+          ? _catalogUnavailableNotice(l10n)
+          : null,
       onQueryChanged: (value) => setState(() => _query = value),
       onFilterChanged: (value) => setState(() => _filter = value),
       onCategoryChanged: (value) => setState(() => _category = value),
@@ -959,6 +989,28 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
       onRemove: (item) => unawaited(_remove(item)),
     );
   }
+
+  /// States that one source is missing without hiding the directory.
+  Widget _catalogUnavailableNotice(AppLocalizations l10n) => Container(
+    key: const Key('connectors_catalog_unavailable'),
+    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+    decoration: BoxDecoration(
+      color: Theme.of(context).colorScheme.surfaceContainerHighest,
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Row(
+      children: [
+        const Icon(Icons.info_outline, size: 18),
+        const SizedBox(width: 8),
+        Expanded(child: Text(l10n.connectorsCatalogUnavailable)),
+        TextButton(
+          key: const Key('connectors_catalog_retry'),
+          onPressed: () => unawaited(_reloadCatalog()),
+          child: Text(l10n.retry),
+        ),
+      ],
+    ),
+  );
 
   Widget _message(BuildContext context, String message) => Center(
     child: Padding(
