@@ -169,7 +169,7 @@ node "<skill-dir>/scripts/supervisor.mjs" handover --run <run-directory> [--json
 node "<skill-dir>/scripts/supervisor.mjs" start --run-dir <same-directory> --take-over
 ```
 
-The manifest carries `handover: {at, fromPid}` between the two commands, and the take-over restores every task, attempt, follow, and journal sequence from it instead of starting the run again. `status` shows `(handover pending)` in that window. A take-over claims the run exclusively (two cannot both start) and is refused while a recorded task process is still alive; a follow it restores reads an already-ended turn from the session's durable counts, and reports a session it cannot read as `follow_lost`, never failed.
+The manifest carries `handover: {at, fromPid}` between the two commands, and the take-over restores every task, attempt, follow, and journal sequence from it instead of starting the run again. A follow it restores reads an already-ended turn from the session's durable counts, and reports a session it cannot read as `follow_lost`, never failed.
 
 ## 6. Inspect progress and let the user watch
 

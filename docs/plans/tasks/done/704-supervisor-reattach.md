@@ -65,6 +65,17 @@ timing is journaled exactly once, under the same task id and attempt.
   (`scripts/supervisor-watch.mjs:229-258`).
 - **No change to the daemon or to the Sanad CLI.** The handover is supervisor
   state plus `sanad session show`.
+- **One coordinator sends one command at a time: simultaneous take-overs are
+  out of scope.** `supervisor-seat.json` is a record, not a lock (it is checked
+  before the spawn and written after it), so it cannot arbitrate two starts at
+  once; under the coordinator's order, the new worker's first persist clears
+  `handover` before any launch, so a sequential second `start --take-over` is
+  refused for want of a handover, and nothing starts twice.
+- **An ended turn with no completion evidence is `incomplete`, not `failed`.**
+  A missing session summary is absent evidence, not proof that the turn was
+  interrupted: `followOutcome` reports `incomplete` with cause
+  `turn_outcome_unknown`. A readable summary that shows no final reply for a
+  user turn remains `failed`.
 
 ## Gates
 
@@ -119,7 +130,8 @@ timing is journaled exactly once, under the same task id and attempt.
   existing-state refusal only when the seat pid is dead and the manifest carries
   `handover`; record the new seat and replay the recorded run configuration to
   the worker. (Reopened and re-closed in Round 2: an exclusive claim and a
-  refusal while a recorded task process is alive.)
+  refusal while a recorded task process is alive. Round 3 deleted both - see
+  Round 3.)
 - [x] In `createWorkerContext` (`context.mjs:141-181`), restore instead of
   rebuilding: copy the previous manifest and override `supervisorPid`,
   `status: 'running'`, `handover: null` (and clear the reconcile fields) rather
@@ -132,8 +144,8 @@ timing is journaled exactly once, under the same task id and attempt.
   `confirmFollow` confirms a restored follow in place instead of bouncing it
   through `following` into `needs_input`/`blocked`.
 - [x] `reconcileRun` returns before its stale rewrite while `handover` is
-  pending (`supervisor-watch.mjs:140-160, 229`), and `status` shows the pending
-  handover.
+  pending (`supervisor-watch.mjs:140-160, 229`). (Round 3: the `(handover
+  pending)` status line was deleted with the indicator.)
 
 ### G3 - Exactly-once settlement
 
@@ -198,7 +210,8 @@ every new test was first run against the pre-repair scripts and failed there.
   and refuses, naming them, while a recorded task process of the old supervisor
   is still alive. Tests: "a take-over claim is exclusive while its owner lives
   and is replaced once it is dead", "a take-over refuses while a recorded child
-  of the old supervisor is still alive".
+  of the old supervisor is still alive". (Round 3 deleted the claim and the
+  refusal - see Round 3.)
 - [x] R4 - a second handover carries tasks that are only followed (a follow the
   previous handover left running): the handover set is every non-terminal task
   with a child or an active follow, their polling is stopped first, and a task
@@ -223,6 +236,39 @@ Not needed, one line each:
 Round 2 is 17 net production lines (the branch is 163 including `19e0b3a9`;
 ceiling 165). Tests after Round 2: 256 tests, 255 pass, 1 pre-existing bootstrap
 failure (`/var` vs `/private/var` realpath on this host), 115813 ms.
+
+## Round 3 - critic re-scope
+
+The critic (`critic-197-take-over/REVIEW.md`) re-scoped the take-over: one
+coordinator sends one command at a time, so simultaneous take-overs are out of
+scope, and a followed turn that ended with no completion evidence is
+`incomplete`, not `failed`. Its line numbers were read against `9af6f846`; the
+edits below were made there first, then main was merged and the suite re-run.
+
+- [x] R3 (Round 2) reopened and deleted: the per-run take-over claim
+  (`claimTakeOver`/`claimHeld`), its call and import, the survivors refusal and
+  its imports, and `processStartedAtMs`/`taskProcessAlive`. The seat is a
+  record, not a lock, and after a completed take-over a second
+  `start --take-over` is refused because the manifest no longer carries
+  `handover` (`scripts/supervisor.mjs:296`). Tests deleted: claim-exclusive,
+  claim-pid-reused, live-child refusal, reused-pid task process.
+  `handover-reattaches` now asserts that sequential refusal and that the queued
+  mock implementer ran once.
+- [x] R1 (Round 2) refined: `followOutcome` returns `incomplete` with cause
+  `turn_outcome_unknown` when a turn ended with no completion evidence; a
+  readable summary with no final reply for a user turn is still `failed`. Test:
+  `follow_classification_test.mjs` "a turn that ended with no completion evidence
+  is incomplete, not failed".
+- [x] The restored-follow shortcut in `confirmFollow` is deleted (a duplicate
+  `following` journal line is harmless), and the `(handover pending)` status
+  indicator is deleted. Test: "a restored running task with a live follow is
+  following and launches nothing".
+- [x] `SKILL.md` and `references/follow-and-observability.md` drop the
+  exclusive-claim/live-child clauses and the pending-handover status line.
+
+Round 3 leaves the branch at 149 net production lines against `main` (ceiling
+165). Tests after Round 3: 257 tests, 256 pass, 1 pre-existing bootstrap
+failure, 126159 ms (the suite grew by a net one test; no new test is slow).
 
 ## Acceptance Criteria
 

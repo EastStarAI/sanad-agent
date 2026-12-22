@@ -609,12 +609,6 @@ export function createFollower(ctx) {
     // reason says so instead of claiming the worker left a turn in flight.
     const groupAlive = state.follow.workerExit?.groupAlive === true;
     state.follow.reason = groupAlive ? 'worker_exited_group_alive' : 'worker_exited_turn_in_flight';
-    // A restored follow already carries the durable status: confirming it in
-    // place avoids a bounce through `following` that wakes a watcher twice.
-    if (state.follow.restored === true) {
-      applyFollowSnapshot(task, snapshot);
-      return;
-    }
     ctx.transition(task, 'following', {
       pid: null,
       kind: 'following',

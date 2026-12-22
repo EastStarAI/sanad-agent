@@ -22,7 +22,6 @@
 //
 // Nothing here knows a command name, so every other script may import it.
 
-import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -512,33 +511,6 @@ export function processIsAlive(pid) {
   } catch {
     return false;
   }
-}
-
-// The OS start time of a live pid, or null when it cannot be read (Windows, or
-// a process already gone). It is the identity that separates a recorded pid
-// from the unrelated process the kernel later handed the same number.
-export function processStartedAtMs(pid) {
-  if (process.platform === 'win32' || !Number.isInteger(pid) || pid <= 0) return null;
-  try {
-    const out = spawnSync('ps', ['-p', String(pid), '-o', 'lstart='], {
-      encoding: 'utf8',
-      env: { ...process.env, LC_ALL: 'C' },
-      stdio: ['ignore', 'pipe', 'ignore'],
-    });
-    const ms = out.status === 0 ? Date.parse(out.stdout.trim()) : NaN;
-    return Number.isFinite(ms) ? ms : null;
-  } catch {
-    return null;
-  }
-}
-
-// A recorded task process is still that task's child only while the live pid
-// started when the task did; a pid reused afterwards is some other process.
-export function taskProcessAlive(state) {
-  if (!processIsAlive(state?.pid)) return false;
-  const started = processStartedAtMs(state.pid);
-  const recorded = parseIsoMillis(state.startedAt);
-  return started == null || recorded == null || started <= recorded + 2000;
 }
 
 export function formatDuration(ms) {

@@ -11,9 +11,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 
-import { runPaths, taskProcessAlive } from '../scripts/supervisor-core.mjs';
+import { runPaths } from '../scripts/supervisor-core.mjs';
 import { createWorkerContext } from '../scripts/supervisor-worker/context.mjs';
 import { createFollower } from '../scripts/supervisor-worker/follower.mjs';
+import { createLauncher } from '../scripts/supervisor-worker/launcher.mjs';
 import { createRequestHandler } from '../scripts/supervisor-worker/requests.mjs';
 
 const task = (id, implementer = 'sanad') => ({
@@ -136,6 +137,37 @@ test('a take-over restores the run record instead of rebuilding it', () => {
   assert.equal(ctx.manifest.tasks.turn.attempts, undefined, 'no second attempt entry is invented');
   assert.equal(ctx.manifest.tasks.next.status, 'queued');
   assert.equal(ctx.settled.size, 0);
+});
+
+test('a restored running task with a live follow is following and launches nothing', () => {
+  const startedAt = '2026-12-22T09:00:00.000Z';
+  const { runDir } = makeRun([task('turn')], {
+    version: 'delegate-supervisor.v1',
+    supervisorPid: 999_999,
+    status: 'running',
+    closed: false,
+    seq: 2,
+    startedAt,
+    handover: { at: '2026-12-22T09:30:00.000Z', fromPid: 999_999 },
+    tasks: {
+      turn: {
+        id: 'turn',
+        status: 'running',
+        pid: 12345,
+        attempt: 1,
+        sessionId: 'ses_1',
+        follow: { active: true, confirmed: true, turnBaseline: { finalAnswers: 0 } },
+      },
+    },
+    journal: [{ seq: 1, taskId: 'turn', attempt: 1, from: 'queued', to: 'running', at: startedAt }],
+  });
+  const ctx = createWorkerContext({ run: runDir, 'max-concurrency': '1', 'take-over': true });
+  Object.assign(ctx, createLauncher(ctx));
+
+  ctx.launchAvailable();
+
+  assert.equal(ctx.manifest.tasks.turn.status, 'following');
+  assert.equal(ctx.children.size, 0, 'the followed task is never launched a second time');
 });
 
 test('a take-over adopts a terminal journal record the manifest lost', () => {
@@ -286,15 +318,6 @@ test('a second handover carries a followed task and stops its polling', async ()
   assert.equal(ctx.followTimers.has('turn'), false, 'its polling is stopped before the handover');
   const manifest = JSON.parse(readFileSync(paths.manifest, 'utf8'));
   assert.equal(manifest.tasks.turn.follow.confirmed, true, 'an existing follow keeps its baseline');
-});
-
-test('a reused pid never counts as a live task process', () => {
-  const startedNow = new Date(Date.now() - process.uptime() * 1000).toISOString();
-  assert.equal(taskProcessAlive({ pid: process.pid, startedAt: '2020-01-01T00:00:00.000Z' }), false,
-    'a live pid that started long after the task is a reused pid');
-  assert.equal(taskProcessAlive({ pid: process.pid, startedAt: startedNow }), true,
-    'the recorded task process itself is live');
-  assert.equal(taskProcessAlive({ pid: process.pid }), true, 'without a start time the alive pid stands');
 });
 
 test('a probe that fails after the handover leaves the handed-over record untouched', async (t) => {

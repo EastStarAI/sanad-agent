@@ -1696,6 +1696,16 @@ test('2026-12-22/handover-reattaches: a new supervisor settles the handed-over t
     'the next task outcome',
   );
   closeRun(runDir, env);
+  // One coordinator sends one command at a time: once the first take-over
+  // completed there is no handover left, so a second one is refused and
+  // nothing is launched again.
+  const refused = runNodeThrows(
+    SUPERVISOR,
+    ['start', '--run-dir', runDir, '--take-over', '--verify-ms', '0'],
+    env,
+  );
+  assert.match(refused, /--take-over needs a run that was handed over/);
+  assert.equal(mockRuns('brief-next.md').length, 1, 'the second take-over launched nothing');
 });
 
 // A session that ended while nobody supervised it is reported as the worker's
