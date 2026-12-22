@@ -79,5 +79,7 @@ same bundle id are open — and prints one stderr line when it cannot.
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| writer | gemini-helium-high (terminal) | 3.5 | 0.3 | seat wait | route terminal-only |
+| reviewer r1 [review-292-window-front] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 5.5 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 30m vs 9.8m wall; lines 30 vs 555; weight 2 vs -; review rounds 1
