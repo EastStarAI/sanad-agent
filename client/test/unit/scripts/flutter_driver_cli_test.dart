@@ -2157,6 +2157,30 @@ void main() {
       }
     });
 
+    test('batch required until_visible fails for a missing scroll source', () async {
+      final fake = await _FakeDriverVm.start(
+        elements: [],
+        requirePresentTargets: true,
+      );
+      try {
+        final result = await _runCli([
+          'batch',
+          '--json-steps',
+          '[{"action":"scroll","key":"missing_list","until_visible_key":"row_99"}]',
+          '--json',
+          '--vm-url',
+          fake.httpUrl,
+        ], store: generationStore);
+        expect(result.code, 1);
+        final step = json.decode(result.lines.single)['results'][0];
+        expect(step['success'], isFalse);
+        expect(step['skipped'], isNot(true));
+        expect(step['data']['target_absent'], isTrue);
+      } finally {
+        await fake.close();
+      }
+    });
+
     test('batch optional until_visible does not skip an unmarked scroll failure',
         () async {
       final fake = await _FakeDriverVm.start(

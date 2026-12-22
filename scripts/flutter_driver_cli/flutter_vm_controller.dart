@@ -1576,26 +1576,13 @@ class FlutterVmController {
       }
     } catch (error) {
       stopwatch.stop();
-      if (_targetAbsentData(error) != null) {
-        return DriverActionResult(
-          success: true,
-          skipped: true,
-          action: 'scroll',
-          message:
-              'Skipped scroll: no scrollable source was found for $targetKey',
-          data: _targetAbsentData(error),
-          duration: stopwatch.elapsed,
-          targetKey: targetKey,
-          verification: UiVerification.none,
-          generation: _nextGeneration(),
-        );
-      }
       return DriverActionResult(
         success: false,
         action: 'scroll',
         message:
             '$offstageTargetGuidance: $targetKey could not be scrolled into view '
             '(${_conciseError(error)}).',
+        data: _targetAbsentData(error),
         duration: stopwatch.elapsed,
         targetKey: targetKey,
         verification: UiVerification.none,
