@@ -23,8 +23,8 @@ pid is dead" must not fail under full-suite load.
 failed with `supervisor: supervisor process died before acknowledging request` after 15 s, while
 the run's manifest was already `completed`: the worker had handled the close, written the
 acknowledgement, and exited. The requester never saw it because `sendControlRequest` waited only
-on one `fs.watch` event (plus a single initial rescan); a coalesced or dropped event stranded it
-until the deadline. `waitForRunCompletion` had the same event-only wait with a 60 s deadline.
+on one `fs.watch` event (plus a single initial rescan); a missing usable watcher notification stranded it
+until the deadline. The load run did not trace whether that notification was coalesced or dropped. `waitForRunCompletion` had the same event-only wait with a 60 s deadline.
 
 This is a product defect a user meets, not a test that waits on a clock: the worker's own request
 inbox already states the contract ("a missed filesystem event must not strand a cancelled or
@@ -33,7 +33,8 @@ closed run until its deadline") and keeps a 500 ms bounded rescan; the requester
 ## Locked decisions and scope
 
 - Keep the watcher as the fast path and add the same 500 ms bounded rescan as the contract on both
-  requester-side waits (`sendControlRequest`, `waitForRunCompletion`).
+  requester-side waits (`sendControlRequest`, `waitForRunCompletion`). Read once more at each
+  deadline before reporting a timeout; a failed PID probe does not prove that the process died.
 - Do not raise the 15 s / 60 s deadlines, retry, skip, or weaken the test.
 - The regression test injects the fault at the boundary (a preloaded `fs.watch` that never emits)
   instead of repeating the suite until it flakes.
@@ -59,7 +60,8 @@ closed run until its deadline") and keeps a 500 ms bounded rescan; the requester
 
 ## Acceptance Criteria
 - [x] The deterministic reproduction fails before and passes after the fix.
-- [x] The full supervisor suite passes 3 times in a row and its total time does not grow.
+- [x] The writer's full supervisor suite passes 3 times in a row.
+- [ ] No growth in full-suite wall time: not established by the load-sensitive runs below.
 - [x] No deadline, retry, skip, or assertion is weakened.
 
 ## Definition of Done
@@ -68,16 +70,20 @@ closed run until its deadline") and keeps a 500 ms bounded rescan; the requester
 
 ## Current status
 
-Done. All gates closed on `fix/156-stale-record-test`.
+Functional gates closed on `fix/156-stale-record-test`; full-suite wall-time comparison remains unverified.
 
 - Deterministic reproduction: fails before (15.2 s acknowledgement deadline), passes after (1.9 s);
   with only the completion rescan removed it fails at 60.9 s.
 - Bounded load reproduction: 3 of 40 iterations timed out before, 0 of 60 after.
+- Independent review: removing both rescans reproduced the 15.38 s acknowledgement failure.
+  With a rescan delayed beyond each deadline in isolated fixtures, both waits failed before the
+  final-read repair and passed after. Unmodified focused runs: 5 single-instance tests in 2.95 s;
+  20 control tests in 32.65 s.
 - Full supervisor suite (15 files, `--test-concurrency=1`), all green: baseline before the change
   281.8 s / 236 tests and 331.7 s (paired, under the landing-queue load); after the change 308.1 s,
-  419.1 s, 393.9 s, and 299.1 s / 237 tests. The spread is the concurrently running landing queue
-  (load average 4–5), not the change: the only deterministic addition is the new test at 1.9 s, and
-  the four original tests of the file kept their durations (file 0.8 s before, 2.9 s after).
+  419.1 s, 393.9 s, and 299.1 s / 237 tests. Concurrent landing-queue activity (load average 4–5)
+  prevents attributing that spread. The new test took 1.9 s; the focused file took 0.8 s before and
+  2.9 s after.
 
 ## Timing
 
