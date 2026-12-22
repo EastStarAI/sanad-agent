@@ -23,6 +23,10 @@ estimate_rationale: "S by files touched (two scripts, one test file); weight 2 b
 - [x] Production change stays within the 25-line ceiling.
 
 ## Timing
+
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
-Estimate vs actual: time -; lines -; weight -; review rounds -
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 12.6 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-227-follow-rescan] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 4.3 | 4.7 | seat wait | route terminal-only |
+
+Estimate vs actual: time 30m vs 22.1m wall; lines 60 vs 206; weight 2 vs -; review rounds 1
