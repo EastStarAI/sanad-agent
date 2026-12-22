@@ -2,7 +2,7 @@
 title: "Task 662: Session Show and List Resource Visibility"
 description: "Expose persisted context share in `sanad session show --json`, expose live-with-cache provider account usage limits (or explicit unsupported/not_fetched) through `session show` and a dedicated `sanad providers usage` command, and make session list paginate and look up an arbitrary session id."
 status: "in-progress"
-current_gate: "G4 (session list paging and point lookup; G0–G3 complete)"
+current_gate: "G5 (documentation, verification, delivery; G0–G4 complete)"
 priority: "high"
 depends_on: "Task 55 (provider account usage limits), Task 173 (OpenCode Go usage), Task 613 (bounded session status)"
 file_budget: 30
@@ -52,8 +52,9 @@ A coordinator managing agent resources from the CLI can:
 - Evidence: red on the received tree (tests and lib half-wired: analyzer exit 3, 4.7 s); green after wiring: `session_command_test.dart` 124 passed (~2.2 s), `local_gateway_cli_client_test.dart` 64 passed (~10.2 s).
 
 ### G4 — Session list opt-in pagination and point lookup
-- [ ] Red-first tests: `--limit`/`--cursor` forwarded; `--paged --json` envelope equals daemon page fields; default `--json` remains a bare array with the same request/items; `--session` does one point lookup returning one list-shaped item and never calls `getSessions`; unknown id returns empty on genuine not-found but never on transport/protocol error; `--session` with `--limit`/`--cursor` rejected without a query; `--paged` allowed with terminal page fields; invalid `--limit` exits usage error without a query; actual cursor round-trip with page size below fixture count reaches an older session.
-- [ ] Extend `local_gateway_session_queries.dart` with a page method keeping `getSessions()` behavior; implement `list_command.dart` options, validation, point lookup list-item projection, and envelope.
+- [x] Red-first tests: `--limit`/`--cursor` forwarded; `--paged --json` envelope equals daemon page fields; default `--json` remains a bare array with the same request/items; `--session` does one point lookup returning one list-shaped item and never calls `getSessions`; unknown id returns empty on genuine not-found but never on transport/protocol error; `--session` with `--limit`/`--cursor` rejected without a query; `--paged` allowed with terminal page fields; invalid `--limit` exits usage error without a query; actual cursor round-trip with page size below fixture count reaches an older session.
+- [x] Extend `local_gateway_session_queries.dart` with a page method keeping `getSessions()` behavior; implement `list_command.dart` options, validation, point lookup list-item projection, and envelope.
+- Evidence: red 2.2 s (`SessionListPage` undefined, tests did not load); green `session_command_test.dart` 135 passed (~2.4 s), `local_gateway_cli_client_test.dart` 65 passed (~10.6 s).
 
 ### G5 — Documentation, verification, and delivery
 - [ ] Update `docs/technical/sanad_cli_architecture.md` §9.1/§9.4/§9.7 (including `providers usage` invocation and machine contract, persisted source, paging/point lookup), `docs/technical/provider_protocol.md` usage section (live read, last-good cache, projection, no-Client-contract change), `agent/lib/interfaces/platforms/sanad_gateway/AGENTS.md` (status/history enrichment boundary, persisted source, cache-only/allowlist), `agent/lib/core/AGENTS.md` (usage cache ownership), and `docs/qa_maintenance/cli_session_observability_intervention_qa.md`.

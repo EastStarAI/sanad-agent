@@ -1547,6 +1547,41 @@ void main() {
       });
 
       test(
+        'getSessionsPage forwards limit and cursor and reads the page fields',
+        () async {
+          final client = createClient();
+          await client.connect();
+
+          final future = client.getSessionsPage(limit: 2, cursor: 'cursor-1');
+          await settle();
+          final request = sentCommands().single;
+          expect(request['command'], 'get_sessions');
+          final payload = request['payload'] as Map<String, dynamic>;
+          expect(payload['limit'], equals(2));
+          expect(payload['cursor'], equals('cursor-1'));
+
+          mockSocket.emitFromServer(
+            jsonEncode({
+              'type': 'device_event',
+              'request_id': request['request_id'],
+              'payload': {
+                'sessions': [
+                  {'session_id': 'sess-1'},
+                ],
+                'next_cursor': 'cursor-2',
+                'has_more': true,
+              },
+            }),
+          );
+          final page = await future;
+          expect(page.sessions.single['session_id'], equals('sess-1'));
+          expect(page.nextCursor, equals('cursor-2'));
+          expect(page.hasMore, isTrue);
+          await client.dispose();
+        },
+      );
+
+      test(
         'usage-enriched status waits above the daemon usage deadline with headroom',
         () async {
           final client = createClient(

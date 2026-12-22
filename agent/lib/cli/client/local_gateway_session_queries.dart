@@ -75,6 +75,22 @@ const Duration providerUsageGatewayHeadroom = Duration(seconds: 2);
 Duration get providerUsageGatewayMinimumWait =>
     providerUsageCliDeadline + providerUsageGatewayHeadroom;
 
+/// One page of sessions exactly as the daemon reported it.
+///
+/// [nextCursor] is null on the terminal page, and [hasMore] is the daemon's own
+/// page flag rather than a guess derived from the item count.
+class SessionListPage {
+  final List<Map<String, dynamic>> sessions;
+  final String? nextCursor;
+  final bool hasMore;
+
+  const SessionListPage({
+    required this.sessions,
+    this.nextCursor,
+    this.hasMore = false,
+  });
+}
+
 /// Session query family extracted from [LocalGatewayCliClient].
 ///
 /// Keeping the session reads in one owner lets the main client stay inside its
@@ -94,20 +110,49 @@ mixin LocalGatewaySessionQueries {
   });
 
   /// Queries all registered sessions from the gateway.
+  ///
+  /// Keeps the historical unpaged listing: no `limit`/`cursor` is sent, so the
+  /// daemon applies its own default page, and only the session items are
+  /// returned. Callers that need the page fields use [getSessionsPage].
   Future<List<Map<String, dynamic>>> getSessions({Duration? timeout}) async {
+    return (await getSessionsPage(timeout: timeout)).sessions;
+  }
+
+  /// Queries one page of registered sessions with the daemon's page fields.
+  ///
+  /// [limit] and [cursor] are forwarded verbatim to the daemon's
+  /// `get_sessions` query (the daemon owns validation and clamping), and the
+  /// response's `sessions`, `next_cursor`, and `has_more` are returned as the
+  /// page. Omitting both keeps the request identical to [getSessions].
+  Future<SessionListPage> getSessionsPage({
+    int? limit,
+    String? cursor,
+    Duration? timeout,
+  }) async {
+    final pageCursor = cursor != null && cursor.isNotEmpty ? cursor : null;
     final result = await query(
       command: 'get_sessions',
-      payload: const {},
+      payload: {'limit': ?limit, 'cursor': ?pageCursor},
       timeout: timeout,
     );
-    final sessions = result['sessions'] ?? result['payload']?['sessions'];
-    if (sessions is List) {
-      return sessions
-          .whereType<Map>()
-          .map((s) => Map<String, dynamic>.from(s))
-          .toList();
-    }
-    return const [];
+    final rawPayload = result['payload'];
+    final payload = rawPayload is Map
+        ? Map<String, dynamic>.from(rawPayload)
+        : result;
+    final sessions = payload['sessions'];
+    final nextCursor = payload['next_cursor'];
+    return SessionListPage(
+      sessions: sessions is List
+          ? sessions
+                .whereType<Map>()
+                .map((s) => Map<String, dynamic>.from(s))
+                .toList()
+          : const [],
+      nextCursor: nextCursor is String && nextCursor.isNotEmpty
+          ? nextCursor
+          : null,
+      hasMore: payload['has_more'] == true,
+    );
   }
 
   /// Queries message history for a specific session.

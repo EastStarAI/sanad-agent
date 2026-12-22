@@ -96,10 +96,43 @@ class FakeSessionGatewayClient extends LocalGatewayCliClient {
     await super.dispose();
   }
 
+  int sessionsCallCount = 0;
+  int? lastSessionsLimit;
+  String? lastSessionsCursor;
+  String? nextCursorToReturn;
+  Map<String, List<Map<String, dynamic>>> sessionsByCursor = {};
+  Map<String, String?> nextCursorByCursor = {};
+
   @override
   Future<List<Map<String, dynamic>>> getSessions({Duration? timeout}) async {
+    sessionsCallCount++;
     if (errorToThrow != null) throw errorToThrow!;
     return sessionsToReturn;
+  }
+
+  @override
+  Future<SessionListPage> getSessionsPage({
+    int? limit,
+    String? cursor,
+    Duration? timeout,
+  }) async {
+    sessionsCallCount++;
+    lastSessionsLimit = limit;
+    lastSessionsCursor = cursor;
+    if (errorToThrow != null) throw errorToThrow!;
+    if (sessionsByCursor.isNotEmpty) {
+      final key = cursor ?? '';
+      return SessionListPage(
+        sessions: sessionsByCursor[key] ?? const [],
+        nextCursor: nextCursorByCursor[key],
+        hasMore: nextCursorByCursor[key] != null,
+      );
+    }
+    return SessionListPage(
+      sessions: sessionsToReturn,
+      nextCursor: nextCursorToReturn,
+      hasMore: nextCursorToReturn != null,
+    );
   }
 
   @override
@@ -333,6 +366,243 @@ void main() {
         final exitCode = await runner.run(['session', 'list']);
         expect(exitCode, equals(0));
         expect(stdoutBuf.toString(), contains('(No cached sessions found)'));
+      });
+
+      test('forwards --limit and --cursor to the daemon page query', () async {
+        client.sessionsToReturn = [
+          {'session_id': 'sess-1', 'title': 'Alpha'},
+        ];
+
+        final exitCode = await buildRunner().run([
+          'session',
+          'list',
+          '--json',
+          '--limit',
+          '2',
+          '--cursor',
+          'cursor-1',
+        ]);
+        expect(exitCode, equals(0));
+        expect(client.lastSessionsLimit, equals(2));
+        expect(client.lastSessionsCursor, equals('cursor-1'));
+      });
+
+      test('default --json list stays a bare items array', () async {
+        client.sessionsToReturn = [
+          {'session_id': 'sess-1', 'title': 'Alpha'},
+        ];
+
+        final exitCode = await buildRunner().run(['session', 'list', '--json']);
+        expect(exitCode, equals(0));
+        final decoded = jsonDecode(stdoutBuf.toString().trim());
+        expect(decoded, isA<List>());
+        expect((decoded as List).single['session_id'], equals('sess-1'));
+        expect(client.lastSessionsLimit, isNull);
+        expect(client.lastSessionsCursor, isNull);
+      });
+
+      test('--paged --json returns the daemon page envelope', () async {
+        client.sessionsToReturn = [
+          {'session_id': 'sess-1', 'title': 'Alpha'},
+        ];
+        client.nextCursorToReturn = 'cursor-2';
+
+        final exitCode = await buildRunner().run([
+          'session',
+          'list',
+          '--json',
+          '--paged',
+        ]);
+        expect(exitCode, equals(0));
+        final decoded =
+            jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+        expect((decoded['sessions'] as List).single['session_id'], 'sess-1');
+        expect(decoded['next_cursor'], equals('cursor-2'));
+        expect(decoded['has_more'], isTrue);
+      });
+
+      test('--paged terminal page has a null cursor and has_more false', () async {
+        client.sessionsToReturn = [
+          {'session_id': 'sess-last'},
+        ];
+
+        final exitCode = await buildRunner().run([
+          'session',
+          'list',
+          '--json',
+          '--paged',
+        ]);
+        expect(exitCode, equals(0));
+        final decoded =
+            jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+        expect(decoded['next_cursor'], isNull);
+        expect(decoded['has_more'], isFalse);
+      });
+
+      test('cursor round-trip with a small page reaches an older session', () async {
+        client.sessionsByCursor = {
+          '': [
+            {'session_id': 'sess-new'},
+          ],
+          'cursor-1': [
+            {'session_id': 'sess-old'},
+          ],
+        };
+        client.nextCursorByCursor = {'': 'cursor-1', 'cursor-1': null};
+
+        await buildRunner().run([
+          'session',
+          'list',
+          '--json',
+          '--paged',
+          '--limit',
+          '1',
+        ]);
+        final first =
+            jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+        expect(first['has_more'], isTrue);
+        final cursor = first['next_cursor'] as String;
+        expect((first['sessions'] as List).single['session_id'], 'sess-new');
+
+        stdoutBuf.clear();
+        await buildRunner().run([
+          'session',
+          'list',
+          '--json',
+          '--paged',
+          '--limit',
+          '1',
+          '--cursor',
+          cursor,
+        ]);
+        final second =
+            jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+        expect((second['sessions'] as List).single['session_id'], 'sess-old');
+        expect(second['has_more'], isFalse);
+        expect(second['next_cursor'], isNull);
+      });
+
+      test('invalid --limit is a usage error without a query', () async {
+        final exitCode = await buildRunner().run([
+          'session',
+          'list',
+          '--json',
+          '--limit',
+          '0',
+        ]);
+        expect(exitCode, equals(2));
+        expect(client.sessionsCallCount, equals(0));
+        final decoded =
+            jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+        expect(decoded['error_code'], equals('invalid_arguments'));
+      });
+
+      test('--session does one point lookup and never scans the list', () async {
+        client.statusToReturn = {
+          'payload': {
+            'session_id': 'sess-old',
+            'title': 'Old session',
+            'created_at': '2026-01-01T00:00:00.000Z',
+            'context_usage': {'used_tokens': 10, 'window_tokens': 100},
+            'context_usage_source': 'persisted_metadata',
+          },
+        };
+
+        final exitCode = await buildRunner().run([
+          'session',
+          'list',
+          '--session',
+          'sess-old',
+          '--json',
+        ]);
+        expect(exitCode, equals(0));
+        expect(client.sessionsCallCount, equals(0));
+        expect(client.statusCallCount, equals(1));
+        expect(client.lastStatusIncludeUsage, isFalse);
+        expect(client.lastStatusIncludePersistedContext, isTrue);
+        final decoded = jsonDecode(stdoutBuf.toString().trim()) as List;
+        expect(decoded, hasLength(1));
+        final item = decoded.single as Map<String, dynamic>;
+        expect(item['session_id'], equals('sess-old'));
+        expect(item['title'], equals('Old session'));
+        expect(
+          item['context_usage'],
+          equals({'used_tokens': 10, 'window_tokens': 100}),
+        );
+        expect(item.containsKey('provider_usage'), isFalse);
+        expect(item.containsKey('context_usage_source'), isFalse);
+      });
+
+      test('--session unknown id returns an empty result', () async {
+        client.statusToReturn = {
+          'payload': {'session_id': 'missing'},
+        };
+
+        final exitCode = await buildRunner().run([
+          'session',
+          'list',
+          '--session',
+          'missing',
+          '--json',
+        ]);
+        expect(exitCode, equals(0));
+        expect(jsonDecode(stdoutBuf.toString().trim()), isEmpty);
+      });
+
+      test('--session transport failure stays a failure', () async {
+        client.statusErrorToThrow = const CliClientException(
+          'daemon unavailable',
+          code: 'connection_failed',
+        );
+
+        final exitCode = await buildRunner().run([
+          'session',
+          'list',
+          '--session',
+          'sess-down',
+          '--json',
+        ]);
+        expect(exitCode, equals(1));
+        expect(stdoutBuf.toString(), contains('connection_failed'));
+      });
+
+      test('--session with --limit or --cursor is rejected without a query', () async {
+        final exitCode = await buildRunner().run([
+          'session',
+          'list',
+          '--session',
+          'sess-1',
+          '--limit',
+          '2',
+        ]);
+        expect(exitCode, equals(2));
+        expect(client.sessionsCallCount, equals(0));
+        expect(client.statusCallCount, equals(0));
+      });
+
+      test('--paged is allowed with terminal page fields on a point lookup', () async {
+        client.statusToReturn = {
+          'payload': {
+            'session_id': 'sess-old',
+            'title': 'Old session',
+            'created_at': '2026-01-01T00:00:00.000Z',
+          },
+        };
+
+        final exitCode = await buildRunner().run([
+          'session',
+          'list',
+          '--session',
+          'sess-old',
+          '--json',
+          '--paged',
+        ]);
+        expect(exitCode, equals(0));
+        final decoded =
+            jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+        expect((decoded['sessions'] as List), hasLength(1));
+        expect(decoded['next_cursor'], isNull);
+        expect(decoded['has_more'], isFalse);
       });
     });
 
