@@ -53,6 +53,24 @@ Out of scope: recovery classification, waiting notices, scheduled attempts,
 failed-turn files and their contracts (card 63,
 `fix/63-failed-turn-behaviour`); layer 2 lock-hold reduction; any new tuning.
 
+### Rework after review round 1
+
+Decision 3 is superseded by the owner's rework decision (2026-12-22):
+
+- The newly retried raw `BEGIN` gives up after about **8 s in total**, not
+  21.5 s. Each attempt gets a fixed shorter busy timeout (about 2 s minus the
+  measured overshoot), restored in `finally` before the action runs; the same
+  3 retries and 50/100/200 ms delays apply; no budget object or clock
+  machinery. `AgentStateDatabase`'s outer path is unchanged and is named as a
+  follow-up.
+- The suspended-checkpoint status update, terminal delete, and fallback
+  decision claim go through the join-or-begin boundary, keeping the
+  conditional claim and its `updatedRows` result.
+- "Original error" means the native exception of the **last** failed `BEGIN`,
+  never an earlier attempt's exception.
+- Other turn-path autocommit writes found by the sweep are inventoried in the
+  delivery report; only the named ones change here.
+
 ## Gates
 
 ### G0 - Task record
@@ -112,8 +130,33 @@ failed-turn files and their contracts (card 63,
 - [x] Move this plan to `docs/plans/tasks/done/`, update `docs/llms.txt`, keep
       the tree clean and push the branch to `gitlab`.
 
+### G6 - Rework after review round 1
+
+- [x] Cap one retried write `BEGIN` at a fixed shorter busy timeout, restore
+      the connection setting before the action runs, and keep the shared
+      policy, 3 retries and 50/100/200 ms delays.
+- [x] Put the suspended-checkpoint status update, fallback claim, and terminal
+      delete under the join-or-begin boundary with their results unchanged,
+      red test first with a real second connection.
+- [x] Add the raw-path exhaustion test (3 waits, 0 action runs, autocommit,
+      native busy) and the read-failure test; assert identity for a body error.
+- [x] Sweep the turn-path autocommit writes once more and list what was
+      checked in the delivery report.
+- [x] Qualify the absolute wording in `docs/technical/agent_database_schema.md`
+      and the policy's `run` doc comment.
+- [x] Merge the latest local `main`; touched tests, `test/evolution`,
+      `test/guards`, and the analyzer green; push to `gitlab`; tree clean.
+
 ## Acceptance Criteria
 
+- [x] Given a fully contended write, when the retries are exhausted, then the
+      acquisition gives up after about 8 s (measured) and the native
+      exception of the last failed `BEGIN` escapes.
+- [x] Given a holder that releases on the last retry, when the write runs, then
+      it commits with exactly 3 recorded waits.
+- [x] Given a suspended checkpoint whose status update, claim, or terminal
+      delete meets a second connection's write lock, when the resume runs, then
+      the statement retries at `BEGIN` and its result is unchanged.
 - [x] Given a second connection holding `BEGIN IMMEDIATE`, when a write goes
       through any `SqliteTransaction` write boundary, then it retries on the
       policy's wait seam and commits after the holder releases, and the action

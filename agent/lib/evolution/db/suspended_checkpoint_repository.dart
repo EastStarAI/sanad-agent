@@ -2,6 +2,7 @@ import 'package:sqlite3/sqlite3.dart';
 
 import '../models/suspended_checkpoint.dart';
 import 'agent_state_database.dart';
+import 'sqlite_transaction.dart';
 
 /// Persistent storage for suspended checkpoints and work-item state.
 class SuspendedCheckpointRepository {
@@ -82,35 +83,45 @@ class SuspendedCheckpointRepository {
         .toList(growable: false);
   }
 
+  /// The resume boundary's status update, terminal delete, and fallback claim
+  /// each join a caller's transaction or open the shared write boundary, so a
+  /// held lock delays a resume instead of ending it. Each statement runs at
+  /// most once: only the `BEGIN` is retried.
   void updateSuspendedCheckpointStatus({
     required String requestId,
     required String status,
   }) {
-    _db.execute(
-      'UPDATE suspended_checkpoints SET status = ?, updated_at = ? WHERE request_id = ?',
-      [status, DateTime.now().toIso8601String(), requestId],
-    );
+    SqliteTransaction.joinOrRun(_db, () {
+      _db.execute(
+        'UPDATE suspended_checkpoints SET status = ?, updated_at = ? WHERE request_id = ?',
+        [status, DateTime.now().toIso8601String(), requestId],
+      );
+    });
   }
 
   bool claimSuspendedCheckpointDecision({
     required String requestId,
     required String status,
   }) {
-    _db.execute(
-      '''
-      UPDATE suspended_checkpoints
-      SET status = ?, updated_at = ?
-      WHERE request_id = ? AND status = 'awaiting_permission'
-      ''',
-      [status, DateTime.now().toIso8601String(), requestId],
-    );
-    return _db.updatedRows == 1;
+    return SqliteTransaction.joinOrRun(_db, () {
+      _db.execute(
+        '''
+        UPDATE suspended_checkpoints
+        SET status = ?, updated_at = ?
+        WHERE request_id = ? AND status = 'awaiting_permission'
+        ''',
+        [status, DateTime.now().toIso8601String(), requestId],
+      );
+      return _db.updatedRows == 1;
+    });
   }
 
   void deleteSuspendedCheckpointByRequestId(String requestId) {
-    _db.execute('DELETE FROM suspended_checkpoints WHERE request_id = ?', [
-      requestId,
-    ]);
+    SqliteTransaction.joinOrRun(_db, () {
+      _db.execute('DELETE FROM suspended_checkpoints WHERE request_id = ?', [
+        requestId,
+      ]);
+    });
   }
 
   void deleteSuspendedCheckpointByToolCallId(String toolCallId) {

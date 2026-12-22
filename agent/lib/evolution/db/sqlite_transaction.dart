@@ -21,6 +21,15 @@ import 'busy_retry_policy.dart';
 class SqliteTransaction {
   SqliteTransaction._();
 
+  /// Busy timeout for one retried write `BEGIN` attempt.
+  ///
+  /// Four attempts at a connection's 5000ms timeout block the isolate for a
+  /// measured 21.5s, longer than a supervisor follow probe or the daemon's own
+  /// health answer can afford. Capping each attempt keeps the whole
+  /// acquisition near 8s while still absorbing a short lock. A connection
+  /// configured with a shorter timeout keeps it: the cap never raises a wait.
+  static const Duration beginBusyTimeout = Duration(milliseconds: 1900);
+
   /// Opens the transaction these helpers bracket.
   static void begin(Database db, {bool immediate = true}) {
     db.execute(immediate ? 'BEGIN IMMEDIATE TRANSACTION' : 'BEGIN TRANSACTION');
@@ -42,7 +51,7 @@ class SqliteTransaction {
     bool immediate = true,
     BusyRetryPolicy policy = BusyRetryPolicy.standard,
   }) {
-    policy.run(() => begin(db, immediate: immediate));
+    policy.run(() => _acquire(db, immediate: immediate));
     try {
       // Invoked through [Function] so a `void` callback type still shares this
       // single commit/rollback path.
@@ -99,6 +108,30 @@ class SqliteTransaction {
   /// repeating a caller's read.
   static T readSnapshot<T>(Database db, T Function() read) =>
       run<T>(db, read, immediate: false, policy: BusyRetryPolicy.none);
+
+  /// Takes the transaction's lock, bounded for one write attempt.
+  ///
+  /// A write boundary caps this connection's busy timeout for the attempt and
+  /// restores it in `finally` before the action runs, so the body and every
+  /// later statement keep the configured wait. A read snapshot stays deferred
+  /// and untouched.
+  static void _acquire(Database db, {required bool immediate}) {
+    if (!immediate) {
+      begin(db, immediate: false);
+      return;
+    }
+    final configured =
+        db.select('PRAGMA busy_timeout').first.values.first as int;
+    final attempt = configured < beginBusyTimeout.inMilliseconds
+        ? configured
+        : beginBusyTimeout.inMilliseconds;
+    try {
+      db.execute('PRAGMA busy_timeout = $attempt');
+      begin(db, immediate: true);
+    } finally {
+      db.execute('PRAGMA busy_timeout = $configured');
+    }
+  }
 
   static Object? _invoke(Function action) => action();
 

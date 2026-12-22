@@ -47,7 +47,11 @@ class BusyRetryPolicy {
   ///
   /// Only [action] is repeated, so a caller must pass an idempotent unit: a
   /// `BEGIN` that failed left no transaction behind, while a statement or a
-  /// whole callback must never be handed here.
+  /// whole callback must not be handed here. `AgentStateDatabase` is the one
+  /// exception: it passes its whole transaction closure because that outer
+  /// owner keeps its established replay semantics, so a raw helper that joins
+  /// it is still subject to the outer replay even though the raw boundary
+  /// itself never repeats the action.
   T run<T>(T Function() action) {
     var attempt = 0;
     while (true) {

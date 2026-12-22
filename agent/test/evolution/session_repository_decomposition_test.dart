@@ -287,6 +287,64 @@ void main() {
     expect(state.db.select('SELECT 1').isNotEmpty, isTrue);
   });
 
+  test('suspended checkpoint decisions retry a busy write under the boundary', () {
+    final repo = SuspendedCheckpointRepository(state);
+    repo.saveSuspendedCheckpoint(
+      SuspendedCheckpoint(
+        checkpointId: 'ckpt-lock-1',
+        sessionId: 'sess-lock-1',
+        requestId: 'req-lock-1',
+        toolCallId: 'call-lock-1',
+        toolName: 'shell_exec',
+        status: 'awaiting_permission',
+        toolArguments: const {'command': 'ls'},
+        permissionPayload: const {'type': 'shell'},
+        createdAt: DateTime.utc(2026, 1, 1),
+        updatedAt: DateTime.utc(2026, 1, 1),
+      ),
+    );
+    state.db.execute('PRAGMA busy_timeout = 50');
+
+    final waits = <Duration>[];
+    T contend<T>(T Function() action) {
+      final holder = sqlite3.open(state.databasePath!);
+      holder.execute('PRAGMA busy_timeout = 50');
+      holder.execute('BEGIN IMMEDIATE');
+      BusyRetryPolicy.defaultWait = (delay) {
+        waits.add(delay);
+        holder.execute('ROLLBACK');
+      };
+      try {
+        return action();
+      } finally {
+        holder.dispose();
+        BusyRetryPolicy.defaultWait = sleep;
+      }
+    }
+
+    final claimed = contend(
+      () => repo.claimSuspendedCheckpointDecision(
+        requestId: 'req-lock-1',
+        status: 'decision_ready',
+      ),
+    );
+    contend(
+      () => repo.updateSuspendedCheckpointStatus(
+        requestId: 'req-lock-1',
+        status: 'executing_tool',
+      ),
+    );
+    contend(() => repo.deleteSuspendedCheckpointByRequestId('req-lock-1'));
+
+    expect(claimed, isTrue, reason: 'the conditional claim keeps its result');
+    expect(waits, const [
+      Duration(milliseconds: 50),
+      Duration(milliseconds: 50),
+      Duration(milliseconds: 50),
+    ]);
+    expect(repo.getSuspendedCheckpointByRequestId('req-lock-1'), isNull);
+  });
+
   test('the turn-path metadata save retries a busy write under the boundary', () {
     final messages = SessionMessageRepository(state);
     final repo = SessionRepository(state, messages);
