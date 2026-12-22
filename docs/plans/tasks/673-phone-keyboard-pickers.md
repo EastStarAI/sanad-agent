@@ -99,6 +99,8 @@ Known framework limit: with a one-frame inset jump (old Android) the popup keeps
 - [x] Green: same file - 9 passed. The existing desktop no-op test also asserts the drawer helper's gate.
 - Audit of the other exits (throwaway probe, deleted): returning from a pushed page, closing a dialog opened from a message, and closing an app bar popup menu all restore the composer IME. They are pushed routes, so one rule for them needs a navigator observer that does not exist yet - listed as a follow-up instead of building it here.
 
+Runs after merging `main` at `bf0db332`: analyzer clean; `home_keyboard_dismiss_wiring_test.dart` + `composer_tap_outside_focus_test.dart` - 42 passed, exit 0, 9.6 s (`1797908473716-85021-950ee.log`; 20.3 s before the merge, `1797908225824-57765-b1d91.log`); client guards - 24 passed, exit 0, 9.2 s (`1797908491517-85465-df7e3.log`).
+
 ## Acceptance Criteria
 
 - [x] Given the mobile composer holds focus, when the thinking selector opens, then the `EditableText` input connection is closed and the menu is not behind the keyboard.
