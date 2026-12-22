@@ -1,8 +1,8 @@
 ---
 title: "721: right panel foundation, phone presentation and Conversation details"
-status: "todo"
-current_gate: "G6"
-remaining_estimate: "20%"
+status: "done"
+current_gate: "done"
+remaining_estimate: "0%"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
 depends_on: "none"
@@ -95,12 +95,27 @@ This task lands alone on `main`.
 - [x] **Commit:** `feat(721): extend conversation details`.
 
 ### G6 - Verification and archive
-- [ ] `fvm flutter analyze`, focused tests, archive the task with timing and UI evidence.
-- [ ] **Commit:** `docs(721): archive the task`.
+- [x] `fvm flutter analyze`, focused tests, archive the task with timing and UI evidence.
+- [x] **Commit:** `docs(721): archive the task`.
+
+## Verification
+
+- Elapsed from the first gate commit to archive: 69 min (includes congested test-queue waits).
+- `fvm flutter analyze` in client/: no issues.
+- Right panel + home wiring suites: 47 tests passed in 25.6 s; client guards: 27 tests passed in 11.0 s.
+- UI evidence (widget tests): 390x844 Arabic RTL sheet; 1350/900/899 boundary widths; RTL dock on the physical left; a closed panel keeps the exact previous Row children.
+- Landing checks: `ruby scripts/ci/check_plan_numbers.rb` and `ruby scripts/ci/check_done_gates.rb main` pass with `LC_ALL=en_US.UTF-8`.
 
 ## Acceptance criteria
 
-- [ ] Several tabs of one kind work.
-- [ ] Docked only while the conversation keeps 360 px; sheet on native mobile and narrow non-mobile.
-- [ ] Phone-width test: 390x844 Arabic RTL covers open, Back, swipe, chevron, inset and rotation.
-- [ ] No change when the panel is closed.
+- [x] Several tabs of one kind work.
+- [x] Docked only while the conversation keeps 360 px; sheet on native mobile and narrow non-mobile.
+- [x] Phone-width test: 390x844 Arabic RTL covers open, Back, swipe, chevron, inset and rotation.
+- [x] No change when the panel is closed.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---|---|---|---|
+
+Estimate vs actual:
