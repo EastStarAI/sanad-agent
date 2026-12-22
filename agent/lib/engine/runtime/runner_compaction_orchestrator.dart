@@ -115,6 +115,8 @@ class RunnerCompactionOrchestrator {
   bool autoCompactionBlockedForRun = false;
   String? _confirmedPostBoundaryCompactionId;
   String? _confirmedPostBoundaryRequestId;
+  bool _promotedBatchStepArmed = false;
+  bool _promotedBatchStepActive = false;
 
   RunnerCompactionOrchestrator(this.host);
 
@@ -128,6 +130,28 @@ class RunnerCompactionOrchestrator {
     autoCompactionBlockedForRun = false;
     _confirmedPostBoundaryCompactionId = null;
     _confirmedPostBoundaryRequestId = null;
+    _promotedBatchStepArmed = false;
+    _promotedBatchStepActive = false;
+  }
+
+  /// Arms the promoted-batch continuation for exactly the next logical model
+  /// step: Send now cancelled a compaction and promoted its steer rows, so the
+  /// first step must continue the conversation instead of summarizing it again.
+  void armPromotedBatchContinuation() {
+    _promotedBatchStepArmed = true;
+    _promotedBatchStepActive = false;
+  }
+
+  /// Whether the current logical model step belongs to a promoted batch.
+  bool get promotedBatchStep => _promotedBatchStepActive;
+
+  /// Claims the bypass for one logical model step. It covers only the first
+  /// step of the batch, including its retries and reprojection; the next step
+  /// gets false and expires it.
+  bool takePromotedBatchStep() {
+    _promotedBatchStepActive = _promotedBatchStepArmed;
+    _promotedBatchStepArmed = false;
+    return _promotedBatchStepActive;
   }
 
   void setConfirmedInputUsageBaseline(ConfirmedInputUsageBaseline? baseline) {
@@ -414,6 +438,11 @@ class RunnerCompactionOrchestrator {
     String? runtimeSystemPrompt,
     required List<Message> prospectiveHistory,
   }) async {
+    // The promoted batch continues after a cancelled compaction: summarizing
+    // on its first step would compact the message that was just promoted.
+    if (promotedBatchStep) {
+      return false;
+    }
     if (autoCompactionBlockedForRun) {
       return false;
     }

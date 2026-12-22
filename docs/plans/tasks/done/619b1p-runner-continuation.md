@@ -1,8 +1,8 @@
 ---
 title: "619b1p: Runner continuation after a promoted batch — marker consumption, no compaction bounce, hard overflow, in-turn no-click delivery"
-status: "planned"
-current_gate: "Not started"
-remaining_estimate: "100%"
+status: "completed"
+current_gate: "Done"
+remaining_estimate: "0%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
 depends_on: "619b1s"
@@ -86,49 +86,57 @@ the expected reason before implementing.
 
 ### G1 — Baseline
 
-- [ ] Merge 619b1s into the task branch; confirm the marker key
+- [x] Merge 619b1s into the task branch; confirm the marker key
       `compaction_cancel_promoted`, its durable metadata location, and the
-      claim/restore path.
-- [ ] Run unchanged
+      claim/restore path. (Already an ancestor at 537448e8e: the marker is
+      stamped at `agent/lib/evolution/db/runtime/pending_steer_send_now_coordinator.dart`
+      on the promoted work item's `payload['eventMetadata']`; the queue claims
+      that row and `SessionRecoveryRestorer` restores the request from the same
+      payload.)
+- [x] Run unchanged
       `agent/test/engine/runtime/compaction_preflight_integration_test.dart`,
       `compaction_overflow_recovery_test.dart` and
       `agent/test/engine/steer_coordinator_test.dart`; record the green
-      baseline.
-- [ ] **Commit:** `chore(619b1p): sync the promoted-batch baseline`.
+      baseline. (53 tests passed, 11.4s.)
+- [x] **Commit:** `chore(619b1p): sync the promoted-batch baseline`.
 
 ### G2 — Marker consumption and no compaction bounce
 
-- [ ] **Red:** extend
+- [x] **Red:** extend
       `agent/test/engine/runtime/compaction_preflight_integration_test.dart`
       and `compaction_overflow_recovery_test.dart`: the first ordinary step of
       a marked batch skips preflight and overflow compaction, including
       retries/reprojection; the bypass expires at the next logical step, which
       may compact again; an unmarked batch is unchanged; a Client-supplied
       marker is ignored. It fails because the marker is not read.
-- [ ] **Implement:** read the daemon marker from the claimed work payload, apply
+- [x] **Implement:** read the daemon marker from the claimed work payload, apply
       the bypass for exactly one logical step, and expire it.
-- [ ] **Green:** both files pass.
-- [ ] **Commit:** `feat(619b1p): continue the promoted batch without a bounce`.
+- [x] **Green:** both files pass.
+- [x] **Commit:** `feat(619b1p): continue the promoted batch without a bounce`.
 
 ### G3 — Hard overflow
 
-- [ ] **Red:** extend
+- [x] **Red:** extend
       `agent/test/engine/runtime/compaction_overflow_recovery_test.dart`: the
       un-compacted projection is dispatched once when not known unfit; a
       definitive unfitness or provider rejection stops with the existing
       context-overflow surface and route action, keeps the boundary and the
       promoted message/attachments, and never fabricates an answer or loops
       back into a summary. It fails because the promoted step re-enters
-      compaction.
-- [ ] **Implement:** the hard-overflow stop using the existing policy, distinct
+      compaction. (Round 2: the same stop is covered through the real request
+      path in
+      `agent/test/interfaces/runtime/pending_steer_send_now_test.dart`, from
+      Send now promotion to the overflowing promoted first step, instead of
+      arming the orchestrator.)
+- [x] **Implement:** the hard-overflow stop using the existing policy, distinct
       from the soft threshold.
-- [ ] **Green:** the file passes, plus
+- [x] **Green:** the file passes, plus
       `agent/test/engine/runtime/runner_recovery_coordinator_test.dart`.
-- [ ] **Commit:** `fix(619b1p): stop a promoted attempt honestly on hard overflow`.
+- [x] **Commit:** `fix(619b1p): stop a promoted attempt honestly on hard overflow`.
 
 ### G4 — In-turn no-click delivery
 
-- [ ] **Red:** extend
+- [x] **Red:** extend
       `agent/test/engine/steer_coordinator_test.dart` and
       `agent/test/engine/runtime/runner_stream_coordinator_test.dart`: a
       pending steer is absent from the summary payload and present exactly once
@@ -137,41 +145,49 @@ the expected reason before implementing.
       before that request; the projection is rebuilt after overflow before the
       retry; no extra request or fake tool row; a failed attempt retains the
       pending state; a late cancelled response never dispatches for the old run.
-      It fails because the steer can wait through the next response.
-- [ ] **Implement:** the post-compaction safe-point commit with
+      It fails because the steer can wait through the next response. (Round 2:
+      the steer-once, summary-absence and no-extra-request behavior is covered
+      through the real request path in
+      `agent/test/interfaces/runtime/pending_steer_send_now_test.dart`; the
+      restore and resume bypass in
+      `agent/test/interfaces/runtime/promoted_batch_resume_test.dart`.)
+- [x] **Implement:** the post-compaction safe-point commit with
       `appendPendingSteersAsUserRows`.
-- [ ] **Green:** both files pass.
-- [ ] **Commit:** `feat(619b1p): deliver a no-click steer at the post-compaction boundary`.
+- [x] **Green:** both files pass.
+- [x] **Commit:** `feat(619b1p): deliver a no-click steer at the post-compaction boundary`.
 
 ### G5 — Documentation, verification, archive
 
-- [ ] Update `docs/technical/context_compaction.md` for the marker lifetime and
+- [x] Update `docs/technical/context_compaction.md` for the marker lifetime and
       the hard-overflow stop.
-- [ ] `fvm dart analyze` in `agent/` passes (bounded output, exit status kept);
+- [x] `fvm dart analyze` in `agent/` passes (bounded output, exit status kept);
       run every focused file above through `sanad-dev test -- <file>...`.
-- [ ] Archive this file: `git mv docs/plans/tasks/619b1p-...md
+- [x] Archive this file: `git mv docs/plans/tasks/619b1p-...md
       docs/plans/tasks/done/619b1p-...md` and add its entry to `docs/llms.txt`.
-- [ ] **Commit:** `docs(619b1p): close the runner continuation and archive the task`.
+- [x] **Commit:** `docs(619b1p): close the runner continuation and archive the task`.
 
 ## Acceptance criteria
 
-- [ ] A marked promoted batch runs its first ordinary step with no preflight or overflow summary, including retries, and ordinary later turns compact normally.
-- [ ] Hard overflow ends the promoted attempt with the existing context-overflow surface, keeps the boundary and promoted content, and makes no claim that a model answered.
-- [ ] A no-click steer appears once in the first ordinary payload, never in the summary, and the projection is rebuilt before the retry.
-- [ ] No extra model request, fake tool row or new wire/DB field is created.
-- [ ] A late cancelled response never dispatches for the old run.
+- [x] A marked promoted batch runs its first ordinary step with no preflight or overflow summary, including retries, and ordinary later turns compact normally.
+- [x] Hard overflow ends the promoted attempt with the existing context-overflow surface, keeps the boundary and promoted content, and makes no claim that a model answered.
+- [x] A no-click steer appears once in the first ordinary payload, never in the summary, and the projection is rebuilt before the retry.
+- [x] No extra model request, fake tool row or new wire/DB field is created.
+- [x] A late cancelled response never dispatches for the old run.
 
 ## Definition of Done
 
-- [ ] Analyzer and the focused tests named above pass; the owning guard suite passes.
-- [ ] Owning documentation updated; no `AGENTS.md` change unless a durable law changed.
-- [ ] Size ratchet passes; no unrelated change.
-- [ ] Committed on the task branch, merged into the plan branch after review; no runtime restarted or switched (live acceptance is 619d).
-- [ ] This file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
+- [x] Analyzer and the focused tests named above pass; the owning guard suite passes.
+- [x] Owning documentation updated; no `AGENTS.md` change unless a durable law changed.
+- [x] Size ratchet passes; no unrelated change.
+- [x] Committed on the task branch, merged into the plan branch after review; no runtime restarted or switched (live acceptance is 619d).
+- [x] This file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
 
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 56.5 | 22.6 | seat wait, rework round | 2 attempts; route terminal-only; seat wait 8.4m; rework round 14.2m |
+| reviewer r1 [review-225-runner-continuation] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 13.4 | 0.0 | - | route terminal-only |
+| reviewer r2 [review-225-runner-continuation] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 6.0 | 28.6 | rework round | route changed from 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash to 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash; route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 180m vs 85.4m wall; lines 420 vs 1116; weight 5 vs -; review rounds 2

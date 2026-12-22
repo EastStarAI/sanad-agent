@@ -394,15 +394,28 @@ class _NoopMcpRuntimeManager extends McpRuntimeManager {
 }
 
 class _GatedSummarizer implements CompactionSummarizer {
-  _GatedSummarizer({required this.entered, required this.release});
+  _GatedSummarizer({
+    required this.entered,
+    required this.release,
+    required this.prompts,
+    this.legacySummary,
+  });
 
   final Completer<void> entered;
   final Completer<void> release;
+  final List<String> prompts;
+
+  /// Labeled legacy summary text for an engine path that parses sections
+  /// instead of strict JSON; `null` keeps the JSON fixture.
+  final String? legacySummary;
 
   @override
   Future<String> summarize({required String prompt}) async {
+    prompts.add(prompt);
     if (!entered.isCompleted) entered.complete();
     await release.future;
+    final legacy = legacySummary;
+    if (legacy != null) return legacy;
     return '{"schemaVersion":1,"currentGoal":"gated summary",'
         '"latestUserRequest":"gated summary","successCriteria":"success",'
         '"constraints":"none","completedWork":"none","activeState":"working",'
@@ -3873,8 +3886,9 @@ model_capabilities:
     Completer<void> entered,
     Completer<void> release,
     List<CompactionStatus> statuses,
+    List<String> summaryPrompts,
   })
-  installGatedCompaction() {
+  installGatedCompaction({String? legacySummary}) {
     final boundaries = CompactionBoundaryRepository(
       state,
       SessionHistoryRevisionRepository(state),
@@ -3886,10 +3900,16 @@ model_capabilities:
     final entered = Completer<void>();
     final release = Completer<void>();
     final statuses = <CompactionStatus>[];
+    final summaryPrompts = <String>[];
     getIt.registerSingleton<CompactionCoordinator>(
       CompactionCoordinator(
         engine: ContextCompactionEngine(
-          summarizer: _GatedSummarizer(entered: entered, release: release),
+          summarizer: _GatedSummarizer(
+            entered: entered,
+            release: release,
+            prompts: summaryPrompts,
+            legacySummary: legacySummary,
+          ),
         ),
         boundaries: boundaries,
         activation: CompactionActivationService(
@@ -3923,6 +3943,7 @@ model_capabilities:
       entered: entered,
       release: release,
       statuses: statuses,
+      summaryPrompts: summaryPrompts,
     );
   }
 
@@ -4013,6 +4034,159 @@ model_capabilities:
   );
 
   test(
+    'a steer sent during a normal preflight compaction enters the next request once',
+    () async {
+      final harness = installGatedCompaction(
+        legacySummary:
+            'Goal: answer the preflight request\n'
+            'Current State and In-Progress Work: working\n'
+            'Remaining Work: continue',
+      );
+      addTearDown(() {
+        if (!harness.release.isCompleted) harness.release.complete();
+      });
+      sessions.db.replaceMessages(sessionId, [
+        Message(role: MessageRole.user, content: 'preflight steer request'),
+        for (var i = 0; i < 60; i++)
+          Message(role: MessageRole.user, content: 'filler $i ${'x' * 500}'),
+      ]);
+
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-normal-preflight', message: 'Answer the goal'),
+      );
+      await harness.entered.future.timeout(const Duration(seconds: 10));
+
+      await orchestrator.handleEvent(
+        steer(
+          'req-steer-normal-preflight',
+          message: 'Normal preflight steer',
+        ),
+      );
+      await waitFor(
+        () =>
+            runtime.pendingInputs.find(
+              sessionId,
+              'req-steer-normal-preflight',
+            ) !=
+            null,
+        reason: 'normal preflight steer persisted',
+      );
+
+      harness.release.complete();
+      await rootTurn.timeout(const Duration(seconds: 10));
+      await waitFor(
+        () => !orchestrator.isSessionBusy(sessionId),
+        reason: 'the turn after the preflight compaction settles',
+      );
+
+      expect(
+        adapter.calls,
+        1,
+        reason:
+            'the steer rides the first request after the compaction instead '
+            'of forcing an extra request after the answer',
+      );
+      expect(
+        adapter.userMessagesByCall.single
+            .where((text) => text == 'Normal preflight steer'),
+        hasLength(1),
+        reason: 'the steer is delivered exactly once',
+      );
+      expect(
+        harness.summaryPrompts.any(
+          (prompt) => prompt.contains('Normal preflight steer'),
+        ),
+        isFalse,
+        reason: 'a steer that arrives during the compaction is not summarized',
+      );
+      expect(
+        runtime.pendingInputs
+            .find(sessionId, 'req-steer-normal-preflight')
+            ?.state,
+        PendingSteerState.delivered,
+      );
+    },
+  );
+
+  test(
+    'a hard overflow on the promoted first step stops honestly without re-compacting',
+    () async {
+      final harness = installGatedCompaction();
+      addTearDown(() {
+        if (!harness.release.isCompleted) harness.release.complete();
+      });
+      sessions.db.replaceMessages(sessionId, [
+        Message(role: MessageRole.user, content: 'preflight overflow request'),
+        for (var i = 0; i < 60; i++)
+          Message(role: MessageRole.user, content: 'filler $i ${'x' * 500}'),
+      ]);
+      adapter.overflowOnLastUser = 'Promoted overflow steer';
+
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-promoted-overflow', message: 'Answer the goal'),
+      );
+      await harness.entered.future.timeout(const Duration(seconds: 10));
+
+      await orchestrator.handleEvent(
+        steer(
+          'req-steer-promoted-overflow',
+          message: 'Promoted overflow steer',
+        ),
+      );
+      await waitFor(
+        () =>
+            runtime.pendingInputs.find(
+              sessionId,
+              'req-steer-promoted-overflow',
+            ) !=
+            null,
+        reason: 'promoted overflow steer persisted',
+      );
+      final pending = runtime.pendingInputs.find(
+        sessionId,
+        'req-steer-promoted-overflow',
+      )!;
+
+      final sendNow = orchestrator.sendPendingSteerNow(
+        sessionId: sessionId,
+        messageId: pending.messageId!,
+        requestId: 'cmd-now-promoted-overflow',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      harness.release.complete();
+      await sendNow.timeout(const Duration(seconds: 10));
+      await rootTurn.timeout(const Duration(seconds: 10));
+
+      expect(
+        adapter.calls,
+        1,
+        reason: 'the interrupted turn never dispatches; only the promoted one',
+      );
+      expect(
+        harness.statuses.where((status) => status == CompactionStatus.started),
+        hasLength(1),
+        reason: 'the promoted step never re-enters compaction',
+      );
+      expect(
+        harness.statuses,
+        isNot(contains(CompactionStatus.completed)),
+        reason: 'no summary is started for the promoted attempt',
+      );
+      final notice = getIt<RuntimeRecoveryService>().activeNotice(sessionId);
+      expect(notice?.reason.name, 'contextOverflow');
+      expect(notice?.status.name, 'fatal');
+      expect(
+        sessions
+            .getSession(sessionId)!
+            .messages
+            .any((message) => message.content == 'Promoted overflow steer'),
+        isTrue,
+        reason: 'the promoted content stays in history',
+      );
+    },
+  );
+
+  test(
     'Send now during overflow cancels recovery and never retries the parent',
     () async {
       final harness = installGatedCompaction();
@@ -4082,6 +4256,7 @@ model_capabilities:
       Completer<void> entered,
       Completer<void> release,
       List<CompactionStatus> statuses,
+      List<String> summaryPrompts,
     })
     harness,
   ) async {

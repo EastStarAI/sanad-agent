@@ -799,6 +799,84 @@ compaction:
     );
   });
 
+  test(
+    'a promoted batch skips preflight on its first step and compacts on the next',
+    () async {
+      sessions.replaceMessages('session-preflight', [
+        Message(role: MessageRole.user, content: 'goal: continue the promoted batch'),
+        for (var index = 0; index < 500; index++)
+          Message(
+            role: MessageRole.user,
+            content: 'large request $index ${'x' * 1_000}',
+          ),
+      ]);
+      runner.compactionOrchestrator.armPromotedBatchContinuation();
+      expect(runner.compactionOrchestrator.takePromotedBatchStep(), isTrue);
+
+      await runner.debugPrepareProviderHistory();
+
+      expect(
+        boundaries.listLifecycleForSession('session-preflight'),
+        isEmpty,
+        reason:
+            'the promoted first step must not summarize the batch it continues',
+      );
+
+      expect(runner.compactionOrchestrator.takePromotedBatchStep(), isFalse);
+      await runner.debugPrepareProviderHistory();
+
+      final pressure = runner.debugLastPreflightPressure;
+      expect(
+        boundaries.listLifecycleForSession('session-preflight'),
+        isNotEmpty,
+        reason:
+            'the bypass covers exactly one logical step '
+            '(pressure=${pressure?.estimatedRequestTokens}/'
+            '${pressure?.thresholdTokens} exceeds=${pressure?.exceedsThreshold} '
+            'history=${runner.history.length})',
+      );
+    },
+  );
+
+  test('a pending steer is never part of the summary payload', () async {
+    sessions.replaceMessages('session-preflight', [
+      Message(role: MessageRole.user, content: 'goal: summarize only history'),
+      for (var index = 0; index < 500; index++)
+        Message(
+          role: MessageRole.user,
+          content: 'large request $index ${'x' * 1_000}',
+        ),
+    ]);
+    final summarizer = _CapturingProviderSummarizer();
+    getIt.registerSingleton<CompactionCoordinator>(
+      CompactionCoordinator(
+        engine: ContextCompactionEngine(summarizer: summarizer),
+        boundaries: boundaries,
+        activation: CompactionActivationService(
+          boundaries: boundaries,
+          projectionRevisions: getIt<SessionProjectionRevisionRepository>(),
+        ),
+        projectionBuilder: getIt<ModelProjectionBuilder>(),
+      ),
+    );
+    runner.steerEvent(
+      'pending boundary text',
+      requestId: 'req-summary-boundary',
+    );
+
+    await runner.debugPrepareProviderHistory();
+
+    expect(summarizer.request, isNotNull);
+    expect(
+      summarizer.request!.baseProjection.any(
+        (message) => message.content?.contains('pending boundary text') ?? false,
+      ),
+      isFalse,
+      reason: 'the pending steer is committed after the summary, not into it',
+    );
+    expect(runner.steerCoordinator.hasPendingSteers, isTrue);
+  });
+
   group('Task 118 item 2: overflow path respects the per-run breaker', () {
     const overflowError = LlmHttpException(
       statusCode: 400,

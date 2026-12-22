@@ -9,6 +9,8 @@ import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/capabilities/models/tool_schema.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
+import 'package:sanad_agent/core/provider_runtime/runtime_failure_reason.dart';
+import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_exception.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
@@ -422,6 +424,64 @@ void main() {
     expect(second, isFalse);
     expect(triggers, isEmpty);
   });
+
+  test(
+    'a promoted batch step stops on hard overflow instead of re-compacting',
+    () async {
+      final before = sessions.getMessages('session-overflow');
+      runner.compactionOrchestrator.armPromotedBatchContinuation();
+      expect(runner.compactionOrchestrator.takePromotedBatchStep(), isTrue);
+
+      final recovered = await runner.debugTryOverflowCompactionRecovery(
+        error: const LlmHttpException(
+          statusCode: 400,
+          body: 'maximum context length exceeded',
+          headers: {},
+          operation: 'chat.completions',
+        ),
+        providerInstanceId: 'provider-1',
+        modelId: 'gpt-4o',
+      );
+
+      expect(recovered, isFalse);
+      expect(triggers, isEmpty, reason: 'hard overflow must not re-enter compaction');
+      final notice = getIt<RuntimeRecoveryService>().activeNotice(
+        'session-overflow',
+      );
+      expect(notice?.reason, RuntimeFailureReason.contextOverflow);
+      expect(notice?.status, RuntimeNoticeStatus.fatal);
+      expect(
+        notice?.actions,
+        contains(RuntimeNoticeAction.changeProvider),
+        reason: 'the existing overflow surface keeps its route action',
+      );
+      expect(
+        boundaries.listLifecycleForSession('session-overflow'),
+        isEmpty,
+        reason: 'no summary may be started for the promoted attempt',
+      );
+      expect(
+        sessions.getMessages('session-overflow'),
+        hasLength(before.length),
+        reason: 'the boundary and the promoted content stay intact',
+      );
+
+      expect(runner.compactionOrchestrator.takePromotedBatchStep(), isFalse);
+      final recoveredNext = await runner.debugTryOverflowCompactionRecovery(
+        error: const LlmHttpException(
+          statusCode: 400,
+          body: 'maximum context length exceeded',
+          headers: {},
+          operation: 'chat.completions',
+        ),
+        providerInstanceId: 'provider-1',
+        modelId: 'gpt-4o',
+      );
+
+      expect(recoveredNext, isTrue);
+      expect(triggers, contains(CompactionTrigger.overflow));
+    },
+  );
 
   test(
     'skips overflow compaction after visible stream output started',

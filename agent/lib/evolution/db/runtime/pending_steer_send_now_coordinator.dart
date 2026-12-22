@@ -678,7 +678,7 @@ class PendingSteerSendNowCoordinator {
       if (index != 0) continue;
       final eventMetadata = <String, dynamic>{
         'root_precommitted': true,
-        if (compactionCancelled) 'compaction_cancel_promoted': true,
+        if (compactionCancelled) compactionCancelPromotedKey: true,
         CommandAuthority.payloadKey: CommandAuthority.current.value,
         'command': 'think',
         'payload': {

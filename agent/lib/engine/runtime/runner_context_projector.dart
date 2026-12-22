@@ -42,6 +42,10 @@ abstract class RunnerContextHost {
     String? runtimeSystemPrompt,
     required List<Message> prospectiveHistory,
   });
+
+  /// Commits buffered steers as plain user rows at a settled compaction
+  /// boundary; the single delivery owner shared with overflow recovery.
+  int deliverPendingSteersAtCompactionBoundary();
 }
 
 /// Projector responsible for building effective provider histories,
@@ -106,6 +110,9 @@ class RunnerContextProjector {
         runtimeSystemPrompt: runtimeSystemPrompt,
         prospectiveHistory: effectiveHistory,
       )) {
+        // A steer sent during the compaction belongs to the first request
+        // after it, not to an extra request after the answer.
+        host.deliverPendingSteersAtCompactionBoundary();
         effectiveHistory = buildEffectiveHistory(
           runtimeSystemPrompt: runtimeSystemPrompt,
         );

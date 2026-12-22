@@ -11,6 +11,7 @@ import 'package:sanad_agent/engine/runtime/tool_execution_coordinator.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/capabilities/runtime/local_runtime_catalog.dart';
 import 'package:sanad_agent/capabilities/runtime/runtime_context_builder.dart';
+import 'package:sanad_agent/evolution/models/pending_steer_send_now.dart';
 import 'package:sanad_agent/evolution/models/session_workspace_scope.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
@@ -37,7 +38,10 @@ class LocalRuntimeOrchestrator {
   Future<Map<String, dynamic>> buildSessionMetadata(
     AgentTurnRequest request,
   ) async {
-    final metadata = Map<String, dynamic>.from(request.toMetadata());
+    // The runner consumes the daemon-owned marker; it never persists with the
+    // session's turn metadata.
+    final metadata = Map<String, dynamic>.from(request.toMetadata())
+      ..remove(compactionCancelPromotedKey);
     final existingSessionMetadata = getIt.isRegistered<SessionManager>()
         ? getIt<SessionManager>().getSessionMetadata(request.sessionId)
         : null;
@@ -151,6 +155,7 @@ class LocalRuntimeOrchestrator {
   }) {
     final trace = TurnStageTrace.current;
     agentRunner.setTurnRequestId(request.requestId);
+    _armPromotedContinuation(agentRunner, request);
     final receivedAt = _readReceivedAt(request);
     final rawAttachmentIds = request.metadata['attachment_ids'];
     final attachmentIds = rawAttachmentIds is List
@@ -237,6 +242,7 @@ class LocalRuntimeOrchestrator {
     FutureOr<void> Function(String reasoning)? onReasoningDelta,
   }) {
     agentRunner.setTurnRequestId(request.requestId);
+    _armPromotedContinuation(agentRunner, request);
     return Stream.fromFuture(
       _runtimeCatalog.buildTools(
         registry: agentRunner.registry,
@@ -344,6 +350,18 @@ class LocalRuntimeOrchestrator {
       registry: registry,
     );
     return runtimeContext;
+  }
+
+  /// The claimed promoted batch continues after a cancelled compaction: only
+  /// the daemon-validated marker on the request arms the single bypass, on the
+  /// first step and on a resume of that same step.
+  void _armPromotedContinuation(
+    AgentRunner agentRunner,
+    AgentTurnRequest request,
+  ) {
+    if (request.metadata[compactionCancelPromotedKey] == true) {
+      agentRunner.compactionOrchestrator.armPromotedBatchContinuation();
+    }
   }
 
   DateTime? _readReceivedAt(AgentTurnRequest request) {
