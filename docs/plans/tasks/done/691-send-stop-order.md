@@ -14,9 +14,9 @@ An immediate (idle-conversation) Send is admitted on the same per-session serial
 
 ## Locked decisions and scope
 
-- Reuse the existing owner `SessionStopCoordinator.serializeSessionOperation`; no new mechanism, flag, queue, or table.
-- The chain covers the immediate duplicate lookup, the durable `running`/`queued` enqueue, the accepted acknowledgement, the busy projection, and the synchronous registration of the active run. It is released before provider execution, exactly like the queued Send path.
-- The turn still starts from the admission block; the chain is never held across provider execution.
+- `SessionSendAdmissionCoordinator` owns the immediate admission as well as the queued one; both run on `SessionStopCoordinator.serializeSessionOperation`, and the duplicate-Send decision lives in one private method. No new mechanism, flag, queue, or table.
+- The chain covers the duplicate lookup, the durable `running`/`queued` enqueue, the queued acknowledgement, the busy projection, and the synchronous start of the turn. It is released before provider execution, exactly like the queued Send path.
+- The orchestrator keeps one `admitImmediate` call and awaits the started turn; the chain is never held across provider execution.
 - Out of scope: client behavior, protocol changes, new Stop semantics.
 
 ## Gates

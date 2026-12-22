@@ -11,7 +11,6 @@ import 'package:sanad_agent/core/provider_thinking/thinking_route_session_sync.d
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart';
-import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
@@ -226,6 +225,12 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       outcomePublisher: _outcomePublisher,
       isSessionBusy: isSessionBusy,
       drainNextQueuedEvent: _drainNextQueuedEvent,
+      busySessions: _busySessions,
+      recordUserMessageAccepted: (sessionId, receivedAt) =>
+          getIt<SessionManager>().recordCanonicalUserMessageAccepted(
+            sessionId,
+            receivedAt,
+          ),
     );
     _steerAdmission = SessionSteerAdmissionCoordinator(
       getPersistedState: () => persistedState,
@@ -847,22 +852,11 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
               event.sessionId,
               receivedAt,
             );
-            _emitResponse(
-              GatewayResponse(
-                sessionId: event.sessionId,
-                platformId: event.platformId,
-                message: Message(
-                  role: MessageRole.user,
-                  content: event.message.content,
-                  metadata: {
-                    'queued': true,
-                    'request_id': requestId,
-                    'received_at': receivedAt.toUtc().toIso8601String(),
-                  },
-                ),
-                isComplete: true,
-                runId: event.runId,
-              ),
+            _outcomePublisher.queuedUserAccepted(
+              event: event,
+              requestId: requestId,
+              receivedAt: receivedAt,
+              runId: event.runId,
             );
             if (requestId != null) {
               _outcomePublisher.messageClassified(
@@ -1039,91 +1033,21 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         'received_at': receivedAt.toUtc().toIso8601String(),
       },
     );
-    // The immediate admission is one session-scoped intent on the same chain
-    // as Stop, Retry, and send-now. The callback starts the turn (which
-    // registers its ActiveRun synchronously) without awaiting it, so the chain
-    // releases before provider execution.
-    Future<void>? startedTurn;
-    await _stopCoordinator.serializeSessionOperation<void>(
-      event.sessionId,
-      () async {
-        final duplicateRequestId = liveTurnRequest.requestId;
-        final existingDuplicate =
-            duplicateRequestId == null || duplicateRequestId.isEmpty
-            ? null
-            : persistedState?.workItems.findByRequestId(
-                event.sessionId,
-                duplicateRequestId,
-              );
-        if (existingDuplicate != null) {
-          _outcomePublisher.messageClassified(
-            event,
-            requestId: duplicateRequestId!,
-            classification: existingDuplicate.state == SessionWorkState.queued
-                ? 'queue'
-                : 'think',
-          );
-          if (!isSessionBusy(event.sessionId)) {
-            _drainNextQueuedEvent(event.sessionId);
-          }
-          return;
-        }
-        final enqueueWatch = trace?.begin();
-        final liveWorkItem = _queueCoordinator.enqueue(
-          event.sessionId,
-          event,
-          liveTurnRequest,
-          SessionWorkState.running,
-          trace: trace,
-        );
-        recordEnqueueTrace(
-          trace,
-          enqueueWatch,
-          liveWorkItem != null,
-          liveWorkItem?.state == SessionWorkState.queued,
-        );
-        if (liveWorkItem?.state == SessionWorkState.queued) {
-          sessionManager.recordCanonicalUserMessageAccepted(
-            event.sessionId,
-            receivedAt,
-          );
-          final requestId =
-              liveTurnRequest.requestId ?? requestIdForEvent(event);
-          _emitResponse(
-            GatewayResponse(
-              sessionId: event.sessionId,
-              platformId: event.platformId,
-              message: Message(
-                role: MessageRole.user,
-                content: event.message.content,
-                metadata: {
-                  'queued': true,
-                  'request_id': requestId,
-                  'received_at': receivedAt.toUtc().toIso8601String(),
-                },
-              ),
-              isComplete: true,
-              runId:
-                  event.runId ??
-                  'queued_${DateTime.now().millisecondsSinceEpoch}',
-            ),
-          );
-          return;
-        }
-        _busySessions.add(event.sessionId);
-        startedTurn = TurnStageTrace.runIfActive(
-          trace,
-          () => _runTurn(
-            event: event,
-            turnRequest: liveTurnRequest,
-            agentRunner: agentRunner,
-            workItemId: liveWorkItem?.workItemId,
-          ),
-        );
-      },
+    await _sendAdmission.admitImmediate(
+      event: event,
+      request: liveTurnRequest,
+      receivedAt: receivedAt,
+      trace: trace,
+      startTurn: (workItemId) => TurnStageTrace.runIfActive(
+        trace,
+        () => _runTurn(
+          event: event,
+          turnRequest: liveTurnRequest,
+          agentRunner: agentRunner,
+          workItemId: workItemId,
+        ),
+      ),
     );
-    final turn = startedTurn;
-    if (turn != null) await turn;
   }
 
   Future<void> _runTurn({
