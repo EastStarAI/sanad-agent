@@ -7,6 +7,8 @@ PODS:
     - Flutter
   - file_selector_ios (0.0.1):
     - Flutter
+  - flutter_local_notifications (0.0.1):
+    - Flutter
   - Flutter (1.0.0)
   - gal (3.0.2):
     - Flutter
@@ -38,6 +40,7 @@ DEPENDENCIES:
   - audio_session (from `.symlinks/plugins/audio_session/ios`)
   - device_info_plus (from `.symlinks/plugins/device_info_plus/ios`)
   - file_selector_ios (from `.symlinks/plugins/file_selector_ios/ios`)
+  - flutter_local_notifications (from `.symlinks/plugins/flutter_local_notifications/ios`)
   - Flutter (from `Flutter`)
   - gal (from `.symlinks/plugins/gal/darwin`)
   - image_picker_ios (from `.symlinks/plugins/image_picker_ios/ios`)
@@ -60,6 +63,8 @@ EXTERNAL SOURCES:
     :path: ".symlinks/plugins/device_info_plus/ios"
   file_selector_ios:
     :path: ".symlinks/plugins/file_selector_ios/ios"
+  flutter_local_notifications:
+    :path: ".symlinks/plugins/flutter_local_notifications/ios"
   Flutter:
     :path: Flutter
   gal:
@@ -90,6 +95,7 @@ SPEC CHECKSUMS:
   audio_session: 19e9480dbdd4e5f6c4543826b2e8b0e4ab6145fe
   device_info_plus: bf2e3232933866d73fe290f2942f2156cdd10342
   file_selector_ios: 80c12e90ad3f2045ed6819d03742f1a4c5ec3f93
+  flutter_local_notifications: eda81afddbf18f8589f6ec069ce593c4c6378769
   Flutter: 71a624a5bc0c04062bf19101d501e466baf2fb47
   gal: fa513a44a278c69473ae22544469a1aac2713fd8
   image_picker_ios: 3b5c3761ec7755e83b659fd65c7f03c9c7f25d6c
