@@ -107,12 +107,34 @@ IndexedConversationMessage _toolResult(
   message: Message(
     role: MessageRole.tool,
     toolCallId: callId,
-    toolResult: ToolExecutionResult.text(
-      isError ? 'Unknown skill' : 'Skill source: skills/x/SKILL.md',
-      isError: isError,
-    ),
+    toolResult: isError
+        ? ToolExecutionResult.text(
+            'Unknown skill: missing',
+            isError: true,
+            errorCode: ToolResultErrorCode.notFound,
+          )
+        : ToolExecutionResult.text('Skill source: skills/x/SKILL.md\n\n# X'),
   ),
 );
+
+List<String> _removed({
+  required List<IndexedConversationMessage> source,
+  List<IndexedConversationMessage> tail = const [],
+}) => SkillReminder.attach(
+  const CompactionInternalSummary(currentGoal: 'goal'),
+  CompactionRangeSelection(
+    sourceRange: CompactionMessageRange(
+      start: const CompactionMessageIdentity(1),
+      end: const CompactionMessageIdentity(1),
+    ),
+    retainedTailRange: CompactionMessageRange(
+      start: const CompactionMessageIdentity(2),
+      end: const CompactionMessageIdentity(2),
+    ),
+    sourceMessages: source,
+    tailMessages: tail,
+  ),
+).loadedSkillNames;
 
 List<IndexedConversationMessage> _skillTimeline({int rows = 40}) => [
   IndexedConversationMessage(
@@ -849,43 +871,46 @@ void main() {
   });
 
   group('Compaction skill reminder', () {
-    test('names removed loads once, skips failures and retained text', () {
-      final source = [
-        _toolCall(1, 's1', 'skill_load', const {'skill': 'alpha'}),
-        _toolResult(2, 's1'),
-        _toolCall(3, 's2', 'skill_load', const {'skill': 'alpha'}),
-        _toolResult(4, 's2'),
-        _toolCall(5, 's3', 'skill_load', const {'skill': 'beta'}),
-        _toolResult(6, 's3', isError: true),
-        _toolCall(7, 'f1', 'file_read', const {
-          'path': 'skills/gamma/SKILL.md',
-        }),
-        _toolResult(8, 'f1'),
-        _toolCall(9, 'f2', 'file_read', const {
-          'path': 'agent/lib/not_a_skill.md',
-        }),
-        _toolResult(10, 'f2'),
-        _toolCall(11, 's4', 'skill_load', const {'skill': 'delta'}),
-        _toolResult(12, 's4'),
+    test('one skill keeps one key across a load and a SKILL.md read', () {
+      final load = [
+        _toolCall(1, 'a', 'skill_load', const {'skill': 'alpha'}),
+        _toolResult(2, 'a'),
       ];
-      final retainedTail = [
-        _toolCall(13, 's5', 'skill_load', const {'skill': 'delta'}),
-        _toolResult(14, 's5'),
+      final read = [
+        _toolCall(3, 'b', 'file_read', const {
+          'path': 'skills/alpha/SKILL.md',
+        }),
+        _toolResult(4, 'b'),
       ];
 
+      // Either form in the retained tail keeps the skill: both directions.
+      expect(_removed(source: load, tail: read), isEmpty);
+      expect(_removed(source: read, tail: load), isEmpty);
+      expect(_removed(source: [...load, ...read]), ['alpha']);
+      expect(_removed(source: [...read, ...load]), ['skills/alpha/SKILL.md']);
+    });
+
+    test('accepts backslash paths and only successful loads with a result', () {
       expect(
-        CompactionSkillReminder.namesRemoved(
-          source.map((entry) => entry.message).toList(),
-          retainedTail.map((entry) => entry.message).toList(),
+        _removed(
+          source: [
+            _toolCall(1, 'w', 'file_read', const {
+              'path': r'skills\beta\SKILL.md',
+            }),
+            _toolResult(2, 'w'),
+            _toolCall(3, 'missing', 'skill_load', const {'skill': 'gamma'}),
+            _toolCall(4, 'failed', 'skill_load', const {'skill': 'delta'}),
+            _toolResult(5, 'failed', isError: true),
+          ],
         ),
-        ['alpha', 'skills/gamma/SKILL.md'],
+        [r'skills\beta\SKILL.md'],
       );
     });
 
     test('reminder is the last line, absent without names, and measured', () {
       const withSkills = CompactionInternalSummary(
         currentGoal: 'goal',
-        loadedSkillNames: ['A', 'B'],
+        loadedSkillNames: ['A', 'multi\nline', 'B'],
       );
       const withoutSkills = CompactionInternalSummary(currentGoal: 'goal');
       final formatted = CompactionSummaryProjection.format(withSkills);
@@ -902,8 +927,22 @@ void main() {
         isNot(contains('Skills loaded earlier')),
       );
       expect(
+        formatted,
+        isNot(contains('multi')),
+        reason: 'a multiline name is skipped, never split across lines',
+      );
+      expect(
         CompactionSummaryProjection.withoutSkillReminder(formatted),
-        isNot(contains('Skills loaded earlier')),
+        CompactionSummaryProjection.format(withoutSkills),
+      );
+      const middleMention =
+          'Summary line\n'
+          'Skills loaded earlier in this conversation; compaction removed '
+          'their text: `old`.\nRemaining work: keep this';
+      expect(
+        CompactionSummaryProjection.withoutSkillReminder(middleMention),
+        middleMention,
+        reason: 'only a LAST reminder line is stripped',
       );
       expect(
         CompactionTokenEstimator.estimateText(formatted),
@@ -1313,18 +1352,28 @@ void main() {
         },
       );
 
-      test('candidate reminder names only this source range', () async {
+      test('candidate reminder names this source range and is measured', () async {
         final candidate = await ContextCompactionEngine().buildCandidate(
           _request(timeline: _skillTimeline(), targetRequestTokens: 2_600),
         );
 
         expect(candidate, isNotNull);
         expect(candidate!.internalSummary.loadedSkillNames, ['alpha']);
+        final projected = CompactionSummaryProjection.format(
+          candidate.internalSummary,
+        );
         expect(
-          CompactionSummaryProjection.format(
-            candidate.internalSummary,
-          ).split('\n').last,
+          projected.split('\n').last,
           startsWith('Skills loaded earlier in this conversation'),
+        );
+        // Fixed overhead is a few tokens, so the measured request can only
+        // exceed tail + projected summary when the reminder line is counted.
+        expect(
+          candidate.metrics.estimatedRequestTokensAfter,
+          greaterThan(
+            candidate.metrics.retainedTailTokens +
+                CompactionTokenEstimator.estimateText(projected),
+          ),
         );
       });
 

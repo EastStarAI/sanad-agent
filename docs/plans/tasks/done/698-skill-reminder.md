@@ -71,6 +71,17 @@ ones its current role or task still needs.
       `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
 - [x] `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main` passes.
 
+## Round 2 rework (card 239, review REQUEST-CHANGES)
+
+Coordinator decisions, applied:
+1. One key per skill, its folder name: a `skill_load` and a `SKILL.md` read of the same skill compare equal and the first label is shown. Backslash paths are accepted, a call without a tool result is not a load, and no directory-listing check is added.
+2. The reminder is stripped only when the LAST line starts with its prefix, never by searching the whole text; a name containing a line break is skipped. No structured second path.
+3. The full-pass fit measurement stays on the unstripped prompt: it is under 100 tokens and on the safe side.
+4. The names are attached where the selection is consumed (`SkillReminder.attach`); the model copier, the barrel export and the selection getter are gone, and the extractor has one production caller beside the selection it reads. The stored field and the equality lines stay.
+5. Engine coverage asserts that the measured context size includes the reminder; tests use real tool result shapes, cover both directions of the cross-form key, and check a legacy summary that mentions the prefix in the middle.
+
+Constraint: `context_compaction_engine.dart` is pinned at its 2026-line size ratchet, so the extractor cannot move into the engine as a private member without a compensating split outside this task's scope. It stays in the selection owner and the engine changes one line in place.
+
 ## Acceptance Criteria
 
 - [x] A source range containing a successful load of `A` twice, a failed load of

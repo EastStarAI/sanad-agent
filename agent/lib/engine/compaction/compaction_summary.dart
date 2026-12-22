@@ -44,25 +44,6 @@ class CompactionInternalSummary {
     this.loadedSkillNames = const [],
   });
 
-  /// Replaces the removed-skill list, keeping every summarized section.
-  CompactionInternalSummary withLoadedSkills(List<String> names) =>
-      CompactionInternalSummary(
-        previousSummaryAnchor: previousSummaryAnchor,
-        currentGoal: currentGoal,
-        latestUserRequest: latestUserRequest,
-        successCriteria: successCriteria,
-        constraints: constraints,
-        completedWork: completedWork,
-        activeState: activeState,
-        criticalContext: criticalContext,
-        decisions: decisions,
-        blockers: blockers,
-        filesAndPaths: filesAndPaths,
-        pendingAsks: pendingAsks,
-        remainingWork: remainingWork,
-        loadedSkillNames: names,
-      );
-
   /// Required sections validated before a boundary may activate.
   static const requiredSectionKeys = <String>[
     'currentGoal',

@@ -2,7 +2,6 @@ import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
 
 import 'compaction_request_budget.dart';
-import 'compaction_skill_reminder.dart';
 import 'compaction_token_estimator.dart';
 
 /// Indexed message row used by the compaction engine (Plan 53c C1).
@@ -42,12 +41,70 @@ class CompactionRangeSelection {
         tailMessages: tailMessages,
         budget: budget,
       );
+}
 
-  /// Skills whose loaded text this selection removes, minus the tail's.
-  List<String> get removedSkills => CompactionSkillReminder.namesRemoved(
-    sourceMessages.map((entry) => entry.message),
-    tailMessages.map((entry) => entry.message),
+/// Names the skills a compaction source range removes, keyed by skill folder.
+abstract final class SkillReminder {
+  static CompactionInternalSummary attach(
+    CompactionInternalSummary summary,
+    CompactionRangeSelection selection,
+  ) => CompactionInternalSummary(
+    previousSummaryAnchor: summary.previousSummaryAnchor,
+    currentGoal: summary.currentGoal,
+    latestUserRequest: summary.latestUserRequest,
+    successCriteria: summary.successCriteria,
+    constraints: summary.constraints,
+    completedWork: summary.completedWork,
+    activeState: summary.activeState,
+    criticalContext: summary.criticalContext,
+    decisions: summary.decisions,
+    blockers: summary.blockers,
+    filesAndPaths: summary.filesAndPaths,
+    pendingAsks: summary.pendingAsks,
+    remainingWork: summary.remainingWork,
+    loadedSkillNames: _removed(selection),
   );
+
+  static List<String> _removed(CompactionRangeSelection selection) {
+    final retained = _loaded(selection.tailMessages).keys.toSet();
+    return [
+      for (final entry in _loaded(selection.sourceMessages).entries)
+        if (!retained.contains(entry.key)) entry.value,
+    ];
+  }
+
+  /// First label per skill folder; a load and a SKILL.md read share a key.
+  static Map<String, String> _loaded(List<IndexedConversationMessage> rows) {
+    final results = <String, Message>{
+      for (final row in rows) ?row.message.toolCallId: row.message,
+    };
+    final skills = <String, String>{};
+    for (final row in rows) {
+      for (final call in row.message.toolCalls ?? const []) {
+        final result = results[call.id];
+        final isLoad = call.name == 'skill_load';
+        if (result == null ||
+            (result.toolResult?.isError ?? false) ||
+            (!isLoad && call.name != 'file_read')) {
+          continue;
+        }
+        final label = call.arguments[isLoad ? 'skill' : 'path']
+            ?.toString()
+            .trim() ??
+            '';
+        final parts = label.replaceAll(r'\', '/').split('/');
+        if (label.contains('\n') ||
+            parts.last.isEmpty ||
+            (!isLoad &&
+                (parts.length < 2 ||
+                    !parts.last.toLowerCase().endsWith('skill.md')))) {
+          continue;
+        }
+        skills.putIfAbsent(parts[parts.length - (isLoad ? 1 : 2)], () => label);
+      }
+    }
+    return skills;
+  }
 }
 
 /// Selects compressible head and tool-aware retained tail (Plan 53c Gate C1).

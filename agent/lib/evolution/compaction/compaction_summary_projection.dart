@@ -9,17 +9,26 @@ abstract final class CompactionSummaryProjection {
   static const _skillReminderPrefix =
       'Skills loaded earlier in this conversation; compaction removed their text:';
 
-  /// The one English line naming skills this compaction removed.
-  static String skillReminder(List<String> names) =>
-      '$_skillReminderPrefix ${names.map((name) => '`$name`').join(', ')}. '
-      'Before you continue, reload the ones that define your current role or '
-      'that your current task needs. Skip those that only served finished '
-      'side work.';
+  /// The reminder line, or null when no usable name remains.
+  static String? _skillReminder(List<String> names) {
+    final labels = names
+        .where((name) => !name.contains('\n'))
+        .map((name) => '`$name`')
+        .join(', ');
+    if (labels.isEmpty) return null;
+    return '$_skillReminderPrefix $labels. Before you continue, reload the '
+        'ones that define your current role or that your current task needs. '
+        'Skip those that only served finished side work.';
+  }
 
-  /// [content] without a trailing skill reminder line, if it carries one.
+  /// [content] without its LAST line when that line is a skill reminder.
   static String withoutSkillReminder(String content) {
-    final index = content.lastIndexOf('\n$_skillReminderPrefix');
-    return index < 0 ? content : content.substring(0, index);
+    final index = content.lastIndexOf('\n');
+    if (index < 0 ||
+        !content.substring(index + 1).startsWith(_skillReminderPrefix)) {
+      return content;
+    }
+    return content.substring(0, index);
   }
 
   /// Placeholder persisted for an absent section; it is not model content.
@@ -52,9 +61,8 @@ abstract final class CompactionSummaryProjection {
     if (summary.previousSummaryAnchor != null) {
       add('Previous summary anchor', summary.previousSummaryAnchor);
     }
-    if (summary.loadedSkillNames.isNotEmpty) {
-      sections.add(skillReminder(summary.loadedSkillNames));
-    }
+    final reminder = _skillReminder(summary.loadedSkillNames);
+    if (reminder != null) sections.add(reminder);
     return sections.join('\n');
   }
 }

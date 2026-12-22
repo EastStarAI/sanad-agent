@@ -341,9 +341,9 @@ when the boundary removed skills from the conversation:
 
 `Skills loaded earlier in this conversation; compaction removed their text: `A`, `B`. Before you continue, reload the ones that define your current role or that your current task needs. Skip those that only served finished side work.`
 
-- Names come from code, never the model: successful `skill_load` calls and successful `SKILL.md` `file_read` paths inside the boundary's own source range, deduplicated in load order. A failed load is not named, and a skill the retained tail still carries is not named.
+- Names come from code, never the model: successful `skill_load` calls and successful `SKILL.md` `file_read` paths inside the boundary's own source range, deduplicated by skill folder (the first label wins, so a load and a read of one skill are one entry, and backslash paths are accepted). A failed load or a call without a tool result is not named, and a skill the retained tail still carries is not named.
 - Each boundary extracts only its own source range. `loadedSkillNames` is an optional additive field of `internal_summary_json`; a row without it reads as empty, and no earlier list is carried into a later summary.
-- The summarizing model never receives the line: `CompactionProviderRequest.appendedProjection` strips it from the previous-summary anchor. The line stays in the ordinary model projection and in every size measurement of it.
+- The summarizing model never receives the line: `CompactionProviderRequest.appendedProjection` strips it only when the LAST line of a projected summary starts with the reminder prefix. A name containing a line break is skipped, so the reminder is always one line.
 - No UI, setting, automatic reload, hook or schema migration is involved; manual, automatic and overflow compactions share the same path.
 
 ### 4.8 Target Ratio and Tail Budgeting Semantics
