@@ -14,7 +14,7 @@ estimate_rationale: "S by one test file, one doc update, and optional manual scr
 
 Keep the behavioral checks in `agent/test/interfaces/runtime/turn_stage_trace_overhead_test.dart`
 (zero markers when disabled across consecutive turns, bounded non-empty per-turn
-marker volume reaching a `Level.INFO` root sink when enabled) with the smallest
+marker volume reaching the root logger at `Level.INFO` when enabled) with the smallest
 load that proves them, and remove the wall-clock speed measurement from the
 automated test suite.
 
@@ -28,9 +28,9 @@ automated test suite.
   `docs/qa_maintenance/agent_turn_startup_performance_qa.md` explicitly notes
   its millisecond-scale off/on delta is inconclusive noise and no doc runs it
   as a manual script.
-- Updated `docs/qa_maintenance/agent_turn_startup_performance_qa.md`, the
-  comment on `BoundedRootLogSink` in `turn_stage_trace_review_fixture.dart`, and
-  the cross-reference comment in `turn_stage_trace_test.dart`.
+- Updated `docs/qa_maintenance/agent_turn_startup_performance_qa.md`, reused the
+  shared capture in `turn_stage_trace_review_fixture.dart`, and removed the
+  stale cross-reference in `turn_stage_trace_test.dart`.
 - Out of scope: changing `TurnStageTrace` production code, touching the
   helper microbenchmark in `turn_stage_trace_test.dart`, pushing, or creating
   a PR.
@@ -63,15 +63,14 @@ automated test suite.
 
 ## Kept Checks and Unique Contracts
 
-- Consecutive off turns on a reused runner emit zero markers (`off.traceRecords == 0`,
-  `off.perTurnTraceRecords` all `0`): `turn_stage_trace_review_test.dart` only
-  runs single cold off turns, and `turn_stage_trace_test.dart` only calls
-  `TurnStageTrace.start(enabled: false)`.
-- Enabled cold and warm turns emit bounded, non-truncated markers
-  (`10..TurnStageTrace.maxStageLines`, no accumulation) to a `Level.INFO`
-  bounded root `Logger` sink above the disabled baseline (`on.sinkLines > off.sinkLines`):
-  sibling tests capture at `Level.ALL` and test either single-turn milestones
-  or the 110-server truncation ceiling (`<= maxStageLines + 1`).
+- Consecutive off turns on a reused runner emit zero markers (`[0, 0]`):
+  `default send emits zero turn-stage markers unless opted in` covers one cold turn.
+- Enabled cold and warm turns each emit `10..TurnStageTrace.maxStageLines`
+  markers at root log level `INFO`. The sibling FIFO test checks trace isolation
+  at `Level.ALL`, and `high-cardinality discovery stays bounded and preserves
+  terminal milestones` checks the truncation ceiling (`<= maxStageLines + 1`).
+- Per-turn counts subsume the former aggregate and average bounds. The removed
+  1,000-line cap belonged to the benchmark fixture, not production logging.
 
 ## Evidence (Apple M4, 10 cores)
 
