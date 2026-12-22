@@ -38,6 +38,10 @@ export const RETRYABLE_TASK_STATUSES = ['blocked', 'waiting', 'retrying'];
 // the queue instead of reporting an optimistic launch.
 const DEFAULT_VERIFY_MS = 15_000;
 const VERIFY_MIN_INTERVAL_MS = 50;
+// A request acknowledgement and a run completion are waited for event-first (a
+// directory watcher) with this bounded rescan as the contract: a missed
+// filesystem event must not strand the caller until its deadline.
+const WAIT_RESCAN_MS = 500;
 // A steering message, a retry, or a follow probe is relayed to a live daemon
 // session; a hung CLI must not hold the supervisor's control-request path open
 // indefinitely.
@@ -72,11 +76,13 @@ function sendControlRequest(runDir, requestData, timeoutMs = 15_000) {
   writeJsonAtomic(reqFile, { id: reqId, ...requestData });
 
   let watcher = null;
+  let rescan = null;
 
   return new Promise((resolvePromise, reject) => {
     let deadlineTimer = null;
     const cleanup = () => {
       if (deadlineTimer) clearTimeout(deadlineTimer);
+      if (rescan) clearInterval(rescan);
       if (watcher) {
         try { watcher.close(); } catch {}
       }
@@ -85,12 +91,12 @@ function sendControlRequest(runDir, requestData, timeoutMs = 15_000) {
     };
 
     const check = () => {
-      if (!existsSync(ackFile)) return;
+      if (!existsSync(ackFile)) return false;
       let ack;
       try {
         ack = JSON.parse(readFileSync(ackFile, 'utf8'));
       } catch {
-        return;
+        return false;
       }
       cleanup();
       if (ack.ok) {
@@ -98,6 +104,7 @@ function sendControlRequest(runDir, requestData, timeoutMs = 15_000) {
       } else {
         reject(new Error(ack.error || 'request rejected by supervisor'));
       }
+      return true;
     };
 
     try {
@@ -114,16 +121,15 @@ function sendControlRequest(runDir, requestData, timeoutMs = 15_000) {
       return;
     }
 
+    rescan = setInterval(check, WAIT_RESCAN_MS);
     deadlineTimer = setTimeout(() => {
+      if (check()) return;
       const supervisorAlive = processIsAlive(manifest.supervisorPid);
       cleanup();
-      reject(new Error(supervisorAlive
-        ? `request timed out after ${timeoutMs}ms`
-        : 'supervisor process died before acknowledging request'));
+      reject(new Error(`request timed out after ${timeoutMs}ms${supervisorAlive ? '' : ' (supervisor PID not reachable)'}`));
     }, timeoutMs);
 
-    // Register first and rescan second so an acknowledgement written during
-    // watcher setup is still consumed without an interval-based polling loop.
+    // Check once after registration to catch an acknowledgement written during setup.
     check();
   });
 }
@@ -667,9 +673,11 @@ function waitForRunCompletion(runDir, timeoutMs = 60_000) {
   const manifestPath = runPaths(runDir).manifest;
   return new Promise((resolvePromise, reject) => {
     let watcher;
+    let rescan;
     let deadlineTimer;
     const cleanup = () => {
       if (deadlineTimer) clearTimeout(deadlineTimer);
+      if (rescan) clearInterval(rescan);
       try { watcher?.close(); } catch {}
     };
     const check = () => {
@@ -677,7 +685,7 @@ function waitForRunCompletion(runDir, timeoutMs = 60_000) {
       try {
         manifest = loadManifest(runDir);
       } catch {
-        return;
+        return false;
       }
       if (manifest.status === 'running' && !processIsAlive(manifest.supervisorPid)) {
         // The worker writes its terminal state before it exits, so a reader can
@@ -694,14 +702,15 @@ function waitForRunCompletion(runDir, timeoutMs = 60_000) {
         cleanup();
         if (latest && ['completed', 'stale'].includes(latest.status)) {
           resolvePromise(latest);
-          return;
+        } else {
+          reject(new Error('supervisor process died before the run completed'));
         }
-        reject(new Error('supervisor process died before the run completed'));
-        return;
+        return true;
       }
-      if (!['completed', 'stale'].includes(manifest.status)) return;
+      if (!['completed', 'stale'].includes(manifest.status)) return false;
       cleanup();
       resolvePromise(manifest);
+      return true;
     };
     try {
       watcher = watch(dirname(manifestPath), (_eventType, filename) => {
@@ -712,10 +721,13 @@ function waitForRunCompletion(runDir, timeoutMs = 60_000) {
         reject(new Error(`run completion watch failed: ${error.message}`));
       });
     } catch (error) {
+      cleanup();
       reject(new Error(`run completion watch failed: ${error.message}`));
       return;
     }
+    rescan = setInterval(check, WAIT_RESCAN_MS);
     deadlineTimer = setTimeout(() => {
+      if (check()) return;
       cleanup();
       reject(new Error(`run did not complete within ${timeoutMs}ms`));
     }, timeoutMs);
