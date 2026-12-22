@@ -21,6 +21,8 @@ import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 
+import 'blocked_request_replacement_coordinator.dart';
+import 'session_send_admission_coordinator.dart';
 import 'session_queue_coordinator.dart';
 import 'session_turn_executor.dart';
 import 'session_recovery_send_router.dart';
@@ -64,16 +66,15 @@ typedef PersistedSuspendedDecisionResumer =
     });
 
 class SessionRunOrchestrator implements SessionQueueProviderOverride {
-  // Restart and stop timeouts are owned by the restart checkpoint manager and
-  // the stop coordinator; these aliases keep the orchestrator's public names.
+  // Restart timeouts are owned by the restart checkpoint manager; the stop
+  // cleanup timeout is owned by SessionStopCoordinator (a test may shorten it).
   static const controlledRestartCheckpointTimeout =
       SessionRestartCheckpointManager.controlledRestartCheckpointTimeout;
   static const providerRestartCancellationTimeout =
       SessionRestartCheckpointManager.providerRestartCancellationTimeout;
-  static const runStopCleanupTimeout =
-      SessionStopCoordinator.defaultRunStopCleanupTimeout;
   static const controlledRestartCheckpointPollInterval =
       SessionRestartCheckpointManager.controlledRestartCheckpointPollInterval;
+  final Duration runStopCleanupTimeout;
   final _logger = Logger('SessionRunOrchestrator');
 
   final Map<String, SuspendedRun> _suspendedEvents = {};
@@ -93,6 +94,8 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   late final SessionTurnExecutor _turnExecutor;
   late final SessionRestartCheckpointManager _restartManager;
   late final SessionStopCoordinator _stopCoordinator;
+  late final BlockedRequestReplacementCoordinator _blockedRequestReplacement;
+  late final SessionSendAdmissionCoordinator _sendAdmission;
   late final SessionPendingSteerCommandCoordinator _pendingSteerCommands;
   late final SessionSendNowCoordinator _sendNowCoordinator;
   late final SessionSteerAdmissionCoordinator _steerAdmission;
@@ -130,6 +133,8 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
 
   SessionRunOrchestrator({
     PersistedSuspendedDecisionResumer? resumePersistedSuspendedDecision,
+    this.runStopCleanupTimeout =
+        SessionStopCoordinator.defaultRunStopCleanupTimeout,
   }) : _resumePersistedSuspendedDecision = resumePersistedSuspendedDecision {
     _queueCoordinator = SessionQueueCoordinator(
       getPersistedState: () => persistedState,
@@ -198,6 +203,28 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       busySessions: _busySessions,
       sendNowInFlight: _sendNowInFlight,
       getPersistedState: () => persistedState,
+      drainNextQueuedEvent: _drainNextQueuedEvent,
+    );
+    _blockedRequestReplacement = BlockedRequestReplacementCoordinator(
+      stopCoordinator: _stopCoordinator,
+      turnExecutor: _turnExecutor,
+      outcomePublisher: _outcomePublisher,
+      busySessions: _busySessions,
+      suspendedEvents: _suspendedEvents,
+      getPersistedState: () => persistedState,
+      getRecovery: () => getIt.isRegistered<RuntimeRecoveryService>()
+          ? getIt<RuntimeRecoveryService>()
+          : null,
+      resumeInFlight: _isResumeAlreadyInFlight,
+      queueCoordinator: _queueCoordinator,
+    );
+    _sendAdmission = SessionSendAdmissionCoordinator(
+      stopCoordinator: _stopCoordinator,
+      queueCoordinator: _queueCoordinator,
+      replacement: _blockedRequestReplacement,
+      getPersistedState: () => persistedState,
+      outcomePublisher: _outcomePublisher,
+      isSessionBusy: isSessionBusy,
       drainNextQueuedEvent: _drainNextQueuedEvent,
     );
     _steerAdmission = SessionSteerAdmissionCoordinator(
@@ -339,6 +366,10 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     _compactingSessionOwners.remove(sessionId);
     _drainNextQueuedEvent(sessionId);
   }
+
+  /// Test seam: the per-session chain shared by Stop, Retry and Send.
+  @visibleForTesting
+  SessionStopCoordinator get stopCoordinatorForTesting => _stopCoordinator;
 
   @visibleForTesting
   void debugMarkSessionBusy(String sessionId) {
@@ -799,66 +830,59 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
             'received_at': receivedAt.toUtc().toIso8601String(),
           },
         );
-        final existingWork = turnRequest.requestId == null
-            ? null
-            : persistedState?.workItems.findByRequestId(
-                event.sessionId,
-                turnRequest.requestId!,
-              );
-        if (existingWork != null) {
-          _outcomePublisher.messageClassified(
-            event,
-            requestId: turnRequest.requestId!,
-            classification: existingWork.state == SessionWorkState.queued
-                ? 'queue'
-                : 'think',
-          );
-          if (!isSessionBusy(event.sessionId)) {
-            _drainNextQueuedEvent(event.sessionId);
-          }
-          return;
-        }
         final enqueueWatch = trace?.begin();
-        final queuedWork = _queueCoordinator.enqueue(
-          event.sessionId,
-          event,
-          queuedTurnRequest,
-          SessionWorkState.queued,
-          trace: trace,
-        );
-        recordEnqueueTrace(trace, enqueueWatch, queuedWork != null, true);
-        sessionManager.recordCanonicalUserMessageAccepted(
-          event.sessionId,
-          receivedAt,
-        );
-
         final requestId =
             queuedTurnRequest.requestId ?? requestIdForEvent(event);
-        _emitResponse(
-          GatewayResponse(
-            sessionId: event.sessionId,
-            platformId: event.platformId,
-            message: Message(
-              role: MessageRole.user,
-              content: event.message.content,
-              metadata: {
-                'queued': true,
-                'request_id': requestId,
-                'received_at': receivedAt.toUtc().toIso8601String(),
-              },
-            ),
-            isComplete: true,
-            runId: event.runId,
-          ),
+        var handedOff = false;
+        // One Send decision under the chain shared with Stop and Retry. The
+        // accepted acknowledgement is published inside that chain, so Stop
+        // cannot observe a released chain before it. See _admitQueuedSend.
+        final admission = await _sendAdmission.admit(
+          event: event,
+          request: queuedTurnRequest,
+          trace: trace,
+          publishAccepted: (accepted) {
+            recordEnqueueTrace(trace, enqueueWatch, accepted.durable, true);
+            sessionManager.recordCanonicalUserMessageAccepted(
+              event.sessionId,
+              receivedAt,
+            );
+            _emitResponse(
+              GatewayResponse(
+                sessionId: event.sessionId,
+                platformId: event.platformId,
+                message: Message(
+                  role: MessageRole.user,
+                  content: event.message.content,
+                  metadata: {
+                    'queued': true,
+                    'request_id': requestId,
+                    'received_at': receivedAt.toUtc().toIso8601String(),
+                  },
+                ),
+                isComplete: true,
+                runId: event.runId,
+              ),
+            );
+            if (requestId != null) {
+              _outcomePublisher.messageClassified(
+                event,
+                requestId: requestId,
+                classification: 'queue',
+                receivedAt: receivedAt,
+              );
+            }
+            // The queued acknowledgement above is now the first observable
+            // effect: the durable handoff is committed. A Stop that won the
+            // chain leaves no active owner, so the accepted message must start
+            // instead of waiting for a drain that will never come.
+            handedOff =
+                accepted.outcome == QueuedSendOutcome.replaced ||
+                !isSessionBusy(event.sessionId);
+            if (handedOff) _drainNextQueuedEvent(event.sessionId);
+          },
         );
-        if (requestId != null) {
-          _outcomePublisher.messageClassified(
-            event,
-            requestId: requestId,
-            classification: 'queue',
-            receivedAt: receivedAt,
-          );
-        }
+        if (!admission.accepted || handedOff) return;
 
         // Plan 30 Phase H \u00a74: a Send during recovery updates the route and
         // aborts the wait, except on a provider held for a closed usage window.
@@ -1159,7 +1183,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     }
   }
 
-  void _drainNextQueuedEvent(String sessionId) {
+  void _drainNextQueuedEvent(String sessionId, {int attempt = 0}) {
     if (_controlledRestartDraining) {
       return;
     }
@@ -1170,6 +1194,21 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     }
     final nextRun = _queueCoordinator.claimNext(sessionId);
     if (nextRun == null) {
+      // The claim never dequeues on failure, so the accepted FIFO is intact.
+      // Re-drive a transient storage failure without waiting for another Send,
+      // bounded; an exhausted failure leaves the queue for recovery to retry.
+      final retained = _queueCoordinator.getQueuedEvents(sessionId).isNotEmpty;
+      if (attempt + 1 < SessionQueueCoordinator.claimMaxAttempts && retained) {
+        Timer(
+          SessionQueueCoordinator.claimRetryDelay,
+          () => _drainNextQueuedEvent(sessionId, attempt: attempt + 1),
+        );
+      } else if (retained) {
+        _logger.warning(
+          'Queued claim for session $sessionId kept failing; '
+          'the queue is retained for recovery.',
+        );
+      }
       return;
     }
     _logger.info('Processing next queued event for session: $sessionId');

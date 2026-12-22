@@ -89,6 +89,11 @@ class RecoveryNoticeCopy {
 
   /// Waiting, blocked and fatal notices always offer Stop; other statuses keep
   /// the caller's actions as given.
+  ///
+  /// Retry follows the one rule in [retryAvailableFor]: it is kept for a parked
+  /// failure and removed while an automatic attempt is scheduled, so a notice
+  /// never offers a manual Retry for a request that is about to run again on
+  /// its own (O3).
   static List<RuntimeNoticeAction> normalizeActions(
     List<RuntimeNoticeAction> actions, {
     required RuntimeNoticeStatus status,
@@ -98,9 +103,33 @@ class RecoveryNoticeCopy {
         status != RuntimeNoticeStatus.fatal) {
       return actions;
     }
-    if (actions.contains(RuntimeNoticeAction.stop)) {
-      return actions;
-    }
-    return [RuntimeNoticeAction.stop, ...actions];
+    return withRetryRule(
+      [
+        if (!actions.contains(RuntimeNoticeAction.stop))
+          RuntimeNoticeAction.stop,
+        ...actions,
+      ],
+      status: status,
+    );
   }
+
+  /// The one Retry rule shared by live notices, hydration and the persisted
+  /// fallback: Retry belongs to a parked failure only.
+  ///
+  /// A blocked or fatal notice owns no automatic attempt, so the user is the
+  /// only one who can resume it. A waiting notice already has an attempt
+  /// scheduled, so a manual Retry would target a request that is about to run.
+  static bool retryAvailableFor(RuntimeNoticeStatus status) =>
+      status == RuntimeNoticeStatus.blocked ||
+      status == RuntimeNoticeStatus.fatal;
+
+  /// Applies [retryAvailableFor] to an already-shaped action list without
+  /// adding any other action.
+  static List<RuntimeNoticeAction> withRetryRule(
+    Iterable<RuntimeNoticeAction> actions, {
+    required RuntimeNoticeStatus status,
+  }) => [
+    ...actions.where((action) => action != RuntimeNoticeAction.retry),
+    if (retryAvailableFor(status)) RuntimeNoticeAction.retry,
+  ];
 }

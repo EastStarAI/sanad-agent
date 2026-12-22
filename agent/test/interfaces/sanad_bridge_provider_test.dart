@@ -1073,16 +1073,19 @@ OPENROUTER_API_KEY=sk-or-test
       // A scheduled wait is the whole recovery state a re-attached turn has
       // before the daemon hydrates its in-memory notices, so the durable row is
       // projected: dropping it made `session show` report no recovery while the
-      // Client rendered the live `waiting` notice (2026-11-09). A recovered wait
-      // is also actionable, so the recovery actions are widened.
+      // Client rendered the live `waiting` notice (2026-11-09).
       expect(payload['runtime_notice'], isNotNull);
       final notice = payload['runtime_notice'] as Map<String, dynamic>;
       expect(notice['status'], equals('waiting'));
       expect(notice['reason'], equals('rate_limit'));
+      // D3: one Retry rule for live, hydrated and persisted notices. A waiting
+      // notice already owns its next automatic attempt, so it offers no
+      // manual Retry; Stop and Change provider stay reachable.
       expect(
         notice['actions'],
-        containsAll(<String>['stop', 'retry', 'changeProvider']),
+        containsAll(<String>['stop', 'changeProvider']),
       );
+      expect(notice['actions'], isNot(contains('retry')));
     },
   );
 
