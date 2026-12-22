@@ -32,10 +32,10 @@ the envelope:
    Client or CLI is the trust decision; there is no second trust flag.
 
 An unknown id, missing folder or unreadable root is `workspace_unavailable`.
-Legacy migration can register session paths without an explicit owner action
-(`agent/lib/evolution/db/migrations/workspace_identity_migration.dart:138–188`).
-`WorkspacePolicyStore.resolveBinding` does not distinguish those records, so
-727 must not wire it directly until their provenance is resolved. There is no
+The legacy migration registers the workspace path of the owner's own earlier
+sessions (`migrated_session`). The Agent already works in those folders for the
+owner, so these records count as registered and `WorkspacePolicyStore.resolveBinding`
+is the lookup 727 uses. There is no
 fallback to the workspace record's path, model policy or turn state, and no
 approval or session mutation.
 

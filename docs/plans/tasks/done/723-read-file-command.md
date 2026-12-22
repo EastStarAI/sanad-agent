@@ -38,11 +38,10 @@ authorizing the caller (not the model) and enforcing one file-content policy.
   is mutated, and no external-root grant or full-access mode is inherited. No
   new policy engine. An explicit registration by the owner in the Client or CLI
   is the trust decision; no second flag is planned. Unknown ids and unavailable
-  roots are refused. Registration alone is not yet proof: the legacy workspace
-  identity migration can register session paths without an owner action
-  (`agent/lib/evolution/db/migrations/workspace_identity_migration.dart:138–188`).
-  Do not enable 727 on a lookup that also admits those records until their
-  provenance is resolved.
+  roots are refused. The legacy workspace
+  identity migration registers the folders of the owner's own earlier sessions;
+  the Agent already works there for the owner, so these records count too
+  (coordinator decision 2026-12-23). 727 uses `WorkspacePolicyStore.resolveBinding`.
 - **Path identity.** Workspace-relative on the wire. Before bytes or metadata,
   static confinement of a regular file: refuse symlinks/reparse points,
   traversal, out-of-workspace paths, special files and protected Agent state,
@@ -180,6 +179,11 @@ no page is a snapshot. No FFI and no new package; the stance is recorded in the 
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) → 411a17e1-393e-4c59-b1fa-88575db044ed (terminal) | 45.7 | 72.8 | provider limit or slowness, seat wait, rework round, unclassified | attempt 1: 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal); attempt 2: 411a17e1-393e-4c59-b1fa-88575db044ed (terminal); attempt 3: 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal); attempt 4: 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal); route terminal-only; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 1.3m; seat wait 0.4m; rework round 70.7m; unclassified 0.4m |
+| reviewer r1 [review-723-read-file] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 2.5 | 0.4 | seat wait | route terminal-only |
+| reviewer r2 [review-723-read-file] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 3.5 | 54.5 | rework round | route changed from 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol to a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol; route terminal-only |
+| reviewer r3 [review-723-read-file] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 4.2 | 6.1 | provider limit or slowness, rework round, unclassified | cause retrying; route terminal-only; provider limit or slowness 0.3m; rework round 5.8m; unclassified 0m |
+| critic | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 5.2 | 0.7 | provider limit or slowness, resources or environment, unclassified | cause retrying; cause retrying; route terminal-only; provider limit or slowness 0.3m; resources or environment 0.3m; unclassified 0.2m |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 360m vs 135.5m wall; lines 420 vs 2260; weight 5 vs 5; review rounds 3
