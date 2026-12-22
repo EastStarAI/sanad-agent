@@ -92,6 +92,9 @@ Evidence: `fvm dart analyze` clean (1.09s); 10 focused test files including
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | gemini-helium-high (terminal) | 5.3 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-322-busy-agent] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 2.8 | 5.2 | provider limit or slowness, unclassified | route terminal-only; provider limit or slowness 4.9m; unclassified 0.3m |
+| reviewer r2 [review-322-busy-agent] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 7.6 | 0.5 | provider limit or slowness, rework round, unclassified | cause retrying; route changed from a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol to 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash; route terminal-only; provider limit or slowness 0.3m; rework round 0.2m; unclassified 0m |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 45m vs 24.2m wall; lines 120 vs 838; weight 2 vs -; review rounds 2
