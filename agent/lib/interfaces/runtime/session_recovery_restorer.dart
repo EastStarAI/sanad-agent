@@ -14,6 +14,7 @@ import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
+import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
@@ -78,6 +79,7 @@ class SessionRecoveryRestorer {
         );
       }
     }
+    _repairSnapshotOnlyCompactions(store);
 
     final awaitingSuspensions = await _listAwaitingSuspensions();
     final suspendedToolCallIdsBySession = <String, Set<String>>{};
@@ -596,6 +598,22 @@ class SessionRecoveryRestorer {
         'Restored $restoredSuspendedCount suspended run(s) and '
         '$restoredQueuedCount queued message(s) from session_work_items table',
       );
+    }
+  }
+
+  /// Repairs a persisted `running`/`stopping` snapshot that outlived its
+  /// durable owner: a crash before a claim, after one, or after the terminal
+  /// commit but before publication. A snapshot with a durable active owner is
+  /// left to normal turn restoration, and queued rows are retained because the
+  /// recompute projects them as `queued`.
+  void _repairSnapshotOnlyCompactions(PersistedRuntimeStateRepository store) {
+    for (final snapshot in store.executionSnapshots.findNonIdleSnapshots()) {
+      if (snapshot.state != SessionExecutionState.running &&
+          snapshot.state != SessionExecutionState.stopping) {
+        continue;
+      }
+      if (store.findActiveWorkItem(snapshot.sessionId) != null) continue;
+      store.executionState.normalizeAfterRestart(snapshot.sessionId);
     }
   }
 

@@ -1,8 +1,8 @@
 ---
 title: "619b1r: Crash sweep of stale compaction snapshots and controlled-drain accounting"
-status: "planned"
-current_gate: "Not started"
-remaining_estimate: "100%"
+status: "in_progress"
+current_gate: "G2"
+remaining_estimate: "60%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
 depends_on: "619b1s (its restart evidence runs with the Send now changes)"
@@ -65,7 +65,7 @@ the expected reason before implementing.
 
 ### G1 — Startup repair of stale snapshots
 
-- [ ] **Red:** extend
+- [x] **Red:** extend
       `agent/test/evolution/compaction_restart_persistence_test.dart` and
       `agent/test/evolution/pending_input_repository_test.dart` with crash
       points before claim, after claim, and after terminal commit but before
@@ -77,12 +77,12 @@ the expected reason before implementing.
       when queued rows exist; a snapshot with a durable owner is untouched; a
       committed cancellation stays cancelled and a completed boundary stays
       completed. They fail because startup iterates only restorable work items.
-- [ ] **Implement:** after the orphan reconcile and before history/queue
+- [x] **Implement:** after the orphan reconcile and before history/queue
       restore, list non-idle snapshots, repair those with no durable active
       owner, and recompute through the existing transaction path.
-- [ ] **Green:** both files pass, plus
+- [x] **Green:** both files pass, plus
       `agent/test/interfaces/runtime/session_recovery_send_router_test.dart`.
-- [ ] **Commit:** `fix(619b1r): repair snapshot-only compaction at startup`.
+- [x] **Commit:** `fix(619b1r): repair snapshot-only compaction at startup`.
 
 ### G2 — Controlled drain and Stop-all accounting
 
