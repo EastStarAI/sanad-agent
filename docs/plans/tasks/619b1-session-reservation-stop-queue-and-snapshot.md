@@ -214,7 +214,7 @@ the expected reason before implementing.
       a newer owner kept, and `queued` when later work exists. Not covered
       here: terminalization order and the drain (they belong to the Stop path
       in G4).
-- [ ] **Implement:** one active-manual-owner lookup in the execution state
+- [x] **Implement:** one active-manual-owner lookup in the execution state
       coordinator (active work item → active manual owner → queued → idle),
       with the transaction seam above.
       Done: the lookup is `ManualOwnerProjection` (new owner in
@@ -223,9 +223,10 @@ the expected reason before implementing.
       1030 now) and is consulted between the active work item and the queue.
       The admission registers its exact reservation, recomputes after the
       durable claim and after release, and clears the projection on release.
-      Remaining: the compaction boundary claim and terminal do not yet recompute
-      inside their own transaction; the admission recompute is post-commit. That
-      cross-owner hook was not grown here (gate estimate).
+      Decision (coordinator, 2026-12-22): the post-commit recompute is accepted.
+      The owner lives in memory, so a recompute inside the boundary transaction
+      would persist nothing more. A crash between the two is closed by the
+      restart sweep of 619b1r.
 - [x] **Green:** the file passes, plus
       `agent/test/interfaces/compaction_queue_integration_test.dart`.
       Result: 10 tests in the coordinator file, 3 in the queue file, 269
