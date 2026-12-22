@@ -837,9 +837,19 @@ class CliRunner {
     final List list = decoded is List
         ? decoded
         : (decoded['steps'] as List? ?? []);
-    final steps = list
-        .map((s) => BatchStep.fromJson(Map<String, dynamic>.from(s as Map)))
-        .toList();
+    final steps = <BatchStep>[];
+    for (final (index, rawStep) in list.indexed) {
+      if (rawStep is! Map<String, dynamic>) {
+        throw FormatException('Step ${index + 1} must be a JSON object.');
+      }
+      try {
+        steps.add(BatchStep.fromJson(rawStep));
+      } on FormatException catch (error) {
+        final action = rawStep['action'];
+        final name = action is String ? action : 'snapshot';
+        throw FormatException('Step ${index + 1} ($name): ${error.message}');
+      }
+    }
 
     if (!isJson) {
       print('🚀 Running batch with ${steps.length} steps...');
@@ -1083,7 +1093,7 @@ Commands:
                  A step may set "optional": true to skip (instead of failing) when its target is absent.
                  A tap step accepts `hold_ms` for a long press; a hover step accepts
                  `hover_ms` for its dwell. A step that changes the page settles the tree before the next step.
-                 --var replaces {{name}} placeholders before parsing; missing or malformed values fail first.
+                 --var replaces {{name}} placeholders before parsing; unknown names, missing values, and malformed flags fail first.
                  --report-file receives each completed step before the next starts.
                  Example:
                    sanad-dev ui batch --file client/test/interactive/recipes/conversation-send.json \
@@ -1249,14 +1259,15 @@ JSON Contract:
     Map<String, String> vars,
   ) {
     final pattern = RegExp(r'\{\{(\w+)\}\}');
-    final missing = <String>{};
-    for (final match in pattern.allMatches(raw)) {
-      final name = match.group(1)!;
-      if (!vars.containsKey(name)) missing.add(name);
+    final names = pattern.allMatches(raw).map((match) => match.group(1)!).toSet();
+    final supplied = vars.keys.toSet();
+    final unknown = supplied.difference(names).toList()..sort();
+    if (unknown.isNotEmpty) {
+      return (content: '', error: 'Unknown --var: ${unknown.join(', ')}');
     }
+    final missing = names.difference(supplied).toList()..sort();
     if (missing.isNotEmpty) {
-      final sorted = missing.toList()..sort();
-      return (content: '', error: 'Missing values for: ${sorted.join(', ')}');
+      return (content: '', error: 'Missing values for: ${missing.join(', ')}');
     }
     final replaced = raw.replaceAllMapped(pattern, (match) {
       final value = vars[match.group(1)!]!;

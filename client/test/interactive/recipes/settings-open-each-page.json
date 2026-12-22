@@ -1,6 +1,7 @@
 {
   "steps": [
     {"action": "snapshot", "fresh": true},
+    {"action": "tap", "key": "settings_back_to_conversations_btn", "optional": true, "expect_absent": "settings_back_to_conversations_btn"},
     {"action": "tap", "key": "sidebar_general_settings_destination", "optional": true},
     {"action": "tap", "key": "nav_tile_profile"},
     {"action": "sleep", "sleep_ms": 400},

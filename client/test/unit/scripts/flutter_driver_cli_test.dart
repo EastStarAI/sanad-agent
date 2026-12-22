@@ -2038,6 +2038,29 @@ void main() {
       }
     });
 
+    test('batch optional absence wait still fails for a present target', () async {
+      final fake = await _FakeDriverVm.start(
+        elements: [{'type': 'Text', 'key': 'still_here'}],
+      );
+      try {
+        final result = await _runCli([
+          'batch',
+          '--json-steps',
+          '[{"action":"wait_for","key":"still_here","absent":true,'
+              '"optional":true,"no_wait":true}]',
+          '--json',
+          '--vm-url',
+          fake.httpUrl,
+        ], store: generationStore);
+        expect(result.code, 1);
+        final payload = json.decode(result.lines.single);
+        expect(payload['results'][0]['skipped'], isNot(true));
+        expect(payload['results'][0]['message'], contains('still present'));
+      } finally {
+        await fake.close();
+      }
+    });
+
     test('batch settles the tree after a step that changed the page', () async {
       final fake = await _FakeDriverVm.start(
         elements: [
@@ -2127,9 +2150,38 @@ void main() {
         ], store: generationStore);
         expect(ok.code, 0);
         expect(fake.enteredTexts, ['say "hi"']);
+
+        final unknown = await _runCli([
+          'batch',
+          '--file',
+          recipe.path,
+          '--var',
+          'message=valid',
+          '--var',
+          'mesage=typo',
+          '--json',
+          '--vm-url',
+          fake.httpUrl,
+        ], store: generationStore);
+        expect(unknown.code, 1);
+        expect(unknown.lines.single, contains('Unknown --var: mesage'));
+        expect(fake.enteredTexts, ['say "hi"']);
       } finally {
         await fake.close();
       }
+    });
+
+    test('batch names the step and malformed numeric field', () async {
+      final result = await _runCli([
+        'batch',
+        '--json-steps',
+        '[{"action":"snapshot"},{"action":"tap","hold_ms":"slow"}]',
+        '--json',
+      ], store: generationStore);
+      expect(result.code, 1);
+      final error = json.decode(result.lines.single)['error'];
+      expect(error, contains('Step 2 (tap)'));
+      expect(error, contains('hold_ms'));
     });
 
     test('batch -h prints a complete example', () async {

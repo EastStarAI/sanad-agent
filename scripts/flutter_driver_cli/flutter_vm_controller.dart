@@ -1950,9 +1950,11 @@ class FlutterVmController {
             noWait: step.noWait,
           );
           if (step.optional &&
+              !step.absent &&
+              step.type == null &&
+              (step.key != null || step.text != null) &&
               !res.success &&
-              (res.data?.containsKey('probes') == true ||
-                  res.data?['still_rendered'] == true)) {
+              res.data?.containsKey('probes') == true) {
             results.add(
               DriverActionResult(
                 success: true,
