@@ -2254,6 +2254,33 @@
       }
     }
   },
+  "runtimeRetryAttempt": "Attempt {attempt} of {budget}",
+  "@runtimeRetryAttempt": {
+    "placeholders": {
+      "attempt": {
+        "type": "int"
+      },
+      "budget": {
+        "type": "int"
+      }
+    }
+  },
+  "runtimeHintAuth": "Check this provider's credentials, then retry.",
+  "runtimeHintBilling": "This provider account is out of credits or quota.",
+  "runtimeHintRateLimit": "The provider is limiting requests; the next attempt runs automatically.",
+  "runtimeHintOverloaded": "The provider is busy; the next attempt runs automatically.",
+  "runtimeHintTimeout": "The provider took too long to answer.",
+  "runtimeHintNetwork": "This device could not reach the provider.",
+  "runtimeHintTls": "The provider's certificate could not be verified.",
+  "runtimeHintContextOverflow": "Shorten the conversation or start a new one.",
+  "runtimeHintPayloadTooLarge": "The request is too large for this model.",
+  "runtimeHintInvalidRequest": "The provider rejected this request.",
+  "runtimeHintModelUnavailable": "Choose another model or provider.",
+  "runtimeHintProviderUnavailable": "Choose another provider, or retry later.",
+  "runtimeHintContentPolicy": "The provider blocked this content.",
+  "runtimeHintToolRuntime": "A tool failed while it was running.",
+  "runtimeHintLocalRuntime": "The local runtime hit an error.",
+  "runtimeHintStorageFull": "Free disk space, then retry.",
   "changeProvider": "Change Provider",
   "deviceSelector": "Device selector",
   "noDevices": "No devices",

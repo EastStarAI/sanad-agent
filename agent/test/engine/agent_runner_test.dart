@@ -2263,6 +2263,17 @@ void main() {
         expect(providerB.callCount, 1);
         expect(providerC._callCount, 1);
         expect(
+          runner.failedProviderIds,
+          containsAll(<String>['provider-a', 'provider-b']),
+          reason: 'the stream loop records failures in the turn-scoped set',
+        );
+        await runner.streamMessage('Second turn').join();
+        expect(
+          runner.failedProviderIds,
+          isEmpty,
+          reason: 'a new turn starts with no failed providers',
+        );
+        expect(
           sessionManager.getSession(session.sessionId)?.providerId,
           'provider-c',
         );
@@ -3506,7 +3517,7 @@ void main() {
         );
         // But the provider context (non-secret text) may survive.
         expect(notice.message.contains('Unauthorized'), isTrue);
-        expect(notice.message, contains('Provider response: Unauthorized'));
+        expect(notice.message, isNot(contains('Provider response:')));
       });
 
       test(

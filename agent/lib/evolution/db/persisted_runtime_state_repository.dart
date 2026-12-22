@@ -880,7 +880,10 @@ class PersistedRuntimeNotice {
     if (retryAttempt != null) 'retry_attempt': retryAttempt,
     if (retryBudget != null) 'retry_budget': retryBudget,
     if (waitKind != null) 'wait_kind': waitKind,
-    'actions': actions,
+    // The durable row stores enum names (`changeProvider`), while every reader
+    // and the live broadcast speak wire snake_case (`change_provider`). This
+    // single read projection owns that normalization.
+    'actions': actions.map(_wireValue).toList(),
   };
 }
 
