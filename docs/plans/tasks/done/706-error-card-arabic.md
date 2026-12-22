@@ -100,6 +100,8 @@ ends.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 33.6 | 10.3 | seat wait | route terminal-only |
+| reviewer r1 [review-248-error-card-arabic] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 7.2 | 12.5 | seat wait | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 180m vs 63.9m wall; lines 85 vs 749; weight 3 vs -; review rounds 1
