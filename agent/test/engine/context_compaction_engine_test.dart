@@ -1486,11 +1486,11 @@ void main() {
 
           expect(second, isNotNull);
           expect(second!.internalSummary.loadedSkillNames, isEmpty);
+          final decision = second.diagnostics?.decisionSnapshot;
+          expect(decision, isNotNull);
           expect(
-            second.diagnostics?.decisionSnapshot.containsKey(
-              'full_pass_skipped',
-            ),
-            isFalse,
+            decision!['full_pass_skipped'],
+            isNull,
             reason: 'fit must price the same base that is sent',
           );
           final sentText = summarizer.recordedRequests.single.appendedProjection
