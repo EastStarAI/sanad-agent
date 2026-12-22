@@ -144,6 +144,23 @@ class RuntimeNotice {
   };
 }
 
+/// The spent retry counters of a waiting notice that a resume continues.
+///
+/// Null when there is no scheduled retry or the route changed to another
+/// provider: that wake is a fresh attempt, not the same retry (card 237).
+({int? attempt, int? budget})? carriedRetryCounters(
+  RuntimeNotice? previous,
+  String? providerInstanceId,
+) {
+  if (previous?.retryAttempt == null) return null;
+  if (providerInstanceId != null &&
+      previous?.providerInstanceId != null &&
+      previous!.providerInstanceId != providerInstanceId) {
+    return null;
+  }
+  return (attempt: previous!.retryAttempt, budget: previous.retryBudget);
+}
+
 /// Recovery lifecycle status (Plan 30 §5.2).
 enum RuntimeNoticeStatus {
   /// Automatic resume at a known time.

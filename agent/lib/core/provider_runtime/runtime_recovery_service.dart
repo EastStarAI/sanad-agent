@@ -681,6 +681,7 @@ class RuntimeRecoveryService {
       _currentRunIds[sessionId] = effectiveRunId;
     }
     final now = DateTime.now();
+    final carried = carriedRetryCounters(_active[sessionId], providerInstanceId);
     final resolvedProviderDisplayName =
         providerDisplayName ?? _providerDisplayName(providerInstanceId);
     final notice = RuntimeNotice(
@@ -696,6 +697,8 @@ class RuntimeRecoveryService {
           'Continuing with ${resolvedProviderDisplayName ?? 'the current provider'}.',
       providerInstanceId: providerInstanceId,
       providerDisplayName: resolvedProviderDisplayName,
+      retryAttempt: carried?.attempt,
+      retryBudget: carried?.budget,
       actions: const [],
       createdAt: now,
       updatedAt: now,

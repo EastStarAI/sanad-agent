@@ -1269,6 +1269,60 @@ void main() {
       },
     );
   });
+
+  group('RuntimeRecoveryService — restored retry counters', () {
+    test('a restored wait keeps its deadline and spent retries', () {
+      final persisted = PersistedRuntimeStateRepository(state.db);
+      final timers = <_RecordingTimer>[];
+      final service = RuntimeRecoveryService(
+        repo,
+        ProviderRateLimiter(),
+        scheduleTimer: (delay, callback) {
+          final timer = _RecordingTimer(delay, callback);
+          timers.add(timer);
+          return timer;
+        },
+      )..attachPersistedState(persisted);
+      service.attachResumeHandler((_) async {});
+      _seedSession(state, 's-restored');
+      final resumeAt = DateTime.now().add(const Duration(seconds: 40));
+      persisted.upsertNotice(
+        sessionId: 's-restored',
+        requestId: 'req-restored',
+        runId: 'run-restored',
+        status: 'waiting',
+        reason: 'providerUnavailable',
+        title: 'Wait',
+        message: 'waiting',
+        providerInstanceId: 'prov-restored',
+        resumeAt: resumeAt.toUtc().toIso8601String(),
+        retryAttempt: 3,
+        retryBudget: 5,
+        actions: const ['stop', 'change_provider'],
+      );
+
+      service.restoreActiveNotices();
+
+      final restored = service.activeNotice('s-restored')!;
+      expect(restored.retryAttempt, 3);
+      expect(restored.retryBudget, 5);
+      expect(
+        timers.single.duration.inSeconds,
+        closeTo(40, 2),
+        reason: 'the original countdown is kept, not restarted',
+      );
+
+      // The resume transition must not erase the counters the next failure
+      // continues from.
+      service.emitResuming(
+        sessionId: 's-restored',
+        reason: 'auto_resume',
+        providerInstanceId: 'prov-restored',
+      );
+      expect(service.activeNotice('s-restored')!.retryAttempt, 3);
+      expect(service.activeNotice('s-restored')!.retryBudget, 5);
+    });
+  });
 }
 
 /// A timer whose firing is driven by the test, so cancellation and duration are

@@ -314,6 +314,18 @@ once through the durable work-ownership check). `RecoveryNoticeCopy` owns the
 default notice title, message and action policy derived from the failure
 reason.
 
+Temporary provider failures (`overloaded`, `providerUnavailable`, `timeout`,
+`networkError`) retry through one bounded ladder: five retries after
+15/30/60/60/60 seconds, with no jitter. Rate limits and usage windows keep their
+own reset/cooldown waits, permanent classes never retry, and an unavailable
+model gets one automatic retry before the turn parks with its buttons. The
+notice's `retry_attempt`/`retry_budget` count the automatic retries received
+(the first request is not a retry), and a restored waiting notice keeps its
+`resume_at` and counters so a restart continues the bound instead of restarting
+it. A normal new message during the countdown replaces the waiting owner
+through `BlockedRequestReplacementCoordinator`; an explicit queue message and a
+usage-window wait keep waiting.
+
 To achieve runtime hardening and durable state, the local agent daemon uses SQLite as a first-class state machine:
 
 ### 5.1. Session Work Items Table

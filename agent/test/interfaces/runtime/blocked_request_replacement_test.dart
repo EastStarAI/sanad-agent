@@ -51,6 +51,10 @@ import 'package:test/test.dart';
 class _ScriptedAdapter implements LLMAdapter {
   int calls = 0;
   bool failFirstCall = true;
+
+  /// When set, the first call fails with a temporary provider overload instead
+  /// of the permanent authentication failure.
+  bool failFirstWithOverload = false;
   final List<List<Message>> histories = [];
 
   /// When set, the next provider call waits until the test releases it.
@@ -128,10 +132,10 @@ class _ScriptedAdapter implements LLMAdapter {
     holdNext = null;
     if (hold != null) await hold.future;
     if (calls == 1 && failFirstCall) {
-      throw const LlmHttpException(
-        statusCode: 401,
-        body: 'Unauthorized',
-        headers: {},
+      throw LlmHttpException(
+        statusCode: failFirstWithOverload ? 503 : 401,
+        body: failFirstWithOverload ? 'provider overloaded' : 'Unauthorized',
+        headers: const {},
         operation: 'generateStream',
       );
     }
@@ -285,14 +289,22 @@ void main() {
         requestId: requestId,
       );
 
-  GatewayEvent think(String sessionId, String requestId, String message) =>
-      GatewayEvent(
-        sessionId: sessionId,
-        platformId: 'client',
-        message: Message(role: MessageRole.user, content: message),
-        runId: requestId,
-        turnRequest: request(sessionId, requestId, message),
-      );
+  GatewayEvent think(
+    String sessionId,
+    String requestId,
+    String message, {
+    MessageDeliveryIntent deliveryIntent = MessageDeliveryIntent.auto,
+  }) => GatewayEvent(
+    sessionId: sessionId,
+    platformId: 'client',
+    message: Message(role: MessageRole.user, content: message),
+    runId: requestId,
+    turnRequest: request(
+      sessionId,
+      requestId,
+      message,
+    ).copyWith(deliveryIntent: deliveryIntent),
+  );
 
   Future<void> createSession(String sessionId) => orchestrator.handleEvent(
     GatewayEvent(
@@ -459,6 +471,133 @@ void main() {
       );
     },
   );
+
+  test(
+    'a new message during the countdown replaces the waiting retry',
+    () async {
+      const sessionId = 's-237-waiting-replace';
+      await createSession(sessionId);
+      adapter.failFirstWithOverload = true;
+
+      final firstTurn = orchestrator.handleEvent(
+        think(sessionId, 'req-1', 'first'),
+      );
+      await waitFor(
+        () =>
+            recovery.activeNotice(sessionId)?.status ==
+            RuntimeNoticeStatus.waiting,
+        reason: 'the temporary failure schedules its first retry',
+      );
+      expect(runtime.findActiveWorkItem(sessionId)?.state,
+          SessionWorkState.waiting);
+      expect(recovery.activeNotice(sessionId)!.retryAttempt, 1);
+      expect(recovery.activeNotice(sessionId)!.retryBudget, 5);
+      expect(adapter.calls, 1);
+
+      await orchestrator.handleEvent(think(sessionId, 'req-2', 'second'));
+      final second = await terminalFor('req-2');
+
+      expect(second.message.content, contains('ok'));
+      expect(
+        runtime.workItems.findByRequestId(sessionId, 'req-1')?.state,
+        SessionWorkState.cancelled,
+        reason: 'the waiting request is cancelled, never resumed',
+      );
+      expect(recovery.activeNotice(sessionId), isNull);
+      expect(adapter.calls, 2, reason: 'the waiting request never runs again');
+      expect(userContents(adapter.histories[1]), ['first', 'second']);
+      await firstTurn;
+    },
+  );
+
+  test('an explicit queue message keeps the waiting retry', () async {
+    const sessionId = 's-237-waiting-queue';
+    await createSession(sessionId);
+    adapter.failFirstWithOverload = true;
+
+    final firstTurn = orchestrator.handleEvent(
+      think(sessionId, 'req-1', 'first'),
+    );
+    await waitFor(
+      () =>
+          recovery.activeNotice(sessionId)?.status ==
+          RuntimeNoticeStatus.waiting,
+    );
+
+    await orchestrator.handleEvent(
+      think(
+        sessionId,
+        'req-2',
+        'second',
+        deliveryIntent: MessageDeliveryIntent.queue,
+      ),
+    );
+
+    expect(
+      recovery.activeNotice(sessionId)?.status,
+      RuntimeNoticeStatus.waiting,
+      reason: 'an explicit queue intent never cancels the countdown',
+    );
+    expect(runtime.findActiveWorkItem(sessionId)?.state,
+        SessionWorkState.waiting);
+    expect(orchestrator.getQueuedEvents(sessionId), isNotEmpty);
+    expect(adapter.calls, 1);
+
+    await orchestrator.requestStop(sessionId);
+    await firstTurn;
+  });
+
+  test('a usage-window wait is never replaced by a message', () async {
+    const sessionId = 's-237-usage-window';
+    await createSession(sessionId);
+    sessions.saveSessionHistory(sessionId, [
+      Message(
+        role: MessageRole.user,
+        content: 'first',
+        metadata: {'request_id': 'req-u'},
+      ),
+    ]);
+    runtime.enqueueWorkItem(
+      workItemId: 'work-u',
+      sessionId: sessionId,
+      requestId: 'req-u',
+      providerInstanceId: providerId,
+      modelId: modelId,
+      state: SessionWorkState.waiting,
+      payload: {'message': 'first', 'runId': 'run-u'},
+      continuationMetadata: const {
+        'owner_run_id': 'run-u',
+        'owner_generation': 1,
+      },
+    );
+    final resumeAt = DateTime.now().add(const Duration(minutes: 5));
+    runtime.upsertNotice(
+      sessionId: sessionId,
+      requestId: 'req-u',
+      runId: 'run-u',
+      status: 'waiting',
+      reason: 'rateLimit',
+      title: 'Rate limit',
+      message: 'Waiting for the usage window.',
+      providerInstanceId: providerId,
+      resumeAt: resumeAt.toUtc().toIso8601String(),
+      waitKind: RuntimeNotice.waitKindUsageWindowReset,
+      retryAttempt: 1,
+      retryBudget: 3,
+      actions: const ['stop', 'changeProvider'],
+    );
+    recovery.recordUsageHoldUntil(providerId, resumeAt);
+
+    await orchestrator.handleEvent(think(sessionId, 'req-2', 'second'));
+
+    expect(
+      runtime.findActiveWorkItem(sessionId)?.workItemId,
+      'work-u',
+      reason: 'the usage-window wait keeps its owner',
+    );
+    expect(runtime.findNotice(sessionId)?.status, 'waiting');
+    expect(orchestrator.getQueuedEvents(sessionId), isNotEmpty);
+  });
 
   test(
     'after a daemon restart a new message still replaces the blocked request',

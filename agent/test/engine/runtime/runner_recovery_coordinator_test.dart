@@ -357,12 +357,12 @@ void main() {
           (notice) => notice.status == RuntimeNoticeStatus.waiting,
         );
         expect(waiting.retryAttempt, 1);
-        expect(waiting.retryBudget, 1);
+        expect(waiting.retryBudget, 5);
         expect(
           waiting.isAutomaticRetryPending,
           isTrue,
           reason:
-              'attempt 1 of 1 is scheduled, so the turn must not read as stopped',
+              'attempt 1 of 5 is scheduled, so the turn must not read as stopped',
         );
         expect(waiting.message, contains('Retrying automatically'));
         expect(
@@ -415,8 +415,8 @@ void main() {
             httpFailure(504, 'gateway timeout'),
             providerInstanceId: 'provider-1',
             modelId: 'gpt-4o',
-            // The timeout budget is 1, so this call is the second failure.
-            attempt: 1,
+            // The timeout ladder is 5 retries, so this call is the sixth failure.
+            attempt: 5,
             streamStarted: false,
             failedProviderInstanceIds: <String>{'provider-2'},
           ),
@@ -431,7 +431,7 @@ void main() {
         );
         expect(notice!.status, RuntimeNoticeStatus.blocked);
         expect(notice.reason, RuntimeFailureReason.timeout);
-        expect(notice.message, contains('gave up after 1 attempt'));
+        expect(notice.message, contains('gave up after 5 attempts'));
         expect(notice.requestId, 'turn-1');
         expect(notice.actions, contains(RuntimeNoticeAction.stop));
         expect(notice.actions, contains(RuntimeNoticeAction.retry));
@@ -505,8 +505,8 @@ void main() {
           httpFailure(500, 'internal server error'),
           providerInstanceId: 'provider-1',
           modelId: 'gpt-4o',
-          // The provider-unavailable budget is 3, so this is the fourth failure.
-          attempt: 3,
+          // The provider-unavailable ladder is 5 retries, so this is the sixth failure.
+          attempt: 5,
           streamStarted: false,
           failedProviderInstanceIds: <String>{'provider-2'},
         ),
@@ -1267,6 +1267,241 @@ void main() {
         initial,
         reason: 'a wait on another provider is untouched',
       );
+    });
+  });
+
+  group('automatic retry ladder', () {
+    late AgentStateDatabase isolatedState;
+    late RuntimeRecoveryService isolatedRecovery;
+    late DateTime clock;
+    late List<_RecordingWaitTimer> timers;
+
+    const overloadBody =
+        '{"error":{"type":"server_error","message":"provider overloaded"}}';
+
+    setUp(() {
+      isolatedState = AgentStateDatabase.inMemory();
+      final providerRepo = ProviderInstanceRepository.fromDatabase(
+        isolatedState.db,
+      );
+      clock = DateTime.utc(2026, 12, 22, 12);
+      providerRepo.createInstance(
+        ProviderInstance(
+          id: 'provider-1',
+          templateId: 'openai',
+          displayName: 'provider-1',
+          protocol: ProviderProtocol.openaiCompatible,
+          authMethod: ProviderAuthMethod.apiKey,
+          defaultModel: 'gpt-4o',
+          status: InstanceStatus.ready,
+          createdAt: clock,
+          updatedAt: clock,
+        ),
+      );
+      timers = <_RecordingWaitTimer>[];
+      isolatedRecovery = RuntimeRecoveryService(
+        providerRepo,
+        ProviderRateLimiter(),
+        autoFailoverEnabled: false,
+        now: () => clock,
+        scheduleTimer: (delay, callback) {
+          final timer = _RecordingWaitTimer(delay, callback);
+          timers.add(timer);
+          return timer;
+        },
+      )..attachPersistedState(
+          PersistedRuntimeStateRepository(isolatedState.db),
+        );
+      getIt.unregister<RuntimeRecoveryService>();
+      getIt.registerSingleton<RuntimeRecoveryService>(isolatedRecovery);
+    });
+
+    tearDown(() {
+      getIt.reset();
+      isolatedState.dispose();
+    });
+
+    Future<bool> fail(
+      _WakeHost host, {
+      int attempt = 0,
+      int statusCode = 503,
+      String body = overloadBody,
+    }) => RunnerRecoveryCoordinator(host).handleRuntimeFailure(
+      LlmHttpException(
+        statusCode: statusCode,
+        body: body,
+        headers: const {},
+        operation: 'chat.completions',
+      ),
+      providerInstanceId: 'provider-1',
+      modelId: 'gpt-4o',
+      attempt: attempt,
+      streamStarted: false,
+      failedProviderInstanceIds: <String>{},
+    );
+
+    test('temporary failures retry at 15/30/60/60/60 and then stop', () async {
+      final host = _WakeHost();
+      const expected = [
+        Duration(seconds: 15),
+        Duration(seconds: 30),
+        Duration(seconds: 60),
+        Duration(seconds: 60),
+        Duration(seconds: 60),
+      ];
+
+      for (var attempt = 0; attempt < expected.length; attempt++) {
+        final future = fail(host, attempt: attempt);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+
+        final notice = isolatedRecovery.activeNotice('session-1')!;
+        expect(notice.status, RuntimeNoticeStatus.waiting);
+        expect(
+          notice.retryAttempt,
+          attempt + 1,
+          reason: 'the card counts received retries, never the first request',
+        );
+        expect(notice.retryBudget, 5);
+        expect(
+          timers.last.duration,
+          expected[attempt],
+          reason: 'exact ladder delay, no jitter',
+        );
+
+        timers.last.fire();
+        expect(await future, isTrue);
+      }
+
+      await expectLater(
+        fail(host, attempt: 5),
+        throwsA(isA<RuntimeRecoveryRequired>()),
+      );
+      final terminal = isolatedRecovery.activeNotice('session-1')!;
+      expect(terminal.status, RuntimeNoticeStatus.blocked);
+      expect(terminal.retryAttempt, 5);
+      expect(terminal.retryBudget, 5);
+      expect(terminal.actions, contains(RuntimeNoticeAction.retry));
+      expect(timers.length, expected.length, reason: 'no sixth wait');
+      expect(host.claims, expected.length);
+    });
+
+    test('a permanent failure schedules nothing', () async {
+      final host = _WakeHost();
+
+      await expectLater(
+        fail(host, statusCode: 401, body: 'Invalid API key'),
+        throwsA(isA<RuntimeRecoveryRequired>()),
+      );
+
+      expect(timers, isEmpty);
+      expect(isolatedRecovery.activeNotice('session-1')!.status,
+          RuntimeNoticeStatus.blocked);
+    });
+
+    test('an unavailable model retries once and then parks', () async {
+      final host = _WakeHost();
+      const body =
+          '{"error":{"code":"model_not_found","message":"model not found"}}';
+
+      final future = fail(host, statusCode: 404, body: body);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      final waiting = isolatedRecovery.activeNotice('session-1')!;
+      expect(waiting.status, RuntimeNoticeStatus.waiting);
+      expect(waiting.retryAttempt, 1);
+      expect(waiting.retryBudget, 1);
+      timers.single.fire();
+      expect(await future, isTrue);
+
+      await expectLater(
+        fail(host, attempt: 1, statusCode: 404, body: body),
+        throwsA(isA<RuntimeRecoveryRequired>()),
+      );
+      final terminal = isolatedRecovery.activeNotice('session-1')!;
+      expect(terminal.status, RuntimeNoticeStatus.blocked);
+      expect(terminal.actions, contains(RuntimeNoticeAction.changeProvider));
+      expect(terminal.actions, contains(RuntimeNoticeAction.retry));
+      expect(timers.length, 1, reason: 'only the single automatic retry');
+    });
+
+    test('a restored retry continues the bound instead of restarting it',
+        () async {
+      isolatedRecovery.reportFailure(
+        sessionId: 'session-1',
+        reason: RuntimeFailureReason.providerUnavailable,
+        providerInstanceId: 'provider-1',
+        requestId: 'turn-1',
+        runId: 'run-1',
+        retryAfter: const Duration(seconds: 1),
+        automaticRetryScheduled: true,
+        retryAttempt: 4,
+        retryBudget: 5,
+      );
+      final host = _WakeHost();
+
+      final future = fail(host, attempt: 0);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      final notice = isolatedRecovery.activeNotice('session-1')!;
+      expect(notice.retryAttempt, 5, reason: 'the spent retries are kept');
+      expect(notice.retryBudget, 5);
+      expect(
+        timers.last.duration,
+        const Duration(seconds: 60),
+        reason: 'the fifth rung, not the first',
+      );
+
+      timers.last.fire();
+      expect(await future, isTrue);
+    });
+
+    test('a notice for another request does not seed the bound', () async {
+      isolatedRecovery.reportFailure(
+        sessionId: 'session-1',
+        reason: RuntimeFailureReason.providerUnavailable,
+        providerInstanceId: 'provider-1',
+        requestId: 'turn-other',
+        runId: 'run-1',
+        retryAfter: const Duration(seconds: 1),
+        automaticRetryScheduled: true,
+        retryAttempt: 4,
+        retryBudget: 5,
+      );
+      final host = _WakeHost();
+
+      final future = fail(host, attempt: 0);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(isolatedRecovery.activeNotice('session-1')!.retryAttempt, 1);
+      expect(timers.last.duration, const Duration(seconds: 15));
+
+      timers.last.fire();
+      expect(await future, isTrue);
+    });
+
+    test('a usage-window wait keeps its own bound', () async {
+      isolatedRecovery.reportFailure(
+        sessionId: 'session-1',
+        reason: RuntimeFailureReason.rateLimit,
+        providerInstanceId: 'provider-1',
+        requestId: 'turn-1',
+        runId: 'run-1',
+        retryAfter: const Duration(seconds: 1),
+        automaticRetryScheduled: true,
+        retryAttempt: 4,
+        retryBudget: 5,
+        waitKind: RuntimeNotice.waitKindUsageWindowReset,
+      );
+      final host = _WakeHost();
+
+      final future = fail(host, attempt: 0);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      expect(isolatedRecovery.activeNotice('session-1')!.retryAttempt, 1);
+      expect(timers.last.duration, const Duration(seconds: 15));
+
+      timers.last.fire();
+      expect(await future, isTrue);
     });
   });
 }

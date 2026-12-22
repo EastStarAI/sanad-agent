@@ -1,11 +1,15 @@
 import 'package:logging/logging.dart';
+import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/engine/runtime/tool_terminalization_service.dart';
+import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/runtime/pending_steer_send_now_coordinator.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
+import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 
@@ -57,6 +61,92 @@ class BlockedRequestReplacementCoordinator {
        _getPersistedState = getPersistedState,
        _getRecovery = getRecovery,
        _resumeInFlight = resumeInFlight;
+
+  /// Whether this Send replaces a scheduled automatic retry instead of a
+  /// parked owner.
+  ///
+  /// A waiting retry notice owns the next attempt, so it carries counters; a
+  /// usage-window wait keeps its own bound and is never replaced, and a resume
+  /// already in flight owns the turn.
+  bool canReplaceWaitingRetry({required String sessionId}) {
+    if (_resumeInFlight(sessionId)) return false;
+    return _isWaitingRetry(_getRecovery()?.activeNotice(sessionId));
+  }
+
+  static bool _isWaitingRetry(RuntimeNotice? notice) =>
+      notice != null &&
+      notice.status == RuntimeNoticeStatus.waiting &&
+      notice.retryAttempt != null &&
+      notice.waitKind != RuntimeNotice.waitKindUsageWindowReset;
+
+  /// Cancels a waiting automatic retry and its active turn so the new message
+  /// starts at once, exactly as a parked owner is replaced (task 674).
+  ///
+  /// Reuses the Stop interruption and the send-now finalization owners; no
+  /// draft recovery is captured, no `failed_turn` row is written, and no
+  /// queued work is dropped. The caller holds the per-session chain and
+  /// enqueues the new message afterwards.
+  Future<bool> replaceWaitingRetry({required String sessionId}) async {
+    final store = _getPersistedState();
+    final owner = store?.findActiveWorkItem(sessionId);
+    if (store == null || owner == null) return false;
+    if (owner.state != SessionWorkState.waiting &&
+        owner.state != SessionWorkState.resuming) {
+      return false;
+    }
+    final interruption = await _stopCoordinator
+        .interruptActiveTurnUnserialized(sessionId: sessionId);
+    final prepared = interruption.preparedToolTerminals;
+    final dbCoordinator = PendingSteerSendNowCoordinator(
+      state: store.state,
+      pendingInputs: store.pendingInputs,
+      workItems: store.workItems,
+      executionState: store.executionState,
+      attachmentStore:
+          store.attachmentStore ??
+          (getIt.isRegistered<AttachmentStore>()
+              ? getIt<AttachmentStore>()
+              : null),
+    );
+    final finalization = dbCoordinator.finalizeInterruption(
+      sessionId: sessionId,
+      activeWorkItemIds: interruption.activeWorkItemIds,
+      toolWorkItemId: interruption.toolWorkItemId,
+      toolRunId: interruption.toolRunId,
+      toolGeneration: interruption.toolGeneration,
+      checkpointOutputs: prepared.checkpointOutputs,
+      toolHistoryMessages: prepared.historyMessages,
+    );
+    final committedTerminals = ToolTerminalizationService.committedRecords(
+      prepared,
+      finalization?.committedToolCallIds ?? const <String>[],
+    );
+    for (final record in committedTerminals) {
+      _outcomePublisher.toolTerminalCancelled(
+        sessionId: sessionId,
+        record: record,
+        turnId: interruption.turnId,
+        modelStepId: interruption.modelStepId,
+      );
+    }
+    if (interruption.hadWork) {
+      _outcomePublisher.stopped(
+        sessionId: sessionId,
+        runId: interruption.runId,
+        turnId: interruption.turnId,
+        modelStepId: interruption.modelStepId,
+      );
+    }
+    if (finalization != null) {
+      store.executionState.publishCommittedChange(finalization.executionChange);
+    }
+    if (getIt.isRegistered<SessionManager>()) {
+      getIt<SessionManager>().invalidateHistorySnapshot(sessionId);
+    }
+    _turnExecutor.removeActiveRun(sessionId);
+    _busySessions.remove(sessionId);
+    return true;
+  }
 
   /// Whether this Send may settle the parked owner. Pure re-read: the
   /// settlement transaction re-verifies the exact durable fences.

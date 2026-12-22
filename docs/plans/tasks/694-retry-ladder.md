@@ -56,36 +56,36 @@ the existing replacement coordinator.
 
 ### G0 — Task file
 
-- [ ] Write this task file and commit it before any code.
+- [x] Write this task file and commit it before any code.
 
 ### G1 — Ladder policy and counts
 
-- [ ] Red first: delays and the 5-retry limit, no jitter, permanent failure,
+- [x] Red first: delays and the 5-retry limit, no jitter, permanent failure,
       model-unavailable one retry, and the attempt count matching the retries
       received.
-- [ ] Add the pure ladder policy and wire it into the existing recovery
+- [x] Add the pure ladder policy and wire it into the existing recovery
       coordinator budgets, delays and wait.
 
 ### G2 — Restart continuation
 
-- [ ] Red first: a restored waiting notice keeps its `resume_at`, counters and
+- [x] Red first: a restored waiting notice keeps its `resume_at`, counters and
       remaining bound; the next failure continues the bound instead of
       restarting it.
-- [ ] Carry the counters through the resume transition and seed the retry
+- [x] Carry the counters through the resume transition and seed the retry
       loop from the active notice.
 
 ### G3 — New message during the countdown
 
-- [ ] Red first: a normal new message during the countdown replaces the
+- [x] Red first: a normal new message during the countdown replaces the
       waiting request and starts at once; explicit queue stays queued; a
       usage-window wait is not replaced; a late timer does not admit twice.
-- [ ] Extend the existing replacement coordinator and its admission call;
+- [x] Extend the existing replacement coordinator and its admission call;
       reuse the stop interruption and send-now finalization owners.
 
 ### G4 — Documentation, verification and delivery
 
-- [ ] Update `docs/technical/agent_runtime.md` and `docs/llms.txt`.
-- [ ] Focused test files, `agent/test/guards` and `fvm dart analyze` with
+- [x] Update `docs/technical/agent_runtime.md` and `docs/llms.txt`.
+- [x] Focused test files, `agent/test/guards` and `fvm dart analyze` with
       durations.
 - [ ] Merge the latest local `main`, rerun the focused files, move this file
       to `docs/plans/tasks/done/` and commit.

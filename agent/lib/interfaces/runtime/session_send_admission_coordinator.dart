@@ -98,11 +98,23 @@ class SessionSendAdmissionCoordinator {
       if (duplicate != null) return duplicate;
       final owner = store?.findActiveWorkItem(sessionId);
       final notice = store?.findNotice(sessionId);
-      if (_replacement.canSettle(
-        sessionId: sessionId,
-        owner: owner,
-        noticeStatus: notice?.status,
-      )) {
+      // A normal message replaces a scheduled automatic retry: the wait and
+      // the active turn are cancelled and the message starts at once. An
+      // explicit queue intent, a usage-window wait, or a resume in flight keeps
+      // the waiting turn (card 237).
+      var replacedWaitingRetry = false;
+      if (request.deliveryIntent == MessageDeliveryIntent.auto &&
+          _replacement.canReplaceWaitingRetry(sessionId: sessionId)) {
+        replacedWaitingRetry = await _replacement.replaceWaitingRetry(
+          sessionId: sessionId,
+        );
+      }
+      if (!replacedWaitingRetry &&
+          _replacement.canSettle(
+            sessionId: sessionId,
+            owner: owner,
+            noticeStatus: notice?.status,
+          )) {
         final settled = _replacement.settle(
           sessionId: sessionId,
           event: event,
