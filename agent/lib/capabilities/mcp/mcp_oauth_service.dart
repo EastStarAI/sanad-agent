@@ -699,6 +699,7 @@ class McpOAuthService {
       if (response.statusCode == HttpStatus.unauthorized) {
         return _resourceMetadataUri(
           _header(response.headers, 'www-authenticate'),
+          resource,
         );
       }
     } catch (_) {
@@ -722,10 +723,10 @@ class McpOAuthService {
 
   /// The `resource_metadata` parameter of a `WWW-Authenticate` challenge.
   ///
-  /// The quoted and the bare token forms are both accepted, and a value that is
-  /// not an http(s) URL is ignored so a challenge can never move discovery to
-  /// another scheme.
-  Uri? _resourceMetadataUri(String? challenge) {
+  /// The quoted and the bare token forms are both accepted, and only an
+  /// http(s) address trusted for [resource] is used, so a challenge can never
+  /// move discovery to another scheme, or off HTTPS onto plaintext HTTP.
+  Uri? _resourceMetadataUri(String? challenge, Uri resource) {
     if (challenge == null) return null;
     final match = RegExp(
       r'resource_metadata\s*=\s*(?:"([^"]*)"|([^,\s]+))',
@@ -733,7 +734,7 @@ class McpOAuthService {
     ).firstMatch(challenge);
     if (match == null) return null;
     final value = Uri.tryParse((match.group(1) ?? match.group(2) ?? '').trim());
-    return isHttpOAuthUri(value) ? value : null;
+    return isTrustedOAuthEndpoint(value, resource) ? value : null;
   }
 
   /// One response header, matched without regard to case.

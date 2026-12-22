@@ -168,6 +168,36 @@ void main() {
     expect(requested, contains('GET mcp.example/metadata/protected-resource'));
   });
 
+  test('a 401 advertising plaintext metadata off-host is not followed', () async {
+    final requested = <String>[];
+    final service = McpOAuthService(
+      client: MockClient((request) async {
+        requested.add(requestLabel(request));
+        if (request.url.host == 'mcp.example' && request.method == 'POST') {
+          return http.Response('', 401, headers: const {
+            'WWW-Authenticate':
+                'Bearer resource_metadata='
+                '"http://metadata.example/protected-resource"',
+          });
+        }
+        if (request.url.host == 'mcp.example' &&
+            request.url.path == '/.well-known/oauth-authorization-server') {
+          return authorizationServer();
+        }
+        return http.Response('not found', 404);
+      }),
+    );
+    addTearDown(service.dispose);
+
+    final started = await service.start(
+      config: config('https://mcp.example/mcp'),
+    );
+
+    expect(Uri.parse(started['authorization_url'] as String).host, 'auth.example');
+    expect(requested, isNot(contains('GET metadata.example/protected-resource')));
+    expect(requested, contains('GET mcp.example/.well-known/oauth-authorization-server'));
+  });
+
   test('a document that names another resource is refused', () async {
     final service = McpOAuthService(
       client: MockClient((request) async {

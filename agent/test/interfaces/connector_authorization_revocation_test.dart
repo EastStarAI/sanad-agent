@@ -351,6 +351,32 @@ void main() {
     expect(servers.containsKey('github'), isTrue);
   });
 
+  test('deleting a stdio connector removes its own secret argument reference', () async {
+    registerRuntime();
+    await seedConnectedConnector();
+    final secretArgRef = await secrets.put('stdio-secret-arg-value');
+    final configFile = File('${tempDir.path}/mcp_config.json');
+    final seeded =
+        jsonDecode(await configFile.readAsString()) as Map<String, dynamic>;
+    (seeded['mcpServers'] as Map)['local'] = {
+      'command': 'node',
+      'args': ['-e', 'placeholder'],
+      'secretArgs': {'1': secretArgRef},
+      'transport': 'stdio',
+      'authType': 'none',
+    };
+    await configFile.writeAsString(jsonEncode(seeded));
+
+    final deleted = await send(CanonicalEventTypes.deleteMcpServer, {
+      'request_id': 'delete-local',
+      'scope': 'global',
+      'server_name': 'local',
+    });
+
+    expect(deleted['event'], CanonicalEventTypes.mcpServerDeleted);
+    expect(secrets.resolve(secretArgRef), isNull);
+  });
+
   test('cleanup reads workspace documents and never touches a managed '
       'workspace tree', () async {
     registerRuntime();

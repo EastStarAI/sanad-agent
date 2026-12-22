@@ -188,7 +188,7 @@ suffix inserted at the host, and from the resource host root when the protected-
 no server. A protected-resource document whose `resource` names another identifier is refused rather than
 used, so an impersonating document cannot redirect a sign-in. Nothing in that order is keyed on a
 hostname; a provider is reachable when it publishes a document, not because it was named in code.
-A discovered address - authorization-server issuer metadata, the authorization endpoint, the
+A discovered address - protected-resource metadata, authorization-server issuer metadata, the authorization endpoint, the
 token endpoint, or a registration endpoint - is used only when it is HTTPS, or plaintext HTTP on
 the loopback interface (`127.0.0.1` or `localhost`) or on the host of a connector the user typed
 as plaintext HTTP; an HTTPS connector never falls back to HTTP, and an untrusted address is

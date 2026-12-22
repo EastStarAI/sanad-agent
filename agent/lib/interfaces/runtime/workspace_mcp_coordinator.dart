@@ -101,6 +101,7 @@ class WorkspaceMcpCoordinator {
     for (final server in servers) ...[
       if (McpSecretStore.isReference(server.bearerTokenRef))
         server.bearerTokenRef!,
+      ...server.secretArgs.values.where(McpSecretStore.isReference),
       ...server.secretHeaders.values.where(McpSecretStore.isReference),
       ...server.secretEnv.values.where(McpSecretStore.isReference),
       if (McpSecretStore.isReference(server.oauthClientSecretRef))
