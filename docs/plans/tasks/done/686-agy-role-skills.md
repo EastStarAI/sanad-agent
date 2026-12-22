@@ -79,18 +79,18 @@ for a Sanad task.
 
 ## Acceptance Criteria
 
-- [ ] Given a run with `--roles-file` and an `agy` task with `role: writer`, `cards: [5]`, and `--brief`, when the brief ends with the writer block, then the spec is admitted and the card hook receives `--event started --task <id> --role writer --card 5`.
-- [ ] Given the same task with a brief missing the block, then it is refused with the block as one JSON-escaped string and the brief is unchanged.
-- [ ] Given the same task with a role skill installed nowhere the task can see, then it is refused naming the role, the skill, and the searched locations.
-- [ ] Given no `--brief` on a role task, then the refusal still says the brief is not readable.
-- [ ] Given a Sanad task with `home`, then `--home` is still injected and `SANAD_HOME` still exported.
+- [x] Given a run with `--roles-file` and an `agy` task with `role: writer`, `cards: [5]`, and `--brief`, when the brief ends with the writer block, then the spec is admitted and the card hook receives `--event started --task <id> --role writer --card 5`. Proven by `an agy task with a role and a card fires the hook at its attempt start`.
+- [x] Given the same task with a brief missing the block, then it is refused with the block as one JSON-escaped string and the brief is unchanged. Proven by `a relay task reads its --brief for the role check, and its Home only locates skills`.
+- [x] Given the same task with a role skill installed nowhere the task can see, then it is refused naming the role, the skill, and the searched locations. Proven by `a relay task reads its --brief for the role check, and its Home only locates skills`.
+- [x] Given no `--brief` on a role task, then the refusal still says the brief is not readable. Proven by `a relay task reads its --brief for the role check, and its Home only locates skills`.
+- [x] Given a Sanad task with `home`, then `--home` is still injected and `SANAD_HOME` still exported. Proven by the Sanad Home and continuation cases in `supervisor_test.mjs`, rerun by the reviewer.
 
 ## Definition of Done
 
-- [ ] `node --test test/*_test.mjs` from the supervisor skill directory passes.
-- [ ] Bundle tests pass after regeneration.
-- [ ] Every changed reference is updated in the same change.
-- [ ] No live supervisor, queue, or runtime was started, stopped, or signalled.
+- [x] `node --test test/*_test.mjs` from the supervisor skill directory passes. Proven by the writer's full run (238 passed) and the landing queue's supervisor lane.
+- [x] Bundle tests pass after regeneration. Proven by `bundled_skill_manager_test.dart` and `generate_bundled_skills_test.dart` after the review regeneration.
+- [x] Every changed reference is updated in the same change. Proven by the diff of `references/task-specs.md` in the same branch.
+- [x] No live supervisor, queue, or runtime was started, stopped, or signalled. Proven by the writer's and the reviewer's reports.
 
 ## Timing
 
