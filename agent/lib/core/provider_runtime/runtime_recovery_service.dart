@@ -683,16 +683,7 @@ class RuntimeRecoveryService {
     final now = DateTime.now();
     // Only an automatic resume of the same request continues the bound; a
     // manual Retry, a new message or a provider change starts from zero.
-    final previous = _active[sessionId];
-    final previousProvider = previous?.providerInstanceId;
-    final carried =
-        reason == 'auto_resume' &&
-            previous?.retryAttempt != null &&
-            (providerInstanceId == null ||
-                previousProvider == null ||
-                previousProvider == providerInstanceId)
-        ? previous
-        : null;
+    final carried = _active[sessionId].continuedBy(reason, providerInstanceId);
     final resolvedProviderDisplayName =
         providerDisplayName ?? _providerDisplayName(providerInstanceId);
     final notice = RuntimeNotice(

@@ -144,6 +144,23 @@ class RuntimeNotice {
   };
 }
 
+/// Keeps a resumed automatic retry's spent counters on its next notice.
+extension CarriedRetryCounters on RuntimeNotice? {
+  /// The notice a resume continues, or null when it starts a fresh sequence:
+  /// only an automatic resume of the same provider keeps the bound (card 237).
+  RuntimeNotice? continuedBy(String reason, String? providerInstanceId) {
+    final previous = this;
+    if (reason != 'auto_resume' || previous?.retryAttempt == null) return null;
+    final provider = previous!.providerInstanceId;
+    if (providerInstanceId != null &&
+        provider != null &&
+        provider != providerInstanceId) {
+      return null;
+    }
+    return previous;
+  }
+}
+
 /// Recovery lifecycle status (Plan 30 §5.2).
 enum RuntimeNoticeStatus {
   /// Automatic resume at a known time.
