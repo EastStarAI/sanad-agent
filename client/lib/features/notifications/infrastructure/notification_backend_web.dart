@@ -80,9 +80,6 @@ class WebNotificationAdapter implements NotificationPlatformAdapter {
   }
 
   @override
-  Future<void> cancelAll() async {}
-
-  @override
   Future<bool> openSystemSettings() async => false;
 
   @override

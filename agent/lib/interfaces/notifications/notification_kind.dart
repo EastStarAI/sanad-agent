@@ -26,16 +26,6 @@ enum NotificationUrgency {
   /// Stable snake_case token used on the wire and in notification ids.
   final String wireName;
 
-  /// Parses a wire token, falling back to [high] for anything unrecognized
-  /// because a notification is never silently downgraded by bad input.
-  static NotificationUrgency fromWire(Object? value) {
-    final normalized = value?.toString().trim().toLowerCase();
-    for (final urgency in NotificationUrgency.values) {
-      if (urgency.wireName == normalized) return urgency;
-    }
-    return NotificationUrgency.high;
-  }
-
   /// The quieter of two urgencies.
   ///
   /// The enum is declared from loudest to quietest, so the index is the rank and
@@ -102,13 +92,6 @@ final class NotificationKind {
     backgroundTaskDone,
     scheduledResult,
     providerQuota,
-  ];
-
-  /// Every kind this model declares, Agent-owned and Client-owned.
-  static const knownKinds = <NotificationKind>[
-    ...agentKinds,
-    connectionLost,
-    authRequired,
   ];
 
   static final RegExp _tokenPattern = RegExp(r'^[a-z][a-z0-9_]*$');

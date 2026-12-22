@@ -101,8 +101,10 @@ class AppProviders extends StatelessWidget {
               // Agent this Client is attached to. It never travels through the
               // account: no other device's choices change, and the relay only
               // forwards an opaque registration field.
-              publishPreferences: (_) => connectionCoordinator.localSocketService
-                  .publishNotificationPreferences(),
+              publishPreferences: (_) {
+                connectionCoordinator.localSocketService.publishNotificationPreferences();
+                connectionCoordinator.cloudSocketService.publishNotificationPreferences();
+              },
             );
             // The first load is driven by the pipeline, not here: it must run
             // after the platform has initialized, and the bridge is what starts

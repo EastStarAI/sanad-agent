@@ -220,7 +220,7 @@ class PlatformRuntimeBridge {
 
     final origin = _sessionOrigins[sessionId];
     final delivery = _deliveryForOrigin(origin, requestId: requestId);
-    final eventId = EventId.generate();
+    final eventId = NotificationAsk.eventIdFor(sessionId, requestId);
     await _emitRuntimeEvent(
       sessionId: sessionId,
       eventType: CanonicalEventTypes.toolPermissionRequest,

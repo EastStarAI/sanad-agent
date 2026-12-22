@@ -57,6 +57,8 @@ class SocketConnectionController {
   /// only forwards an opaque field it never reads. Nothing here is account-scoped
   /// and nothing is written by another device.
   final Map<String, dynamic>? Function()? _notificationDeclaration;
+  final String? Function()? _notificationLocale;
+  final bool Function()? _notificationCapable;
 
   Timer? _reconnectTimer;
   int _reconnectAttempts = 0;
@@ -103,6 +105,8 @@ class SocketConnectionController {
     Duration Function(int attempt)? localReconnectDelay,
     CloudSocketFactory cloudSocketFactory = socket_io.io,
     Map<String, dynamic>? Function()? notificationDeclaration,
+    String? Function()? notificationLocale,
+    bool Function()? notificationCapable,
     this.onRelayEvent,
     this.onCloudEvent,
     this.onLocalMessage,
@@ -112,6 +116,8 @@ class SocketConnectionController {
        _clientMetadata = clientMetadata,
        _authToken = startToken,
        _notificationDeclaration = notificationDeclaration,
+       _notificationLocale = notificationLocale,
+       _notificationCapable = notificationCapable,
        _transportMode = transportMode,
        _localCredentialProvider =
            localCredentialProvider ??
@@ -129,6 +135,8 @@ class SocketConnectionController {
     bool enabled = true,
     Duration Function(int attempt)? reconnectDelay,
     Map<String, dynamic>? Function()? notificationDeclaration,
+    String? Function()? notificationLocale,
+    bool Function()? notificationCapable,
     RelayEventHandler? onRelayEvent,
     CloudEventHandler? onCloudEvent,
     LocalMessageHandler? onLocalMessage,
@@ -143,6 +151,8 @@ class SocketConnectionController {
       localTransportEnabled: enabled,
       localReconnectDelay: reconnectDelay,
       notificationDeclaration: notificationDeclaration,
+      notificationLocale: notificationLocale,
+      notificationCapable: notificationCapable,
       onRelayEvent: onRelayEvent,
       onCloudEvent: onCloudEvent,
       onLocalMessage: onLocalMessage,
@@ -351,23 +361,7 @@ class SocketConnectionController {
       _setSocketConnected(true);
       _setLifecycleState(SocketLifecycleState.authenticating);
 
-      final authData = {
-        'token': attemptToken,
-        'hardware_id': _hardwareId,
-        'platform': AppPlatform.name,
-        if (_clientInstanceId != null) 'client_instance_id': _clientInstanceId,
-        if (_clientMetadata != null) 'metadata': _clientMetadata.toJson(),
-        // The same display declaration the local registration carries. The
-        // hosted service forwards it to the Agent as part of the client identity
-        // it already relays; it never reads a notification choice.
-        if (_notificationDeclaration?.call() case final declaration?)
-          'notifications': declaration,
-        if (_clientInstanceId != null)
-          'capabilities': const [
-            'account_sessions_v1',
-            'delivery_presence_v1',
-          ],
-      };
+      final authData = _cloudAuthData(attemptToken);
       _logOutgoingSocketEvent('app_authenticate', authData);
       _socket?.emit('app_authenticate', authData);
     });
@@ -462,6 +456,30 @@ class SocketConnectionController {
     _localSocket!.add(jsonEncode(envelope));
   }
 
+  Map<String, dynamic> _cloudAuthData(String? token) {
+    final locale = _notificationLocale?.call();
+    final canNotify = _notificationCapable?.call();
+    return {
+      'token': token,
+      'hardware_id': _hardwareId,
+      'platform': AppPlatform.name,
+      if (_clientInstanceId != null) 'client_instance_id': _clientInstanceId,
+      if (_clientMetadata != null) 'metadata': _clientMetadata.toJson(),
+      if (locale != null && locale.isNotEmpty) 'locale': locale,
+      if (canNotify != null) 'notification_capable': canNotify,
+      // The same display declaration the local registration carries. The
+      // hosted service forwards it to the Agent as part of the client identity
+      // it already relays; it never reads a notification choice.
+      if (_notificationDeclaration?.call() case final declaration?)
+        'notifications': declaration,
+      if (_clientInstanceId != null)
+        'capabilities': const [
+          'account_sessions_v1',
+          'delivery_presence_v1',
+        ],
+    };
+  }
+
   /// The authenticated registration envelope this Client sends to a local Agent.
   ///
   /// Exposed so the notification declaration can be proven without a socket: it
@@ -471,6 +489,8 @@ class SocketConnectionController {
   Map<String, dynamic>? localHelloEnvelope() {
     final instanceId = _clientInstanceId;
     if (instanceId == null) return null;
+    final locale = _notificationLocale?.call();
+    final canNotify = _notificationCapable?.call();
     final declaration = _notificationDeclaration?.call();
     return <String, dynamic>{
       'type': 'client.hello',
@@ -478,6 +498,8 @@ class SocketConnectionController {
       'version': 1,
       'client_instance_id': instanceId,
       if (_clientMetadata != null) 'metadata': _clientMetadata.toJson(),
+      if (locale != null && locale.isNotEmpty) 'locale': locale,
+      if (canNotify != null) 'notification_capable': canNotify,
       if (declaration != null) 'notifications': declaration,
       'capabilities': const [
         'account_sessions_v1',
@@ -487,18 +509,19 @@ class SocketConnectionController {
   }
 
   /// Re-declares this device's notification choices to the Agent it is
-  /// connected to.
-  ///
-  /// The registration is a hello, so a change re-sends it on the same socket and
-  /// the Agent replaces only the facts it is told. A disconnected Client sends
-  /// nothing: the choices are already stored on this device, and the next
-  /// connect registers them. Desktop OS delivery is local, so a change never
-  /// needs the cloud relay, and the cloud route re-declares on its next
-  /// authentication instead of inventing a message the hosted service would have
-  /// to interpret.
+  /// connected to, on either the local socket (`client.hello`) or an active
+  /// cloud socket (`app_authenticate`).
   void publishNotificationPreferences() {
-    if (_localSocket == null) return;
-    _sendLocalHello();
+    if (_localSocket != null) {
+      _sendLocalHello();
+    }
+    if (_socket != null &&
+        isConnected &&
+        _authToken != null) {
+      final authData = _cloudAuthData(_authToken);
+      _logOutgoingSocketEvent('app_authenticate', authData);
+      _socket?.emit('app_authenticate', authData);
+    }
   }
 
   Future<void> _connectLocalWebSocket() async {

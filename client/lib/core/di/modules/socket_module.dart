@@ -54,6 +54,8 @@ class SocketModule {
     required ClientDisplayMetadata clientMetadata,
     String? accessToken,
     Map<String, dynamic>? Function()? notificationDeclaration,
+    String? Function()? notificationLocale,
+    bool Function()? notificationCapable,
   }) {
     return SanadSocketService(
       url: AppConfig.backendUrl,
@@ -62,6 +64,8 @@ class SocketModule {
       clientMetadata: clientMetadata,
       startToken: accessToken,
       notificationDeclaration: notificationDeclaration,
+      notificationLocale: notificationLocale,
+      notificationCapable: notificationCapable,
     );
   }
 
@@ -70,6 +74,8 @@ class SocketModule {
     required String clientInstanceId,
     required ClientDisplayMetadata clientMetadata,
     Map<String, dynamic>? Function()? notificationDeclaration,
+    String? Function()? notificationLocale,
+    bool Function()? notificationCapable,
   }) {
     return SanadSocketService.local(
       url: AppConfig.localGatewayUrl,
@@ -79,6 +85,8 @@ class SocketModule {
       credentialProvider: const LocalGatewayCredentialProvider(),
       enabled: AppPlatform.isDesktop,
       notificationDeclaration: notificationDeclaration,
+      notificationLocale: notificationLocale,
+      notificationCapable: notificationCapable,
     );
   }
 }

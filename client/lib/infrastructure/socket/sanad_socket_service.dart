@@ -86,6 +86,8 @@ class SanadSocketService implements ISocketService, ISocketGateway {
     SocketCommandTransport? commandTransport,
     HostedMediaRelayClient? mediaRelayClient,
     Map<String, dynamic>? Function()? notificationDeclaration,
+    String? Function()? notificationLocale,
+    bool Function()? notificationCapable,
   }) : _hardwareId = hardwareId {
     _connectionController = connectionController ??
         SocketConnectionController(
@@ -100,6 +102,8 @@ class SanadSocketService implements ISocketService, ISocketGateway {
           localReconnectDelay: localReconnectDelay,
           cloudSocketFactory: cloudSocketFactory,
           notificationDeclaration: notificationDeclaration,
+          notificationLocale: notificationLocale,
+          notificationCapable: notificationCapable,
         );
 
     _mediaRelayClient = mediaRelayClient ??
@@ -123,6 +127,8 @@ class SanadSocketService implements ISocketService, ISocketGateway {
     bool enabled = true,
     Duration Function(int attempt)? reconnectDelay,
     Map<String, dynamic>? Function()? notificationDeclaration,
+    String? Function()? notificationLocale,
+    bool Function()? notificationCapable,
   }) {
     return SanadSocketService(
       url: url,
@@ -134,6 +140,8 @@ class SanadSocketService implements ISocketService, ISocketGateway {
       localTransportEnabled: enabled,
       localReconnectDelay: reconnectDelay,
       notificationDeclaration: notificationDeclaration,
+      notificationLocale: notificationLocale,
+      notificationCapable: notificationCapable,
     );
   }
 

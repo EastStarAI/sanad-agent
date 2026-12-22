@@ -9,7 +9,7 @@ NotificationPayload _payload({
   String? categoryHint,
 }) {
   return NotificationPayload.fromEvent(<String, dynamic>{
-    'event': 'notification',
+    'event': 'notification.dispatch',
     'event_id': 'evt-1',
     'session_id': 's1',
     'payload': <String, dynamic>{

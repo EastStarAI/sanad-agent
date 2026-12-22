@@ -7,8 +7,6 @@
 /// output, no tool schema, no workspace path, and no credential.
 library;
 
-import 'dart:convert';
-
 import '../../core/secrets_redactor.dart';
 import '../platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'notification_ask.dart';
@@ -279,7 +277,4 @@ class NotificationPayloadComposer {
   }
 
   static String _timestamp(DateTime value) => value.toUtc().toIso8601String();
-
-  /// Serializes a composed instruction for a transport payload.
-  String encode(Map<String, dynamic> payload) => jsonEncode(payload);
 }

@@ -6,7 +6,7 @@ import 'package:sanad_client/features/notifications/domain/models/notification_p
 import 'package:sanad_client/features/notifications/domain/models/notification_urgency.dart';
 
 Map<String, dynamic> _event({
-  String name = 'notification',
+  String name = 'notification.dispatch',
   String? eventId = 'evt-1',
   String sessionId = 's1',
   String? requestId = 'r1',
@@ -56,24 +56,61 @@ void main() {
       expect(payload.notificationId, NotificationCollapseKey.notificationId(payload.collapseKey));
     });
 
-    test('accepts the dispatch alias and a nested notification block', () {
-      final payload = NotificationPayload.fromEvent(<String, dynamic>{
+    test('accepts notification.dispatch and rejects legacy aliases', () {
+      // Exact payload shape produced by Agent NotificationPayloadComposer.composeDispatch
+      // wrapped in the canonical device_event envelope (docs §7.1).
+      final agentSample = <String, dynamic>{
         'type': 'device_event',
-        'event': 'notification_dispatch',
-        'event_id': 'evt-2',
+        'event': 'notification.dispatch',
+        'event_id': 'env-step-2',
+        'session_id': 's9',
+        'device_id': 'device-cloud',
+        'hardware_id': 'hw-1',
         'payload': <String, dynamic>{
+          'protocol': 'sanad.notification',
+          'version': 1,
+          'session_id': 's9',
           'notification': <String, dynamic>{
-            'kind': 'user_question',
+            'instruction': 'dispatch',
+            'step': 'escalation',
+            'event_id': 'ask-identity-1',
+            'request_id': 'r9',
+            'kind': 'permission_request',
+            'urgency': 'high',
+            'target': <String, dynamic>{'scope': 'account'},
+            'locale': 'en',
+            'title': 'Fix the build',
+            'body': 'Approval needed: shell_execute: git status',
+            'actions': <Map<String, dynamic>>[
+              <String, dynamic>{'id': 'allow_once', 'label': 'Allow once'},
+              <String, dynamic>{'id': 'deny', 'label': 'Deny'},
+            ],
             'deep_link': <String, dynamic>{'session_id': 's9', 'request_id': 'r9'},
+            'collapse_key': 's9:permission_request',
+            'created_at': '2026-12-22T15:00:00.000Z',
+            'expires_at': '2026-12-22T15:30:00.000Z',
+            'platform_hints': <String, dynamic>{
+              'android_channel_id': 'sanad_permission_request_high',
+              'ios_category': 'SANAD_PERMISSION_REQUEST',
+              'thread_id': 's9',
+            },
           },
         },
-      });
+      };
 
+      final payload = NotificationPayload.fromEvent(agentSample);
       expect(payload, isNotNull);
-      expect(payload!.kind, NotificationKind.userQuestion);
+      expect(payload!.eventId, 'ask-identity-1',
+          reason: 'B2: notification identity must come from payload.notification.event_id');
+      expect(payload.kind, NotificationKind.permissionRequest);
       expect(payload.sessionId, 's9');
       expect(payload.requestId, 'r9');
-      expect(payload.urgency, NotificationUrgency.defaultUrgency);
+      expect(payload.urgency, NotificationUrgency.high);
+      expect(payload.androidChannelId, 'sanad_permission_request_high');
+      expect(payload.iosCategory, 'SANAD_PERMISSION_REQUEST');
+
+      expect(NotificationPayload.fromEvent(_event(name: 'notification')), isNull);
+      expect(NotificationPayload.fromEvent(_event(name: 'notification_dispatch')), isNull);
     });
 
     test('ignores unrelated events', () {
@@ -98,7 +135,7 @@ void main() {
     test('rejects a notification with no session identity', () {
       expect(
         NotificationPayload.fromEvent(<String, dynamic>{
-          'event': 'notification',
+          'event': 'notification.dispatch',
           'event_id': 'evt-4',
           'payload': <String, dynamic>{'kind': 'completed'},
         }),
@@ -108,7 +145,7 @@ void main() {
 
     test('takes the session from the envelope when the deep link omits it', () {
       final payload = NotificationPayload.fromEvent(<String, dynamic>{
-        'event': 'notification',
+        'event': 'notification.dispatch',
         'event_id': 'evt-5',
         'session_id': 'envelope-session',
         'payload': <String, dynamic>{'kind': 'blocked'},

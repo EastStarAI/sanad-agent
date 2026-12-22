@@ -51,7 +51,7 @@ Map<String, dynamic> _ask({
 }) {
   return <String, dynamic>{
     'type': 'device_event',
-    'event': 'notification_dispatch',
+    'event': 'notification.dispatch',
     'event_id': eventId,
     'payload': <String, dynamic>{
       'notification': <String, dynamic>{

@@ -234,6 +234,12 @@ class NotificationService {
       await _withdrawAsk(resolvedSessionId);
     }
 
+    if (event['event'] == NotificationPayload.withdrawEventName) {
+      final sessionId = _withdrawSessionId(event);
+      if (sessionId != null) await _withdrawAsk(sessionId);
+      return null;
+    }
+
     final payload = NotificationPayload.fromEvent(event);
     if (payload == null) return null;
 
@@ -385,7 +391,7 @@ class NotificationService {
   }) {
     _testSequence += 1;
     return <String, dynamic>{
-      'event': 'notification',
+      'event': 'notification.dispatch',
       'event_id': 'test-${at.microsecondsSinceEpoch}-$_testSequence',
       'payload': <String, dynamic>{
         'kind': testNotificationKind.wire,
@@ -400,6 +406,22 @@ class NotificationService {
         'expires_at': at.toUtc().add(testLifetime).toIso8601String(),
       },
     };
+  }
+
+  static String? _withdrawSessionId(Map<String, dynamic> event) {
+    final direct = event['session_id']?.toString().trim();
+    if (direct != null && direct.isNotEmpty) return direct;
+    final payload = event['payload'];
+    if (payload is Map) {
+      final nestedSession = payload['session_id']?.toString().trim();
+      if (nestedSession != null && nestedSession.isNotEmpty) return nestedSession;
+      final block = payload['notification'];
+      if (block is Map && block['deep_link'] is Map) {
+        final deep = (block['deep_link'] as Map)['session_id']?.toString().trim();
+        if (deep != null && deep.isNotEmpty) return deep;
+      }
+    }
+    return null;
   }
 
   /// Withdraws every ask notification of [sessionId] once the ask is resolved.

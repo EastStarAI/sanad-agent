@@ -73,9 +73,6 @@ class ClientInstanceProfiles {
   /// so [forget] can tell "this socket is gone" from "this instance is gone".
   final Map<String, Set<Object>> _connections = {};
 
-  /// Number of remembered instances.
-  int get length => _profiles.length;
-
   /// Reads a locale, notification capability, and this device's notification
   /// choices from an authenticated `client.hello` envelope and registers them
   /// for [connectionKey].
@@ -219,13 +216,6 @@ class ClientInstanceProfiles {
     if (holders != null && holders.isNotEmpty) return;
     _connections.remove(normalizedId);
     _profiles.remove(normalizedId);
-  }
-
-  /// Drops every registration, for every connection. Used when identity changes
-  /// or the runtime stops.
-  void clear() {
-    _profiles.clear();
-    _connections.clear();
   }
 
   static String? _normalize(String? value) {

@@ -94,7 +94,7 @@ class WebNotificationRuntime {
     if (container == null) {
       throw StateError('This browser has no Service Worker support.');
     }
-    final base = Uri.parse(web.window.location.href);
+    final base = Uri.parse(web.document.baseURI);
     final scope = base.path.endsWith('/') ? base.path : '${base.path}/';
     final scriptUrl = base.resolve('sw.js').toString();
     try {
@@ -110,7 +110,7 @@ class WebNotificationRuntime {
     final container = _container;
     if (container == null) return null;
     try {
-      final registration = await container.getRegistration(web.window.location.href).toDart.timeout(_workerTimeout);
+      final registration = await container.getRegistration(web.document.baseURI).toDart.timeout(_workerTimeout);
       if (registration != null) return registration;
     } catch (error) {
       _logger.fine('could not read the worker registration: ${error.runtimeType}');

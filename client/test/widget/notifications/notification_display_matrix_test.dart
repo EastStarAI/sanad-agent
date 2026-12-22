@@ -72,8 +72,6 @@ class _FakeAdapter implements NotificationPlatformAdapter {
     return true;
   }
 
-  @override
-  Future<void> cancelAll() async {}
 
   @override
   Future<bool> openSystemSettings() async => false;
@@ -108,7 +106,7 @@ Map<String, dynamic> _ask({
   String eventId = 'evt-1',
   String sessionId = 's1',
   String requestId = 'r1',
-  String? name = 'notification',
+  String? name = 'notification.dispatch',
   String kind = 'permission_request',
 }) {
   return <String, dynamic>{
@@ -391,6 +389,35 @@ void main() {
         'session_id': 's1',
         'request_id': 'r1',
         'payload': <String, dynamic>{'request_id': 'r1', 'session_id': 's1'},
+      });
+
+      expect(adapter.cancelled, <int>[presentedId]);
+    });
+
+    testWidgets('withdraws an ask notification on canonical notification.withdraw', (tester) async {
+      await mount(tester);
+      await service.handleEvent(_permissionRequest());
+      final decision = await service.handleEvent(_ask());
+      expect(decision!.outcome.name, 'display');
+      final presentedId = adapter.shown.single.id;
+
+      await service.handleEvent(<String, dynamic>{
+        'type': 'device_event',
+        'event': 'notification.withdraw',
+        'event_id': 'evt-withdraw',
+        'session_id': 's1',
+        'payload': <String, dynamic>{
+          'protocol': 'sanad.notification',
+          'version': 1,
+          'session_id': 's1',
+          'notification': <String, dynamic>{
+            'instruction': 'withdraw',
+            'event_id': 'ask-1',
+            'request_id': 'r1',
+            'kind': 'permission_request',
+            'reason': 'resolved',
+          },
+        },
       });
 
       expect(adapter.cancelled, <int>[presentedId]);

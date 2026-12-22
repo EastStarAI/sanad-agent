@@ -2508,6 +2508,7 @@
   "notificationsUrgencyBannerOnlyHint": "Banner without sound",
   "notificationsUrgencyOff": "Off",
   "notificationsUrgencyBlockedByPermission": "Blocked by system permission",
+  "notificationsUrgencyNotAskedYet": "Not asked for system permission yet",
   "notificationsUrgencyNoService": "No notification service on this system",
   "notificationsEnable": "Enable notifications",
   "notificationsOpenSettings": "Open system settings",

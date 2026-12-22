@@ -49,9 +49,6 @@ class UnsupportedNotificationAdapter implements NotificationPlatformAdapter {
   Future<bool> cancel(int notificationId) async => false;
 
   @override
-  Future<void> cancelAll() async {}
-
-  @override
   Future<bool> openSystemSettings() async => false;
 
   @override

@@ -78,8 +78,6 @@ class _ColdStartAdapter implements NotificationPlatformAdapter {
   @override
   Future<bool> cancel(int notificationId) async => true;
 
-  @override
-  Future<void> cancelAll() async {}
 
   @override
   Future<bool> openSystemSettings() async => false;
@@ -99,7 +97,7 @@ final NotificationCopy _copy = NotificationCopy(
 /// The canonical Agent envelope for a completed run.
 Map<String, dynamic> _completedRun({String eventId = 'evt-completed'}) => <String, dynamic>{
       'type': 'device_event',
-      'event': 'notification',
+      'event': 'notification.dispatch',
       'event_id': eventId,
       'session_id': 's1',
       'payload': <String, dynamic>{

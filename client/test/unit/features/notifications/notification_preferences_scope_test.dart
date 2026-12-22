@@ -56,8 +56,6 @@ class _FakeAdapter implements NotificationPlatformAdapter {
   @override
   Future<bool> cancel(int notificationId) async => true;
 
-  @override
-  Future<void> cancelAll() async {}
 
   @override
   Future<bool> openSystemSettings() async => true;
@@ -375,7 +373,6 @@ void main() {
         await cubit.sendTestNotification();
         expect(cubit.state.testOutcome, expected[attempt]);
       }
-      expect(cubit.state.testSequence, outcomes.length);
       expect(cubit.state.sendingTest, isFalse);
     });
 

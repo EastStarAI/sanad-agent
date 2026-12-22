@@ -205,6 +205,10 @@ the in-page experience authoritative when the tab is open.
 5. Offline cold start is still unsupported, unchanged from Flutter 3.47's
    self-unregistering worker. If it becomes a requirement, it needs its own
    versioned app-shell cache task.
+6. **Fallback registration base:** `WebNotificationRuntime` now registers and
+   looks up `sw.js` against `web.document.baseURI` instead of
+   `web.window.location.href`, so nested path-strategy routes do not request a
+   relative `/route/sw.js`.
 
 ## Definition of Done
 

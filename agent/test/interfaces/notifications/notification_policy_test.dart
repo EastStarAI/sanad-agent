@@ -66,13 +66,6 @@ void main() {
       expect(NotificationKind.tryParse('not a token'), isNull);
       expect(() => NotificationKind('Not-A-Token'), throwsArgumentError);
     });
-
-    test('urgency parses its wire token and never downgrades bad input', () {
-      expect(NotificationUrgency.fromWire('high'), NotificationUrgency.high);
-      expect(NotificationUrgency.fromWire('low'), NotificationUrgency.low);
-      expect(NotificationUrgency.fromWire('urgent'), NotificationUrgency.high);
-      expect(NotificationUrgency.fromWire(null), NotificationUrgency.high);
-    });
   });
 
   group('origin-first delivery policy', () {

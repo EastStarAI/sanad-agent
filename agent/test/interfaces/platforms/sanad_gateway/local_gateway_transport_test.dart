@@ -1084,7 +1084,7 @@ void main() {
       await socket.close();
       await localRemoval;
       // A disconnected instance keeps no display facts in memory.
-      expect(clientProfiles.length, 0);
+      expect(clientProfiles.profileFor(instanceId), isNull);
     },
   );
 

@@ -58,8 +58,6 @@ class _FakeAdapter implements NotificationPlatformAdapter {
     return true;
   }
 
-  @override
-  Future<void> cancelAll() async {}
 
   @override
   Future<bool> openSystemSettings() async => false;
@@ -124,7 +122,7 @@ Map<String, dynamic> _notification({
   String? expiresAt,
 }) {
   return <String, dynamic>{
-    'event': 'notification',
+    'event': 'notification.dispatch',
     'event_id': eventId,
     'session_id': sessionId,
     'payload': <String, dynamic>{

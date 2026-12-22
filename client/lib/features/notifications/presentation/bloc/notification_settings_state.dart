@@ -43,7 +43,6 @@ class NotificationSettingsState extends Equatable {
     this.testSenderAttached = false,
     this.testKind,
     this.testOutcome,
-    this.testSequence = 0,
   });
 
   final bool loading;
@@ -86,10 +85,6 @@ class NotificationSettingsState extends Equatable {
 
   /// The outcome of the last test notification, for the result line.
   final NotificationTestOutcome? testOutcome;
-
-  /// Bumped on every test attempt, so pressing the button twice with the same
-  /// result still re-renders the answer instead of looking ignored.
-  final int testSequence;
 
   /// The OS has not been asked yet, so Settings offers the ask instead of
   /// claiming a refusal.
@@ -135,7 +130,6 @@ class NotificationSettingsState extends Equatable {
     NotificationKind? testKind,
     NotificationTestOutcome? testOutcome,
     bool clearTestOutcome = false,
-    int? testSequence,
   }) {
     return NotificationSettingsState(
       loading: loading ?? this.loading,
@@ -150,7 +144,6 @@ class NotificationSettingsState extends Equatable {
       testSenderAttached: testSenderAttached ?? this.testSenderAttached,
       testKind: testKind ?? this.testKind,
       testOutcome: clearTestOutcome ? null : (testOutcome ?? this.testOutcome),
-      testSequence: testSequence ?? this.testSequence,
     );
   }
 
@@ -168,6 +161,5 @@ class NotificationSettingsState extends Equatable {
     testSenderAttached,
     testKind,
     testOutcome,
-    testSequence,
   ];
 }

@@ -21,6 +21,7 @@ import '../platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'client_instance_profiles.dart';
 import 'notification_ask.dart';
 import 'notification_copy.dart';
+import 'notification_kind.dart';
 import 'notification_payload.dart';
 import 'notification_policy.dart';
 import 'notification_presence.dart';
@@ -158,15 +159,38 @@ class NotificationDispatcher {
   }
 
   /// Cancels the timer and withdraws the notification after a resolution.
+  ///
+  /// When the ask is unknown (for example after an Agent restart), a withdrawal
+  /// is still published using the deterministic id from
+  /// [NotificationAsk.eventIdFor] unless the key was already retired here.
   void onAskResolved({
     required String sessionId,
     required String requestId,
     required String reason,
+    NotificationKind kind = NotificationKind.permissionRequest,
   }) {
     final key = _key(sessionId, requestId);
+    final alreadyRetired = _retired.containsKey(key);
     final pending = _pending.remove(key);
     _retire(key);
-    if (pending == null) return;
+    if (pending == null) {
+      if (alreadyRetired) return;
+      _publishWithdraw(
+        _PendingAsk(
+          ask: NotificationAsk(
+            sessionId: sessionId,
+            requestId: requestId,
+            eventId: NotificationAsk.eventIdFor(sessionId, requestId),
+            kind: kind,
+            excerpt: '',
+          ),
+          locale: NotificationLocale.fallback,
+          accountWide: true,
+        ),
+        reason,
+      );
+      return;
+    }
     pending.timer?.cancel();
     pending.timer = null;
     _publishWithdraw(pending, reason);

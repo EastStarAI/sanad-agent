@@ -541,16 +541,6 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
   }
 
   @override
-  Future<void> cancelAll() async {
-    if (!isSupported || !_initialized) return;
-    try {
-      await _plugin.cancelAll();
-    } catch (error) {
-      _lastFailure = error.toString();
-    }
-  }
-
-  @override
   Future<bool> openSystemSettings() async {
     if (AppPlatform.isIOS) {
       try {

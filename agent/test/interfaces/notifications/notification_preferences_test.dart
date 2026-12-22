@@ -24,8 +24,7 @@ void main() {
       });
 
       expect(parsed, isNotNull);
-      expect(parsed!.isProductDefault, isTrue);
-      expect(parsed.allowsKind(NotificationKind.permissionRequest), isTrue);
+      expect(parsed!.allowsKind(NotificationKind.permissionRequest), isTrue);
     });
 
     test('a muted kind and a lowered kind are read as written', () {
@@ -37,7 +36,6 @@ void main() {
       expect(parsed.allowsKind(NotificationKind.completed), isFalse);
       expect(parsed.allowsKind(NotificationKind.failed), isTrue);
       expect(parsed.ceilingFor(NotificationKind.failed), NotificationUrgency.normal);
-      expect(parsed.isProductDefault, isFalse);
     });
 
     test('the global switch mutes every kind', () {
@@ -158,11 +156,6 @@ void main() {
         'completed': 'off',
         'failed': 'normal',
       });
-    });
-
-    test('a declaration for a muted kind is not a product default', () {
-      expect(quietenedThenMuted.isProductDefault, isFalse);
-      expect(mutedThenQuietened.isProductDefault, isFalse);
     });
   });
 

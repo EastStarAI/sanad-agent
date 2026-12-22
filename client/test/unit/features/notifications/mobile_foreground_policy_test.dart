@@ -10,7 +10,7 @@ NotificationPayload _payload({
   NotificationKind kind = NotificationKind.permissionRequest,
 }) {
   return NotificationPayload.fromEvent(<String, dynamic>{
-    'event': 'notification',
+    'event': 'notification.dispatch',
     'event_id': 'evt-1',
     'session_id': sessionId,
     'payload': <String, dynamic>{

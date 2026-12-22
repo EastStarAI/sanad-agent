@@ -387,11 +387,12 @@ means it was not executed here, with the reason and the owner.
    registered instance or a recipient-side application of its own stored choice.
    `174c`, `174d`, and `174e` own that decision; the desktop route already
    applies the choice in the Client before display.
-2. **Cloud registration of the declaration.** The Client writes `notifications`
-   into the cloud `app_authenticate` identity, but the hosted service must carry
-   it through to the Agent as part of the client identity it already relays.
-   Until it does, a cloud-only Client re-declares on its next authentication and
-   the Agent applies the product default in between. Owner: `174e`.
+2. **Cloud registration of the declaration.** The Client writes `locale`,
+   `notification_capable`, and `notifications` into both `client.hello` and
+   cloud `app_authenticate`, and re-emits `app_authenticate` when a preference
+   changes while the cloud socket is ready (no reconnect needed). The hosted
+   service must forward those fields to the Agent as part of the client
+   identity it relays. Owner: `174e`.
 3. **Live per-platform passes.** macOS, Windows, Android, iOS, and browser rows
    remain `[!]` with the owners named in the matrix.
 4. **`graphify update .` unexecuted.** No Graphify CLI and no index on this host,

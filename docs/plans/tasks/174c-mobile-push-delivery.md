@@ -335,14 +335,18 @@ Run from the repository root with `fvm` on `PATH`:
    and a `FirebaseMessagingService` that calls `SanadPushBridge.onToken`,
    `onDisplay`, and `onInteraction`. Until then Android registers no token and the
    Client reports no registered device, which is the honest state of the build.
-2. **iOS App ID Push capability and signing profile.** The entitlement is in the
-   repository; the Apple App ID must enable Push Notifications before a signed
-   build with that key can be produced, otherwise the TestFlight export fails at
-   signing time. Reversible: removing the entitlement disables iOS push and leaves
-   the rest of the app unchanged.
-3. **Relay side of `174e`.** `push.register_token` / `push.revoke_token` and the
+2. **iOS App ID Push capability and signing profile.** `aps-environment` was
+   temporarily removed from `client/ios/Runner/Runner.entitlements` so store
+   and TestFlight builds can be signed before the Apple App ID enables Push
+   Notifications and regenerates its provisioning profile. Re-add
+   `<key>aps-environment</key><string>development</string>` as part of the iOS
+   phone-push setup step.
+3. **Android `compileSdk 37`.** `flutter_local_notifications` `23.0.1` requires
+   `compileSdk = 37` (the Flutter default is 36). The Android release build host
+   must have Android SDK Platform 37 installed.
+4. **Relay side of `174e`.** `push.register_token` / `push.revoke_token` and the
    provider payload shape are specified in §7.11; the hosted service must
    implement them before any device case can be exercised.
-4. **iOS `remote-notification` background mode** is deliberately not enabled: the
+5. **iOS `remote-notification` background mode** is deliberately not enabled: the
    relay sends a display payload, so background and terminated presentation need
    no background mode, and adding one would change the app's review posture.

@@ -25,7 +25,11 @@ import 'package:test/test.dart';
 /// Client strings. Every entry leaving this set must be matched by the same
 /// key and the same placeholders in `client/lib/l10n/app_en.arb`, and the list
 /// must shrink to empty when `174f` lands.
-const Set<String> _expectedMissingClientKeys = <String>{};
+const Set<String> _expectedMissingClientKeys = <String>{
+  // Removed from Client ARBs in review commit 5194638b; Client opens the
+  // session for user_question instead of rendering an inline Answer button.
+  'notificationActionAnswer',
+};
 
 /// Notification copy keys the Client owns for kinds the Agent never copies.
 ///
@@ -208,7 +212,6 @@ void main() {
       expect(NotificationLocale.tryParse('EN'), NotificationLocale.english);
       expect(NotificationLocale.tryParse('fr'), isNull);
       expect(NotificationLocale.tryParse(null), isNull);
-      expect(NotificationLocale.resolve('fr'), NotificationLocale.fallback);
     });
   });
 }

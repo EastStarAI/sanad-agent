@@ -295,7 +295,11 @@ class _KindRow extends StatelessWidget {
     // Nothing reaches the OS without permission, so the row reports the block
     // instead of a banner-and-sound claim the pipeline would refuse to honour.
     if (state.unavailable) return l10n.notificationsUrgencyNoService;
-    if (!state.permission.canDisplay) return l10n.notificationsUrgencyBlockedByPermission;
+    if (!state.permission.canDisplay) {
+      return state.permission == NotificationPermissionStatus.unknown
+          ? l10n.notificationsUrgencyNotAskedYet
+          : l10n.notificationsUrgencyBlockedByPermission;
+    }
     return ceiling.isInterruptive
         ? l10n.notificationsUrgencyAlertHint
         : l10n.notificationsUrgencyBannerOnlyHint;

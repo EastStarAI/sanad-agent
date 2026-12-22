@@ -67,8 +67,6 @@ class _LaunchAdapter implements NotificationPlatformAdapter {
   @override
   Future<bool> cancel(int notificationId) async => true;
 
-  @override
-  Future<void> cancelAll() async {}
 
   @override
   Future<bool> openSystemSettings() async => false;
@@ -248,7 +246,7 @@ void main() {
       });
       await service.handleEvent(<String, dynamic>{
         'type': 'device_event',
-        'event': 'notification',
+        'event': 'notification.dispatch',
         'event_id': 'evt-1',
         'session_id': 's1',
         'request_id': 'r1',

@@ -199,6 +199,8 @@ Future<void> configureDependencies({
         clientMetadata: getIt<ClientDisplayMetadata>(),
         accessToken: getIt<AuthService>().accessToken,
         notificationDeclaration: _notificationDeclarationProvider,
+        notificationLocale: _notificationLocaleProvider,
+        notificationCapable: _notificationCapableProvider,
       ),
       instanceName: 'cloudSocketService',
     );
@@ -213,6 +215,8 @@ Future<void> configureDependencies({
         clientInstanceId: getIt<String>(instanceName: 'clientInstanceId'),
         clientMetadata: getIt<ClientDisplayMetadata>(),
         notificationDeclaration: _notificationDeclarationProvider,
+        notificationLocale: _notificationLocaleProvider,
+        notificationCapable: _notificationCapableProvider,
       ),
       instanceName: 'localSocketService',
     );
@@ -671,3 +675,9 @@ Future<void> configureDependencies({
 /// carried by the next hello without the socket holding a copy of its own.
 Map<String, dynamic> _notificationDeclarationProvider() =>
     getIt<NotificationPreferencesStore>().read().toAgentDeclaration();
+
+String? _notificationLocaleProvider() =>
+    getIt<SharedPreferences>().getString('app_locale');
+
+bool _notificationCapableProvider() =>
+    getIt<NotificationPlatformAdapter>().isSupported;

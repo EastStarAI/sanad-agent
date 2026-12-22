@@ -499,5 +499,36 @@ void main() {
       expect(harness.dispatches, hasLength(1));
       expect(harness.notificationOf(harness.dispatches.single)['urgency'], 'high');
     });
+
+    test('a restarted dispatcher still withdraws an unresolved ask by derived id', () {
+      final before = _Harness();
+      final ask = NotificationAsk.fromSuspension(
+        sessionId: 'session-1',
+        requestId: 'request-restart',
+        eventId: NotificationAsk.eventIdFor('session-1', 'request-restart'),
+        kind: NotificationKind.permissionRequest,
+        payload: const {'tool_name': 'shell_execute'},
+      );
+      before.dispatcher.onAskCreated(ask: ask, origin: _Harness.origin);
+      final dispatchedEventId = before.notificationOf(before.dispatches.single)['event_id'];
+
+      final afterRestart = _Harness();
+      afterRestart.dispatcher.onAskResolved(
+        sessionId: 'session-1',
+        requestId: 'request-restart',
+        reason: NotificationWithdrawReason.resolved,
+      );
+      afterRestart.dispatcher.onAskResolved(
+        sessionId: 'session-1',
+        requestId: 'request-restart',
+        reason: NotificationWithdrawReason.alreadyResolved,
+      );
+
+      expect(afterRestart.withdrawals, hasLength(1));
+      final withdrawn = afterRestart.notificationOf(afterRestart.withdrawals.single);
+      expect(withdrawn['event_id'], dispatchedEventId);
+      expect(withdrawn['request_id'], 'request-restart');
+      expect(withdrawn['reason'], NotificationWithdrawReason.resolved);
+    });
   });
 }

@@ -12,7 +12,7 @@ Map<String, dynamic> _envelope({
   String? expiresAt,
 }) {
   return <String, dynamic>{
-    'event': 'notification',
+    'event': 'notification.dispatch',
     'event_id': eventId,
     'session_id': sessionId,
     'request_id': requestId,
@@ -65,7 +65,7 @@ void main() {
       expect(payload.requestId, 'r9');
       expect(payload.actions.length, 2);
       // The canonical event it rebuilds is one the socket parser accepts.
-      expect(message.canonicalEvent?['event'], 'notification');
+      expect(message.canonicalEvent?['event'], 'notification.dispatch');
     });
 
     test('drops a message with no kind or no session identity', () {

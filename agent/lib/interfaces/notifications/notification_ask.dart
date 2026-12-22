@@ -12,6 +12,10 @@
 /// leaves the device crosses the same existing secret-redaction path.
 library;
 
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+
 import 'notification_kind.dart';
 
 /// One unresolved ask, reduced to what a notification is allowed to carry.
@@ -46,6 +50,17 @@ final class NotificationAsk {
 
   /// Overrides the kind's default urgency when a caller has a reason to.
   final NotificationUrgency? urgency;
+
+  /// Canonical, restart-safe notification identity derived from `(sessionId, requestId)`.
+  ///
+  /// Deriving the id from the ask lets a post-restart resolution withdraw the
+  /// notification without keeping an in-memory map of every live ask.
+  static String eventIdFor(String sessionId, String requestId) {
+    final digest = sha256.convert(
+      utf8.encode('sanad.notification\u0000$sessionId\u0000$requestId'),
+    );
+    return 'notif_${digest.toString().substring(0, 32)}';
+  }
 
   /// The urgency this ask is dispatched with.
   NotificationUrgency get effectiveUrgency => urgency ?? kind.defaultUrgency;

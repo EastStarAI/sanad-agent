@@ -80,7 +80,7 @@ void main() {
         profiles.registerFromHello(const {'client_instance_id': '  '}),
         isNull,
       );
-      expect(profiles.length, 0);
+      expect(profiles.profileFor('  '), isNull);
     });
   });
 
@@ -167,9 +167,6 @@ void main() {
 
       profiles.forget(_instance);
       expect(profiles.localeFor(_instance), NotificationLocale.arabic);
-
-      profiles.clear();
-      expect(profiles.localeFor(_instance), NotificationLocale.fallback);
     });
   });
 
@@ -182,7 +179,6 @@ void main() {
       );
     }
 
-    expect(profiles.length, 2);
     expect(
       profiles.localeFor('00000000-0000-4000-8000-000000000000'),
       NotificationLocale.fallback,

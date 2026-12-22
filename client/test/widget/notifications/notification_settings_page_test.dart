@@ -62,8 +62,6 @@ class _FakeAdapter implements NotificationPlatformAdapter {
   @override
   Future<bool> cancel(int notificationId) async => true;
 
-  @override
-  Future<void> cancelAll() async {}
 
   @override
   Future<bool> openSystemSettings() async => true;
@@ -109,7 +107,18 @@ void main() {
     await tester.pumpWidget(_wrap(cubit, const NotificationsPage()));
     await tester.pumpAndSettle();
 
+    final l10n = lookupAppLocalizations(const Locale('en'));
     expect(find.byKey(const ValueKey('notification_permission_request_btn')), findsOneWidget);
+    expect(
+      find.text(l10n.notificationsUrgencyNotAskedYet),
+      findsWidgets,
+      reason: 'unknown permission means not asked yet, not blocked',
+    );
+    expect(
+      find.text(l10n.notificationsUrgencyBlockedByPermission),
+      findsNothing,
+      reason: 'unknown permission means not asked yet, not blocked',
+    );
 
     await tester.tap(find.byKey(const ValueKey('notification_permission_request_btn')));
     await tester.pumpAndSettle();

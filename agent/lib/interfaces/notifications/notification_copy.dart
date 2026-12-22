@@ -42,10 +42,6 @@ enum NotificationLocale {
     }
     return null;
   }
-
-  /// Resolves a registered tag to a locale, applying [fallback] when absent.
-  static NotificationLocale resolve(Object? value) =>
-      tryParse(value) ?? fallback;
 }
 
 /// Placeholder a body template uses for the rendered ask.

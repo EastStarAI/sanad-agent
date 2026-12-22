@@ -82,8 +82,6 @@ class NotificationSettingsCubit extends Cubit<NotificationSettingsState> {
 
   NotificationTestSender? _testSender;
 
-  bool _loaded = false;
-
   /// Attaches the running pipeline's test action. Absent when this build has no
   /// notification surface, in which case Settings reports it as unavailable.
   ///
@@ -105,7 +103,6 @@ class NotificationSettingsCubit extends Cubit<NotificationSettingsState> {
     final preferences = _store.read();
     final permission = await _readPermission();
     final webPush = await _readWebPush();
-    _loaded = true;
     if (isClosed) return;
     emit(
       state.copyWith(
@@ -247,14 +244,13 @@ class NotificationSettingsCubit extends Cubit<NotificationSettingsState> {
       state.copyWith(
         sendingTest: false,
         testOutcome: _mapTestOutcome(outcome),
-        testSequence: state.testSequence + 1,
       ),
     );
   }
 
   void _emitTestOutcome(NotificationTestOutcome outcome) {
     if (isClosed) return;
-    emit(state.copyWith(testOutcome: outcome, testSequence: state.testSequence + 1));
+    emit(state.copyWith(testOutcome: outcome));
   }
 
   static NotificationTestOutcome _mapTestOutcome(NotificationDisplayOutcome? outcome) =>
@@ -315,9 +311,6 @@ class NotificationSettingsCubit extends Cubit<NotificationSettingsState> {
       WebPushDisplayPolicy(enabled: preferences.enabled, mutedKinds: preferences.mutedKinds),
     );
   }
-
-  /// Whether [load] has completed at least once.
-  bool get isLoaded => _loaded;
 
   @override
   Future<void> close() async {

@@ -73,9 +73,11 @@ class NotificationPayload extends Equatable {
 
   /// The event names this Client treats as a notification dispatch.
   static const Set<String> eventNames = <String>{
-    'notification',
-    'notification_dispatch',
+    'notification.dispatch',
   };
+
+  /// The canonical event name withdrawing a previously dispatched ask.
+  static const String withdrawEventName = 'notification.withdraw';
 
   String get sessionId => deepLink.sessionId;
   String? get requestId => deepLink.requestId;
@@ -131,7 +133,9 @@ class NotificationPayload extends Equatable {
         : NotificationCollapseKey.forAsk(sessionId: sessionId, kind: kind);
 
     return NotificationPayload(
-      eventId: _readString(event['event_id']) ?? '',
+      // The notification block carries the ask's canonical identity across
+      // origin, escalation, socket, and push; the envelope id changes per step.
+      eventId: _firstNonEmpty(<Object?>[block['event_id'], event['event_id']]) ?? '',
       kind: kind,
       urgency: NotificationUrgency.fromWire(block['urgency']),
       deepLink: NotificationDeepLink(sessionId: sessionId, requestId: requestId),

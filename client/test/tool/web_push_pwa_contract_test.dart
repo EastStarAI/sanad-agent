@@ -160,6 +160,14 @@ void main() {
       expect(runtime, contains('WebPushAvailability.installRequired'));
     });
 
+    test('the fallback worker registration uses document.baseURI, not location.href', () {
+      final runtime = File(
+        'lib/features/notifications/infrastructure/web_notification_runtime.dart',
+      ).readAsStringSync();
+      expect(runtime, contains('web.document.baseURI'));
+      expect(runtime, isNot(contains('web.window.location.href')));
+    });
+
     test('actions route through the existing response path', () {
       final bridge = File(
         'lib/features/notifications/presentation/notification_bridge.dart',

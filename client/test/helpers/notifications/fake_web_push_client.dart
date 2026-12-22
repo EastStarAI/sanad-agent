@@ -62,8 +62,6 @@ class FakeNotificationAdapter implements NotificationPlatformAdapter {
     return true;
   }
 
-  @override
-  Future<void> cancelAll() async {}
 
   @override
   Future<bool> openSystemSettings() async => false;

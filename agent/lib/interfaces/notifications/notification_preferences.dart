@@ -50,10 +50,6 @@ final class ClientNotificationPreferences {
   /// [NotificationUrgency.high] are ever stored.
   final Map<String, NotificationUrgency> urgencyCeilings;
 
-  /// True when the device declared nothing that changes the product default.
-  bool get isProductDefault =>
-      enabled && mutedKinds.isEmpty && urgencyCeilings.isEmpty;
-
   /// Whether this device accepts a notification of [kind] at all.
   bool allowsKind(NotificationKind kind) =>
       enabled && !mutedKinds.contains(kind.value);

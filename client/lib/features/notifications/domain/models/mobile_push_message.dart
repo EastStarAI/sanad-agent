@@ -80,7 +80,7 @@ class MobilePushMessage extends Equatable {
     final envelope = _envelope;
     if (envelope != null) {
       final normalized = <String, dynamic>{...envelope};
-      normalized['event'] ??= data['event'] ?? 'notification';
+      normalized['event'] ??= data['event'] ?? 'notification.dispatch';
       return normalized;
     }
 
@@ -93,7 +93,7 @@ class MobilePushMessage extends Equatable {
     final requestId = data['request_id'] ?? data['requestId'];
     final eventKind = kind.trim();
     return <String, dynamic>{
-      'event': eventName == null || eventName.trim().isEmpty ? 'notification' : eventName.trim(),
+      'event': eventName == null || eventName.trim().isEmpty ? 'notification.dispatch' : eventName.trim(),
       if (data['event_id'] != null) 'event_id': data['event_id'],
       'session_id': sessionId,
       if (requestId != null) 'request_id': requestId,

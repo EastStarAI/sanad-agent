@@ -163,8 +163,6 @@ abstract class NotificationPlatformAdapter {
   /// not be able to do this; the implementation reports whether it happened.
   Future<bool> cancel(int notificationId);
 
-  Future<void> cancelAll();
-
   /// Opens the OS notification settings for this app, returning whether the
   /// pane could be opened. Only used after a refusal, where the OS offers no
   /// second prompt.
