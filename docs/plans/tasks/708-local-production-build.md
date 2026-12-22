@@ -4,82 +4,89 @@ merge_into: main
 size: S
 weight: 3
 estimate_lines: 220
-line_ceiling: 260
+line_ceiling: 185
 estimate_time: 3h
-estimate_rationale: "S by scope (one local script, one doc section, no product code) and weight 3 by the daily-runtime exposure; under 8 because launchd, codesign and the service CLI already exist and the one risky step (Keychain/TCC) is an owner-present gate."
+estimate_rationale: "S by scope (one local script, one doc section, no product code) and weight 3 by the daily-runtime exposure; under 8 because launchd, codesign and the service CLI already exist and the risky steps (Keychain/TCC, the live switch) are owner-present gates."
 ---
 
 # 708 - Run the owner's primary Sanad from a signed local production build
 
 ## Goal
 
-The owner's daily Sanad is the ordinary installed pair - a Developer ID-signed macOS Client `.app` and an AOT Agent at `~/.sanad/bin/sanad` under launchd - built locally from a named commit by one script, installed over the previous version, restarted at the safe checkpoint, and rolled back on failure. No `sanad-dev` change and no new runtime identity.
+The owner's daily Sanad is the ordinary installed pair - a Developer ID-signed macOS Client `.app` and an AOT Agent at `~/.sanad/bin/sanad` under launchd - built locally from a named commit by one script, installed through one guarded transaction, and left exactly as before on any failure. No `sanad-dev` change and no new runtime identity.
 
 ## Locked Decisions
 
-- **The installed release is the design.** `~/.sanad` stays the Home (`scripts/install.sh:130-143`), port 58085 stays the default (`agent/lib/core/config.dart:23,384-385`), and launchd owns the Agent (`agent/lib/core/setup/service_manager.dart:498`). The r1 plan's `sanad-dev` surgery (launcher record, non-VM Client identity, switch transaction) is dropped.
-- **One script owns build, sign, install, restart, logs and rollback.** It reuses `client/release/macos/build_macos_dmg.sh`, `dart compile exe` as in `.github/workflows/release.yml:624-630`, and `sanad service install|start|uninstall`.
-- **The signing identity is an input, never a literal.** The script takes it from an argument or `SANAD_SIGNING_IDENTITY` and stops with one clear sentence when it is missing. The team id is not copied into a new file: it is already tracked (`client/release/macos/build_macos_dmg.sh:101`, `scripts/install.sh:509`), so the script compares the signed team with the team named inside the identity.
-- **The owner imports the certificate himself.** He opens `Sanad-Developer-ID-Application.p12` in Finder and types its password in the system window, and answers the first `codesign` prompt with Always Allow. No document or script ever shows a password as a command argument, and no partition-list command is used.
-- **Restart with running tasks is the checkpoint restart, not `sanad restart`.** Post `/restart` with the local token and then `sanad service start`, because a controlled restart exits 0 (`agent/lib/interfaces/runtime/daemon_restart_coordinator.dart:274`) and launchd does not relaunch after a successful exit (`agent/lib/core/setup/service_manager.dart:288-295`). `sanad restart` on macOS is unload+bootout then load (`service_manager.dart:215-220,304-312`), a hard SIGTERM without the checkpoint.
-- **`install` never stops another runtime.** It refuses to start while a source pair serves the same port and names `sanad-dev stop` as the command that stops it.
-- **No self-update for the local pair.** The Client build has `SUEnableAutomaticChecks` and `SUAutomaticallyUpdate` set to false before signing (`client/macos/Runner/Info.plist:41-48`); the Agent has no scheduled check, so no version hack or local marker is added.
-- **No notarization.** A locally built app has no quarantine attribute; notarization is a distribution step (`client/release/macos/notarize_macos.sh:9`).
-- **Accepted losses:** `sanad-dev ui`, hot reload/restart and the VM service. `TURN_STAGE_TRACE` stays possible because it is read from the Home env at runtime (`agent/lib/core/config.dart:71-72,373`).
+- **The installed release is the design.** `~/.sanad` stays the Home (`scripts/install.sh:130-143`), port 58085 stays the default (`agent/lib/core/config.dart:23,384-385`), and launchd owns the Agent (`agent/lib/core/setup/service_manager.dart:498`). Decision 282 (C) rejects both changing `scripts/install.sh` and a symlinked launcher.
+- **Two verbs.** `build` writes one immutable per-commit directory; `install` is the only mutator. Manual rollback is `install --commit <previous-sha>` from a kept build (`local-build` keeps the current and the previous one), and the way back to the source pair is `~/.sanad/bin/sanad service uninstall` then `sanad-dev run` on the same Home.
+- **Build is atomic.** It compiles, signs and verifies in a staging directory on the same volume, writes `version`, `commit` and the binary `sha256` last, and renames the directory to `~/.sanad/local-build/<sha>/` only when complete; a failed build changes no build directory.
+- **Install is a transaction.** It records the pre-state (LaunchAgent plist, binary, app, running), keeps the old files under `local-build/.txn`, writes its marker, and restores fail-closed - by the trap or by the next invocation before any other step - after a failure or a kill between the two renames. There is no destructive `.previous` erasure.
+- **The served proof is the process, not the file.** Success requires the old daemon PID gone, the port listener whose `ps -ww -o command=` is exactly `"$SANAD_BIN daemon"` (anchored, never a substring), a different start time, `/health` reporting the built version with `is_source:false` (`http_control_routes.dart:128-155`), and the installed binary's sha256 equal to the build manifest. `/health` has no commit field, so the commit is proved by the manifest hash.
+- **The supervisor, not a hard stop.** `sanad daemon` is a supervisor and the served daemon is its `--child-process` child, so `install` renames the new files into place while the old Agent runs (a rename leaves the running process alive), then posts `/restart` with the token from `$SANAD_HOME/.local_token` (`agent/lib/interfaces/platforms/sanad_gateway/local_gateway_credentials.dart:19`); the child exits at its checkpoint and the supervisor starts the new file (`agent/lib/core/hot_restart_manager.dart`, `decideSupervisedChildExit`). `service start` (or `service install` only when no plist existed before) covers a stopped Agent. The supervisor process itself stays the old build until the service is started again, which matters only for supervisor-level changes. A refusal restores the files and restarts once.
+- **The Client is quit, never killed.** A running `/Applications/Sanad.app` is identified by its exact executable path, asked to quit, and the script stops when it does not. It is reopened after a successful install.
+- **Port is `--port`, default 58085.** The Home `.env` is never read; a non-default `.env` port is a documented limit that fails closed at the health proof.
+- **The signing identity is input.** `--identity` or `SANAD_SIGNING_IDENTITY`; a missing or team-less identity stops with one sentence. The team id is not copied into a new file - it is already tracked (`client/release/macos/build_macos_dmg.sh:101`, `scripts/install.sh:509`) and is read from the identity.
+- **Owner import.** The owner opens `Sanad-Developer-ID-Application.p12` in Finder, types its password in the system window, and answers the first `codesign` prompt with Always Allow. No document or script shows a password as a command argument, and no partition-list command exists.
+- **No self-update for the local pair.** The three Sparkle keys are set false before signing (`client/macos/Runner/Info.plist:43-48`); the Agent has no scheduled check. `sanad update` and the Client's Check for updates still point at the official feed - an owner-accepted limit.
+- **No notarization.** A locally built app has no quarantine attribute (`client/release/macos/notarize_macos.sh:9`).
+- **Accepted losses:** `sanad-dev ui`, hot reload/restart and the VM service. `TURN_STAGE_TRACE` stays possible from the Home env (`agent/lib/core/config.dart:71-72,373`).
 
 ## Gates
 
-### G0 - Owner signing import (owner runs it himself; blocks G2)
+### G0 - Owner signing import (owner runs it himself; blocks G3)
 
-- [ ] The owner opens `Sanad-Developer-ID-Application.p12` in Finder and types its password in the system window; the agent never opens, lists, copies or prints any file of `~/.sanad-signing`.
-- [ ] The owner answers the first `codesign` prompt with Always Allow.
-- [ ] `security find-identity -v -p codesigning` lists `Developer ID Application: NanoSoft LY LLC (UC2824B99G)`.
-- [ ] The owner answers the first-run Keychain, microphone and permission prompts; each answer is recorded.
+- [ ] owner: open `Sanad-Developer-ID-Application.p12` in Finder and type its password in the system window; the agent never opens, lists, copies or prints anything in `~/.sanad-signing`.
+- [ ] owner: answer the first `codesign` prompt with Always Allow.
+- [ ] owner: `security find-identity -v -p codesigning` lists `Developer ID Application: NanoSoft LY LLC (UC2824B99G)`.
+- [ ] owner: answer the first-run Keychain, microphone and permission prompts; each answer is recorded.
 
-### G1 - Local script: build and sign
+### G1 - Build (coordinator)
 
-- [x] New `scripts/local_primary/build_and_install_macos.sh` with `build`, `install`, `restart`, `logs`, `rollback` subcommands, a `--commit <sha>` input that exports the commit into a detached worktree, and `--dry-run`.
-- [x] The identity comes from `--identity` or `SANAD_SIGNING_IDENTITY`; a missing identity stops with one clear sentence.
-- [x] Agent: `fvm dart compile exe -DSANAD_AGENT_VERSION=<version> -DSANAD_AGENT_COMMIT=<sha> bin/sanad_agent.dart`, then `codesign --force --options runtime --timestamp --identifier com.eaststarai.sanad.agent --entitlements .github/release/macos_agent.entitlements`.
-- [ ] Client: `client/release/macos/build_macos_dmg.sh` unchanged, then the Sparkle keys are set to false and the outer app is re-signed with `Release.entitlements`; `codesign --verify --deep --strict` passes and the signed team equals the team named in the identity. Code is written; the real build needs the owner's identity because the reused script verifies team `UC2824B99G`.
-- [x] Artifacts land under `~/.sanad/local-build/<sha>/`; only that build and `.previous` are kept.
-- [x] The port is `--port`, default `58085`; the Home `.env` is never read.
-- [x] `install` refuses while a source pair serves the port and names `sanad-dev stop`, never stopping it; it asks a running `Sanad.app` to quit and stops when it does not, checkpoint-exits the Agent, swaps the pair by rename from the same volume, installs the service and waits until `/health` reports the new version and commit (an old Agent answering is a failure). A failure restores the previous pair; a failed first install removes the service, binary and app and names `sanad-dev run`.
+- [x] `build --commit <sha>` exports the commit into a detached worktree and stages under `local-build` on the same volume.
+- [x] Agent: `fvm dart compile exe -DSANAD_AGENT_VERSION=<version> -DSANAD_AGENT_COMMIT=<sha> bin/sanad_agent.dart`, then `codesign --options runtime --identifier com.eaststarai.sanad.agent --entitlements .github/release/macos_agent.entitlements`, then the team check against the identity.
+- [x] Client: `client/release/macos/build_macos_dmg.sh` unchanged, the three Sparkle keys set false, the outer app re-signed with `Release.entitlements`, `codesign --verify --deep --strict` and the team check.
+- [ ] The real Client build needs the owner's identity: the reused script verifies team `UC2824B99G`, which an ad-hoc identity cannot pass.
+- [x] A manifest with `version`, `commit` and binary `sha256` is written last, and the staging directory is renamed into place only when complete.
 
-### G2 - First switch from the source pair (owner present)
+### G2 - Install transaction (coordinator)
 
-- [ ] Build while the source pair runs; switch when idle: stop the source pair, copy the Agent to `~/.sanad/bin/sanad`, then `~/.sanad/bin/sanad service install --expected-version <version> --health-timeout 60` (`agent/lib/cli/runner/commands/service_command.dart:80,89`).
-- [ ] Copy the signed Client to `/Applications` (previous app kept), open it, and prove `/health`, `sanad service status` and a Client connection.
-- [ ] A source Test Home still runs beside it with `SANAD_HOME` and `SANAD_SERVICE_INSTANCE` (`service_manager.dart:19-22,502`) on its own port.
+- [x] An incomplete build is refused before any change.
+- [x] Preflight refuses any other runtime on the port (it names `sanad-dev stop`) and never stops it.
+- [x] A running Client at the exact app path is asked to quit; if it does not, the script stops with nothing changed.
+- [x] The two renames happen while the old Agent runs, then `/restart` makes the child exit at its checkpoint so the supervisor starts the new build; the served proof requires the new child PID with a later start time.
+- [x] Any failure after the swap restores the pre-state by rename and restarts once: files, service (started only if a plist existed, `service uninstall` otherwise) and app; a failed fresh install leaves no plist.
+- [x] A kill between the renames is recovered by the next run before any other step.
+- [x] Success requires the served proof above, then prunes builds to the current and previous one.
 
-### G3 - Checkpoint restart and logs
+### G3 - First switch and update (owner present)
 
-- [x] `restart` posts `/restart` with the local token, leaves the daemon running on a refusal, waits for the accepted exit and then runs `sanad service start`; it never falls back to a hard stop, and it starts the Agent even when the Client asked for the restart.
-- [x] `logs` follows `~/.sanad/logs/daemon.log` and `daemon.error.log` (`service_manager.dart:500-501`).
-- [ ] With one running task, the daemon reaches the checkpoint and exits, the task resumes from the same session, and a `TURN_STAGE_TRACE=true` turn writes its stages to the log.
+- [ ] Build while the source pair runs; `install` when idle (`sanad-dev stop` first).
+- [ ] `/health` reports the built version with `is_source:false`, the new PID, path and hash; `sanad service status` is running; the app connects; Home data is intact.
+- [ ] With one running task, `install` the next build: the task resumes in the same session under the new build, and a `TURN_STAGE_TRACE=true` turn writes its stages to `daemon.log`.
 
-### G4 - Rollback and way back
+### G4 - Failure drill and way back
 
-- [x] `rollback` checkpoint-exits a running Agent, restores the `.previous` Agent and app by rename, reinstalls the service, proves the previous version, and a broken new binary never stays installed.
-- [ ] `sanad service uninstall` (`service_command.dart:129-146`) then the source pair via `sanad-dev` restores today's setup; the same Home keeps sessions and state.
+- [ ] A deliberately broken build fails and the old pair is restored healthy.
+- [ ] `install --commit <previous>` returns to the previous build.
+- [ ] `sanad service uninstall` then `sanad-dev run` restores today's source pair on the same Home.
 
 ### G5 - Documentation
 
-- [x] One section in `docs/operations/release_and_signing.md`: the owner's one-time import, the script's commands, the prompts, the lost features, and the way back.
+- [x] One section in `docs/operations/release_and_signing.md`: the owner's one-time import, the two commands, the prompts, the lost features and the way back, with the owner and coordinator steps in order.
 
 ## Follow-ups
 
-- The Client's own restart (`client/lib/features/devices/data/daemon/standalone_daemon_controller.dart:296-318`) posts `/restart` and then waits for `KeepAlive` to relaunch the Agent, but a controlled restart exits 0 and the plist keeps `KeepAlive { SuccessfulExit = false }`, so an installed Agent stays stopped after the button and the tray/connection callers ignore the false result. This affects every installed release; it is listed here, not repaired in this task.
+- The Client's own restart (`client/lib/features/devices/data/daemon/standalone_daemon_controller.dart:296-318`) posts `/restart` and then relies on `KeepAlive`, but a controlled restart exits 0 and the plist keeps `KeepAlive { SuccessfulExit = false }`, so an installed Agent stays stopped. This affects every installed release and is not repaired here.
+- `sanad update` and the Client's Check for updates can replace the local build with a newer official release; the owner accepted this in G0.
 
 ## Definition of Done
 
-- The owner's daily pair runs from the signed local production build on the same Home and port, survives a checkpoint restart with a running task, and returns to the source pair on demand.
-- No self-update path replaces the local Client, and the Agent updates only when explicitly asked.
-- The script and its document together stay within the 260-line ceiling; `~/.sanad-signing` is only named, never opened.
+- The owner's daily pair runs from the signed local production build on the same Home and port, resumes a running task across an update, and returns to the source pair on demand.
+- Script and document together stay within the 185-line ceiling; the tracked stub test stays within 60 lines; `~/.sanad-signing` is only named, never opened.
 
 ## Out of scope
 
-Windows and Linux, the release pipeline, universal-to-arm64 tuning, and any change to the Home layout, port defaults or `sanad-dev`.
+Windows and Linux, the release pipeline, product code, and any change to the Home layout, port defaults or `sanad-dev`.
 
 ## Timing
 
