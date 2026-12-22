@@ -761,6 +761,14 @@ class RunnerRecoveryCoordinator {
               delay: retryAfter,
             );
       lastRetryAttempt = retryBase + 1;
+      // The Client writes this sentence itself from the numbers below; the body
+      // it may render as-is is sent beside the unchanged English message.
+      final noticeBody = buildNoticeMessage(
+        reason,
+        providerBody,
+        recovery.providerDisplayName(providerInstanceId),
+        usageWindowEnvelope: usageWindowEnvelope,
+      );
       recovery.reportFailure(
         sessionId: host.sessionId,
         reason: reason,
@@ -775,9 +783,8 @@ class RunnerRecoveryCoordinator {
         automaticRetryScheduled: true,
         retryAttempt: retryBase + 1,
         retryBudget: budget,
-        message:
-            '${buildNoticeMessage(reason, providerBody, recovery.providerDisplayName(providerInstanceId), usageWindowEnvelope: usageWindowEnvelope)}'
-            '$scheduleNote',
+        providerMessage: noticeBody,
+        message: '$noticeBody$scheduleNote',
       );
       // A provider reset deadline is waited for exactly: no jitter shifts it,
       // the wake rechecks the UTC due instant, and a later hold extension
@@ -869,6 +876,12 @@ class RunnerRecoveryCoordinator {
     }
 
     final displayName = recovery.providerDisplayName(providerInstanceId);
+    final noticeBody = buildNoticeMessage(
+      reason,
+      providerBody,
+      displayName,
+      usageWindowEnvelope: usageWindowEnvelope,
+    );
     final retryNote = automaticRetryNote(
       attempt: retryBase,
       budget: budget,
@@ -883,9 +896,11 @@ class RunnerRecoveryCoordinator {
       reason: reason,
       providerInstanceId: providerInstanceId,
       requestId: host.turnRoute.turnRequestId,
-      message:
-          '${buildNoticeMessage(reason, providerBody, displayName, usageWindowEnvelope: usageWindowEnvelope)}'
-          '$retryNote',
+      message: '$noticeBody$retryNote',
+      // The streaming note is not rebuildable from a number, so it stays in the
+      // body the Client renders; otherwise the Client writes the retry
+      // sentence itself.
+      providerMessage: streamStarted ? '$noticeBody$retryNote' : noticeBody,
       forceBlocked: true,
       runId: host.authoritativeRunId,
       // The terminal notice names the budget the run already spent, so a

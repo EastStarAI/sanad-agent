@@ -165,6 +165,12 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
     );
     final hint = _reasonHint(context);
     final attemptLabel = _attemptLabel(context);
+    // A payload from an older Agent carries only [RuntimeNotice.message], with
+    // the Agent's English retry sentence inside it: it is shown as-is and no
+    // second sentence is added.
+    final body = widget.notice.providerMessage ?? widget.notice.message ?? '';
+    final countdown = widget.notice.providerMessage == null ? null : _remaining;
+    final gaveUp = _gaveUpText(context);
     final stopChip = widget.notice.actions.contains('stop')
         ? _ActionChip(
             actionKey: const Key('runtime_notice_stop'),
@@ -221,16 +227,16 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
               ),
               const SizedBox(width: 8),
               Expanded(
-                child: Text(widget.notice.title, style: titleStyle),
+                child: Text(_title(context), style: titleStyle),
               ),
             ],
           ),
-          if ((widget.notice.message ?? '').trim().isNotEmpty) ...[
+          if (body.trim().isNotEmpty) ...[
             const SizedBox(height: 6),
             SelectableText(
-              widget.notice.message!,
+              body,
               key: const Key('runtime_notice_message'),
-              textDirection: TextUtils.getTextDirection(widget.notice.message),
+              textDirection: TextUtils.getTextDirection(body),
               style: AppTypography.text(context,
                 color: colorScheme.onSurface,
                 fontSize: 13,
@@ -246,7 +252,7 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
               style: bodyStyle,
             ),
           ],
-          if (_remaining != null) ...[
+          if (countdown != null) ...[
             const SizedBox(height: 6),
             Wrap(
               spacing: 6,
@@ -255,7 +261,7 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
                 Text(
                   AppLocalizations.of(
                     context,
-                  )!.runtimeContinuingIn(_formatDuration(_remaining!)),
+                  )!.runtimeContinuingIn(_duration(context, countdown)),
                   style: bodyStyle,
                 ),
                 if (attemptLabel != null)
@@ -265,6 +271,14 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
                     style: bodyStyle,
                   ),
               ],
+            ),
+          ],
+          if (gaveUp != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              gaveUp,
+              key: const Key('runtime_notice_gave_up'),
+              style: bodyStyle,
             ),
           ],
           if (_usageWindowResetTime(context) != null) ...[
@@ -339,12 +353,47 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
     }
   }
 
+  /// The card title in the interface language, from the wire reason. An
+  /// unmapped or `unknown` reason keeps the Agent's title, and the provider
+  /// name is only added for the reasons whose Agent title names it.
+  String _title(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    final notice = widget.notice;
+    final (title, namesProvider) = switch (notice.reason) {
+      'auth' => (l10n.runtimeTitleAuth, true),
+      'billing' => (l10n.runtimeTitleBilling, true),
+      'rate_limit' || 'upstream_rate_limit' => (
+        l10n.runtimeTitleRateLimit,
+        true,
+      ),
+      'overloaded' => (l10n.runtimeTitleOverloaded, true),
+      'provider_unavailable' => (l10n.runtimeTitleProviderUnavailable, true),
+      'model_not_found' => (l10n.runtimeTitleModelNotFound, true),
+      'timeout' => (l10n.runtimeTitleTimeout, false),
+      'network_error' => (l10n.runtimeTitleNetwork, false),
+      'tls_certificate' => (l10n.runtimeTitleTls, false),
+      'context_overflow' => (l10n.runtimeTitleContextOverflow, false),
+      'payload_too_large' => (l10n.runtimeTitlePayloadTooLarge, false),
+      'invalid_request' => (l10n.runtimeTitleInvalidRequest, false),
+      'content_policy_blocked' => (l10n.runtimeTitleContentPolicy, false),
+      'tool_runtime_error' => (l10n.runtimeTitleToolRuntime, false),
+      'local_runtime_error' => (l10n.runtimeTitleLocalRuntime, false),
+      'storage_full' => (l10n.runtimeTitleStorageFull, false),
+      _ => (null, false),
+    };
+    if (title == null) return notice.title;
+    final provider = notice.providerDisplayName;
+    if (!namesProvider || provider == null) return title;
+    return l10n.runtimeTitleWithProvider(provider, title);
+  }
+
   /// The automatic attempt beside the countdown: only while waiting, and only
-  /// when the Agent published both counters.
+  /// when the Agent published both counters and a rebuildable body.
   String? _attemptLabel(BuildContext context) {
     final attempt = widget.notice.retryAttempt;
     final budget = widget.notice.retryBudget;
-    if (!widget.notice.isWaiting ||
+    if (widget.notice.providerMessage == null ||
+        !widget.notice.isWaiting ||
         attempt == null ||
         budget == null ||
         attempt < 1 ||
@@ -352,38 +401,49 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
         attempt > budget) {
       return null;
     }
-    return AppLocalizations.of(context)!.runtimeRetryAttempt(attempt, budget);
+    final l10n = AppLocalizations.of(context)!;
+    return attempt == budget
+        ? l10n.runtimeRetryAttemptLast(attempt, budget)
+        : l10n.runtimeRetryAttempt(attempt, budget);
   }
 
-  static String _formatDuration(Duration duration) {
+  /// The exhausted retry, when the Agent parked the turn after spending its
+  /// budget. The counters are what distinguish it from a parked first failure.
+  String? _gaveUpText(BuildContext context) {
+    final notice = widget.notice;
+    final attempt = notice.retryAttempt;
+    final budget = notice.retryBudget;
+    if (notice.providerMessage == null ||
+        !notice.isBlocked ||
+        attempt == null ||
+        budget == null ||
+        budget < 1 ||
+        attempt < budget) {
+      return null;
+    }
+    return AppLocalizations.of(context)!.runtimeRetryGaveUp(budget);
+  }
+
+  /// The countdown with plural-aware units, so Arabic reads `8 ثوانٍ` rather
+  /// than an English `8s`.
+  static String _duration(BuildContext context, Duration duration) {
+    final l10n = AppLocalizations.of(context)!;
     final totalSeconds = duration.inSeconds;
-    if (totalSeconds <= 0) {
-      return '0s';
+    if (totalSeconds < Duration.secondsPerMinute) {
+      return l10n.runtimeDurationSeconds(totalSeconds);
     }
-    final days = totalSeconds ~/ Duration.secondsPerDay;
-    final hours = (totalSeconds % Duration.secondsPerDay) ~/ Duration.secondsPerHour;
-    final minutes = totalSeconds ~/ 60;
-    final seconds = totalSeconds % 60;
-    if (days > 0) {
-      if (hours > 0) {
-        return '${days}d ${hours}h';
-      }
-      return '${days}d';
+    final minutes = totalSeconds ~/ Duration.secondsPerMinute;
+    final seconds = totalSeconds % Duration.secondsPerMinute;
+    if (minutes < Duration.minutesPerHour) {
+      return seconds == 0
+          ? l10n.runtimeDurationMinutes(minutes)
+          : l10n.runtimeDurationMinutesSeconds(minutes, seconds);
     }
-    if (hours > 0) {
-      final remainingMinutes = (totalSeconds % Duration.secondsPerHour) ~/ Duration.secondsPerMinute;
-      if (remainingMinutes > 0) {
-        return '${hours}h ${remainingMinutes}m';
-      }
-      return '${hours}h';
-    }
-    if (minutes <= 0) {
-      return '${seconds}s';
-    }
-    if (seconds == 0) {
-      return '${minutes}m';
-    }
-    return '${minutes}m ${seconds}s';
+    final hours = minutes ~/ Duration.minutesPerHour;
+    final remainingMinutes = minutes % Duration.minutesPerHour;
+    return remainingMinutes == 0
+        ? l10n.runtimeDurationHours(hours)
+        : l10n.runtimeDurationHoursMinutes(hours, remainingMinutes);
   }
 }
 
