@@ -69,11 +69,11 @@ the existing replacement coordinator.
 
 ### G2 — Restart continuation
 
-- [x] Red first: a restored waiting notice keeps its `resume_at`, counters and
-      remaining bound; the next failure continues the bound instead of
-      restarting it.
-- [x] Carry the counters through the resume transition and seed the retry
-      loop from the active notice.
+- [ ] (reopened in Round 3) Red first: a restored waiting notice keeps its
+      `resume_at`, counters and remaining bound; the next failure continues the
+      bound instead of restarting it.
+- [ ] (reopened in Round 3) Seed the retry loop from the saved count once at
+      model-call start; the carry through the resume transition is replaced.
 
 ### G3 — New message during the countdown
 
@@ -99,7 +99,8 @@ the existing replacement coordinator.
       existing Change provider buttons.
 - [x] The published `retry_attempt`/`retry_budget` count retries received,
       never the initial request.
-- [x] A restart during a countdown keeps the deadline and the spent retries.
+- [ ] (reopened in Round 3) A restart during a countdown keeps the deadline
+      and the spent retries.
 - [x] A normal new message during the countdown starts immediately; explicit
       queue and usage-window waits keep waiting; a late timer never admits a
       second turn.
@@ -145,10 +146,36 @@ they contradict.
 
 ### Round 2 gates
 
-- [ ] R1 Record these decisions and remove the replacement draft (the copy stays on `keep/237-replacement-draft`).
-- [ ] R2 Red tests first for decisions 3, 4 and 5; decision 4 goes through restore, wake and the next failure.
-- [ ] R3 Implement the smallest change; focused test files, guards and analyzer with durations.
-- [ ] R4 Merge local `main`, rerun, update docs and `docs/llms.txt`, append the report.
+- [x] R1 Record these decisions and remove the replacement draft (the copy stays on `keep/237-replacement-draft`).
+- [x] R2 Red tests first for decisions 3, 4 and 5; decision 4 goes through restore, wake and the next failure.
+- [x] R3 Implement the smallest change; focused test files, guards and analyzer with durations.
+- [x] R4 Merge local `main`, rerun, update docs and `docs/llms.txt`, append the report.
+
+## Round 3 (critic decision: saved retry count)
+
+The critic settled the open question in `critic-237-retry-count/REVIEW.md`; it
+replaces Round 2's decision 4 and the carry/restore mechanism.
+
+- The saved count is read once at model-call start, before `emitResuming`
+  replaces the notice, into a one-shot runner seed. Only an automatic resume of
+  a temporary failure (`auto_resume`, waiting, no wait kind, same provider and
+  request) sets it.
+- The seed enters the attempt map only when the first handled failure is a
+  temporary ladder class; any other class, a success or a Stop drops it.
+- Without a durable owner no budget applies to any class the ladder covers,
+  `modelNotFound` included.
+- `CarriedRetryCounters`/`continuedBy`, their use in `emitResuming` and
+  `restoredAutomaticRetryAttempt` are deleted; `RuntimeNotice` and
+  `emitResuming` return to `main`.
+- Production ceiling for the whole branch: 100 net lines (`agent/lib`).
+
+### Round 3 gates
+
+- [ ] R5 Revert the notice carry and the restore seed; keep the ladder-owned delays.
+- [ ] R6 One-shot seed through `resumeSuspended`; commit it on the first temporary failure only.
+- [ ] R7 Ownerless `modelNotFound` parks at once.
+- [ ] R8 Tests per the critic (real path through `resumeSuspended`), docs, guards and analyzer with durations.
+
 
 ## Timing
 

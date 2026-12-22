@@ -51,6 +51,9 @@ import 'package:test/test.dart';
 class _ScriptedAdapter implements LLMAdapter {
   int calls = 0;
   bool failFirstCall = true;
+
+  /// Number of streamed calls that fail with a transient overload first.
+  int failStreams = 0;
   final List<List<Message>> histories = [];
 
   /// When set, the next provider call waits until the test releases it.
@@ -85,6 +88,15 @@ class _ScriptedAdapter implements LLMAdapter {
   }) async* {
     calls++;
     histories.add(history.whereType<Message>().toList(growable: false));
+    if (failStreams > 0) {
+      failStreams--;
+      throw const LlmHttpException(
+        statusCode: 503,
+        body: 'provider overloaded',
+        headers: {},
+        operation: 'generateStream',
+      );
+    }
     if (partialThenOverload && calls == 1) {
       yield AgentResponse(
         message: Message(role: MessageRole.assistant, content: 'partial answer'),
@@ -542,6 +554,99 @@ void main() {
     expect(userContents(adapter.histories[1]), ['first']);
     final terminal = await terminalFor('req-1');
     expect(terminal.message.content, contains('ok'));
+  });
+
+  test('a restored automatic retry continues its bound through the real turn',
+      () async {
+    const sessionId = 's-237-restored';
+    var clock = DateTime.now().toUtc();
+    final timers = <_RecordingTimer>[];
+
+    await createSession(sessionId);
+    adapter.failStreams = 1;
+    final firstTurn = orchestrator.handleEvent(
+      think(sessionId, 'req-1', 'first'),
+    );
+    unawaited(firstTurn.then((_) {}, onError: (_) {}));
+    await waitFor(
+      () =>
+          recovery.activeNotice(sessionId)?.status ==
+          RuntimeNoticeStatus.waiting,
+    );
+    expect(recovery.activeNotice(sessionId)!.retryAttempt, 1);
+
+    // Restart: a fresh recovery over the same durable state, with a fake clock
+    // and timer, as a daemon restart restores a waiting retry.
+    await responseSub.cancel();
+    orchestrator.dispose();
+    getIt.unregister<SessionRunOrchestrator>();
+    getIt.unregister<RuntimeRecoveryService>();
+    final saved = runtime.findNotice(sessionId)!;
+    runtime.upsertNotice(
+      sessionId: sessionId,
+      requestId: saved.requestId,
+      runId: saved.runId,
+      status: saved.status,
+      reason: saved.reason,
+      severity: saved.severity,
+      title: saved.title,
+      message: saved.message,
+      providerInstanceId: saved.providerInstanceId,
+      providerDisplayName: saved.providerDisplayName,
+      retryAfterMs: saved.retryAfterMs,
+      resumeAt: saved.resumeAt,
+      limitRpm: saved.limitRpm,
+      retryAttempt: 4,
+      retryBudget: 5,
+      waitKind: saved.waitKind,
+      actions: saved.actions,
+    );
+    recovery = RuntimeRecoveryService(
+      getIt<ProviderInstanceRepository>(),
+      ProviderRateLimiter(),
+      now: () => clock,
+      scheduleTimer: (delay, callback) {
+        final timer = _RecordingTimer(delay, callback);
+        timers.add(timer);
+        return timer;
+      },
+    )..attachPersistedState(runtime);
+    getIt.registerSingleton<RuntimeRecoveryService>(recovery);
+    orchestrator = SessionRunOrchestrator();
+    getIt.registerSingleton<SessionRunOrchestrator>(orchestrator);
+    responses = [];
+    responseSub = orchestrator.responses.listen(responses.add);
+    await orchestrator.restorePersistedState();
+
+    // The restored wake runs the real resume path, which reads the saved
+    // count before emitResuming replaces the notice.
+    adapter.failStreams = 2;
+    clock = DateTime.parse(saved.resumeAt!).toUtc().add(
+      const Duration(seconds: 1),
+    );
+    timers.last.fire();
+    await waitFor(
+      () => recovery.activeNotice(sessionId)?.retryAttempt == 5,
+    );
+    final waiting = recovery.activeNotice(sessionId)!;
+    expect(waiting.status, RuntimeNoticeStatus.waiting);
+    expect(waiting.retryBudget, 5);
+    expect(
+      timers.last.duration,
+      const Duration(seconds: 60),
+      reason: 'the fifth rung, not the first',
+    );
+
+    // The second failure at the last rung parks, with no sixth wait.
+    final before = timers.length;
+    timers.last.fire();
+    await waitFor(
+      () =>
+          recovery.activeNotice(sessionId)?.status ==
+          RuntimeNoticeStatus.blocked,
+    );
+    expect(recovery.activeNotice(sessionId)!.retryAttempt, 5);
+    expect(timers.length, before, reason: 'no sixth retry');
   });
 
   test('O2a: messages queued before the failure keep their order and run as '
@@ -1379,4 +1484,28 @@ void main() {
       hasLength(1),
     );
   });
+}
+
+/// A timer whose firing is driven by the test.
+class _RecordingTimer implements Timer {
+  final Duration duration;
+  final void Function() _callback;
+  bool _active = true;
+
+  _RecordingTimer(this.duration, this._callback);
+
+  @override
+  bool get isActive => _active;
+
+  @override
+  int get tick => 0;
+
+  @override
+  void cancel() => _active = false;
+
+  void fire() {
+    if (!_active) return;
+    _active = false;
+    _callback();
+  }
 }

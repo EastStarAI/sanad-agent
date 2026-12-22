@@ -1438,61 +1438,6 @@ void main() {
       expect(timers.length, 1, reason: 'only the single automatic retry');
     });
 
-    test('a restored retry continues the bound instead of restarting it',
-        () async {
-      isolatedRecovery.reportFailure(
-        sessionId: 'session-1',
-        reason: RuntimeFailureReason.overloaded,
-        providerInstanceId: 'provider-1',
-        requestId: 'turn-1',
-        runId: 'run-1',
-        retryAfter: const Duration(seconds: 1),
-        automaticRetryScheduled: true,
-        retryAttempt: 4,
-        retryBudget: 5,
-      );
-      final host = _WakeHost();
-
-      final future = fail(host, attempt: 0);
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-
-      final notice = isolatedRecovery.activeNotice('session-1')!;
-      expect(notice.retryAttempt, 5, reason: 'the spent retries are kept');
-      expect(notice.retryBudget, 5);
-      expect(
-        timers.last.duration,
-        const Duration(seconds: 60),
-        reason: 'the fifth rung, not the first',
-      );
-
-      timers.last.fire();
-      expect(await future, isTrue);
-    });
-
-    test('a notice for another request does not seed the bound', () async {
-      isolatedRecovery.reportFailure(
-        sessionId: 'session-1',
-        reason: RuntimeFailureReason.providerUnavailable,
-        providerInstanceId: 'provider-1',
-        requestId: 'turn-other',
-        runId: 'run-1',
-        retryAfter: const Duration(seconds: 1),
-        automaticRetryScheduled: true,
-        retryAttempt: 4,
-        retryBudget: 5,
-      );
-      final host = _WakeHost();
-
-      final future = fail(host, attempt: 0);
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-
-      expect(isolatedRecovery.activeNotice('session-1')!.retryAttempt, 1);
-      expect(timers.last.duration, const Duration(seconds: 15));
-
-      timers.last.fire();
-      expect(await future, isTrue);
-    });
-
     test('a usage-window wait keeps its own bound', () async {
       isolatedRecovery.reportFailure(
         sessionId: 'session-1',
@@ -1560,6 +1505,16 @@ void main() {
       expect(notice.actions, contains(RuntimeNoticeAction.retry));
     });
 
+    test('an ownerless runner does not wait for a missing model', () async {
+      final result = expectLater(
+        fail(_OwnerlessHost(), statusCode: 404, body: 'model not found'),
+        throwsA(isA<RuntimeRecoveryRequired>()),
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(timers, isEmpty);
+      await result;
+    });
+
     Future<void> restoreAndWake({
       required RuntimeFailureReason reason,
       String? waitKind,
@@ -1600,25 +1555,25 @@ void main() {
       await Future<void>.delayed(Duration.zero);
     }
 
-    test(
-      'a restored automatic retry of the same class continues the bound',
-      () async {
-        await restoreAndWake(
-          reason: RuntimeFailureReason.overloaded,
-          resumeReason: 'auto_resume',
-        );
-        final host = _WakeHost();
-
-        final future = fail(host, attempt: 0);
-        await Future<void>.delayed(const Duration(milliseconds: 20));
-
-        expect(isolatedRecovery.activeNotice('session-1')!.retryAttempt, 5);
-        expect(timers.last.duration, const Duration(seconds: 60));
-
-        timers.last.fire();
-        expect(await future, isTrue);
-      },
-    );
+    test('a restored throttle does not seed the next throttle', () async {
+      await restoreAndWake(
+        reason: RuntimeFailureReason.rateLimit,
+        resumeReason: 'auto_resume',
+      );
+      final future = fail(
+        _WakeHost(),
+        statusCode: 429,
+        body: 'rate limit exceeded',
+        headers: const {'retry-after': '2'},
+      );
+      await Future<void>.delayed(Duration.zero);
+      final notice = isolatedRecovery.activeNotice('session-1')!;
+      expect(notice.status, RuntimeNoticeStatus.waiting);
+      expect(notice.retryAttempt, 1);
+      expect(notice.retryBudget, 3);
+      timers.last.fire();
+      expect(await future, isTrue);
+    });
 
     test('a restored usage wait never seeds the transient ladder', () async {
       await restoreAndWake(
@@ -1655,18 +1610,20 @@ void main() {
       expect(await future, isTrue);
     });
 
-    test('a restored retry of another class starts from zero', () async {
+    test('a non-temporary next failure starts its own bound', () async {
       await restoreAndWake(
         reason: RuntimeFailureReason.timeout,
         resumeReason: 'auto_resume',
       );
       final host = _WakeHost();
 
-      final future = fail(host, attempt: 0);
+      final future = fail(host, statusCode: 429, body: 'rate limit exceeded');
       await Future<void>.delayed(const Duration(milliseconds: 20));
 
-      expect(isolatedRecovery.activeNotice('session-1')!.retryAttempt, 1);
-      expect(timers.last.duration, const Duration(seconds: 15));
+      final notice = isolatedRecovery.activeNotice('session-1')!;
+      expect(notice.retryAttempt, 1);
+      expect(notice.retryBudget, 3);
+      expect(timers.last.duration.inSeconds, 60);
 
       timers.last.fire();
       expect(await future, isTrue);

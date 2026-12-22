@@ -28,19 +28,16 @@ class TransientRetryLadder {
 
   /// The automatic-retry budget for [reason], or null when another owner
   /// decides it.
-  static int? budgetFor(RuntimeFailureReason reason) {
-    if (isTemporary(reason)) return delays.length;
-    if (reason == RuntimeFailureReason.modelNotFound) {
-      return modelUnavailableRetries;
-    }
-    return null;
-  }
+  static int? budgetFor(RuntimeFailureReason reason) => isTemporary(reason)
+      ? delays.length
+      : reason == RuntimeFailureReason.modelNotFound
+      ? modelUnavailableRetries
+      : null;
 
   /// The ladder delay before retry number `attempt + 1`, or null when
   /// [reason] is not on the ladder.
-  static Duration? delayFor(RuntimeFailureReason reason, int attempt) {
-    if (!isTemporary(reason)) return null;
-    final index = attempt.clamp(0, delays.length - 1);
-    return delays[index];
-  }
+  static Duration? delayFor(RuntimeFailureReason reason, int attempt) =>
+      isTemporary(reason)
+      ? delays[attempt.clamp(0, delays.length - 1)]
+      : null;
 }

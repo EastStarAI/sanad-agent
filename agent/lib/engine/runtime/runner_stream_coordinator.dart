@@ -685,7 +685,8 @@ class RunnerStreamCoordinator {
           rethrow;
         }
         if (provider != null) {
-          attemptsByProviderInstanceId[provider] = providerAttempt + 1;
+          attemptsByProviderInstanceId[provider] =
+              host.recoveryCoordinator.lastRetryAttempt ?? providerAttempt + 1;
         }
         final refreshedRouting = host.turnRoute.resolveTurnRouting();
         final routeChanged =
