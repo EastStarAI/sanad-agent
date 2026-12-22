@@ -1,6 +1,10 @@
 import 'package:sanad_agent/core/agent_runtime_service.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
+import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/db/session_db.dart';
+import 'package:sanad_agent/evolution/models/compaction_operation_codec.dart';
 import 'package:sanad_agent/evolution/models/compaction_operation_record.dart';
+import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:test/test.dart';
 
 RouteSignature _route() {
@@ -79,6 +83,54 @@ void main() {
 
       expect(completed.isAuthoritativeProjection, isTrue);
       expect(completed.sourceHistoryRevision.value, 4);
+    });
+  });
+
+  group('CompactionOperationCodec', () {
+    test('reads a cancelled row with no summary, metrics or reason', () {
+      final state = AgentStateDatabase.inMemory();
+      addTearDown(state.dispose);
+      final sessions = SessionDB.fromState(state);
+      addTearDown(sessions.dispose);
+      final now = DateTime.utc(2026, 8, 29);
+      sessions.saveSession(
+        SessionState(
+          sessionId: 'session-1',
+          model: 'gpt-4o',
+          createdAt: now,
+          updatedAt: now,
+          lastUserMessageAt: now,
+        ),
+      );
+      state.db.execute('''
+        INSERT INTO session_compaction_operations (
+          compaction_id, session_id, trigger, status,
+          source_history_revision, source_start_message_id,
+          source_end_message_id, tail_start_message_id, tail_end_message_id,
+          provider_instance_id, model_id, template_id, protocol,
+          normalized_base_url, config_revision, credential_revision,
+          started_at, completed_at
+        ) VALUES (
+          'cmp-cancelled', 'session-1', 'manual', 'cancelled',
+          1, 1, 2, 3, 4, 'provider-1', 'gpt-4o', 'openai',
+          'openai_compatible', 'https://api.example.com/v1', 1, 1,
+          '2026-08-29T01:00:00.000Z', '2026-08-29T01:05:00.000Z'
+        )
+      ''');
+
+      final record = CompactionOperationCodec.fromRow(
+        state.db.select(
+          "SELECT * FROM session_compaction_operations WHERE compaction_id = 'cmp-cancelled'",
+        ),
+      );
+
+      expect(record.status, CompactionStatus.cancelled);
+      expect(record.isTerminal, isTrue);
+      expect(record.isAuthoritativeProjection, isFalse);
+      expect(record.internalSummary, isNull);
+      expect(record.metrics, isNull);
+      expect(record.failureReason, isNull);
+      expect(record.completedAt, isNotNull);
     });
   });
 

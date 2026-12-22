@@ -152,7 +152,7 @@ accepts it.
 
 ### G2 — Cancelled enum, legacy wire projection and parity in one commit
 
-- [ ] **Red:** extend `agent/test/engine/compaction_types_test.dart` and
+- [x] **Red:** extend `agent/test/engine/compaction_types_test.dart` and
       `agent/test/evolution/compaction_operation_record_test.dart` (cancelled is
       terminal, no failure reason, no candidate, no summary/metrics) and extend
       `agent/test/interfaces/compaction_lifecycle_broadcaster_test.dart` plus
@@ -163,7 +163,7 @@ accepts it.
       ever carries `cancelled`; started/completed/failed payloads stay
       byte-identical; a reconnect replays one terminal. They fail because the
       enum has no cancelled.
-- [ ] **Implement, in this order inside the gate:** add `cancelled` to
+- [x] **Implement, in this order inside the gate:** add `cancelled` to
       `CompactionStatus` and `isTerminal`; add `CompactionOutcome.cancelled` and
       relax the outcome assertions so only `failed` requires a failure reason
       and only `completed` requires a candidate; update **every** exhaustive
@@ -173,9 +173,13 @@ accepts it.
       failed type plus the additive field and keeping
       `eventIdFor(compactionId, cancelled)` on both sides. No temporary
       fallback.
-- [ ] **Green:** all four files pass, plus
+- [x] **Green:** "a cancelled terminal keeps the legacy failed projection"
+      (broadcaster), "a cancelled terminal keeps the live legacy projection in
+      history" (parity), "cancelled factory is terminal without reason,
+      candidate or summary" (types), "reads a cancelled row with no summary,
+      metrics or reason" (codec) pass, plus
       `agent/test/engine/runtime/compaction_coordinator_test.dart`.
-- [ ] **Commit:** `feat(619a): project the cancelled terminal in the legacy wire form`.
+- [x] **Commit:** `feat(619a): project the cancelled terminal in the legacy wire form`.
 
 ### G3 — Stop and activation cannot both commit
 
