@@ -1018,10 +1018,25 @@ exit 0
     test('limit 1: killing the invoking CLI keeps the slot while a detached '
         'descendant with closed pipes outlives the direct child', () async {
       final events = File(p.join(repo, 'kill-events.log'));
+      final ready = File(p.join(repo, 'kill-detached-ready.txt'));
+      // macOS `ps -E` hides the environment of Apple system binaries, so a
+      // detached `/usr/bin/perl` alone is invisible to the holder's probe.
+      // Perl only performs `setsid`, execs a visible Dart descendant, and the
+      // direct child waits until that descendant published its readiness.
+      final sleeper = File(p.join(repo, 'kill_detached_sleeper.dart'));
+      await sleeper.writeAsString('''
+import 'dart:io';
+void main(List<String> args) {
+  File(args[0]).writeAsStringSync('\$pid\\n');
+  sleep(const Duration(seconds: 6));
+}
+''');
       await fixture.fakeTestScript.writeAsString('''
 #!/bin/sh
 printf 'start \$\$\\n' >> "${events.path}"
-perl -MPOSIX=setsid -e 'setsid(); open(STDIN, "</dev/null"); open(STDOUT, ">/dev/null"); open(STDERR, ">/dev/null"); sleep 6' &
+perl -MPOSIX=setsid -e 'setsid(); open(STDIN, "</dev/null"); open(STDOUT, ">/dev/null"); open(STDERR, ">/dev/null"); exec @ARGV' "${fixture.dartExecutable}" "${sleeper.path}" "${ready.path}" &
+i=0
+while [ ! -s "${ready.path}" ] && [ \$i -lt 500 ]; do sleep 0.02; i=\$((i+1)); done
 printf 'end \$\$\\n' >> "${events.path}"
 exit 0
 ''');
@@ -1039,6 +1054,13 @@ exit 0
       );
       await _waitForEventCount(events, 'start', 1);
       await _waitForEventCount(events, 'end', 1);
+      final detachedPid = int.parse((await ready.readAsString()).trim());
+      final detachedAlive = await Process.run('ps', ['-p', '$detachedPid']);
+      expect(
+        detachedAlive.exitCode,
+        0,
+        reason: 'the detached descendant must outlive the direct child',
+      );
       final heldRunIds = await _ledgerRunIds(fixture);
       expect(
         heldRunIds.where((id) => id.startsWith('shared-test-runner-')),
