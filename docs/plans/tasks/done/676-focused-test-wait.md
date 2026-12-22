@@ -143,10 +143,10 @@ minutes.
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
 | writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 101.6 | 20.9 | rework round | 3 attempts; route terminal-only; rework round 20.9m |
-| reviewer r1 [review-188-test-wait] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 5.2 | 0.0 | - | route terminal-only |
-| reviewer r2 [review-188-test-wait] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 3.2 | 28.8 | rework round | route terminal-only |
-| reviewer r3 [review-188-test-wait] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 5.3 | 36.4 | rework round | route terminal-only |
-| reviewer r4 [review-188-test-wait] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 0.0 | 43.2 | provider limit or slowness, rework round | route terminal-only; provider limit or slowness 24.6m; rework round 18.5m |
+| reviewer r1 [review-188-test-wait] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 5.2 | 0.0 | - | route terminal-only |
+| reviewer r2 [review-188-test-wait] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 3.2 | 28.8 | rework round | route terminal-only |
+| reviewer r3 [review-188-test-wait] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 5.3 | 36.4 | rework round | route terminal-only |
+| reviewer r4 [review-188-test-wait] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 0.0 | 43.2 | provider limit or slowness, rework round | route terminal-only; provider limit or slowness 24.6m; rework round 18.5m |
 | reviewer r5 [review-188-test-wait] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 5.4 | 0.1 | rework round | route terminal-only |
 | critic | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 3.7 | 38.5 | rework round | 2 attempts; route terminal-only |
 

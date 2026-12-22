@@ -193,11 +193,11 @@ decided the supervisor never writes a caller's brief.
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
 | writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 43.4 | 19.8 | rework round | 3 attempts; route terminal-only; rework round 19.8m |
-| reviewer r1 [review-189-roles-table] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 5.3 | 0.0 | - | route terminal-only |
-| reviewer r2 [review-189-roles-table] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 6.1 | 26.5 | rework round | route terminal-only |
-| reviewer r3 [review-189-roles-table] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 4.5 | 7.4 | rework round | route terminal-only |
-| reviewer r4 [review-189-roles-table] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 8.5 | 19.1 | rework round | route terminal-only |
-| reviewer r5 [review-189-roles-table] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 0.9 | 34.1 | provider limit or slowness, rework round | route terminal-only; provider limit or slowness 33.8m; rework round 0.3m |
+| reviewer r1 [review-189-roles-table] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 5.3 | 0.0 | - | route terminal-only |
+| reviewer r2 [review-189-roles-table] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 6.1 | 26.5 | rework round | route terminal-only |
+| reviewer r3 [review-189-roles-table] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 4.5 | 7.4 | rework round | route terminal-only |
+| reviewer r4 [review-189-roles-table] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 8.5 | 19.1 | rework round | route terminal-only |
+| reviewer r5 [review-189-roles-table] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 0.9 | 34.1 | provider limit or slowness, rework round | route terminal-only; provider limit or slowness 33.8m; rework round 0.3m |
 | reviewer r6 [review-189-roles-table] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 3.9 | 0.1 | rework round | route terminal-only |
 | critic | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 1.8 | 0.0 | - | route terminal-only |
 
