@@ -203,7 +203,7 @@ A spec derived from the writer's task resets every task-specific path (`workspac
 
 A task may carry `startAfter: "<task-id>"`, the id of an earlier task of the same run. The allowed length is one hop - a writer, then one or two reviewers naming it - so the named task must not itself carry `startAfter`; an unknown id, a self reference, or a circle is refused when `start`, `add`, or `enqueue` validates the spec.
 
-The waiter keeps its queue position and takes no concurrency seat until the named task is `completed` and the first non-empty line of its report says `READY`. The report is `REPORT.md` in the directory of the named task's brief (`briefPath`), so a writer's brief and report live together. `status` and `enqueue` report it as `waits for <task>`, and no queued stall is raised for it.
+The waiter takes no concurrency seat until the named task is `completed` and the first line of its report is `READY`. The report is `REPORT.md` beside the latest brief (`briefPath`); its modification time must not predate that attempt's start. `status` and `enqueue` show `waits for <task>` before eligibility; after that, ordinary slot and stall rules apply.
 
 Any other end - failed, cancelled, blocked, no report, or another first line - starts nothing. The waiter stays `queued` and one actionable `start_after_unmet` journal event names the reason; the coordinator can cancel it, change the named task with `continue`, or enqueue a changed spec. Because the gate is read from the persisted task list and manifest, it survives a supervisor restart and a handover. A later `continue` of the named task is judged by its newest attempt, and the waiter starts once.
 

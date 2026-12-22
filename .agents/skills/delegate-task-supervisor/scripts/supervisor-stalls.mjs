@@ -14,7 +14,7 @@
 // read-only surface can never disagree with the journal, and both can be
 // verified with fixed timestamps instead of a live run.
 
-import { parseIsoMillis, processIsAlive } from './supervisor-core.mjs';
+import { parseIsoMillis, processIsAlive, startAfterVerdict } from './supervisor-core.mjs';
 import { TERMINAL_STATUSES } from './supervisor-events.mjs';
 
 // A task that waits for a busy slot is expected, so the queue threshold only
@@ -178,16 +178,14 @@ export function queueStallVerdict({ manifest, state, snapshot, now = Date.now(),
   const launchRetryAtMs = parseIsoMillis(launchRetryAt);
   // A future launchRetryAt is a scheduled wait, not a free slot nobody used.
   const scheduledBackoff = launchRetryAtMs != null && launchRetryAtMs > now;
-  // After eligibility, the stall threshold starts from the later of queue entry
-  // and the backoff deadline so scheduled wait time never counts as a stall.
-  const stallReferenceMs = launchRetryAtMs == null
-    ? queuedAtMs
-    : (queuedAtMs == null ? launchRetryAtMs : Math.max(queuedAtMs, launchRetryAtMs));
-  const queuedForMs = stallReferenceMs == null ? null : Math.max(0, now - stallReferenceMs);
+  const dependency = state?.startAfter;
+  const ready = dependency && startAfterVerdict(manifest, dependency).ready;
+  const waitsFor = dependency && !ready ? dependency : null;
+  const readyAt = ready ? parseIsoMillis(manifest.tasks[dependency].finishedAt) : null;
+  // Neither a dependency wait nor a scheduled backoff consumes the stall budget.
+  const times = [queuedAtMs, launchRetryAtMs, readyAt].filter((time) => time != null);
+  const queuedForMs = times.length ? Math.max(0, now - Math.max(...times)) : null;
   const thresholdMs = queuedStallThreshold(manifest);
-  // A task waiting for its `startAfter` task is queued by design, not stuck:
-  // no seat is free for it to take, and its position is the honest report.
-  const waitsFor = state?.startAfter ?? null;
   const slotFull = maxConcurrency != null && active >= maxConcurrency;
   const holders = slotHolders(manifest);
   const frozen = slotFull && holders.length > 0 && holders.every((holder) => holderIsGone(holder, isAlive));
