@@ -1112,6 +1112,45 @@ void main() {
     );
 
     test(
+      'a compaction-owned wait stays out of the store when its hold extends',
+      () {
+        final persisted = PersistedRuntimeStateRepository(state.db);
+        final base = DateTime.utc(2026, 12, 17, 12);
+        final limiter = ProviderRateLimiter(now: () => base);
+        final service = RuntimeRecoveryService(
+          repo,
+          limiter,
+          autoFailoverEnabled: false,
+          now: () => base,
+        )..attachPersistedState(persisted);
+        _seedSession(state, 's-compact-hold');
+        final initial = base.add(const Duration(seconds: 30));
+        service.reportRateLimitWait(
+          sessionId: 's-compact-hold',
+          providerInstanceId: 'prov-compact-hold',
+          retryAfter: const Duration(seconds: 30),
+          usageHoldUntil: initial,
+          compactionId: 'comp-hold-1',
+        );
+        expect(service.activeNotice('s-compact-hold')?.runId, 'comp-hold-1');
+        expect(persisted.findNotice('s-compact-hold'), isNull);
+
+        final extended = base.add(const Duration(seconds: 90));
+        service.recordUsageHoldUntil('prov-compact-hold', extended);
+
+        expect(
+          service.activeNotice('s-compact-hold')?.resumeAt?.toUtc(),
+          extended,
+        );
+        expect(
+          persisted.findNotice('s-compact-hold'),
+          isNull,
+          reason: 'a restart must not restore a compaction wait',
+        );
+      },
+    );
+
+    test(
       'a restored callback publishes a hold extension before waking',
       () async {
         final persisted = PersistedRuntimeStateRepository(state.db);

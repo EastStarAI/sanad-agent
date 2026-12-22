@@ -1,7 +1,9 @@
+import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_failure_reason.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
+import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_route_mutation_coordinator.dart';
 import 'package:sanad_agent/evolution/models/session_route_transition.dart';
@@ -195,11 +197,30 @@ class SessionRecoveryCommandHandler {
       return;
     }
 
+    // A manual compaction's wait acts only for its exact owner id and never
+    // resumes a turn.
+    final manualOwner = _orchestrator.manualCompactionOwner(sessionId);
+    if (manualOwner != null &&
+        (requestId != manualOwner.compactionId ||
+            _recovery.activeNotice(sessionId)?.requestId != requestId)) {
+      return;
+    }
+    // A late click on an already-settled compaction is stale: it must not
+    // rewrite the route or report a turn failure.
+    if (manualOwner == null &&
+        requestId != null &&
+        getIt.isRegistered<CompactionBoundaryRepository>() &&
+        getIt<CompactionBoundaryRepository>().findById(requestId) != null) {
+      return;
+    }
+
     final resolvedModel = _resolveRouteModel(
       providerInstanceId: newProviderInstanceId,
       modelId: modelId,
     );
     if (resolvedModel == null || resolvedModel.isEmpty) {
+      // The compaction keeps its own wait banner and stores nothing.
+      if (manualOwner != null) return;
       _recovery.reportFailure(
         sessionId: sessionId,
         reason: RuntimeFailureReason.modelNotFound,
@@ -208,6 +229,19 @@ class SessionRecoveryCommandHandler {
         message:
             'The selected provider has no default model. Please choose a model to continue.',
       );
+      return;
+    }
+
+    if (manualOwner != null) {
+      await _confirmSessionRoute(
+        sessionId: sessionId,
+        requestId: requestId,
+        providerInstanceId: newProviderInstanceId,
+        modelId: resolvedModel,
+        reason: 'provider_changed',
+        emitEnvelope: emitEnvelope,
+      );
+      manualOwner.requestStop();
       return;
     }
 
