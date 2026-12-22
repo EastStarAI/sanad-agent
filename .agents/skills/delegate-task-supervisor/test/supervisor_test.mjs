@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { execFileSync, spawn } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, watch, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, watch, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import test, { beforeEach, mock } from 'node:test';
@@ -1917,6 +1917,117 @@ test('observer records start timing and cancellation without manufacturing durat
   } else {
     assert.equal(finalRecord.endedAt, null, 'endedAt remains null on hard kill');
   }
+});
+
+test('a follow view drains appended lines when the watcher delivers no event', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'follow-rescan-test-'));
+  const runDir = join(root, 'run');
+  const out = join(root, 'out');
+  mkdirSync(join(runDir, 'observers'), { recursive: true });
+  mkdirSync(out, { recursive: true });
+  const timelinePath = join(out, 'events.jsonl');
+  writeFileSync(timelinePath, `${JSON.stringify({ type: 'start', timestamp: new Date().toISOString() })}\n`, 'utf8');
+  writeFileSync(join(runDir, 'events.jsonl'), '', 'utf8');
+  writeFileSync(join(runDir, 'manifest.json'), JSON.stringify({
+    version: 'delegate-supervisor.v1',
+    runDir,
+    supervisorPid: process.pid,
+    status: 'running',
+    closed: false,
+    seq: 1,
+    startedAt: new Date().toISOString(),
+    finishedAt: null,
+    maxConcurrency: 1,
+    tasks: {
+      rescan_task: {
+        id: 'rescan_task',
+        implementer: 'sanad',
+        workspace: root,
+        status: 'running',
+        timelinePath,
+        timelineFormat: 'jsonl',
+        stdoutPath: join(runDir, 'rescan.stdout.log'),
+        stderrPath: join(runDir, 'rescan.stderr.log'),
+        resultPath: null,
+        pid: process.pid,
+        startedAt: new Date().toISOString(),
+      },
+    },
+  }, null, 2), 'utf8');
+
+  // The watcher is stubbed before the CLI loads it, so no change notification
+  // can reach the follow loop: only its periodic rescan can deliver new lines.
+  const noWatch = join(root, 'no-watch.cjs');
+  writeFileSync(noWatch, "require('node:fs').watch = () => ({ close() {} });\n", 'utf8');
+  const child = spawn(process.execPath, [
+    '--require', noWatch,
+    SUPERVISOR, 'timeline', '--run', runDir, '--task', 'rescan_task', '--follow',
+  ], { stdio: ['ignore', 'pipe', 'pipe'] });
+  let stdout = '';
+  child.stdout.on('data', (chunk) => { stdout += chunk; });
+  const exit = new Promise((resolvePromise) => child.once('exit', resolvePromise));
+
+  const observerFile = join(runDir, 'observers', `${child.pid}.json`);
+  await waitForCondition(() => existsSync(observerFile), 8_000);
+  // The observer record is written before the watcher is registered, but the
+  // whole registration is one synchronous block: a rescan tick after this pause
+  // is the first thing that can observe the appended lines.
+  await sleep(100);
+  const line = (text) => `${JSON.stringify({ type: 'text', timestamp: new Date().toISOString(), part: { text } })}\n`;
+  const firstAt = Date.now();
+  appendFileSync(timelinePath, line('rescan-first'), 'utf8');
+  await waitForCondition(() => stdout.includes('rescan-first'), 1_500);
+  const firstDelay = Date.now() - firstAt;
+  appendFileSync(timelinePath, line('rescan-second'), 'utf8');
+  await waitForCondition(() => stdout.includes('rescan-second'), 1_500);
+
+  child.kill();
+  await exit;
+  assert.ok(firstDelay < 1_500, `first line appeared after ${firstDelay}ms`);
+  assert.equal(stdout.split('rescan-first').length - 1, 1, 'first line printed exactly once');
+  assert.equal(stdout.split('rescan-second').length - 1, 1, 'second line printed exactly once');
+  assert.ok(stdout.indexOf('rescan-first') < stdout.indexOf('rescan-second'), 'lines keep their order');
+});
+
+test('the worker timeline observer rescans on a missed event and stops rescanning on close', () => {
+  const root = mkdtempSync(join(tmpdir(), 'observe-rescan-test-'));
+  const timelinePath = join(root, 'events.jsonl');
+  writeFileSync(timelinePath, '', 'utf8');
+  const fixture = join(root, 'observe_rescan.mjs');
+  const timelineModule = join(SKILL, 'scripts', 'supervisor-worker', 'timeline.mjs');
+  writeFileSync(fixture, `
+    import { createRequire } from 'node:module';
+
+    // Stub the watcher before any ESM import of node:fs fixes its binding.
+    const require = createRequire(import.meta.url);
+    const fs = require('node:fs');
+    fs.watch = () => ({ close() {} });
+    const { appendFileSync } = fs;
+    const { createTimelineObserver } = await import(${JSON.stringify(timelineModule)});
+
+    const timelinePath = process.argv[2];
+    const seen = [];
+    const ctx = {
+      settled: new Set(),
+      timelineWatchers: new Map(),
+      manifest: { tasks: { t1: { id: 't1', status: 'running' } } },
+      recordTaskSession: () => {},
+      transition: (_task, _type, extra) => seen.push(extra.cause ?? null),
+    };
+    createTimelineObserver(ctx).observeTimeline({ id: 't1', timelinePath }, null);
+    appendFileSync(timelinePath, JSON.stringify({ type: 'blocked', data: { cause: 'no-event-a' } }) + '\\n');
+    appendFileSync(timelinePath, JSON.stringify({ type: 'blocked', data: { cause: 'no-event-b' } }) + '\\n');
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 900));
+    ctx.timelineWatchers.get('t1').close();
+    appendFileSync(timelinePath, JSON.stringify({ type: 'blocked', data: { cause: 'after-close' } }) + '\\n');
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 600));
+    if (JSON.stringify(seen) !== JSON.stringify(['no-event-a', 'no-event-b'])) {
+      console.error('observed ' + JSON.stringify(seen));
+      process.exit(1);
+    }
+    console.log('observed ' + JSON.stringify(seen));
+  `, 'utf8');
+  assert.match(runNode(fixture, [timelinePath]), /observed \["no-event-a","no-event-b"\]/);
 });
 
 // Remote `sanad-client` delegation: the supervisor drives the loopback Client

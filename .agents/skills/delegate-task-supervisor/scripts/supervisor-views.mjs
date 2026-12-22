@@ -26,6 +26,7 @@ import {
   runPaths,
   singleRun,
   taskResultForView,
+  WAIT_RESCAN_MS,
   writeJsonAtomic,
 } from './supervisor-core.mjs';
 import {
@@ -793,7 +794,14 @@ function followFiles(entries, options = {}) {
   }
   for (const entry of entries) drain(entry);
 
+  // The watcher is event-only: one dropped notification would freeze the view
+  // until another event, so a bounded rescan drains beside it.
+  const rescan = setInterval(() => {
+    for (const entry of entries) drain(entry);
+  }, WAIT_RESCAN_MS);
+
   const close = (signal = null) => {
+    clearInterval(rescan);
     const endedAt = new Date().toISOString();
     for (const watcher of watchers) watcher.close();
     if (observerFile) {
