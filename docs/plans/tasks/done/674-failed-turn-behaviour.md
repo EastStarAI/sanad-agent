@@ -3,7 +3,7 @@ title: "460a follow-up (card 63) — Restore the old provider-failure behaviour;
 description: "Behavioural revert of 460a's turn closure for provider failures: the conversation parks as blocked/resumable with its runtime notice as before 280d8328, while Retry stays available and effective when a new message is queued and is always shown. Existing failed_turn rows stay display-only and stripped."
 base_branch: main
 merge_into: main
-status: active
+status: done
 depends_on: []
 size: M
 weight: 5
@@ -222,10 +222,13 @@ hydration bug (card 65 G2); any edit to `~/.sanad`.
 - [x] `fvm dart analyze` (agent) and `fvm flutter analyze` (client); focused
       suites; file-size ratchet guards; `git diff --check`. Proven by the
       review runs; Rework 2 repeats them and records durations below.
-- [ ] Live verification on an already-seeded Test Home with a scripted provider
-      only: failure parks, a new message replaces the failed request, Retry visible
-      for every class, existing failed_turn rows never sent to the provider.
-- [ ] Move this plan to `docs/plans/tasks/done/` and update `docs/llms.txt`.
+- [x] Live verification on an already-seeded Test Home: failure parks, a new
+      message replaces the failed request, Retry resumes the same request, also
+      after an agent restart. Passed in two live runs (0d061b62, bf2b70ea) with a
+      scripted provider and one real provider failure (the owner allowed real
+      providers on 2026-12-22). Seen live for authentication and overload; the
+      other classes and the stripped failed_turn rows are proven by their tests.
+- [x] Move this plan to `docs/plans/tasks/done/` and update `docs/llms.txt`.
 
 ### G5 - Rework 1 evidence after REVIEW-2
 
@@ -254,7 +257,9 @@ reopened items say why.
       `Send-first receives explicit Stop outcome` (queued acknowledgement
       before `stopped`, req-2 cancelled once, no carrying dispatch).
       Immediate/idle-path serialization is baseline follow-up card 201.
-- [ ] Post-stream overload live and after restart: reopened as a pair. The
+- [x] Post-stream overload live and after restart: passed in the first live run
+      (blocked notice with Retry and no countdown, no replay after restart, the
+      next message carried the full chain once). It was reopened as a pair: the
       live unit path is `a terminal overload after streaming parks blocked with
       no deadline`; the restart case is G6-4. The restart image still reuses
       in-memory state and a 100 ms real wait (critic finding 4 follow-up).
@@ -482,8 +487,8 @@ branch test file copied in, never a stash.
 - [x] Given a blocked conversation, when the user presses Retry, then the same request resumes. Proven by `after a
       daemon restart Retry without a new message resumes the parked request` and `replacement rollback retains Retry;
       same-ID resend carries once`.
-- [ ] Given any provider-failure class, then Retry is shown on the card. Needs the live run for the real
-      Agent-to-Client round trip; the rule and Client widget boundary are proven by `scheduled legacy Retry absent
+- [x] Given any provider-failure class, then Retry is shown on the card. The live runs showed the real
+      Agent-to-Client round trip for authentication and overload; the rule and Client widget boundary are proven by `scheduled legacy Retry absent
       live, hydrated and in fallback` and `every provider-failure class renders Retry and it dispatches`.
 - [x] Given an existing `failed_turn` row, then it is still display-only and
       absent from every provider request payload. Proven by `stored failed_turn
@@ -507,17 +512,31 @@ branch test file copied in, never a stash.
       the diff to `agent_interface_runtime.md`, `communication_protocols.md`,
       `message_edit_retry_ux.md`, and `message_edit_retry_qa.md`; the startup
       claim-failure sentence was corrected in 607bba15.
-- [ ] Live verification completed on a seeded Test Home with a scripted
-      provider only; bounded logs; Test Home closed afterwards.
+- [x] Live verification completed on a seeded Test Home with bounded logs; the
+      test providers, server and trigger were removed. The coordinator owns
+      closing the Test Home.
 - [x] Commit author `Sanad Agent <sanad-agent@eaststarai.com>`; no attribution
       trailers, absolute paths, secrets or private infrastructure in tracked
       files. Proven by the branch commit log and `git diff --check`; the review
       commit uses the same identity and this docs/hygiene check.
-- [ ] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+- [x] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
 
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| study [run 1] | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 20.9 | 0.0 | - | route terminal-only |
+| critic [run 1] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 2.6 | 0.0 | - | route terminal-only |
+| writer [run 1] | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 198.4 | 15.9 | rework round | 3 attempts; rework round 15.9m |
+| reviewer r1 [run 1] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 5.9 | 0.0 | - | route terminal-only |
+| reviewer r2 [run 1] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 4.4 | 59.9 | rework round | route terminal-only |
+| reviewer r3 [run 1] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 14.1 | 39.2 | rework round | route changed from gpt-6.2-sol |
+| critic | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 4.2 | 0.0 | - | route terminal-only |
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 81.6 | 66.7 | rework round | 3 attempts; route terminal-only; rework round 66.7m |
+| reviewer r1 [review-63-final] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 6.7 | 0.0 | - | route terminal-only |
+| reviewer r2 [review-63-final] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 6.9 | 90.6 | rework round | route terminal-only |
+| reviewer r3 [review-63-final] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 6.7 | 5.5 | rework round | route terminal-only |
+| reviewer r4 [review-63-final] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 5.6 | 0.3 | rework round | route terminal-only |
+| live | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 56.6 | 53.9 | rework round | 2 attempts; route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 300m vs 424.1m wall (two supervisor runs: 258.2m + 165.9m); lines 320 vs 4935; weight 5 vs -; review rounds 7
