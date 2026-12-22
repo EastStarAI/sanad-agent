@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "skills": [
+    {
+      "id": "agent-browser",
+      "source": ".agents/skills/agent-browser",
+      "roles": ["browser", "tester", "user-facing"]
+    },
+    {
+      "id": "delegate-task-supervisor",
+      "source": ".agents/skills/delegate-task-supervisor",
+      "roles": ["coordinator", "user-facing"]
+    },
+    {
+      "id": "find-skills",
+      "source": ".agents/skills/find-skills",
+      "roles": ["user-facing"]
+    },
+    {
+      "id": "graphify",
+      "source": ".agents/skills/graphify",
+      "roles": ["study", "writer", "reviewer"]
+    },
+    {
+      "id": "jev-dual-brain-automation",
+      "source": ".agents/skills/jev-dual-brain-automation",
+      "roles": ["tester"]
+    },
+    {
+      "id": "sanad-agentic-developer",
+      "source": ".agents/skills/sanad-agentic-developer",
+      "roles": ["writer", "critic", "coordinator", "planner"]
+    },
+    {
+      "id": "sanad-contribution-triage",
+      "source": ".agents/skills/sanad-contribution-triage",
+      "roles": ["issue writer"]
+    },
+    {
+      "id": "sanad-delegate",
+      "source": ".agents/skills/sanad-delegate",
+      "roles": ["coordinator", "user-facing"]
+    },
+    {
+      "id": "sanad-orchestrator",
+      "source": ".agents/skills/sanad-orchestrator",
+      "roles": ["coordinator"]
+    },
+    {
+      "id": "sanad-planner",
+      "source": ".agents/skills/sanad-planner",
+      "roles": ["planner", "coordinator"]
+    },
+    {
+      "id": "sanad-pull-request-lifecycle",
+      "source": ".agents/skills/sanad-pull-request-lifecycle",
+      "roles": ["writer", "merge", "coordinator"]
+    },
+    {
+      "id": "sanad-pull-request-review",
+      "source": ".agents/skills/sanad-pull-request-review",
+      "roles": ["reviewer", "critic"]
+    },
+    {
+      "id": "sanad-reference-grounding",
+      "source": ".agents/skills/sanad-reference-grounding",
+      "roles": ["study"]
+    },
+    {
+      "id": "sanad-repository-maintainer",
+      "source": ".agents/skills/sanad-repository-maintainer",
+      "roles": ["merge", "issue writer", "coordinator"]
+    },
+    {
+      "id": "sanad-setup",
+      "source": ".agents/skills/sanad-setup",
+      "roles": ["user-facing"]
+    },
+    {
+      "id": "sanad-tester",
+      "source": ".agents/skills/sanad-tester",
+      "roles": ["tester"]
+    },
+    {
+      "id": "skill-creator",
+      "source": ".agents/skills/skill-creator",
+      "roles": ["user-facing"]
+    }
+  ]
+}

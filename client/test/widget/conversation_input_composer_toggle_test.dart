@@ -1,5 +1,6 @@
 import 'dart:ui' show SemanticsAction;
 
+import 'package:sanad_client/features/conversations/data/media/mobile_attachment_picker.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_workspace_coordinator.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
@@ -9,8 +10,11 @@ import 'package:sanad_client/features/conversations/presentation/bloc/conversati
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
+import 'package:sanad_client/features/provider_setup/data/models/provider_instance_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
@@ -24,6 +28,7 @@ import 'package:sanad_client/features/dictation/domain/dictation_audio_capture.d
 import 'package:sanad_client/features/dictation/domain/dictation_transport.dart';
 import 'package:sanad_client/features/dictation/domain/dictation_transport_resolver.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
+import 'package:sanad_client/features/dictation/presentation/bloc/dictation_state.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_cubit.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
@@ -38,6 +43,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../helpers/composer_conversation_scope.dart';
+import '../helpers/dictation_fakes.dart';
 import '../helpers/pump_app.dart';
 
 void main() {
@@ -102,8 +108,9 @@ void main() {
     required Capability capabilities,
     required ConversationInputSlice inputSlice,
     required ConversationInputAgentSlice agentSlice,
-    void Function({MessageDeliveryIntent intent})? onSendAttempt,
+    void Function({MessageDeliveryIntent intent, SendLatencyStamp? sendStamp})? onSendAttempt,
     Future<List<XFile>> Function()? pickAttachmentFiles,
+    MobileAttachmentPicker? mobileAttachmentPicker,
     SessionCubit? sessionCubit,
     ConversationInputCubit? inputCubit,
     DictationCubit? dictationCubit,
@@ -124,8 +131,7 @@ void main() {
           BlocProvider<SessionCubit>.value(value: conversationScope),
           BlocProvider<SessionMessagesCubit>.value(value: messagesScope),
           if (inputCubit != null) BlocProvider<ConversationInputCubit>.value(value: inputCubit),
-          if (dictationCubit != null)
-            BlocProvider<DictationCubit>.value(value: dictationCubit),
+          if (dictationCubit != null) BlocProvider<DictationCubit>.value(value: dictationCubit),
         ],
         child: MaterialApp(
           localizationsDelegates: AppLocalizations.localizationsDelegates,
@@ -142,13 +148,14 @@ void main() {
               dimTextColor: Colors.black54,
               chipBgColor: Colors.grey.shade200,
               onSelectSlashSuggestion: (_) {},
-              onSendAttempt: onSendAttempt ?? ({intent = MessageDeliveryIntent.auto}) {},
+              onSendAttempt: onSendAttempt ?? ({intent = MessageDeliveryIntent.auto, sendStamp}) {},
               onStop: () {},
               sessionId: 'session-1',
               onConfirmFullAccess: () async => true,
               agentSelectorKey: GlobalKey<PopupMenuButtonState<String>>(),
               onPickAndCreateWorkspace: (_) async {},
               pickAttachmentFiles: pickAttachmentFiles,
+              mobileAttachmentPicker: mobileAttachmentPicker,
             ),
           ),
         ),
@@ -311,6 +318,182 @@ void main() {
     expect(focusNode.hasFocus, isTrue);
   });
 
+  testWidgets('cancelling the mobile files picker leaves the keyboard hidden and a chosen file restores focus', (
+    tester,
+  ) async {
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    addTearDown(tester.view.resetViewInsets);
+
+    var files = const <XFile>[];
+    const workspace = DeviceWorkspace(id: 'workspace-1', name: 'Project', path: '/project');
+    await pumpComposer(
+      tester,
+      capabilities: const Capability(supportsAttachments: true, supportsToolPermissions: true),
+      inputSlice: idleSlice(selectedWorkspace: workspace),
+      agentSlice: onlineAgentSlice,
+      pickAttachmentFiles: () async => files,
+    );
+
+    await tester.tap(find.byKey(const Key('chat_input')));
+    await tester.pump();
+    expect(focusNode.hasFocus, isTrue);
+
+    await tester.tap(find.byKey(const Key('composer_add_attachment')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('attachment_source_files')), findsOneWidget);
+    expect(focusNode.hasFocus, isFalse, reason: 'the sheet dismisses the mobile keyboard');
+
+    await tester.tap(find.byKey(const Key('attachment_source_files')));
+    await tester.pumpAndSettle();
+    expect(focusNode.hasFocus, isFalse, reason: 'cancelling the native picker attaches nothing');
+
+    files = [XFile.fromData(Uint8List.fromList(const [1, 2, 3]), name: 'note.txt')];
+    await tester.tap(find.byKey(const Key('composer_add_attachment')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('attachment_source_files')));
+    await tester.pumpAndSettle();
+    expect(focusNode.hasFocus, isTrue, reason: 'a picked file returns focus as before');
+  });
+
+  testWidgets('mobile attach button offers camera, photo library, and files', (tester) async {
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    var filePickerCalls = 0;
+    var cameraCalls = 0;
+    var galleryCalls = 0;
+    const workspace = DeviceWorkspace(id: 'workspace-1', name: 'Project', path: '/project');
+    await pumpComposer(
+      tester,
+      capabilities: const Capability(supportsAttachments: true, supportsToolPermissions: true),
+      inputSlice: idleSlice(selectedWorkspace: workspace),
+      agentSlice: onlineAgentSlice,
+      pickAttachmentFiles: () async {
+        filePickerCalls += 1;
+        return const <XFile>[];
+      },
+      mobileAttachmentPicker: MobileAttachmentPicker(
+        pickCamera: () async {
+          cameraCalls += 1;
+          return XFile.fromData(Uint8List(0), name: 'camera.jpg');
+        },
+        pickGallery: () async {
+          galleryCalls += 1;
+          return const <XFile>[];
+        },
+        recoverCapture: () async => const <XFile>[],
+      ),
+    );
+
+    await tester.tap(find.byKey(const Key('composer_add_attachment')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('attachment_source_camera')), findsOneWidget);
+    expect(find.byKey(const Key('attachment_source_gallery')), findsOneWidget);
+    expect(find.byKey(const Key('attachment_source_files')), findsOneWidget);
+    expect(filePickerCalls, 0);
+
+    await tester.tap(find.byKey(const Key('attachment_source_camera')));
+    await tester.pumpAndSettle();
+
+    expect(cameraCalls, 1);
+    expect(galleryCalls, 0);
+    expect(filePickerCalls, 0);
+  });
+
+  testWidgets('mobile photo library choice picks from the gallery only', (tester) async {
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    var cameraCalls = 0;
+    var galleryCalls = 0;
+    await pumpComposer(
+      tester,
+      capabilities: const Capability(supportsAttachments: true, supportsToolPermissions: true),
+      inputSlice: idleSlice(),
+      agentSlice: onlineAgentSlice,
+      mobileAttachmentPicker: MobileAttachmentPicker(
+        pickCamera: () async {
+          cameraCalls += 1;
+          return null;
+        },
+        pickGallery: () async {
+          galleryCalls += 1;
+          return const <XFile>[];
+        },
+        recoverCapture: () async => const <XFile>[],
+      ),
+    );
+
+    await tester.tap(find.byKey(const Key('composer_add_attachment')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('attachment_source_gallery')));
+    await tester.pumpAndSettle();
+
+    expect(galleryCalls, 1);
+    expect(cameraCalls, 0);
+  });
+
+  testWidgets('mobile files choice keeps the document picker unchanged', (tester) async {
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    var filePickerCalls = 0;
+    await pumpComposer(
+      tester,
+      capabilities: const Capability(supportsAttachments: true, supportsToolPermissions: true),
+      inputSlice: idleSlice(),
+      agentSlice: onlineAgentSlice,
+      pickAttachmentFiles: () async {
+        filePickerCalls += 1;
+        return const <XFile>[];
+      },
+      mobileAttachmentPicker: MobileAttachmentPicker(
+        pickCamera: () async => null,
+        pickGallery: () async => const <XFile>[],
+        recoverCapture: () async => const <XFile>[],
+      ),
+    );
+
+    await tester.tap(find.byKey(const Key('composer_add_attachment')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('attachment_source_files')));
+    await tester.pumpAndSettle();
+
+    expect(filePickerCalls, 1);
+  });
+
+  testWidgets('desktop attach button opens the document picker with no sheet', (tester) async {
+    AppPlatform.overrideIsMobile = false;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    var filePickerCalls = 0;
+    var cameraCalls = 0;
+    await pumpComposer(
+      tester,
+      capabilities: const Capability(supportsAttachments: true, supportsToolPermissions: true),
+      inputSlice: idleSlice(),
+      agentSlice: onlineAgentSlice,
+      pickAttachmentFiles: () async {
+        filePickerCalls += 1;
+        return const <XFile>[];
+      },
+      mobileAttachmentPicker: MobileAttachmentPicker(
+        pickCamera: () async {
+          cameraCalls += 1;
+          return null;
+        },
+        pickGallery: () async => const <XFile>[],
+        recoverCapture: () async => const <XFile>[],
+      ),
+    );
+
+    await tester.tap(find.byKey(const Key('composer_add_attachment')));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('attachment_source_camera')), findsNothing);
+    expect(filePickerCalls, 1);
+    expect(cameraCalls, 0);
+  });
+
   testWidgets('shows voice button when input is empty and supportsVoiceCall is true', (tester) async {
     await pumpComposer(
       tester,
@@ -368,7 +551,7 @@ void main() {
       capabilities: const Capability(),
       inputSlice: idleSlice(),
       agentSlice: onlineAgentSlice,
-      onSendAttempt: ({intent = MessageDeliveryIntent.auto}) => intents.add(intent),
+      onSendAttempt: ({intent = MessageDeliveryIntent.auto, sendStamp}) => intents.add(intent),
     );
     await tester.enterText(find.byKey(const Key('chat_input')), 'follow up');
     await tester.tap(find.byKey(const Key('chat_input')));
@@ -391,7 +574,7 @@ void main() {
       capabilities: const Capability(),
       inputSlice: idleSlice(),
       agentSlice: onlineAgentSlice,
-      onSendAttempt: ({intent = MessageDeliveryIntent.auto}) => intents.add(intent),
+      onSendAttempt: ({intent = MessageDeliveryIntent.auto, sendStamp}) => intents.add(intent),
     );
     final inputFinder = find.byKey(const Key('chat_input'));
     await tester.enterText(inputFinder, 'first line');
@@ -415,7 +598,7 @@ void main() {
       capabilities: const Capability(),
       inputSlice: idleSlice(),
       agentSlice: onlineAgentSlice,
-      onSendAttempt: ({intent = MessageDeliveryIntent.auto}) => intents.add(intent),
+      onSendAttempt: ({intent = MessageDeliveryIntent.auto, sendStamp}) => intents.add(intent),
     );
 
     final inputFinder = find.byKey(const Key('chat_input'));
@@ -905,10 +1088,18 @@ void main() {
         recent: const [],
       );
 
-      getIt.registerSingleton<ProviderSetupClient>(
-        _StubProviderSetupClient(snapshot),
+      final providerClient = _StubProviderSetupClient(snapshot);
+      getIt.registerSingleton<ProviderSetupClient>(providerClient);
+      final usageCubit = ProviderUsageCubit(
+        client: providerClient,
+        localDeviceId: 'hardware-1',
       );
+      getIt.registerSingleton<ProviderUsageCubit>(usageCubit);
       addTearDown(() async {
+        if (getIt.isRegistered<ProviderUsageCubit>()) {
+          await getIt.unregister<ProviderUsageCubit>();
+        }
+        await usageCubit.close();
         if (getIt.isRegistered<ProviderSetupClient>()) {
           await getIt.unregister<ProviderSetupClient>();
         }
@@ -967,6 +1158,366 @@ void main() {
       expect(inputCubit.selectCount, 0);
     },
   );
+
+  testWidgets(
+    'real composer crosses compact/wide and dictation branches with one model.snapshot',
+    (tester) async {
+      tester.view.physicalSize = const Size(900, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      final snapshot = ModelCacheSnapshotDto(
+        instances: [
+          ModelCacheInstanceDto(
+            id: 'provider-1',
+            displayName: 'P1',
+            status: 'ready',
+            isDefault: true,
+            cacheStatus: 'fetched',
+            models: const [
+              ModelCacheModelDto(
+                id: 'model-narrow',
+                thinkingControl: ThinkingControlDescriptorDto(
+                  status: ThinkingCapabilityStatus.supported,
+                  kind: ThinkingControlKind.effort,
+                  defaultOptionId: 'medium',
+                  options: [
+                    ThinkingControlOptionDto(id: 'low', label: 'Low'),
+                    ThinkingControlOptionDto(id: 'medium', label: 'Medium'),
+                    ThinkingControlOptionDto(id: 'high', label: 'High'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+        recent: const [],
+      );
+
+      final providerClient = _CountingProviderSetupClient(snapshot);
+      getIt.registerSingleton<ProviderSetupClient>(providerClient);
+      final usageCubit = ProviderUsageCubit(
+        client: providerClient,
+        localDeviceId: 'hardware-1',
+      );
+      getIt.registerSingleton<ProviderUsageCubit>(usageCubit);
+      addTearDown(() async {
+        if (getIt.isRegistered<ProviderUsageCubit>()) {
+          await getIt.unregister<ProviderUsageCubit>();
+        }
+        await usageCubit.close();
+        if (getIt.isRegistered<ProviderSetupClient>()) {
+          await getIt.unregister<ProviderSetupClient>();
+        }
+      });
+
+      final inputCubit = _StubConversationInputCubit();
+      addTearDown(inputCubit.close);
+      final sessionCubit = StubSessionCubit(
+        Session(
+          id: 'session-1',
+          title: 'Session 1',
+          createdAt: DateTime.now(),
+          updatedAt: DateTime.now(),
+          modelProvider: 'provider-1',
+          model: 'model-narrow',
+        ),
+      );
+      addTearDown(sessionCubit.close);
+      final dictation = _ToggleDictationCubit();
+      addTearDown(dictation.close);
+
+      await pumpComposer(
+        tester,
+        capabilities: const Capability(
+          supportsThinkingModeChange: true,
+          thinkingModeSource: ThinkingModeSource.model,
+        ),
+        inputSlice: ConversationInputSlice(
+          isProcessing: false,
+          nextMessageModel: 'model-narrow',
+          nextMessageProviderId: 'provider-1',
+          nextMessageThinkingMode: null,
+          availableWorkspaces: const [],
+          selectedWorkspace: null,
+          isLoadingWorkspaces: false,
+          requiresWorkspace: false,
+          permissionMode: WorkspacePermissionMode.defaultMode,
+          isLoadingPermissionMode: false,
+          pendingSuspendedRequest: null,
+          runtimeNotice: null,
+          queuedMessages: const [],
+        ),
+        agentSlice: onlineAgentSlice,
+        sessionCubit: sessionCubit,
+        inputCubit: inputCubit,
+        dictationCubit: dictation,
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('route_thinking_mode_selector_button')), findsOneWidget);
+      expect(find.text('P1 | model-narrow'), findsOneWidget);
+      expect(providerClient.modelSnapshotCalls, 1);
+
+      final selector = find.byKey(const Key('route_thinking_mode_selector_button'));
+      for (var i = 0; i < 10; i++) {
+        tester.view.physicalSize = const Size(520, 800);
+        await tester.pumpAndSettle();
+        expect(
+          find.ancestor(of: selector, matching: find.byType(Wrap)),
+          findsOneWidget,
+          reason: 'compact composer branch mounts the thinking control inside Wrap (cycle $i)',
+        );
+
+        tester.view.physicalSize = const Size(900, 800);
+        await tester.pumpAndSettle();
+        expect(
+          find.ancestor(of: selector, matching: find.byType(Wrap)),
+          findsNothing,
+          reason: 'wide composer branch mounts the thinking control inside Row (cycle $i)',
+        );
+      }
+
+      for (var i = 0; i < 10; i++) {
+        dictation.setListening(true);
+        await tester.pumpAndSettle();
+        expect(
+          selector,
+          findsNothing,
+          reason: 'dictation owns the middle slot and unmounts the control (cycle $i)',
+        );
+        dictation.setListening(false);
+        await tester.pumpAndSettle();
+        expect(selector, findsOneWidget, reason: 'dictation end remounts the control (cycle $i)');
+      }
+
+      expect(find.text('P1 | model-narrow'), findsOneWidget);
+      expect(
+        providerClient.modelSnapshotCalls,
+        1,
+        reason: 'one model.snapshot covers all compact/wide and dictation remounts',
+      );
+    },
+  );
+
+  testWidgets(
+    'catalog-only composer delivers Offline->Online once and retries the suppressed names list',
+    (tester) async {
+      if (getIt.isRegistered<ProviderUsageCubit>()) {
+        await getIt.unregister<ProviderUsageCubit>();
+      }
+      if (getIt.isRegistered<ProviderSetupClient>()) {
+        await getIt.unregister<ProviderSetupClient>();
+      }
+      final providerClient = _EmptyCatalogProviderSetupClient();
+      getIt.registerSingleton<ProviderSetupClient>(providerClient);
+      final usageCubit = ProviderUsageCubit(
+        client: providerClient,
+        localDeviceId: 'hardware-1',
+      );
+      getIt.registerSingleton<ProviderUsageCubit>(usageCubit);
+      addTearDown(() async {
+        if (getIt.isRegistered<ProviderUsageCubit>()) {
+          await getIt.unregister<ProviderUsageCubit>();
+        }
+        await usageCubit.close();
+        if (getIt.isRegistered<ProviderSetupClient>()) {
+          await getIt.unregister<ProviderSetupClient>();
+        }
+      });
+
+      ConversationInputSlice slice() => const ConversationInputSlice(
+        isProcessing: false,
+        nextMessageModel: 'model-1',
+        nextMessageProviderId: 'provider-1',
+        nextMessageThinkingMode: null,
+        availableWorkspaces: [],
+        selectedWorkspace: null,
+        isLoadingWorkspaces: false,
+        requiresWorkspace: false,
+        permissionMode: WorkspacePermissionMode.defaultMode,
+        isLoadingPermissionMode: false,
+        pendingSuspendedRequest: null,
+        runtimeNotice: null,
+        queuedMessages: [],
+      );
+
+      // Catalog-only device: no model thinking controls at all.
+      const catalogOnly = Capability();
+      await pumpComposer(
+        tester,
+        capabilities: catalogOnly,
+        inputSlice: slice(),
+        agentSlice: offlineAgentSlice,
+      );
+      await tester.pumpAndSettle();
+
+      expect(providerClient.modelSnapshotCalls, 1);
+      expect(providerClient.listInstancesCalls, 1, reason: 'empty snapshot triggers one list fallback');
+      expect(usageCubit.state.displayNamesFor('hardware-1'), isEmpty);
+
+      // The device comes back Online: the composer owner delivers one edge.
+      await pumpComposer(
+        tester,
+        capabilities: catalogOnly,
+        inputSlice: slice(),
+        agentSlice: onlineAgentSlice,
+      );
+      await tester.pumpAndSettle();
+
+      expect(providerClient.modelSnapshotCalls, 1, reason: 'Online retries only the names list');
+      expect(providerClient.listInstancesCalls, 2, reason: 'catalog-only composer forwards the edge and retries once');
+
+      // Staying Online issues no further list request.
+      await pumpComposer(
+        tester,
+        capabilities: catalogOnly,
+        inputSlice: slice(),
+        agentSlice: onlineAgentSlice,
+      );
+      await tester.pumpAndSettle();
+      expect(providerClient.listInstancesCalls, 2);
+    },
+  );
+
+  testWidgets(
+    'model-thinking composer forwards one Online edge with no duplicate suppression work',
+    (tester) async {
+      if (getIt.isRegistered<ProviderUsageCubit>()) {
+        await getIt.unregister<ProviderUsageCubit>();
+      }
+      if (getIt.isRegistered<ProviderSetupClient>()) {
+        await getIt.unregister<ProviderSetupClient>();
+      }
+      final providerClient = _EmptyCatalogProviderSetupClient();
+      getIt.registerSingleton<ProviderSetupClient>(providerClient);
+      final usageCubit = ProviderUsageCubit(
+        client: providerClient,
+        localDeviceId: 'hardware-1',
+      );
+      getIt.registerSingleton<ProviderUsageCubit>(usageCubit);
+      addTearDown(() async {
+        if (getIt.isRegistered<ProviderUsageCubit>()) {
+          await getIt.unregister<ProviderUsageCubit>();
+        }
+        await usageCubit.close();
+        if (getIt.isRegistered<ProviderSetupClient>()) {
+          await getIt.unregister<ProviderSetupClient>();
+        }
+      });
+
+      const capabilities = Capability(
+        supportsThinkingModeChange: true,
+        thinkingModeSource: ThinkingModeSource.model,
+      );
+      ConversationInputSlice slice() => const ConversationInputSlice(
+        isProcessing: false,
+        nextMessageModel: 'model-1',
+        nextMessageProviderId: 'provider-1',
+        nextMessageThinkingMode: null,
+        availableWorkspaces: [],
+        selectedWorkspace: null,
+        isLoadingWorkspaces: false,
+        requiresWorkspace: false,
+        permissionMode: WorkspacePermissionMode.defaultMode,
+        isLoadingPermissionMode: false,
+        pendingSuspendedRequest: null,
+        runtimeNotice: null,
+        queuedMessages: [],
+      );
+
+      await pumpComposer(
+        tester,
+        capabilities: capabilities,
+        inputSlice: slice(),
+        agentSlice: offlineAgentSlice,
+      );
+      await tester.pumpAndSettle();
+      expect(providerClient.modelSnapshotCalls, 1);
+      expect(providerClient.listInstancesCalls, 1);
+
+      await pumpComposer(
+        tester,
+        capabilities: capabilities,
+        inputSlice: slice(),
+        agentSlice: onlineAgentSlice,
+      );
+      await tester.pumpAndSettle();
+
+      expect(providerClient.modelSnapshotCalls, 1, reason: 'no duplicate snapshot refresh from the edge');
+      expect(providerClient.listInstancesCalls, 2, reason: 'one edge produces exactly one names-list retry');
+    },
+  );
+}
+
+class _CountingProviderSetupClient extends Fake implements ProviderSetupClient {
+  _CountingProviderSetupClient(this.snapshot);
+
+  final ModelCacheSnapshotDto snapshot;
+  int modelSnapshotCalls = 0;
+  int _startSequence = 0;
+  @override
+  int get modelSnapshotStartSequence => _startSequence;
+
+  @override
+  Stream<ModelCacheUpdateEvent> get modelUpdates => const Stream<ModelCacheUpdateEvent>.empty();
+
+  @override
+  Stream<ModelSnapshotPublication> get modelSnapshots => const Stream<ModelSnapshotPublication>.empty();
+
+  @override
+  Future<String> modelSnapshotBindingKey({DeviceConfig? agent}) async => 'binding-1';
+
+  @override
+  Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async {
+    modelSnapshotCalls += 1;
+    _startSequence += 1;
+    return snapshot;
+  }
+}
+
+class _EmptyCatalogProviderSetupClient extends Fake implements ProviderSetupClient {
+  int modelSnapshotCalls = 0;
+  int listInstancesCalls = 0;
+  int _startSequence = 0;
+
+  @override
+  int get modelSnapshotStartSequence => _startSequence;
+
+  @override
+  int get modelSnapshotProvenanceSequence => _startSequence;
+
+  @override
+  Stream<ModelCacheUpdateEvent> get modelUpdates => const Stream<ModelCacheUpdateEvent>.empty();
+
+  @override
+  Stream<ModelSnapshotPublication> get modelSnapshots => const Stream<ModelSnapshotPublication>.empty();
+
+  @override
+  Future<String> modelSnapshotBindingKey({DeviceConfig? agent}) async => 'binding-1';
+
+  @override
+  Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent}) async {
+    modelSnapshotCalls += 1;
+    _startSequence += 1;
+    return const ModelCacheSnapshotDto(instances: [], recent: []);
+  }
+
+  @override
+  Future<List<ProviderInstanceDto>> listInstances({DeviceConfig? agent}) async {
+    listInstancesCalls += 1;
+    return const [];
+  }
+}
+
+class _ToggleDictationCubit extends DictationCubit {
+  _ToggleDictationCubit() : super(resolver: FakeDictationResolver(), capture: SilentDictationCapture());
+
+  void setListening(bool active) {
+    emit(DictationState(status: active ? DictationStatus.listening : DictationStatus.idle));
+  }
 }
 
 /// Provides the trusted model snapshot the thinking control resolves its options

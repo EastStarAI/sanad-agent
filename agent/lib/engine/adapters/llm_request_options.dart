@@ -5,6 +5,9 @@ import 'package:sanad_agent/core/provider_thinking/native_thinking_directive.dar
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 
 import '../runtime/run_cancellation_scope.dart';
+import 'image_preparation_context.dart';
+
+export 'image_preparation_context.dart' show ModelStepImagePreparationHost;
 import 'provider_watchdog_config.dart';
 
 /// Per-call runtime context shared by every LLM adapter.
@@ -20,11 +23,14 @@ class LLMRequestOptions {
   final NativeThinkingDirective? thinkingDirective;
   final Duration? timeout;
   final int? maxOutputTokens;
+  /// A prompt-only connection check: optional output bounds are best effort.
+  final bool connectionProbe;
   final RunCancellationScope? cancellationScope;
   final ProviderWatchdogConfig watchdogs;
   final ModelCapabilityOverride? routeCapabilitySnapshot;
   final RouteCapabilityProfile? routeCapabilityProfile;
   final AttachmentStore? attachmentStore;
+  final ImagePreparationContext? imagePreparationContext;
   final http.Client Function()? requestClientFactory;
 
   const LLMRequestOptions({
@@ -35,11 +41,13 @@ class LLMRequestOptions {
     this.thinkingDirective,
     this.timeout,
     this.maxOutputTokens,
+    this.connectionProbe = false,
     this.cancellationScope,
     this.watchdogs = ProviderWatchdogConfig.defaults,
     this.routeCapabilitySnapshot,
     this.routeCapabilityProfile,
     this.attachmentStore,
+    this.imagePreparationContext,
     this.requestClientFactory,
   });
 
@@ -59,6 +67,7 @@ class LLMRequestOptions {
     ModelCapabilityOverride? routeCapabilitySnapshot,
     RouteCapabilityProfile? routeCapabilityProfile,
     AttachmentStore? attachmentStore,
+    ImagePreparationContext? imagePreparationContext,
     http.Client Function()? requestClientFactory,
   }) {
     return LLMRequestOptions(
@@ -69,6 +78,7 @@ class LLMRequestOptions {
       thinkingDirective: thinkingDirective ?? this.thinkingDirective,
       timeout: timeout ?? this.timeout,
       maxOutputTokens: maxOutputTokens ?? this.maxOutputTokens,
+      connectionProbe: connectionProbe,
       cancellationScope: cancellationScope ?? this.cancellationScope,
       watchdogs: watchdogs ?? this.watchdogs,
       routeCapabilitySnapshot:
@@ -76,6 +86,8 @@ class LLMRequestOptions {
       routeCapabilityProfile:
           routeCapabilityProfile ?? this.routeCapabilityProfile,
       attachmentStore: attachmentStore ?? this.attachmentStore,
+      imagePreparationContext:
+          imagePreparationContext ?? this.imagePreparationContext,
       requestClientFactory: requestClientFactory ?? this.requestClientFactory,
     );
   }

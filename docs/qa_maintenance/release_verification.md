@@ -132,7 +132,7 @@ build-setting override cannot silently re-enable the affected Metal path.
 | Client Linux x64 | Web/Linux workflow definition, compatibility-runner contract, `.deb` metadata/layout audit, portable-bundle smoke, and forbidden-symbol audit | hosted `.deb` install/launch/purge, provenance, clean update |
 | Client Windows x64 | installer and current fail-closed signing workflow definition | SANAD-12 unsigned-policy workflow adaptation, disclosure, SHA-256/manifest/provenance, Windows 11 clean installer/update/rollback and Defender/SmartScreen |
 | Client Android | signed APK/AAB, package identity, keystore fingerprint, and increasing `versionCode` | signed hosted build, Google Play internal-track install, production-track promotion, and in-place store update |
-| Client iOS | signed IPA export for NanoSoft LY LLC; App Store Connect record and API key ready | Internal TestFlight upload |
+| Client iOS | signed IPA export for NanoSoft LY LLC; App Store Connect record and API key ready | Internal TestFlight upload; App Store submission and review evidence when the build is promoted to the public listing |
 | Client Web | analyzer, startup contract test, real-browser startup composition guard, Production-profile release build, exact source and version markers, Flutter shell/bootstrap/favicon probes, and hosted readability | attested-run/source match, protected immutable deployment, public source probe, automatic selector rollback, cache/SPA checks, and clean-browser visible render with no uncaught startup/CSP/CanvasKit/Wasm error |
 
 The Agent macOS rows above are proved by two different lanes, and neither one
@@ -140,11 +140,14 @@ alone is the whole suite. The release Agent job runs the complete suite on Linux
 and the macOS platform subset (`scripts/ci/list_test_shard.sh --platform-macos`,
 which contains both hard-gated Keychain tests at
 `agent/test/core/agent_secret_store_test.dart:500,527`) on each macOS
-architecture. The complete agent suite on macOS comes from the post-merge
-`macOS full suite` workflow, which is not a required check. Release verification
-therefore cannot cite "the release was green" as whole-suite macOS evidence: cite
-the post-merge run for the same merge commit instead, and treat a red one as a
-release blocker.
+architecture. The complete agent suite on macOS comes from the full-matrix
+`macOS full suite` workflow, which is not a required check for pull requests. A
+tag release runs that suite as a reusable job on the tag commit before
+`validate` and every artifact job; a publishing dispatch requires a same-commit
+run whose actual macOS test jobs succeeded. Release verification therefore
+cannot cite "the release was green" alone as whole-suite macOS evidence: cite
+the release run's complete macOS suite job (or the verified same-commit run for a
+dispatch) instead, and treat a red or gate-only one as a release blocker.
 
 A Linux arm64 Agent is built and published, but the hosted arm64 job proves the
 build, the shipped-binary smoke, and provenance, not a host install. Clean
@@ -333,7 +336,7 @@ self-removal. That wait is deadline-based and generous for slow runners (up to
 60 seconds) while still exiting as soon as both observations hold, so the gate
 never depends on how fast a hosted runner starts PowerShell.
 
-Hosted validation begins with a `validation_only` full-matrix run from protected `main`. It requires no tag and must leave zero Drafts and Releases while retaining private Agent/Client artifacts, the signed IPA, manifest, checksums, SBOM, Appcast, and attestations. That retained `stable-release-candidate` or `rc-release-candidate` artifact is exactly what a later tag run may promote, and it stays promotable for the artifact retention window: 14 days. A tag cut later than that falls back to a full rebuild. Promotion itself is controlled by the repository variable `RELEASE_CANDIDATE_PROMOTION` (`enabled`, `shadow`, or unset); the tag run's `candidate` job summarises its verdict and reason, and in `shadow` it must report `would-promote` while the run still publishes only its own build. Later lifecycle validation additionally exercises interrupted downloads, wrong architecture, corrupted size and checksum, replacement failure, service restart, retained Sanad Home, repeated update requests, and rollback to the prior signed version.
+Hosted validation begins with a `validation_only` full-matrix run from protected `main`. It requires no tag and must leave zero Drafts and Releases while retaining private Agent/Client artifacts, the signed IPA, manifest, checksums, SBOM, Appcast, and attestations. That retained `stable-release-candidate` or `rc-release-candidate` artifact is exactly what a later tag run may promote, and it stays promotable for the artifact retention window: 14 days. A tag cut later than that falls back to a full rebuild. Promotion itself is controlled by the repository variable `RELEASE_CANDIDATE_PROMOTION` (`enabled`, `shadow`, or unset); the tag run's `candidate` job summarises its verdict and reason, and in `shadow` it must report `would-promote` while the run still publishes only its own build. When the tag run promotes that candidate, the automatic store dispatch names the candidate run as `release_run_id`, because the named store artifacts live on the artifact-producing run. Later lifecycle validation additionally exercises interrupted downloads, wrong architecture, corrupted size and checksum, replacement failure, service restart, retained Sanad Home, repeated update requests, and rollback to the prior signed version.
 
 Flutter Web acceptance is runtime evidence, not compilation or HTTP evidence.
 The release build must start in a clean browser, create a non-empty Flutter
@@ -356,13 +359,17 @@ nothing there, which is why the dedicated browser step exists.
 ## Task 67A Desktop lifecycle regression matrix
 
 Shared automated coverage must prove exact target matching before download,
-rejected downgrade, canonical URL/size/SHA-256, exact signature metadata,
-Windows Agent `unsigned+github-attestation`, retained WinSparkle DSA, rejected
-empty/unknown/signed-under-unsigned-policy metadata, and unchanged macOS
-Developer ID/notarization rejection. Bootstrap preserves an existing executable
-on checksum/trust/replacement failure. Agent update keeps an exclusive lock,
-reports rollback as failure with a restored runtime, and never treats staging as
-final health success.
+rejected downgrade, canonical URL/size/SHA-256, exact signature metadata and
+rejected empty, unknown-value, or signed-under-unsigned-policy metadata **for a
+known `component:platform`**, Windows Agent `unsigned+github-attestation`,
+retained WinSparkle DSA, and unchanged macOS Developer ID/notarization
+rejection. Manifest parsing is forward-compatible instead: an additive target
+this build does not know is ignored by a runtime and refused by the publisher
+gate, as recorded in
+[Forward compatibility and the publisher gate](../technical/update_architecture.md#forward-compatibility-and-the-publisher-gate).
+Bootstrap preserves an existing executable on checksum/trust/replacement
+failure. Agent update keeps an exclusive lock, reports rollback as failure with
+a restored runtime, and never treats staging as final health success.
 
 Client tests prove one packaged macOS/Windows startup check, no packaged check in
 source mode, no Linux background check, canonical newer-artifact browser launch,
@@ -519,6 +526,31 @@ workflow artifact is not published. Verify after every upload that Production
 `assetlinks.json` still lists both the upload certificate and the Play
 app-signing certificates.
 
+For a Stable release the Approved production upload is automatic: `release.yml`
+dispatches `.github/workflows/release-stores.yml` at the released tag in the same
+instant it starts the Production Web deploy, passing the verified candidate run id
+as `release_run_id` when the tag run promoted its candidate and the current release
+run id otherwise; the Play job publishes the release's own bundle to `production`
+at 100%, and the App Store job uploads the release's own IPA and submits the
+version. The dispatch job summary names the artifact run id it used.
+Verify a release on both stores with:
+
+1. `gh run list --workflow release-stores.yml --limit 1` and read the run's summary
+   table: it names both switches and the result of each store job.
+2. Play Console: the production track shows the contracted `versionCode` as a
+   completed release, and the release notes are the curated `en-US` and `ar` text.
+3. App Store Connect: the version carries the contracted build number, its What's
+   New is the curated `en-US` text, and the version state moved to
+   `WAITING_FOR_REVIEW` or later.
+4. Re-run safety: dispatching `release-stores.yml` again for the same tag reports
+   the already published Play release and the already uploaded build as success
+   instead of consuming either identity twice. Use the verified candidate run id
+   for a promoted release and the current release run id otherwise; see
+   [Store publication recovery](../../operations/release_and_signing.md#store-publication-recovery)
+   for the canonical recovery command and artifact-retention fallback. A store
+   failure reddens only that store's run; the release run and its announcement
+   are unaffected.
+
 The Windows workflow and installer produce the approved unsigned `1.0.0`
 artifacts without a PFX requirement, retain WinSparkle DSA for client updates,
 and require explicit disclosure plus checksum, manifest, SBOM, and provenance
@@ -539,7 +571,8 @@ newest published Stable release.
 
 The workflow is read-only: `contents: read`, no secret, no Environment, no
 deployment, and no repository write. It runs after every `Prepare stable
-release` run, every 30 minutes on a schedule, and on demand.
+release` run and on demand through `workflow_dispatch`; it has no timer, so it
+never fires unattended in a fork or consumes runners while nothing changed.
 
 ### Release window
 
@@ -550,8 +583,9 @@ the Draft window Production must still serve the previous Stable release.
 Stable release, ignores prereleases, and reports `release window: open` while a
 newer Draft exists. The workflow then records the window in its step summary and
 runs no surface comparison, so a Draft is never reported as a defect. A window
-that never closes is caught by the next scheduled run, which fails as soon as
-the release leaves Draft.
+that never closes is caught by the next `Prepare stable release` run or by a
+manual `Verify Production release surfaces` dispatch after the Draft is
+published.
 
 ### Verified surfaces
 

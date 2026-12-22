@@ -3,13 +3,17 @@ import 'dart:collection';
 
 import 'package:crypto/crypto.dart';
 
+import '../../capabilities/image/image_policy.dart';
+import '../../capabilities/image/image_preparation.dart';
 import '../../capabilities/models/tool_schema.dart';
+import '../../core/media/canonical_base64.dart';
 import '../../core/models/agent_response.dart';
 import '../../core/models/llm_provider_state.dart';
 import '../../core/models/message.dart';
 import '../../core/models/tool_call.dart';
 import '../../core/provider_thinking/openai_thinking_wire_codec.dart';
 import 'llm_request_options.dart';
+import 'tool_call_leak.dart';
 import 'tool_result_wire_codec.dart';
 import 'user_attachment_wire_discloser.dart';
 import '../../evolution/attachments/attachment_store.dart';
@@ -35,10 +39,6 @@ class CodexResponsesCodec {
 
   /// Provider-safe upper bound for `prompt_cache_key`.
   static const _maxPromptCacheKeyLength = 64;
-  static final _toolCallLeak = RegExp(
-    r'(?:assistant\s+)?to=functions\.[A-Za-z0-9_.-]+',
-    caseSensitive: false,
-  );
   static const _serverSideToolCallTypes = {
     'web_search_call',
     'file_search_call',
@@ -129,7 +129,7 @@ class CodexResponsesCodec {
     required LLMRequestOptions options,
     List<ToolSchema>? tools,
     bool stream = false,
-    Map<String, String>? preloadedAttachments,
+    Map<String, PreparedImage>? preloadedAttachments,
   }) {
     if (model.trim().isEmpty) {
       throw const FormatException(
@@ -163,7 +163,9 @@ class CodexResponsesCodec {
       'reasoning': reasoning,
       if (stream) 'stream': true,
     };
-    if (options.maxOutputTokens != null) {
+    // The optional bound is not portable across Responses endpoints. A
+    // connection probe uses its short prompt and request deadline instead.
+    if (!options.connectionProbe && options.maxOutputTokens != null) {
       body['max_output_tokens'] = options.maxOutputTokens;
     }
 
@@ -192,6 +194,22 @@ class CodexResponsesCodec {
     );
     if (promptCacheKey != null) body['prompt_cache_key'] = promptCacheKey;
     return _preflight(body, allowStream: stream);
+  }
+
+  static const List<String> _imageDataUriPrefixes = [
+    'data:image/png;base64,',
+    'data:image/jpeg;base64,',
+    'data:image/webp;base64,',
+  ];
+
+  static bool _isValidImageDataUri(String value) {
+    for (final prefix in _imageDataUriPrefixes) {
+      if (!value.startsWith(prefix)) continue;
+      final bodyStart = prefix.length;
+      if (value.length - bodyStart > ImagePolicy.maxBase64Chars) return false;
+      return CanonicalBase64.isCanonicalRange(value, bodyStart, value.length);
+    }
+    return false;
   }
 
   static bool hasEncryptedReasoningReplay(Map<String, dynamic> body) {
@@ -372,7 +390,7 @@ class CodexResponsesCodec {
     final leakedToolCall =
         content.isNotEmpty &&
         toolCalls.isEmpty &&
-        _toolCallLeak.hasMatch(content);
+        ToolCallLeak.isLeak(content);
     if (leakedToolCall) content = '';
 
     final thought = thoughtParts
@@ -383,14 +401,18 @@ class CodexResponsesCodec {
         .where((part) => part.trim().isNotEmpty)
         .join('\n\n')
         .trim();
-    final state = reasoningItems.isEmpty && messageItems.isEmpty
+    final replayableMessages = leakedToolCall
+        ? const <Map<String, dynamic>>[]
+        : messageItems;
+    final state = reasoningItems.isEmpty && replayableMessages.isEmpty
         ? null
         : LLMProviderState(
             namespace: providerStateNamespace,
             issuer: issuer,
             data: {
               if (reasoningItems.isNotEmpty) 'reasoning_items': reasoningItems,
-              if (messageItems.isNotEmpty) 'message_items': messageItems,
+              if (replayableMessages.isNotEmpty)
+                'message_items': replayableMessages,
             },
           );
 
@@ -421,6 +443,8 @@ class CodexResponsesCodec {
           'response_status': status,
           if (response['incomplete_details'] != null)
             'incomplete_details': response['incomplete_details'],
+          if (leakedToolCall)
+            ToolCallLeak.causeMetadataKey: ToolCallLeak.causeMetadataValue,
         },
       ),
       isToolCall: toolCalls.isNotEmpty,
@@ -433,7 +457,7 @@ class CodexResponsesCodec {
 
   List<Map<String, dynamic>> _historyToInput(
     List<Message> history, {
-    Map<String, String>? preloadedAttachments,
+    Map<String, PreparedImage>? preloadedAttachments,
     AttachmentStore? attachmentStore,
   }) {
     final input = <Map<String, dynamic>>[];
@@ -468,16 +492,16 @@ class CodexResponsesCodec {
           {'type': 'input_text', 'text': effectiveText},
         ];
         for (final att in partition.safeImages) {
-          final b64 =
+          final prepared =
               preloadedAttachments?[att.id] ??
-              ToolResultWireCodec.userAttachmentBase64(
+              ToolResultWireCodec.userAttachmentPrepared(
                 att,
-                preloadedBase64: preloadedAttachments,
+                preloaded: preloadedAttachments,
               );
-          if (b64 != null) {
+          if (prepared != null) {
             content.add({
               'type': 'input_image',
-              'image_url': 'data:${att.mimeType};base64,$b64',
+              'image_url': prepared.dataUri,
             });
           }
         }
@@ -812,9 +836,7 @@ class CodexResponsesCodec {
           final imageUrl = part['image_url'];
           final detail = part['detail'];
           if (imageUrl is! String ||
-              !RegExp(
-                r'^data:image/(?:png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$',
-              ).hasMatch(imageUrl) ||
+              !_isValidImageDataUri(imageUrl) ||
               !const {'low', 'auto', 'high'}.contains(detail)) {
             throw FormatException(
               'Function output[$index][$partIndex] has invalid image data.',

@@ -13,7 +13,12 @@
 // keeps a lost wake-up reportable.
 
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 const { evaluateProgress, retryDeadlineMs } = await import(
   new URL('../scripts/supervisor-stalls.mjs', import.meta.url)
@@ -23,6 +28,15 @@ const { interpretSessionSnapshot } = await import(
 );
 const { createReconciler } = await import(
   new URL('../scripts/supervisor-worker/reconcile.mjs', import.meta.url)
+);
+const { createWorkerContext } = await import(
+  new URL('../scripts/supervisor-worker/context.mjs', import.meta.url)
+);
+const { isActionableEvent, isWatchableEvent } = await import(
+  new URL('../scripts/supervisor-events.mjs', import.meta.url)
+);
+const { TEST_CLOCK_ENV } = await import(
+  new URL('../scripts/supervisor-test-clock.mjs', import.meta.url)
 );
 
 const NOW = Date.parse('2026-11-09T00:00:00.000Z');
@@ -266,4 +280,148 @@ test('the journal flags the stall once the deadline passes', () => {
     'not from the last signal ten minutes ago: the deadline is the later clock',
   );
   assert.equal(notices[0]?.data.silentForMs, taskState.progressStall?.silentForMs);
+});
+
+// ---------------------------------------------------------------------------
+// A long provider wait is one event, and a second wait is another.
+// ---------------------------------------------------------------------------
+
+function makeWaitContext() {
+  const runDir = mkdtempSync(join(tmpdir(), 'delegate-provider-wait-test-'));
+  writeFileSync(
+    join(runDir, 'tasks.json'),
+    JSON.stringify({ version: 'delegate-task-spec.v1', tasks: [] }),
+  );
+  // A worker reads the previous manifest for run-level state; a missing one is
+  // fatal, so the fixture starts from an empty valid record.
+  writeFileSync(
+    join(runDir, 'manifest.json'),
+    JSON.stringify({ version: 'delegate-supervisor.v1', tasks: {} }),
+  );
+  const ctx = createWorkerContext({ run: runDir, 'max-concurrency': 1 });
+  const task = { id: 'task-1', implementer: 'sanad', workspace: runDir, args: [] };
+  ctx.taskMap.set(task.id, task);
+  ctx.manifest.tasks[task.id] = { status: 'running' };
+  const notices = [];
+  ctx.notice = (_task, kind, data) => notices.push({ kind, data });
+  return { ctx, task, notices, runDir };
+}
+
+test('one wait keeps its start across attempts and a later wait is a new episode', () => {
+  const { ctx, task, runDir } = makeWaitContext();
+  try {
+    ctx.transition(task, 'retrying', { stateSince: '2026-12-22T04:13:57.000Z' });
+    assert.equal(ctx.manifest.tasks['task-1'].providerWait.since, '2026-12-22T04:13:57.000Z');
+    // A repeated automatic attempt is the same wait, not a new one.
+    ctx.transition(task, 'retrying', { stateSince: '2026-12-22T04:14:57.000Z' });
+    assert.equal(ctx.manifest.tasks['task-1'].providerWait.since, '2026-12-22T04:13:57.000Z');
+    ctx.transition(task, 'resuming', {});
+    assert.equal(ctx.manifest.tasks['task-1'].providerWait, null);
+    // After the turn resumed, the next wait starts over.
+    ctx.transition(task, 'retrying', { stateSince: '2026-12-22T05:00:00.000Z' });
+    assert.equal(ctx.manifest.tasks['task-1'].providerWait.since, '2026-12-22T05:00:00.000Z');
+  } finally {
+    rmSync(runDir, { recursive: true, force: true });
+  }
+});
+
+test('a long provider wait is journaled once and wakes a watcher', () => {
+  const waitAt = Date.parse('2026-12-22T04:13:57.000Z');
+  const clockDir = mkdtempSync(join(tmpdir(), 'delegate-provider-clock-test-'));
+  const clockPath = join(clockDir, 'clock');
+  writeFileSync(clockPath, String(waitAt));
+  const previousClock = process.env[TEST_CLOCK_ENV];
+  process.env[TEST_CLOCK_ENV] = clockPath;
+  const { ctx, task, notices, runDir } = makeWaitContext();
+  try {
+    ctx.transition(task, 'retrying', {
+      stateSince: new Date(waitAt).toISOString(),
+      cause: 'rate_limit',
+      route: { providerInstanceId: 'inst-1', model: 'model-1' },
+      daemonRetry: { attempt: 1, budget: 3 },
+    });
+    const reconciler = createReconciler(ctx);
+    reconciler.flagProviderWait('task-1');
+    assert.deepEqual(notices, [], 'a wait that just started is not reported');
+
+    writeFileSync(clockPath, String(waitAt + 180_000));
+    reconciler.flagProviderWait('task-1');
+    assert.equal(notices.length, 1);
+    assert.equal(notices[0].kind, 'provider_wait');
+    assert.equal(notices[0].data.provider, 'inst-1');
+    assert.equal(notices[0].data.model, 'model-1');
+    assert.equal(notices[0].data.cause, 'rate_limit');
+    assert.equal(notices[0].data.waitedMs, 180_000);
+    assert.equal(notices[0].data.retryAttempt, 1);
+    // The record is a wake-up for both watcher surfaces, like route_changed.
+    const record = { kind: 'provider_wait', to: 'provider_wait' };
+    assert.equal(isActionableEvent(record), true);
+    assert.equal(isWatchableEvent(record), true);
+
+    // A repeated attempt inside the same wait stays quiet.
+    ctx.transition(task, 'retrying', { stateSince: new Date(waitAt + 240_000).toISOString() });
+    writeFileSync(clockPath, String(waitAt + 300_000));
+    reconciler.flagProviderWait('task-1');
+    assert.equal(notices.length, 1);
+
+    // A separate wait after the turn resumed reports its own event, at once
+    // when the daemon states a deadline beyond the window.
+    ctx.transition(task, 'running', {});
+    const resumeAt = new Date(waitAt + 400_000 + 180_001).toISOString();
+    ctx.transition(task, 'retrying', {
+      stateSince: new Date(waitAt + 400_000).toISOString(),
+      daemonRetry: { attempt: 1, budget: 3, resumeAt },
+    });
+    reconciler.flagProviderWait('task-1');
+    assert.equal(notices.length, 2);
+    assert.equal(notices[1].data.resumeAt, resumeAt);
+  } finally {
+    if (previousClock == null) delete process.env[TEST_CLOCK_ENV];
+    else process.env[TEST_CLOCK_ENV] = previousClock;
+    rmSync(runDir, { recursive: true, force: true });
+    rmSync(clockDir, { recursive: true, force: true });
+  }
+});
+
+test('a provider wait watch line names the resume time when the daemon stated one', () => {
+  const root = mkdtempSync(join(tmpdir(), 'delegate-provider-wait-watch-'));
+  try {
+    const runDir = join(root, 'run');
+    mkdirSync(runDir, { recursive: true });
+    const resumeAt = '2026-12-22T04:20:00.000Z';
+    writeFileSync(join(runDir, 'manifest.json'), JSON.stringify({
+      version: 'delegate-supervisor.v1',
+      status: 'completed',
+      seq: 1,
+      tasks: { 'task-1': { id: 'task-1', status: 'completed' } },
+    }));
+    writeFileSync(join(runDir, 'events.jsonl'), `${JSON.stringify({
+      seq: 1,
+      taskId: 'task-1',
+      implementer: 'sanad',
+      workspace: root,
+      from: 'retrying',
+      to: 'provider_wait',
+      kind: 'provider_wait',
+      at: '2026-12-22T04:17:00.000Z',
+      provider: 'inst-1',
+      model: 'model-1',
+      cause: 'rate_limit',
+      waitedMs: 180_000,
+      resumeAt,
+    })}\n`);
+    const output = execFileSync(process.execPath, [
+      fileURLToPath(new URL('../scripts/supervisor.mjs', import.meta.url)),
+      'watch', '--run', runDir, '--cursor', join(root, 'cursor.json'), '--once', '--json', '--timeout-sec', '5',
+    ], { encoding: 'utf8' });
+    const printed = output.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+    const watched = printed.find((entry) => entry.kind === 'provider_wait');
+    assert.ok(watched, 'watch must print the provider wait');
+    assert.equal(watched.actionable, true);
+    assert.equal(watched.resumeAt, resumeAt);
+    assert.match(watched.line, /provider_wait {2}inst-1\/model-1 \(rate_limit\)/);
+    assert.match(watched.line, /resume 2026-12-22T04:20:00\.000Z/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

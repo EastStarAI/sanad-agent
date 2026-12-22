@@ -60,7 +60,28 @@ The main application window is restored and focused whenever:
 - The user left-clicks the tray icon.
 - The user selects any conversation from the "Recent Conversations" submenu/list in the tray.
 - macOS asks the running app to reopen it (a Dock-icon click, a Finder/Spotlight open, or `open -a` on the bundle). The Runner's `applicationShouldHandleReopen` forwards that request to Dart over `com.eaststarai.sanad/windowLifecycle`, and `DesktopLifecycleManager.handleReopenRequest()` runs the Show path below, so window state keeps a single owner instead of being duplicated in Swift.
+- Windows asks the running Client to reopen on a repeated launch. Before creating any window, Flutter engine, or tray icon, `client/windows/runner/main.cpp` acquires a `Local\SanadClient.SingleInstance.<hash>` named mutex scoped to the case-folded canonical executable path (`client/windows/runner/single_instance.cpp`). The first process keeps the mutex for its lifetime. A duplicate closes its handle, calls `AllowSetForegroundWindow(existingPid)`, posts the registered `SanadClient.ReopenRequested` window message to the running top-level `FLUTTER_RUNNER_WIN32_WINDOW` whose executable path matches, and exits successfully — even if the first instance is still starting and has no window yet. `FlutterWindow` forwards the registered message as `reopenRequested` over `com.eaststarai.sanad/windowLifecycle`, so `DesktopLifecycleManager.handleReopenRequest()` runs the same Show path. Unexpected `CreateMutexW` failures fail open and still launch.
+- Linux asks the running Client to reopen on a repeated launch. `client/linux/runner/my_application.cc` removes the Flutter template's non-unique opt-out and registers the GTK application through GApplication's D-Bus uniqueness, with an application id derived from an FNV-1a hash of the resolved executable path (`com.eaststarai.sanad.a<hash>`); `g_set_prgname` keeps the `com.eaststarai.sanad` desktop identity for X11 `WM_CLASS` and the Wayland `app_id` (GDK derives both from the program name during `gtk_init`). A repeated launch registers against the running primary, forwards activation over D-Bus, and exits successfully without creating a window, Flutter engine, or tray icon. The primary's `activate` handler creates the window only when none exists and otherwise calls `reopenRequested` on `com.eaststarai.sanad/windowLifecycle`, so `DesktopLifecycleManager.handleReopenRequest()` runs the same Show path, including for a window hidden to the tray. The guarantee rides on the session bus: without one, GApplication falls back to a local non-unique instance and launches normally. Under Wayland the compositor decides whether the restored window receives focus, so restoring the window is guaranteed and focus is best effort.
 - Implementation: `DesktopLifecycleManager.showWindow()` invokes `windowManager.show()` followed by `windowManager.focus()`.
+
+`WindowManagerService` registers the Dart `windowLifecycle` channel handler on
+every desktop platform, so the macOS, Windows, and Linux reopen signals reach the
+same lifecycle owner.
+
+Platform single-instance scope:
+- **Windows** is guarded by the per-executable named mutex above. Builds from
+  different executable paths (installed Client, source/debug builds, worktree
+  builds) remain independent, preserving the documented multi-Client
+  development flows.
+- **macOS** relies on LaunchServices plus `applicationShouldHandleReopen`;
+  normal Finder/Dock/`open -a` launches focus the running app, but `open -n`
+  and direct binary launches (including `flutter run`) bypass that protection
+  because no repository mutex is installed on macOS.
+- **Linux** is guarded by the path-scoped GApplication id above. Builds from
+  different executable paths (installed Client, source/debug builds, worktree
+  builds) remain independent, preserving the documented multi-Client
+  development flows. Because the guard rides on D-Bus, a session without a
+  session bus falls back to a local non-unique instance.
 
 macOS keeps the app alive behind those paths because `macos/Runner/AppDelegate.swift`
 answers `false` from `applicationShouldTerminateAfterLastWindowClosed`. Flutter's

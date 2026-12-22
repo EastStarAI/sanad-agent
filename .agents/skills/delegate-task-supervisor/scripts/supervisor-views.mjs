@@ -26,6 +26,7 @@ import {
   runPaths,
   singleRun,
   taskResultForView,
+  WAIT_RESCAN_MS,
   writeJsonAtomic,
 } from './supervisor-core.mjs';
 import {
@@ -46,6 +47,7 @@ import {
   queuedStallThreshold,
   queueStallVerdict,
 } from './supervisor-stalls.mjs';
+import { clockNowMs } from './supervisor-test-clock.mjs';
 
 // Queue ages and stall thresholds are often sub-second during a live
 // investigation; printing `0s` for a configured 600ms limit hides the setting.
@@ -61,7 +63,7 @@ export function formatShortDuration(ms) {
  * a silent turn), and the same rule drives the worker's stall notices, so the
  * journal and the read-only surface cannot disagree.
  */
-function describeProgress(manifest, task, now = Date.now()) {
+function describeProgress(manifest, task, now = clockNowMs()) {
   return {
     ...evaluateProgress({ state: task, manifest, now }),
     noticed: task.progressStall ?? null,
@@ -94,7 +96,7 @@ export function queueSnapshot(manifest) {
 // that are already gone — is a real defect worth waking a coordinator for. The
 // verdict itself is `queueStallVerdict`, so the worker journals exactly what a
 // `status` read recomputes.
-export function describeQueuedTask(manifest, id, now = Date.now()) {
+export function describeQueuedTask(manifest, id, now = clockNowMs()) {
   const snapshot = queueSnapshot(manifest);
   const entry = snapshot.queued.find((item) => item.id === id);
   if (!entry) return null;
@@ -105,6 +107,7 @@ export function describeQueuedTask(manifest, id, now = Date.now()) {
     active: snapshot.active,
     maxConcurrency: snapshot.maxConcurrency,
     queuedAt: entry.state.queuedAt ?? null,
+    launchRetryAt: verdict.launchRetryAt,
     queuedForMs: verdict.queuedForMs,
     stallThresholdMs: verdict.thresholdMs,
     stalled: entry.state.queueStall != null || verdict.stalled,
@@ -253,6 +256,13 @@ function resolveSessionDetails(task, manifest) {
     // The daemon session every attempt of this task resumes, when its arguments
     // pin one. A task with no pin starts a fresh session on each attempt.
     pinnedSessionId: task.pinnedSessionId ?? null,
+    // The card hook's inputs: which card(s) this task moves and the role whose
+    // meaning the hook decides.
+    cards: task.cards ?? [],
+    role: task.role ?? null,
+    // Which route flags the last accepted continue sent, or the explicit
+    // "session route kept" verdict when a pinned continuation resent none.
+    route: formatRouteLine(task),
     cause: cause || '-',
     stateSince: formatIso(stateSince, '[unknown time]'),
     lastProgressAt: formatIso(lastProgressAt, '-'),
@@ -268,6 +278,11 @@ function resolveSessionDetails(task, manifest) {
         since: formatIso(task.follow.since, '[unknown time]'),
         deadlineAt: formatIso(task.follow.deadlineAt, '-'),
         lastPollAt: formatIso(task.follow.lastPollAt, 'never'),
+        nextPollAt: formatIso(task.follow.nextPollAt, '-'),
+        nextPollMs: task.follow.nextPollMs ?? task.follow.pollMs ?? null,
+        pollMs: task.follow.pollMs ?? null,
+        maxPollMs: task.follow.maxPollMs ?? null,
+        idlePolls: Number(task.follow.idlePolls) || 0,
         polls: Number(task.follow.polls) || 0,
         resultSource: task.follow.resultSource ?? null,
       }
@@ -276,12 +291,41 @@ function resolveSessionDetails(task, manifest) {
   };
 }
 
+function formatRouteEnd(route) {
+  if (!route) return '?';
+  return `provider=${route.providerInstanceId ?? route.provider ?? '-'}`
+    + ` model=${route.model ?? '-'}`;
+}
+
+function formatRouteLine(task) {
+  const flags = task.routeFlags;
+  const parts = [];
+  if (flags?.provider) parts.push(`--provider ${flags.provider}`);
+  if (flags?.model) parts.push(`--model ${flags.model}`);
+  if (flags?.thinkingMode) parts.push(`--thinking-mode ${flags.thinkingMode}`);
+  // A settled attempt that reported a different route than the session held is
+  // the one route fact an operator must not have to open the journal for.
+  const change = task.routeChange;
+  const changeLine = change
+    ? `route changed at attempt ${change.attempt ?? '?'}:`
+      + ` ${formatRouteEnd(change.fromRoute)} -> ${formatRouteEnd(change.toRoute)}`
+    : null;
+  if (parts.length) return changeLine ? `${parts.join(' ')} (${changeLine})` : parts.join(' ');
+  if (task.routeKept === true) {
+    return changeLine ? `none — session route kept (${changeLine})` : 'none — session route kept';
+  }
+  return changeLine ?? '-';
+}
+
 function formatSessionFooter(details) {
   return [
     '--- Session Observability ---',
     `Task ID:            ${details.taskId}`,
     `Session State:      ${details.sessionState}`,
     `Pinned Session:     ${details.pinnedSessionId ?? '-'}`,
+    `Cards:              ${details.cards.length ? details.cards.join(', ') : '-'}`,
+    `Role:               ${details.role ?? '-'}`,
+    `Route:              ${details.route}`,
     `Cause:              ${details.cause}`,
     `State Since:        ${details.stateSince}`,
     `Last Progress:      ${details.lastProgressAt}`,
@@ -293,6 +337,10 @@ function formatSessionFooter(details) {
         + `, deadline ${details.follow.deadlineAt}`
         + `, polls ${details.follow.polls}`
         + `, last poll ${details.follow.lastPollAt}`
+        + `${details.follow.nextPollAt ? `, next poll ${details.follow.nextPollAt}` : ''}`
+        + `${details.follow.nextPollMs != null ? `, interval ${details.follow.nextPollMs}ms` : ''}`
+        + `${details.follow.maxPollMs != null ? ` (max ${details.follow.maxPollMs}ms)` : ''}`
+        + `, idle polls ${details.follow.idlePolls}`
         + `${details.follow.resultSource ? `, result from ${details.follow.resultSource}` : ''}`]
       : []),
     `Current Time:       ${details.currentTime}`,
@@ -402,6 +450,10 @@ function briefTaskLine(manifest, task) {
   // The session every attempt of this task resumes. Without it the line cannot
   // answer the one question a continuation depends on.
   if (task.pinnedSessionId) parts.push(`session ${task.pinnedSessionId}`);
+  // A delegated attempt's card and role: the coordinator reads them to know
+  // which card the hook will move and what the role asked it to mean.
+  if (task.cards?.length) parts.push(`cards ${task.cards.join(',')}`);
+  if (task.role) parts.push(`role ${task.role}`);
   // Retry facts belong on the task line: a blocked task without them looks like
   // a permanent stop, and an exhausted one looks identical to a fresh block.
   const retry = retryFacts(manifest, task);
@@ -434,6 +486,12 @@ function briefTaskLine(manifest, task) {
     parts.push(`followed ${task.follow.active ? 'since' : 'until'} ${task.follow.since ?? '-'}`);
     parts.push(`polls ${Number(task.follow.polls) || 0}`);
     if (task.follow.active && task.follow.deadlineAt) parts.push(`follow-deadline ${task.follow.deadlineAt}`);
+    if (task.follow.active) {
+      if (task.follow.nextPollAt) parts.push(`next-poll ${task.follow.nextPollAt}`);
+      if (task.follow.nextPollMs != null) parts.push(`poll-ms ${task.follow.nextPollMs}`);
+      parts.push(`idle-polls ${Number(task.follow.idlePolls) || 0}`);
+    }
+    if (task.follow.maxPollMs != null) parts.push(`poll-max-ms ${task.follow.maxPollMs}`);
     if (task.follow.resultSource) parts.push(`result-source ${task.follow.resultSource}`);
   }
   if (task.laterResult) parts.push(`later-result ${task.laterResult.status}`);
@@ -485,6 +543,8 @@ function briefView(runDir, manifest) {
         status: task.status,
         attempt: task.attempt ?? 1,
         pinnedSessionId: task.pinnedSessionId ?? null,
+        cards: task.cards ?? [],
+        role: task.role ?? null,
         elapsed: details.elapsed,
         progressAgeMs: progress.silentForMs,
         progressStalled: progress.stalled,
@@ -504,6 +564,10 @@ function briefView(runDir, manifest) {
             since: task.follow.since ?? null,
             deadlineAt: task.follow.deadlineAt ?? null,
             pollMs: task.follow.pollMs ?? null,
+            maxPollMs: task.follow.maxPollMs ?? null,
+            idlePolls: Number(task.follow.idlePolls) || 0,
+            nextPollAt: task.follow.nextPollAt ?? null,
+            nextPollMs: task.follow.nextPollMs ?? null,
             polls: Number(task.follow.polls) || 0,
             lastPollAt: task.follow.lastPollAt ?? null,
             lastSnapshot: task.follow.lastSnapshot ?? null,
@@ -624,6 +688,10 @@ function printVerboseStatus(manifest, options, runCount = 1) {
         + `\tdeadline ${follow.active ? follow.deadlineAt ?? '-' : '-'}`
         + `\tpolls ${Number(follow.polls) || 0}`
         + `\tlast poll ${follow.lastPollAt ?? 'never'}`
+        + `${follow.active && follow.nextPollAt ? `\tnext poll ${follow.nextPollAt}` : ''}`
+        + `${follow.nextPollMs != null ? `\tinterval ${follow.nextPollMs}ms` : ''}`
+        + `${follow.maxPollMs != null ? `\tmax ${follow.maxPollMs}ms` : ''}`
+        + `${follow.active ? `\tidle polls ${Number(follow.idlePolls) || 0}` : ''}`
         + `${follow.resultSource ? `\tresult from ${follow.resultSource}` : ''}`
         + `${follow.lastSnapshot ? `\tlast seen ${follow.lastSnapshot.kind}` : ''}\n`,
       );
@@ -680,7 +748,7 @@ function followFiles(entries, options = {}) {
     if (size < offset) offsets.set(entry.path, 0);
     const nextOffset = offsets.get(entry.path) ?? 0;
     if (size === nextOffset) return;
-    const content = readFileSync(entry.path, 'utf8').slice(nextOffset);
+    const content = readFileSync(entry.path).toString('utf8', nextOffset, size);
     offsets.set(entry.path, size);
     const now = new Date().toISOString();
     entry.consume(content, now);
@@ -724,9 +792,16 @@ function followFiles(entries, options = {}) {
     });
     watchers.push(watcher);
   }
+  if (watchers.length === 0) fail('no observable files exist yet');
   for (const entry of entries) drain(entry);
 
+  // A dropped notification can leave the view stuck until another event.
+  const rescan = setInterval(() => {
+    for (const entry of entries) drain(entry);
+  }, WAIT_RESCAN_MS).unref();
+
   const close = (signal = null) => {
+    clearInterval(rescan);
     const endedAt = new Date().toISOString();
     for (const watcher of watchers) watcher.close();
     if (observerFile) {
@@ -744,7 +819,6 @@ function followFiles(entries, options = {}) {
   };
   process.on('SIGINT', () => close('SIGINT'));
   process.on('SIGTERM', () => close('SIGTERM'));
-  if (watchers.length === 0) fail('no observable files exist yet');
 }
 
 function formatTimelineLine(line, receiptTime = null) {

@@ -110,26 +110,6 @@ class MockWebSocket implements WebSocket {
               }),
             );
           });
-        } else if (command == 'list_mcp_servers') {
-          scheduleMicrotask(() {
-            emitFromServer(
-              jsonEncode({
-                'type': 'command_response',
-                'request_id': reqId,
-                'payload': {
-                  'servers': [
-                    {
-                      'name': 'filesystem',
-                      'transport': 'stdio',
-                      'command':
-                          'npx -y @modelcontextprotocol/server-filesystem',
-                      'status': 'connected',
-                    },
-                  ],
-                },
-              }),
-            );
-          });
         } else if (command == 'list_skills') {
           scheduleMicrotask(() {
             emitFromServer(
@@ -524,7 +504,7 @@ void main() {
       expect(stdoutBuf.toString(), contains('Switched workspace to: Beta'));
     });
 
-    test('/mcp queries and renders configured MCP servers', () async {
+    test('/mcp points at sanad mcp list instead of listing again', () async {
       final handler = CliSlashCommandHandler.create(
         sessionId: 'sess-1',
         currentModel: 'claude-3-7-sonnet',
@@ -537,9 +517,16 @@ void main() {
 
       await handler.handle('/mcp');
       final out = stdoutBuf.toString();
-      expect(out, contains('filesystem'));
-      expect(out, contains('stdio'));
-      expect(out, contains('connected'));
+      expect(out, contains('was removed'));
+      expect(out, contains('sanad mcp list'));
+      // The Home document is the one source of the listing, so the REPL never
+      // asks the gateway for a second answer that can disagree with it.
+      expect(
+        mockSocket.sentMessages.any(
+          (sent) => sent.contains('list_mcp_servers'),
+        ),
+        isFalse,
+      );
     });
 
     test('/skills queries and renders available skills', () async {

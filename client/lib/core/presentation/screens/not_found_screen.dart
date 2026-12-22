@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:go_router/go_router.dart';
 import 'package:sanad_client/core/navigation/app_routes.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
@@ -15,7 +16,7 @@ class NotFoundScreen extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Page Not Found'),
+        title: Text(AppLocalizations.of(context)!.pageNotFound),
         centerTitle: true,
       ),
       backgroundColor: theme.scaffoldBackgroundColor,
@@ -40,7 +41,7 @@ class NotFoundScreen extends StatelessWidget {
               ),
               const SizedBox(height: 16),
               Text(
-                'Oops! The page you are looking for doesn\'t exist.',
+                AppLocalizations.of(context)!.notFoundBody,
                 textAlign: TextAlign.center,
                 style: theme.textTheme.titleMedium?.copyWith(
                   color: colorScheme.onSurfaceVariant,
@@ -73,7 +74,7 @@ class NotFoundScreen extends StatelessWidget {
                   context.go(AppRoutes.home);
                 },
                 icon: const Icon(Icons.home_rounded),
-                label: const Text('Return to Home'),
+                label: Text(AppLocalizations.of(context)!.returnHome),
                 style: ElevatedButton.styleFrom(
                   padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
                   shape: RoundedRectangleBorder(

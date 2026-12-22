@@ -9,15 +9,15 @@ import 'package:sanad_agent/core/provider_runtime/runtime_failure_reason.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart';
-import 'package:sanad_agent/engine/runtime/tool_terminal_record.dart';
-import 'package:sanad_agent/capabilities/tools/system/process_tree_controller.dart';
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+import 'interrupted_tool_resolver.dart';
 import 'session_run_orchestrator.dart';
 import 'session_queue_coordinator.dart';
 
@@ -26,6 +26,7 @@ class SessionRecoveryRestorer {
 
   final PersistedRuntimeStateRepository? Function() _getPersistedState;
   final SessionQueueCoordinator _queueCoordinator;
+  final bool Function(String sessionId) _canDrainQueue;
   final Map<String, SuspendedRun> _suspendedEvents;
   final Set<String> _busySessions;
   final Future<List<SuspendedCheckpoint>> Function() _listAwaitingSuspensions;
@@ -41,6 +42,7 @@ class SessionRecoveryRestorer {
   SessionRecoveryRestorer({
     required PersistedRuntimeStateRepository? Function() getPersistedState,
     required SessionQueueCoordinator queueCoordinator,
+    required bool Function(String sessionId) canDrainQueue,
     required Map<String, SuspendedRun> suspendedEvents,
     required Set<String> busySessions,
     required Future<List<SuspendedCheckpoint>> Function()
@@ -55,6 +57,7 @@ class SessionRecoveryRestorer {
     required Future<void> Function(String sessionId) resumeSuspendedCallback,
   }) : _getPersistedState = getPersistedState,
        _queueCoordinator = queueCoordinator,
+       _canDrainQueue = canDrainQueue,
        _suspendedEvents = suspendedEvents,
        _busySessions = busySessions,
        _listAwaitingSuspensions = listAwaitingSuspensions,
@@ -561,6 +564,7 @@ class SessionRecoveryRestorer {
             request: request,
             isResume: resumableWorkItemIds.contains(item.workItemId),
             workItemId: item.workItemId,
+            restored: true,
           ),
         );
         restoredQueuedCount++;
@@ -575,22 +579,7 @@ class SessionRecoveryRestorer {
       if (activeWorkItem == null &&
           !hasActiveRecoveryNotice &&
           queue.isNotEmpty) {
-        final nextRun = _queueCoordinator.claimNext(sessionId);
-        if (nextRun != null) {
-          _busySessions.add(sessionId);
-          Future.microtask(
-            () => _runTurnCallback(
-              event: nextRun.event,
-              turnRequest: nextRun.request,
-              agentRunner: getIt<AgentRunner>(param1: sessionId),
-              isResume: nextRun.isResume,
-            ),
-          );
-        } else {
-          _logger.warning(
-            'Queue bootstrap could not claim the oldest queued work item for session $sessionId.',
-          );
-        }
+        _bootstrapQueueHead(sessionId);
       }
 
       if (activeWorkItem != null &&
@@ -606,6 +595,43 @@ class SessionRecoveryRestorer {
       _logger.info(
         'Restored $restoredSuspendedCount suspended run(s) and '
         '$restoredQueuedCount queued message(s) from session_work_items table',
+      );
+    }
+  }
+
+  /// Claims and starts the restored FIFO head.
+  ///
+  /// A failed claim never dequeues, so the head stays in place and is
+  /// re-driven with the same bounded policy the running queue uses; an
+  /// exhausted failure leaves it for recovery.
+  void _bootstrapQueueHead(String sessionId, {int attempt = 0}) {
+    if (!_canDrainQueue(sessionId)) return;
+    final nextRun = _queueCoordinator.claimNext(sessionId);
+    if (nextRun != null) {
+      _busySessions.add(sessionId);
+      Future.microtask(
+        () => TurnStageTrace.runIn(
+          nextRun.trace,
+          () => _runTurnCallback(
+            event: nextRun.event,
+            turnRequest: nextRun.request,
+            agentRunner: getIt<AgentRunner>(param1: sessionId),
+            isResume: nextRun.isResume,
+          ),
+        ),
+      );
+      return;
+    }
+    final retained = _queueCoordinator.hasQueuedEvents(sessionId);
+    if (retained &&
+        !_queueCoordinator.scheduleClaimRetry(
+          attempt,
+          (nextAttempt) =>
+              _bootstrapQueueHead(sessionId, attempt: nextAttempt),
+        )) {
+      _logger.warning(
+        'Queue bootstrap could not claim the oldest queued work item for '
+        'session $sessionId; the queue is retained for recovery.',
       );
     }
   }
@@ -825,16 +851,7 @@ class SessionRecoveryRestorer {
     final executing = List<String>.from(
       metadata['currently_executing_tools'] as List? ?? const [],
     );
-    final progressByTool = Map<String, dynamic>.from(
-      metadata['executing_tool_progress'] as Map? ?? const {},
-    );
-    if (executing.isEmpty ||
-        !executing.every((toolCallId) {
-          final progress = progressByTool[toolCallId];
-          return progress is Map && progress['tool_name'] == 'shell_execute';
-        })) {
-      return false;
-    }
+    if (executing.isEmpty) return false;
     final runId = metadata['owner_run_id']?.toString();
     final generationRaw = metadata['owner_generation'];
     final generation = generationRaw is int
@@ -842,59 +859,22 @@ class SessionRecoveryRestorer {
         : int.tryParse('$generationRaw');
     if (runId == null || runId.isEmpty || generation == null) return false;
 
-    final outputs = <String, Map<String, dynamic>>{};
-    final messages = <String, Message>{};
-    final startedAt = Map<String, dynamic>.from(
-      metadata['tool_started_at'] as Map? ?? const {},
+    final prepared = await const InterruptedToolResolver().prepare(
+      sessionId: item.sessionId,
+      continuationMetadata: metadata,
+      history: const [],
+      runId: runId,
+      generation: generation,
+      shellOnly: true,
     );
-    for (final toolCallId in executing) {
-      final progress = Map<String, dynamic>.from(
-        progressByTool[toolCallId] as Map,
-      );
-      final stdout = progress['stdout']?.toString().trimRight() ?? '';
-      final stderr = progress['stderr']?.toString().trimRight() ?? '';
-      final partial = [
-        if (stdout.isNotEmpty) stdout,
-        if (stderr.isNotEmpty) 'STDERR:\n$stderr',
-      ].join('\n');
-      final fingerprint = ProcessFingerprint.tryParse(progress['process']);
-      final cleanup = fingerprint == null
-          ? null
-          : await ProcessTreeController.terminatePersisted(fingerprint);
-      final interruption =
-          'The execution was interrupted unexpectedly because the agent '
-          'stopped. Its outcome is unknown. Review the partial result before '
-          'proceeding, and check the current system state before re-running '
-          'the same execution.';
-      final message = partial.isEmpty
-          ? interruption
-          : '$partial\n$interruption';
-      final record = ToolTerminalRecord.interrupted(
-        sessionId: item.sessionId,
-        toolCallId: toolCallId,
-        toolName: 'shell_execute',
-        runId: runId,
-        modelStepId: metadata['model_step_id']?.toString(),
-        generation: generation,
-        message: message,
-        cleanupOutcome: cleanup?.outcome.name ?? 'unknown_after_crash',
-        startedAt: DateTime.tryParse(startedAt[toolCallId]?.toString() ?? ''),
-      );
-      outputs[toolCallId] = record.toCheckpointOutput(arguments: const {});
-      messages[toolCallId] = Message(
-        role: MessageRole.tool,
-        content: record.message,
-        toolCallId: toolCallId,
-        metadata: record.toHistoryMetadata(),
-      );
-    }
+    if (prepared.isEmpty) return false;
     final commit = store.executionState.commitToolTerminals(
       sessionId: item.sessionId,
       workItemId: item.workItemId,
       runId: runId,
       generation: generation,
-      checkpointOutputs: outputs,
-      historyMessages: messages,
+      checkpointOutputs: prepared.checkpointOutputs,
+      historyMessages: prepared.historyMessages,
     );
     return commit.outcome == ToolTerminalCommitOutcome.committed;
   }
@@ -932,7 +912,7 @@ class SessionRecoveryRestorer {
       message:
           'The daemon restored blocked work for this session. Review it and choose retry, change provider, or stop.',
       providerInstanceId: providerInstanceId,
-      actions: const ['stop', 'retry', 'changeProvider'],
+      actions: const ['stop', 'retry', 'change_provider'],
     );
   }
 }

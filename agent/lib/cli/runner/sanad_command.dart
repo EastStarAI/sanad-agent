@@ -168,6 +168,16 @@ abstract class SanadCommand extends Command<int> {
     return await execute();
   }
 
+  /// The usage-error message for an unrecognized verb that reached this branch
+  /// command, or `null` when the branch command prints its own usage instead.
+  ///
+  /// [SanadCommandRunner.runCommand] invokes a branch command directly when its
+  /// parsed results carry no subcommand, so the `args` package never applies
+  /// its own "Could not find a subcommand" error. A command family that accepts
+  /// no positional arguments answers here, so a mistyped verb exits `64`
+  /// instead of printing usage and looking like a success to a script.
+  String? unknownSubcommandMessage(String verb) => null;
+
   /// Implementation of the command logic.
   FutureOr<int> execute();
 }

@@ -31,6 +31,28 @@ class DraftAttachmentError extends Equatable {
   List<Object?> get props => [kind, limit];
 }
 
+/// Per-item outcome of one draft attachment admission attempt.
+///
+/// The cubit still emits the same UI state as before; this typed result lets a
+/// caller route a batch without inferring outcomes from shared error/text state.
+enum DraftAttachmentAdmissionKind { added, duplicate, rejected }
+
+class DraftAttachmentAdmission {
+  const DraftAttachmentAdmission.added()
+    : kind = DraftAttachmentAdmissionKind.added,
+      error = null;
+
+  const DraftAttachmentAdmission.duplicate()
+    : kind = DraftAttachmentAdmissionKind.duplicate,
+      error = null;
+
+  const DraftAttachmentAdmission.rejected(DraftAttachmentError this.error)
+    : kind = DraftAttachmentAdmissionKind.rejected;
+
+  final DraftAttachmentAdmissionKind kind;
+  final DraftAttachmentError? error;
+}
+
 /// The one draft-attachment admission rule shared by the composer and the
 /// inline editor. Limits come from the agent [Capability], falling back to the
 /// canonical defaults when the agent advertises none.
@@ -76,6 +98,7 @@ class DraftAttachment extends Equatable {
     required this.source,
     this.status = DraftAttachmentStatus.validating,
     this.error,
+    this.uploadProgress,
   });
 
   final String id;
@@ -85,6 +108,11 @@ class DraftAttachment extends Equatable {
   final DraftAttachmentStatus status;
   final String? error;
 
+  /// Hosted upload progress in 0..1; `null` means indeterminate (the local
+  /// single-request admission path or a not-yet-started transfer). Transient
+  /// like [status], never persisted in the draft cache.
+  final double? uploadProgress;
+
   int get sizeBytes => bytes.length;
   bool get isImage => RegExp(r'\.(png|jpe?g|gif|webp)$', caseSensitive: false).hasMatch(name);
 
@@ -92,6 +120,8 @@ class DraftAttachment extends Equatable {
     DraftAttachmentStatus? status,
     String? error,
     bool clearError = false,
+    double? uploadProgress,
+    bool clearUploadProgress = false,
   }) => DraftAttachment(
     id: id,
     name: name,
@@ -99,10 +129,11 @@ class DraftAttachment extends Equatable {
     source: source,
     status: status ?? this.status,
     error: clearError ? null : error ?? this.error,
+    uploadProgress: clearUploadProgress ? null : uploadProgress ?? this.uploadProgress,
   );
 
   @override
-  List<Object?> get props => [id, name, sizeBytes, source, status, error];
+  List<Object?> get props => [id, name, sizeBytes, source, status, error, uploadProgress];
 }
 
 class ConversationInputState extends Equatable {
@@ -126,11 +157,18 @@ class ConversationInputState extends Equatable {
   final SessionExecutionSnapshot? executionSnapshot;
   final SessionAttentionState? attentionState;
   final bool isAwaitingMessageAcceptance;
+
+  /// True from the submit gesture until attachment admission/dispatch
+  /// settles or the authoritative acceptance wait begins. Cubit-owned so a
+  /// draft-cache snapshot can never clear the send button's sending state
+  /// while an upload is still in flight.
+  final bool isSubmittingMessage;
   final List<DraftAttachment> draftAttachments;
   final DraftAttachmentError? attachmentError;
   final List<CanonicalEvent> queuedMessages;
   final Set<String> queuedMutationRequestIds;
   final Set<String> pendingSteerCancellationRequestIds;
+  final Set<String> pendingSteerSendNowInFlightMessageIds;
   final String? error;
 
   const ConversationInputState({
@@ -154,11 +192,13 @@ class ConversationInputState extends Equatable {
     this.executionSnapshot,
     this.attentionState,
     this.isAwaitingMessageAcceptance = false,
+    this.isSubmittingMessage = false,
     this.draftAttachments = const [],
     this.attachmentError,
     this.queuedMessages = const [],
     this.queuedMutationRequestIds = const {},
     this.pendingSteerCancellationRequestIds = const {},
+    this.pendingSteerSendNowInFlightMessageIds = const {},
     this.error,
   });
 
@@ -196,12 +236,14 @@ class ConversationInputState extends Equatable {
     SessionAttentionState? attentionState,
     bool clearAttentionState = false,
     bool? isAwaitingMessageAcceptance,
+    bool? isSubmittingMessage,
     List<DraftAttachment>? draftAttachments,
     DraftAttachmentError? attachmentError,
     bool clearAttachmentError = false,
     List<CanonicalEvent>? queuedMessages,
     Set<String>? queuedMutationRequestIds,
     Set<String>? pendingSteerCancellationRequestIds,
+    Set<String>? pendingSteerSendNowInFlightMessageIds,
     String? error,
     bool clearError = false,
   }) {
@@ -238,11 +280,14 @@ class ConversationInputState extends Equatable {
       executionSnapshot: clearExecutionSnapshot ? null : executionSnapshot ?? this.executionSnapshot,
       attentionState: clearAttentionState ? null : attentionState ?? this.attentionState,
       isAwaitingMessageAcceptance: isAwaitingMessageAcceptance ?? this.isAwaitingMessageAcceptance,
+      isSubmittingMessage: isSubmittingMessage ?? this.isSubmittingMessage,
       draftAttachments: draftAttachments ?? this.draftAttachments,
       attachmentError: clearAttachmentError ? null : attachmentError ?? this.attachmentError,
       queuedMessages: queuedMessages ?? this.queuedMessages,
       queuedMutationRequestIds: queuedMutationRequestIds ?? this.queuedMutationRequestIds,
       pendingSteerCancellationRequestIds: pendingSteerCancellationRequestIds ?? this.pendingSteerCancellationRequestIds,
+      pendingSteerSendNowInFlightMessageIds:
+          pendingSteerSendNowInFlightMessageIds ?? this.pendingSteerSendNowInFlightMessageIds,
       error: clearError ? null : error ?? this.error,
     );
   }
@@ -269,11 +314,13 @@ class ConversationInputState extends Equatable {
     executionSnapshot,
     attentionState,
     isAwaitingMessageAcceptance,
+    isSubmittingMessage,
     draftAttachments,
     attachmentError,
     queuedMessages,
     queuedMutationRequestIds,
     pendingSteerCancellationRequestIds,
+    pendingSteerSendNowInFlightMessageIds,
     error,
   ];
 }

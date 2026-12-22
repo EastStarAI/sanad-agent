@@ -5,8 +5,11 @@ import 'package:sanad_agent/core/models/llm_provider_state.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
+import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
 import 'package:sanad_agent/engine/context/context.dart';
+import 'package:sanad_agent/evolution/compaction/compaction_summary_projection.dart';
+import 'package:sanad_agent/evolution/models/compaction_operation_codec.dart';
 import 'package:test/test.dart';
 
 RouteSignature _route() => const RouteSignature(
@@ -61,6 +64,7 @@ CompactionEngineRequest _request({
   CompactionMessageRange? previousSourceRange,
   List<Message>? providerProjection,
   int targetRequestTokens = 500,
+  int contextWindowTokens = 3_000,
 }) {
   return CompactionEngineRequest(
     compactionId: 'cmp-engine',
@@ -68,7 +72,7 @@ CompactionEngineRequest _request({
     trigger: CompactionTrigger.auto,
     sourceRevision: const CompactionHistoryRevision(1),
     routeSignature: _route(),
-    contextWindowTokens: 3_000,
+    contextWindowTokens: contextWindowTokens,
     timeline: timeline,
     systemPrompt: 'system prompt',
     runtimeContext: 'runtime',
@@ -80,6 +84,92 @@ CompactionEngineRequest _request({
     thresholdRatio: 0.10,
   );
 }
+
+IndexedConversationMessage _toolCall(
+  int rowId,
+  String callId,
+  String name,
+  Map<String, dynamic> arguments,
+) => IndexedConversationMessage(
+  rowId: rowId,
+  message: Message(
+    role: MessageRole.assistant,
+    content: '',
+    toolCalls: [ToolCall(id: callId, name: name, arguments: arguments)],
+  ),
+);
+
+IndexedConversationMessage _toolResult(
+  int rowId,
+  String callId, {
+  bool isError = false,
+}) => IndexedConversationMessage(
+  rowId: rowId,
+  message: Message(
+    role: MessageRole.tool,
+    toolCallId: callId,
+    toolResult: isError
+        ? ToolExecutionResult.text(
+            'Unknown skill: missing',
+            isError: true,
+            errorCode: ToolResultErrorCode.notFound,
+          )
+        : ToolExecutionResult.text('Skill source: skills/x/SKILL.md\n\n# X'),
+  ),
+);
+
+List<String> _removed({
+  required List<IndexedConversationMessage> source,
+  List<IndexedConversationMessage> tail = const [],
+}) => SkillReminder.attach(
+  const CompactionInternalSummary(currentGoal: 'goal'),
+  CompactionRangeSelection(
+    sourceRange: CompactionMessageRange(
+      start: const CompactionMessageIdentity(1),
+      end: const CompactionMessageIdentity(1),
+    ),
+    retainedTailRange: CompactionMessageRange(
+      start: const CompactionMessageIdentity(2),
+      end: const CompactionMessageIdentity(2),
+    ),
+    sourceMessages: source,
+    tailMessages: tail,
+  ),
+).loadedSkillNames;
+
+List<IndexedConversationMessage> _skillTimeline({
+  int rows = 40,
+  bool loaded = true,
+  bool retainedReload = false,
+}) => [
+  IndexedConversationMessage(
+    rowId: 1,
+    message: Message(
+      role: MessageRole.user,
+      content: 'goal: ship compaction safely',
+    ),
+  ),
+  _toolCall(2, 's1', 'skill_load', const {'skill': 'alpha'}),
+  _toolResult(3, 's1', isError: !loaded),
+  _toolCall(4, 's2', 'skill_load', const {'skill': 'alpha'}),
+  _toolResult(5, 's2', isError: !loaded),
+  _toolCall(6, 's3', 'skill_load', const {'skill': 'beta'}),
+  _toolResult(7, 's3', isError: !loaded),
+  _toolCall(8, 's4', 'skill_load', const {'skill': 'failed'}),
+  _toolResult(9, 's4', isError: true),
+  for (var i = 10; i <= rows; i++)
+    IndexedConversationMessage(
+      rowId: i,
+      message: Message(
+        role: MessageRole.user,
+        content: 'filler message $i ${'x' * 120}',
+      ),
+    ),
+  if (retainedReload) ...[
+    _toolCall(rows + 1, 's5', 'skill_load', const {'skill': 'beta'}),
+    _toolResult(rows + 2, 's5'),
+  ],
+];
 
 void main() {
   group('RequestPressureEvaluator', () {
@@ -795,6 +885,128 @@ void main() {
     });
   });
 
+  group('Compaction skill reminder', () {
+    test('names loads and SKILL.md paths from any tool, deduplicated', () {
+      expect(
+        _removed(
+          source: [
+            _toolCall(1, 't', 'terminal', const {
+              'command':
+                  'cat /skills/alpha/SKILL.md\n'
+                  '/skills/next/SKILL.md\n'
+                  'cat /a/SKILL.md/child /b/SKILL.md.bak\n'
+                  r'cat $HOME/skills/SKILL.md /skills/*/SKILL.md',
+            }),
+            _toolResult(2, 't'),
+            _toolCall(3, 'r', 'file_read', const {
+              'path': '/skills/beta/SKILL.md',
+            }),
+            _toolResult(4, 'r'),
+            _toolCall(5, 'l', 'skill_load', const {'skill': 'gamma'}),
+            _toolResult(6, 'l'),
+            _toolCall(7, 'again', 'terminal', const {
+              'command': 'cat /skills/alpha/SKILL.md',
+            }),
+            _toolResult(8, 'again'),
+            _toolCall(9, 'n', 'file_read', const {
+              'path': '/skills/delta/not-a-skill.md',
+            }),
+            _toolResult(10, 'n'),
+            _toolCall(11, 'large', 'terminal', {
+              'nonJson': double.nan,
+              'command': '${'x' * (200 * 1024)}\ncat /skills/large/SKILL.md',
+            }),
+          ],
+        ),
+        [
+          '/skills/alpha/SKILL.md',
+          '/skills/next/SKILL.md',
+          '/skills/beta/SKILL.md',
+          'gamma',
+          '/skills/large/SKILL.md',
+        ],
+      );
+    });
+
+    test('skips variable paths and failed loads and subtracts the tail', () {
+      expect(
+        _removed(
+          source: [
+            _toolCall(1, 'v', 'terminal', const {
+              'command': r'cat $HOME/skills/alpha/SKILL.md',
+            }),
+            _toolResult(2, 'v'),
+            _toolCall(3, 'f', 'skill_load', const {'skill': 'failed'}),
+            _toolResult(4, 'f', isError: true),
+            _toolCall(5, 'k', 'skill_load', const {'skill': 'kept'}),
+            _toolResult(6, 'k'),
+            _toolCall(7, 'a', 'file_read', const {
+              'path': '/skills/alpha/SKILL.md',
+            }),
+            _toolResult(8, 'a'),
+          ],
+          tail: [
+            _toolCall(9, 't', 'skill_load', const {'skill': 'kept'}),
+            _toolResult(10, 't'),
+          ],
+        ),
+        ['/skills/alpha/SKILL.md'],
+      );
+    });
+
+    test('reminder is the last line, absent without names, and single-line', () {
+      const withSkills = CompactionInternalSummary(
+        currentGoal: 'goal',
+        loadedSkillNames: ['A', 'multi\nline', 'B'],
+      );
+      const withoutSkills = CompactionInternalSummary(currentGoal: 'goal');
+      final formatted = CompactionSummaryProjection.format(
+        withSkills,
+        names: true,
+      );
+
+      expect(
+        formatted.split('\n').last,
+        'Skills loaded earlier in this conversation; compaction removed their '
+        'text: `A`, `B`. Before you continue, reload the ones that define your '
+        'current role or that your current task needs. Skip those that only '
+        'served finished side work.',
+      );
+      expect(
+        CompactionSummaryProjection.format(withoutSkills, names: true),
+        isNot(contains('Skills loaded earlier')),
+      );
+      expect(
+        CompactionSummaryProjection.format(withSkills),
+        isNot(contains('Skills loaded earlier')),
+        reason: 'plain rendering takes no names',
+      );
+      expect(
+        formatted,
+        isNot(contains('multi')),
+        reason: 'a multiline name is skipped, never split across lines',
+      );
+    });
+
+    test('a summary row written before the skill list still reads', () {
+      final legacy = CompactionOperationCodec.decodeSummary(
+        '{"currentGoal":"Old goal","latestUserRequest":"u",'
+        '"activeState":"a","criticalContext":"c","remainingWork":"r"}',
+      );
+      expect(legacy.loadedSkillNames, isEmpty);
+
+      final roundTrip = CompactionOperationCodec.decodeSummary(
+        CompactionOperationCodec.encodeSummary(
+          const CompactionInternalSummary(
+            currentGoal: 'Goal',
+            loadedSkillNames: ['alpha', 'skills/beta/SKILL.md'],
+          ),
+        ),
+      );
+      expect(roundTrip.loadedSkillNames, ['alpha', 'skills/beta/SKILL.md']);
+    });
+  });
+
   group('ContextCompactionEngine', () {
     test('rejects empty summary sections', () async {
       final engine = ContextCompactionEngine(
@@ -1140,9 +1352,10 @@ void main() {
         () async {
           final engine = ContextCompactionEngine();
           // The complete-request target must leave room for a multi-row tail
-          // next to the summary reservation, so the repeat has a head left.
+          // next to the 4096 summary reservation, so the repeat has a head
+          // left.
           final first = await engine.buildCandidate(
-            _request(timeline: _timeline(), targetRequestTokens: 2_600),
+            _request(timeline: _timeline(), targetRequestTokens: 4_700),
           );
           expect(first, isNotNull);
           // Pressure measures the active projection (previous summary plus the
@@ -1153,7 +1366,7 @@ void main() {
               timeline: _timeline(),
               previousSummary: first!.internalSummary,
               previousSourceRange: first.sourceRange,
-              targetRequestTokens: 2_600,
+              targetRequestTokens: 4_700,
             ),
             force: true,
           );
@@ -1170,6 +1383,135 @@ void main() {
             second.internalSummary.remainingWork,
             isNot(contains('unrelated task')),
           );
+        },
+      );
+
+      test('candidate reminder names this source range', () async {
+        final candidate = await ContextCompactionEngine().buildCandidate(
+          _request(
+            timeline: _skillTimeline(retainedReload: true),
+            targetRequestTokens: 2_600,
+          ),
+        );
+
+        expect(candidate, isNotNull);
+        expect(candidate!.internalSummary.loadedSkillNames, ['alpha']);
+      });
+
+      test('candidate measurement counts the reminder line exactly', () async {
+        Future<CompactionCandidate?> build({required bool loaded}) =>
+            ContextCompactionEngine().buildCandidate(
+              _request(
+                timeline: _skillTimeline(loaded: loaded),
+                targetRequestTokens: 2_600,
+              ),
+            );
+        final withLine = await build(loaded: true);
+        final withoutLine = await build(loaded: false);
+
+        expect(withLine, isNotNull);
+        expect(withoutLine, isNotNull);
+        expect(withLine!.internalSummary.loadedSkillNames, ['alpha', 'beta']);
+        expect(withoutLine!.internalSummary.loadedSkillNames, isEmpty);
+        // The two requests differ only in the tool results of the source
+        // range, so their measured size differs exactly by the reminder line.
+        expect(
+          withLine.metrics.estimatedRequestTokensAfter -
+              withoutLine.metrics.estimatedRequestTokensAfter,
+          CompactionTokenEstimator.estimateText(
+            CompactionSummaryProjection.format(
+              withLine.internalSummary,
+              names: true,
+            ),
+          ) -
+              CompactionTokenEstimator.estimateText(
+                CompactionSummaryProjection.format(withoutLine.internalSummary),
+              ),
+        );
+      });
+
+      test(
+        'a later compaction keeps the prior prose and hides the reminder '
+        'from fit and send',
+        () async {
+          const previous = CompactionInternalSummary(
+            currentGoal: 'ship compaction safely',
+            latestUserRequest: 'continue',
+            activeState: 'running',
+            criticalContext: 'context',
+            remainingWork:
+                'keep this. Skills loaded earlier in this conversation; '
+                'compaction removed their text:',
+            loadedSkillNames: ['alpha'],
+          );
+          final history = [
+            Message(role: MessageRole.system, content: 'system prompt'),
+            Message(
+              role: MessageRole.user,
+              content: CompactionSummaryProjection.format(previous, names: true),
+              metadata: const {
+                CompactionSummaryProjection.projectionMetadataKey: true,
+              },
+            ),
+          ];
+          final instruction = CompactionSummaryPrompt.buildJsonInstruction();
+          final plainBase = summaryPassBase(history, previous);
+          final passTokens = CompactionTokenEstimator.estimateMessages([
+            ...plainBase,
+            Message(role: MessageRole.user, content: instruction),
+          ]);
+          // The plain base fits and the rendered line does not: a fit check on
+          // the rendered history would skip the full pass.
+          final window = (passTokens / 0.75).ceil() + 1;
+
+          final summarizer = _TestProviderSummarizer([
+            (request) => CompactionProviderResult(
+              content: jsonEncode(
+                CompactionSummaryPrompt.toJsonMap(
+                  const CompactionInternalSummary(
+                    currentGoal: 'ship compaction safely',
+                    latestUserRequest: 'continue',
+                    activeState: 'running',
+                    criticalContext: 'context',
+                    remainingWork: 'verify',
+                  ),
+                ),
+              ),
+              usage: const {},
+              duration: Duration.zero,
+            ),
+          ]);
+          final second = await ContextCompactionEngine(
+            summarizer: summarizer,
+          ).buildCandidate(
+            _request(
+              timeline: _timeline(),
+              previousSummary: previous,
+              previousSourceRange: CompactionMessageRange(
+                start: const CompactionMessageIdentity(1),
+                end: const CompactionMessageIdentity(10),
+              ),
+              providerProjection: history,
+              contextWindowTokens: window,
+              targetRequestTokens: 300,
+            ),
+            force: true,
+          );
+
+          expect(second, isNotNull);
+          expect(second!.internalSummary.loadedSkillNames, isEmpty);
+          final decision = second.diagnostics?.decisionSnapshot;
+          expect(decision, isNotNull);
+          expect(
+            decision!['full_pass_skipped'],
+            isNull,
+            reason: 'fit must price the same base that is sent',
+          );
+          final sentText = summarizer.recordedRequests.single.appendedProjection
+              .map((message) => message.content ?? '')
+              .join('\n');
+          expect(sentText, contains('keep this.'));
+          expect(sentText, isNot(contains('`alpha`')));
         },
       );
 

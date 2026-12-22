@@ -1,6 +1,6 @@
 # 174a — Agent notification contract and delivery policy
 
-**Status:** implemented — G0–G5 closed on `task/174a-agent-contract`; review notes W1–S6 applied
+**Status:** implemented on `feat/174-notifications` (formerly `task/174a-agent-contract`) — G0–G5 closed; review notes W1–S6 applied
 **Owners:** `agent/lib/interfaces/notifications/`, `agent/lib/interfaces/runtime/`, `docs/technical/communication_protocols.md`
 **Plan:** [174](../174-client-notifications-and-push-delivery.md)
 **Contract:** [docs/technical/communication_protocols.md](../../technical/communication_protocols.md) §7

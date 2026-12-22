@@ -44,7 +44,14 @@ class WorkspacePickerHelper {
       if (debugOverride != null) {
         return debugOverride();
       }
-      return getDirectoryPath(confirmButtonText: confirmButtonText);
+      // The AppKit header documents a `YES` default for both directory panels,
+      // but this panel offered folder creation only when the value was sent
+      // explicitly (a runtime observation), and `file_selector_macos` forwards
+      // only non-null values; send the flag rather than rely on that default.
+      return getDirectoryPath(
+        confirmButtonText: confirmButtonText,
+        canCreateDirectories: true,
+      );
     }
 
     final browser = remoteBrowser;
@@ -107,6 +114,10 @@ class WorkspacePickerHelper {
     if (debugPick != null) return debugPick(callbacks);
     return showDialog<String>(
       context: context,
+      // The browser itself has no text field; mobile composer flows keep the
+      // composer focus/input connection live while it is open. The nested
+      // folder-name AlertDialog remains the documented text-entry exception.
+      requestFocus: !AppPlatform.isMobile,
       builder: (dialogContext) => WorkspaceBrowserDialog(
         loader: callbacks.loader,
         onCreateFolder: callbacks.onCreateFolder,

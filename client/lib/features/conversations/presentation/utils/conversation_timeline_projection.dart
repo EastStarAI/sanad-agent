@@ -109,6 +109,13 @@ List<ConversationTimelineItem> projectConversationTimeline(
   }
 
   for (final event in events) {
+    if (event.isFailedTurn) {
+      // A failed-turn card is a durable terminal row, never collapsed into a
+      // tool group or replaced by running activity.
+      flushTools();
+      items.add(reuseOrCreate([event], asGroup: false));
+      continue;
+    }
     if (event.kind == EventKind.reasoning) {
       continue;
     }
@@ -162,14 +169,13 @@ ConversationActivity? resolveCurrentActivity(
   if (currentTurnEvents.isEmpty) return null;
 
   final latestEvent = currentTurnEvents.last;
-  if (latestEvent.status == EventStatus.error || latestEvent.kind == EventKind.error) {
+  if (latestEvent.isFailedTurn || latestEvent.status == EventStatus.error || latestEvent.kind == EventKind.error) {
     return null;
   }
 
-  final activeReasoning =
-      latestEvent.kind == EventKind.reasoning && latestEvent.status == EventStatus.running
-          ? latestEvent
-          : null;
+  final activeReasoning = latestEvent.kind == EventKind.reasoning && latestEvent.status == EventStatus.running
+      ? latestEvent
+      : null;
 
   CanonicalEvent? runningTool;
   for (final event in currentTurnEvents.reversed) {
@@ -234,7 +240,7 @@ void _appendCurrentActivity(
   if (!activityEligible || currentTurnEvents.isEmpty) return;
 
   final latestEvent = currentTurnEvents.last;
-  if (latestEvent.status == EventStatus.error || latestEvent.kind == EventKind.error) {
+  if (latestEvent.isFailedTurn || latestEvent.status == EventStatus.error || latestEvent.kind == EventKind.error) {
     return;
   }
 

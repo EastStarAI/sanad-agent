@@ -19,10 +19,25 @@ description: "Technical design for device-scoped sidebar projection, atomic hist
 - `SessionSidebarCubit` is a read-only projection of the active cache device.
 - `SessionSearchCubit` owns transient debounced search presentation, request generations, and search pagination; it never mutates sidebar cache pages.
 
+## Navigation Tracing
+
+Conversation back/forward decisions emit `[NavTrace]` diagnostics through
+`navTrace()`, which is silent unless the build opts in with
+`--dart-define=SANAD_NAV_TRACE=true`. Navigation decisions are targeted
+diagnostics rather than lifecycle events, so a default debug run must keep the
+Client console free of them; the guard returns before the logger is touched.
+
+The workspace section header's create affordance uses the outlined
+`create_new_folder` icon so it reads as "add a workspace folder"; the
+conversations headers keep their plain plus icon.
+
 ## Sidebar Composition
 
 The sidebar shell composes a device header, workspace section, workspace group
-rows, conversation rows, and an unscoped conversations section. Conversation
+rows, conversation rows, and an unscoped conversations section. The workspace
+section header's create affordance uses the outlined `create_new_folder` icon
+so it reads as "add a workspace folder"; the conversations headers keep their
+plain plus icon. Conversation
 rows are the smallest runtime-state rebuild unit. Unscoped cache changes do not
 rebuild workspace groups, and processing or suspension changes rebuild only the
 affected row. The legacy `SessionSidebar` remains a forwarding compatibility
@@ -64,6 +79,8 @@ and Back may cross devices deterministically and visibly.
 The Client sends the independent canonical command `search_sessions` with `query`, bounded `limit`, and an opaque `cursor`. The Agent responds with `session_search_results`: one result per session, a normal session summary, `match_kind`, bounded `snippet`, optional `anchor_event_id`, `next_cursor`, and `has_more`. Typed errors use the same correlated result envelope.
 
 `SessionDB` applies trim, whitespace collapse, and ASCII-only case folding while preserving non-ASCII code points and diacritics. It searches session titles and active visible user/assistant text, including visible thoughts while excluding reasoning, tools, superseded rows, and private payloads. Results rank title+content, title-only, then content-only before deterministic activity/session ordering. Cursors include a query fingerprint and ordering tuple, so reuse with another query fails closed.
+
+The Agent answers from a write-time projection of the same surface (see [conversation_search_projection.md](conversation_search_projection.md)); the contract above is unchanged, including snippets taken from the raw surface. The search executes off the Agent's canonical event pump, so a slow query cannot delay session lists or streaming. Two Agent-side outcomes are new and neither changes a successful response: a request the user already replaced is answered with the typed `search_superseded` error and no results, and a worker that cannot serve a request answers with the existing `session_search_failed` code. The Client keeps its 10 s deadline unchanged and its cubit already discards a completion whose query generation moved on.
 
 `SessionSearchCubit` clears prior results as soon as a query/device generation changes, debounces first-page requests, and rejects stale first-page and load-more completions. `ConversationCommands.searchSessions` bypasses the ordinary session-page caches. The wide dialog and compact bottom sheet consume only this transient state.
 
@@ -131,6 +148,136 @@ resets that direction's failure budget, while session navigation resets both.
 Because older rows are inserted before the centered anchor sliver, the currently
 visible event retains its viewport position rather than jumping when a page
 arrives.
+
+## Resume and Reconnect Tail Reconciliation
+
+Desktop transport reconnect and mobile foreground resume share one handler,
+`SocketConversationClient.synchronizeAfterReconnect`; the Client deliberately has
+no separate desktop resume hook. Its `ConversationResyncCoordinator` invalidates
+the session snapshot first, captures the open session while connected, and
+dispatches the session-list refresh and the open conversation's tail history
+concurrently. Every proven-ready resync trigger runs one kernel: a
+transport-ready resync and an Online re-announce while transport is ready each
+run recovery, and earlier list success never suppresses a later re-announce
+(cross-trigger coalescing within one episode is deferred). A scoped section
+refresh invalidates only its own query identity and cannot discard the
+default-list snapshot or another in-flight query; concurrent section refresh
+starts coalesce by device and workspace key while in flight. Reconnect and local
+mutations keep full snapshot invalidation and supersession. The bounded default
+unfiltered page remains the legacy/no-cache hydration and session-resolution
+request for each kernel, and a superseded default reply does not publish. Each
+run owns a generation token, and list/history failures are isolated: an
+unanswered, failed, or discarded list never delays, suppresses, or hides
+history, and a failed history never cancels or suppresses the list. A session resolved by any
+list/query/create response, successful `loadSessionHistory` hydration, or
+explicit activation refreshes history immediately; an authoritative list reply
+still marks its sessions resolved when a concurrent snapshot invalidation moved
+the cache generation. Only an unresolved identity-placeholder stays list-first,
+and that path still
+adopts the authoritative session for workspace and permission projection. Each
+resync emits one bounded, content-free INFO `conv_resync` decision line naming
+the path (active/connected/resolved booleans plus decision and gate enums); it
+never contains session ids or message content. Both
+paths request history with `HistoryHydrationIntent.reconcileTail`, while a real
+conversation switch, an anchored open, and replay hydration keep
+`HistoryHydrationIntent.navigate` and therefore keep their replace semantics.
+
+The active conversation's resume/reconnect tail refresh is surfaced only through
+the existing delayed-loading machinery: `SessionResumeRefreshCoordinator`
+listens to the registry resynchronization signal and awaits the client's
+optional open-history capability. The existing 300 ms timer,
+`showDelayedLoading`, the `_HistoryTransitionOverlay` error row, and
+`retry_history_load_button` stay the only visibility surfaces; no new widget,
+flag, duration, or second loading state is added. Non-matching devices, no active
+session, and in-flight navigation are ignored. On failure the overlay shows
+`Could not load this conversation.`, and retry issues only the active session's
+`reconcileTail` history with no session-list request and no full-window replace.
+
+The intent is decided on the response, never on
+`DeviceConversationStore.activateSession`'s return value, which only reports that
+the call switched to a different session with a retained window. A
+`reconcileTail` response is merged into the loaded window only when the retained
+window proves the authoritative tail is the same durable history:
+
+- the retained window is tail-anchored (`has_newer` false), so it does not
+  describe a mid-slice view;
+- `CanonicalTimelineReconciler.proveOrderedOverlap` finds an ordered identity
+  overlap between the retained rows and the returned page;
+- only live (`running`) rows may trail the last proven durable row, and they are
+  dropped from the merge so the page — or its in-flight snapshot — re-projects
+  them instead of leaving a stale row below the new tip;
+- the page introduces no compaction lifecycle row the retained window does not
+  already carry, because a compaction rewrites durable rows.
+
+Every other case adopts the authoritative page exactly as before: a mid-slice
+window, no overlap at all (a genuine gap), a newer compaction row, and an empty
+retained window. A reconcile never splices retained rows into an unproven gap and
+never keeps a row it cannot vouch for.
+
+### Displayed-history generation
+
+The daemon publishes `displayed_history_generation` with every `session_history`
+payload. It is a per-session counter that moves only when displayed history was
+rewritten rather than extended:
+
+- an in-place rewrite of an earlier visible row (content transform, metadata,
+  steer stamping, image pruning, provider-state clearing);
+- a rewrite that loses displayed rows (structural divergence tail replacement);
+- superseding a row, or deleting an active row.
+
+It never moves for an append-only save, for a rewrite confined to the newest
+displayed row, or for a projection write, so ordinary turns and streaming stay
+free of resets. A structural divergence always moves it even when every
+surviving `message_id` reappears (a healed tool result inserted mid-history): the
+suffix is deleted and re-inserted, so `messages.id` — the ordering, pagination,
+and cursor-boundary key — changed underneath any retained cursor. The value lives
+in `sessions.displayed_history_generation`, is
+monotonic per session, survives a daemon restart, and is therefore the durable
+token the Client compares across a reconnect. The page is assembled inside one
+read snapshot, so the rows and the generation always describe the same state.
+
+The Client makes the generation authoritative for the retained window:
+
+- different generations prove the retained rows stale, so the page replaces the
+  window without spending a merge attempt;
+- equal generations keep the ordered-overlap proof above as the merge condition;
+  when the retained window shares no row with the page, the Client repairs the gap
+  with at most four consecutive page requests and merges only if a page then
+  touches the retained window, otherwise it replaces. Every bridged request must
+  report that same generation: a rewrite that lands between two reads otherwise
+  folds rows from two states into a window the tail page's generation mislabels;
+- a missing generation (an older peer, a window restored from disk, or a merged
+  navigation window) is never upgraded by the ordered overlap alone: identity
+  proves existence and order, not content. The window is proven only by a bounded
+  authoritative range read from its oldest displayed row — up to four pages, each
+  reporting the same generation as the reconcile page and each reaching the merge
+  boundary — and that range's rows become the displayed prefix, so the kept rows
+  are exactly the rows the daemon just served at that generation. Anything that
+  cannot prove it (no provenance from either side, no Agent-issued anchor, a
+  refused or timed-out read, another generation, insufficient coverage, a
+  compaction row the window never saw, or a boundary row whose content changed and
+  would invalidate the retained cursor) adopts the coherent authoritative page
+  instead of keeping unverified rows. A reconcile whose range read is still in
+  flight keeps the previously displayed, still untagged window until the transport
+  resolves it.
+
+Finalised orders are never merged twice: a response superseded by a newer
+hydrate, session switch, or transport reconnect is dropped before it can touch
+the store.
+
+Pagination is recomputed from whichever side still describes the merged window.
+The newer edge always comes from the authoritative page; the older cursor and
+`has_more` stay with the retained window only while its oldest row is not covered
+by the page (it then provably reaches further back), and the page's own cursor
+wins otherwise. Surviving cursors remain boundary-row and fingerprint validated by
+the daemon, so a cursor a rewrite invalidated is still rejected by the existing
+stale-cursor path rather than silently reused.
+
+The presentation layer follows the store: `SessionMessagesCubit` recomputes
+`hasOlderHistory` and `hasNewerHistory` from the repository on every message
+publication, and `BrainActivityView` releases its older/newer prefetch latch from
+the returned future, not only from a loading-state transition. A reconcile that
+the cubit short-circuits therefore cannot leave scroll-up permanently disabled.
 
 ## Timeline Opening Position
 
@@ -225,6 +372,18 @@ valid same-device back destination, then the newest valid forward destination,
 then New Conversation. Route replacement prevents the deleted URL from
 returning through Back. External deletion uses the same fallback path.
 
+The confirmation dialog belongs to the user's intent, not to the round-trip:
+confirming closes it before the deletion is dispatched, so the row leaving the
+sidebar is the deletion's only success feedback and nothing waits on
+`SessionCubit.deleteSession`. The dialog
+route's navigator and the app-shell `ScaffoldMessenger` are captured when the
+dialog is opened, so a sidebar rebuild during the deletion cannot orphan the
+dialog and a refusal still has a mounted surface: a refused deletion is
+announced once through `ToastUtils` (the Client's transient-feedback owner)
+while the conversation stays in place. Both the mobile action sheet and the
+desktop row menu call this one handler
+(`client/lib/features/conversations/presentation/widgets/sidebar/sidebar_conversation_row.dart`).
+
 GoRouter synchronization compares typed history state before navigation and
 performs presentation-triggered route changes after the current frame. Late
 history responses for deleted or superseded sessions are discarded.
@@ -234,5 +393,7 @@ history responses for deleted or superseded sessions are discarded.
 Device sidebar synchronization coordinates with `DeviceCubit` lifecycle transitions:
 - `SessionCubit` retains `_lastRefreshedDeviceId` and skips re-invoking `refreshDeviceSidebar` when peer device inventories update (such as Cloud Gateway authentication discovering remote devices) without changing the active device identity.
 - Explicit user refresh intents (`SessionCubit.refreshSessions`) force a full reload (`force: true`), bypassing debounce guards.
-- `ConversationCacheRepository._runRefreshDeviceSidebar` refreshes conversations only for expanded workspaces (`context.workspaceExpansion[workspace.id] ?? true`). Collapsed workspaces defer conversation queries until explicitly expanded via `SessionSidebarCubit.loadWorkspaceConversationsIfNeeded`, preventing startup duplicate request bursts.
+- Every proven-ready device resynchronization — transport reconnect or the device re-announcing Online while transport is ready — emits through `ConversationResynchronizationSource.resynchronizations`; session-list success never suppresses a later Online re-announce, and cross-trigger coalescing within one connection episode is deferred. That same signal triggers the conversation client's snapshot invalidation and concurrent session-list/open-conversation tail refresh described under Resume and Reconnect Tail Reconciliation. Once the device has unscoped admission, `ConversationCacheRepository` revalidates the always-visible no-workspace section with one bounded scoped first page (`unscoped_only`, limit 6, no cursor), coalesced with any in-flight section request. Pre-admission events are ignored so cold start still issues exactly one unscoped request; a failed revalidation uses the existing `staleError` retry row and the next resynchronization recovers. Workspace sections keep their existing admission, collapse, and expand behavior unchanged.
+- `ConversationCacheRepository._runRefreshDeviceSidebar` refreshes conversations only for expanded workspaces (`context.workspaceExpansion[workspace.id] ?? true`), so a collapsed section issues no conversation query at startup and startup never duplicates a request burst. Collapsing is a preference change only; a collapse→expand transition is a fetch intent that revalidates that section's first page through `SessionSidebarCubit.loadWorkspaceConversationsIfNeeded`. A section restored from the persisted cache counts as stale no matter how recent its `lastRefreshedAt` is, so the expand always asks the daemon and lets `applySectionRefreshed` replace the cached page, resetting cursor and `hasMore` to the new page. The cached rows keep rendering until that authoritative page arrives, and a failed expand falls back to the existing `staleError` retry row. Repeated toggles stay bounded by the section in-flight dedupe plus the repository debounce. Rebuilding or resizing the sidebar must never issue a fetch.
+- An external live `user_message` for a session absent from the local projection is a scoped revalidation trigger for the visible device's already-loaded, expanded sections (including the unscoped section). The Client applies the local bump/draft/anchor clear first, then admits one bounded first page (`limit 6`, no cursor) per eligible section through the same section admission; each section allows one request in flight plus at most one pending trailing bit cleared at admission, so bursts collapse to one trailing read and a held reply lacking the resumed row does not drop pending intent. Collapsed, never-loaded, first-load `loading`, and hidden-device sections issue nothing; no row is synthesized before the authoritative reply; and a qualifying trigger's success does not run stale-resource recovery. A Client-echoed send (local acceptance ownership captured before draft clearing), accepted `session.pending_steer_changed`, execution-state-only updates, and local create/delete/send/rename/preference changes issue zero session-list requests. Disconnect retains pending intent; a proven-ready reconnect satisfies it once without arming new intent or duplicating an already-admitted read, and readiness is checked through a read-only lookup of the existing registry client so a stale config can never be reinstalled. If a pending unscoped intent meets an in-flight unscoped Load more, reconnect defers its own unscoped first page until the cursor slot releases and admits one trailing first page; no-pending reconnect counts are unchanged.
 

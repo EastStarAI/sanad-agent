@@ -120,6 +120,7 @@ abstract final class CompactionOperationCodec {
       completedAt: row['completed_at'] == null
           ? null
           : DateTime.parse(row['completed_at'] as String),
+      supersededByTurnId: row['superseded_by_turn_id'] as String?,
     );
   }
 
@@ -169,6 +170,7 @@ abstract final class CompactionOperationCodec {
       'filesAndPaths': summary.filesAndPaths,
       'pendingAsks': summary.pendingAsks,
       'remainingWork': summary.remainingWork,
+      'loadedSkillNames': summary.loadedSkillNames,
     });
     return _redactor.redact(encoded);
   }
@@ -189,6 +191,8 @@ abstract final class CompactionOperationCodec {
       filesAndPaths: map['filesAndPaths'] as String?,
       pendingAsks: map['pendingAsks'] as String?,
       remainingWork: map['remainingWork'] as String?,
+      loadedSkillNames:
+          (map['loadedSkillNames'] as List?)?.cast<String>() ?? const [],
     );
   }
 

@@ -9,7 +9,6 @@ import 'package:sanad_client/core/navigation/conversation_destination.dart';
 import 'package:sanad_client/core/navigation/nav_trace.dart';
 import 'package:sanad_client/core/navigation/navigation_history_controller.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
-import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/thinking_control.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
 import 'package:sanad_client/features/conversations/domain/stores/processing_store.dart';
@@ -17,12 +16,14 @@ import 'package:sanad_client/features/conversations/domain/models/session_attent
 import 'package:sanad_client/features/conversations/domain/models/session_route_projection.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
+import 'refused_acceptance_release.dart';
 import 'package:sanad_client/features/conversations/data/mappers/unified_device_mapper.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_conversation_cache_snapshot.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:sanad_client/utils/wire_instant.dart';
 
 import 'session_state.dart';
 
@@ -200,63 +201,19 @@ class SessionCubit extends Cubit<SessionState> {
           sessionId,
           timestamp: _eventTimestamp(payload) ?? _eventTimestamp(event),
           requestId: payload['request_id']?.toString(),
+          liveUserMessage: eventName == 'user_message',
         );
       }
-    } else if (eventName == 'final_answer' || eventName == 'session.runtime_notice') {
-      _releaseRefusedAcceptanceWait(eventName, deviceId, payload, event);
-    }
-  }
-
-  /// End an acceptance wait whose send the daemon refused before accepting it.
-  ///
-  /// A turn can reach a terminal state without the daemon ever accepting (and
-  /// persisting) the message: a typed refusal (`final_answer.error_code`) and a
-  /// `blocked` runtime notice are the only such outcomes. Neither publishes the
-  /// canonical `user_message` a draft waits for, so the wait ends here and the
-  /// user's text stays editable for a retry. Identity comes from the mapped
-  /// canonical event, the same wire→domain boundary the conversation store
-  /// uses, so a refusal that names another request never releases this wait.
-  void _releaseRefusedAcceptanceWait(
-    String? eventName,
-    String deviceId,
-    Map<String, dynamic> payload,
-    Map<String, dynamic> event,
-  ) {
-    final repository = conversationCacheRepository;
-    if (repository == null) return;
-    final canonical = _mapper.mapLiveEvent(event);
-    final sessionId =
-        canonical?.sessionId ??
-        payload['session_id'] as String? ??
-        event['session_id'] as String?;
-    if (sessionId == null) return;
-    final refusedAnswer =
-        canonical != null &&
-        canonical.kind == EventKind.finalAnswer &&
-        canonical.metadata?['error_code']?.toString().isNotEmpty == true;
-    if (refusedAnswer) {
-      final requestId = canonical.requestId;
-      repository.releaseRefusedDraft(
-        deviceId,
-        sessionId,
-        requestId,
-        // An older agent refuses the turn without naming the request it
-        // answers. The composer admits one acceptance wait per session, so a
-        // typed refusal without identity can only concern that wait.
-        sessionScoped: requestId == null,
+    } else if (eventName == 'final_answer' || eventName == 'session.runtime_notice' || eventName == 'error') {
+      releaseRefusedAcceptanceWait(
+        repository: conversationCacheRepository,
+        mapper: _mapper,
+        eventName: eventName,
+        deviceId: deviceId,
+        payload: payload,
+        event: event,
       );
-      return;
     }
-    if (eventName != 'session.runtime_notice' ||
-        payload['status']?.toString() != 'blocked') {
-      return;
-    }
-    final requestId =
-        payload['request_id']?.toString() ?? event['request_id']?.toString();
-    // An accepted turn can block while a newer send waits, so an unattributed
-    // notice proves nothing about that wait and must leave it alone.
-    if (requestId == null || requestId.isEmpty) return;
-    repository.releaseRefusedDraft(deviceId, sessionId, requestId);
   }
 
   void _listenToClientSessionStreams(DeviceState agentState) {
@@ -464,12 +421,10 @@ class SessionCubit extends Cubit<SessionState> {
             if (session.id == sessionId) session.copyWith(historyRevision: historyRevision) else session,
         ],
     };
-    emit(
-      state.copyWith(
-        selectedSession: selected.copyWith(historyRevision: historyRevision),
-        agentSessions: sessionsByAgent,
-      ),
-    );
+    emit(state.copyWith(
+      selectedSession: selected.copyWith(historyRevision: historyRevision),
+      agentSessions: sessionsByAgent,
+    ));
   }
 
   void applySessionRoutePreferences(
@@ -527,12 +482,7 @@ class SessionCubit extends Cubit<SessionState> {
         ],
     };
     final updatedSelected = selected?.id == sessionId ? updateSession(selected!) : selected;
-    emit(
-      state.copyWith(
-        selectedSession: updatedSelected,
-        agentSessions: sessionsByAgent,
-      ),
-    );
+    emit(state.copyWith(selectedSession: updatedSelected, agentSessions: sessionsByAgent));
   }
 
   void applyThinkingMode(String sessionId, String? thinkingMode) {
@@ -860,7 +810,9 @@ class SessionCubit extends Cubit<SessionState> {
       session.id,
       isCurrent: state.selectedSession?.id == session.id,
     );
-    await conversationRepository.refreshSessions(agent);
+    if (conversationCacheRepository == null) {
+      _removeLegacySessionRow(agent.id, session.id);
+    }
   }
 
   void _onSessionCreated(String deviceId, Session session) {
@@ -951,16 +903,20 @@ class SessionCubit extends Cubit<SessionState> {
 
     if (conversationCacheRepository != null) {
       conversationCacheRepository!.applySessionDeleted(deviceId, sessionId);
-      _handleDeletionFallback(deviceId, sessionId, isCurrent: isCurrentSession);
-      return;
+    } else {
+      _removeLegacySessionRow(deviceId, sessionId);
     }
+    _handleDeletionFallback(deviceId, sessionId, isCurrent: isCurrentSession);
+  }
+
+  /// Mirrors a confirmed deletion into the legacy (no cache repository)
+  /// in-memory projection, so a delete never needs a session-list fetch.
+  void _removeLegacySessionRow(String deviceId, String sessionId) {
     final list = state.agentSessions[deviceId];
     if (list == null) return;
-
     final nextSessions = Map<String, List<Session>>.from(state.agentSessions);
     nextSessions[deviceId] = list.where((session) => session.id != sessionId).toList();
     emit(state.copyWith(agentSessions: nextSessions));
-    _handleDeletionFallback(deviceId, sessionId, isCurrent: isCurrentSession);
   }
 
   void _setDeviceLoading(String deviceId, bool isLoading) {
@@ -1175,11 +1131,8 @@ class SessionCubit extends Cubit<SessionState> {
       'timestamp',
       'created_at',
     ]) {
-      final raw = payload[key];
-      if (raw is String) {
-        final parsed = DateTime.tryParse(raw);
-        if (parsed != null) return parsed;
-      }
+      final parsed = WireInstant.tryParse(payload[key]);
+      if (parsed != null) return parsed;
     }
     return null;
   }

@@ -1,11 +1,13 @@
 # 174g — Notification surface fixes from the enabled-state review
 
-**Status:** implemented on `task/174g-ui-fixes`, plus two independent review
-passes (§7 closes W1–W5, S1, S2, S4, S5 with S3 open and recorded; §8 closes the
-re-review's blocker B1 and warnings W-A/W-B). Both analyzers are clean and the
-**whole client fast suite** is green (`11:06 +3099 ~3: All tests passed!`); the
-live re-capture is the orchestrator's, and the acceptance steps it should follow
-are in §6.
+**Status:** implemented on `feat/174-notifications` (formerly
+`task/174g-ui-fixes`), plus two independent review passes (§7 closes W1–W5, S1,
+S2, S4, S5 with S3 open and recorded; §8 closes the re-review's blocker B1 and
+warnings W-A/W-B). In the `main` (`7f7cc819`) merge, `sidebar_device_header_bar.dart`
+was switched to `main`'s canonical device l10n keys (`deviceSelector`,
+`noDevices`, `deviceSettingsTitle`, `localBadge`) while keeping
+`displayName(l10n)` and `devicesThisDevice`; the live re-capture remains open
+in §6.
 **Owners:** `client/lib/features/notifications/` (pipeline, readiness, Settings
 cubit, platform adapter), `client/lib/features/settings/…/notifications_page.dart`,
 `client/lib/features/devices/` and

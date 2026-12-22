@@ -143,6 +143,13 @@ class AgentCapabilities {
   final String protocolVersion;
   final String bridgeVersion;
 
+  /// The running Agent release version, advertised additively inside the
+  /// nested capabilities object as `agent_version`.
+  ///
+  /// Distinct from [bridgeVersion], which is a protocol sentinel. Older
+  /// Agents omit this key; Clients treat absence as unknown.
+  final String? agentVersion;
+
   final List<String> thinkingModes;
   final String thinkingModeSource;
 
@@ -195,6 +202,20 @@ class AgentCapabilities {
   final List<SlashCommandOption> slashCommands;
   final Map<String, dynamic>? appearance;
 
+  /// Additive capability: this Agent stamps assistant stream deltas with the
+  /// run-owned `stream_seq` and can answer `session.stream_state`.
+  ///
+  /// A consumer that never reads it keeps arrival order, so the advertisement
+  /// only enables ordering awareness; it is not a negotiation the Agent waits
+  /// for. The declared shape names the wire field and the repair query so a
+  /// consumer never guesses either from a version number.
+  static const Map<String, dynamic> streamSequenceCapability = {
+    'version': 1,
+    'counter': 'stream_seq',
+    'scope': 'stream',
+    'snapshot_command': 'session.stream_state',
+  };
+
   /// The Gateway's only accepted shape for a refusal code.
   static final _machineReason = RegExp(r'^[a-z][a-z0-9_]{0,63}$');
 
@@ -213,6 +234,7 @@ class AgentCapabilities {
     required this.displayName,
     this.protocolVersion = 'v1',
     this.bridgeVersion = '1.0.0',
+    this.agentVersion,
     this.thinkingModes = const [],
     this.thinkingModeSource = 'model',
     this.supportsModelChange = true,
@@ -248,6 +270,8 @@ class AgentCapabilities {
     'bridge_version': bridgeVersion,
     if (appearance != null) 'appearance': appearance,
     'capabilities': {
+      if (agentVersion != null && agentVersion!.isNotEmpty)
+        'agent_version': agentVersion,
       'supports_model_change': supportsModelChange,
       'supports_thinking_mode_change': supportsThinkingModeChange,
       'thinking_mode_source': thinkingModeSource,
@@ -265,7 +289,10 @@ class AgentCapabilities {
         'dictation_unavailable_reason': _advertisedDictationReason,
       if (dictationRelay != null) 'dictation_relay_v1': dictationRelay,
       'voice_origin_v1': voiceOrigin,
+      // Plan 566: build-static support for atomic pending-steer send-now.
+      'pending_steer_send_now_v1': true,
       'delivery_presence_v1': true,
+      'stream_sequence_v1': streamSequenceCapability,
       'supports_attachments': true,
       'attachment_media_v1': {
         'version': 1,

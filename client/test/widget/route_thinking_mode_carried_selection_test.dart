@@ -19,6 +19,7 @@ import 'package:sanad_client/features/devices/domain/stores/device_capabilities_
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
+import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_usage_cubit.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 import '../helpers/fake_conversation_repository.dart';
@@ -73,6 +74,7 @@ void main() {
   late SessionCubit sessionCubit;
   late SessionMessagesCubit messagesCubit;
   late ConversationInputCubit inputCubit;
+  late ProviderUsageCubit usageCubit;
   late DeviceConfig agent;
 
   bool stackOpen = false;
@@ -172,12 +174,17 @@ void main() {
     // Readiness is resolved here, outside the widget test fake-async zone, so
     // the composer sees a route that declares model thinking controls.
     await capabilitiesStore.ensureFreshForAgent(agent, force: true);
-    getIt.registerSingleton<ProviderSetupClient>(
-      _StubProviderSetupClient()..snapshotResult = routesSnapshot(),
-    );
+    final providerClient = _StubProviderSetupClient()..snapshotResult = routesSnapshot();
+    getIt.registerSingleton<ProviderSetupClient>(providerClient);
+    usageCubit = ProviderUsageCubit(client: providerClient, localDeviceId: 'hardware-1');
+    getIt.registerSingleton<ProviderUsageCubit>(usageCubit);
   });
 
   tearDown(() async {
+    if (getIt.isRegistered<ProviderUsageCubit>()) {
+      await getIt.unregister<ProviderUsageCubit>();
+    }
+    await usageCubit.close();
     if (getIt.isRegistered<ProviderSetupClient>()) {
       await getIt.unregister<ProviderSetupClient>();
     }

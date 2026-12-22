@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:sanad_agent/capabilities/image/image_policy.dart';
 import 'package:sanad_agent/capabilities/models/tool_schema.dart';
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/models/agent_response.dart';
@@ -10,6 +11,7 @@ import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/core/models/llm_provider_state.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
+import 'package:sanad_agent/core/provider_runtime/runtime_failure_reason.dart';
 import 'package:sanad_agent/engine/adapters/base_anthropic_adapter.dart';
 import 'package:sanad_agent/engine/adapters/base_openai_adapter.dart';
 import 'package:sanad_agent/engine/adapters/codex_responses_adapter.dart';
@@ -1229,6 +1231,84 @@ void main() {
       },
     );
 
+    test('Task 635: near-cap tool image preflight is linear and bounded', () {
+      const codec = CodexResponsesCodec(
+        issuer: 'openai-codex|codex_responses|https://chatgpt.com/backend-api/codex',
+        defaultProvider: 'openai-codex',
+      );
+      final atCap = ToolExecutionResult(
+        blocks: [
+          ToolTextBlock(text: 'image'),
+          ToolImageBlock(
+            dataBase64: 'A' * ImagePolicy.maxBase64Chars,
+            mimeType: 'image/png',
+            width: 1,
+            height: 1,
+            detail: ToolImageDetail.high,
+          ),
+        ],
+      );
+      final history = [
+        Message(role: MessageRole.user, content: 'inspect'),
+        Message(
+          role: MessageRole.assistant,
+          toolCalls: [
+            ToolCall(id: 'call_cap', name: 'view_image', arguments: {}),
+          ],
+        ),
+        Message(
+          role: MessageRole.tool,
+          content: atCap.displayText,
+          toolCallId: 'call_cap',
+          toolResult: atCap,
+        ),
+      ];
+      final body = codec.buildRequest(
+        history: history,
+        model: 'gpt-5.4',
+        options: const LLMRequestOptions(),
+        stream: true,
+      );
+      expect(body['input'], isNotEmpty);
+
+      final overCap = ToolExecutionResult(
+        blocks: [
+          ToolTextBlock(text: 'image'),
+          ToolImageBlock(
+            dataBase64: 'A' * (ImagePolicy.maxBase64Chars + 4),
+            mimeType: 'image/png',
+            width: 1,
+            height: 1,
+            detail: ToolImageDetail.high,
+          ),
+        ],
+      );
+      final overHistory = [
+        Message(role: MessageRole.user, content: 'inspect'),
+        Message(
+          role: MessageRole.assistant,
+          toolCalls: [
+            ToolCall(id: 'call_over', name: 'view_image', arguments: {}),
+          ],
+        ),
+        Message(
+          role: MessageRole.tool,
+          content: overCap.displayText,
+          toolCallId: 'call_over',
+          toolResult: overCap,
+        ),
+      ];
+      expect(
+        () => codec.buildRequest(
+          history: overHistory,
+          model: 'gpt-5.4',
+          options: const LLMRequestOptions(),
+          stream: true,
+        ),
+        throwsA(isA<FormatException>()),
+      );
+    });
+
     test('preflight rejects malformed tool history before network', () async {
       var sent = false;
       final adapter = CodexResponsesAdapter(
@@ -1277,7 +1357,8 @@ void main() {
       },
     );
 
-    test('stream propagates typed stream-level errors', () async {
+    test('stream error events carry their structured body to the classifier',
+        () async {
       final adapter = CodexResponsesAdapter(
         config,
         profile,
@@ -1285,7 +1366,8 @@ void main() {
           (_, _) async => http.StreamedResponse(
             Stream.value(
               utf8.encode(
-                'data: {"type":"error","error":{"code":"rate_limit_exceeded","message":"Slow down"}}\n\n',
+                'data: {"type":"error","error":{"type":"server_error",'
+                '"code":"server_error","message":"Upstream request failed"}}\n\n',
               ),
             ),
             200,
@@ -1296,12 +1378,20 @@ void main() {
       expect(
         () => adapter.generateStream([]).toList(),
         throwsA(
-          isA<CodexResponsesException>()
-              .having((error) => error.code, 'code', 'rate_limit_exceeded')
+          isA<LlmHttpException>()
+              .having((error) => error.statusCode, 'statusCode', 200)
               .having(
-                (error) => error.message,
-                'message',
-                'Failed to generate stream: Slow down',
+                (error) => error.body,
+                'body',
+                contains('Upstream request failed'),
+              )
+              .having(
+                (error) => RuntimeFailureReason.classify(
+                  statusCode: 200,
+                  body: error.body,
+                ),
+                'reason',
+                RuntimeFailureReason.providerUnavailable,
               ),
         ),
       );

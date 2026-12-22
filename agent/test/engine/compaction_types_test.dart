@@ -1,6 +1,7 @@
 import 'package:sanad_agent/core/agent_runtime_service.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
+import 'package:sanad_agent/evolution/compaction/compaction_summary_projection.dart';
 import 'package:test/test.dart';
 
 RouteSignature _route() {
@@ -74,6 +75,38 @@ void main() {
         summary.missingRequiredSections(),
         containsAll(['currentGoal', 'remainingWork']),
       );
+    });
+
+    // Card 240: a required field that is stored and validated but never
+    // projected is lost to the model after a compaction. Driven by
+    // requiredSectionKeys so a future required field cannot be forgotten.
+    test('every required section reaches the model projection', () {
+      const samples = <String, String>{
+        'currentGoal': 'goal-sample',
+        'latestUserRequest': 'latest-request-sample',
+        'activeState': 'active-state-sample',
+        'criticalContext': 'critical-context-sample',
+        'remainingWork': 'remaining-work-sample',
+      };
+      final summary = CompactionInternalSummary(
+        currentGoal: samples['currentGoal']!,
+        latestUserRequest: samples['latestUserRequest']!,
+        activeState: samples['activeState'],
+        criticalContext: samples['criticalContext']!,
+        remainingWork: samples['remainingWork'],
+      );
+
+      final projection = CompactionSummaryProjection.format(summary);
+
+      for (final key in CompactionInternalSummary.requiredSectionKeys) {
+        expect(samples[key], isNotNull, reason: 'no sample value for $key');
+        expect(projection, contains(samples[key]), reason: key);
+      }
+
+      final placeholder = CompactionSummaryProjection.format(
+        const CompactionInternalSummary(currentGoal: 'goal-only'),
+      );
+      expect(placeholder, isNot(contains('Not recorded.')));
     });
   });
 

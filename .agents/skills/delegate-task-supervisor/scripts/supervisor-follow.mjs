@@ -19,6 +19,10 @@ import { retryAfterMs } from './supervisor-retry.mjs';
 // nothing next to a turn that takes minutes, and short enough that a question
 // reaches the operator promptly.
 export const DEFAULT_FOLLOW_POLL_MS = 30_000;
+// Idle follows double their poll interval up to this ceiling. A long turn that
+// publishes no progress should not cost 120 probes an hour; the cap keeps a new
+// question or completion within two minutes even after a long quiet stretch.
+export const DEFAULT_FOLLOW_MAX_POLL_MS = 120_000;
 // Bounded, always: the default deadline applies only when the task declares no
 // `--timeout` of its own, and that timeout is the documented follow window.
 export const DEFAULT_FOLLOW_DEADLINE_MS = 3_600_000;
@@ -52,6 +56,25 @@ export const IN_FLIGHT_SNAPSHOT_STATES = new Set(['running', 'queued', 'waiting'
 
 // What the last live observation was, in the order the outcome rule reads it.
 export const LIVE_KINDS = new Set(['live', 'resuming', 'retrying', 'waiting', 'intervention', 'blocked', 'stopping']);
+
+// The daemon's adapter taxonomy classifies every 4xx-class provider request
+// rejection with one of these wire reasons
+// (agent/lib/core/provider_runtime/runtime_failure_reason.dart). The follow
+// outcome rule mirrors that closed set keyed on the runtime notice reason; it
+// never parses a status code or provider message text to decide whether a turn
+// was rejected. Excluded: overloaded, timeout, network_error, tls_certificate,
+// tool_runtime_error, local_runtime_error, storage_full, unknown.
+export const PROVIDER_REQUEST_REJECTION_REASONS = new Set([
+  'auth',
+  'billing',
+  'rate_limit',
+  'upstream_rate_limit',
+  'context_overflow',
+  'payload_too_large',
+  'invalid_request',
+  'model_not_found',
+  'content_policy_blocked',
+]);
 
 // Notice statuses that themselves promise a resume: the daemon waits on a timer
 // and then continues the same request.
@@ -230,18 +253,91 @@ export function finalReplyEvidence(evidence, baseline = null) {
  */
 export function followPolicy({
   pollMs = DEFAULT_FOLLOW_POLL_MS,
+  maxPollMs = DEFAULT_FOLLOW_MAX_POLL_MS,
   deadlineMs = DEFAULT_FOLLOW_DEADLINE_MS,
   lostAfterPolls = DEFAULT_FOLLOW_LOST_POLLS,
   unreadableGraceMs = DEFAULT_FOLLOW_UNREADABLE_GRACE_MS,
   probeTimeoutMs = DEFAULT_FOLLOW_PROBE_TIMEOUT_MS,
 } = {}) {
+  const basePollMs = positiveInteger(pollMs, DEFAULT_FOLLOW_POLL_MS);
+  const capPollMs = positiveInteger(maxPollMs, DEFAULT_FOLLOW_MAX_POLL_MS);
   return {
-    pollMs: positiveInteger(pollMs, DEFAULT_FOLLOW_POLL_MS),
+    pollMs: basePollMs,
+    maxPollMs: Math.max(basePollMs, capPollMs),
     deadlineMs: positiveInteger(deadlineMs, DEFAULT_FOLLOW_DEADLINE_MS),
     lostAfterPolls: positiveInteger(lostAfterPolls, DEFAULT_FOLLOW_LOST_POLLS),
     unreadableGraceMs: positiveInteger(unreadableGraceMs, DEFAULT_FOLLOW_UNREADABLE_GRACE_MS),
     probeTimeoutMs: positiveInteger(probeTimeoutMs, DEFAULT_FOLLOW_PROBE_TIMEOUT_MS),
   };
+}
+
+/**
+ * Poll interval for the next follow probe.
+ *
+ * A readable live snapshot that has not changed for `idlePolls` consecutive
+ * probes doubles the interval from `pollMs` up to `maxPollMs`. Any activity
+ * change, state transition, retry, or an unreadable probe resets the cadence to
+ * the base interval: promptness matters when something is moving or the daemon
+ * may be restarting, while a quiet turn can be polled far less often.
+ */
+export function nextFollowPollMs(options = {}) {
+  const map = options && typeof options === 'object'
+    ? options
+    : { idlePolls: Number(options) || 0 };
+  const pollMs = positiveInteger(
+    map.pollMs ?? map.currentPollMs ?? map.currentMs ?? map.baseMs,
+    DEFAULT_FOLLOW_POLL_MS,
+  );
+  const maxPollMs = Math.max(
+    pollMs,
+    positiveInteger(map.maxPollMs ?? map.maxMs, DEFAULT_FOLLOW_MAX_POLL_MS),
+  );
+  const reset = map.unreadable === true
+    || map.reset === true
+    || map.activity === true
+    || map.activityChanged === true
+    || map.transition === true
+    || map.transitioned === true
+    || map.retry === true
+    || map.wasRetry === true;
+  if (reset) return pollMs;
+  const idleValue = Number(map.idlePolls ?? map.idleCount ?? map.idle ?? 0);
+  const idlePolls = Number.isInteger(idleValue) && idleValue > 0 ? idleValue : 0;
+  if (idlePolls === 0) return pollMs;
+  const interval = pollMs * (2 ** Math.min(idlePolls, 30));
+  return Number.isFinite(interval) ? Math.min(maxPollMs, interval) : maxPollMs;
+}
+
+/**
+ * Stable identity of what a readable snapshot currently says. Equal
+ * fingerprints across polls mean the durable turn is idle, not progressing.
+ */
+export function followActivityFingerprint(snapshot) {
+  if (!snapshot || typeof snapshot !== 'object') return null;
+  const evidence = snapshot.evidence && typeof snapshot.evidence === 'object'
+    ? {
+      finalAnswers: messageCount(snapshot.evidence.finalAnswers),
+      userMessages: messageCount(snapshot.evidence.userMessages),
+      toolResults: messageCount(snapshot.evidence.toolResults),
+      messageCount: messageCount(snapshot.evidence.messageCount),
+    }
+    : null;
+  return JSON.stringify({
+    kind: snapshot.kind ?? null,
+    state: snapshot.state ?? null,
+    status: snapshot.status ?? null,
+    requestId: snapshot.requestId ?? null,
+    cause: snapshot.cause ?? null,
+    updatedAt: snapshot.updatedAt ?? null,
+    noticeReason: snapshot.noticeReason ?? null,
+    noticeStatus: snapshot.noticeStatus ?? null,
+    retryPending: snapshot.retry?.pending === true,
+    retryAttempt: snapshot.retry?.attempt ?? null,
+    retryBudget: snapshot.retry?.budget ?? null,
+    retryResumeAt: snapshot.retryResumeAt ?? null,
+    routeRevision: snapshot.route?.revision ?? null,
+    evidence,
+  });
 }
 
 /**
@@ -350,6 +446,36 @@ export function firstText(...values) {
   return null;
 }
 
+/**
+ * The session route carried by a `sanad session show --json` projection.
+ *
+ * The follower already reads this projection, so the route costs no extra
+ * command: the provider instance, model, thinking mode, and the monotonic
+ * revision Sanad raises when it fails a session over on its own.
+ */
+export function sessionRoute(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  const providerInstanceId = firstText(payload.provider_instance_id, payload.model_provider);
+  const model = firstText(payload.model);
+  const thinkingMode = firstText(payload.thinking_mode);
+  const rawRevision = payload.route_revision;
+  const revision = Number.isInteger(rawRevision)
+    ? rawRevision
+    : (typeof rawRevision === 'string' && /^\d+$/.test(rawRevision.trim())
+      ? Number(rawRevision.trim())
+      : null);
+  if (providerInstanceId == null && model == null && thinkingMode == null && revision == null) {
+    return null;
+  }
+  return {
+    sessionId: firstText(payload.session_id),
+    providerInstanceId,
+    model,
+    thinkingMode,
+    revision,
+  };
+}
+
 function isAskUserRequest(pending) {
   if (!pending || typeof pending !== 'object') return false;
   if (pending.tool_name === 'system_ask_user') return true;
@@ -410,6 +536,11 @@ export function parseSessionShowOutput(stdout) {
  * says whether the turn finished or was stopped.
  */
 export function interpretSessionSnapshot(payload) {
+  const base = interpretSnapshotBody(payload);
+  return { ...base, route: sessionRoute(payload) };
+}
+
+function interpretSnapshotBody(payload) {
   const empty = {
     kind: 'ended',
     state: 'idle',
@@ -423,6 +554,8 @@ export function interpretSessionSnapshot(payload) {
     updatedAt: null,
     executionState: null,
     evidence: null,
+    noticeReason: null,
+    noticeStatus: null,
   };
   if (!payload || typeof payload !== 'object') return empty;
 
@@ -446,6 +579,11 @@ export function interpretSessionSnapshot(payload) {
     notice?.cause,
     snapshot?.cause,
   );
+  // The structured provider reason and notice status travel next to the
+  // snapshot so the follower can settle an ended turn with the rule that reads
+  // them, without copying any provider message or body.
+  const noticeReason = firstText(notice?.reason);
+  const noticeStatus = firstText(notice?.status);
   const updatedAt = firstText(payload.updated_at, snapshot?.updated_at);
   const retryAfter = retryAfterMs(notice) ?? retryAfterMs(snapshot) ?? retryAfterMs(payload);
   // The recovery owner's classification: a scheduled (or still budgeted) retry
@@ -487,6 +625,8 @@ export function interpretSessionSnapshot(payload) {
       executionState,
       evidence,
       retry,
+      noticeReason,
+      noticeStatus,
     };
   }
 
@@ -506,30 +646,32 @@ export function interpretSessionSnapshot(payload) {
       executionState,
       evidence,
       retry,
+      noticeReason,
+      noticeStatus,
     };
   }
 
   switch (executionState) {
     case 'blocked':
-      return { ...empty, kind: 'blocked', state: 'blocked', status: 'blocked', cause, retryAfterMs: retryAfter, updatedAt, executionState, evidence, retry };
+      return { ...empty, kind: 'blocked', state: 'blocked', status: 'blocked', cause, retryAfterMs: retryAfter, updatedAt, executionState, evidence, retry, noticeReason, noticeStatus };
     case 'waiting':
-      return { ...empty, kind: 'waiting', state: 'waiting', status: 'waiting', cause, updatedAt, executionState, evidence, retry };
+      return { ...empty, kind: 'waiting', state: 'waiting', status: 'waiting', cause, updatedAt, executionState, evidence, retry, noticeReason, noticeStatus };
     case 'resuming':
-      return { ...empty, kind: 'resuming', state: 'resuming', status: 'resuming', cause, updatedAt, executionState, evidence, retry };
+      return { ...empty, kind: 'resuming', state: 'resuming', status: 'resuming', cause, updatedAt, executionState, evidence, retry, noticeReason, noticeStatus };
     case 'stopping':
-      return { ...empty, kind: 'stopping', state: 'stopping', status: 'stopping', cause: firstText(cause, 'stopped'), updatedAt, executionState, evidence, retry };
+      return { ...empty, kind: 'stopping', state: 'stopping', status: 'stopping', cause: firstText(cause, 'stopped'), updatedAt, executionState, evidence, retry, noticeReason, noticeStatus };
     case 'running':
     case 'queued':
-      return { ...empty, kind: 'live', state: 'running', status: 'running', cause, updatedAt, executionState, evidence, retry };
+      return { ...empty, kind: 'live', state: 'running', status: 'running', cause, updatedAt, executionState, evidence, retry, noticeReason, noticeStatus };
     case ENDED_SNAPSHOT_STATE:
-      return { ...empty, updatedAt, executionState, evidence, retry };
+      return { ...empty, updatedAt, executionState, evidence, retry, noticeReason, noticeStatus };
     default:
       break;
   }
   if (reportedStatus === 'running') {
-    return { ...empty, kind: 'live', state: 'running', status: 'running', cause, updatedAt, executionState, evidence, retry };
+    return { ...empty, kind: 'live', state: 'running', status: 'running', cause, updatedAt, executionState, evidence, retry, noticeReason, noticeStatus };
   }
-  return { ...empty, updatedAt, executionState, evidence, retry };
+  return { ...empty, updatedAt, executionState, evidence, retry, noticeReason, noticeStatus };
 }
 
 /**
@@ -549,6 +691,13 @@ export function interpretSessionSnapshot(payload) {
  * is telling a coordinator that work finished when nothing was ever answered
  * (2026-10-23: a killed transport, `idle` at 04:28:27.96Z, 0 replies, reported
  * `completed`).
+ *
+ * A turn that ended while blocked is a failure too, with one evidence-backed
+ * exception: a provider request rejection (the closed 4xx-class set in
+ * `PROVIDER_REQUEST_REJECTION_REASONS`, read from the runtime notice reason) whose
+ * durable counts already prove a final assistant reply is `completed` with a
+ * structured warning. Only the structured reason and status are recorded, never
+ * a provider message or body.
  */
 export function followOutcome({
   lastLive = null,
@@ -556,6 +705,8 @@ export function followOutcome({
   artifact = null,
   evidence = null,
   baseline = null,
+  noticeReason = null,
+  noticeStatus = null,
 } = {}) {
   if (artifact?.status && TERMINAL_STATUSES.has(artifact.status)) {
     return {
@@ -576,11 +727,28 @@ export function followOutcome({
     };
   }
   if (lastLive === 'blocked') {
+    const verdict = finalReplyEvidence(evidence, baseline);
+    if (PROVIDER_REQUEST_REJECTION_REASONS.has(noticeReason) && verdict.finished) {
+      return {
+        status: 'completed',
+        cause: null,
+        resultSource: 'daemon_session',
+        note: `the durable turn ended after a provider request rejection (${noticeReason}), and its final reply is durable: ${verdict.detail}`,
+        evidence: verdict,
+        warning: {
+          kind: 'provider_request_rejection',
+          reason: noticeReason,
+          ...(noticeStatus ? { status: noticeStatus } : {}),
+        },
+        error: null,
+      };
+    }
     return {
       status: 'failed',
       cause: cause ?? 'blocked',
       resultSource: 'daemon_session',
       note: 'the durable turn ended while blocked; no recovery resumed it',
+      evidence: verdict,
       error: 'the daemon turn ended in a blocked state',
     };
   }

@@ -1,5 +1,4 @@
-import 'dart:convert';
-
+import 'package:sanad_agent/capabilities/discovery/tool_search_bridges.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
@@ -20,6 +19,7 @@ import 'package:sanad_agent/capabilities/tools/system/mouse_tool.dart';
 import 'package:sanad_agent/capabilities/tools/system/keyboard_tool.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/config.dart';
+import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 
@@ -90,7 +90,18 @@ class LocalRuntimeCatalog {
     required AgentTurnRequest request,
     List<String> pendingAttachmentIds = const [],
   }) async {
+    final trace = TurnStageTrace.current;
+    final toolsWatch = trace?.begin();
+    final workspaceWatch = trace?.begin();
     final workspacePath = await _resolveTargetWorkspacePath(request);
+    trace?.stage(
+      'discovery_workspace',
+      watch: workspaceWatch,
+      fields: {
+        'has_workspace': workspacePath != null && workspacePath.isNotEmpty,
+      },
+    );
+    final attachmentsWatch = trace?.begin();
     final pendingAttachmentPaths =
         getIt.isRegistered<AttachmentStore>() &&
             pendingAttachmentIds.isNotEmpty &&
@@ -113,9 +124,18 @@ class LocalRuntimeCatalog {
       ...persistedAttachmentPaths,
       ...pendingAttachmentPaths,
     }.toList(growable: false);
+    trace?.stage(
+      'discovery_attachments',
+      watch: attachmentsWatch,
+      fields: {
+        'pending': pendingAttachmentIds.length,
+        'pending_resolved': pendingAttachmentPaths.length,
+        'injected': injectedAttachmentPaths.length,
+        'persisted': persistedAttachmentPaths.length,
+        'admitted': admittedAttachmentPaths.length,
+      },
+    );
     final tools = <BaseTool>[
-      // TEMPORARILY DISABLED: tool_search — paused for review.
-      // _buildSearchTool(registry),
       buildWebSearchTool(webSearchService: _webSearchService),
       buildWebFetchTool(webFetchService: _webFetchService),
       _buildSkillLoadTool(workspacePath),
@@ -139,7 +159,13 @@ class LocalRuntimeCatalog {
           userSecrets: _userSecrets,
         ),
       );
+      final hostWatch = trace?.begin();
       final discovery = await _hostDiscoveryTool(request, workspacePath, tools);
+      trace?.stage(
+        'discovery_host',
+        watch: hostWatch,
+        fields: {'included': discovery != null},
+      );
       if (discovery != null) tools.add(discovery);
     }
     if ((workspacePath != null && workspacePath.isNotEmpty) ||
@@ -220,6 +246,15 @@ class LocalRuntimeCatalog {
       );
     }
 
+    // The discovery bridges register last so `tool_search` describes the
+    // deferrable set this turn actually contributes, connectors included.
+    tools.addAll(buildToolSearchBridges(registry: registry));
+
+    trace?.stage(
+      'build_tools',
+      watch: toolsWatch,
+      fields: {'tools': tools.length},
+    );
     return tools;
   }
 
@@ -266,42 +301,6 @@ class LocalRuntimeCatalog {
       workspaceId,
     );
     return workspace?['path'] as String?;
-  }
-
-  // ignore: unused_element
-  BaseTool _buildSearchTool(ToolsRegistry registry) {
-    return CallbackTool(
-      toolSpec: const LocalToolSpec(
-        name: 'tool_search',
-        displayName: 'Tool Search',
-        description:
-            'Search for specialized or non-core tools by exact name or keywords.',
-        inputSchema: {
-          'type': 'object',
-          'properties': {
-            'query': {'type': 'string'},
-            'max_results': {'type': 'integer', 'minimum': 1, 'maximum': 20},
-          },
-          'required': ['query'],
-          'additionalProperties': false,
-        },
-        source: {'type': 'builtin_local', 'id': 'sanad-agent.discovery'},
-        category: 'tool_discovery',
-        workspaceRequired: false,
-        approval: {'mode': 'default', 'sensitive': false},
-        execution: {'target': 'local_runtime', 'timeout_ms': 10000},
-        serverName: 'discovery',
-      ),
-      onExecute: (args, {context}) async {
-        final query = args['query']?.toString() ?? '';
-        final maxResults = args['max_results'] is int
-            ? args['max_results'] as int
-            : int.tryParse(args['max_results']?.toString() ?? '');
-        return const JsonEncoder.withIndent(
-          '  ',
-        ).convert(registry.search(query, maxResults: maxResults ?? 5));
-      },
-    );
   }
 
   BaseTool _buildSkillLoadTool(String? workspacePath) {

@@ -1,0 +1,169 @@
+import 'package:logging/logging.dart';
+import 'package:sanad_agent/core/di.dart';
+import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/engine/agent_runner.dart';
+import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
+import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
+import 'package:sanad_agent/interfaces/models/gateway_event.dart';
+
+import 'session_queue_coordinator.dart';
+import 'session_recovery_restorer.dart';
+import 'session_run_orchestrator.dart'
+    show PersistedSuspendedDecisionResumer, SuspendedRun;
+import 'suspended_checkpoint_store.dart';
+
+/// Owns the startup orchestration around persisted-state restoration: pending
+/// stop-draft reconciliation, restorer construction, decision reclaim
+/// scheduling, and the restore-failure fallback.
+class SessionStartupRecoveryCoordinator {
+  final PersistedRuntimeStateRepository? Function() _getPersistedState;
+  final SessionQueueCoordinator _queueCoordinator;
+  final Map<String, SuspendedRun> _suspendedEvents;
+  final Set<String> _busySessions;
+  final PersistedSuspendedDecisionResumer? _resumePersistedSuspendedDecision;
+  final void Function(GatewayResponse response) _emitResponse;
+  final bool Function(String sessionId) _canDrainQueue;
+  final Logger _logger;
+  final Future<void> Function({
+    required GatewayEvent event,
+    required AgentTurnRequest turnRequest,
+    required AgentRunner agentRunner,
+    required bool isResume,
+  })
+  _runRestoredTurnCallback;
+  final Future<void> Function(String sessionId) _resumeRestoredSuspendedCallback;
+
+  SessionStartupRecoveryCoordinator({
+    required PersistedRuntimeStateRepository? Function() getPersistedState,
+    required SessionQueueCoordinator queueCoordinator,
+    required Map<String, SuspendedRun> suspendedEvents,
+    required Set<String> busySessions,
+    required PersistedSuspendedDecisionResumer? resumePersistedSuspendedDecision,
+    required void Function(GatewayResponse response) emitResponse,
+    required bool Function(String sessionId) canDrainQueue,
+    required Logger logger,
+    required Future<void> Function({
+      required GatewayEvent event,
+      required AgentTurnRequest turnRequest,
+      required AgentRunner agentRunner,
+      required bool isResume,
+    })
+    runRestoredTurnCallback,
+    required Future<void> Function(String sessionId)
+    resumeRestoredSuspendedCallback,
+  }) : _getPersistedState = getPersistedState,
+       _queueCoordinator = queueCoordinator,
+       _suspendedEvents = suspendedEvents,
+       _busySessions = busySessions,
+       _resumePersistedSuspendedDecision = resumePersistedSuspendedDecision,
+       _emitResponse = emitResponse,
+       _canDrainQueue = canDrainQueue,
+       _logger = logger,
+       _runRestoredTurnCallback = runRestoredTurnCallback,
+       _resumeRestoredSuspendedCallback = resumeRestoredSuspendedCallback;
+
+  Future<void> restorePersistedState() async {
+    final restartRecoveries =
+        _getPersistedState()?.pendingInputs.reconcileAfterRestart() ??
+        const <Never>[];
+    for (final outcome in restartRecoveries) {
+      _emitResponse(
+        GatewayResponse(
+          sessionId: outcome.sessionId,
+          message: Message(
+            role: MessageRole.system,
+            metadata: {
+              'canonical_event_type': 'session.stop_draft_recovery',
+              'canonical_payload': outcome.toPayload(),
+            },
+          ),
+          isComplete: true,
+        ),
+      );
+    }
+    final restorer = _createRecoveryRestorer();
+    await restorer.restorePersistedState();
+    final decisionResumer = _resumePersistedSuspendedDecision;
+    if (decisionResumer != null) {
+      final checkpoints = await listRecoverableSuspensions();
+      for (final checkpoint in checkpoints.where(
+        (candidate) =>
+            candidate.status == 'decision_ready' &&
+            candidate.resolvedDecision != null,
+      )) {
+        final active = _getPersistedState()?.findActiveWorkItem(
+          checkpoint.sessionId,
+        );
+        final executingTools = List<String>.from(
+          active?.continuationMetadata['currently_executing_tools'] as List? ??
+              const [],
+        );
+        if (active?.state != SessionWorkState.waiting ||
+            !executingTools.contains(checkpoint.toolCallId)) {
+          continue;
+        }
+        Future.microtask(() async {
+          try {
+            await decisionResumer(
+              checkpoint: checkpoint,
+              emitResponse: (response) async => _emitResponse(response),
+            );
+          } catch (error, stackTrace) {
+            _logger.severe(
+              'Failed to reclaim a persisted suspended decision.',
+              error,
+              stackTrace,
+            );
+          }
+        });
+      }
+    }
+  }
+
+  /// Gate F.1 fallback: when startup restore fails partway, do not leave
+  /// persisted work in an unknown silent state. Instead, convert each
+  /// affected session into a controllable blocked notice so the client can
+  /// retry, change provider, or stop explicitly.
+  SessionRecoveryRestorer _createRecoveryRestorer() => SessionRecoveryRestorer(
+    getPersistedState: _getPersistedState,
+    queueCoordinator: _queueCoordinator,
+    canDrainQueue: _canDrainQueue,
+    suspendedEvents: _suspendedEvents,
+    busySessions: _busySessions,
+    listAwaitingSuspensions: _resumePersistedSuspendedDecision == null
+        ? listAwaitingSuspensions
+        : listRecoverableSuspensions,
+    runTurnCallback:
+        ({
+          required GatewayEvent event,
+          required AgentTurnRequest turnRequest,
+          required AgentRunner agentRunner,
+          required bool isResume,
+        }) => _runRestoredTurnCallback(
+          event: event,
+          turnRequest: turnRequest,
+          agentRunner: agentRunner,
+          isResume: isResume,
+        ),
+    resumeSuspendedCallback: _resumeRestoredSuspendedCallback,
+  );
+
+  void markRestoreFailureAsBlocked({Object? error}) {
+    _createRecoveryRestorer().markRestoreFailureAsBlocked(error: error);
+  }
+
+  Future<List<SuspendedCheckpoint>> listAwaitingSuspensions() {
+    if (!getIt.isRegistered<SuspendedCheckpointStore>()) {
+      return Future.value(const <SuspendedCheckpoint>[]);
+    }
+    return getIt<SuspendedCheckpointStore>().listAwaitingPermission();
+  }
+
+  Future<List<SuspendedCheckpoint>> listRecoverableSuspensions() {
+    if (!getIt.isRegistered<SuspendedCheckpointStore>()) {
+      return Future.value(const <SuspendedCheckpoint>[]);
+    }
+    return getIt<SuspendedCheckpointStore>().listRecoverable();
+  }
+}

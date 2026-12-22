@@ -5,6 +5,8 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_cubit.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_capabilities_state.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/utils/device_ui_mapper.dart';
 import 'package:sanad_client/features/devices/presentation/widgets/local_agent_lifecycle_notice.dart';
@@ -17,6 +19,7 @@ import '../settings_widgets.dart';
 import 'agent_restart_confirmation_dialog.dart';
 import 'device_rename_dialog.dart';
 import '../dictation_settings_card.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 class DeviceOverviewPage extends StatefulWidget {
   const DeviceOverviewPage({
@@ -120,28 +123,31 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
     if (!check.updateAvailable) {
       ToastUtils.showSuccess(
         context,
-        check.message ?? 'The agent is already up to date.',
+        check.message ?? AppLocalizations.of(context)!.deviceUpdateAlreadyLatest,
       );
       return;
     }
+    final l10n = AppLocalizations.of(context)!;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Update agent'),
+        title: Text(l10n.deviceUpdateTitle),
         content: Text(
-          'Install version ${check!.availableVersion} on ${widget.device.name}? '
-          'The agent will wait for a safe checkpoint, then the connection will drop until it comes back online.',
+          l10n.deviceUpdateBody(
+            check!.availableVersion ?? '',
+            widget.device.name,
+          ),
         ),
         actions: [
           TextButton(
             key: const Key('dialog_cancel_update_button'),
             onPressed: () => Navigator.of(context).pop(false),
-            child: const Text('Cancel'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             key: const Key('dialog_confirm_update_button'),
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('Update'),
+            child: Text(l10n.update),
           ),
         ],
       ),
@@ -203,6 +209,25 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
     }
   }
 
+  String _agentVersionValue({
+    required AppLocalizations l10n,
+    String? capabilityVersion,
+  }) {
+    final metadataVersion = widget.device.metadata?['version']?.toString().trim();
+    if (metadataVersion != null && metadataVersion.isNotEmpty) {
+      return metadataVersion;
+    }
+    final updateVersion = _updateCheck?.currentVersion.trim();
+    if (updateVersion != null && updateVersion.isNotEmpty) {
+      return updateVersion;
+    }
+    final reportedVersion = capabilityVersion?.trim();
+    if (reportedVersion != null && reportedVersion.isNotEmpty) {
+      return reportedVersion;
+    }
+    return l10n.deviceAgentVersionUnknown;
+  }
+
   String _checkStatusLabel(DeviceUpdateCheckSnapshot result) {
     if (result.sourceManaged) {
       return result.message ?? 'This agent runs from source.';
@@ -257,11 +282,12 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     final settings = _settings;
     final route = _coordinator.resolve(widget.device).scope;
     return PageFrame(
       title: widget.device.name,
-      subtitle: 'Device overview and runtime preferences.',
+      subtitle: l10n.deviceOverviewSubtitle,
       child: Column(
         children: [
           SettingsCard(
@@ -281,31 +307,48 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
                     ),
                   ),
                   subtitle: Text(
-                    '${widget.device.isOnline ? 'Online' : 'Offline'} · ${route == ConnectionScope.local ? 'Local connection' : 'Sanad Gateway'}',
+                    l10n.deviceRouteSummary(
+                      widget.device.isOnline ? l10n.online : l10n.offline,
+                      route == ConnectionScope.local
+                          ? l10n.deviceLocalConnection
+                          : l10n.deviceSanadGateway,
+                    ),
                   ),
                   trailing: widget.isActive
-                      ? const Chip(
-                          key: Key('device_active_chip'),
-                          label: Text('Active'),
+                      ? Chip(
+                          key: const Key('device_active_chip'),
+                          label: Text(l10n.active),
                         )
                       : FilledButton.tonal(
                           key: const Key('device_set_active_btn'),
-                          onPressed: () => context.read<DeviceCubit>().setActiveAgent(widget.device.id),
-                          child: const Text('Set as active'),
+                          onPressed: () => context
+                              .read<DeviceCubit>()
+                              .setActiveAgent(widget.device.id),
+                          child: Text(l10n.deviceSetActive),
                         ),
                 ),
                 const Divider(),
                 DetailRow(
-                  label: 'Device ID',
+                  label: l10n.deviceDeviceId,
                   value: widget.device.hardwareId ?? widget.device.id,
                 ),
-                DetailRow(
-                  label: 'Agent version',
-                  value: widget.device.metadata?['version']?.toString() ?? _coordinator.expectedVersion,
+                BlocSelector<DeviceCapabilitiesCubit, DeviceCapabilitiesState, String?>(
+                  selector: (state) =>
+                      state.getForAgent(widget.device.id).agentVersion,
+                  builder: (context, capabilityVersion) => DetailRow(
+                    key: const Key('device_agent_version_row'),
+                    label: l10n.deviceAgentVersion,
+                    value: _agentVersionValue(
+                      l10n: l10n,
+                      capabilityVersion: capabilityVersion,
+                    ),
+                  ),
                 ),
                 DetailRow(
-                  label: 'Current route',
-                  value: route == ConnectionScope.local ? 'Local' : 'Cloud',
+                  label: l10n.deviceCurrentRoute,
+                  value: route == ConnectionScope.local
+                      ? l10n.deviceRouteLocal
+                      : l10n.deviceRouteCloud,
                 ),
                 if (route == ConnectionScope.local) LocalAgentLifecycleNotice(coordinator: _coordinator),
                 if (_runtimeStatus != null) ...[
@@ -328,19 +371,19 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
                       key: const Key('device_check_updates_button'),
                       onPressed: !widget.device.isOnline || _runtimeBusy ? null : _checkForAgentUpdates,
                       icon: const Icon(Icons.system_update_alt),
-                      label: const Text('Check for updates'),
+                      label: Text(l10n.deviceCheckForUpdates),
                     ),
                     OutlinedButton.icon(
                       key: const Key('device_apply_update_button'),
                       onPressed: !widget.device.isOnline || _runtimeBusy ? null : _applyAgentUpdate,
                       icon: const Icon(Icons.upgrade),
-                      label: const Text('Update agent'),
+                      label: Text(l10n.deviceUpdateTitle),
                     ),
                     OutlinedButton.icon(
                       key: const Key('device_restart_agent_button'),
                       onPressed: !widget.device.isOnline || _runtimeBusy ? null : _restartRemoteAgent,
                       icon: const Icon(Icons.restart_alt),
-                      label: const Text('Restart agent'),
+                      label: Text(l10n.deviceRestartAgent),
                     ),
                   ],
                 ),
@@ -355,7 +398,7 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
               child: MaterialBanner(
                 content: Text(_error!),
                 actions: [
-                  TextButton(onPressed: _load, child: const Text('Retry')),
+                  TextButton(onPressed: _load, child: Text(l10n.retry)),
                 ],
               ),
             ),
@@ -366,11 +409,11 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
                   if (route == ConnectionScope.local)
                     SwitchListTile(
                       contentPadding: EdgeInsets.zero,
-                      title: const Text('Cloud Connection'),
+                      title: Text(l10n.deviceCloudConnection),
                       subtitle: Text(
                         settings.cloudConnection.managedExternally
-                            ? 'Managed by the process environment.'
-                            : 'Allow this agent to connect through Sanad Gateway. Changing this restarts the agent.',
+                            ? l10n.deviceManagedByEnvironment
+                            : l10n.deviceGatewayBody,
                       ),
                       value: settings.cloudConnection.enabled,
                       onChanged: _saving || settings.cloudConnection.managedExternally
@@ -379,11 +422,11 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
                     ),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Computer Use'),
+                    title: Text(l10n.deviceComputerUse),
                     subtitle: Text(
                       settings.computerUsePermissionsGranted
-                          ? 'OS permissions are granted.'
-                          : 'Accessibility and screen-recording permissions are required.',
+                          ? l10n.devicePermissionsGranted
+                          : l10n.devicePermissionsRequired,
                     ),
                     value: settings.computerUse.enabled,
                     onChanged: _saving || settings.computerUse.managedExternally ? null : _toggleComputerUse,
@@ -397,7 +440,7 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Web Search',
+                    l10n.deviceWebSearch,
                     style: Theme.of(context).textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w600,
                     ),
@@ -415,13 +458,19 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
                         )
                         ? settings.webSearchProvider
                         : null,
-                    decoration: const InputDecoration(
-                      labelText: 'Provider',
-                      border: OutlineInputBorder(),
+                    decoration: InputDecoration(
+                      labelText: l10n.deviceSearchProvider,
+                      border: const OutlineInputBorder(),
                     ),
-                    items: const [
-                      DropdownMenuItem(value: 'ddg', child: Text('DuckDuckGo')),
-                      DropdownMenuItem(value: 'serper', child: Text('Serper')),
+                    items: [
+                      DropdownMenuItem(
+                        value: 'ddg',
+                        child: Text(l10n.deviceSearchDuckDuckGo),
+                      ),
+                      DropdownMenuItem(
+                        value: 'serper',
+                        child: Text(l10n.deviceSearchSerper),
+                      ),
                     ],
                     onChanged: _saving || settings.webSearchProviderManagedExternally
                         ? null
@@ -436,13 +485,16 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
                   if (settings.webSearchProvider == 'serper') ...[
                     const SizedBox(height: 12),
                     TextField(
+                      cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
                       controller: _serperKeyController,
                       onChanged: (_) => setState(() {}),
                       obscureText: true,
                       enabled: !_saving && !settings.serperKeyManagedExternally,
                       decoration: InputDecoration(
-                        labelText: 'Serper API key',
-                        hintText: settings.serperConfigured ? 'Configured — enter a replacement' : 'Enter API key',
+                        labelText: l10n.deviceSerperKey,
+                        hintText: settings.serperConfigured
+                            ? l10n.deviceSerperConfigured
+                            : l10n.deviceSerperEnterKey,
                         border: const OutlineInputBorder(),
                       ),
                     ),
@@ -455,7 +507,7 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
                             onPressed: _saving || settings.serperKeyManagedExternally
                                 ? null
                                 : () => _update({'serper_api_key': ''}),
-                            child: const Text('Clear key'),
+                            child: Text(l10n.deviceClearKey),
                           ),
                         const SizedBox(width: 8),
                         FilledButton(
@@ -465,7 +517,7 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
                               : () => _update({
                                   'serper_api_key': _serperKeyController.text.trim(),
                                 }),
-                          child: const Text('Save key'),
+                          child: Text(l10n.deviceSaveKey),
                         ),
                       ],
                     ),
@@ -488,18 +540,16 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
             child: ListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(
-                'Danger zone',
+                l10n.deviceDangerZone,
                 style: TextStyle(
                   color: Theme.of(context).colorScheme.error,
                   fontWeight: FontWeight.w600,
                 ),
               ),
-              subtitle: const Text(
-                'Remove this device from your Sanad account.',
-              ),
+              subtitle: Text(l10n.deviceRemoveBody),
               trailing: OutlinedButton(
                 onPressed: () => _confirmDelete(context),
-                child: const Text('Remove device'),
+                child: Text(l10n.deviceRemoveDevice),
               ),
             ),
           ),
@@ -509,21 +559,20 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
   }
 
   Future<void> _confirmDelete(BuildContext context) async {
+    final l10n = AppLocalizations.of(context)!;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Remove device?'),
-        content: Text(
-          '${widget.device.name} will be removed from your account.',
-        ),
+        title: Text(l10n.deviceRemoveTitle),
+        content: Text(l10n.deviceRemoveConfirmBody(widget.device.name)),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
+            child: Text(l10n.cancel),
           ),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Remove'),
+            child: Text(l10n.remove),
           ),
         ],
       ),
@@ -533,4 +582,3 @@ class _DeviceOverviewPageState extends State<DeviceOverviewPage> {
     }
   }
 }
-

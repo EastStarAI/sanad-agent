@@ -147,6 +147,15 @@ void main() {
       );
     });
     when(mockSessionManager.getMessages(any)).thenReturn(const []);
+    when(
+      mockSessionManager.latestActiveDurableMessage(
+        sessionId: anyNamed('sessionId'),
+        role: anyNamed('role'),
+        requestId: anyNamed('requestId'),
+        runId: anyNamed('runId'),
+      ),
+    ).thenReturn(null);
+    when(mockSessionManager.latestActiveTurnId(any)).thenReturn(null);
     when(mockSessionManager.saveSessionMetadata(any, any)).thenReturn(null);
     when(mockSessionManager.getSessionMetadata(any)).thenReturn(null);
     when(mockSessionManager.getInFlightSnapshot(any)).thenReturn(null);
@@ -174,14 +183,19 @@ void main() {
     ).thenReturn(true);
 
     final mockTitleService = MockTitleService();
+    when(mockTitleService.titleAttempts).thenReturn(TitleAttemptGate());
     when(
       mockTitleService.generateTitle(
         sessionId: anyNamed('sessionId'),
-        userMessage: anyNamed('userMessage'),
-        assistantResponse: anyNamed('assistantResponse'),
-        modelOverride: anyNamed('modelOverride'),
+        openingMessage: anyNamed('openingMessage'),
       ),
-    ).thenAnswer((_) async => 'Title');
+    ).thenAnswer(
+      (_) async => (
+        title: 'Title',
+        outcome: TitleAttemptOutcome.generated,
+        providerInstanceId: null,
+      ),
+    );
 
     getIt.registerSingleton<SessionManager>(mockSessionManager);
     getIt.registerSingleton<TitleService>(mockTitleService);

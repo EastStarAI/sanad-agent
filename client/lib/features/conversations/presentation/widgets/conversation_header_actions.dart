@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/sidebar_composition.dart';
 import 'package:sanad_client/infrastructure/platform/window_manager_service.dart';
@@ -13,6 +14,18 @@ class ConversationHeaderActions extends StatelessWidget {
   final VoidCallback? onMenuHoverEnter;
   final VoidCallback? onMenuHoverExit;
 
+  /// Leading offset a surface must add when it places these actions directly,
+  /// without the app bar card's own window inset.
+  ///
+  /// macOS window chrome is physical: the left-to-right layout reserves the
+  /// traffic lights inside this widget, while a mirrored layout has to keep the
+  /// actions off the physical right window edge by itself.
+  static double floatingLeadingInset(BuildContext context) {
+    if (!AppPlatform.isMacOS) return 0;
+    if (Directionality.of(context) != TextDirection.rtl) return 0;
+    return SidebarBreakpoints.macOSWindowEdgeInset;
+  }
+
   const ConversationHeaderActions({
     super.key,
     this.onMenuPressed,
@@ -23,10 +36,13 @@ class ConversationHeaderActions extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final isRtl = Directionality.of(context) == TextDirection.rtl;
 
     return Padding(
+      // Traffic lights occupy the physical top-left corner, so only a
+      // left-to-right layout that starts there reserves that leading area.
       padding: EdgeInsets.only(
-        left: AppPlatform.isMacOS ? SidebarBreakpoints.macOSTrafficLightsLeadingInset : 0,
+        left: AppPlatform.isMacOS && !isRtl ? SidebarBreakpoints.macOSTrafficLightsLeadingInset : 0,
       ),
       child: Transform.translate(
         key: const Key('conversation_header_actions_alignment'),
@@ -36,7 +52,6 @@ class ConversationHeaderActions extends StatelessWidget {
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
-          textDirection: TextDirection.ltr,
           children: [
             if (onMenuPressed != null)
               MouseRegion(
@@ -55,7 +70,7 @@ class ConversationHeaderActions extends StatelessWidget {
                   constraints: AppPlatform.isDesktop ? const BoxConstraints(minWidth: 24, minHeight: 24) : null,
                   padding: AppPlatform.isDesktop ? EdgeInsets.zero : null,
                   onPressed: onMenuPressed,
-                  tooltip: 'Open navigation menu',
+                  tooltip: AppLocalizations.of(context)!.openNavigationMenu,
                 ),
               ),
             if (onMenuPressed != null && AppPlatform.isDesktop) const SizedBox(width: 4),
@@ -64,7 +79,9 @@ class ConversationHeaderActions extends StatelessWidget {
                 valueListenable: WindowManagerService.compactModeListenable,
                 builder: (context, isCompact, _) => IconButton(
                   key: const Key('mobile_compact_window_btn'),
-                  tooltip: isCompact ? 'Restore window size' : 'Use compact window',
+                  tooltip: isCompact
+              ? AppLocalizations.of(context)!.restoreWindowSize
+              : AppLocalizations.of(context)!.useCompactWindow,
                   onPressed: WindowManagerService.toggleCompactMode,
                   icon: Icon(
                     isCompact ? Symbols.open_in_full : Symbols.phone_iphone,

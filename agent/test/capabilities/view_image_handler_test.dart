@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -19,6 +20,8 @@ final class _FakeImageWorker extends ImageWorker {
   Future<ImagePolicyResult> process(
     Uint8List bytes, {
     required ToolImageDetail detail,
+    ImageProcessingCancellation? cancellation,
+    String? sourceMimeType,
   }) async =>
       failure ??
       ImagePolicySuccess(
@@ -42,10 +45,14 @@ void main() {
       root = await Directory.systemTemp.createTemp('view-image-handler-test');
       workspace = Directory('${root.path}/workspace')..createSync();
       external = Directory('${root.path}/external')..createSync();
+      final imageBytes = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8'
+        'z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==',
+      );
       internalImage = File('${workspace.path}/inside.bin')
-        ..writeAsBytesSync([1, 2, 3]);
+        ..writeAsBytesSync(imageBytes);
       externalImage = File('${external.path}/outside.bin')
-        ..writeAsBytesSync([4, 5, 6]);
+        ..writeAsBytesSync(imageBytes);
       reads = 0;
     });
 
@@ -147,7 +154,7 @@ void main() {
 
         reads = 0;
         final sibling = File('${external.path}/sibling.bin')
-          ..writeAsBytesSync([7, 8, 9]);
+          ..writeAsBytesSync(internalImage.readAsBytesSync());
         final denied = await handler().executeResult(
           {'path': sibling.path},
           workspacePath: null,

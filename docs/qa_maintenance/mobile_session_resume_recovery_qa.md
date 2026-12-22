@@ -15,12 +15,26 @@ description: "Regression matrix for typed refresh outcomes, foreground resume, s
 | Backend returns refresh `401` through Portal | Portal preserves `401` while replacing private detail with a bounded public message. |
 | Backend is unreachable or returns non-`401` failure | Portal returns `503` without Backend body or credential detail. |
 | Two socket auth failures arrive together | One refresh and one reconnect execute. |
+| An expired access token is rejected on resume | One refresh and one reconnect; no logout. |
+| An access token is rotated while a handshake is still authenticating | The stale handshake is reported as `stale`, never as an authentication failure; its rejection cannot end the session, and the replacement attempt carries the rotated credential. |
+| A freshly refreshed access token is rejected | Recovery is bounded, credentials and cached state are retained, and no logout occurs. |
+| A resume starts with an access token inside the renewal lead | The credential is renewed before the handshake opens; a still-fresh credential is left unrotated. |
 | Pause/hidden then two rapid resume notifications | Resume notifications debounce into one reconnect without eagerly rotating a still-valid refresh token. |
 | Initial process startup emits `resumed` | No resume recovery is started until the app has actually entered background/hidden state. |
 | Live event arrives while history is in flight | Canonical history/live reconciliation renders the event once. |
 | Two history requests for the same session complete newest-first | The older generation cannot overwrite the newer authoritative snapshot. |
 | User switches sessions while old history is in flight | The previous session response cannot change the active session, messages, queue, or runtime notice. |
 | Authenticated mobile/web client loses cloud access | Cached home remains reachable and the cloud status is `Offline` with retry; login is not shown. |
+
+## Live tester method
+
+Phone live runs on iOS simulators or Android emulators use the standard method
+owned by the `sanad-tester` skill reference
+`.agents/skills/sanad-tester/references/phone-simulator-testing.md`:
+app UI only through `sanad-dev ui`, device-level actions (home/background,
+reopen/resume, app discovery, device logs) only through `agent-device`, with the
+platform and device selector pinned. The iOS simulator keeps the cloud socket
+alive in the background, so socket-drop resume paths require a physical device.
 
 ## Real-device smoke matrix
 
@@ -30,7 +44,9 @@ content, email, or absolute local paths.
 
 1. Authenticate, background the app beyond the access-token lifetime, then
    foreground it with a valid refresh family. Confirm automatic recovery and a
-   fresh open conversation.
+   fresh open conversation, and confirm the session survives (no login screen,
+   no `refresh_sessions` revocation) even when the pre-resume handshake was
+   already in flight when the token rotated.
 2. Background the app, disable networking, foreground it, and confirm no logout,
    retained cached content, and an `Offline` indicator. Restore networking and
    confirm inventory/sidebar/history converge without manual login.

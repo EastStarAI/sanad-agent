@@ -130,6 +130,45 @@ abstract class ProviderSetupClient {
 
   Future<ModelCacheSnapshotDto> modelSnapshot({DeviceConfig? agent});
 
+  /// Transport-provenance-bearing read used by ordering owners. The concrete
+  /// default wraps [modelSnapshot] for fakes that only allocate a monotonic API
+  /// call sequence; [ProviderSetupClientImpl] overrides it so a joined future
+  /// carries the exact wire-flight binding key and wire start sequence shared
+  /// with its stream publication.
+  Future<ModelSnapshotReadResult> readModelSnapshot({DeviceConfig? agent}) async {
+    final before = modelSnapshotStartSequence;
+    final snapshot = await modelSnapshot(agent: agent);
+    final after = modelSnapshotStartSequence;
+    return ModelSnapshotReadResult(
+      snapshot: snapshot,
+      startSequence: after != before ? after : null,
+    );
+  }
+
+  /// Opaque resolved transport binding identity for `model.snapshot` requests
+  /// on [agent] (scope + protocol device id + transport generation in the
+  /// production transport). Fakes may leave the default when they do not model
+  /// transport rebinding.
+  Future<String> modelSnapshotBindingKey({DeviceConfig? agent}) async => '';
+
+  /// Side-effect-free current transport binding identity for `model.snapshot`
+  /// requests on [agent], resolved from existing endpoint selection without
+  /// connecting or touching delivery presence. Used only to qualify cached
+  /// authority on fresh hits; a `null` means the concrete client does not
+  /// model transport binding provenance (legacy fakes).
+  String? modelSnapshotCurrentBindingKey({DeviceConfig? agent}) => null;
+
+  /// Monotonic API-call sequence used only by the wrappers for fakes that do
+  /// not expose wire-flight provenance. It is not the wire-flight origin when
+  /// a caller joins an already outstanding request.
+  int get modelSnapshotStartSequence => 0;
+
+  /// Latest allocated transport wire-flight start sequence, used to record
+  /// invalidation/capability cutoffs comparable with
+  /// [ModelSnapshotReadResult.startSequence] and
+  /// [ModelSnapshotPublication.startSequence].
+  int get modelSnapshotProvenanceSequence => modelSnapshotStartSequence;
+
   Future<void> modelRefresh({
     required String providerInstanceId,
     bool manual = false,
@@ -169,11 +208,14 @@ abstract class ProviderSetupClient {
     required String providerInstanceId,
     required String idempotencyKey,
     String? confirmationToken,
+    String? creditId,
     DeviceConfig? agent,
   }) async => ProviderUsageResetResultDto(
     status: 'unsupported',
     providerInstanceId: providerInstanceId,
-    message: 'Usage resets are not supported for this account.',
+    // The Client renders this status in the interface locale; a daemon-facing
+    // English sentence here would bypass localization (Plan 463).
+    message: '',
   );
 
   /// Returns a per-instance support map so the client can decide which
@@ -184,6 +226,23 @@ abstract class ProviderSetupClient {
   }) async => ProviderUsageSupportDto(
     support: {for (final id in providerInstanceIds) id: false},
   );
+}
+
+/// One accepted `model.snapshot` read together with its transport provenance.
+///
+/// [transportKey] is the resolved wire binding that produced the DTO and
+/// [startSequence] is the wire-flight start allocated when that flight was
+/// dispatched, not the API-call sequence of a caller that joined it.
+class ModelSnapshotReadResult {
+  const ModelSnapshotReadResult({
+    required this.snapshot,
+    this.transportKey,
+    this.startSequence,
+  });
+
+  final ModelCacheSnapshotDto snapshot;
+  final String? transportKey;
+  final int? startSequence;
 }
 
 /// One successful `model.snapshot` result for the resolved target device.
@@ -197,9 +256,19 @@ class ModelSnapshotPublication {
     required this.deviceId,
     required this.snapshot,
     this.isCurrentDevice = false,
+    this.transportKey,
+    this.startSequence,
   });
 
   final String? deviceId;
   final ModelCacheSnapshotDto snapshot;
   final bool isCurrentDevice;
+
+  /// Resolved transport binding key that produced this publication, when
+  /// known. Owners reject publications from a retired binding/generation.
+  final String? transportKey;
+
+  /// Transport flight start sequence, used to reject publications from a
+  /// request started before an authoritative invalidation/capability update.
+  final int? startSequence;
 }

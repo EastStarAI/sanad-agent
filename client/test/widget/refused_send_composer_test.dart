@@ -122,7 +122,7 @@ void main() {
       conversationCacheRepository: cacheRepository,
       child: ConversationInputPanel(
         sessionId: sessionId,
-        onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {},
+        onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
       ),
     );
     await tester.pump();

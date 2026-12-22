@@ -118,10 +118,11 @@ class DesktopLifecycleManager with WidgetsBindingObserver {
     await hideWindow();
   }
 
-  /// macOS requests a reopen when the user clicks the Dock icon, opens the app
-  /// from Finder/Spotlight while it keeps running in the background, so the
-  /// window is restored through the same Show path the tray item uses instead of
-  /// being shown by the native delegate.
+  /// Native desktop runners forward reopen requests to this owner: macOS Dock
+  /// clicks and Finder/Spotlight opens, plus Windows repeated launches whose
+  /// single-instance guard signals the running window. The window is restored
+  /// through the same Show path the tray item uses instead of being shown by a
+  /// native runner, so visibility keeps one authority.
   Future<void> handleReopenRequest() async {
     if (_isQuitting) return;
     await showWindow();

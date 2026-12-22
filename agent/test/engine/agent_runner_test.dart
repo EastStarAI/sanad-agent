@@ -457,6 +457,8 @@ class _ProviderSwitchingRuntimeService extends AgentRuntimeService {
     required String sessionId,
     String? requestId,
     String? runId,
+    String? workItemId,
+    int? generation,
   }) {
     return signature.providerInstanceId == 'provider-old'
         ? oldAdapter
@@ -504,6 +506,8 @@ class _MultiProviderRuntimeService extends AgentRuntimeService {
     required String sessionId,
     String? requestId,
     String? runId,
+    String? workItemId,
+    int? generation,
   }) {
     requestedProviders.add(signature.providerInstanceId);
     return adapters[signature.providerInstanceId]!;
@@ -754,9 +758,15 @@ class _CountingRetryAfterException extends LlmHttpException {
   });
 
   @override
-  Duration? get retryAfter {
+  RetryAfterHint? resolveRetryHint(DateTime now) {
     readCount += 1;
-    return readCount == 1 ? firstValue : subsequentValue;
+    final value = readCount == 1 ? firstValue : subsequentValue;
+    if (value == null) return null;
+    return RetryAfterHint(
+      retryAfter: value,
+      isUsageWindowReset: false,
+      isUsageWindowEnvelope: false,
+    );
   }
 }
 
@@ -1000,6 +1010,24 @@ class _PreviewTool extends MockTool {
       ),
     ],
   );
+}
+
+/// Waits for the turn to park: a terminal provider failure keeps the request
+/// resumable and publishes the recovery notice instead of closing the turn.
+Future<RuntimeNotice> _expectParkedTurn(
+  Future<Object?> action, {
+  required RuntimeRecoveryService recovery,
+  required String sessionId,
+}) async {
+  try {
+    await action;
+    fail('expected RuntimeRecoveryRequired');
+  } on RuntimeRecoveryRequired {
+    // Expected: the failure is parked, not closed.
+  }
+  final notice = recovery.activeNotice(sessionId);
+  expect(notice, isNotNull, reason: 'a parked turn keeps its notice');
+  return notice!;
 }
 
 void main() {
@@ -1456,7 +1484,7 @@ void main() {
           providerInstanceId: 'provider-1',
           requestsPerMinute: 0,
           limiter: ProviderRateLimiter(),
-          cancelToken: Completer<void>().future,
+          cancelToken: () => Completer<void>().future,
         );
         final runner = AgentRunner(turnAdapter, registry, sessionManager);
 
@@ -2235,6 +2263,17 @@ void main() {
         expect(providerB.callCount, 1);
         expect(providerC._callCount, 1);
         expect(
+          runner.failedProviderIds,
+          containsAll(<String>['provider-a', 'provider-b']),
+          reason: 'the stream loop records failures in the turn-scoped set',
+        );
+        await runner.streamMessage('Second turn').join();
+        expect(
+          runner.failedProviderIds,
+          isEmpty,
+          reason: 'a new turn starts with no failed providers',
+        );
+        expect(
           sessionManager.getSession(session.sessionId)?.providerId,
           'provider-c',
         );
@@ -2567,23 +2606,28 @@ void main() {
           'Change direction',
           requestId: 'steer-tool-1',
           receivedAt: DateTime.parse('2026-07-02T10:00:00Z'),
+          messageId: 'steer-message-tool-1',
+          turnId: 'steer-turn-tool-1',
         );
         delayedTool.release.complete();
         await responseFuture;
 
         expect(adapter.histories, hasLength(2));
-        final deliveredToolMessage = adapter.histories.last.lastWhere(
+        final secondCallHistory = adapter.histories.last;
+        final deliveredToolMessage = secondCallHistory.lastWhere(
           (message) => message.role == MessageRole.tool,
         );
-        expect(deliveredToolMessage.content, contains(steerMarkerOpen));
-        expect(deliveredToolMessage.content, contains('Change direction'));
-        final steerMessages =
-            deliveredToolMessage.metadata?['steer_messages'] as List;
-        expect(steerMessages.single['request_id'], 'steer-tool-1');
-        expect(
-          deliveredToolMessage.metadata?['steer_original_content'],
-          'delayed tool result',
-        );
+        expect(deliveredToolMessage.content, 'delayed tool result');
+        expect(deliveredToolMessage.content, isNot(contains(steerMarkerOpen)));
+        expect(deliveredToolMessage.metadata?['steer_messages'], isNull);
+        expect(deliveredToolMessage.metadata?['steer_original_content'], isNull);
+        final steerRow = secondCallHistory.last;
+        expect(steerRow.role, MessageRole.user);
+        expect(steerRow.content, 'Change direction');
+        expect(steerRow.metadata?['request_id'], 'steer-tool-1');
+        expect(steerRow.metadata?['message_id'], 'steer-message-tool-1');
+        expect(steerRow.metadata?['turn_id'], 'steer-turn-tool-1');
+        expect(steerRow.metadata?['steer'], isNull);
       },
     );
 
@@ -2605,6 +2649,8 @@ void main() {
           'Revise the answer',
           requestId: 'steer-late-1',
           receivedAt: DateTime.parse('2026-07-02T10:05:00Z'),
+          messageId: 'steer-message-late-1',
+          turnId: 'steer-turn-late-1',
         );
         adapter.releaseFirstResponse.complete();
         final chunks = await chunksFuture;
@@ -2617,10 +2663,14 @@ void main() {
             secondCallHistory[secondCallHistory.length - 2];
         expect(supersededAssistant.role, MessageRole.assistant);
         expect(supersededAssistant.metadata?['superseded_by_steer'], isTrue);
-        expect(secondCallHistory.last.role, MessageRole.user);
-        expect(secondCallHistory.last.content, 'Revise the answer');
-        expect(secondCallHistory.last.metadata?['steer'], isTrue);
-        expect(secondCallHistory.last.metadata?['request_id'], 'steer-late-1');
+        final steerRow = secondCallHistory.last;
+        expect(steerRow.role, MessageRole.user);
+        expect(steerRow.content, 'Revise the answer');
+        expect(steerRow.metadata?['steer'], isNull);
+        expect(steerRow.metadata?['request_id'], 'steer-late-1');
+        expect(steerRow.metadata?['message_id'], 'steer-message-late-1');
+        expect(steerRow.metadata?['turn_id'], 'steer-turn-late-1');
+        expect(supersededAssistant.metadata?['steer_messages'], isNull);
       },
     );
 
@@ -3096,7 +3146,7 @@ void main() {
       );
 
       test(
-        'auth (401) does not consume retry budget — suspends on first failure',
+        'auth (401) does not consume retry budget — closes the turn on first failure',
         () async {
           final adapter = _AlwaysFailingAdapter(
             statusCode: 401,
@@ -3113,24 +3163,23 @@ void main() {
             existingSessionId: session.sessionId,
           );
 
-          await expectLater(
+          final notice = await _expectParkedTurn(
             runner.sendMessage('hi'),
-            throwsA(isA<RuntimeRecoveryRequired>()),
+            recovery: GetIt.I<RuntimeRecoveryService>(),
+            sessionId: session.sessionId,
           );
           // Auth must not auto-retry: only one adapter call happened.
           expect(adapter.callCount, equals(1));
-          // The notice keeps the original auth reason, not unknown.
-          final notice = GetIt.I<RuntimeRecoveryService>().activeNotice(
-            session.sessionId,
-          );
-          expect(notice, isNotNull);
-          expect(notice!.reason, equals(RuntimeFailureReason.auth));
+          // The parked notice keeps the original auth reason, not unknown.
+          expect(notice.reason, equals(RuntimeFailureReason.auth));
           expect(notice.status, equals(RuntimeNoticeStatus.blocked));
+          expect(notice.title, isNotEmpty);
+          expect(notice.actions, contains(RuntimeNoticeAction.retry));
         },
       );
 
       test(
-        'billing (402) does not consume retry budget — suspends immediately',
+        'billing (402) does not consume retry budget — closes immediately',
         () async {
           final adapter = _AlwaysFailingAdapter(
             statusCode: 402,
@@ -3147,15 +3196,14 @@ void main() {
             existingSessionId: session.sessionId,
           );
 
-          await expectLater(
+          final notice = await _expectParkedTurn(
             runner.sendMessage('hi'),
-            throwsA(isA<RuntimeRecoveryRequired>()),
+            recovery: GetIt.I<RuntimeRecoveryService>(),
+            sessionId: session.sessionId,
           );
           expect(adapter.callCount, equals(1));
-          final notice = GetIt.I<RuntimeRecoveryService>().activeNotice(
-            session.sessionId,
-          );
-          expect(notice!.reason, equals(RuntimeFailureReason.billing));
+          expect(notice.reason, equals(RuntimeFailureReason.billing));
+          expect(notice.status, equals(RuntimeNoticeStatus.blocked));
         },
       );
 
@@ -3177,15 +3225,13 @@ void main() {
             existingSessionId: session.sessionId,
           );
 
-          await expectLater(
+          final notice = await _expectParkedTurn(
             runner.sendMessage('hi'),
-            throwsA(isA<RuntimeRecoveryRequired>()),
+            recovery: GetIt.I<RuntimeRecoveryService>(),
+            sessionId: session.sessionId,
           );
           expect(adapter.callCount, equals(1));
-          final notice = GetIt.I<RuntimeRecoveryService>().activeNotice(
-            session.sessionId,
-          );
-          expect(notice!.reason, equals(RuntimeFailureReason.modelNotFound));
+          expect(notice.reason, equals(RuntimeFailureReason.modelNotFound));
           // Must NOT be replaced with unknown or "Recovery needs your input".
           expect(notice.title, isNot(equals('Recovery needs your input')));
         },
@@ -3207,16 +3253,14 @@ void main() {
           existingSessionId: session.sessionId,
         );
 
-        await expectLater(
+        final notice = await _expectParkedTurn(
           runner.sendMessage('hi'),
-          throwsA(isA<RuntimeRecoveryRequired>()),
+          recovery: GetIt.I<RuntimeRecoveryService>(),
+          sessionId: session.sessionId,
         );
         expect(adapter.callCount, equals(1));
-        final notice = GetIt.I<RuntimeRecoveryService>().activeNotice(
-          session.sessionId,
-        );
         expect(
-          notice!.reason,
+          notice.reason,
           equals(RuntimeFailureReason.contentPolicyBlocked),
         );
         expect(notice.status, equals(RuntimeNoticeStatus.fatal));
@@ -3249,23 +3293,20 @@ void main() {
             existingSessionId: session.sessionId,
           );
 
-          await expectLater(
+          final notice = await _expectParkedTurn(
             runner.sendMessage('hi'),
-            throwsA(isA<RuntimeRecoveryRequired>()),
+            recovery: recovery,
+            sessionId: session.sessionId,
           );
-          final notice = GetIt.I<RuntimeRecoveryService>().activeNotice(
-            session.sessionId,
-          );
-          expect(notice, isNotNull);
           // The original reason must survive.
-          expect(notice!.reason, equals(RuntimeFailureReason.networkError));
+          expect(notice.reason, equals(RuntimeFailureReason.networkError));
           expect(notice.reason, isNot(equals(RuntimeFailureReason.unknown)));
           expect(notice.title, isNot(equals('Recovery needs your input')));
         },
       );
 
       test(
-        '503 upstream reset gets three total attempts before suspension',
+        '503 upstream reset gets three total attempts before closing',
         () async {
           final adapter = _CallCountAdapter(
             onCall: () => throw LlmHttpException(
@@ -3295,17 +3336,20 @@ void main() {
             if (adapter.callCount < 3) recovery.abort(session.sessionId);
           });
 
+          late final RuntimeNotice notice;
           try {
-            await expectLater(future, throwsA(isA<RuntimeRecoveryRequired>()));
+            notice = await _expectParkedTurn(
+              future,
+              recovery: recovery,
+              sessionId: session.sessionId,
+            );
           } finally {
             abortTimer.cancel();
           }
 
           expect(adapter.callCount, equals(3));
-          expect(
-            recovery.activeNotice(session.sessionId)?.reason,
-            RuntimeFailureReason.networkError,
-          );
+          expect(notice.reason, RuntimeFailureReason.networkError);
+          expect(notice.status, RuntimeNoticeStatus.blocked);
         },
       );
 
@@ -3430,19 +3474,21 @@ void main() {
           );
           final reasoning = <String>[];
 
-          await expectLater(
+          final notice = await _expectParkedTurn(
             runner
                 .streamMessage('hi', onReasoningDelta: reasoning.add)
                 .toList(),
-            throwsA(isA<RuntimeRecoveryRequired>()),
+            recovery: recovery,
+            sessionId: session.sessionId,
           );
 
           expect(adapter.callCount, equals(1));
           expect(reasoning, ['Inspecting the request']);
+          expect(notice.reason, equals(RuntimeFailureReason.networkError));
         },
       );
 
-      test('redaction scrubs secrets from the notice message', () async {
+      test('redaction scrubs secrets from the failed-turn message', () async {
         final adapter = _AlwaysFailingAdapter(
           statusCode: 401,
           body:
@@ -3459,22 +3505,19 @@ void main() {
           existingSessionId: session.sessionId,
         );
 
-        await expectLater(
+        final notice = await _expectParkedTurn(
           runner.sendMessage('hi'),
-          throwsA(isA<RuntimeRecoveryRequired>()),
+          recovery: GetIt.I<RuntimeRecoveryService>(),
+          sessionId: session.sessionId,
         );
-        final notice = GetIt.I<RuntimeRecoveryService>().activeNotice(
-          session.sessionId,
-        );
-        expect(notice, isNotNull);
-        // The leaked key must not appear anywhere in the message.
+        // The leaked key must not appear anywhere in the parked notice.
         expect(
-          notice!.message.contains('sk-proj-AbCdEf1234567890XYZ'),
+          notice.message.contains('sk-proj-AbCdEf1234567890XYZ'),
           isFalse,
         );
         // But the provider context (non-secret text) may survive.
         expect(notice.message.contains('Unauthorized'), isTrue);
-        expect(notice.message, contains('Provider response: Unauthorized'));
+        expect(notice.message, isNot(contains('Provider response:')));
       });
 
       test(
@@ -3551,15 +3594,14 @@ void main() {
             existingSessionId: session.sessionId,
           );
 
-          await expectLater(
+          final notice = await _expectParkedTurn(
             runner.sendMessage('hi'),
-            throwsA(isA<RuntimeRecoveryRequired>()),
+            recovery: recovery,
+            sessionId: session.sessionId,
           );
 
           expect(adapter.callCount, equals(1));
-          final notice = recovery.activeNotice(session.sessionId);
-          expect(notice, isNotNull);
-          expect(notice!.reason, equals(RuntimeFailureReason.billing));
+          expect(notice.reason, equals(RuntimeFailureReason.billing));
           expect(notice.status, equals(RuntimeNoticeStatus.blocked));
         },
       );
@@ -3739,7 +3781,7 @@ void main() {
       tearDown(() => state.dispose());
 
       test(
-        'exhausted rateLimit budget emits blocked notice (not waiting with no timer)',
+        'exhausted rateLimit budget closes with the original reason and a retry action',
         () async {
           // rateLimit budget = 3. After attempt >= 3, status must be blocked.
           // Each intermediate attempt waits before retrying; we abort waiting
@@ -3785,42 +3827,43 @@ void main() {
             }
           });
 
+          late final RuntimeNotice notice;
           try {
-            await expectLater(
+            notice = await _expectParkedTurn(
               runner.sendMessage('hi'),
-              throwsA(isA<RuntimeRecoveryRequired>()),
+              recovery: recovery,
+              sessionId: session.sessionId,
             );
           } finally {
             abortTimer.cancel();
           }
 
-          final notice = recovery.activeNotice(session.sessionId);
-          expect(notice, isNotNull);
-          // Must be blocked, not waiting.
-          expect(
-            notice!.status,
-            equals(RuntimeNoticeStatus.blocked),
-            reason:
-                'Exhausted rateLimit budget must convert waiting to blocked',
-          );
-          // Must preserve the original reason.
+          // Must preserve the original reason and park instead of waiting.
           expect(notice.reason, equals(RuntimeFailureReason.rateLimit));
-          // Must have stop/retry/changeProvider actions.
+          expect(notice.status, equals(RuntimeNoticeStatus.blocked));
+          expect(
+            notice.message,
+            contains('Automatic retry gave up after 3 attempts'),
+          );
+          // The parked notice keeps Retry and Change provider together with
+          // the control actions that belong to recovery notices.
           expect(
             notice.actions,
             containsAll([
-              RuntimeNoticeAction.stop,
               RuntimeNoticeAction.retry,
               RuntimeNoticeAction.changeProvider,
+              RuntimeNoticeAction.stop,
             ]),
           );
-          // Must have no resume_at timer.
-          expect(notice.resumeAt, isNull);
+          expect(
+            notice.actions,
+            isNot(contains(RuntimeNoticeAction.continueWithProvider)),
+          );
         },
       );
 
       test(
-        'auth (401) suspends with budget=0 immediately on first attempt',
+        'auth (401) closes immediately with budget=0 on the first attempt',
         () async {
           // 401 has budget 0. Must not auto-retry: first attempt → blocked.
           final adapter = _AlwaysFailingAdapter(
@@ -3842,18 +3885,21 @@ void main() {
             existingSessionId: session.sessionId,
           );
 
-          await expectLater(
+          final notice = await _expectParkedTurn(
             runner.sendMessage('hi'),
-            throwsA(isA<RuntimeRecoveryRequired>()),
+            recovery: GetIt.I<RuntimeRecoveryService>(),
+            sessionId: session.sessionId,
           );
 
           // Only one adapter call — no auto-retry for auth failures.
           expect(adapter.callCount, equals(1));
+          expect(notice.reason, equals(RuntimeFailureReason.auth));
+          expect(notice.actions, contains(RuntimeNoticeAction.retry));
         },
       );
 
       test(
-        'non-HTTP error (network) message appears redacted in notice',
+        'non-HTTP error (network) message appears redacted in failed-turn record',
         () async {
           // Simulate a non-HTTP socket error containing a fake token without
           // sleeping through the production network retry backoff.
@@ -3881,23 +3927,21 @@ void main() {
             existingSessionId: session.sessionId,
           );
 
-          await expectLater(
+          final notice = await _expectParkedTurn(
             runner.sendMessage('hi'),
-            throwsA(isA<RuntimeRecoveryRequired>()),
+            recovery: GetIt.I<RuntimeRecoveryService>(),
+            sessionId: session.sessionId,
           );
 
-          final notice = GetIt.I<RuntimeRecoveryService>().activeNotice(
-            session.sessionId,
-          );
-          expect(notice, isNotNull);
-          // Token must NOT appear in the notice message.
+          // Token must NOT appear in the parked notice message.
           expect(
-            notice!.message.contains('sk-test-abcdefghij12345678'),
+            notice.message.contains('sk-test-abcdefghij12345678'),
             isFalse,
-            reason: 'Bearer token must be redacted from notice message',
+            reason: 'Bearer token must be redacted from the notice message',
           );
           // But non-secret parts of the message may survive.
           expect(notice.message.contains('Connection refused'), isTrue);
+          expect(notice.reason, equals(RuntimeFailureReason.networkError));
         },
       );
 
@@ -5813,6 +5857,7 @@ class _ImmediateRetryRecoveryService extends RuntimeRecoveryService {
     Duration delay, {
     bool addJitter = true,
     String? runId,
+    DateTime? dueAt,
   }) async => true;
 }
 

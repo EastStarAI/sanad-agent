@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:logging/logging.dart';
+import 'package:sanad_agent/capabilities/mcp/workspace_settings_home.dart';
 import 'package:sanad_agent/core/auth/secret_vault.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/core/config.dart';
+import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/sanad_home/loopback_policy.dart';
 import 'package:sanad_agent/core/sanad_home/runtime_ownership.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
@@ -24,6 +26,7 @@ import 'package:sanad_agent/engine/adapters/models_dev_service.dart';
 import 'package:sanad_agent/engine/request_dump_retention.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/server_sanad_gateway_platform.dart';
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
+import 'package:sanad_agent/evolution/search/search_projection_backfill.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/core/termination_cleanup.dart';
 
@@ -150,6 +153,15 @@ Future<void> main(List<String> args) async {
     'Daemon is running. Press Ctrl+C to stop (if not in interactive mode).',
   );
 
+  // Issue 479 — the search projection is built before the first search needs it.
+  // It starts here, after durable restore, transports, and the readiness signal,
+  // and never in front of them: the build is chunked, yields between chunks, and
+  // is stopped by the termination hook, so readiness and the request pump are
+  // already serving when the first chunk lands. A failure leaves the read path on
+  // its exact fallback, which is what a search before the build finishes would
+  // use anyway.
+  unawaited(_startSearchPrewarmSafely());
+
   // Task 65 — maintenance starts only after durable restore, transports, and
   // the readiness signal. It waits for a grace period and runtime idleness,
   // then yields between bounded delete batches.
@@ -159,12 +171,39 @@ Future<void> main(List<String> args) async {
   // window: one sweep at startup, then daily while the daemon runs.
   startRequestDumpRetentionSafely();
 
+  // Task 546a — workspace settings live under this Home. One bounded pass
+  // imports a legacy project-folder document for every registered workspace,
+  // so no user loses configuration to the move; the read path repeats the same
+  // idempotent import for a workspace registered later.
+  await runWorkspaceSettingsMigrationSafely();
+
   // Keep the process alive if needed, though CliPlatform has its own loop.
   // ProcessSignal.sigint.watch().listen((_) async {
   //   print('\nShutting down...');
   //   await gatewayManager.stop();
   //   exit(0);
   // });
+}
+
+/// Starts the search-projection prewarm without letting any failure reach the
+/// ready daemon.
+Future<void> _startSearchPrewarmSafely({
+  SessionManager Function()? resolveManager,
+  Logger? logger,
+}) async {
+  try {
+    final manager = (resolveManager ?? () => SessionManager())();
+    final started = manager.startSearchPrewarmBeforeNeed();
+    if (started) {
+      (logger ?? Logger('Daemon')).info(
+        'Search projection prewarm started after readiness',
+      );
+    }
+  } on Object catch (error) {
+    (logger ?? Logger('Daemon')).warning(
+      'Search projection prewarm could not start: ${error.runtimeType}',
+    );
+  }
 }
 
 /// Removes this Home's published endpoint record when the daemon stops.
@@ -174,9 +213,16 @@ Future<void> main(List<String> args) async {
 /// The same hook is the coordinator's pre-exit cleanup, so a managed pause or
 /// stop removes the record as well. Removal is ownership-checked, so a
 /// successor runtime that already republished the record keeps it.
+///
+/// A search-projection backfill started by the first search is stopped first:
+/// it is an open-ended write loop over the whole Home, and its owner is this
+/// process's lifetime, not the search that kicked it off.
 void _installEndpointRecordCleanup() {
   TerminationCleanup(
-    cleanup: LocalGatewayEndpointRecord.removeOwnedOnExit,
+    cleanup: () async {
+      await SearchProjectionBackfill.stopAll();
+      await LocalGatewayEndpointRecord.removeOwnedOnExit();
+    },
   ).install();
 }
 
@@ -227,13 +273,39 @@ void startRequestDumpRetentionSafely({
   }
 }
 
+/// Imports every registered workspace's previous settings documents once.
+///
+/// Task 546a moved workspace settings under the Agent Home. The import is
+/// idempotent, never names a path, and is retried by the read path, so neither a
+/// missing folder nor a read-only one can affect daemon readiness.
+Future<void> runWorkspaceSettingsMigrationSafely({Logger? logger}) async {
+  try {
+    await migrateRegisteredWorkspaceSettings(
+      homeDirectoryPath: getSanadHome(),
+      workspaces: [
+        for (final record in getIt<SessionManager>().db.getStoredWorkspaces())
+          (
+            id: record['id']?.toString() ?? '',
+            path: record['path']?.toString() ?? '',
+          ),
+      ],
+    );
+  } catch (error, stack) {
+    (logger ?? Logger('DaemonStartup')).warning(
+      'Workspace settings migration did not run; the read path retries it.',
+      error,
+      stack,
+    );
+  }
+}
+
 Future<void> _recoverPendingTitlesSafely(TitleService titleService) async {
   final logger = Logger('DaemonStartup');
   try {
     await titleService.recoverPendingTitles();
   } catch (error, stack) {
     logger.warning(
-      'Failed to recover pending session titles; sessions remain eligible for a later terminal turn.',
+      'Failed to recover pending session titles; sessions remain pending and eligible for a later real user turn.',
       error,
       stack,
     );

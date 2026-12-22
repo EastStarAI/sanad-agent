@@ -1,6 +1,5 @@
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/user_attachment.dart';
-import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
@@ -10,12 +9,11 @@ enum TurnReplaySafety { safe, unsafe, unknown }
 enum TurnReplayInspectionFailure {
   sessionNotFound,
   targetNotFound,
-  targetIsNotLatestTurn,
   emptyMessage,
   targetNotReplayableInput,
   identityIncomplete,
   historyRevisionMismatch,
-  targetPrecedesCompaction,
+  notLatestRoot,
 }
 
 class TurnReplayAdmission {
@@ -64,20 +62,17 @@ class TurnReplayInspection {
 
 /// Resolves a historical turn boundary and its daemon-owned tool replay safety.
 ///
-/// Replay is permitted only for the latest active root user turn. Steer is
+/// Replay is permitted for any active replay-eligible root user turn. Steer is
 /// never a replay boundary.
 class TurnReplayService {
   final SessionManager _sessionManager;
   final PersistedRuntimeStateRepository? _persistedState;
-  final CompactionBoundaryRepository? _compactionBoundaries;
 
   const TurnReplayService({
     required SessionManager sessionManager,
     PersistedRuntimeStateRepository? persistedState,
-    CompactionBoundaryRepository? compactionBoundaries,
   }) : _sessionManager = sessionManager,
-       _persistedState = persistedState,
-       _compactionBoundaries = compactionBoundaries;
+       _persistedState = persistedState;
 
   TurnReplayInspection inspect({
     required String sessionId,
@@ -85,6 +80,7 @@ class TurnReplayService {
     String? targetMessageId,
     String? targetTurnId,
     int? expectedHistoryRevision,
+    bool requireLatestRoot = false,
   }) {
     final session = _sessionManager.getSession(sessionId);
     if (session == null) {
@@ -174,30 +170,6 @@ class TurnReplayService {
       );
     }
 
-    final latestRootIndex = messages.lastIndexWhere(
-      MessageHistoryIdentity.isRootUser,
-    );
-    if (targetIndex != latestRootIndex) {
-      return _failure(
-        sessionId,
-        targetRequestId,
-        TurnReplayInspectionFailure.targetIsNotLatestTurn,
-        historyRevision: session.historyRevision,
-      );
-    }
-    if (_compactionBoundaries?.targetPrecedesCompletedCompaction(
-          sessionId: sessionId,
-          messageId: identity.messageId,
-        ) ==
-        true) {
-      return _failure(
-        sessionId,
-        targetRequestId,
-        TurnReplayInspectionFailure.targetPrecedesCompaction,
-        historyRevision: session.historyRevision,
-      );
-    }
-
     final originalMessage = target.content?.trim() ?? '';
     final hasAttachments = target.attachments.isNotEmpty;
     if (originalMessage.isEmpty && !hasAttachments) {
@@ -205,6 +177,15 @@ class TurnReplayService {
         sessionId,
         targetRequestId,
         TurnReplayInspectionFailure.emptyMessage,
+        historyRevision: session.historyRevision,
+      );
+    }
+    if (requireLatestRoot &&
+        _hasNewerReplayRoot(messages, targetIndex)) {
+      return _failure(
+        sessionId,
+        targetRequestId,
+        TurnReplayInspectionFailure.notLatestRoot,
         historyRevision: session.historyRevision,
       );
     }
@@ -251,8 +232,9 @@ class TurnReplayService {
 
   /// Soft-rewinds the target tail and accepts the replacement user record in
   /// one history-revision compare-and-swap. Dispatch happens after commit.
-  /// The target is revalidated inside that transaction against current
-  /// active history, so a newer root or revision change rolls back fully.
+  /// The target is revalidated inside that transaction as the exact active
+  /// replay-eligible root row, so a revision change or a superseded target
+  /// rolls back fully.
   TurnReplayAdmission? admitReplacement({
     required TurnReplayInspection inspection,
     required String replacementRequestId,
@@ -289,6 +271,15 @@ class TurnReplayService {
       replacementTurnId: commit.replacementTurnId,
       replacementMessageId: commit.replacementMessageId,
     );
+  }
+
+  static bool _hasNewerReplayRoot(List<Message> messages, int targetIndex) {
+    for (var index = messages.length - 1; index > targetIndex; index--) {
+      final message = messages[index];
+      if (!MessageHistoryIdentity.isRootUser(message)) continue;
+      if (MessageHistoryIdentity.read(message).replayEligible) return true;
+    }
+    return false;
   }
 
   static bool _matchesEmbeddedSteer(

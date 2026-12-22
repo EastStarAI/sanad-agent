@@ -6,7 +6,9 @@ import 'dart:developer' as developer;
 import 'dart:convert';
 
 import 'package:sanad_client/core/di/injection.dart';
+import 'package:sanad_client/driver/attachment_driver_extension.dart';
 import 'package:sanad_client/driver/dictation_driver_extensions.dart';
+import 'package:sanad_client/driver/frame_stats_extension.dart';
 import 'package:sanad_client/driver/inspect_ui_extension.dart';
 import 'package:sanad_client/driver/interaction_extensions.dart';
 import 'package:sanad_client/features/auth/infrastructure/auth_service.dart';
@@ -66,7 +68,9 @@ void main() {
   // 5. ext.sanad_client.tap
   // 6. ext.sanad_client.reveal
   // 7. ext.sanad_client.hover
-  // 8. the dictation capture/probe/control group
+  // 8. ext.sanad_client.attach
+  // 9. the dictation capture/probe/control group
+  // 10. ext.sanad_client.frame_stats
   registerAuthUrlExtension();
   registerInspectUiExtension();
   registerEnterTextExtension();
@@ -74,7 +78,9 @@ void main() {
   registerTapExtension();
   registerRevealExtension();
   registerHoverExtension();
+  registerAttachExtension();
   registerDictationDriverExtensions();
+  registerFrameStatsExtension();
 
   app.main();
 }

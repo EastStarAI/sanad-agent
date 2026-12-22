@@ -18,6 +18,13 @@ class TextUtils {
     r'[\u0590-\u05FF\u0600-\u06FF\u0750-\u077F\u0870-\u089F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]|[a-zA-Z\u00C0-\u024F\u0370-\u052F\u1E00-\u1EFF\u2C00-\u2DDF\u3040-\u30FF\u3400-\u4DBF\u4E00-\u9FFF\uF900-\uFAFF]',
   );
 
+  /// Whether [text] contains at least one RTL script character.
+  ///
+  /// Inline code in Markdown must avoid `WidgetSpan` placeholders whenever the
+  /// surrounding message can contain RTL runs, because Flutter 3.47 lays
+  /// multiple placeholders in source order instead of bidi visual order.
+  static bool containsRtl(String? text) => text != null && _rtlCharRegex.hasMatch(text);
+
   /// Determines direction from the first strong character, while also accounting
   /// for predominant RTL script across multi-line content (e.g. a brief English
   /// intro followed by a substantial Arabic response).
@@ -42,9 +49,7 @@ class TextUtils {
       );
       if (strongMatch == null) continue;
 
-      firstLineDirection = _rtlCharRegex.hasMatch(strongMatch.group(0)!)
-          ? TextDirection.rtl
-          : TextDirection.ltr;
+      firstLineDirection = _rtlCharRegex.hasMatch(strongMatch.group(0)!) ? TextDirection.rtl : TextDirection.ltr;
       break;
     }
 
@@ -76,5 +81,46 @@ class TextUtils {
     }
 
     return firstLineDirection ?? TextDirection.ltr;
+  }
+}
+
+/// Memoizes the exact whole-message Markdown direction and RTL predicates.
+///
+/// The predicate is computed once per rendered revision and reused while the
+/// identical [StreamTextView] or equal plain string is presented. It never
+/// approximates direction per block.
+class MarkdownMessageBidi {
+  String? _text;
+  Object? _viewIdentity;
+  TextDirection _direction = TextDirection.ltr;
+  bool _containsRtl = false;
+  bool _initialized = false;
+
+  TextDirection get direction => _direction;
+  bool get containsRtl => _containsRtl;
+
+  void update(
+    String text, {
+    Object? viewIdentity,
+    void Function()? onScan,
+  }) {
+    if (viewIdentity != null) {
+      if (_initialized && identical(viewIdentity, _viewIdentity)) {
+        return;
+      }
+    } else {
+      if (_initialized && identical(text, _text)) {
+        return;
+      }
+      if (_initialized && text == _text) {
+        return;
+      }
+    }
+    _viewIdentity = viewIdentity;
+    _text = text;
+    _initialized = true;
+    _direction = TextUtils.getTextDirection(text);
+    _containsRtl = TextUtils.containsRtl(text);
+    onScan?.call();
   }
 }

@@ -20,17 +20,23 @@ class VersionCommand extends SanadCommand {
 
   @override
   Future<int> execute() async {
-    printVersion(output: output);
+    await printVersion(output: output);
     return 0;
   }
 }
 
 /// Helper function to format and print version output.
-void printVersion({String? versionOverride, StringSink? output}) {
+Future<void> printVersion({
+  String? versionOverride,
+  String? commitOverride,
+  StringSink? output,
+}) async {
   final sink = output ?? stdout;
   final version = versionOverride ?? loadAgentVersion();
+  final commit = commitOverride ?? await loadAgentCommit();
   sink.writeln('Sanad Agent');
   sink.writeln('Version: $version');
+  sink.writeln('Commit: $commit');
   sink.writeln(
     'Platform: ${Platform.operatingSystem} (${Platform.operatingSystemVersion})',
   );

@@ -30,8 +30,10 @@ import 'package:sanad_client/features/conversations/domain/models/runtime_notice
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
@@ -1447,7 +1449,7 @@ void main() {
     await cubit.close();
   });
 
-  test('deleteSession delegates to client and refreshes the agent sessions', () async {
+  test('deleteSession removes the row locally without a session-list fetch', () async {
     socket.setConnected(true);
     agentCubit.emitState(DeviceActive(activeAgent: agent, agents: [agent]));
     final cubit = SessionCubit(
@@ -1456,12 +1458,30 @@ void main() {
       conversationRepository: conversationRepository,
     );
     await Future<void>.delayed(Duration.zero);
+    expect(cubit.state.agentSessions[agent.id], [session]);
+    final fetchesBeforeDelete = client.getSessionsCalls;
 
-    client.initialSessions.removeWhere((item) => item.id == session.id);
     await cubit.deleteSession(agent: agent, session: session);
 
     expect(client.deletedSessionIds, [session.id]);
+    expect(
+      client.getSessionsCalls,
+      fetchesBeforeDelete,
+      reason: 'a delete applies locally and never re-walks the session corpus',
+    );
     expect(cubit.state.agentSessions[agent.id], isEmpty);
+
+    // The canonical event confirms the same removal idempotently.
+    socket.debugEmitEvent({
+      'type': 'device_event',
+      'event': 'session_deleted',
+      'device_id': agent.id,
+      'payload': {'session_id': session.id},
+    });
+    await Future<void>.delayed(Duration.zero);
+
+    expect(cubit.state.agentSessions[agent.id], isEmpty);
+    expect(client.getSessionsCalls, fetchesBeforeDelete);
 
     await cubit.close();
   });
@@ -3083,6 +3103,10 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
   Stream<StopDraftRecovery> get stopRecoveries => const Stream.empty();
 
   @override
+  Stream<PendingSteerSendNowResult> get pendingSteerSendNowResults =>
+      const Stream.empty();
+
+  @override
   Stream<Map<String, SessionAttentionState>> get attentionStates => _attentionController.stream;
 
   @override
@@ -3142,6 +3166,7 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
     String? model,
     String? thinkingMode,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    SendLatencyStamp? sendStamp,
   }) async => 'test-request';
 
   @override
@@ -3155,7 +3180,19 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
   Future<String?> deleteQueuedMessage({required String requestId, required String sessionId}) async => null;
 
   @override
-  Future<String?> cancelPendingSteer({required String requestId, required String sessionId}) async => null;
+  Future<String?> cancelPendingSteer({
+    required String requestId,
+    required String sessionId,
+    String? commandRequestId,
+    String? recoveryOwnerToken,
+  }) async => null;
+
+  @override
+  Future<String?> sendPendingSteerNow({
+    required String sessionId,
+    required String messageId,
+    required String requestId,
+  }) async => null;
 
   @override
   Future<String?> stop({
@@ -3172,12 +3209,16 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
   }) async => commandRequestId ?? 'claim-$stopRequestId';
 
   @override
-  Future<void> acknowledgeStopRecovery({
+  Future<bool> acknowledgeStopRecovery({
     required String sessionId,
     required String stopRequestId,
     String? claimantId,
     String? recoveryOwnerToken,
-  }) async {}
+  }) async => true;
+
+  @override
+  Stream<StopRecoveryHistorySnapshot> get stopRecoveryHistory =>
+      const Stream<StopRecoveryHistorySnapshot>.empty();
 
   @override
   Future<TurnReplayResult> replayTurn({
@@ -3193,6 +3234,7 @@ class _FakeDeviceClient extends DeviceClient implements ConversationClient {
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) async => replayResult;
 
   @override

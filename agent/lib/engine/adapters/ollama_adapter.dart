@@ -419,6 +419,7 @@ class OllamaAdapter extends BaseOpenAIAdapter {
         await ToolResultWireCodec.loadVerifiedUserAttachments(
           history,
           attachmentStore: options.attachmentStore,
+          preparationContext: options.imagePreparationContext,
         );
 
     return ToolResultWireCodec.ollamaMessages(

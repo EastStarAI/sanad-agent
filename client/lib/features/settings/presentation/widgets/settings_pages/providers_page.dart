@@ -5,6 +5,7 @@ import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_setup_flow.dart';
 import 'package:sanad_client/features/settings/data/device_settings_client.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 import '../settings_widgets.dart';
 
@@ -49,10 +50,11 @@ class _ProvidersPageState extends State<ProvidersPage> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     final settings = _settings;
     return PageFrame(
-      title: 'Providers',
-      subtitle: 'Models, credentials, and recovery policy for ${widget.device.name}.',
+      title: l10n.providersTitle,
+      subtitle: l10n.providersSubtitle(widget.device.name),
       child: Column(
         children: [
           SettingsCard(
@@ -60,10 +62,8 @@ class _ProvidersPageState extends State<ProvidersPage> {
                 ? (_error == null ? const LinearProgressIndicator() : Text(_error!))
                 : SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Provider Auto Failover'),
-                    subtitle: const Text(
-                      'Allow eligible provider instances to replace a failed provider. Per-provider preferences are preserved while this is off.',
-                    ),
+                    title: Text(l10n.providersAutoFailover),
+                    subtitle: Text(l10n.providersAutoFailoverBody),
                     value: settings.providerAutoFailover.enabled,
                     onChanged: settings.providerAutoFailover.managedExternally ? null : _toggleFailover,
                   ),

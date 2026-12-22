@@ -22,29 +22,44 @@ void main() {
     final runner = File(
       '${packageRoot.path}/lib/cli/oneshot/oneshot_runner.dart',
     );
+    final ownershipGuard = File(
+      '${packageRoot.path}/lib/cli/oneshot/'
+      'forced_standalone_ownership_guard.dart',
+    );
     expect(runner.existsSync(), isTrue);
+    expect(ownershipGuard.existsSync(), isTrue);
     final source = runner.readAsStringSync();
 
-    expect(
-      source,
-      isNot(contains('speculativeProbeTimeout')),
-      reason:
-          'The runner must not narrow an explicitly targeted endpoint to the '
-          'speculative probe bound.',
-    );
-    expect(
-      source,
-      isNot(contains('targetedProbeTimeout')),
-      reason:
-          'The runner must not pin or widen a single bound; discovery selects '
-          'the deadline by probe scope.',
-    );
+    for (final path in [runner.path, ownershipGuard.path]) {
+      final probePolicySource = File(path).readAsStringSync();
+      expect(
+        probePolicySource,
+        isNot(contains('speculativeProbeTimeout')),
+        reason:
+            '$path must not narrow an explicitly targeted endpoint to the '
+            'speculative probe bound.',
+      );
+      expect(
+        probePolicySource,
+        isNot(contains('targetedProbeTimeout')),
+        reason:
+            '$path must not pin or widen a single bound; discovery selects '
+            'the deadline by probe scope.',
+      );
+    }
     expect(
       'LocalGatewayDiscovery('.allMatches(source).length,
       lessThanOrEqualTo(1),
       reason:
-          'Mode resolution and the ownership pre-check must share one '
-          'run-scoped discovery instead of ad-hoc instances.',
+          'Mode resolution, the ownership pre-check, and reconnect must share '
+          'one run-scoped discovery instead of ad-hoc instances.',
+    );
+    expect(
+      ownershipGuard.readAsStringSync(),
+      isNot(contains('LocalGatewayDiscovery(')),
+      reason:
+          'The ownership guard must reuse the run-scoped discovery instead of '
+          'constructing its own.',
     );
   });
 }

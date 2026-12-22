@@ -1,7 +1,13 @@
 import 'dart:io';
 
 import 'package:logging/logging.dart';
+import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/db/busy_retry_policy.dart';
+import 'package:sanad_agent/evolution/db/message_history_identity.dart';
+import 'package:sanad_agent/evolution/db/session_db.dart';
+import 'package:sanad_agent/evolution/db/session_history_revision_repository.dart';
+import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 import '../support/isolated_sanad_test_home.dart';
@@ -203,5 +209,90 @@ void main() {
       Duration(milliseconds: 200),
     ]);
     expect(warnings.length, 3);
+  });
+
+  group('single-statement turn-path writes', () {
+    const sessionId = 'policy-session';
+
+    /// One on-disk state database with a session row, plus a second
+    /// connection that holds the write lock until the first retry.
+    ({AgentStateDatabase state, List<Duration> waits}) contendedDatabase(
+      String prefix,
+    ) {
+      final dir = Directory.systemTemp.createTempSync(prefix);
+      addTearDown(() => dir.deleteSync(recursive: true));
+
+      final state = AgentStateDatabase.atPath(dir.path);
+      addTearDown(state.dispose);
+      state.db.execute('PRAGMA busy_timeout = 50');
+      final now = DateTime.utc(2026, 12, 22);
+      SessionDB.fromState(state).saveSession(
+        SessionState(
+          sessionId: sessionId,
+          model: 'model',
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+
+      final holder = sqlite3.open('${dir.path}/state.db');
+      addTearDown(holder.dispose);
+      holder.execute('PRAGMA busy_timeout = 50');
+      holder.execute('BEGIN IMMEDIATE');
+
+      final waits = <Duration>[];
+      BusyRetryPolicy.defaultWait = (delay) {
+        waits.add(delay);
+        holder.execute('ROLLBACK');
+      };
+      addTearDown(() => BusyRetryPolicy.defaultWait = sleep);
+      return (state: state, waits: waits);
+    }
+
+    test('MessageHistoryIdentity.persist in autocommit uses the same policy', () {
+      final fixture = contendedDatabase('sanad_persist_retry_');
+      final warnings = <String>[];
+      final subscription = Logger('AgentStateDatabase').onRecord.listen((
+        record,
+      ) {
+        if (record.level >= Level.WARNING) warnings.add(record.message);
+      });
+      addTearDown(subscription.cancel);
+
+      MessageHistoryIdentity.persist(
+        fixture.state.db,
+        sessionId,
+        Message(role: MessageRole.user, content: 'persisted once'),
+      );
+
+      expect(fixture.waits, [const Duration(milliseconds: 50)]);
+      expect(
+        warnings.single,
+        contains('AgentStateDatabase busy (attempt 1/1, retrying in 50ms)'),
+      );
+      final rows = fixture.state.db.select(
+        'SELECT COUNT(*) AS total FROM messages WHERE session_id = ?',
+        [sessionId],
+      );
+      expect(rows.first['total'], 1);
+    });
+
+    test('the history revision bump runs under the same boundary', () {
+      final fixture = contendedDatabase('sanad_revision_retry_');
+      final revisions = SessionHistoryRevisionRepository(fixture.state);
+      final before = revisions.read(sessionId)!.value;
+
+      SessionHistoryRevisionRepository.bumpDatabase(
+        fixture.state.db,
+        sessionId,
+      );
+
+      expect(fixture.waits, [const Duration(milliseconds: 50)]);
+      expect(
+        revisions.read(sessionId)!.value,
+        before + 1,
+        reason: 'a retried BEGIN never re-applies the non-idempotent UPDATE',
+      );
+    });
   });
 }

@@ -25,12 +25,29 @@ has immutable ownership composed from session, work item, run id, and generation
 In-memory busy, queue, and cancellation maps are projections; durable work state
 owns admission and restart recovery.
 
+A provider-admission wait receives its turn owner (work item, run, generation)
+from the caller and parks only that exact owner, and only while it is `running`
+or `resuming`, in one transaction before anything is published. When the wait
+ends, only the same owner in `waiting` is woken, and the resuming notice is
+published after that commit; any refusal cancels the request before a provider
+call, so a stop, a newer generation, or a replaced run is never adopted by an
+older wait. A request without a turn owner (every compaction summary today)
+still waits on the same limiter but never parks, wakes, claims a turn, or writes
+a turn notice; compaction identity is owned by plan 619. Cancellation is read
+per wait rather than captured once, so a later wait in the same turn observes
+the provider change that targets it.
+
 `SessionQueueCoordinator` manages FIFO and route rewrites.
 `SessionTurnExecutor` binds stream callbacks to an active run and delegates model
 execution to `AgentRunner`; its `TurnEventPublisher` publishes that run's live
 tool, thought, reasoning, in-flight-snapshot, and pre-steer segment events behind
-the executor's own ownership check, and its `SessionTitleRefresher` owns the
-post-terminal intelligent title. `SessionRecoveryRestorer` reconstructs queued,
+the executor's own ownership check, and its `SessionTitleRefresher` starts and
+owns the admission-time intelligent title on the admitted turn's first stream
+signal (deferred off stream delivery; none for a resumed turn or an already-final
+title), and that title runs concurrently with the turn and is never awaited by
+it. The refresher shares the in-flight guard and attempt budget with
+`TitleService.recoverPendingTitles`, which skips only live-owned `running` or
+`resuming` work. `SessionRecoveryRestorer` reconstructs queued,
 waiting, blocked, and interrupted work after daemon startup. Shared request and
 route helpers remain stateless so collaborators do not depend back on the
 orchestrator.
@@ -60,6 +77,79 @@ is no provider-in-flight marker, executing tool, completed result, or deferred
 result. The repair is persisted as `initial_model_request` with an audit marker.
 Every other missing or unknown checkpoint remains ambiguous and controllably
 blocked. A failed resume publishes no `final_answer`.
+
+Before rebuilding suspended runs, startup preserves an old-schema `blocked`
+work item that persists behind a terminal provider notice instead of
+reconciling it into a failed turn: the blocked owner, its notice, and its
+queued FIFO messages remain intact, so Retry or a new message decides the
+parked request. Ambiguous checkpoints and interactive waits remain untouched.
+
+A terminal provider failure parks the request: it is never treated as a
+closed turn. The recovery service publishes the `blocked` or `fatal` notice, the
+owned work item becomes `blocked`, and the suspended run stays resumable. No
+`failed_turn` row is written. A terminal failure with no owned automatic
+attempt is always parked blocked, with no deadline and no `waiting` state. One
+Retry rule applies to live events, hydration, and the persisted fallback:
+Retry is offered while the request is parked, and absent while an automatic
+attempt is scheduled. A new message while parked replaces the failed request:
+inside the per-session serialization chain, one SQLite transaction writes the
+new message's queued row, cancels exactly the parked work item, commits the
+prepared tool terminals, deletes the notice and suspended checkpoints, and
+recomputes the execution snapshot. Memory and events (suspended run, notice,
+tool terminals, stopped acknowledgement, FIFO entry) change only after that
+commit, and the new turn then starts immediately carrying both the failed user
+message and the new one. A failed transaction changes nothing and reports the
+message as not accepted, exactly like a storage failure. Completed tool results
+and the partial streamed answer of the failed turn stay in history as an
+interrupted turn keeps them. A crash after the commit leaves only the queued
+row, which startup recovery claims and drains; a transient claim failure at
+startup re-drives that same head with the bounded claim retry the running queue
+uses, keeping the row in its FIFO place, and only an exhausted retry leaves it
+for recovery.
+A crash before it leaves the parked owner
+and notice intact. A waiting request keeps its wake-and-resume semantics
+instead of being replaced, and Retry without a new message resumes the parked
+request. A daemon restart preserves the parked owner and notice.
+
+A deterministic local runner failure (image capability, history projection,
+thinking-wire rejection, storage full) throws `RuntimeTurnFailed` instead and
+closes the turn. `FailedTurnCloser` validates the exact work/run ownership,
+closes interrupted or unrecorded tools with neutral unknown-outcome terminal
+results through the shared `InterruptedToolResolver`, and commits through
+`FailedTurnCommitRepository` in one SQLite transaction: transition the work
+item to `cancelled`, delete that session's recovery-notice row, persist one
+display-only assistant `failed_turn` row
+(`metadata.display_kind = failed_turn`), and recompute the execution snapshot.
+Publication order is notice cleared, authoritative idle execution snapshot,
+canonical `failed_turn`, then FIFO drain. The closed turn registers no
+suspended run and emits no `final_answer`. A new message is admitted
+immediately before and after daemon restart; manual Retry remains available on
+the `failed_turn` row and is a new turn through
+latest-root `session.turn_replay` with the `require_latest_root` precondition;
+the daemon revalidates latest-root on initial, post-idle, and revision-retry
+admission and rejects a stale card as `not_latest_turn` without Stop or
+mutation, leaving ordinary earlier-message replay unchanged. Classification changes only the primary
+action and whether automatic retries run, never Retry visibility, and Change
+provider keeps each class's existing `uiActions` behavior and order. The
+display-only row is stripped from
+provider history, compaction, terminal classification, fork terminality,
+search, and replay-root selection, and soft rewind supersedes it with the
+replaced tail.
+
+If the failed-turn closure transaction itself fails, SQLite rolls back every
+row (tool terminals, notice deletion, history row, work state, snapshot). The
+runtime never pretends the `failed_turn` marker committed: it emits a complete
+assistant error response with metadata `error_code = failed_turn_pending_close`,
+`pending_close = true`, and `storage_full = true` when the SQLite/OS failure is
+a full disk, while retaining the consumed failure and exact owner in memory.
+Before admitting or queuing any later send, the orchestrator retries the
+owner-checked close against the still-intact durable owner. If storage is still
+unavailable it rejects the new send with the same typed error and queues
+nothing; once storage recovers the close commits (published in the normal
+notice-cleared, snapshot, `failed_turn`, FIFO order), and the new send proceeds.
+Because rollback leaves the durable owner and settled checkpoint untouched, a
+daemon restart recovers that intact owner through normal startup recovery
+instead of inventing a committed failure row.
 
 ## Controlled Daemon Restart
 

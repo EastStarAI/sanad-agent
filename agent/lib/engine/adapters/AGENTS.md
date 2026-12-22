@@ -4,6 +4,7 @@
 This contract applies to `agent/lib/engine/adapters/`.
 
 ## Adapter Boundary
+- Leaked textual tool-call classification and stream staging live in one shared adapter owner (`tool_call_leak.dart`) consumed by both Responses and Chat routes; route glue only feeds visible text and the final wire call list. A no-tool leaked response clears visible content, marks the response incomplete with the shared leak cause, and drops provider message items so the leaked text is never replayed; fenced, inline, and clearly quoted mentions are ordinary content, and only structured wire calls are executable.
 - Every adapter implements sync, stream, available-model, tools, model override, and immutable request-options contracts without retaining session state.
 - Wrappers forward the exact request-options object and must not drop session, request, provider, model, or thinking context.
 - Keep provider-specific endpoint, header, request, stream, and normalization behavior inside the adapter/codec/policy owner.
@@ -37,6 +38,7 @@ This contract applies to `agent/lib/engine/adapters/`.
 
 ## Rich Tool-Result Translation
 - Rich tool results are validated and mapped from canonical ordered blocks by the shared provider-neutral wire codec; adapters must not read paths, process image bytes, or mutate canonical messages.
+- Verified user attachments are prepared through the shared `ImagePreparation` owner using the runner-owned `ImagePreparationContext` carried by `LLMRequestOptions`; adapters consume only immutable `PreparedImage` material (normalized MIME with its bytes) and never decode, resize, re-encode, or rebuild base64/data URIs. Standalone adapters construct and dispose a call-local context after body assembly.
 - Codex Responses emits ordered `input_text`/`input_image` function outputs, preserves `call_id`, and maps canonical `original` detail to wire `high`.
 - Anthropic emits nested text/image `tool_result` content, preserves `tool_use_id`, omits detail, and emits `is_error: true` only for typed failures. Legacy text-only output remains a wire string.
 - Native tool-result media capability is a closed protocol declaration: Responses and Anthropic opt into `imageToolResults`; transparent wrappers delegate exactly and fixtures choose explicitly. OpenAI-compatible Chat and native Ollama retain scalar tool content but may project images as outbound-only user context after a complete, correctly paired tool-result batch using the immutable admitted model capability. Ollama uses ordered native `images` arrays and native tool names; direct user attachments use the same verified attachment reader. Incomplete, orphaned, duplicate or mismatched image-bearing tool batches fail before HTTP dispatch. Never infer image capability from model names or provider failures.

@@ -5,6 +5,8 @@ import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_state.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_setup_header.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 /// Form for a custom or local LLM endpoint (base URL + model + optional key).
 class CustomEndpointForm extends StatefulWidget {
@@ -48,6 +50,7 @@ class _CustomEndpointFormState extends State<CustomEndpointForm> {
       builder: (context, state) {
         final provider = state.selectedProvider;
         final saving = state.status == ProviderSetupStatus.saving;
+        final l10n = AppLocalizations.of(context)!;
         if (_baseUrlController.text.isEmpty && provider?.defaultBaseUrl != null) {
           _baseUrlController.text = provider!.defaultBaseUrl!;
         }
@@ -55,26 +58,33 @@ class _CustomEndpointFormState extends State<CustomEndpointForm> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             ProviderSetupHeader(
-              title: provider?.displayName ?? 'Custom Endpoint',
-              subtitle: 'Connect to a local or self-hosted LLM endpoint.',
+              title: provider?.displayName ?? l10n.providerSetupCustomEndpointFallback,
+              subtitle: l10n.providerSetupCustomEndpointSubtitle,
               icon: Icons.dns_outlined,
             ),
             const SizedBox(height: 20),
             DropdownButtonFormField<String>(
               initialValue: _protocol,
-              decoration: const InputDecoration(
-                labelText: 'Protocol',
-                border: OutlineInputBorder(),
-                prefixIcon: Icon(Icons.alt_route),
+              isExpanded: true,
+              decoration: InputDecoration(
+                labelText: l10n.providerSetupProtocol,
+                border: const OutlineInputBorder(),
+                prefixIcon: const Icon(Icons.alt_route),
               ),
-              items: const [
+              items: [
                 DropdownMenuItem(
                   value: 'openai_compatible',
-                  child: Text('OpenAI API Compatible'),
+                  child: Text(
+                    l10n.providerSetupProtocolOpenAi,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
                 DropdownMenuItem(
                   value: 'anthropic_compatible',
-                  child: Text('Anthropic API Compatible'),
+                  child: Text(
+                    l10n.providerSetupProtocolAnthropic,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               ],
               onChanged: saving
@@ -87,30 +97,33 @@ class _CustomEndpointFormState extends State<CustomEndpointForm> {
             ),
             const SizedBox(height: 14),
             TextField(
+              cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
               controller: _baseUrlController,
-              decoration: const InputDecoration(
-                labelText: 'Base URL',
-                hintText: 'http://localhost:11434/v1',
-                border: OutlineInputBorder(),
-                prefixIcon: Icon(Icons.link),
+              decoration: InputDecoration(
+                labelText: l10n.providerSetupBaseUrl,
+                hintText: l10n.providerSetupBaseUrlHint,
+                border: const OutlineInputBorder(),
+                prefixIcon: const Icon(Icons.link),
               ),
             ),
             const SizedBox(height: 14),
             TextField(
+              cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
               controller: _modelController,
-              decoration: const InputDecoration(
-                labelText: 'Model name',
-                hintText: 'llama3.1',
-                border: OutlineInputBorder(),
-                prefixIcon: Icon(Icons.memory),
+              decoration: InputDecoration(
+                labelText: l10n.providerSetupModelName,
+                hintText: l10n.providerSetupModelNameHint,
+                border: const OutlineInputBorder(),
+                prefixIcon: const Icon(Icons.memory),
               ),
             ),
             const SizedBox(height: 14),
             TextField(
+              cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
               controller: _keyController,
               obscureText: _obscure,
               decoration: InputDecoration(
-                labelText: 'API Key (optional)',
+                labelText: l10n.providerSetupApiKeyOptional,
                 border: const OutlineInputBorder(),
                 prefixIcon: const Icon(Icons.vpn_key_outlined),
                 suffixIcon: IconButton(
@@ -131,7 +144,7 @@ class _CustomEndpointFormState extends State<CustomEndpointForm> {
               children: [
                 TextButton(
                   onPressed: saving ? null : () => context.read<ProviderSetupCubit>().backToPicker(),
-                  child: const Text('Back'),
+                  child: Text(l10n.providerSetupBack),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
@@ -143,7 +156,11 @@ class _CustomEndpointFormState extends State<CustomEndpointForm> {
                             child: AppProgressIndicator(strokeWidth: 2),
                           )
                         : const Icon(Icons.save_outlined),
-                    label: Text(saving ? 'Saving...' : 'Save & continue'),
+                    label: Text(
+                      saving
+                          ? l10n.providerSetupSaving
+                          : l10n.providerSetupSaveAndContinue,
+                    ),
                     onPressed: saving ? null : _submit,
                   ),
                 ),

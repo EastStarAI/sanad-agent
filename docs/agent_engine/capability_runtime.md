@@ -92,6 +92,61 @@ checkpoint path of `system_ask_user` through `InteractiveUserInput`),
 names after an explicit approval. The model receives names and an outcome,
 never a value, and uses a stored name only through `shell_execute` `secrets`.
 
+## Deferred Tool Discovery
+
+The per-turn tool payload is bounded by deferring the tools a turn does not need
+up front. Deferral is decided by tool source: `mcp_server` (connector) and
+`plugin` tools are deferred, and every other tool — workspace file operations,
+shell, web, image, secrets, schedules, memory, skills, platform tools, and the
+discovery bridges themselves — stays in the payload. A turn therefore transmits
+the core set plus three bridges, however many connectors are configured.
+
+The three cooperating bridges are model-visible tools:
+
+- `tool_search` finds deferred tools by keyword, or by a full namespaced name
+  such as `mcp__github__create_issue`. It returns names, owner, category, and a
+  short purpose, never schemas.
+- `tool_describe` returns one tool's JSON schema and purpose, which is what the
+  model needs to build a valid call.
+- `tool_call` executes one deferred tool with an arguments object shaped by that
+  schema and returns the tool's real typed result.
+
+Search without describe is inert, and describe without call cannot run
+anything, so the three exist together and no subset is sufficient.
+
+Retrieval ranks candidates and admits a result only when the query's most
+selective (rarest) token matches. A query about something no connector provides
+has no matching token and admits nothing; a query that mixes one rare word with
+common ones returns the rare word's tools instead of every tool the common words
+touch. Results are capped at eight by default and twenty-five at most, and the
+catalog is name sorted, so identical input always produces byte-identical output.
+
+The model is told what exists before it searches. `tool_search`'s description
+carries a listing of the deferred tools — name sorted, bounded at forty entries
+and 1,200 characters with one `+N more` marker — so a deferred tool is never
+undiscoverable while the payload stays bounded. The listing is read when the
+bridge registers, after the turn's connector specs, so it names exactly what
+that turn withheld.
+
+A model that emits a deferred tool's own name is routed through `tool_call`
+instead of failing lookup: the executor resolves every call through the registry
+and rewrites a deferrable target into the bridge arguments. The bridge then runs
+the target's own `executeResult` with the caller's `ToolContext` unchanged
+(tool-call identity, cancellation, image support) and catches nothing, so schema
+checks, `PermissionManager` approval, suspension for a prompt, and typed results
+are the direct-call path rather than a parallel copy of it. A refusal or a
+connector that vanished between turns fails the same way it does on a direct
+call. Unknown, unavailable, non-deferrable, and reserved targets fail closed with
+a typed error before the target is touched.
+
+`tool_search`, `tool_describe`, and `tool_call` are reserved names. Registration
+refuses any connector, plugin, or skill tool that claims one, and refuses a
+bridge that declares a different name than it registers, because a tool that
+answered to `tool_call` would receive the arguments of every deferred call. The
+two lookups are parallel safe; `tool_call` is not, because the wrapped tool's own
+concurrency is unknown. A bridge call is restart-replay safe only when the
+wrapped tool is, which the executor takes from the model-emitted target name.
+
 ## Tool Output Budgets
 
 The engine tool-execution boundary applies a provider-neutral output guard after
@@ -150,7 +205,11 @@ compressed Dart data and compiled into the single Agent executable. On first
 run, or after the compiled bundle revision changes, the daemon reconciles those
 packages into `<SANAD_HOME>/skills/`. An unchanged start reads only the small
 managed-state revision and does not walk or hash skill directories. The bundle
-currently carries `skill-creator`, `find-skills`, and `agent-browser`.
+currently carries `skill-creator`, `find-skills`, `agent-browser`,
+`sanad-orchestrator`, `sanad-planner`, `sanad-delegate`, `delegate-task-supervisor`,
+and `sanad-setup`. A manifest skill may declare an `exclude` list (for example the
+supervisor's `test` and `evals` folders) so its own test fixtures stay out of the
+compiled bundle.
 
 The lifecycle manager records the origin hash it installed. It updates or
 removes only content that still matches that origin, preserves collisions and
@@ -174,6 +233,13 @@ availability.
 product bundle lifecycle. `add` fetches a public GitHub repository as a
 `.tar.gz` over HTTPS (no `git` binary and no credentials) or reads a local
 directory, then discovers either a root `SKILL.md` or `skills/<name>/SKILL.md`.
+When `--sub-path` is given with a pinned commit (`--ref` as a 40-character
+commit SHA), `add` fetches only that subtree from that commit instead (directory
+listings through the GitHub contents API and file bytes through
+raw.githubusercontent.com), so the whole repository archive is not downloaded;
+installs without `--sub-path` and non-commit refs keep the archive path. Scoped
+fetches apply the same safe-path validation, entry count, and extracted-byte
+bounds as archive installs.
 
 The installer writes `<SANAD_HOME>/skills/<name>`. Passing the shared
 `--workspace <path|name>` option instead targets `<workspace>/.sanad/skills/<name>`,
@@ -213,6 +279,62 @@ relative paths, and undeclared hosts remain blocked. Rules that are not host-sco
 (credential paths, destructive filesystem commands, chmod 777, instruction overrides,
 secret harvesting) are never suppressed. Packages passing solely through declared host
 allowances record the distinct verdict `allowed` and their declared host list in provenance.
+
+### External least-effort skill manifest
+
+`agent/external_skills.json` is the tracked source of external skills that roles
+load from Home instead of bundling. Each entry records `id`, `source`
+(`owner/repo`), `tag`, `commit`, `sub_path`, `license`, `license_file` (one
+repository-root legal file or a list of them), `recipe`
+(the link to this section), and the `roles` list that loads the skill.
+
+Install one entry on a machine with the existing installer:
+
+1. Read the values from the entry and confirm the tag resolves to the recorded
+   commit: `git ls-remote https://github.com/<owner>/<repo> 'refs/tags/<tag>^{}'`
+   (or the tag ref itself for a lightweight tag) equals `commit`.
+2. Run `sanad skills add <source> --skill <id> --ref <commit> --sub-path <sub_path>`
+   and pass one `--license-file <path>` for every path declared by the entry's
+   `license_file` (a single string or a list), with no `--force` and no
+   `--allow-flagged`. With a pinned commit and `--sub-path`, the installer
+   fetches only that subtree (see "Third-party skill installs" above) instead
+   of the whole repository archive. Pass `--home <dir>` when the entry must
+   stay in project-local untracked storage instead of the user's Sanad Home
+   (Graphify uses `<sanad root>/refrence_projects/.tools/graphify-home`).
+3. The installer fetches every declared `--license-file` from the same pinned
+   commit and keeps it beside the installed skill directory as
+   `<SANAD_HOME>/skills/<id>.<file>` (for example `ponytail.LICENSE`,
+   `graphify.NOTICE`), never inside it, so the installed skill digest stays
+   unchanged for `update`. No manual copy is needed.
+
+The installed provenance in `.sanad-skills.json` records the source, the commit
+as `ref`, the sub-path, the declared `license_files`, and the scanner verdict.
+The upstream skill is never edited or copied into the repository.
+
+The local test queue keeps the integration branch's code graph current with
+that same pinned tool: after a green landing advances its target checkout, it
+persists the green result first and refreshes `graphify-out/` in the checkout
+the successful fast-forward advanced (code only, one rebuild at a time, bounded
+and best-effort, verifying the checkout identity and artifact tree under the
+lock and the exact-commit `built_at_commit` stamp after) so task worktrees cut
+from the head reuse an exact-commit graph. The queue never installs the tool; a
+missing prerequisite is a warning.
+[docs/qa_maintenance/local_test_queue_qa.md](../qa_maintenance/local_test_queue_qa.md)
+owns the verification matrix.
+
+### Repository skill roles manifest
+
+`agent/skill_roles.json` is the tracked record of which roles load each repository
+skill (D35). It uses the same manifest-entry shape as `agent/external_skills.json`:
+`schema_version: 1` and a `skills` list with one entry per `.agents/skills/<id>`
+folder, each recording `id`, `source` (`.agents/skills/<id>`), and the `roles`
+list agreed with the owner. A repository skill folder always has exactly one
+entry; a skill no role loads is removed rather than kept unrecorded.
+`agent/bundled_skills.json` remains product-only and carries no `roles` field,
+because bundled skills are end-user product features. The coordinator's roles
+table lists every skill of each role, each brief carries that role's load-first
+block taken from the table, and the supervisor refuses a brief without it while
+checking the table against these records (D59).
 
 ## Platform Tools
 

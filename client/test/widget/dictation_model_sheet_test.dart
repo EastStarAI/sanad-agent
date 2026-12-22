@@ -9,6 +9,7 @@ import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubi
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_state.dart';
 import 'package:sanad_client/features/dictation/presentation/widgets/dictation_model_sheet.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 
 import '../helpers/dictation_fakes.dart';
 import '../helpers/pump_app.dart';
@@ -118,6 +119,62 @@ void main() {
     )!;
   }
 
+  testWidgets('showing the sheet drops the composer IME on mobile and never restores it on close',
+      (tester) async {
+    AppPlatform.overrideIsDesktop = false;
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() {
+      AppPlatform.overrideIsDesktop = null;
+      AppPlatform.overrideIsMobile = null;
+    });
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    addTearDown(tester.view.resetViewInsets);
+    final probeFocus = FocusNode();
+    addTearDown(probeFocus.dispose);
+
+    await pumpTestApp(
+      tester,
+      child: BlocProvider<DictationCubit>.value(
+        value: cubit,
+        child: Builder(
+          builder: (context) => Column(
+            children: [
+              TextField(key: const Key('probe_input'), focusNode: probeFocus),
+              TextButton(
+                key: const Key('open_dictation_sheet'),
+                onPressed: () => DictationModelSheet.show(context, device: device),
+                child: const Text('open'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    await tester.tap(find.byKey(const Key('probe_input')));
+    await tester.pump();
+    expect(probeFocus.hasFocus, isTrue);
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+
+    await tester.tap(find.byKey(const Key('open_dictation_sheet')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('dictation_model_sheet')), findsOneWidget);
+    expect(probeFocus.hasFocus, isFalse, reason: 'the mobile sheet dismisses the composer IME');
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+
+    await tester.tap(find.byKey(const Key('dictation_sheet_close')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('dictation_model_sheet')), findsNothing);
+    expect(probeFocus.hasFocus, isFalse, reason: 'closing the sheet never restores the keyboard');
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+
+    await tester.tap(find.byKey(const Key('probe_input')));
+    await tester.pump();
+    expect(probeFocus.hasFocus, isTrue);
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+  });
+
   testWidgets('a supported device missing its runtime offers the repair',
       (tester) async {
     cubit.show(
@@ -152,6 +209,62 @@ void main() {
 
     expect(find.byKey(const Key('dictation_prepare_runtime')), findsNothing);
     expect(find.byType(CircularProgressIndicator), findsWidgets);
+  });
+
+  testWidgets('a failed preparation keeps the repair and names what happened',
+      (tester) async {
+    cubit.show(
+      const DictationModelStatus(
+        readinessReason: 'native_runtime_prepare_failed',
+        isPlatformSupported: true,
+      ),
+    );
+
+    final l10n = await pumpSheet(tester);
+
+    expect(
+      find.textContaining(l10n.dictationRuntimePrepareFailed),
+      findsOneWidget,
+      reason: 'the press ran and failed; silence is the dead end this prevents',
+    );
+    final button = find.byKey(const Key('dictation_prepare_runtime'));
+    expect(button, findsOneWidget);
+
+    await tester.tap(button);
+    await tester.pump();
+
+    expect(cubit.preparedFor, ['agent-1']);
+  });
+
+  testWidgets('a preparing runtime refreshes itself until the attempt settles',
+      (tester) async {
+    cubit.show(
+      const DictationModelStatus(
+        readinessReason: 'native_runtime_preparing',
+        isPlatformSupported: true,
+      ),
+    );
+
+    await pumpSheet(tester);
+    final opening = cubit.refreshes;
+
+    // A preparation runs in a detached child that cannot push, so the surface
+    // that started it owns the cadence.
+    await tester.pump(const Duration(seconds: 2));
+    expect(cubit.refreshes, opening + 1);
+
+    // The verdict arrived: polling must stop instead of outliving the attempt.
+    cubit.show(
+      const DictationModelStatus(
+        readinessReason: 'native_runtime_prepare_failed',
+        isPlatformSupported: true,
+      ),
+    );
+    await tester.pump();
+    final settled = cubit.refreshes;
+
+    await tester.pump(const Duration(seconds: 4));
+    expect(cubit.refreshes, settled);
   });
 
   testWidgets('an unsupported platform shows a localized reason, no repair',

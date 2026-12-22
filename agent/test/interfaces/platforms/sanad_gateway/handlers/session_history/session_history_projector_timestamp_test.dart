@@ -1,0 +1,229 @@
+import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/core/models/tool_call.dart';
+import 'package:sanad_agent/evolution/compaction/model_context_projection.dart';
+import 'package:sanad_agent/evolution/db/session_message_repository.dart';
+import 'package:sanad_agent/evolution/models/session_route_transition.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/session_history/history_row_placement.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/session_history/session_history_projector.dart';
+import 'package:test/test.dart';
+
+OriginatingToolCallContext? _noToolOrigin(
+  String sessionId, {
+  required String toolCallId,
+  String? turnId,
+}) => null;
+
+void expectUtcWireInstant(Object? value, {DateTime? expectedUtc}) {
+  expect(value, isA<String>(), reason: 'wire instant must be an ISO string');
+  final text = value as String;
+  expect(text, endsWith('Z'), reason: 'wire instant must end in UTC Z: $text');
+  final parsed = DateTime.parse(text);
+  expect(parsed.isUtc, isTrue);
+  if (expectedUtc != null) {
+    expect(parsed, expectedUtc.toUtc());
+  }
+}
+
+void main() {
+  group('SessionHistoryProjector wire instants', () {
+    test('synthetic and metadata instants are UTC with Z', () {
+      const projector = SessionHistoryProjector(
+        toolCallOriginLookup: _noToolOrigin,
+      );
+      final baseTime = DateTime(2026, 11, 13, 14, 50, 20);
+      final receivedLocal = DateTime(2026, 11, 13, 14, 51, 0);
+      final startedLocal = DateTime(2026, 11, 13, 14, 51, 1);
+      final terminalLocal = DateTime(2026, 11, 13, 14, 51, 6);
+      final receivedNaive = receivedLocal.toIso8601String();
+      expect(receivedNaive, isNot(endsWith('Z')));
+
+      final projection = projector.project(
+        sessionId: 'session-1',
+        persistedMessages: [
+          PersistedMessage(
+            rowId: 1,
+            message: Message(
+              role: MessageRole.user,
+              content: 'Hello',
+              metadata: {'received_at': receivedNaive},
+            ),
+          ),
+          PersistedMessage(
+            rowId: 2,
+            message: Message(
+              role: MessageRole.assistant,
+              content: 'Planning',
+              toolCalls: [
+                ToolCall(id: 'call-1', name: 'shell_execute', arguments: {}),
+              ],
+              metadata: {'run_id': 'run-1', 'model_step_id': 'step-1'},
+            ),
+          ),
+          PersistedMessage(
+            rowId: 3,
+            message: Message(
+              role: MessageRole.tool,
+              content: 'ok',
+              toolCallId: 'call-1',
+              metadata: {
+                'started_at': startedLocal.toIso8601String(),
+                'terminal_at': terminalLocal.toIso8601String(),
+                'runtime_ms': 5000,
+                'run_id': 'run-1',
+                'model_step_id': 'step-1',
+                'steer_messages': [
+                  {
+                    'text': 'steer text',
+                    'received_at': receivedNaive,
+                    'message_id': 'steer-message-1',
+                    'turn_id': 'turn-1',
+                    'request_id': 'request-1',
+                  },
+                ],
+              },
+            ),
+          ),
+          PersistedMessage(
+            rowId: 4,
+            message: Message(
+              role: MessageRole.assistant,
+              content: 'Done',
+              metadata: {'run_id': 'run-1', 'model_step_id': 'step-1'},
+            ),
+          ),
+        ],
+        followingMessage: null,
+        baseTime: baseTime,
+        sessionMetadata: null,
+        activeContinuation: const {},
+      );
+
+      final rows = projection.messages;
+      expect(rows, isNotEmpty);
+      for (final row in rows) {
+        expectUtcWireInstant(row['created_at']);
+        for (final key in const ['started_at', 'terminal_at']) {
+          if (row[key] != null) {
+            expectUtcWireInstant(row[key]);
+          }
+        }
+        final metadata = row['metadata'];
+        if (metadata is Map && metadata['received_at'] != null) {
+          expectUtcWireInstant(metadata['received_at']);
+        }
+      }
+
+      final rootUser = rows.firstWhere(
+        (row) => row['type'] == 'user_message' && row['input_kind'] != 'steer',
+      );
+      expectUtcWireInstant(
+        rootUser['created_at'],
+        expectedUtc: receivedLocal.toUtc(),
+      );
+
+      final toolUse = rows.firstWhere((row) => row['type'] == 'tool_use');
+      expectUtcWireInstant(
+        toolUse['started_at'],
+        expectedUtc: startedLocal.toUtc(),
+      );
+      expectUtcWireInstant(
+        toolUse['terminal_at'],
+        expectedUtc: terminalLocal.toUtc(),
+      );
+      expectUtcWireInstant(
+        toolUse['created_at'],
+        expectedUtc: startedLocal.toUtc(),
+      );
+
+      final toolResult = rows.firstWhere((row) => row['type'] == 'tool_result');
+      expectUtcWireInstant(
+        toolResult['started_at'],
+        expectedUtc: startedLocal.toUtc(),
+      );
+      expectUtcWireInstant(
+        toolResult['terminal_at'],
+        expectedUtc: terminalLocal.toUtc(),
+      );
+      expectUtcWireInstant(
+        toolResult['created_at'],
+        expectedUtc: terminalLocal.toUtc(),
+      );
+      expect(toolResult['runtime_ms'], 5000);
+
+      final thought = rows.firstWhere((row) => row['type'] == 'thought');
+      expectUtcWireInstant(
+        thought['created_at'],
+        expectedUtc: baseTime.add(const Duration(seconds: 2)).toUtc(),
+      );
+
+      final finalAnswer = rows.firstWhere(
+        (row) => row['type'] == 'final_answer',
+      );
+      expectUtcWireInstant(finalAnswer['created_at']);
+
+      final steer = rows.firstWhere(
+        (row) => row['type'] == 'user_message' && row['input_kind'] == 'steer',
+      );
+      expectUtcWireInstant(
+        steer['created_at'],
+        expectedUtc: receivedLocal.toUtc(),
+      );
+      final steerMetadata = steer['metadata'] as Map;
+      expectUtcWireInstant(
+        steerMetadata['received_at'],
+        expectedUtc: receivedLocal.toUtc(),
+      );
+    });
+
+    test('synthetic baseTime rows stay UTC with Z for a local baseTime', () {
+      const projector = SessionHistoryProjector(
+        toolCallOriginLookup: _noToolOrigin,
+      );
+      final baseTime = DateTime(2026, 11, 13, 14, 50, 20);
+
+      final projection = projector.project(
+        sessionId: 'session-1',
+        persistedMessages: [
+          PersistedMessage(
+            rowId: 1,
+            message: Message(role: MessageRole.user, content: 'Hello'),
+          ),
+          PersistedMessage(
+            rowId: 2,
+            message: Message(role: MessageRole.assistant, content: 'Done'),
+          ),
+        ],
+        followingMessage: null,
+        baseTime: baseTime,
+        sessionMetadata: null,
+        activeContinuation: const {},
+      );
+
+      for (final row in projection.messages) {
+        expectUtcWireInstant(row['created_at']);
+      }
+    });
+  });
+
+  group('History row placement wire instants', () {
+    test('route transition row encodes a local createdAt as UTC with Z', () {
+      final local = DateTime(2026, 11, 13, 14, 50, 20);
+      final row = routeTransitionHistoryRow(
+        SessionRouteTransition(
+          sessionId: 'session-1',
+          routeRevision: 2,
+          eventId: 'event-1',
+          source: SessionRouteSource.autoFailover,
+          previousProviderInstanceId: 'provider-1',
+          providerInstanceId: 'provider-2',
+          model: 'model-2',
+          reason: 'rate_limit',
+          requestId: 'request-1',
+          createdAt: local,
+        ),
+      );
+
+      expectUtcWireInstant(row['created_at'], expectedUtc: local.toUtc());
+    });
+  });
+}

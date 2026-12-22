@@ -7,7 +7,7 @@ import 'package:sanad_client/features/conversations/domain/conversation_client.d
 
 import '../../devices/data/device_connection_coordinator.dart';
 
-class ConversationClientRegistryImpl implements ManagedConversationClientRegistry {
+class ConversationClientRegistryImpl implements ManagedConversationClientRegistry, ConversationClientLookupSource {
   final DeviceConnectionCoordinator _connectionCoordinator;
   final DeviceCapabilitiesStore _capabilitiesStore;
   final Map<String, SocketConversationClient> _clientsByAgentId = {};
@@ -18,6 +18,13 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
   final Map<String, Timer> _localFallbackTimers = {};
   final Duration localReconnectGracePeriod;
   StreamSubscription? _connectionSubscription;
+  final StreamController<DeviceConfig> _resynchronizationsController = StreamController<DeviceConfig>.broadcast();
+
+  @override
+  Stream<DeviceConfig> get resynchronizations => _resynchronizationsController.stream;
+
+  @override
+  ConversationClient? existingConversationClientForAgentId(String agentId) => _clientsByAgentId[agentId];
 
   ConversationClientRegistryImpl(
     this._connectionCoordinator,
@@ -57,6 +64,7 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
   }
 
   void _synchronize(SocketConversationClient client) {
+    _notifyResynchronized(client);
     unawaited(
       client.synchronizeAfterReconnect().catchError((Object error) {
         // Reconnect reconciliation is best-effort; retained snapshots
@@ -65,10 +73,16 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
     );
   }
 
+  void _notifyResynchronized(SocketConversationClient client) {
+    if (!_resynchronizationsController.isClosed) {
+      _resynchronizationsController.add(client.config);
+    }
+  }
+
   /// A device turning Online in inventory is its re-announce on the Gateway.
-  /// A re-sync started when the Client socket became ready may have raced it
-  /// and gone unanswered, so the session list and the open conversation are
-  /// synchronized again once the device can answer.
+  /// A transport-ready re-sync can have raced it, so the session list, open
+  /// history, and sections always run the recovery kernel once the device can
+  /// answer; branch-specific success is not inferred from the list reply.
   void _synchronizeOnReannounce(DeviceConfig agent) {
     final wasOnline = _lastOnlineState[agent.id];
     _lastOnlineState[agent.id] = agent.isOnline;
@@ -186,5 +200,6 @@ class ConversationClientRegistryImpl implements ManagedConversationClientRegistr
       unawaited(subscription.cancel());
     }
     clear();
+    unawaited(_resynchronizationsController.close());
   }
 }

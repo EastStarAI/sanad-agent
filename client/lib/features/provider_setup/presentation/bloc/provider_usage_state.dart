@@ -1,4 +1,5 @@
 import 'package:equatable/equatable.dart';
+import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_usage_dto.dart';
 
 /// Per-instance usage snapshot entry owned by the [ProviderUsageCubit].
@@ -82,6 +83,101 @@ class ProviderUsageEntry extends Equatable {
 
 const _unset = Object();
 
+/// Owner-cached `model.snapshot` state for one logical device.
+///
+/// Retains the full daemon snapshot alongside its derived display names so
+/// composer controls (the thinking-level control in particular) can project
+/// from one app-scoped owner instead of fetching per widget lifetime.
+class ProviderModelSnapshotState extends Equatable {
+  final ModelCacheSnapshotDto? snapshot;
+  final DateTime? fetchedAt;
+  final bool isLoading;
+  final bool hasError;
+  final bool isAuthoritative;
+
+  /// Monotonic per-device revision advanced whenever a new snapshot is
+  /// accepted (fetch or publication), so projections can apply selection once.
+  final int snapshotRevision;
+
+  /// Provider display names projected from the accepted snapshot (or the
+  /// authoritative provider-instance sync / empty-snapshot list fallback).
+  /// Lives in the same owner entry as the snapshot so names and thinking
+  /// options share one identity and invalidate together.
+  final Map<String, String> displayNames;
+
+  /// Whether [displayNames] is a setup-supplied authoritative projection (for
+  /// example after a rename or last-instance removal) rather than derived from
+  /// an accepted snapshot. Non-forced catalog ensures reuse this projection,
+  /// including an authoritative empty map, until invalidation, eviction, or a
+  /// separately admitted snapshot replaces the entry.
+  final bool hasAuthoritativeDisplayNames;
+
+  const ProviderModelSnapshotState({
+    this.snapshot,
+    this.fetchedAt,
+    this.isLoading = false,
+    this.hasError = false,
+    this.isAuthoritative = false,
+    this.snapshotRevision = 0,
+    this.displayNames = const {},
+    this.hasAuthoritativeDisplayNames = false,
+  });
+
+  /// True when this entry carries a snapshot, display-name projection
+  /// (including an authoritative empty map), or an in-flight/failed read that
+  /// a provider capability update must retire.
+  bool get hasCatalogState =>
+      snapshot != null ||
+      displayNames.isNotEmpty ||
+      hasAuthoritativeDisplayNames ||
+      isLoading ||
+      hasError;
+
+  bool isStale(Duration freshness, {DateTime? now}) {
+    final at = fetchedAt;
+    return at == null || (now ?? DateTime.now()).difference(at) > freshness;
+  }
+
+  ProviderModelSnapshotState copyWith({
+    Object? snapshot = _unset,
+    Object? fetchedAt = _unset,
+    bool? isLoading,
+    bool? hasError,
+    bool? isAuthoritative,
+    int? snapshotRevision,
+    Map<String, String>? displayNames,
+    bool? hasAuthoritativeDisplayNames,
+  }) {
+    return ProviderModelSnapshotState(
+      snapshot: snapshot == _unset
+          ? this.snapshot
+          : snapshot as ModelCacheSnapshotDto?,
+      fetchedAt: fetchedAt == _unset
+          ? this.fetchedAt
+          : fetchedAt as DateTime?,
+      isLoading: isLoading ?? this.isLoading,
+      hasError: hasError ?? this.hasError,
+      isAuthoritative: isAuthoritative ?? this.isAuthoritative,
+      snapshotRevision: snapshotRevision ?? this.snapshotRevision,
+      displayNames: displayNames ?? this.displayNames,
+      hasAuthoritativeDisplayNames:
+          hasAuthoritativeDisplayNames ?? this.hasAuthoritativeDisplayNames,
+    );
+  }
+
+  @override
+  List<Object?> get props => [
+    snapshot,
+    fetchedAt,
+    isLoading,
+    hasError,
+    isAuthoritative,
+    snapshotRevision,
+    displayNames,
+    hasAuthoritativeDisplayNames,
+  ];
+}
+
 /// Lifecycle phases for a per-instance usage entry.
 enum ProviderUsagePhase {
   /// No fetch has been issued yet.
@@ -137,20 +233,21 @@ class ProviderUsageState extends Equatable {
   /// Per-device capability support map cached from `provider.usage.support`.
   final ProviderUsageSupportState support;
 
-  /// Per-device provider display-name catalog resolved from
-  /// `model.snapshot` (fallback `provider.instances.list`), owned by the
-  /// cubit so rebuilds/remounts of consuming widgets never re-issue the
-  /// request. Key structure: `{ deviceId: { instanceId: displayName } }`.
-  final Map<String, Map<String, String>> providerDisplayNames;
+  /// Per-logical-device retained `model.snapshot` state (full snapshot plus
+  /// freshness/loading/failure/admission markers and projected display names),
+  /// keyed by canonical logical device identity so aliases of one hardware
+  /// device share it while distinct account devices stay isolated.
+  final Map<String, ProviderModelSnapshotState> modelSnapshots;
 
   const ProviderUsageState({
     this.entries = const {},
     this.support = const ProviderUsageSupportState(),
-    this.providerDisplayNames = const {},
+    this.modelSnapshots = const {},
   });
 
-  /// Display names for [deviceId], or an empty map when not yet resolved.
-  Map<String, String> displayNamesFor(String deviceId) => providerDisplayNames[deviceId] ?? const <String, String>{};
+  /// Provider display names for canonical logical device [logicalDeviceKey].
+  Map<String, String> displayNamesFor(String logicalDeviceKey) =>
+      modelSnapshots[logicalDeviceKey]?.displayNames ?? const <String, String>{};
 
   /// Whether [instanceId] has a resolved support answer (either direction) on
   /// [deviceId], i.e. the daemon has answered for it at least once.
@@ -164,15 +261,28 @@ class ProviderUsageState extends Equatable {
     return entries[deviceId]?[instanceId];
   }
 
+  /// Retained full model snapshot for logical device [deviceId], if loaded.
+  ModelCacheSnapshotDto? modelSnapshotFor(String deviceId) => modelSnapshots[deviceId]?.snapshot;
+
+  /// Retained snapshot metadata for logical device [deviceId].
+  ProviderModelSnapshotState? modelSnapshotStateFor(String deviceId) => modelSnapshots[deviceId];
+
+  bool isModelSnapshotLoading(String deviceId) => modelSnapshots[deviceId]?.isLoading ?? false;
+
+  bool hasModelSnapshotError(String deviceId) => modelSnapshots[deviceId]?.hasError ?? false;
+
+  bool isModelSnapshotAuthoritative(String deviceId) =>
+      modelSnapshots[deviceId]?.isAuthoritative ?? false;
+
   ProviderUsageState copyWith({
     Map<String, Map<String, ProviderUsageEntry>>? entries,
     ProviderUsageSupportState? support,
-    Map<String, Map<String, String>>? providerDisplayNames,
+    Map<String, ProviderModelSnapshotState>? modelSnapshots,
   }) {
     return ProviderUsageState(
       entries: entries ?? this.entries,
       support: support ?? this.support,
-      providerDisplayNames: providerDisplayNames ?? this.providerDisplayNames,
+      modelSnapshots: modelSnapshots ?? this.modelSnapshots,
     );
   }
 
@@ -216,5 +326,5 @@ class ProviderUsageState extends Equatable {
   }
 
   @override
-  List<Object?> get props => [entries, support, providerDisplayNames];
+  List<Object?> get props => [entries, support, modelSnapshots];
 }

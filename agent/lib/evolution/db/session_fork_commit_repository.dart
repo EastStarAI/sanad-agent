@@ -2,9 +2,14 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/models/message.dart';
+import '../../core/models/persisted_tool_media.dart';
+import '../../core/models/user_attachment.dart';
+import '../attachments/attachment_store.dart';
+import '../media/tool_result_media_store.dart';
 import '../models/session_state.dart';
 import 'agent_state_database.dart';
 import 'compaction_boundary_repository.dart';
+import 'compaction_rewind_supersession_repository.dart';
 import 'message_history_identity.dart';
 import 'session_fork_copy.dart';
 import 'session_history_revision_repository.dart';
@@ -45,7 +50,14 @@ enum SessionForkOutcome {
   targetNotForkable,
   sessionNotFound,
   invalidRequest,
+  mediaUnavailable,
   failed,
+}
+
+/// A fork that cannot give the child its own verified bytes must never publish a
+/// child whose copied media or attachments claim another conversation's files.
+final class _ForkMediaUnavailable implements Exception {
+  const _ForkMediaUnavailable();
 }
 
 class SessionForkCommit {
@@ -61,20 +73,32 @@ class SessionForkCommitRepository {
   final SessionRepository _sessions;
   final SessionMessageRepository _messages;
   final CompactionBoundaryRepository _compactionBoundaries;
+  final CompactionRewindSupersessionRepository _compactionSupersession;
+  final AttachmentStore? Function()? _attachmentStore;
+  final ToolResultMediaStore? Function()? _toolResultMediaStore;
 
   SessionForkCommitRepository({
     required AgentStateDatabase state,
     required SessionRepository sessions,
     required SessionMessageRepository messages,
     CompactionBoundaryRepository? compactionBoundaries,
-  })  : _state = state,
-        _sessions = sessions,
-        _messages = messages,
-        _compactionBoundaries = compactionBoundaries ??
-            CompactionBoundaryRepository(
-              state,
-              SessionHistoryRevisionRepository(state),
-            );
+    CompactionRewindSupersessionRepository? compactionSupersession,
+    AttachmentStore? Function()? attachmentStore,
+    ToolResultMediaStore? Function()? toolResultMediaStore,
+  }) : _state = state,
+       _sessions = sessions,
+       _messages = messages,
+       _attachmentStore = attachmentStore,
+       _toolResultMediaStore = toolResultMediaStore,
+       _compactionBoundaries =
+           compactionBoundaries ??
+           CompactionBoundaryRepository(
+             state,
+             SessionHistoryRevisionRepository(state),
+           ),
+       _compactionSupersession =
+           compactionSupersession ??
+           CompactionRewindSupersessionRepository(state);
 
   Database get _db => _state.db;
 
@@ -155,10 +179,10 @@ class SessionForkCommitRepository {
   }
 
   /// Compare-and-swaps [expectedHistoryRevision], revalidates the target as
-  /// the latest active root turn, soft-rewinds that tail, and inserts
+  /// the exact active replay-eligible root turn, soft-rewinds that tail, drops
+  /// terminal compaction operations at or after the target row, and inserts
   /// [replacement] in one transaction. Returns `null` when the session is
-  /// missing, the revision does not match, or the target is no longer the
-  /// latest active root.
+  /// missing, the revision does not match, or the target is no longer active.
   SoftRewindAdmissionCommit? commitSoftRewindAdmission({
     required String sessionId,
     required int expectedHistoryRevision,
@@ -179,8 +203,11 @@ class SessionForkCommitRepository {
       if (current != expectedHistoryRevision) {
         SqliteTransaction.abort(null);
       }
-      final active = _messages.getMessages(sessionId);
-      final targetIndex = _latestReplayableRootIndex(
+      final persisted = _messages.getPersistedMessages(sessionId);
+      final active = persisted
+          .map((entry) => entry.message)
+          .toList(growable: false);
+      final targetIndex = _replayTargetIndex(
         active,
         targetMessageId: targetMessageId,
         targetTurnId: targetTurnId,
@@ -189,6 +216,7 @@ class SessionForkCommitRepository {
       if (targetIndex < 0) {
         SqliteTransaction.abort(null);
       }
+      final targetRowId = persisted[targetIndex].rowId;
       final assignedReplacement = MessageHistoryIdentity.assignIdentities([
         replacement,
       ]).single;
@@ -207,6 +235,11 @@ class SessionForkCommitRepository {
         assignedReplacement,
         ...superseded,
       ]);
+      _compactionSupersession.markTerminalSupersededAtOrAfterMessageRow(
+        sessionId: sessionId,
+        targetRowId: targetRowId,
+        supersededByTurnId: replacementIdentity.turnId,
+      );
       for (final attachment in assignedReplacement.attachments) {
         _db.execute(
           '''
@@ -239,25 +272,25 @@ class SessionForkCommitRepository {
     }, immediate: true);
   }
 
-  static int _latestReplayableRootIndex(
+  static int _replayTargetIndex(
     List<Message> messages, {
     required String targetMessageId,
     required String targetTurnId,
     required String targetRequestId,
   }) {
-    final latestRootIndex = messages.lastIndexWhere(
-      MessageHistoryIdentity.isRootUser,
-    );
-    if (latestRootIndex < 0) return -1;
-    final target = messages[latestRootIndex];
-    final identity = MessageHistoryIdentity.read(target);
-    if (!identity.replayEligible ||
-        identity.messageId != targetMessageId ||
-        identity.turnId != targetTurnId ||
-        identity.requestId != targetRequestId) {
-      return -1;
+    for (var index = messages.length - 1; index >= 0; index--) {
+      final message = messages[index];
+      if (!MessageHistoryIdentity.isRootUser(message)) continue;
+      final identity = MessageHistoryIdentity.read(message);
+      if (!identity.replayEligible ||
+          identity.messageId != targetMessageId ||
+          identity.turnId != targetTurnId ||
+          identity.requestId != targetRequestId) {
+        continue;
+      }
+      return index;
     }
-    return latestRootIndex;
+    return -1;
   }
 
   /// Creates a child session and copies the active prefix through [targetTurnId]
@@ -420,28 +453,52 @@ class SessionForkCommitRepository {
             );
           }
           final rewrittenPrefix = SessionForkCopy.rewritePrefix(prefix);
-          final childRowIdBySourceRowId = <int, int>{};
-          for (var index = 0; index < rewrittenPrefix.length; index++) {
-            MessageHistoryIdentity.persist(
-              _db,
-              child.sessionId,
-              rewrittenPrefix[index],
+          final promotedAttachments = <String>[];
+          try {
+            _copyDurableMediaForFork(
+              sourceSessionId: sourceSessionId,
+              childSessionId: child.sessionId,
+              copied: rewrittenPrefix,
             );
-            childRowIdBySourceRowId[sourcePrefix[index].rowId] =
-                _db.lastInsertRowId;
+            final childRowIdBySourceRowId = <int, int>{};
+            for (var index = 0; index < rewrittenPrefix.length; index++) {
+              MessageHistoryIdentity.persist(
+                _db,
+                child.sessionId,
+                _adoptForkAttachments(
+                  childSessionId: child.sessionId,
+                  message: rewrittenPrefix[index],
+                  promotedAttachmentIds: promotedAttachments,
+                ),
+              );
+              childRowIdBySourceRowId[sourcePrefix[index].rowId] =
+                  _db.lastInsertRowId;
+            }
+            _compactionBoundaries.cloneTerminalOperationsForFork(
+              sourceSessionId: sourceSessionId,
+              childSessionId: child.sessionId,
+              childRowIdBySourceRowId: childRowIdBySourceRowId,
+              sourcePrefixEndRowId: sourcePrefix.last.rowId,
+              childHistoryRevision: child.historyRevision,
+            );
+            return SessionForkCommit(
+              outcome: SessionForkOutcome.accepted,
+              child: _sessions.getSession(child.sessionId),
+            );
+          } on Object {
+            // Rows roll back with the transaction, but promoted bytes do not:
+            // release only what this attempt created for the child.
+            _discardChildForkBytes(
+              childSessionId: child.sessionId,
+              promotedAttachmentIds: promotedAttachments,
+            );
+            rethrow;
           }
-          _compactionBoundaries.cloneTerminalOperationsForFork(
-            sourceSessionId: sourceSessionId,
-            childSessionId: child.sessionId,
-            childRowIdBySourceRowId: childRowIdBySourceRowId,
-            sourcePrefixEndRowId: sourcePrefix.last.rowId,
-            childHistoryRevision: child.historyRevision,
-          );
-          return SessionForkCommit(
-            outcome: SessionForkOutcome.accepted,
-            child: _sessions.getSession(child.sessionId),
-          );
         }, immediate: true);
+      } on _ForkMediaUnavailable {
+        return const SessionForkCommit(
+          outcome: SessionForkOutcome.mediaUnavailable,
+        );
       } on SqliteException catch (error) {
         lastError = error;
         if (_isLineageSequenceConflict(error)) {
@@ -457,6 +514,94 @@ class SessionForkCommitRepository {
       return const SessionForkCommit(outcome: SessionForkOutcome.failed);
     }
     return const SessionForkCommit(outcome: SessionForkOutcome.failed);
+  }
+
+  /// Gives the child its own copy of every durable tool image the prefix
+  /// references, or fails the fork.
+  ///
+  /// A reference whose bytes still verify must be adopted by the child. A
+  /// reference that no longer verifies is honestly unavailable legacy media and is
+  /// copied as-is. Without a store nothing can be verified or adopted, so a
+  /// reference-bearing prefix is refused instead of publishing a broken child.
+  void _copyDurableMediaForFork({
+    required String sourceSessionId,
+    required String childSessionId,
+    required List<Message> copied,
+  }) {
+    final store = _toolResultMediaStore?.call();
+    for (final message in copied) {
+      final media = PersistedToolImageMedia.readFromMetadata(message.metadata);
+      if (media.isEmpty) continue;
+      if (store == null) throw const _ForkMediaUnavailable();
+      for (final ref in media) {
+        if (store.readVerifiedSync(sessionId: sourceSessionId, media: ref) ==
+            null) {
+          continue;
+        }
+        final adopted = store.copyForForkSync(
+          sourceSessionId: sourceSessionId,
+          targetSessionId: childSessionId,
+          media: ref,
+        );
+        if (!adopted) throw const _ForkMediaUnavailable();
+      }
+    }
+  }
+
+  /// Rewrites copied user attachments to child-owned payloads.
+  ///
+  /// An attachment still marked available must be adopted by the child or the
+  /// fork fails; one already recorded unavailable stays unavailable and promises
+  /// no restoration.
+  Message _adoptForkAttachments({
+    required String childSessionId,
+    required Message message,
+    required List<String> promotedAttachmentIds,
+  }) {
+    if (message.attachments.isEmpty) return message;
+    final store = _attachmentStore?.call();
+    final messageId = MessageHistoryIdentity.read(message).messageId;
+    final adopted = <UserAttachment>[];
+    for (final attachment in message.attachments) {
+      if (attachment.status == UserAttachmentStatus.unavailable) {
+        adopted.add(attachment);
+        continue;
+      }
+      if (store == null || messageId.isEmpty) {
+        throw const _ForkMediaUnavailable();
+      }
+      final copy = store.adoptForForkSync(
+        sessionId: childSessionId,
+        messageId: messageId,
+        attachment: attachment,
+      );
+      if (copy == null) throw const _ForkMediaUnavailable();
+      promotedAttachmentIds.add(copy.id);
+      adopted.add(copy);
+    }
+    return message.copyWith(attachments: adopted);
+  }
+
+  /// Releases only the files this attempt promoted for the child; database rows
+  /// were already rolled back with the transaction.
+  void _discardChildForkBytes({
+    required String childSessionId,
+    required List<String> promotedAttachmentIds,
+  }) {
+    try {
+      _toolResultMediaStore?.call()?.deleteSessionSync(childSessionId);
+    } on Object {
+      // A refused cleanup leaves unreferenced bytes; nothing is published.
+    }
+    final store = _attachmentStore?.call();
+    if (store == null) return;
+    for (final id in promotedAttachmentIds) {
+      try {
+        store.discardPromotedForForkSync(id);
+      } on Object {
+        // Same: a later orphan sweep removes an undelivered payload.
+      }
+    }
   }
 
   int _nextForkSequence(String lineageId) {

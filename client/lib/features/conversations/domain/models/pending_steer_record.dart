@@ -28,6 +28,9 @@ class PendingSteerRecord extends Equatable {
   final String? anchorMessageId;
   final String? anchorToolCallId;
   final int? historyRevision;
+  final String? deliveryMode;
+  final String? sendNowRequestId;
+  final List<Map<String, dynamic>> attachments;
 
   const PendingSteerRecord({
     required this.sessionId,
@@ -44,6 +47,9 @@ class PendingSteerRecord extends Equatable {
     this.anchorMessageId,
     this.anchorToolCallId,
     this.historyRevision,
+    this.deliveryMode,
+    this.sendNowRequestId,
+    this.attachments = const [],
   });
 
   factory PendingSteerRecord.fromJson(Map<String, dynamic> json) {
@@ -73,7 +79,50 @@ class PendingSteerRecord extends Equatable {
       anchorMessageId: _optionalId(json['anchor_message_id']),
       anchorToolCallId: _optionalId(json['anchor_tool_call_id']),
       historyRevision: json['history_revision'] == null ? null : _integer(json['history_revision'], 'history_revision'),
+      deliveryMode: _optionalId(json['delivery_mode']),
+      sendNowRequestId: _optionalId(json['send_now_request_id']),
+      attachments: _attachments(json['attachments']),
     );
+  }
+
+  PendingSteerRecord copyWith({
+    PendingSteerState? state,
+    int? revision,
+    String? messageId,
+    String? turnId,
+    String? deliveryMode,
+    String? sendNowRequestId,
+    List<Map<String, dynamic>>? attachments,
+  }) {
+    return PendingSteerRecord(
+      sessionId: sessionId,
+      requestId: requestId,
+      runId: runId,
+      generation: generation,
+      text: text,
+      receivedAt: receivedAt,
+      state: state ?? this.state,
+      revision: revision ?? this.revision,
+      updatedAt: updatedAt,
+      messageId: messageId ?? this.messageId,
+      turnId: turnId ?? this.turnId,
+      anchorMessageId: anchorMessageId,
+      anchorToolCallId: anchorToolCallId,
+      historyRevision: historyRevision,
+      deliveryMode: deliveryMode ?? this.deliveryMode,
+      sendNowRequestId: sendNowRequestId ?? this.sendNowRequestId,
+      attachments: attachments ?? this.attachments,
+    );
+  }
+
+  static List<Map<String, dynamic>> _attachments(Object? value) {
+    if (value is! List) return const [];
+    final parsed = <Map<String, dynamic>>[];
+    for (final entry in value) {
+      if (entry is! Map) continue;
+      parsed.add(Map<String, dynamic>.unmodifiable(Map<String, dynamic>.from(entry)));
+    }
+    return List<Map<String, dynamic>>.unmodifiable(parsed);
   }
 
   static String? _optionalId(Object? value) {
@@ -102,5 +151,8 @@ class PendingSteerRecord extends Equatable {
     anchorMessageId,
     anchorToolCallId,
     historyRevision,
+    deliveryMode,
+    sendNowRequestId,
+    attachments,
   ];
 }

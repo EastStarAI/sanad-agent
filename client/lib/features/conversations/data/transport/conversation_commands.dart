@@ -7,14 +7,17 @@ import 'package:sanad_client/features/conversations/domain/models/session_search
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
+import 'package:sanad_client/features/conversations/domain/models/history_hydration_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
+import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:sanad_client/features/conversations/data/mappers/device_event_mapper.dart';
 import 'package:sanad_client/features/conversations/data/transport/command_response_errors.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_command_gateway.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_history_commands.dart';
 import 'package:sanad_client/features/conversations/data/transport/workspace_commands.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
@@ -27,8 +30,14 @@ class ConversationCommands {
 
   final ConversationCommandGateway _gateway;
   final DeviceConversationStore _conversationStore;
+  final DeviceEventMapper _mapper;
   final WorkspaceCommands _workspace;
   final ConversationHistoryCommands _history;
+  final ConversationLatencyTrace _latencyTrace;
+
+  /// Bounded wait for one stream repair answer; a repair is advisory, so it
+  /// never inherits the long command window.
+  static const defaultStreamStateTimeout = Duration(seconds: 5);
 
   /// Acknowledgement window for `session.compact`; equal to the gateway's
   /// default request window and intentionally not raised.
@@ -45,16 +54,21 @@ class ConversationCommands {
     required ConversationCommandGateway gateway,
     required DeviceConversationStore conversationStore,
     required DeviceEventMapper mapper,
+    void Function(String sessionId)? onSessionHydrated,
     Duration compactAcknowledgementTimeout = defaultCompactAcknowledgementTimeout,
     Duration compactSettlementWindow = defaultCompactSettlementWindow,
+    ConversationLatencyTrace? latencyTrace,
   }) : _gateway = gateway,
        _conversationStore = conversationStore,
+       _mapper = mapper,
        _workspace = WorkspaceCommands(gateway: gateway),
        _history = ConversationHistoryCommands(
          gateway: gateway,
          conversationStore: conversationStore,
          mapper: mapper,
+         onSessionHydrated: onSessionHydrated,
        ),
+       _latencyTrace = latencyTrace ?? ConversationLatencyTrace.instance,
        _compactAcknowledgementTimeout = compactAcknowledgementTimeout,
        _compactSettlementWindow = compactSettlementWindow;
 
@@ -67,6 +81,7 @@ class ConversationCommands {
     String? model,
     String? thinkingMode,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    SendLatencyStamp? sendStamp,
   }) async {
     if (!_gateway.isConnected) return null;
 
@@ -80,6 +95,13 @@ class ConversationCommands {
       isDraftRequest: isDraftRequest,
     );
 
+    _latencyTrace.recordDispatch(
+      requestId: requestId,
+      sessionId: targetSessionId,
+      intent: intent.wireValue,
+      attachmentCount: 0,
+      stamp: sendStamp,
+    );
     _gateway.sendCommand(
       command: 'think',
       payload: {
@@ -107,6 +129,8 @@ class ConversationCommands {
     String? thinkingMode,
     required List<Map<String, dynamic>> attachments,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    SendLatencyStamp? sendStamp,
+    void Function(int fileIndex, double progress)? onAttachmentUploadProgress,
   }) async {
     if (!_gateway.isConnected) return null;
     if (attachments.isEmpty) {
@@ -119,6 +143,7 @@ class ConversationCommands {
         model: model,
         thinkingMode: thinkingMode,
         intent: intent,
+        sendStamp: sendStamp,
       );
     }
     final requestId = generateConversationRequestId();
@@ -149,6 +174,7 @@ class ConversationCommands {
         sessionId: sessionId,
         requestId: requestId,
         attachments: attachments,
+        onProgress: onAttachmentUploadProgress,
       );
     }
     if (attachmentIds.length != attachments.length) {
@@ -159,6 +185,13 @@ class ConversationCommands {
       requestId: requestId,
       sessionId: sessionId,
       isDraftRequest: false,
+    );
+    _latencyTrace.recordDispatch(
+      requestId: requestId,
+      sessionId: sessionId,
+      intent: intent.wireValue,
+      attachmentCount: attachments.length,
+      stamp: sendStamp,
     );
     _gateway.sendCommand(
       command: 'think',
@@ -219,18 +252,42 @@ class ConversationCommands {
   Future<String?> cancelPendingSteer({
     required String requestId,
     required String sessionId,
+    String? commandRequestId,
+    String? recoveryOwnerToken,
   }) async {
     if (!_gateway.isConnected) return null;
-    final commandRequestId = generateConversationRequestId();
+    final effectiveCommandRequestId = commandRequestId ?? generateConversationRequestId();
     _gateway.sendCommand(
       command: 'session.pending_steer_cancel',
       payload: {
         'session_id': sessionId,
         'request_id': requestId,
-        'command_request_id': commandRequestId,
+        'command_request_id': effectiveCommandRequestId,
+        if (recoveryOwnerToken != null && recoveryOwnerToken.isNotEmpty) 'recovery_owner_token': recoveryOwnerToken,
       },
     );
-    return commandRequestId;
+    return effectiveCommandRequestId;
+  }
+
+  /// Sends one explicit atomic send-now intent for a pending steer.
+  ///
+  /// Only the three wire fields are emitted; the client never composes a stop,
+  /// draft-recovery, steer, or resend command to emulate the transition.
+  Future<String?> sendPendingSteerNow({
+    required String sessionId,
+    required String messageId,
+    required String requestId,
+  }) async {
+    if (!_gateway.isConnected) return null;
+    _gateway.sendCommand(
+      command: 'session.pending_steer_send_now',
+      payload: {
+        'request_id': requestId,
+        'session_id': sessionId,
+        'message_id': messageId,
+      },
+    );
+    return requestId;
   }
 
   Future<Session> createSession({
@@ -303,13 +360,13 @@ class ConversationCommands {
     return effectiveRequestId;
   }
 
-  Future<void> acknowledgeStopRecovery({
+  Future<bool> acknowledgeStopRecovery({
     required String sessionId,
     required String stopRequestId,
     String? claimantId,
     String? recoveryOwnerToken,
   }) async {
-    if (!_gateway.isConnected) return;
+    if (!_gateway.isConnected) return false;
     _gateway.sendCommand(
       command: 'session.stop_recovery_ack',
       payload: {
@@ -319,6 +376,7 @@ class ConversationCommands {
         if (recoveryOwnerToken != null && recoveryOwnerToken.isNotEmpty) 'recovery_owner_token': recoveryOwnerToken,
       },
     );
+    return true;
   }
 
   Future<String?> claimStopRecovery({
@@ -353,6 +411,7 @@ class ConversationCommands {
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) async {
     if (!_gateway.isConnected) {
       return const TurnReplayResult(
@@ -374,6 +433,7 @@ class ConversationCommands {
         'action': action.name,
         'confirmed_replay_unsafe': confirmedReplayUnsafe,
         'confirmed_drop_steers': confirmedDropSteers,
+        if (requireLatestRoot) 'require_latest_root': true,
         if (message != null) 'message': message,
         if (attachmentEdits != null) 'attachment_edits': attachmentEdits,
         if (providerInstanceId != null && providerInstanceId.trim().isNotEmpty)
@@ -561,6 +621,7 @@ class ConversationCommands {
           _conversationStore.hydrateSessionState(
             sessionMap,
             sessionId: sessionId,
+            source: ExecutionApplySource.reconciliation,
           );
         }
         return Session.fromJson(sessionMap);
@@ -677,10 +738,33 @@ class ConversationCommands {
   Future<void> deleteFolder({required String path}) =>
       _workspace.deleteFolder(path: path);
 
+  Future<WorkspacePolicy> getWorkspacePolicy(String workspacePath) =>
+      _workspace.getWorkspacePolicy(workspacePath);
+
+  Future<WorkspacePolicy> setWorkspacePermissionMode({
+    required String workspaceId,
+    required String workspacePath,
+    required WorkspacePermissionMode mode,
+    String? sessionId,
+  }) => _workspace.setWorkspacePermissionMode(
+    workspaceId: workspaceId,
+    workspacePath: workspacePath,
+    mode: mode,
+    sessionId: sessionId,
+  );
+
+  Stream<WorkspacePolicy> watchWorkspacePolicy(String workspaceId) =>
+      _workspace.watchWorkspacePolicy(workspaceId);
+
   Future<List<CanonicalEvent>> loadSessionHistory(
     String sessionId, {
     String? anchorEventId,
-  }) => _history.loadSessionHistory(sessionId, anchorEventId: anchorEventId);
+    HistoryHydrationIntent intent = HistoryHydrationIntent.navigate,
+  }) => _history.loadSessionHistory(
+    sessionId,
+    anchorEventId: anchorEventId,
+    intent: intent,
+  );
 
   Future<List<CanonicalEvent>> loadAnchoredSessionHistory(
     String sessionId,
@@ -692,6 +776,45 @@ class ConversationCommands {
 
   Future<List<CanonicalEvent>> loadNewerSessionHistory(String sessionId) =>
       _history.loadNewerSessionHistory(sessionId);
+
+  /// Repairs one running assistant stream through the narrow
+  /// `session.stream_state` query.
+  ///
+  /// Returns the authoritative in-flight snapshot as one canonical event, or
+  /// `null` when the Agent answers `absent`, rejects the query, or is
+  /// unreachable. `null` is not a failure: the ordering owner keeps its last
+  /// good text and waits for the terminal event instead of rebuilding history.
+  Future<CanonicalEvent?> readStreamState(String sessionId) async {
+    if (!_gateway.isConnected) return null;
+    final requestId = generateConversationRequestId();
+    final Map<String, dynamic>? result;
+    try {
+      result = await _gateway.request(
+        command: 'session.stream_state',
+        payload: {'session_id': sessionId, 'request_id': requestId},
+        requestId: requestId,
+        timeout: defaultStreamStateTimeout,
+      );
+    } catch (_) {
+      return null;
+    }
+    if (result == null) return null;
+    final payload = Map<String, dynamic>.from(
+      result['payload'] as Map? ?? const <String, dynamic>{},
+    );
+    if (payload['error'] != null || payload['state'] != 'streaming') return null;
+    final stream = payload['stream'];
+    if (stream is! Map) return null;
+    return _mapper.mapLiveEvent({
+      'event': stream['type']?.toString() ?? 'thought_stream',
+      'payload': {
+        ...Map<String, dynamic>.from(stream),
+        if (payload['session_id'] != null) 'session_id': payload['session_id'],
+        'snapshot': true,
+        'status': 'running',
+      },
+    });
+  }
 
   Future<void> updateSessionTitle(String sessionId, String title) async {
     final requestId = generateConversationRequestId();

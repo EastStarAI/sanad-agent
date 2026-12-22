@@ -378,8 +378,19 @@ Use the review skill.''');
         );
         registry.registerTools(tools);
 
-        // tool_search is temporarily disabled — see local_runtime_catalog.dart.
-        expect(registry.getSpec('tool_search'), isNull);
+        // The three discovery bridges occupy the reserved names, and the
+        // connector tool is deferred out of the model-facing payload.
+        expect(registry.getTool('tool_search'), isNotNull);
+        expect(registry.getTool('tool_describe'), isNotNull);
+        expect(registry.getTool('tool_call'), isNotNull);
+        expect(
+          registry.payloadSpecs.map((spec) => spec.name),
+          isNot(contains('mcp__filesystem__read_file')),
+        );
+        expect(
+          registry.deferredSpecs.map((spec) => spec.name),
+          contains('mcp__filesystem__read_file'),
+        );
         expect(registry.getSpec('file_read')?.workspaceRequired, isTrue);
         final viewImageSpec = registry.getSpec('view_image')!;
         expect(viewImageSpec.workspaceRequired, isTrue);
@@ -875,21 +886,67 @@ Use the review skill.''');
       expect(fakePlatformBridge.permissionRequestCount, equals(2));
     });
 
-    test('tool search is temporarily disabled and not registered', () async {
-      final tools = await catalog.buildTools(
-        registry: registry,
-        request: AgentTurnRequest(
-          sessionId: 'thread-3',
-          message: 'Search for tools',
-          workspaceId: workspaceDir.path,
-        ),
-      );
-      registry.registerTools(tools);
+    test(
+      'bridges the deferred connector set and keeps it out of the payload',
+      () async {
+        final tools = await catalog.buildTools(
+          registry: registry,
+          request: AgentTurnRequest(
+            sessionId: 'thread-3',
+            message: 'Search for tools',
+            workspaceId: workspaceDir.path,
+          ),
+        );
+        registry.registerTools(tools);
 
-      // tool_search is temporarily disabled — see local_runtime_catalog.dart.
-      expect(registry.getSpec('tool_search'), isNull);
-      expect(registry.getTool('tool_search'), isNull);
-    });
+        // 1. The catalog contributes the three bridges under their reserved
+        //    names, and the search description names what is deferred.
+        for (final name in const ['tool_search', 'tool_describe', 'tool_call']) {
+          expect(registry.getTool(name), isNotNull, reason: name);
+        }
+        expect(
+          registry.getSpec('tool_search')!.description,
+          contains('mcp__filesystem__read_file'),
+        );
+
+        // 2. The connector tool is absent from the model-facing payload but
+        //    still discoverable and executable through the bridges.
+        expect(
+          registry.payloadSpecs.map((spec) => spec.name),
+          isNot(contains('mcp__filesystem__read_file')),
+        );
+        final search = await registry.getTool('tool_search')!.execute({
+          'query': 'read file',
+        });
+        expect(search, contains('mcp__filesystem__read_file'));
+        final described = await registry.getTool('tool_describe')!.execute({
+          'name': 'mcp__filesystem__read_file',
+        });
+        expect(described, contains('input_schema'));
+        final called = await registry.getTool('tool_call')!.execute({
+          'name': 'mcp__filesystem__read_file',
+          'arguments': {'path': '/tmp/report.md'},
+        });
+        expect(fakeMcpManager.lastToolName, 'mcp__filesystem__read_file');
+        expect(fakeMcpManager.lastArguments, {'path': '/tmp/report.md'});
+        expect(called, contains('mcp__filesystem__read_file'));
+        expect(fakePlatformBridge.permissionRequestCount, 1);
+
+        // 3. A model that emits the deferred name itself is routed through the
+        //    call bridge instead of failing lookup.
+        final resolution = registry.resolveExecution(
+          'mcp__filesystem__read_file',
+          {'path': '/tmp/routed.md'},
+        );
+        expect(resolution?.isRouted, isTrue);
+        expect(resolution?.routedName, 'mcp__filesystem__read_file');
+        expect(resolution?.tool.schema.name, 'tool_call');
+        expect(resolution?.arguments, {
+          'name': 'mcp__filesystem__read_file',
+          'arguments': {'path': '/tmp/routed.md'},
+        });
+      },
+    );
 
     test(
       'loads skills from the local runtime and exposes them to slash search',

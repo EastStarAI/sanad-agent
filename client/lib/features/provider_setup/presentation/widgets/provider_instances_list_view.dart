@@ -8,9 +8,10 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/provider_setup/data/models/provider_instance_dto.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_cubit.dart';
 import 'package:sanad_client/features/provider_setup/presentation/bloc/provider_setup_state.dart';
-import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_discovery_notice.dart';
-import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_instance_test_notice.dart';
+import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_connection_notices.dart';
 import 'package:sanad_client/features/provider_setup/presentation/widgets/provider_usage_section.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 const _kAccountMethods = ['device_code', 'loopback', 'external'];
 
@@ -29,6 +30,7 @@ class _ProviderInstancesListViewState extends State<ProviderInstancesListView> {
 
   @override
   Widget build(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     return BlocBuilder<ProviderSetupCubit, ProviderSetupState>(
       builder: (context, state) {
@@ -42,7 +44,7 @@ class _ProviderInstancesListViewState extends State<ProviderInstancesListView> {
               runSpacing: 8,
               children: [
                 Text(
-                  'Configured Providers',
+                  l10n.providerSetupConfiguredProviders,
                   style: TextStyle(
                     fontSize: 22,
                     fontWeight: FontWeight.bold,
@@ -53,13 +55,13 @@ class _ProviderInstancesListViewState extends State<ProviderInstancesListView> {
                   key: const Key('add_provider_btn'),
                   onPressed: () => context.read<ProviderSetupCubit>().backToPicker(),
                   icon: const Icon(Icons.add, size: 16),
-                  label: const Text('Add Provider'),
+                  label: Text(l10n.providerSetupAddProvider),
                 ),
               ],
             ),
             const SizedBox(height: 6),
             Text(
-              'Manage your AI credentials and models. Multiple accounts/keys are supported.',
+              l10n.providerSetupManageCredentials,
               style: TextStyle(
                 fontSize: 13,
                 color: theme.colorScheme.onSurface.withValues(alpha: 0.55),
@@ -94,6 +96,7 @@ class _ProviderInstancesListViewState extends State<ProviderInstancesListView> {
     List<ProviderInstanceDto> instances,
     bool? filterOAuth,
   ) {
+    final l10n = AppLocalizations.of(context)!;
     final filtered = instances.where((inst) {
       final isOAuth = _kAccountMethods.contains(inst.authMethod);
       if (filterOAuth == null) return true;
@@ -105,7 +108,7 @@ class _ProviderInstancesListViewState extends State<ProviderInstancesListView> {
     if (filtered.isEmpty) {
       return Center(
         child: Text(
-          'No provider instances configured here yet.',
+          l10n.providerSetupNoInstances,
           style: TextStyle(
             fontSize: 13,
             color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.4),
@@ -131,7 +134,7 @@ class _ProviderInstancesListViewState extends State<ProviderInstancesListView> {
         return _InstanceCard(
           key: Key('provider_instance_card_${inst.id}'),
           instance: inst,
-          providerName: providerName ?? 'Provider',
+          providerName: providerName ?? l10n.providerSetupProviderFallback,
           agent: agent,
         );
       },
@@ -157,6 +160,7 @@ class _InstanceCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final l10n = AppLocalizations.of(context)!;
     final isOAuth = _kAccountMethods.contains(instance.authMethod);
     final isReady = instance.status == 'ready';
     final isDraft = instance.status == 'draft';
@@ -195,38 +199,15 @@ class _InstanceCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            instance.displayName,
-                            key: Key('provider_instance_name_${instance.id}'),
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 16,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                        ),
-                        if (instance.isDefault) ...[
-                          const SizedBox(width: 8),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: theme.colorScheme.primaryContainer,
-                              borderRadius: BorderRadius.circular(6),
-                            ),
-                            child: Text(
-                              'Default',
-                              style: TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.bold,
-                                color: theme.colorScheme.onPrimaryContainer,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
+                    Text(
+                      instance.displayName,
+                      key: Key('provider_instance_name_${instance.id}'),
+                      overflow: TextOverflow.ellipsis,
+                      maxLines: 1,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                      ),
                     ),
                     const SizedBox(height: 4),
                     Text(
@@ -239,7 +220,7 @@ class _InstanceCard extends StatelessWidget {
                     if (instance.defaultModel != null) ...[
                       const SizedBox(height: 2),
                       Text(
-                        'Model: ${instance.defaultModel}',
+                        l10n.providerSetupModelValue(instance.defaultModel!),
                         style: TextStyle(
                           fontSize: 12,
                           color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
@@ -249,7 +230,9 @@ class _InstanceCard extends StatelessWidget {
                     if (isOAuth && instance.credential?.accountLabel != null) ...[
                       const SizedBox(height: 2),
                       SelectableText(
-                        'Account: ${instance.credential!.accountLabel}',
+                        l10n.providerSetupAccountValue(
+                          instance.credential!.accountLabel!,
+                        ),
                         style: TextStyle(
                           fontSize: 12,
                           color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
@@ -261,7 +244,7 @@ class _InstanceCard extends StatelessWidget {
                         instance.credential!.accountName != instance.credential!.accountLabel) ...[
                       const SizedBox(height: 2),
                       SelectableText(
-                        'Name: ${instance.credential!.accountName}',
+                        l10n.providerSetupNameValue(instance.credential!.accountName!),
                         style: TextStyle(
                           fontSize: 12,
                           color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
@@ -274,28 +257,35 @@ class _InstanceCard extends StatelessWidget {
               Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                    decoration: BoxDecoration(
-                      color: isReady ? Colors.green.withValues(alpha: 0.1) : Colors.amber.withValues(alpha: 0.1),
-                      borderRadius: BorderRadius.circular(8),
-                      border: Border.all(
-                        color: isReady ? Colors.green.withValues(alpha: 0.3) : Colors.amber.withValues(alpha: 0.3),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (instance.isDefault) ...[
+                        _ProviderCardBadge(
+                          key: Key('provider_instance_default_${instance.id}'),
+                          label: l10n.providerInstanceDefaultBadge,
+                          foreground: theme.colorScheme.onPrimaryContainer,
+                          background: theme.colorScheme.primaryContainer,
+                          border: theme.colorScheme.primary.withValues(alpha: 0.3),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      _ProviderCardBadge(
+                        key: Key('provider_instance_status_${instance.id}'),
+                        label: instance.status.toUpperCase(),
+                        foreground: isReady ? Colors.green : Colors.amber[800]!,
+                        background: (isReady ? Colors.green : Colors.amber)
+                            .withValues(alpha: 0.1),
+                        border: (isReady ? Colors.green : Colors.amber)
+                            .withValues(alpha: 0.3),
                       ),
-                    ),
-                    child: Text(
-                      instance.status.toUpperCase(),
-                      key: Key('provider_instance_status_${instance.id}'),
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.bold,
-                        color: isReady ? Colors.green : Colors.amber[800],
-                      ),
-                    ),
+                    ],
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    isOAuth ? 'OAuth Account' : 'API Key',
+                    isOAuth
+                        ? l10n.providerSetupOauthAccount
+                        : l10n.providerSetupApiKey,
                     style: TextStyle(
                       fontSize: 11,
                       fontWeight: FontWeight.w500,
@@ -306,21 +296,10 @@ class _InstanceCard extends StatelessWidget {
               ),
             ],
           ),
-          // Visible cause of the last failed model discovery and the
-          // unverified-fallback label (issue 339). Rendered from the daemon
-          // projection, so it survives Resume/save and every list reload.
-          ProviderDiscoveryNotice(
-            instanceId: instance.id,
-            error: instance.discoveryError,
-            modelCache: instance.modelCache,
+          ProviderConnectionNotices(
+            instance: instance,
+            latestTest: setupState.instanceTests[instance.id],
           ),
-          // Latest Test outcome: the proof (models + probe round-trip) or the
-          // same localized failure the daemon classified.
-          if (setupState.instanceTests[instance.id] != null)
-            ProviderInstanceTestNotice(
-              instanceId: instance.id,
-              result: setupState.instanceTests[instance.id]!,
-            ),
           // Usage & limits disclosure (Task 55 §3.6). Renders only when the
           // daemon reports an adapter for this instance's template; hidden
           // phase and the widget itself collapse to nothing otherwise. Late
@@ -332,6 +311,11 @@ class _InstanceCard extends StatelessWidget {
             // form exposes (issue 339 review 2).
             onReconnect: () =>
                 unawaited(context.read<ProviderSetupCubit>().reconnectInstance(instance)),
+            // A static API key cannot be repaired by the OAuth reconnect
+            // flow; send that case to the same edit form the card exposes.
+            isApiKeyAuth: instance.authMethod == 'api_key',
+            onUpdateCredential: () =>
+                context.read<ProviderSetupCubit>().selectInstanceForEdit(instance),
           ),
           const SizedBox(height: 12),
           const Divider(height: 1),
@@ -361,7 +345,7 @@ class _InstanceCard extends StatelessWidget {
                         )
                       : null,
                   icon: const Icon(Icons.star_outline, size: 16),
-                  label: const Text('Make Default'),
+                  label: Text(l10n.providerSetupMakeDefault),
                 ),
               if (!isDraft)
                 TextButton.icon(
@@ -372,7 +356,7 @@ class _InstanceCard extends StatelessWidget {
                           context.read<ProviderSetupCubit>().testInstance(instance.id),
                         ),
                   icon: const Icon(Icons.flash_on, size: 16),
-                  label: const Text('Test'),
+                  label: Text(l10n.test),
                 ),
               TextButton.icon(
                 key: Key(isDraft ? 'provider_instance_resume_${instance.id}' : 'provider_instance_edit_${instance.id}'),
@@ -386,13 +370,15 @@ class _InstanceCard extends StatelessWidget {
                   isDraft ? Icons.play_arrow : Icons.edit_outlined,
                   size: 16,
                 ),
-                label: Text(isDraft ? 'Resume setup' : 'Edit'),
+                label: Text(
+                  isDraft ? l10n.providerSetupResumeSetup : l10n.edit,
+                ),
               ),
               TextButton.icon(
                 key: Key('provider_instance_delete_${instance.id}'),
                 onPressed: busy ? null : () => _confirmDelete(context),
                 icon: const Icon(Icons.delete_outline, size: 16),
-                label: const Text('Delete'),
+                label: Text(l10n.delete),
                 style: TextButton.styleFrom(
                   foregroundColor: theme.colorScheme.error,
                 ),
@@ -407,7 +393,7 @@ class _InstanceCard extends StatelessWidget {
     if (isCustomBg) {
       return ClipRRect(
         borderRadius: BorderRadius.circular(14),
-        child: BackdropFilter(
+        child: GlassBackdropFilter(
           filter: ImageFilter.blur(sigmaX: 12, sigmaY: 12),
           child: card,
         ),
@@ -417,31 +403,85 @@ class _InstanceCard extends StatelessWidget {
   }
 
   void _confirmDelete(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
     unawaited(
       showDialog<void>(
         context: context,
         builder: (dialogCtx) => AlertDialog(
-          title: const Text('Delete Provider Instance?'),
+          title: Text(l10n.providerSetupDeleteInstanceTitle),
           content: Text(
             instance.isDefault
-                ? '"${instance.displayName}" is the default provider. Deleting it removes its credentials and may stop model requests until another ready provider is made default.'
-                : 'Delete "${instance.displayName}" and its stored credentials?',
+                ? l10n.providerSetupDeleteInstanceDefaultBody(
+                    instance.displayName,
+                  )
+                : l10n.providerSetupDeleteInstanceNamedBody(
+                    instance.displayName,
+                  ),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(dialogCtx),
-              child: const Text('Cancel'),
+              child: Text(l10n.cancel),
             ),
             TextButton(
               key: const Key('confirm_delete_provider_button'),
               onPressed: () {
                 Navigator.pop(dialogCtx);
-                unawaited(context.read<ProviderSetupCubit>().removeInstance(instance.id));
+                unawaited(
+                  context
+                      .read<ProviderSetupCubit>()
+                      .removeInstance(instance.id),
+                );
               },
-              style: TextButton.styleFrom(foregroundColor: Theme.of(context).colorScheme.error),
-              child: const Text('Delete'),
+              style: TextButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.error,
+              ),
+              child: Text(l10n.delete),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ProviderCardBadge extends StatelessWidget {
+  const _ProviderCardBadge({
+    super.key,
+    required this.label,
+    required this.foreground,
+    required this.background,
+    required this.border,
+  });
+
+  final String label;
+  final Color foreground;
+  final Color background;
+  final Color border;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 72,
+      height: 24,
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: background,
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: border),
+      ),
+      child: FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text(
+          label,
+          maxLines: 1,
+          softWrap: false,
+          style: TextStyle(
+            fontSize: 10,
+            fontWeight: FontWeight.bold,
+            color: foreground,
+          ),
         ),
       ),
     );

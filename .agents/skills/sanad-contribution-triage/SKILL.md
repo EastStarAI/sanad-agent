@@ -11,13 +11,15 @@ Use this skill to classify an incoming question, idea, bug, documentation reques
 
 1. Stop immediately if the report may describe an undisclosed vulnerability. Direct it to GitHub Private Vulnerability Reporting or `security@eaststarai.com`; do not quote, summarize, or recreate sensitive details publicly.
 2. Search existing Discussions, Issues, and pull requests for a duplicate.
-3. Route quick help to Discord, an open-ended idea or RFC to a Discussion, and reproducible or accepted work to an Issue.
-4. Require an Epic Issue plus one `docs/plans/tasks/` plan only when the change affects a protocol/API, schema/migration, security/privacy boundary, release contract, cross-component architecture, major UX workflow, or coordinated multi-PR delivery.
+3. Route quick help to Discord, an open-ended idea or RFC to a Discussion, and reproducible or accepted work to an Issue; delivery and landing are owned by `sanad-pull-request-lifecycle`.
+4. For accepted team work, hand off to the Planner for a tracker card linked to the Issue; this skill routes work and does not create cards. When the existing plan threshold is met — a protocol/API, schema/migration, security/privacy boundary, release contract, cross-component architecture, major UX workflow, or coordinated multi-PR delivery — the plan uses a parent card, subtasks and linked task files.
 5. When a Discussion direction is accepted, have a maintainer record the decision and open or approve the actionable Issue. Votes alone do not accept a design.
 
 ## Labels
 
 Read `.github/labels.yml` before classifying. Never invent or apply a label that is absent from the manifest.
+
+Map labels to tracker fields, and fields back to labels, only through the project's label-mapping table (in this repository the D47 table in `docs/plans/142-agentic-workflow.md`); never copy that table into a skill.
 
 - Start a new Issue with `needs-triage` and exactly one `type/*` label.
 - Add at least one `comp/*` label and a platform label only when the scope is platform-specific.

@@ -3,6 +3,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/core/presentation/widgets/stop_action_button.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_state.dart';
@@ -21,7 +22,10 @@ class ComposerSendStopButton extends StatelessWidget {
   final ConversationInputSlice inputSlice;
   final Capability capabilities;
   final SlashCommandTextController chatController;
-  final void Function({MessageDeliveryIntent intent}) onSendAttempt;
+  final void Function({
+    MessageDeliveryIntent intent,
+    SendLatencyStamp? sendStamp,
+  }) onSendAttempt;
   final VoidCallback? onStop;
   final Color dimTextColor;
 
@@ -51,7 +55,15 @@ class ComposerSendStopButton extends StatelessWidget {
     BuildContext context, {
     required bool isDictating,
   }) async {
+    // Stamp at the submit gesture itself, before any dictation wait, transcript
+    // export, or slash lookup runs, and carry it with this submission only.
+    final sendStamp = ConversationLatencyTrace.instance.captureSendStamp();
     final dictation = readDictationCubit(context);
+    bool hasSendableContent() {
+      if (chatController.exportPlainText().trim().isNotEmpty) return true;
+      final cubit = maybeInputCubit(context);
+      return cubit != null && cubit.state.draftAttachments.isNotEmpty;
+    }
     if (isDictating && dictation != null) {
       final settled = await dictation.sendWhenSettled();
       if (!context.mounted) return;
@@ -60,12 +72,12 @@ class ComposerSendStopButton extends StatelessWidget {
       // chance to land before reading the controller.
       await WidgetsBinding.instance.endOfFrame;
       if (!context.mounted) return;
-      if (chatController.exportPlainText().trim().isEmpty) return;
-      onSendAttempt(intent: MessageDeliveryIntent.auto);
+      if (!hasSendableContent()) return;
+      onSendAttempt(intent: MessageDeliveryIntent.auto, sendStamp: sendStamp);
       return;
     }
-    if (chatController.exportPlainText().trim().isEmpty) return;
-    onSendAttempt(intent: MessageDeliveryIntent.auto);
+    if (!hasSendableContent()) return;
+    onSendAttempt(intent: MessageDeliveryIntent.auto, sendStamp: sendStamp);
   }
 
   @override
@@ -124,7 +136,7 @@ class ComposerSendStopButton extends StatelessWidget {
         height: 32,
         child: Tooltip(
           message: AppLocalizations.of(context)?.dictationAwaitingTranscriptTooltip ??
-              'Press to stop',
+              AppLocalizations.of(context)!.pressToStop,
           child: Material(
             color: Theme.of(context).colorScheme.onSurface,
             borderRadius: BorderRadius.circular(8),
@@ -154,10 +166,8 @@ class ComposerSendStopButton extends StatelessWidget {
       return StopActionButton(
         buttonKey: const Key('stop_message_btn'),
         tooltip: isStopping
-            ? AppLocalizations.of(context)?.composerStoppingTooltip ??
-                'Stopping response'
-            : AppLocalizations.of(context)?.composerStopTooltip ??
-                'Stop response',
+            ? AppLocalizations.of(context)!.composerStoppingTooltip
+            : AppLocalizations.of(context)!.composerStopTooltip,
         onPressed: isStopping ? null : onStop,
         busy: isStopping,
         progressIndicatorKey: const Key('stop_message_progress_indicator'),
@@ -170,7 +180,7 @@ class ComposerSendStopButton extends StatelessWidget {
         height: 32,
         child: IconButton(
           key: const Key('send_message_acceptance_indicator'),
-          tooltip: 'Waiting for message acceptance',
+          tooltip: AppLocalizations.of(context)!.waitingForAcceptance,
           onPressed: null,
           style: IconButton.styleFrom(
             backgroundColor: Theme.of(context).colorScheme.onSurface,
@@ -200,7 +210,9 @@ class ComposerSendStopButton extends StatelessWidget {
             final isConnecting = voiceState.status == VoiceSessionStatus.connecting;
             return IconButton(
               key: const Key('voice_chat_btn'),
-              tooltip: isActive ? 'Stop voice session' : 'Start voice session',
+              tooltip: isActive
+                  ? AppLocalizations.of(context)!.stopVoiceSession
+                  : AppLocalizations.of(context)!.startVoiceSession,
               onPressed: () async {
                 final voiceCubit = context.read<VoiceStreamCubit>();
                 if (isActive) {
@@ -238,10 +250,8 @@ class ComposerSendStopButton extends StatelessWidget {
       child: IconButton(
         key: const Key('send_message_btn'),
         tooltip: executionSnapshot?.isExecuting == true
-            ? AppLocalizations.of(context)?.composerSendSteerTooltip ??
-                'Press Enter to steer • Ctrl/Cmd+Enter to queue'
-            : AppLocalizations.of(context)?.composerSendTooltip ??
-                'Send message',
+            ? AppLocalizations.of(context)!.composerSendSteerTooltip
+            : AppLocalizations.of(context)!.composerSendTooltip,
         onPressed: canSend
             ? () => _send(context, isDictating: dictating)
             : null,

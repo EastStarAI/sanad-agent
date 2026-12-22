@@ -40,7 +40,7 @@ class SidebarDeviceHeaderBar extends StatelessWidget {
         children: [
           Expanded(
             child: Semantics(
-              label: l10n.devicesSelectorLabel,
+              label: l10n.deviceSelector,
               child: _DeviceDropdown(
                 devices: devices,
                 activeDevice: activeDevice,
@@ -101,7 +101,7 @@ class _DeviceDropdown extends StatelessWidget {
 
     if (devices.isEmpty) {
       return Text(
-        l10n.devicesNone,
+        l10n.noDevices,
         style: TextStyle(
           color: theme.colorScheme.onSurfaceVariant,
           fontSize: 13,
@@ -117,7 +117,7 @@ class _DeviceDropdown extends StatelessWidget {
         ],
         Expanded(
           child: Text(
-            activeDevice?.displayName(l10n) ?? l10n.devicesNone,
+            activeDevice?.displayName(l10n) ?? l10n.noDevices,
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               color: theme.colorScheme.onSurface,
@@ -230,7 +230,7 @@ class _DeviceDropdown extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  l10n.devicesSettingsMenuItem,
+                  l10n.deviceSettingsTitle,
                   style: TextStyle(
                     color: theme.colorScheme.onSurfaceVariant,
                     fontSize: 12,
@@ -275,7 +275,7 @@ class _LocalBadge extends StatelessWidget {
         borderRadius: BorderRadius.circular(999),
       ),
       child: Text(
-        AppLocalizations.of(context)!.devicesLocalBadge,
+        AppLocalizations.of(context)!.localBadge,
         style: TextStyle(
           fontSize: 9,
           fontWeight: FontWeight.w600,

@@ -106,6 +106,10 @@ class AgentRuntimeService {
   final ProviderRateLimiter? _rateLimiter;
   final RuntimeRecoveryService? _recoveryService;
 
+  /// Optional adapter factory. Tests that prove provider admission wiring
+  /// supply a counting adapter here instead of building a real HTTP client.
+  final LLMAdapter Function(RouteSignature signature)? adapterFactory;
+
   AgentRuntimeService(
     this._config,
     this._instanceRepo, {
@@ -114,6 +118,7 @@ class AgentRuntimeService {
     ProviderCredentialService? credService,
     ProviderRateLimiter? rateLimiter,
     RuntimeRecoveryService? recoveryService,
+    this.adapterFactory,
   }) : _modelsDevService = modelsDevService,
        _credentialResolver = credentialResolver,
        _credService = credService,
@@ -198,10 +203,17 @@ class AgentRuntimeService {
   }
 
   /// Plan 30: returns a turn-scoped adapter that wraps the cached adapter with
-  /// a [RateLimitedLLMAdapter] when the instance has a rate limit > 0. The
-  /// wrapper is wired to the [RuntimeRecoveryService] so a rate-limit wait
-  /// broadcasts a `session.runtime_notice`, and to the session's cancel token
-  /// so `session.runtime_stop` / provider change aborts the wait.
+  /// a [RateLimitedLLMAdapter] whenever admission is wired, at any configured
+  /// rate limit (including 0). The wrapper is wired to the
+  /// [RuntimeRecoveryService] so a rate-limit wait parks the turn owner it was
+  /// admitted under and broadcasts a `session.runtime_notice`, and to the
+  /// session's cancel token so `session.runtime_stop` / provider change aborts
+  /// the wait.
+  ///
+  /// The turn owner is the identity the caller already holds for this turn
+  /// ([workItemId], [runId], [generation]). Without it (every compaction
+  /// summary today) the request still waits on the same limiter but never
+  /// parks, wakes, or claims a turn, and writes no turn notice.
   ///
   /// When no rate limiter or recovery service is configured (e.g. isolated
   /// unit tests), this returns the raw cached adapter unchanged.
@@ -210,6 +222,8 @@ class AgentRuntimeService {
     required String sessionId,
     String? requestId,
     String? runId,
+    String? workItemId,
+    int? generation,
   }) {
     final inner = adapterFor(signature);
     final limiter = _rateLimiter;
@@ -217,33 +231,80 @@ class AgentRuntimeService {
     if (limiter == null || recovery == null) {
       return inner;
     }
-    // Resolve the instance to read its configured rate limit.
+    final owner = switch ((workItemId, runId, generation)) {
+      (final String workItemId, final String runId, final int generation) => (
+        workItemId: workItemId,
+        runId: runId,
+        generation: generation,
+      ),
+      _ => null,
+    };
+    // Resolve the instance to read its configured rate limit. The wrapper is
+    // retained even at RPM 0: a durable provider usage-window hold is enforced
+    // at admission regardless of local throughput, and the no-hold unlimited
+    // fast path lives inside the wrapper.
     final instance = _instanceRepo.findById(signature.providerInstanceId);
     final rpm = instance?.requestsPerMinute ?? 0;
-    if (rpm <= 0) {
-      return inner;
-    }
     return RateLimitedLLMAdapter(
       inner,
       providerInstanceId: signature.providerInstanceId,
       requestsPerMinute: rpm,
       limiter: limiter,
-      cancelToken: recovery.cancelToken(sessionId, runId: runId),
-      onRateLimited:
-          ({
-            required providerInstanceId,
-            required retryAfter,
-            int? limit,
-          }) async {
-            await recovery.reportRateLimitWait(
+      // Cancellation is not ownership: an unowned request still observes the
+      // session's stop/provider change, but never parks or wakes a turn.
+      cancelToken: () => recovery.cancelToken(sessionId, runId: runId),
+      onRateLimited: owner == null
+          ? null
+          : ({
+              required providerInstanceId,
+              required retryAfter,
+              int? limit,
+              DateTime? usageHoldUntil,
+            }) => recovery.reportRateLimitWait(
               sessionId: sessionId,
               providerInstanceId: providerInstanceId,
               retryAfter: retryAfter,
               limit: limit,
+              usageHoldUntil: usageHoldUntil,
               requestId: requestId,
-              runId: runId,
-            );
-          },
+              owner: owner,
+            ),
+      // The wait ended in-process: the exact parked owner is claimed back to
+      // `resuming`; a refused claim cancels before the provider call.
+      onWaitCompleted: owner == null
+          ? null
+          : () => recovery.completeRateLimitWait(
+              sessionId: sessionId,
+              owner: owner,
+              requestId: requestId,
+            ),
+    );
+  }
+
+  /// Returns the adapter a background metadata request (a conversation title)
+  /// must use: the same cached provider adapter, gated by the same per-instance
+  /// [ProviderRateLimiter] permit as a turn so it can never jump the queue.
+  ///
+  /// It deliberately carries neither the turn's cancellation token nor its
+  /// runtime-notice callback: a title must not be cancelled by the turn it runs
+  /// beside, and must not publish rate-limit notices for it. It is still
+  /// admitted through the limiter at RPM 0 so a durable provider usage hold
+  /// also stops a title request. Without a limiter this returns the raw cached
+  /// adapter.
+  LLMAdapter titleAdapterFor(RouteSignature signature) {
+    final inner = adapterFor(signature);
+    final limiter = _rateLimiter;
+    if (limiter == null) return inner;
+    final rpm =
+        _instanceRepo
+            .findById(signature.providerInstanceId)
+            ?.requestsPerMinute ??
+        0;
+    return RateLimitedLLMAdapter(
+      inner,
+      providerInstanceId: signature.providerInstanceId,
+      requestsPerMinute: rpm,
+      limiter: limiter,
     );
   }
 
@@ -285,6 +346,8 @@ class AgentRuntimeService {
   }
 
   LLMAdapter _buildAdapter(RouteSignature signature) {
+    final factory = adapterFactory;
+    if (factory != null) return factory(signature);
     String? resolvedApiKey;
     if (_credService != null &&
         !signature.providerInstanceId.startsWith('fallback-')) {

@@ -6,7 +6,9 @@ import 'package:sanad_client/features/conversations/domain/models/device_suspend
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/pending_steer_record.dart';
+import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/stores/device_conversation_store.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 
@@ -31,11 +33,19 @@ class ConversationEventHandler {
     'context_compaction.completed',
     'context_compaction.failed',
   };
+  static const Set<String> _streamChunkEvents = {
+    'thought_stream',
+    'reasoning_stream',
+    'thought',
+    'reasoning',
+    'thinking',
+  };
 
   final DeviceConfig _device;
   final ConversationCommandGateway _gateway;
   final DeviceConversationStore _conversationStore;
   final DeviceEventMapper _mapper;
+  final ConversationLatencyTrace _latencyTrace;
   final Future<void> Function(String sessionId)? _onReplayTailHydrationRequired;
   late final StreamSubscription<Map<String, dynamic>> _eventSubscription;
 
@@ -45,10 +55,12 @@ class ConversationEventHandler {
     required DeviceConversationStore conversationStore,
     required DeviceEventMapper mapper,
     Future<void> Function(String sessionId)? onReplayTailHydrationRequired,
+    ConversationLatencyTrace? latencyTrace,
   }) : _device = device,
        _gateway = gateway,
        _conversationStore = conversationStore,
        _mapper = mapper,
+       _latencyTrace = latencyTrace ?? ConversationLatencyTrace.instance,
        _onReplayTailHydrationRequired = onReplayTailHydrationRequired {
     _eventSubscription = _gateway.events.listen(handleIncomingEvent);
   }
@@ -67,11 +79,45 @@ class ConversationEventHandler {
     final eventSessionId = event['session_id'] as String? ?? payload['session_id'] as String?;
     final runtimeStatus = payload['status'] as String?;
 
+    if (_latencyTrace.enabled) {
+      if (eventType == 'user_message') {
+        _latencyTrace.recordUserMessageEcho(
+          requestId: requestId,
+          sessionId: eventSessionId,
+        );
+      } else if (eventType != null && _streamChunkEvents.contains(eventType)) {
+        _latencyTrace.recordStreamChunk(eventSessionId, runId: runId);
+      }
+    }
+
+    if (eventType == 'session.stream_state_result') {
+      // Reply to the ordering owner's narrow repair query. It is consumed by
+      // that owner alone and must never become a timeline row.
+      return;
+    }
+
     if (eventType == 'session.execution_state_changed') {
       _conversationStore.applyExecutionPayload(
         payload,
         expectedSessionId: eventSessionId,
       );
+      return;
+    }
+
+    if (eventType == 'session.pending_steer_send_now_result') {
+      try {
+        _conversationStore.applyPendingSteerSendNowResult(
+          PendingSteerSendNowResult.fromJson({
+            ...payload,
+            if (eventSessionId != null) 'session_id': eventSessionId,
+            if (payload['request_id'] == null && requestId != null)
+              'request_id': requestId,
+          }),
+        );
+      } on FormatException {
+        // Additive result events from a newer daemon must not corrupt state on
+        // an older or partially updated client.
+      }
       return;
     }
 
@@ -148,13 +194,7 @@ class ConversationEventHandler {
           targetRequestId.isNotEmpty) {
         final targetTurnId = payload['target_turn_id']?.toString();
         final targetMessageId = payload['target_message_id']?.toString();
-        final hadLocalBoundary = _conversationStore.hasReplayBoundary(
-          sessionId: eventSessionId,
-          targetRequestId: targetRequestId,
-          targetTurnId: targetTurnId,
-          targetMessageId: targetMessageId,
-        );
-        _conversationStore.applyTurnReplayAccepted(
+        final applied = _conversationStore.applyTurnReplayAccepted(
           sessionId: eventSessionId,
           targetRequestId: targetRequestId,
           targetTurnId: targetTurnId,
@@ -162,7 +202,7 @@ class ConversationEventHandler {
           targetMessageId: targetMessageId,
         );
         final reconcileTail = _onReplayTailHydrationRequired;
-        if (!hadLocalBoundary && reconcileTail != null) {
+        if (!applied && reconcileTail != null) {
           unawaited(reconcileTail(eventSessionId));
         }
       }
@@ -259,6 +299,12 @@ class ConversationEventHandler {
     }
 
     if (eventType == 'stopped') {
+      _conversationStore.noteStreamTerminal(
+        sessionId: eventSessionId,
+        modelStepId: payload['model_step_id']?.toString(),
+        runId: runId,
+        turnTerminal: true,
+      );
       _conversationStore.removeRunningThinkingStep(
         modelStepId: payload['model_step_id']?.toString(),
         runId: runId,
@@ -325,6 +371,14 @@ class ConversationEventHandler {
         }
       }
     } else if (eventType == 'stopped' || eventType == 'error') {
+      if (eventType == 'error') {
+        // An error the mapper cannot express still ends the turn's streams.
+        _conversationStore.noteStreamTerminal(
+          sessionId: eventSessionId,
+          runId: runId,
+          turnTerminal: true,
+        );
+      }
       if (runId != null && runId.isNotEmpty) {
         _conversationStore.removeThinkingByRunId(runId);
       } else if (eventType == 'stopped') {

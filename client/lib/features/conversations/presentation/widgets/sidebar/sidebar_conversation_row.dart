@@ -1,12 +1,14 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:sanad_client/core/presentation/activity/activity_pulse_clock.dart';
 import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'package:sanad_client/features/schedules/presentation/bloc/schedules_cubit.dart';
 import 'package:sanad_client/features/schedules/presentation/schedules_chrome_scope.dart';
+import 'package:sanad_client/utils/toast_utils.dart';
 
 import '../../../../devices/domain/models/device_config.dart';
 import '../../../../devices/presentation/bloc/device_capabilities_cubit.dart';
@@ -91,11 +93,11 @@ class _SidebarConversationRowState extends State<SidebarConversationRow> {
         final leadingSize = 14.0;
 
         final leadingWidget = switch (visualState) {
-          _RowVisualState.running => const SizedBox(
-            key: Key('sidebar_session_busy_indicator'),
+          _RowVisualState.running => SizedBox(
+            key: const Key('sidebar_session_busy_indicator'),
             width: 8,
             height: 8,
-            child: _BusyDot(),
+            child: _BusyDot(phaseOffset: _busyDotPhaseFor(widget.session.id)),
           ),
           _RowVisualState.question => Icon(
             Icons.help_outline,
@@ -157,7 +159,9 @@ class _SidebarConversationRowState extends State<SidebarConversationRow> {
               child: Semantics(
                 button: true,
                 selected: isSelected,
-                label: 'Conversation ${widget.session.title}',
+                label: AppLocalizations.of(
+                  context,
+                )!.conversationSemantics(widget.session.title),
                 child: ListTile(
                   dense: true,
                   minLeadingWidth: leadingWidth,
@@ -327,7 +331,10 @@ void _showMobileSessionOptions(
               if (caps.supportsUpdateSessionName)
                 ListTile(
                   leading: Icon(Icons.edit_outlined, size: 20, color: theme.colorScheme.onSurface),
-                  title: const Text('Rename', style: TextStyle(fontSize: 14)),
+                  title: Text(
+                    AppLocalizations.of(context)!.rename,
+                    style: const TextStyle(fontSize: 14),
+                  ),
                   onTap: () {
                     Navigator.pop(sheetContext);
                     _showRenameDialog(context, sessionCubit, device, session);
@@ -336,7 +343,10 @@ void _showMobileSessionOptions(
               if (caps.supportsDeleteSession)
                 ListTile(
                   leading: const Icon(Icons.delete_outline, size: 20, color: Colors.redAccent),
-                  title: const Text('Delete', style: TextStyle(fontSize: 14, color: Colors.redAccent)),
+                  title: Text(
+                    AppLocalizations.of(context)!.delete,
+                    style: const TextStyle(fontSize: 14, color: Colors.redAccent),
+                  ),
                   onTap: () {
                     Navigator.pop(sheetContext);
                     _showDeleteConfirmation(context, sessionCubit, device, session);
@@ -364,17 +374,26 @@ void _showRenameDialog(BuildContext context, SessionCubit sessionCubit, DeviceCo
     showDialog(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Rename Session'),
+        title: Text(AppLocalizations.of(context)!.renameSession),
         content: TextFormField(
+          cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
           initialValue: session.title,
           autofocus: true,
-          decoration: const InputDecoration(hintText: 'New title'),
+          decoration: InputDecoration(
+            hintText: AppLocalizations.of(context)!.newTitleHint,
+          ),
           onChanged: (val) => titleText = val,
           onFieldSubmitted: (_) => onRename(),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          TextButton(onPressed: onRename, child: const Text('Rename')),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(AppLocalizations.of(context)!.cancel),
+          ),
+          TextButton(
+            onPressed: onRename,
+            child: Text(AppLocalizations.of(context)!.rename),
+          ),
         ],
       ),
     ),
@@ -386,42 +405,81 @@ void _showDeleteConfirmation(BuildContext context, SessionCubit sessionCubit, De
   // deleted (S23); the warning is derived from the same schedule.list snapshot
   // the sidebar marker reads, so it costs no extra command.
   final ownedScheduleExists = conversationOwnsSchedules(context, device.id, session.id);
+  final failureMessage = AppLocalizations.of(context)!.conversationDeleteFailed;
+  // Both are owned by the app shell, so they outlive the confirmation route and
+  // the row that opened it: the dialog is only popped through this navigator,
+  // and a failed deletion reports through this messenger after the row the user
+  // confirmed is already gone from the sidebar.
+  final dialogNavigator = Navigator.of(context, rootNavigator: true);
+  final messenger = ScaffoldMessenger.of(context);
   unawaited(
     showDialog(
       context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete Session'),
+      builder: (dialogContext) => AlertDialog(
+        title: Text(AppLocalizations.of(context)!.deleteSession),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Are you sure you want to delete "${session.title}"? This cannot be undone.'),
+            Text(
+              AppLocalizations.of(context)!.deleteSessionBody(session.title),
+            ),
             ConversationDeleteWarning(hasOwnedSchedules: ownedScheduleExists),
           ],
         ),
         actions: [
           TextButton(
             key: const Key('conversation_delete_cancel_btn'),
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Cancel'),
+            onPressed: () => Navigator.pop(dialogContext),
+            child: Text(AppLocalizations.of(context)!.cancel),
           ),
           TextButton(
             key: const Key('conversation_delete_confirm_btn'),
-            onPressed: () async {
-              await sessionCubit.deleteSession(agent: device, session: session);
-              switch (context.mounted) {
-                case true:
-                  Navigator.pop(context);
-                case false:
-                  break;
-              }
+            onPressed: () {
+              // Confirming accepts the intent, so the dialog closes right here
+              // rather than waiting for the delete round-trip: the row leaving
+              // the sidebar is the deletion's only feedback.
+              dialogNavigator.pop();
+              unawaited(
+                _deleteConfirmedSession(
+                  sessionCubit: sessionCubit,
+                  device: device,
+                  session: session,
+                  messenger: messenger,
+                  failureMessage: failureMessage,
+                ),
+              );
             },
-            child: const Text('Delete', style: TextStyle(color: Colors.redAccent)),
+            child: Text(
+              AppLocalizations.of(context)!.delete,
+              style: const TextStyle(color: Colors.redAccent),
+            ),
           ),
         ],
       ),
     ),
   );
+}
+
+/// Runs a confirmed deletion after its dialog is already closed.
+///
+/// The confirmation never waits on this future, so the delete round-trip
+/// cannot hold the dialog open. A refusal still needs a surface: it is
+/// reported through the messenger captured before the round-trip, because a
+/// successful delete also removes the row that would otherwise anchor a toast.
+Future<void> _deleteConfirmedSession({
+  required SessionCubit sessionCubit,
+  required DeviceConfig device,
+  required Session session,
+  required ScaffoldMessengerState messenger,
+  required String failureMessage,
+}) async {
+  try {
+    await sessionCubit.deleteSession(agent: device, session: session);
+  } catch (_) {
+    if (!messenger.mounted) return;
+    ToastUtils.showError(messenger.context, failureMessage);
+  }
 }
 
 class _SidebarSessionTrailing extends StatelessWidget {
@@ -512,7 +570,7 @@ class _SidebarSessionTrailing extends StatelessWidget {
                               Icon(Icons.edit_outlined, size: 14, color: theme.colorScheme.onSurfaceVariant),
                               const SizedBox(width: 8),
                               Text(
-                                'Rename',
+                                AppLocalizations.of(context)!.rename,
                                 style: TextStyle(color: theme.colorScheme.onSurfaceVariant, fontSize: 12),
                               ),
                             ],
@@ -530,7 +588,10 @@ class _SidebarSessionTrailing extends StatelessWidget {
                             children: [
                               Icon(Icons.delete_outline, size: 14, color: Colors.redAccent),
                               const SizedBox(width: 8),
-                              const Text('Delete', style: TextStyle(color: Colors.redAccent, fontSize: 12)),
+                              Text(
+                                AppLocalizations.of(context)!.delete,
+                                style: const TextStyle(color: Colors.redAccent, fontSize: 12),
+                              ),
                             ],
                           ),
                         ),
@@ -735,32 +796,74 @@ class _AnimatedListDiffColumnState extends State<AnimatedListDiffColumn> with Ti
   }
 }
 
+/// Gives each row its own point in the breathing cycle so two running
+/// conversations never flash at the same moment while they still share one
+/// clock and one frame budget.
+int _busyDotPhaseFor(String sessionId) {
+  var sum = 0;
+  for (final unit in sessionId.codeUnits) {
+    sum = (sum + unit) % _kBusyDotCycleSteps;
+  }
+  return sum;
+}
+
 class _BusyDot extends StatefulWidget {
-  const _BusyDot();
+  /// Step offset inside the breathing cycle, unique per conversation.
+  final int phaseOffset;
+
+  const _BusyDot({this.phaseOffset = 0});
   @override
   State<_BusyDot> createState() => _BusyDotState();
 }
 
-class _BusyDotState extends State<_BusyDot> with SingleTickerProviderStateMixin {
-  AnimationController? _controller;
+/// Steps of the busy-dot breathing cycle on [ActivityPulseClock.instance]'s
+/// sixteen steps per second cadence: thirty-two steps make a two second
+/// breath, matching the original pulse's duration while each step changes
+/// alpha by only one sixteenth.
+const int _kBusyDotCycleSteps = 32;
+
+class _BusyDotState extends State<_BusyDot> {
+  bool _attached = false;
+
   @override
-  void initState() {
-    super.initState();
-    if (ActivityAnimationPolicy.allowContinuousActivityAnimation) {
-      _controller = AnimationController(vsync: this, duration: const Duration(milliseconds: 1000));
-      unawaited(_controller!.repeat(reverse: true));
-    }
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncAttachment();
   }
 
   @override
   void dispose() {
-    _controller?.dispose();
+    _detach();
     super.dispose();
+  }
+
+  /// The dot breathes on the shared low-cadence clock while it can be seen and
+  /// motion is allowed; a hidden row or Reduce Motion leaves it static.
+  bool _animationAllowed() =>
+      ActivityAnimationPolicy.allowContinuousActivityAnimation &&
+      TickerMode.valuesOf(context).enabled &&
+      ActivityPulseClock.motionAllowed(context);
+
+  void _syncAttachment() {
+    final allowed = _animationAllowed();
+    if (allowed == _attached) return;
+    if (allowed) {
+      ActivityPulseClock.instance.retain();
+      _attached = true;
+    } else {
+      _detach();
+    }
+  }
+
+  void _detach() {
+    if (!_attached) return;
+    ActivityPulseClock.instance.release();
+    _attached = false;
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!ActivityAnimationPolicy.allowContinuousActivityAnimation || _controller == null) {
+    if (!_attached) {
       return Container(
         key: const Key('sidebar_busy_dot_static'),
         width: 8,
@@ -772,23 +875,36 @@ class _BusyDotState extends State<_BusyDot> with SingleTickerProviderStateMixin 
       );
     }
 
-    return FadeTransition(
-      key: const Key('sidebar_busy_dot_animated'),
-      opacity: _controller!,
-      child: Container(
-        width: 8,
-        height: 8,
-        decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.primary,
-          shape: BoxShape.circle,
-          boxShadow: [
-            BoxShadow(
-              color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.5),
-              blurRadius: 4,
-              spreadRadius: 1,
+    final primary = Theme.of(context).colorScheme.primary;
+    // Brightness only, sampled from a smooth cosine: each step moves alpha by
+    // a few percent on an eight pixel dot, so the breath reads as continuous
+    // even though it updates eight times per second.
+    return RepaintBoundary(
+      child: ValueListenableBuilder<int>(
+        valueListenable: ActivityPulseClock.instance.steps,
+        builder: (context, step, _) {
+          final phase = ((step + widget.phaseOffset) % _kBusyDotCycleSteps) / _kBusyDotCycleSteps;
+          // Full fade to transparent with a linear up/down ramp: every step
+          // moves alpha by the same small amount, so no single step jumps out
+          // the way the cosine's steep middle did.
+          final breathe = 1 - (2 * phase - 1).abs();
+          return Container(
+            key: const Key('sidebar_busy_dot_animated'),
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(
+              color: primary.withValues(alpha: breathe),
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: primary.withValues(alpha: 0.5 * breathe),
+                  blurRadius: 4,
+                  spreadRadius: 1,
+                ),
+              ],
             ),
-          ],
-        ),
+          );
+        },
       ),
     );
   }

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:sanad_client/core/navigation/app_routes.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
 import 'package:sanad_client/features/devices/domain/models/gateway_connection_status.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/gateway_connection_cubit.dart';
@@ -19,13 +20,13 @@ class GatewayConnectionIndicator extends StatelessWidget {
         final isHealthy = status.isLocalConnected || status.isCloudReady;
 
         return PopupMenuButton<GatewayConnectionAction>(
-          tooltip: 'Gateway connection',
+          tooltip: AppLocalizations.of(context)!.gatewayConnection,
           onSelected: (action) => _handleAction(context, action),
           itemBuilder: (context) => [
             PopupMenuItem<GatewayConnectionAction>(
               enabled: false,
               child: _GatewayStatusRow(
-                label: 'LocalGateway',
+                label: AppLocalizations.of(context)!.localGatewayLabel,
                 value: status.localGateway.displayLabel,
                 connected: status.localGateway == LocalGatewayStatus.connected,
               ),
@@ -33,7 +34,7 @@ class GatewayConnectionIndicator extends StatelessWidget {
             PopupMenuItem<GatewayConnectionAction>(
               enabled: false,
               child: _GatewayStatusRow(
-                label: 'SanadGateway',
+                label: AppLocalizations.of(context)!.sanadGatewayLabel,
                 value: status.sanadGateway.displayLabel,
                 connected:
                     status.sanadGateway == SanadGatewayStatus.connected ||
@@ -65,7 +66,7 @@ class GatewayConnectionIndicator extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Text(
-                  'Gateway connection',
+                  AppLocalizations.of(context)!.gatewayConnection,
                   style: TextStyle(
                     color: theme.colorScheme.onSurface,
                     fontSize: 12,

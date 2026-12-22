@@ -16,7 +16,7 @@ publish_to: 'none' # Remove this line if you wish to publish to pub.dev
 # https://developer.apple.com/library/archive/documentation/General/Reference/InfoPlistKeyReference/Articles/CoreFoundationKeys.html
 # In Windows, build-name is used as the major, minor, and patch parts
 # of the product and file versions while build-number is used as the build suffix.
-version: 1.0.24+25
+version: 1.0.29+29
 
 environment:
   sdk: ^3.10.7
@@ -65,7 +65,9 @@ dependencies:
   auto_updater: ^1.0.0
   path_provider: ^2.1.5
   path: ^1.9.1
-  file_selector: ^1.0.3
+  file_selector: ^1.1.0
+  image_picker: ^1.2.4
+  gal: ^3.0.2
   archive: ^4.0.7
   package_info_plus: ^9.0.0
   sanad_release_contract:
@@ -78,6 +80,7 @@ dependencies:
   flutter_highlight: ^0.7.0
   highlight: ^0.7.0
   flutter_markdown_plus: ^1.0.12
+  markdown: ^7.3.1
   flutter_svg: ^2.0.17
   code_forge: ^5.1.0
   re_highlight: ^0.0.3
@@ -99,6 +102,8 @@ dependencies:
   record: ^6.2.1
   audio_session: ^0.1.25
   mp_audio_stream: ^0.2.2
+  interactive_keyboard_dismiss:
+    path: third_party/interactive_keyboard_dismiss
   diff_match_patch: ^0.4.1
   desktop_drop: ^0.7.1
   super_clipboard: ^0.9.1
@@ -121,6 +126,13 @@ dev_dependencies:
   # attachment. A hand-rolled JSON check would accept the malformed shape that
   # the Gateway refuses. Never import it from `lib/`.
   socket_io_common: ^3.1.1
+  # Test-only: the workspace picker test asserts on the platform interface that
+  # `file_selector` calls through, so the seam it stubs is declared directly
+  # instead of being relied on as a transitive dependency.
+  file_selector_platform_interface: ^2.7.0
+  # Test-only: the coordinator tests control the existing 300 ms delayed
+  # indicator timer deterministically instead of sleeping in real time.
+  fake_async: ^1.3.3
 
   # The "flutter_lints" package below contains a set of recommended lints to
   # encourage good coding practices. The lint set provided by the package is

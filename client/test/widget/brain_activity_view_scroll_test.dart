@@ -6,8 +6,12 @@ import 'package:sanad_client/features/devices/data/device_connection_coordinator
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
+import 'package:logging/logging.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
+import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
+import 'package:sanad_client/features/conversations/domain/stores/session_execution_registry.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_visual_state.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
@@ -429,7 +433,7 @@ void main() {
               _event('offline-anchor', EventKind.userMessage, 'offline prompt'),
               _event('offline-answer', EventKind.finalAnswer, _lines(100)),
             ],
-            onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {},
+            onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
             sessionId: 'offline-session',
             initialViewportAnchorEventId: 'offline-anchor',
             hasOlderHistory: true,
@@ -958,6 +962,82 @@ void main() {
     );
   });
 
+  testWidgets('manual scroll persistence stays scoped to the presented session', (tester) async {
+    final sessionOne = [
+      for (var i = 0; i < 40; i += 1)
+        _event(
+          'session-one-$i',
+          EventKind.finalAnswer,
+          _lines(4),
+          eventId: 'history:session-one:${i + 1}:final_answer:0',
+        ),
+    ];
+    final sessionTwo = [
+      for (var i = 0; i < 40; i += 1)
+        _event(
+          'session-two-$i',
+          EventKind.finalAnswer,
+          _lines(4),
+          eventId: 'history:session-two:${i + 1}:final_answer:0',
+        ),
+    ];
+    final anchors = <String, String>{
+      'session-one': 'history:session-one:21:final_answer:0',
+      'session-two': 'history:session-two:11:final_answer:0',
+    };
+    final persisted = <String>[];
+    final selected = ValueNotifier<(String, List<CanonicalEvent>)>(
+      ('session-one', sessionOne),
+    );
+
+    await pumpTestApp(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      child: SizedBox(
+        width: 800,
+        height: 600,
+        child: ValueListenableBuilder<(String, List<CanonicalEvent>)>(
+          valueListenable: selected,
+          builder: (_, fixture, _) => BrainActivityView(
+            messagesStream: null,
+            initialMessages: fixture.$2,
+            onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
+            sessionId: fixture.$1,
+            initialViewportAnchorEventId: anchors[fixture.$1],
+            onViewportAnchorChanged: (eventId) {
+              persisted.add('${fixture.$1}:$eventId');
+              anchors[fixture.$1] = eventId;
+            },
+            visualState: ConversationVisualState.activeSession,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    final listFinder = find.byKey(const Key('chat_messages_list'));
+    final gesture = await tester.startGesture(tester.getCenter(listFinder));
+    await gesture.moveBy(const Offset(0, 80));
+    await tester.pump();
+    await gesture.moveBy(const Offset(0, 80));
+    await tester.pump();
+    await gesture.up();
+
+    // A session swap lands before the queued post-frame persistence callback.
+    selected.value = ('session-two', sessionTwo);
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(persisted.where((entry) => entry.startsWith('session-two:')), isEmpty);
+    expect(anchors['session-two'], 'history:session-two:11:final_answer:0');
+    selected.dispose();
+  });
+
   testWidgets('switching idle sessions restores each saved visible event independently', (tester) async {
     final sessionOne = [
       for (var i = 0; i < 40; i += 1)
@@ -999,7 +1079,7 @@ void main() {
           builder: (_, fixture, _) => BrainActivityView(
             messagesStream: null,
             initialMessages: fixture.$2,
-            onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {},
+            onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
             sessionId: fixture.$1,
             initialViewportAnchorEventId: anchors[fixture.$1],
             onViewportAnchorChanged: (eventId) {
@@ -1282,9 +1362,11 @@ void main() {
     expect(find.byKey(const Key('retry_message_button')), findsNothing);
   });
 
-  testWidgets('completed compaction hides replay actions for earlier messages', (
+  testWidgets('completed compaction leaves replay actions on every eligible root', (
     tester,
   ) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 1200));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
     CanonicalEvent replayableUser(String id, DateTime timestamp) => CanonicalEvent(
       id: id,
       kind: EventKind.userMessage,
@@ -1345,8 +1427,8 @@ void main() {
     ]);
     await tester.pump();
     await tester.pump();
-    expect(find.byTooltip('Edit message'), findsNothing);
-    expect(find.byTooltip('Retry message'), findsNothing);
+    expect(find.byTooltip('Edit message'), findsOneWidget);
+    expect(find.byTooltip('Retry message'), findsOneWidget);
 
     messagesController.add([
       replayableUser('before-compaction', DateTime.utc(2026, 7, 18)),
@@ -1357,8 +1439,8 @@ void main() {
     await tester.pump();
     await tester.pump();
 
-    expect(find.byTooltip('Edit message'), findsOneWidget);
-    expect(find.byTooltip('Retry message'), findsOneWidget);
+    expect(find.byTooltip('Edit message'), findsNWidgets(2));
+    expect(find.byTooltip('Retry message'), findsNWidgets(2));
   });
 
   testWidgets('followed thinking and final answer growth minimally clears the composer', (tester) async {
@@ -1565,6 +1647,292 @@ void main() {
     expect(find.byKey(const Key('fixed_conversation_activity_bar')), findsOneWidget);
     expect(find.text('Listing directory content'), findsOneWidget);
   });
+
+  testWidgets('completion paint logs after the frame applying the matching idle revision (Stopping to Idle)', (
+    tester,
+  ) async {
+    ConversationLatencyTrace.instance
+      ..resetForTesting()
+      ..enabled = true;
+    final previousLevel = Logger.root.level;
+    Logger.root.level = Level.ALL;
+    final messages = <String>[];
+    final subscription = Logger.root.onRecord.listen((record) {
+      if (record.loggerName == ConversationLatencyTrace.loggerName) {
+        messages.add(record.message);
+      }
+    });
+    addTearDown(() async {
+      Logger.root.level = previousLevel;
+      await subscription.cancel();
+      ConversationLatencyTrace.instance
+        ..resetForTesting()
+        ..enabled = ConversationLatencyTrace.defaultEnabled;
+    });
+
+    final trace = ConversationLatencyTrace.instance;
+    final registry = SessionExecutionRegistry();
+    final running = _executionSnapshot('session-1', SessionExecutionState.running, 1);
+    trace.recordExecutionApply(registry.apply(running));
+
+    final eligible = ValueNotifier<bool>(true);
+    addTearDown(eligible.dispose);
+    final snapshot = ValueNotifier<SessionExecutionSnapshot?>(running);
+    addTearDown(snapshot.dispose);
+    final timeline = [
+      _event('user-1', EventKind.userMessage, 'run something'),
+      CanonicalEvent(
+        id: 'tool-shell',
+        kind: EventKind.toolCall,
+        status: EventStatus.running,
+        tool: const {
+          'name': 'shell_execute',
+          'input': {'command': 'ls', 'description': 'Listing directory content'},
+        },
+        timestamp: DateTime(2026, 1, 1),
+      ),
+    ];
+
+    await _pumpBrainActivityView(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      initialMessages: timeline,
+      activityEligible: true,
+      activityEligibleNotifier: eligible,
+      executionSnapshot: running,
+      executionSnapshotNotifier: snapshot,
+    );
+    await tester.pump();
+    expect(find.byKey(const Key('fixed_conversation_activity_bar')), findsOneWidget);
+    expect(
+      messages.where((message) => message.contains('marker=completion.paint')),
+      isEmpty,
+    );
+
+    // Running → Stopping hides the bar before any idle arrives.
+    final stopping = _executionSnapshot('session-1', SessionExecutionState.stopping, 2);
+    trace.recordExecutionApply(registry.apply(stopping));
+    snapshot.value = stopping;
+    eligible.value = false;
+    await tester.pump();
+    await tester.pump();
+    expect(find.byKey(const Key('fixed_conversation_activity_bar')), findsNothing);
+    expect(
+      messages.where((message) => message.contains('marker=completion.paint')),
+      isEmpty,
+    );
+
+    // Stopping → Idle restores idle controls while eligibility stays false.
+    final idle = _executionSnapshot('session-1', SessionExecutionState.idle, 3);
+    trace.recordExecutionApply(registry.apply(idle));
+    snapshot.value = idle;
+    await tester.pump();
+    await tester.pump();
+
+    expect(find.byKey(const Key('fixed_conversation_activity_bar')), findsNothing);
+    final paint = messages
+        .where((message) => message.contains('marker=completion.paint'))
+        .toList();
+    expect(paint, hasLength(1));
+    expect(paint.single, matches(RegExp(r'session_id=[0-9a-f]{8} ')));
+    expect(paint.single, isNot(contains('session-1')));
+    expect(paint.single, contains('revision=3'));
+    expect(paint.single, contains('idle_to_paint_ms='));
+    expect(paint.single, isNot(contains('payload')));
+
+    await tester.pump();
+    await tester.pump();
+    expect(
+      messages.where((message) => message.contains('marker=completion.paint')),
+      hasLength(1),
+    );
+  });
+
+  testWidgets('completion paint ignores an eligibility drop with no matching idle revision', (
+    tester,
+  ) async {
+    ConversationLatencyTrace.instance
+      ..resetForTesting()
+      ..enabled = true;
+    final previousLevel = Logger.root.level;
+    Logger.root.level = Level.ALL;
+    final messages = <String>[];
+    final subscription = Logger.root.onRecord.listen((record) {
+      if (record.loggerName == ConversationLatencyTrace.loggerName) {
+        messages.add(record.message);
+      }
+    });
+    addTearDown(() async {
+      Logger.root.level = previousLevel;
+      await subscription.cancel();
+      ConversationLatencyTrace.instance
+        ..resetForTesting()
+        ..enabled = ConversationLatencyTrace.defaultEnabled;
+    });
+
+    final trace = ConversationLatencyTrace.instance;
+    final registry = SessionExecutionRegistry();
+    final running = _executionSnapshot('session-1', SessionExecutionState.running, 1);
+    trace.recordExecutionApply(registry.apply(running));
+    // A stale pending idle record exists, but the view never applied it.
+    trace.recordExecutionApply(
+      registry.apply(_executionSnapshot('session-1', SessionExecutionState.idle, 2)),
+    );
+
+    final eligible = ValueNotifier<bool>(true);
+    addTearDown(eligible.dispose);
+    await _pumpBrainActivityView(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      initialMessages: [_event('user-1', EventKind.userMessage, 'run something')],
+      activityEligible: true,
+      activityEligibleNotifier: eligible,
+      executionSnapshot: running,
+      composerSessionId: 'session-other',
+    );
+    await tester.pump();
+    expect(find.byKey(const Key('fixed_conversation_activity_bar')), findsNothing);
+
+    eligible.value = false;
+    await tester.pump();
+    await tester.pump();
+    await tester.pump();
+
+    expect(
+      messages.where((message) => message.contains('marker=completion.paint')),
+      isEmpty,
+    );
+  });
+
+  testWidgets('a short-circuited older-history request releases the prefetch latch', (tester) async {
+    final notifier = ValueNotifier<List<CanonicalEvent>>([
+      for (var i = 0; i < 30; i += 1) _event('row-$i', EventKind.finalAnswer, _lines(4)),
+    ]);
+    var calls = 0;
+
+    await _pumpBrainActivityView(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      initialMessages: notifier.value,
+      messagesNotifier: notifier,
+      followLatestOnOpen: true,
+      hasOlderHistory: true,
+      // The cubit short-circuits (navigation or a history load is pending) and
+      // therefore never enters its older-history loading state.
+      onLoadOlderHistory: () async {
+        calls += 1;
+      },
+    );
+    await tester.pump();
+    await tester.pump();
+
+    for (var attempt = 0; attempt < 10 && calls == 0; attempt += 1) {
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, 500));
+      await tester.pump();
+    }
+    expect(calls, 1);
+
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, 500));
+    await tester.pump();
+
+    expect(
+      calls,
+      greaterThan(1),
+      reason: 'a request that never reports loading must still release its latch',
+    );
+    notifier.dispose();
+  });
+
+  testWidgets('shorter refreshed timeline with a new user message keeps the anchor in range', (tester) async {
+    final longerTimeline = [
+      _event('old-user', EventKind.userMessage, 'old prompt'),
+      for (var i = 0; i < 5; i += 1)
+        _event('old-answer-$i', EventKind.finalAnswer, 'old answer $i'),
+    ];
+    await _pumpBrainActivityView(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      initialMessages: longerTimeline,
+      followLatestOnOpen: true,
+    );
+    await tester.pump();
+
+    // A history refresh can replace the timeline with a shorter one whose user
+    // row carries an id absent from the live list (misclassified as a new send).
+    messagesController.add([
+      _event('refreshed-user', EventKind.userMessage, 'refreshed prompt'),
+      _event('refreshed-answer', EventKind.finalAnswer, 'refreshed answer'),
+    ]);
+    await tester.pump();
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    final sliverCounts = tester
+        .widgetList<SliverList>(
+          find.descendant(
+            of: find.byKey(const Key('conversation_timeline_scroll')),
+            matching: find.byType(SliverList),
+          ),
+        )
+        .map((sliver) => (sliver.delegate as SliverChildBuilderDelegate).childCount)
+        .toList();
+    expect(sliverCounts, hasLength(2));
+    expect(sliverCounts.first, inInclusiveRange(0, 1));
+    expect(sliverCounts.last, 2 - sliverCounts.first!);
+    expect(find.byKey(const ValueKey('refreshed-user')), findsOneWidget);
+  });
+
+  testWidgets('empty refreshed timeline resets the anchor without a range error', (tester) async {
+    final longerTimeline = [
+      _event('old-user', EventKind.userMessage, 'old prompt'),
+      for (var i = 0; i < 5; i += 1)
+        _event('old-answer-$i', EventKind.finalAnswer, 'old answer $i'),
+    ];
+    await _pumpBrainActivityView(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      messagesController: messagesController,
+      initialMessages: longerTimeline,
+      followLatestOnOpen: true,
+    );
+    await tester.pump();
+
+    messagesController.add(const <CanonicalEvent>[]);
+    await tester.pump();
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const Key('chat_messages_list')), findsNothing);
+
+    messagesController.add([
+      _event('after-empty-user', EventKind.userMessage, 'after empty prompt'),
+      _event('after-empty-answer', EventKind.finalAnswer, 'after empty answer'),
+    ]);
+    await tester.pump();
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const ValueKey('after-empty-user')), findsOneWidget);
+  });
 }
 
 Future<void> _pumpBrainActivityView(
@@ -1578,6 +1946,9 @@ Future<void> _pumpBrainActivityView(
   String sessionId = 'session-1',
   String? composerSessionId,
   bool activityEligible = false,
+  ValueNotifier<bool>? activityEligibleNotifier,
+  SessionExecutionSnapshot? executionSnapshot,
+  ValueNotifier<SessionExecutionSnapshot?>? executionSnapshotNotifier,
   String? initialViewportAnchorEventId,
   bool followLatestOnOpen = false,
   ValueChanged<String>? onViewportAnchorChanged,
@@ -1589,13 +1960,18 @@ Future<void> _pumpBrainActivityView(
   ValueNotifier<List<CanonicalEvent>>? messagesNotifier,
   Future<List<InlineEditAttachmentSelection>> Function()? pickEditAttachmentFiles,
 }) {
-  Widget buildView(List<CanonicalEvent> messages) => BrainActivityView(
+  Widget buildView(
+    List<CanonicalEvent> messages,
+    bool activity,
+    SessionExecutionSnapshot? snapshot,
+  ) => BrainActivityView(
     messagesStream: messagesController.stream,
     initialMessages: messages,
-    onSendMessage: (_, {intent = MessageDeliveryIntent.auto}) {},
+    onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
     sessionId: sessionId,
     composerSessionId: composerSessionId ?? sessionId,
-    activityEligible: activityEligible,
+    activityEligible: activity,
+    executionSnapshot: snapshot,
     initialViewportAnchorEventId: initialViewportAnchorEventId,
     followLatestOnOpen: followLatestOnOpen,
     onViewportAnchorChanged: onViewportAnchorChanged,
@@ -1608,6 +1984,31 @@ Future<void> _pumpBrainActivityView(
     visualState: ConversationVisualState.activeSession,
   );
 
+  Widget buildWithMessages(
+    SessionExecutionSnapshot? snapshot,
+    bool activity,
+  ) => messagesNotifier == null
+      ? buildView(initialMessages, activity, snapshot)
+      : ValueListenableBuilder<List<CanonicalEvent>>(
+          valueListenable: messagesNotifier,
+          builder: (_, messages, _) => buildView(messages, activity, snapshot),
+        );
+
+  Widget buildFor(SessionExecutionSnapshot? snapshot) =>
+      activityEligibleNotifier == null
+      ? buildWithMessages(snapshot, activityEligible)
+      : ValueListenableBuilder<bool>(
+          valueListenable: activityEligibleNotifier,
+          builder: (_, activity, _) => buildWithMessages(snapshot, activity),
+        );
+
+  final Widget activityTree = executionSnapshotNotifier == null
+      ? buildFor(executionSnapshot)
+      : ValueListenableBuilder<SessionExecutionSnapshot?>(
+          valueListenable: executionSnapshotNotifier,
+          builder: (_, snapshot, _) => buildFor(snapshot),
+        );
+
   return pumpTestApp(
     tester,
     agentCubit: agentCubit,
@@ -1617,15 +2018,23 @@ Future<void> _pumpBrainActivityView(
     child: SizedBox(
       width: 800,
       height: 600,
-      child: messagesNotifier == null
-          ? buildView(initialMessages)
-          : ValueListenableBuilder<List<CanonicalEvent>>(
-              valueListenable: messagesNotifier,
-              builder: (_, messages, _) => buildView(messages),
-            ),
+      child: activityTree,
     ),
   );
 }
+
+SessionExecutionSnapshot _executionSnapshot(
+  String sessionId,
+  SessionExecutionState state,
+  int revision,
+) => SessionExecutionSnapshot(
+  sessionId: sessionId,
+  state: state,
+  workItemId: state == SessionExecutionState.idle ? null : 'work-1',
+  requestId: state == SessionExecutionState.idle ? null : 'request-1',
+  revision: revision,
+  updatedAt: DateTime.utc(2026, 7, 15, 10),
+);
 
 CanonicalEvent _event(
   String id,

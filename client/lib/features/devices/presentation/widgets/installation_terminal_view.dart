@@ -84,9 +84,10 @@ class _InstallationTerminalViewState extends State<InstallationTerminalView> {
       },
     );
     if (!result.isSuccess) {
-      _addLog(result.actionableMessage, isError: true);
+      final message = _failureMessage(result);
+      _addLog(message, isError: true);
       setState(() => _currentStep = 'failed');
-      widget.onFailure(result.actionableMessage);
+      widget.onFailure(message);
       return;
     }
     final newerAgentVersion = result.status == AgentLifecycleStatus.newerAgentInUse ? result.agentVersion : null;
@@ -121,6 +122,19 @@ class _InstallationTerminalViewState extends State<InstallationTerminalView> {
     );
     setState(() => _currentStep = 'success');
     widget.onComplete();
+  }
+
+  /// The user-facing install failure text.
+  ///
+  /// Data-layer lifecycle messages are English diagnostics, so the UI never
+  /// promotes them to primary copy: each outcome renders its own localized
+  /// sentence and the raw diagnostic stays in the debug console.
+  String _failureMessage(AgentLifecycleResult result) {
+    final l10n = AppLocalizations.of(context)!;
+    if (result.status == AgentLifecycleStatus.tlsTrustFailed) {
+      return l10n.agentInstallTlsTrustFailed;
+    }
+    return l10n.agentInstallFailedGeneric;
   }
 
   @override
@@ -212,7 +226,9 @@ class _InstallationTerminalViewState extends State<InstallationTerminalView> {
             ),
             const SizedBox(height: 8),
             Text(
-              'Downloading: ${(_downloadProgress * 100).toStringAsFixed(1)}%',
+              AppLocalizations.of(context)!.downloadingProgress(
+                (_downloadProgress * 100).toStringAsFixed(1),
+              ),
               style: AppTypography.mono(
                 color: Colors.greenAccent,
                 fontSize: 12,

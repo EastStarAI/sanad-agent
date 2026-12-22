@@ -9,14 +9,15 @@ name: Verify Production release surfaces
 # Read-only: no secret, no deployment, no Environment, contents: read only.
 # While the newest release is still a Draft, Production legitimately serves the
 # previous Stable release, so the run reports an open release window and skips.
+#
+# This workflow has no timer. It runs after every release pipeline run, and a
+# maintainer can dispatch it by hand when a surface needs an explicit re-check.
 
 on:
   workflow_run:
     # The release pipeline that owns publication and the Production asset handoff.
     workflows: ['Prepare stable release']
     types: [completed]
-  schedule:
-    - cron: '*/30 * * * *'
   workflow_dispatch:
 
 permissions:

@@ -1,6 +1,6 @@
 # 174d — Web push and installable PWA
 
-**Status:** implemented on `task/174d-web-push`; build, analyzer, and tests
+**Status:** implemented on `feat/174-notifications` (formerly `task/174d-web-push`); build, analyzer, and tests
 green. The review blockers — Settings reporting delivery the relay refused, and
 the worker reading only one payload shape — are fixed: the reported state now
 follows the relay acknowledgement, and the worker is executed in a Node harness

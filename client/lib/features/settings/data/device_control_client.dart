@@ -2,7 +2,9 @@ import 'dart:async';
 
 import 'package:sanad_client/features/devices/data/device_command_client.dart';
 import 'package:sanad_client/features/devices/domain/device_repository.dart';
+import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 
 class DeviceUpdateCheckSnapshot {
   const DeviceUpdateCheckSnapshot({
@@ -45,9 +47,13 @@ class DeviceUpdateCheckSnapshot {
 /// Presentation must not branch on local versus cloud transport, and must not
 /// call [LocalDaemonController] for these Overview actions.
 class DeviceControlClient {
-  DeviceControlClient(this._commands);
+  DeviceControlClient(
+    this._commands, {
+    required DeviceCapabilitiesStore capabilities,
+  }) : _capabilities = capabilities;
 
   final DeviceCommandClient _commands;
+  final DeviceCapabilitiesStore _capabilities;
 
   Future<DeviceUpdateCheckSnapshot> checkForUpdates(DeviceConfig device) async {
     final payload = await _commands.request(
@@ -101,44 +107,104 @@ class DeviceControlClient {
     );
   }
 
+  /// Waits until [deviceId] goes offline and comes back online.
+  ///
+  /// When [expectedVersion] is set, the reconnected Agent must report that
+  /// version. The reported value resolves from the first non-empty source:
+  /// inventory `metadata.version`, then the cached capability `agent_version`
+  /// that the online transition refreshes through [DeviceCapabilitiesStore].
+  /// A reported mismatch keeps waiting. An Agent that reports no version at all
+  /// (older Agents) completes only after the online-triggered capability
+  /// refresh window settles ([capabilityRefreshTimeout]); the caller's explicit
+  /// post-apply update check remains the version confirmation in that case.
   Future<DeviceConfig> waitForReconnect({
     required IDeviceRepository inventory,
     required String deviceId,
     String? expectedVersion,
     Duration timeout = const Duration(minutes: 2),
+    Duration capabilityRefreshTimeout = DeviceCapabilitiesStore.requestTimeout,
   }) async {
+    final expected = expectedVersion?.trim() ?? '';
     var sawOffline = false;
     final current = _match(inventory.agents, deviceId);
     if (current == null || !current.isOnline) sawOffline = true;
 
     final completer = Completer<DeviceConfig>();
-    late final StreamSubscription<List<DeviceConfig>> subscription;
-    subscription = inventory.onAgentsUpdate.listen((agents) {
+    StreamSubscription<List<DeviceConfig>>? inventorySubscription;
+    StreamSubscription<Map<String, Capability>>? capabilitySubscription;
+    Timer? capabilityRefreshTimer;
+    DeviceConfig? reconnected;
+
+    void complete(DeviceConfig device) {
+      if (!completer.isCompleted) completer.complete(device);
+    }
+
+    String? reportedVersion(DeviceConfig device) {
+      final metadataVersion = device.metadata?['version']?.toString().trim();
+      if (metadataVersion != null && metadataVersion.isNotEmpty) {
+        return metadataVersion;
+      }
+      final capabilityVersion =
+          _capabilities.getForAgent(device.id).agentVersion?.trim();
+      if (capabilityVersion != null && capabilityVersion.isNotEmpty) {
+        return capabilityVersion;
+      }
+      return null;
+    }
+
+    void evaluate(DeviceConfig device, {bool refreshSettled = false}) {
+      if (expected.isEmpty) {
+        complete(device);
+        return;
+      }
+      final reported = reportedVersion(device);
+      if (reported != null) {
+        if (reported == expected) complete(device);
+        return;
+      }
+      if (refreshSettled) {
+        complete(device);
+        return;
+      }
+      capabilityRefreshTimer ??= Timer(capabilityRefreshTimeout, () {
+        final latest = reconnected;
+        if (completer.isCompleted || latest == null) return;
+        evaluate(latest, refreshSettled: true);
+      });
+    }
+
+    inventorySubscription = inventory.onAgentsUpdate.listen((agents) {
       final device = _match(agents, deviceId);
       if (device == null) return;
       if (!device.isOnline) {
         sawOffline = true;
+        reconnected = null;
+        capabilityRefreshTimer?.cancel();
+        capabilityRefreshTimer = null;
         return;
       }
       if (!sawOffline) return;
-      if (expectedVersion != null &&
-          expectedVersion.isNotEmpty &&
-          device.metadata?['version']?.toString() != expectedVersion) {
-        return;
-      }
-      if (!completer.isCompleted) completer.complete(device);
+      reconnected = device;
+      evaluate(device);
+    });
+    capabilitySubscription = _capabilities.onUpdate.listen((_) {
+      final device = reconnected;
+      if (device == null || completer.isCompleted) return;
+      evaluate(device);
     });
 
     try {
       return await completer.future.timeout(timeout);
     } on TimeoutException {
       throw StateError(
-        expectedVersion == null
+        expected.isEmpty
             ? 'Timed out waiting for the device to come back online.'
-            : 'Timed out waiting for version $expectedVersion to come online.',
+            : 'Timed out waiting for version $expected to come online.',
       );
     } finally {
-      await subscription.cancel();
+      capabilityRefreshTimer?.cancel();
+      await inventorySubscription.cancel();
+      await capabilitySubscription.cancel();
     }
   }
 

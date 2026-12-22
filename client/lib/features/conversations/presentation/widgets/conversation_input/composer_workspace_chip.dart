@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_helpers.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 
 /// Workspace selector chip: the active workspace label, its loading or locked
 /// state, and the workspace menu.
@@ -37,6 +40,11 @@ class ComposerWorkspaceChip extends StatelessWidget {
   final Color borderColor;
   final Color dimTextColor;
 
+  /// Whether opening the menu hides the mobile software keyboard first.
+  ///
+  /// The composer opts in; other placements keep the keyboard.
+  final bool dismissComposerKeyboardOnOpen;
+
   /// Loads the workspace list. Called from the menu's open hook only when the
   /// caller holds no workspace and is not already loading.
   final VoidCallback onRefreshWorkspaces;
@@ -62,6 +70,7 @@ class ComposerWorkspaceChip extends StatelessWidget {
     required this.onWorkspaceSelected,
     required this.onWorkspaceCleared,
     required this.onAddNewWorkspace,
+    this.dismissComposerKeyboardOnOpen = false,
   });
 
   @override
@@ -73,7 +82,10 @@ class ComposerWorkspaceChip extends StatelessWidget {
 
     return PopupMenuButton<String>(
       key: const Key('workspace_selector_btn'),
-      tooltip: isLocked ? 'Workspace is locked for this session' : 'Select Workspace',
+      requestFocus: AppPlatform.isMobile ? false : null,
+      tooltip: isLocked
+          ? AppLocalizations.of(context)!.workspaceLockedForSession
+          : AppLocalizations.of(context)!.selectWorkspace,
       enabled: !isLocked && hasActiveAgent,
       offset: const Offset(0, 32),
       color: Theme.of(context).colorScheme.surface,
@@ -82,6 +94,7 @@ class ComposerWorkspaceChip extends StatelessWidget {
         side: BorderSide(color: borderColor),
       ),
       onOpened: () {
+        if (dismissComposerKeyboardOnOpen) dismissComposerKeyboardForOverlay(context);
         if (availableWorkspaces.isEmpty && !isLoadingWorkspaces) {
           onRefreshWorkspaces();
         }
@@ -182,7 +195,7 @@ class ComposerWorkspaceChip extends StatelessWidget {
                 Icon(Icons.close, size: 14, color: Theme.of(context).colorScheme.onSurfaceVariant),
                 const SizedBox(width: 8),
                 Text(
-                  'No workspace',
+                  AppLocalizations.of(context)!.noWorkspace,
                   style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 12),
                 ),
               ],
@@ -199,7 +212,7 @@ class ComposerWorkspaceChip extends StatelessWidget {
               Icon(Icons.create_new_folder_outlined, size: 14, color: Theme.of(context).colorScheme.onSurfaceVariant),
               const SizedBox(width: 8),
               Text(
-                'Add New Workspace',
+                AppLocalizations.of(context)!.addNewWorkspace,
                 style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 12),
               ),
             ],

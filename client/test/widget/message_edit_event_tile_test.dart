@@ -8,6 +8,7 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
 import 'package:sanad_client/utils/app_platform.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 
 class _FakeLoader implements UserAttachmentMediaLoader {
   static final Uint8List _png = Uint8List.fromList(
@@ -69,6 +70,8 @@ void main() {
     var retryPressed = false;
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: EventTile(
             event: event,
@@ -88,9 +91,92 @@ void main() {
     expect(retryPressed, isTrue);
   });
 
+  testWidgets(
+    'latest promoted root row exposes edit and retry controls',
+    (tester) async {
+      final promotedRow = CanonicalEvent(
+        id: 'user-steer-promoted',
+        kind: EventKind.userMessage,
+        text: 'promoted steer',
+        timestamp: DateTime.utc(2026, 7, 18, 12),
+        metadata: const {
+          'request_id': 'steer-promoted',
+          'message_id': 'message-promoted',
+          'turn_id': 'turn-promoted',
+          'input_kind': 'root_turn',
+          'history_status': 'active',
+          'replay_eligible': true,
+          'history_revision': 7,
+        },
+      );
+      expect(promotedRow.isReplayableRootTurn, isTrue);
+      var editPressed = false;
+      var retryPressed = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: EventTile(
+              event: promotedRow,
+              canReplay: true,
+              onBeginEdit: () => editPressed = true,
+              onRetry: () async => retryPressed = true,
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('promoted steer'), findsOneWidget);
+      await tester.tap(find.byTooltip('Edit message'));
+      await tester.tap(find.byTooltip('Retry message'));
+      await tester.pump();
+
+      expect(editPressed, isTrue);
+      expect(retryPressed, isTrue);
+    },
+  );
+
+  testWidgets(
+    'earlier promoted root row hides edit and retry outside latest-root scope',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: EventTile(
+              event: CanonicalEvent(
+                id: 'user-steer-earlier',
+                kind: EventKind.userMessage,
+                text: 'earlier promoted steer',
+                timestamp: DateTime.utc(2026, 7, 18, 12),
+                metadata: const {
+                  'request_id': 'steer-earlier',
+                  'message_id': 'message-earlier',
+                  'turn_id': 'turn-earlier',
+                  'input_kind': 'root_turn',
+                  'history_status': 'active',
+                  'replay_eligible': true,
+                },
+              ),
+              canReplay: false,
+            ),
+          ),
+        ),
+      );
+
+      expect(find.text('earlier promoted steer'), findsOneWidget);
+      expect(find.byTooltip('Edit message'), findsNothing);
+      expect(find.byTooltip('Retry message'), findsNothing);
+    },
+  );
+
   testWidgets('steer bubbles do not expose edit or retry', (tester) async {
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: EventTile(
             event: CanonicalEvent(
@@ -123,6 +209,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: EventTile(
             event: event,
@@ -156,6 +244,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: EventTile(
             event: event,
@@ -190,6 +280,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: EventTile(
             event: event,
@@ -250,6 +342,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: EventTile(
             event: event,
@@ -299,6 +393,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: EventTile(
             event: event,
@@ -330,6 +426,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: EventTile(
             event: event,
@@ -359,6 +457,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: EventTile(
             event: event,
@@ -387,6 +487,8 @@ void main() {
     final secondLoader = _FakeLoader();
 
     Widget host(UserAttachmentMediaLoader loader) => MaterialApp(
+                                                       localizationsDelegates: AppLocalizations.localizationsDelegates,
+                                                       supportedLocales: AppLocalizations.supportedLocales,
       home: Scaffold(
         body: EventTile(
           event: event,

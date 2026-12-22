@@ -85,10 +85,12 @@ Model fetch contract details:
 - The OpenAI-compatible adapter delegates its pure discovery rules to two owners: `agent/lib/engine/adapters/openai_compatible/model_discovery.dart` (identity normalization, fallback catalog, endpoint candidates, labels, agentic/reasoning/context heuristics) and `agent/lib/engine/adapters/openai_compatible/thinking_control_discovery.dart` (Kimi, native LM Studio, and OpenRouter declared controls). The adapter keeps the discovery transport, its outcome state, and the `models.dev` service, and passes transport, headers, and logging into the control rules as typed callbacks so no rule reaches for adapter state.
 - Model metadata returned by discovery is runtime input, not presentation-only data. `context_window` is persisted with each `ModelOption`; `AgentRuntimeService` supplies adapters with an instance-scoped lookup that accepts only cache rows matching the route's config and credential revisions and the exact normalized model id. Context-window resolution is owned by one policy (`agent/lib/core/config/context_window_policy.dart`; `docs/technical/context_window_resolution.md`), never by an adapter: an exact user `context.modelLimits` value (applied as written and never capped), then a shipped per-model default (also matched by a vendor-prefixed spelling), then provider evidence (matching instance catalog, live probe, `models.dev` including Codex Responses, known static metadata) — both of those capped by `context.maxLimit` (built-in `358000`; `0` disables it). A cloud model unknown from every source uses the cap; a local/self-hosted route whose live probe reports nothing usable uses `ContextWindowPolicy.localFallbackLimit` (`16000`), still subject to the cap, because an oversized request against a small engine is a provider error instead of a compaction. Codex forward-compatible GPT-6 aliases may inherit a positive window only from the live GPT-6 template that caused the alias to be offered; absent or invalid template metadata remains unresolved so the later sources decide it. A model discovered after the Sanad release therefore does not require a hardcoded model-name condition to receive its advertised context window, and model names live only in the shipped default table.
 - `provider.instance.create` must never crash the daemon on validation failures such as duplicate display names. The response must come back on `provider.instance.created` with an `error` payload so the client can render an inline validation message.
-- **Connection Verification** (issue 339): `provider.instance.test` has two independent stages, and only the first decides whether the configuration is wrong. **Discovery** (always): a manual live listing; a row with a `last_error`, or a `source` of `fallback`, `cache_stale`, or `failed`, is a discovery failure. **Generation probe** (opt-in via `probe: true`, default true): one minimal request against the instance's **selected** model only — a short prompt, `maxOutputTokens: 1` (adapters translate it onto their own wire field), a bounded timeout, no tools, no retries, never persisted, never streamed. `ProviderInstanceVerifier` (`agent/lib/core/provider_runtime/provider_instance_verifier.dart`) is the single owner; the Test action, the Client setup gate, and the CLI share it.
+- **Connection Verification** (issue 339): `provider.instance.test` has two independent stages, and only the first decides whether the configuration is wrong. **Discovery** (always): a manual live listing; a row with a `last_error`, or a `source` of `fallback`, `cache_stale`, or `failed`, is a discovery failure. **Generation probe** (opt-in via `probe: true`, default true): one minimal request against the instance's **selected** model only — a short prompt, a bounded timeout, no tools or retries, and an opaque, per-attempt affinity ID independent of any conversation. The shared Chat and Responses adapters omit non-portable optional output bounds for Test; transports that require a bound keep a small budget. Probe conversations are not created or streamed to the Client. An HTTP error reports the sanitized request target actually used, or omits the endpoint when unavailable. `ProviderInstanceVerifier` (`agent/lib/core/provider_runtime/provider_instance_verifier.dart`) is the single owner; the Test action, the Client setup gate, and the CLI share it.
 - **The probe never blocks setup** (issue 339 review): setup gates send `probe: false`, so an unselected model, a non-chat entry in a `/models` catalog (embeddings, audio, moderation, TTS), a model that rejects the output bound, or a cold-loading local engine can never reject a valid credential. Only a *definitive* discovery failure blocks: `invalid_credential`, `forbidden`, `endpoint_not_found`, and other 4xx answers except `408`/`429` (the projection exposes this as `definitive`).
 - **Probe outcomes**: no selected model → `probe_state: skipped` (partial success: the key listed models, and the user is asked to choose a model). Only a probe `401` is definitive (`probe_state: failed`, the single probe result that may move the instance to `needs_auth`) and it persists its cause. A probe `403` is a **warning**, never a rejection: discovery already accepted the key, so the account may list models while a plan, a policy, or a parameter restriction refuses this one. Any other probe failure — model or parameter rejection (`400`/`404`/`422`), timeout, network, rate limit, `5xx`, or unclassified — is also `probe_state: warning` with a `warning` object (`kind`, `model`, nested sanitized `cause`, and `definitive: false`) and leaves the instance status exactly as discovery decided. Probe budgets are `12 s` for hosted providers and `90 s` for local templates (optional API key: Ollama, LM Studio, llama.cpp, custom endpoints), and the Client's request timeout is `120 s` to outlive the local budget.
 - **Sanitized failure projection** (issue 339): every provider failure leaves the daemon as one typed, user-safe value — `ProviderDiscoveryError` (`agent/lib/core/provider_runtime/provider_discovery_error.dart`). It carries a category, the HTTP status, a short canonical reason, and the endpoint reduced to `scheme://host[:port]/path`. It never carries a credential, a header, the request payload, or the provider's raw response body; query strings, fragments, and user info are stripped because they can carry a secret. Categories: `invalid_credential` (`401`), `forbidden` (`403`), `endpoint_not_found` (`404`), `rate_limited` (`429`), `timeout` (`408` or a client-side timeout), `network` (socket/TLS/DNS), `server_error` (`5xx`), `no_models` (empty or unusable list), `http` (any other non-2xx), and `unknown`. Clients localize the category; `message`/`error` stay English for the CLI, logs, and older clients.
+
+An explicit Test also returns an additive `instance` projection in its correlated result. The Client applies that projection with the verdict, without another list request; older daemons still use the snapshot fallback. Identical transient and persisted failures are rendered once, including any fallback details. A non-definitive model probe warning on a live catalog is cleared when the default model changes; actual discovery and credential failures remain actionable.
 
 ### Provider Instance Projection (issue 339)
 
@@ -269,12 +271,14 @@ All responses carry `request_id`. Instance mutations broadcast
 
 ### Client Provider Catalog Freshness & Composer Synchronization
 
-Composer components (`_ModelChip`, `ConversationBottomActions`) display the active model along with its provider's friendly name (e.g., `Custom Provider | llama-3`). The client manages provider display names centrally in `ProviderUsageCubit`:
-- **Shared Per-Device Resource**: Display-name catalogs are keyed strictly per device (`_catalogRevisions[deviceId]`), preventing cross-device leakage and decoupling catalog invalidation from per-instance usage/support request generations (`_deviceRevisions`).
-- **Immediate Mutation Sync**: When provider instances are created, renamed, or deleted within `ProviderSetupFlow`, the flow publishes updated names directly to `ProviderUsageCubit.updateProviderDisplayNames` strictly from authoritative snapshot generation boundaries (`snapshotGeneration > 0`) emitted by successful cubit loads or mutations. The composer reflects the updated name immediately without requiring an application restart.
-- **Publication Boundary Safety**: UI navigation (e.g. `backToPicker`, `backToInstances`), error clearing, auth cancellations, and load errors never advance `snapshotGeneration` and never publish or wipe the existing catalog. Cached names are preserved across failures and transitions; only authoritative successful removal of an instance clears its display name.
-- **Race Condition Guard**: A monotonic per-device catalog revision counter bails out any delayed, in-flight pre-mutation responses from reinstalling stale display names. Generation authority persists across device clears to eliminate ABA races where pre-clear requests match generation 0, and authoritative mutation snapshots (including empty removals) neutralize in-flight loads.
-- **Unrelated Resource Isolation**: Updating or invalidating the display-name catalog never aborts or drops in-flight usage/support fetches, ensuring seamless UI operations. Quiescent identical name updates with no in-flight fetch are strict no-ops.
+Composer components (`_ModelChip`, `ConversationBottomActions`) display the active model along with its provider's friendly name (e.g., `Custom Provider | llama-3`). Provider display names are a projection of the single accepted owner entry, not a second catalog state machine:
+- **Single Canonical Owner Entry**: `ProviderModelSnapshotOwner` stores one bounded LRU slot per canonical logical device (`DeviceConfig.canonicalDeviceKey`) carrying the accepted `model.snapshot`, its derived display names, freshness/loading/failure/admission markers, and persistent invalidation/capability provenance. `ProviderUsageCubit` exposes `displayNamesFor(canonicalKey)` from that entry and keeps no separate catalog maps, retry cooldown, or catalog revision counters. Composer surfaces resolve names by `activeAgent?.canonicalDeviceKey ?? localDeviceId`; usage/support entries remain row-keyed by target device.
+- **One Acceptance for Names and Thinking**: Future `model.snapshot` results and stream publications share one ordered acceptance decision in `ProviderModelSnapshotCache`. Every accepted snapshot emits its snapshot and display names together, so names and thinking options cannot diverge; name-only updates (authoritative sync or list fallback) keep `snapshotRevision` unchanged so thinking selection is not re-applied. Ordered acceptance rejects retired invalidation/binding/capability generations, pre-cutoff deliveries, and older rollbacks; persistent provenance survives slot eviction and clears that find no slot.
+- **No Time-Based Snapshot Cache**: `ProviderSetupClientImpl.modelSnapshot` coalesces concurrent requests into one wire flight only when scope, protocol target device id, and coordinator transport generation all match; different wire targets never join each other. Each joined caller's binding is revalidated on completion: a retired-binding caller throws `StateError` and receives no publication, while current-binding targets receive a publication tagged with canonical logical identity (`DeviceConfig.canonicalDeviceKey`). A call after completion issues a fresh request, and explicit `model.refresh`/mutation reads remain authoritative. The snapshot/display-name reuse window lives only in `ProviderModelSnapshotOwner`; catalog ensures reuse an accepted snapshot without freshness revalidation and share the binding-keyed raw flights with thinking ensures. `ProviderRuntimeCubit` reads snapshot and recents independently, preserves a successful snapshot when the recents list fails, applies an authoritative empty snapshot, reloads recents after a manual refresh without a second snapshot read, and falls back to its refresh loop when the initial snapshot read fails. Accepted snapshot authority is qualified by the transport binding key carried by the actual response/publication: a fresh thinking hit or catalog token reuse is served only while a side-effect-free current binding identity (existing endpoint resolution, without connecting or touching delivery presence) equals that accepted key. A mismatch retires authority through the ordered path so the current binding fetches once, a failed lookup installs no key and adds no request, and legacy clients without binding support keep the existing no-key path. Incomplete thinking pairs are rejected before slot mutation or dispatch; a catalog read without a route still loads. Cold New Conversation behavior: the seeded provider UUID resolves to its human name only from the owner display-name map (an unmapped UUID is never shown), the thinking level is projected from the resolved descriptor and admitted in memory only (no preference or draft write), a send during pending resolution omits `thinking_mode` while the header keeps its truthful pending state, a resolved route with no valid native default omits the key, and a user explicit choice is carried.
+- **Empty-Snapshot List Fallback**: An accepted snapshot with no display names triggers `ProviderDisplayNameFallback`, the single owner of `provider.instances.list` for this purpose. It deduplicates in-flight lists, validates the exact slot/authority acceptance token after awaiting so cold fallback success and newer-publication/capability-update discard both hold, and suppresses failures (including an empty or blank list) once per accepted snapshot authority until force, invalidation, slot eviction, or an Offline->Online edge. When both thinking recovery and list fallback are eligible, an Online edge records or runs the thinking recovery intent first without arming a pending list flight's immediate post-flight retry and re-evaluates list fallback against the authority it leaves; otherwise it retries just the suppressed or pending list (while a thinking-only consumer starts no list work). Eviction retires fallback suppression bookkeeping while late results remain rejected by the token check. The composer device owner forwards the Offline->Online edge once for every capability shape, including catalog-only composers. Thinking-only ensures never trigger this list request.
+- **Immediate Mutation Sync**: When provider instances are created, renamed, or deleted within `ProviderSetupFlow`, successful snapshot generation boundaries (`snapshotGeneration > 0`) publish authoritative names into the same owner entry request-free (no extra `model.snapshot` or `provider.instances.list`), retiring snapshot authority like invalidation so stale flights and thinking options invalidate together while names remain immediately visible. Identical names with no active catalog work are a zero-emit no-op. Non-forced catalog ensure reuses that setup-supplied authoritative projection (including an authoritative empty map after last-instance removal) across catalog remounts until invalidation, eviction, or a separately admitted snapshot; thinking ensure still re-fetches once after snapshot authority is retired.
+- **Publication Boundary Safety**: UI navigation (e.g., `backToPicker`, `backToInstances`), error clearing, auth cancellations, and load errors never advance `snapshotGeneration` and never publish or wipe existing names. Cached names are preserved across failures and transitions; authoritative successful removal of an instance clears its name through the owner entry.
+- **Unified Invalidation**: Authoritative `clearDevice`, `onInstanceRemoved`, `invalidateProviderDisplayNames`, persistent publication, and targetless `model.cache_updated` invalidate snapshot and display names together through the owner without cancelling unrelated in-flight usage/support fetches. Retired generations are rejected by ordered acceptance/provenance checks.
 
 ### Client Route Thinking Control Refresh Lifecycle
 
@@ -284,6 +288,7 @@ Mounted composer controls (`RouteThinkingModeSelector`) display model-scoped thi
 - **Freshness Arbitration**: `RouteThinkingControl.resolveDescriptor` arbitrates between session-stored descriptors and authoritative model snapshots. When an authoritative snapshot provides a differing `capabilityRevision`, reflects control removal (`null`), or reports `unsupported`, the snapshot descriptor takes precedence over same-route session cache.
 - **Selection Safety & Invalidation**: When refreshed options invalidate the current selection, selection is repaired visibly to the provider default (`null`); when the selection remains supported, it is retained.
 - **Failure & Cross-Scope Isolation**: Terminal `failed` refresh events retain prior validated authority rather than resetting or clearing mounted controls. Events targeting other provider instances or foreign devices are safely ignored.
+- **Device Identity Stability**: The selector tracks its loaded snapshot by canonical device key (`DeviceConfig.canonicalDeviceKey`: the non-empty `cloudDeviceId` when known, otherwise the row id), so a merged local row and its cloud alias share one logical identity. Asynchronous snapshot publications match that canonical identity, and model updates are admitted only when the row owns the event's device id (`ownsProviderDeviceId`), so distinct account devices reporting the same hardware id remain isolated.
 
 ### Task 55 — Provider account usage limits (Gates A–C)
 
@@ -300,15 +305,54 @@ response.
 
 A snapshot carries `provider_instance_id`, `provider_template_id`, `source`,
 `fetched_at`, optional plan and safe details, non-negative `available_resets`,
-and only the windows returned by the adapter. Version 1 window types are
-`session`, `weekly`, and `monthly`. Percentages are normalized to `[0, 100]`,
-and one side is derived when only used or remaining is supplied. Missing
-windows never create placeholders.
+an optional non-negative `applicable_resets`, an optional `reset_credits` list,
+and only the windows returned by the adapter. Each reset-credit entry carries
+display-safe UTC `expires_at` and optional `granted_at`, plus an optional opaque
+`credit_id`; the provider's title, description, reset type, profile id, and
+account id never cross the protocol. The `credit_id` exists only so a row's own
+action can target that credit: it is never rendered, never placed in a tooltip,
+and never written to a log. `available_resets` remains authoritative for the
+reset count, while `reset_credits` supplies the per-credit display detail.
 
-The first adapter is ChatGPT account usage for `openai-codex`. It reads the
-account backend with the selected instance's bearer credential and optional
-account id. Adapter, service, and protocol failures do not mutate provider
-readiness or prevent model execution.
+The two reset-credit facts come from different ChatGPT documents. The count is
+read from `rate_limit_reset_credits.available_count` (plus
+`applicable_available_count`) inside `GET /backend-api/wham/usage`; the
+per-credit list is a **separate** document, `GET
+/backend-api/wham/rate-limit-reset-credits`, requested with the same headers and
+only when the count is above zero. That second request is non-fatal: a non-2xx
+response, a non-JSON body, or a transport error yields the count-only snapshot
+with no rows. `applicable_resets` is omitted when the provider does not report
+it, and `0` means credits exist but cannot be applied right now. A credit whose
+`expires_at` has already passed is dropped by the adapter even when its `status`
+still reads `available`, because it can no longer be spent; the authoritative
+count is unaffected, so the Client falls back to the count line. A `reset_credits`
+entry without `credit_id` still crosses (an older daemon), and the Client then
+keeps the single action instead of offering per-row targets it cannot honour.
+
+Both documents are pinned by reference-derived fixtures,
+`agent/test/fixtures/chatgpt_usage_reference_shape.json` and
+`agent/test/fixtures/chatgpt_rate_limit_reset_credits_reference_shape.json`, each
+carrying a `_fixture_note` provenance header. They are reverse-engineered, not
+captured from the user's account, so a live capture still confirms the field
+names; a rename drops the rows and degrades to the count-only fallback.
+
+A consumed credit resets one window, not the whole account: the reference
+transcript of `POST /wham/rate-limit-reset-credits/consume` reports
+`windows_reset=1` while the exhausted 7-day window drops from 100% to 0% and the
+5-hour window keeps its used percentage, so a credit must never be described as
+resetting both windows.
+Version 1 window types are `session`, `weekly`, and `monthly`. Percentages are
+normalized to `[0, 100]`, and one side is derived when only used or remaining is
+supplied. Missing windows never create placeholders.
+
+Registered adapters are ChatGPT account usage for `openai-codex` and OpenCode Go
+usage for `opencode-go`. ChatGPT reads the account backend with the selected
+instance's bearer credential and optional account id. OpenCode Go reads its
+literal account-usage endpoint with the instance's API key and maps `rolling`,
+`weekly`, and `monthly` to Session, Weekly, and Monthly; it exposes no plan name
+or reset credits, and the endpoint is not derived from the instance's model base
+URL. Adapter, service, and protocol failures do not mutate provider readiness or
+prevent model execution.
 
 Flutter owns a projection keyed by `device id + provider_instance_id`. Provider
 cards render before capability or usage requests finish. Successful snapshots
@@ -319,7 +363,9 @@ requests, or mismatched instance responses cannot restore stale data. A failed
 background refresh preserves the prior snapshot and adds an inline `Retry` or
 sign-in message. `auth_required` renders a `Reconnect` action that runs the same
 account re-authentication as the instance form (see "Usage status never mutates
-the instance lifecycle"); every other failure renders `Retry` as a usage
+the instance lifecycle"). An API-key instance renders `Update API key` instead,
+which opens the instance edit form; an OAuth reconnect cannot repair a static
+key. Every other failure renders `Retry` as a usage
 refresh. Both labels and every usage sentence are localized in `en` and `ar`.
 
 The `Usage & limits` disclosure is absent for unsupported instances. It renders
@@ -327,6 +373,45 @@ only returned windows, with remaining percentage first, used percentage second,
 a local relative reset time with a full local timestamp tooltip, and an Updated
 footer. Positive reset-credit counts expose the daemon-owned reset flow; zero or
 unknown counts do not render a reset action.
+
+### CLI usage read (Task 662)
+
+`provider.usage.read` → `provider.usage.read_result` is an additive daemon
+command for the Agent CLI: `sanad session show <id>` with the explicit
+enrichment flag and `sanad providers usage <instance-id> [--json]` both consume
+it. The existing `provider.usage.get` wire contract and the Client's usage
+cubit are unchanged.
+
+- **One bounded live attempt per explicit request.** A monotonic ~3 s deadline
+  covers credential resolution, adapter execution, any sequential detail
+  request, and body reads. Expiry aborts the attempt-owned transport, no later
+  request starts, and a late completion cannot publish. The CLI gateway
+  request budget stays above that deadline with response headroom.
+- **In-memory last-good cache only.** No SQLite table or persisted snapshot is
+  added. The daemon cache stores successful readings only, is bounded
+  (64 instances, 4 concurrent attempts), is tagged with the instance's
+  `configRevision` and `credentialRevision`, and is validated before serving a
+  fallback and before publishing a success. Sequence guards keep an older
+  completion from replacing a newer reading; an effective reset, rotation,
+  deletion, or cancellation invalidates the pre-reset entry and never revives
+  it. A failed read never refreshes age.
+- **One allowlisted projection.** `status` (`available`, `unsupported`,
+  `not_fetched`), `provider_instance_id`, `provider_template_id`, `source`,
+  `fetched_at`, `windows`, `available_resets`, optional `applicable_resets`,
+  plus `cached`, `stale`, `age_seconds`, optional `attempt_failure` for a live
+  result, and `reason` for `unsupported`. Opaque credit ids, raw bodies,
+  headers, account ids, and arbitrary exception text never cross it.
+- **Explicit no-data answers.** A template without an adapter answers
+  `unsupported` (`no_usage_adapter_for_template`) with zero credential lookup
+  and zero network I/O; a deleted or absent instance answers `unsupported`
+  (`provider_instance_not_found`) with no fetch and no old data. With no valid
+  reading, a failed attempt is `not_fetched` with a typed failure (`timeout`,
+  `auth_required`, `unavailable`, `failed`) and no invented age or windows.
+- **No new adapters.** Support remains exactly `opencode-go` and
+  `openai-codex` in `ProviderUsageRegistry`; usage success or failure never
+  changes instance readiness. Plain session status/history, session list, and
+  other polling consumers perform zero provider I/O, and an unknown session
+  never fetches.
 
 Legacy provider-wide commands (`provider.list`, `provider.list_configured`,
 `provider.save_api_key`, `provider.save_custom_endpoint`, `provider.remove`,
@@ -489,6 +574,24 @@ continuations inside the same turn. This budget is separate from HTTP/network
 retries and remains shared across tool-loop calls in that turn. If the limit is
 exhausted, the last durable assistant message remains explicitly incomplete.
 
+Leaked textual tool-call markup in a no-tool assistant response is classified
+as incomplete by one shared adapter owner used by both Responses and Chat
+routes. The conservative patterns are the Codex/Harmony
+`to=functions.<name>` boundary form, a Codex-CLI shell-JSON call only after an
+action lead-in line, and the recorded DeepSeek DSML complete `invoke` opening
+tag with a `name` attribute (a lone or prose-only opener is not a leak);
+fenced, inline, smart-quoted, straight-quoted, and Markdown blockquoted
+mentions remain ordinary content. Streamed
+content is staged from the first ambiguous candidate derived from the same
+pattern grammar until the final wire call list is known, so leaked bytes never reach the user, non-leak text is released
+unchanged, and a leaked response clears its visible text and drops provider
+message items so the leaked text is never replayed. A leaked response gets at
+most one leak re-request per top-level turn from clean history with an
+outbound-only structured-call instruction (independent of the three ordinary
+incomplete continuations); a further leak raises the typed `turn_failed` path
+with a markup-free manual retry cause and no transport recovery. Only
+structured wire tool calls execute.
+
 If an endpoint rejects replayed reasoning with `invalid_encrypted_content`, the
 adapter marks it as provider-state rejection only when encrypted replay was
 present on the failed wire request. The runtime may then remove only the
@@ -509,7 +612,10 @@ automatic retries after the initial request. Recovery applies short exponential
 backoff plus jitter, and each Codex transport attempt owns a fresh HTTP client.
 Any reasoning, metadata, content, or tool event closes this transparent-retry
 window. If the three total attempts fail, the runtime emits the normal blocked
-network notice; it does not reinterpret the failure as a rate limit.
+network notice; it does not reinterpret the failure as a rate limit. A
+Responses stream `error` event is raised as the same `LlmHttpException` an HTTP
+failure uses (status 200, the structured event as body), so stream errors reach
+the same classifier and notice copy instead of a second error parser.
 
 ### Chat Completions reasoning continuity
 
@@ -746,6 +852,8 @@ or model caches.
 
 `retry_attempt` (1-based) and `retry_budget` describe the automatic retry the runtime scheduled for a `waiting` notice, and the budget a `blocked` notice already spent. `retry_attempt < retry_budget` means another attempt is still coming, which is how a headless observer distinguishes a retrying turn from a stopped one.
 
+`actions[]` is always wire snake_case (`change_provider`, never `changeProvider`). The durable row stores enum names; the notice payload owner normalizes them once when the payload is built, so the live broadcast, `session show`, and every projection agree without each reader translating.
+
 Client processing contract:
 - `blocked`, `waiting`, `fatal`, and `cleared` end the active in-flight turn from the conversation UI perspective; the composer must not remain in a perpetual "processing" state after these notices.
 - `resuming` is transient and may re-enter the processing state while the daemon retries or resumes the suspended turn.
@@ -835,14 +943,37 @@ classifier. It maps HTTP status + body patterns to a structured reason and a
 `FailureDecision` (notice status, retryable, allow auto failover, UI actions).
 Key distinctions (Plan 30 §7.2):
 
+The body is parsed first into a pure `ProviderErrorEnvelope`
+(`provider_error_envelope.dart`): `{error:{type,code,message}}`, a string
+`error`, or a top-level `message`. Only a nonblank string message becomes copy;
+it is redacted through the shared secrets redactor and bounded to 2000
+characters, and map/list values are never serialized. The envelope exposes only
+a string error type; numeric codes are not a separate field. An HTML error page
+is markup, not copy: a non-JSON body that starts with `<` yields no message, so
+the notice falls back to the generic sentence (no HTML stripping). A transient
+envelope (`server_error`, `internal_error`, `upstream_error`,
+`overloaded_error`, `model_unavailable`, or unavailable-style message text)
+classifies as `provider_unavailable` in the generic 400, 5xx, and no-status
+arms. Auth, billing, content policy, context overflow, rate limits, and true
+model-not-found keep precedence (`401 + server_error` stays `auth`), and any
+5xx that matches no sharper body class falls back to `provider_unavailable`
+rather than `unknown`.
+
+The recovery notice body is the provider's own sanitized message; the generic
+app sentence is used only when the provider sent none, and no
+`Provider response:` suffix duplicates the provider text. The Client derives
+its one-line hint from the reason instead of receiving a hint field.
+
 - `rate_limit` (429 account/key): waiting + retryable + allows failover.
 - `upstream_rate_limit` (aggregator hit limit): does not exhaust the current credential; prefers failover.
-- `overloaded` (503/overload): waiting + retryable, does **not** mark the account consumed.
+- `overloaded` (503/overload): waiting + retryable, does **not** mark the account consumed; failover allowed.
+- `provider_unavailable` (transient provider body or bare 5xx): waiting + retryable + allows failover, offering `stop`, `retry`, and `change_provider`.
 - `billing` (402/insufficient credits): blocked, **not** retried on the same instance; failover allowed.
 - `auth` (401/403): blocked with `open_provider_settings`.
 - `network_error`: up to two bounded automatic retries before the first stream
   event, then blocked with manual retry. `timeout` keeps its smaller bounded
-  retry budget before becoming blocked.
+  retry budget before becoming blocked. Both allow failover.
+- `invalid_request` (400 rejected format): blocked with no automatic retry; failover allowed.
 - `context_overflow` / `content_policy_blocked`: fatal.
 - `storage_full`: blocked, not retried automatically, no auto failover, manual
   retry only. A full local disk is classified before provider failure text, so
@@ -856,8 +987,19 @@ Key distinctions (Plan 30 §7.2):
 Controlled by the `PROVIDER_AUTO_FAILOVER` env flag (default `true`). When
 enabled and the active instance fails with a failover-eligible reason, the
 agent searches for a qualified candidate:
+
 1. Same `templateId`, same model, `status=ready`, `allow_auto_failover=true`, not excluded.
 2. Any template, exact same model id, ready, allowed, not excluded.
+
+Failover-eligible reasons are `overloaded`, `timeout`, `network_error`,
+`provider_unavailable`, `invalid_request`, `billing`, `rate_limit`,
+`upstream_rate_limit`, and `model_not_found`. Auth, TLS, context
+overflow/payload too large, content policy, tool/local runtime, storage full,
+and unknown are denied. Failover runs at most once per failed instance per
+turn, before the stream starts, and keeps the exact requested model id. The
+failed-instance set is turn-scoped state owned by the turn route: every model
+step and stream resume shares it, and only a new user turn clears it, so a
+waiting-retry resume keeps the exclusions.
 
 No fuzzy/semantic model matching is allowed. A selected candidate keeps the
 exact requested model id. The authoritative route transaction updates the
@@ -911,9 +1053,9 @@ A bounded retry on the current provider follows the same durable ownership bound
 
 ### Provider usage reset
 
-`provider.usage.reset` requires `request_id`, `provider_instance_id`, and a daemon-owned `idempotency_key`. The response event is `provider.usage.reset_result` with one of `reset`, `confirmation_required`, `nothing_to_reset`, `no_credit`, `already_redeemed`, `auth_required`, `unsupported`, or `failed`.
+`provider.usage.reset` requires `request_id`, `provider_instance_id`, and a daemon-owned `idempotency_key`, and accepts an optional `credit_id` that targets one credit from the snapshot. The response event is `provider.usage.reset_result` with one of `reset`, `confirmation_required`, `nothing_to_reset`, `no_credit`, `already_redeemed`, `auth_required`, `unsupported`, or `failed`. Without `credit_id` the daemon keeps the original consume request and the provider spends its default credit, so an older client stays compatible; the daemon's idempotency cache is keyed by the instance, the key, and the targeted credit so a retry for one row can never replay another row's outcome.
 
-The daemon always performs a fresh usage preflight. If no window is exhausted, it returns a short-lived `confirmation_token` bound to the exact account and preflight snapshot. A subsequent confirmation uses a new transport `request_id`, reuses the logical operation's `idempotency_key`, and includes that token. Changed or expired snapshots require confirmation again. Concurrent or replayed requests for the same instance-scoped key share the same daemon operation, and the client retains that key across ambiguous failures so a retry cannot create a second mutation. Successful, already-processed, and nothing-to-reset outcomes trigger a provider refresh; `refresh_failed: true` distinguishes a completed mutation from reconciliation failure. Credentials and raw provider responses never cross the protocol.
+The daemon always performs a fresh usage preflight. If no window is exhausted, it returns a short-lived `confirmation_token` bound to the exact account and preflight snapshot. A subsequent confirmation uses a new transport `request_id`, reuses the logical operation's `idempotency_key` and the same `credit_id`, and includes that token. Changed or expired snapshots require confirmation again. Concurrent or replayed requests for the same instance-scoped key share the same daemon operation, and the client retains that key across ambiguous failures so a retry cannot create a second mutation. Successful, already-processed, and nothing-to-reset outcomes trigger a provider refresh; `refresh_failed: true` distinguishes a completed mutation from reconciliation failure. Credentials and raw provider responses never cross the protocol, and the credit identifier never enters a log.
 
 ## Exact-Route Model Capabilities & Thinking Controls (Plan 77 / Task 77i5)
 
@@ -1072,8 +1214,8 @@ User attachments are strictly validated by `AttachmentStore.readVerifiedAttachme
 - **Always a Selected Value (user rule 2026-10-21):** a selectable control never shows an empty or "Not selected" state. When there is no valid explicit choice and no layer declares a valid default, the chip shows the localized selected state `Provider default` (`thinkingModeProviderDefaultSelectedLabel`); the next send carries no thinking field. The menu still lists only the declared options, and showing either the filled default or `Provider default` never writes a session or device preference: only an explicit menu choice writes.
 - **Restart Persistence:** an explicit pick is stored on the session row and in the route-scoped preference store, and survives an agent restart (startup recovery and turn revalidation restore it even while models.dev is not yet hydrated, because an `unknown` route passes it through) and a capability-revision change. After a Client restart the selected conversation may first be restored as an identity-only placeholder; when its authoritative summary arrives, the conversation's own stored pick replaces the device-level last pick as the next-send value, in memory only, so the chip and the next turn agree.
 - **Cache Reuse Without Flicker:** When returning to a previously loaded route on the same provider instance and agent, the cached descriptor is displayed immediately without flicker.
-- **Route & Device Isolation:** Identical model IDs across different provider instances or different agents are strictly isolated; snapshots are invalidated on device/agent change.
-- **Superseded Requests & Race Protection:** In-flight snapshot responses for superseded route selections are dropped. Revalidation captures session ID and ensures no silent selection reset occurs on superseded sessions.
+- **Route & Device Isolation:** Identical model IDs across different provider instances or different agents are strictly isolated; snapshots are invalidated on device/agent change. Asynchronous snapshot publication is accepted only by a route selector matching the publication's canonical logical identity (`DeviceConfig.canonicalDeviceKey`), and model cache updates are admitted only when the row owns the event's device id (`ownsProviderDeviceId`), so distinct account devices reporting the same hardware id remain isolated. A failed `model.snapshot` on an active device retries once when that device comes back Online.
+- **Superseded Requests & Race Protection:** In-flight snapshot responses for superseded route selections are dropped, and a delayed cache result or capability completion cannot roll back a newer pushed appearance/model snapshot; a later failure cannot clear a newer successful publication. Revalidation captures session ID and ensures no silent selection reset occurs on superseded sessions.
 
 ### 5. Attachment Replay Admission & Early Turn Blocked Notification
 - **Replay Admission Query:** During replay edit or retry turns, `commitSoftRewindAdmission` commits the replacement root user message inside a transaction and associates retained attachments with `status = 'attached'`. `AttachmentStore.resolveAdmissionPaths` and `loadAdmission` permit attachments with `status = 'staged' OR (status = 'attached' AND EXISTS (SELECT 1 FROM messages WHERE session_id = user_attachments.session_id AND message_id = user_attachments.message_id AND request_id = user_attachments.admission_id AND history_status = 'active'))`. The queued turn executor (`LocalRuntimeCatalog.buildTools`) reliably resolves disk paths for retained attachments while cross-request, cross-session, superseded, or corrupted attachments remain fail-closed.

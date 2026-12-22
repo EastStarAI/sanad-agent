@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/compaction_failure_formatter.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/core/presentation/activity/activity_dots_indicator.dart';
 
 class CompactionEventTile extends StatefulWidget {
   final CompactionEventSnapshot snapshot;
@@ -23,10 +23,9 @@ class _CompactionEventTileState extends State<CompactionEventTile> {
     final snapshot = widget.snapshot;
     final indicator = switch (snapshot.status) {
       CompactionLifecycleStatus.started => SizedBox(
-        width: 14,
-        height: 14,
-        child: AppProgressIndicator(
-          strokeWidth: 2,
+        width: kActivityDotsInlineSize,
+        height: kActivityDotsInlineSize,
+        child: ActivityDotsIndicator(
           color: colorScheme.primary,
         ),
       ),
@@ -51,7 +50,10 @@ class _CompactionEventTileState extends State<CompactionEventTile> {
             ConstrainedBox(
               constraints: BoxConstraints(maxWidth: constraints.maxWidth * 0.75),
               child: Semantics(
-                label: '${snapshot.timelineLabel}, ${snapshot.detailTriggerLabel}',
+                label: [
+                  snapshot.timelineLabel,
+                  snapshot.detailTriggerLabel,
+                ].join(', '),
                 button: true,
                 child: Tooltip(
                   key: _tooltipKey,
@@ -83,7 +85,8 @@ class _CompactionEventTileState extends State<CompactionEventTile> {
                                 maxLines: 2,
                                 textAlign: TextAlign.center,
                                 overflow: TextOverflow.ellipsis,
-                                style: AppTypography.text(context,
+                                style: AppTypography.text(
+                                  context,
                                   fontSize: 12,
                                   color: colorScheme.onSurfaceVariant,
                                   fontWeight: FontWeight.w500,
@@ -148,9 +151,7 @@ class _CompactionEventTileState extends State<CompactionEventTile> {
     }
     if (snapshot.retainedTailTokens != null) {
       final rawTail = snapshot.retainedTailTokens!;
-      final tailTokens = (afterTokens != null && rawTail > afterTokens)
-          ? afterTokens
-          : rawTail;
+      final tailTokens = (afterTokens != null && rawTail > afterTokens) ? afterTokens : rawTail;
       lines.add(
         'Retained tail: ~${_formatTokens(tailTokens)} tokens',
       );

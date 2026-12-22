@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/devices/data/device_command_client.dart';
+import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/settings/data/workspace_security_client.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
@@ -13,6 +14,18 @@ class _RecordingCommands implements DeviceCommandClient {
   @override
   Stream<Map<String, dynamic>> events(DeviceConfig device) => broadcasts.stream;
   Map<String, dynamic> response = const {};
+
+  @override
+  Future<Map<String, dynamic>> requestViaEndpoint({
+    required ResolvedAgentEndpoint endpoint,
+    required DeviceConfig device,
+    required String command,
+    required String expectedEvent,
+    Set<String>? acceptedEvents,
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 10),
+    bool Function(Map<String, dynamic> payload)? payloadMatches,
+  }) => throw UnimplementedError();
 
   @override
   Future<Map<String, dynamic>> request({

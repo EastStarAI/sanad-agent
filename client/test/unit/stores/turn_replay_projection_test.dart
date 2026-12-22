@@ -209,6 +209,104 @@ void main() {
     expect(state.events.map((event) => event.id), ['prior-root']);
   });
 
+  test('live turn rows place under their own root matching hydrated history order', () {
+    final live = ConversationState();
+    final rootOne = user(
+      id: 'user-1',
+      requestId: 'request-1',
+      messageId: 'msg-1',
+      turnId: 'turn-1',
+      inputKind: 'root_turn',
+      replayEligible: true,
+      sessionId: 'session-1',
+    );
+    final rootTwo = user(
+      id: 'user-2',
+      requestId: 'request-2',
+      messageId: 'msg-2',
+      turnId: 'turn-2',
+      inputKind: 'root_turn',
+      replayEligible: true,
+      sessionId: 'session-1',
+    );
+    final answerOne = CanonicalEvent(
+      id: 'answer-1',
+      kind: EventKind.finalAnswer,
+      text: 'first answer',
+      timestamp: DateTime.utc(2026, 7, 18),
+      sessionId: 'session-1',
+      metadata: const {'turn_id': 'turn-1'},
+    );
+    final answerTwo = CanonicalEvent(
+      id: 'answer-2',
+      kind: EventKind.finalAnswer,
+      text: 'second answer',
+      timestamp: DateTime.utc(2026, 7, 18),
+      sessionId: 'session-1',
+      metadata: const {'turn_id': 'turn-2'},
+    );
+
+    live.apply(rootOne);
+    live.apply(rootTwo);
+    live.apply(answerOne);
+    live.apply(answerTwo);
+
+    final hydrated = ConversationState()
+      ..setHistory([rootOne, answerOne, rootTwo, answerTwo]);
+
+    expect(live.events.map((event) => event.id), ['user-1', 'answer-1', 'user-2', 'answer-2']);
+    expect(
+      live.events.map((event) => event.id),
+      hydrated.events.map((event) => event.id),
+    );
+  });
+
+  test('accepted replay keeps an earlier turn row that sits after the replayed root', () {
+    final state = ConversationState();
+    state.setHistory([
+      user(
+        id: 'user-1',
+        requestId: 'request-1',
+        messageId: 'msg-1',
+        turnId: 'turn-1',
+        sessionId: 'session-1',
+      ),
+      CanonicalEvent(
+        id: 'answer-1',
+        kind: EventKind.finalAnswer,
+        text: 'first answer',
+        timestamp: DateTime.utc(2026, 7, 18),
+        sessionId: 'session-1',
+        metadata: const {'turn_id': 'turn-1'},
+      ),
+      user(
+        id: 'user-2',
+        requestId: 'request-2',
+        messageId: 'msg-2',
+        turnId: 'turn-2',
+        sessionId: 'session-1',
+      ),
+      CanonicalEvent(
+        id: 'answer-2',
+        kind: EventKind.finalAnswer,
+        text: 'second answer',
+        timestamp: DateTime.utc(2026, 7, 18),
+        sessionId: 'session-1',
+        metadata: const {'turn_id': 'turn-2'},
+      ),
+    ]);
+    state.moveToEnd('answer-1');
+
+    state.hideSupersededTail(
+      sessionId: 'session-1',
+      targetRequestId: 'request-2',
+      turnId: 'turn-2',
+      messageId: 'msg-2',
+    );
+
+    expect(state.events.map((event) => event.id), ['user-1', 'answer-1']);
+  });
+
   test('only daemon-eligible roots are replayable across steer projections', () {
     expect(
       user(
@@ -299,6 +397,42 @@ void main() {
     );
   });
 
+  test('promoted and steered first-class rows are replayable while legacy steer stays excluded', () {
+    expect(
+      user(
+        id: 'promoted-steer',
+        requestId: 'steer-req',
+        messageId: 'msg-steer',
+        turnId: 'turn-promoted',
+        inputKind: 'root_turn',
+        replayEligible: true,
+      ).isReplayableRootTurn,
+      isTrue,
+    );
+    expect(
+      user(
+        id: 'steered-user-row',
+        requestId: 'steer-req-2',
+        messageId: 'msg-steer-2',
+        turnId: 'turn-active',
+        inputKind: 'root_turn',
+        replayEligible: true,
+      ).isReplayableRootTurn,
+      isTrue,
+    );
+    expect(
+      user(
+        id: 'legacy-steer-row',
+        requestId: 'legacy-req',
+        messageId: 'legacy-msg',
+        turnId: 'legacy-turn',
+        inputKind: 'steer',
+        replayEligible: true,
+      ).isReplayableRootTurn,
+      isFalse,
+    );
+  });
+
   test('store hides the superseded turn only after accepted replay', () {
     final store = DeviceConversationStore();
     addTearDown(store.dispose);
@@ -343,4 +477,202 @@ void main() {
     );
     expect(store.currentMessages.map((event) => event.id), ['user-1', 'answer-1']);
   });
+
+  test(
+    'shared turn replay of the latest root keeps its earlier same-turn row live and hydrated',
+    () {
+      final state = ConversationState();
+      final userOne = user(
+        id: 'user-1',
+        requestId: 'request-1',
+        messageId: 'msg-1',
+        turnId: 'turn-shared',
+        inputKind: 'root_turn',
+        replayEligible: true,
+        sessionId: 'session-1',
+      );
+      final userTwo = user(
+        id: 'user-2',
+        requestId: 'request-2',
+        messageId: 'msg-2',
+        turnId: 'turn-shared',
+        inputKind: 'root_turn',
+        replayEligible: true,
+        sessionId: 'session-1',
+      );
+      final answer = CanonicalEvent(
+        id: 'answer-1',
+        kind: EventKind.finalAnswer,
+        text: 'batch answer',
+        timestamp: DateTime.utc(2026, 7, 18),
+        sessionId: 'session-1',
+        metadata: const {'turn_id': 'turn-shared'},
+      );
+      state.setHistory([userOne, userTwo, answer]);
+
+      expect(
+        state.hideSupersededTail(
+          sessionId: 'session-1',
+          targetRequestId: 'request-2',
+          turnId: 'turn-shared',
+          messageId: 'msg-2',
+        ),
+        isTrue,
+      );
+      expect(state.events.map((event) => event.id), ['user-1']);
+
+      state.apply(userTwo);
+      state.apply(answer);
+      state.apply(
+        CanonicalEvent(
+          id: 'late-answer',
+          kind: EventKind.finalAnswer,
+          text: 'late old answer',
+          timestamp: DateTime.utc(2026, 7, 18),
+          sessionId: 'session-1',
+          metadata: const {'turn_id': 'turn-shared'},
+        ),
+      );
+      expect(state.events.map((event) => event.id), ['user-1']);
+
+      final replacement = user(
+        id: 'replacement',
+        requestId: 'request-3',
+        messageId: 'msg-3',
+        turnId: 'turn-replacement',
+        inputKind: 'root_turn',
+        replayEligible: true,
+        sessionId: 'session-1',
+      );
+      state.setHistory([
+        userOne,
+        replacement,
+        CanonicalEvent(
+          id: 'user-2-superseded',
+          kind: EventKind.userMessage,
+          text: 'stale second root',
+          timestamp: DateTime.utc(2026, 7, 18),
+          sessionId: 'session-1',
+          metadata: const {
+            'request_id': 'request-2',
+            'message_id': 'msg-2',
+            'turn_id': 'turn-shared',
+            'input_kind': 'root_turn',
+            'replay_eligible': true,
+            'history_status': 'superseded',
+          },
+        ),
+        CanonicalEvent(
+          id: 'answer-superseded',
+          kind: EventKind.finalAnswer,
+          text: 'stale answer',
+          timestamp: DateTime.utc(2026, 7, 18),
+          sessionId: 'session-1',
+          metadata: const {
+            'turn_id': 'turn-shared',
+            'history_status': 'superseded',
+          },
+        ),
+      ]);
+      expect(state.events.map((event) => event.id), [
+        'user-1',
+        'replacement',
+      ]);
+    },
+  );
+
+  test(
+    'replaying an earlier root hides its exact tail including compaction events',
+    () {
+      final state = ConversationState();
+      final prior = user(
+        id: 'prior',
+        requestId: 'prior-request',
+        messageId: 'prior-message',
+        turnId: 'prior-turn',
+        inputKind: 'root_turn',
+        replayEligible: true,
+        sessionId: 'session-1',
+      );
+      final target = user(
+        id: 'target',
+        requestId: 'target-request',
+        messageId: 'target-message',
+        turnId: 'target-turn',
+        inputKind: 'root_turn',
+        replayEligible: true,
+        sessionId: 'session-1',
+      );
+      state.setHistory([
+        prior,
+        CanonicalEvent(
+          id: 'prior-answer',
+          kind: EventKind.finalAnswer,
+          text: 'prior',
+          timestamp: DateTime.utc(2026, 7, 18),
+          sessionId: 'session-1',
+          metadata: const {'turn_id': 'prior-turn'},
+        ),
+        target,
+        CanonicalEvent(
+          id: 'target-answer',
+          kind: EventKind.finalAnswer,
+          text: 'target',
+          timestamp: DateTime.utc(2026, 7, 18),
+          sessionId: 'session-1',
+          metadata: const {'turn_id': 'target-turn'},
+        ),
+        CanonicalEvent(
+          id: 'compaction-1',
+          kind: EventKind.informational,
+          text: 'Context compacted',
+          timestamp: DateTime.utc(2026, 7, 18),
+          sessionId: 'session-1',
+          metadata: const {
+            'compaction_event': true,
+            'compaction_status': 'completed',
+          },
+        ),
+        user(
+          id: 'later',
+          requestId: 'later-request',
+          messageId: 'later-message',
+          turnId: 'later-turn',
+          inputKind: 'root_turn',
+          replayEligible: true,
+          sessionId: 'session-1',
+        ),
+        CanonicalEvent(
+          id: 'later-answer',
+          kind: EventKind.finalAnswer,
+          text: 'later',
+          timestamp: DateTime.utc(2026, 7, 18),
+          sessionId: 'session-1',
+          metadata: const {'turn_id': 'later-turn'},
+        ),
+      ]);
+
+      expect(
+        state.hideSupersededTail(
+          sessionId: 'session-1',
+          targetRequestId: 'target-request',
+          turnId: 'target-turn',
+          messageId: 'target-message',
+        ),
+        isTrue,
+      );
+      expect(state.events.map((event) => event.id), ['prior', 'prior-answer']);
+      state.apply(
+        CanonicalEvent(
+          id: 'late-target-answer',
+          kind: EventKind.finalAnswer,
+          text: 'late',
+          timestamp: DateTime.utc(2026, 7, 18),
+          sessionId: 'session-1',
+          metadata: const {'turn_id': 'target-turn'},
+        ),
+      );
+      expect(state.events.map((event) => event.id), ['prior', 'prior-answer']);
+    },
+  );
 }

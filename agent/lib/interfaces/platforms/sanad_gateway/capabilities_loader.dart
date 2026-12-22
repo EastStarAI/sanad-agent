@@ -1,5 +1,6 @@
 import 'package:logging/logging.dart';
 import 'package:sanad_agent/core/appearance/appearance_store.dart';
+import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/infrastructure/stt/dictation_service.dart';
 import 'package:sanad_agent/infrastructure/stt/hosted_dictation_channel.dart';
@@ -38,6 +39,7 @@ Future<AgentCapabilities> loadSanadCapabilities({
 
   return AgentCapabilities(
     displayName: 'Sanad Agent',
+    agentVersion: loadAgentVersion(),
     thinkingModes: const [],
     thinkingModeSource: 'model',
     supportsDictation: dictationReadiness?.isSupported ?? false,

@@ -2,15 +2,19 @@ import 'dart:async';
 
 import 'dart:collection';
 
+import 'package:sanad_client/features/conversations/domain/models/device_conversation_store_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_processing_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_attention_state.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/execution_apply_trace_ingress.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/stores/session_execution_registry.dart';
 import 'package:sanad_client/features/conversations/domain/stores/pending_steer_projection.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/pending_steer_record.dart';
+import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
 import 'package:sanad_client/features/conversations/domain/stores/session_route_registry.dart';
 
@@ -18,6 +22,7 @@ import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_state.dart';
 import 'package:sanad_client/features/conversations/domain/stores/canonical_timeline_reconciler.dart';
+import 'package:sanad_client/features/conversations/domain/stores/stream_delta_order_gate.dart';
 
 class _RetainedSessionHistory {
   final List<CanonicalEvent> messages;
@@ -25,6 +30,7 @@ class _RetainedSessionHistory {
   final String? nextCursor;
   final bool hasNewer;
   final String? nextNewerCursor;
+  final int? displayedHistoryGeneration;
 
   const _RetainedSessionHistory({
     required this.messages,
@@ -32,46 +38,7 @@ class _RetainedSessionHistory {
     required this.nextCursor,
     required this.hasNewer,
     required this.nextNewerCursor,
-  });
-}
-
-class DeviceConversationStoreSnapshot {
-  final List<CanonicalEvent> messages;
-  final String? currentSessionId;
-  final bool isDraftSession;
-  final bool isDraftProcessing;
-  final String? pendingSessionRequestId;
-  final Set<String> processingSessionIds;
-  final DeviceSuspendedRequest? pendingSuspendedRequest;
-  final RuntimeNotice? runtimeNotice;
-  final Map<String, SessionExecutionSnapshot> executionSnapshots;
-  final Map<String, DeviceSuspendedRequest> pendingSuspendedRequests;
-  final Map<String, RuntimeNotice> runtimeNotices;
-  final Map<String, SessionRouteSnapshot> routeSnapshots;
-  final Map<String, Map<String, PendingSteerRecord>> pendingSteers;
-  final bool historyHasMore;
-  final String? historyNextCursor;
-  final bool historyHasNewer;
-  final String? historyNextNewerCursor;
-
-  const DeviceConversationStoreSnapshot({
-    required this.messages,
-    required this.currentSessionId,
-    required this.isDraftSession,
-    required this.isDraftProcessing,
-    required this.pendingSessionRequestId,
-    required this.processingSessionIds,
-    required this.pendingSuspendedRequest,
-    required this.runtimeNotice,
-    this.executionSnapshots = const {},
-    this.pendingSuspendedRequests = const {},
-    this.runtimeNotices = const {},
-    this.routeSnapshots = const {},
-    this.pendingSteers = const {},
-    this.historyHasMore = false,
-    this.historyNextCursor,
-    this.historyHasNewer = false,
-    this.historyNextNewerCursor,
+    required this.displayedHistoryGeneration,
   });
 }
 
@@ -79,6 +46,7 @@ class DeviceConversationStore {
   static const int _maxRetainedSessionHistories = 2;
 
   final ConversationState _conversation;
+  final StreamDeltaOrderGate _streamGate;
   final StreamController<List<CanonicalEvent>> _messagesController = StreamController<List<CanonicalEvent>>.broadcast();
   final StreamController<List<CanonicalEvent>> _queuedMessagesController =
       StreamController<List<CanonicalEvent>>.broadcast();
@@ -92,6 +60,9 @@ class DeviceConversationStore {
   final StreamController<Map<String, SessionRouteSnapshot>> _routeController =
       StreamController<Map<String, SessionRouteSnapshot>>.broadcast();
   final StreamController<StopDraftRecovery> _stopRecoveryController = StreamController<StopDraftRecovery>.broadcast();
+  final StreamController<StopRecoveryHistorySnapshot> _stopRecoveryHistoryController =
+      StreamController<StopRecoveryHistorySnapshot>.broadcast();
+  final StreamController<PendingSteerSendNowResult> _pendingSteerSendNowResultController = StreamController<PendingSteerSendNowResult>.broadcast();
 
   String? _currentSessionId;
   bool _isDraftSession = false;
@@ -100,6 +71,7 @@ class DeviceConversationStore {
   final Set<String> _processingSessionIds = {};
   final SessionExecutionRegistry _executionRegistry = SessionExecutionRegistry();
   final SessionRouteRegistry _routeRegistry = SessionRouteRegistry();
+  final ExecutionApplyTraceIngress _executionTrace;
   final Map<String, DeviceSuspendedRequest> _pendingSuspendedRequestBySessionId = {};
   final Map<String, RuntimeNotice> _runtimeNoticeBySessionId = {};
   final List<CanonicalEvent> _queuedMessages = [];
@@ -112,6 +84,13 @@ class DeviceConversationStore {
   String? _historyNextCursor;
   bool _historyHasNewer = false;
   String? _historyNextNewerCursor;
+
+  /// The daemon's rewrite-only generation that the loaded window was read at.
+  ///
+  /// Kept beside the pagination state and never persisted: a window restored
+  /// from disk has no proven provenance, so it reads as unknown and must be
+  /// revalidated before any row is retained across a reconcile.
+  int? _displayedHistoryGeneration;
   final LinkedHashMap<String, _RetainedSessionHistory> _retainedSessionHistories =
       LinkedHashMap<String, _RetainedSessionHistory>();
 
@@ -126,9 +105,13 @@ class DeviceConversationStore {
   DeviceConversationStore({
     ThinkingStreamMode thinkingStreamMode = ThinkingStreamMode.auto,
     DeviceConversationStoreSnapshot? initialSnapshot,
+    StreamDeltaOrderGate? streamDeltaGate,
+    ConversationLatencyTrace? latencyTrace,
   }) : _conversation = ConversationState(
          thinkingStreamMode: thinkingStreamMode,
-       ) {
+       ),
+       _streamGate = streamDeltaGate ?? StreamDeltaOrderGate(),
+       _executionTrace = ExecutionApplyTraceIngress(latencyTrace ?? ConversationLatencyTrace.instance) {
     if (initialSnapshot != null) {
       _conversation.setHistory(initialSnapshot.messages);
       _currentSessionId = initialSnapshot.currentSessionId;
@@ -176,6 +159,8 @@ class DeviceConversationStore {
   Stream<Map<String, SessionAttentionState>> get attentionStates => _attentionController.stream;
   Stream<Map<String, SessionRouteSnapshot>> get routeSnapshots => _routeController.stream;
   Stream<StopDraftRecovery> get stopRecoveries => _stopRecoveryController.stream;
+  Stream<StopRecoveryHistorySnapshot> get stopRecoveryHistory => _stopRecoveryHistoryController.stream;
+  Stream<PendingSteerSendNowResult> get pendingSteerSendNowResults => _pendingSteerSendNowResultController.stream;
   List<CanonicalEvent> get currentMessages => _conversation.events;
   List<CanonicalEvent> get currentQueuedMessages => List.unmodifiable(_queuedMessages);
   String? get currentSessionId => _currentSessionId;
@@ -183,6 +168,11 @@ class DeviceConversationStore {
   String? get historyNextCursor => _historyNextCursor;
   bool get historyHasNewer => _historyHasNewer;
   String? get historyNextNewerCursor => _historyNextNewerCursor;
+
+  /// The rewrite-only generation of the rows this store currently shows, or
+  /// `null` when the window's provenance is unknown (a restored snapshot, an
+  /// older daemon, or a navigation that has not hydrated yet).
+  int? get displayedHistoryGeneration => _displayedHistoryGeneration;
   bool get isDraftSession => _isDraftSession;
   String? get pendingSessionRequestId => _pendingSessionRequestId;
   DeviceSuspendedRequest? get currentPendingSuspendedRequest =>
@@ -253,6 +243,7 @@ class DeviceConversationStore {
 
   bool activateSession(String sessionId) {
     if (_currentSessionId == sessionId) return false;
+    _streamGate.resetSession(_currentSessionId);
     _retainCurrentSessionHistory();
     _currentSessionId = sessionId;
     _isDraftSession = false;
@@ -264,12 +255,14 @@ class DeviceConversationStore {
       _historyNextCursor = null;
       _historyHasNewer = false;
       _historyNextNewerCursor = null;
+      _displayedHistoryGeneration = null;
     } else {
       _conversation.setHistory(retained.messages);
       _historyHasMore = retained.hasMore;
       _historyNextCursor = retained.nextCursor;
       _historyHasNewer = retained.hasNewer;
       _historyNextNewerCursor = retained.nextNewerCursor;
+      _displayedHistoryGeneration = retained.displayedHistoryGeneration;
     }
     _queuedMessages.clear();
     _emitMessages();
@@ -291,6 +284,7 @@ class DeviceConversationStore {
       nextCursor: _historyNextCursor,
       hasNewer: _historyHasNewer,
       nextNewerCursor: _historyNextNewerCursor,
+      displayedHistoryGeneration: _displayedHistoryGeneration,
     );
     while (_retainedSessionHistories.length > _maxRetainedSessionHistories) {
       _retainedSessionHistories.remove(_retainedSessionHistories.keys.first);
@@ -298,6 +292,7 @@ class DeviceConversationStore {
   }
 
   void beginNewSession() {
+    _streamGate.resetSession(_currentSessionId);
     _retainCurrentSessionHistory();
     _currentSessionId = null;
     _isDraftSession = true;
@@ -308,6 +303,7 @@ class DeviceConversationStore {
     _historyNextCursor = null;
     _historyHasNewer = false;
     _historyNextNewerCursor = null;
+    _displayedHistoryGeneration = null;
     _emitMessages();
     _emitQueuedMessages();
     _emitPendingSuspended();
@@ -378,6 +374,68 @@ class DeviceConversationStore {
   }
 
   void apply(CanonicalEvent event) {
+    for (final admitted in _streamGate.admit(event)) {
+      _applyCanonical(admitted);
+      _sealClosedStep(admitted);
+    }
+  }
+
+  /// Wires the owner's repair query and the peer's declared support.
+  ///
+  /// The gate is the single owner of stream ordering; the transport only says
+  /// how to ask one question. Passing `supported: false` disables repair
+  /// requests without changing how arrivals are ordered.
+  void attachStreamRepair({
+    StreamRepairRequest? request,
+    bool? supported,
+  }) {
+    _streamGate.configure(repair: request, applyAdopted: _applyAdoptedStream);
+    if (supported != null) _streamGate.setRepairEnabled(supported);
+  }
+
+  /// Closes a step whose terminal event the transport recognised without a
+  /// canonical row (for example a stop).
+  void noteStreamTerminal({
+    String? sessionId,
+    String? modelStepId,
+    String? runId,
+    bool turnTerminal = false,
+  }) {
+    _streamGate.noteTerminal(
+      sessionId: sessionId,
+      modelStepId: modelStepId,
+      runId: runId,
+      turnTerminal: turnTerminal,
+    );
+  }
+
+  void _applyAdoptedStream(List<CanonicalEvent> events) {
+    for (final event in events) {
+      _applyCanonical(event);
+      _sealClosedStep(event);
+    }
+  }
+
+  /// A terminal row of one step closes its stream keys, so a late delta of that
+  /// step is dropped instead of appending after the final answer.
+  void _sealClosedStep(CanonicalEvent event) {
+    final isStreamTerminal =
+        (event.kind == EventKind.thinking || event.kind == EventKind.reasoning) &&
+        event.status != EventStatus.running;
+    final isTurnTerminal =
+        (event.kind == EventKind.finalAnswer && event.status == EventStatus.done) ||
+        event.kind == EventKind.error;
+    final isToolStep = event.kind == EventKind.toolCall;
+    if (!isStreamTerminal && !isTurnTerminal && !isToolStep) return;
+    _streamGate.noteTerminal(
+      sessionId: event.sessionId,
+      modelStepId: event.modelStepId,
+      runId: event.runId,
+      turnTerminal: isTurnTerminal,
+    );
+  }
+
+  void _applyCanonical(CanonicalEvent event) {
     final isQueued = event.metadata?['queued'] == true;
     if (isQueued) {
       final reqId = event.metadata?['request_id'];
@@ -398,6 +456,7 @@ class DeviceConversationStore {
       }
       _conversation.apply(event);
       _trackRefusedTurn(event);
+      if (event.kind == EventKind.userMessage) _pendingSteerProjection.reconcileCurrentPendingSteerProjections();
       _pendingSteerProjection.moveCurrentPendingSteersToTail();
       _emitMessages();
     }
@@ -453,11 +512,25 @@ class DeviceConversationStore {
 
   void applyStopRecovery(StopDraftRecovery recovery) {
     _pendingSteerProjection.recoverStoppedInputs(recovery);
-    // The daemon clears the queue atomically during stop; mirror that in the
-    // client projection so queued messages disappear with the recovery event.
-    removeQueuedMessagesForSession(recovery.sessionId);
+    if (recovery.recoveryReason != 'pending_delete') {
+      removeQueuedMessagesForSession(recovery.sessionId);
+    }
     if (!_stopRecoveryController.isClosed) {
       _stopRecoveryController.add(recovery);
+    }
+  }
+
+  void recordStopRecoveryHistory(
+    String sessionId, {
+    String? stopRequestId,
+  }) {
+    if (!_stopRecoveryHistoryController.isClosed) {
+      _stopRecoveryHistoryController.add(
+        StopRecoveryHistorySnapshot(
+          sessionId: sessionId,
+          stopRequestId: stopRequestId,
+        ),
+      );
     }
   }
 
@@ -465,6 +538,12 @@ class DeviceConversationStore {
   /// pending-steer row.
   void applyPendingSteerCancelOutcome(String requestId, String outcome) =>
       _pendingSteerProjection.applyPendingSteerCancelOutcome(requestId, outcome);
+
+  /// Applies a send-now result and publishes it to settle in-flight intent.
+  void applyPendingSteerSendNowResult(PendingSteerSendNowResult result) {
+    _pendingSteerProjection.applyPendingSteerSendNowResult(result);
+    if (!_pendingSteerSendNowResultController.isClosed) _pendingSteerSendNowResultController.add(result);
+  }
 
   void applyQueueMutationOutcome(String requestId, String outcome) {
     final index = _queuedMessages.indexWhere(
@@ -486,15 +565,18 @@ class DeviceConversationStore {
     String? nextCursor,
     bool hasNewer = false,
     String? nextNewerCursor,
+    int? displayedHistoryGeneration,
   }) {
     _conversation.setHistory(
       _withRetainedRefusal(events, _currentSessionId),
     );
+    _streamGate.adoptBaseline(sessionId: _currentSessionId, events: events);
     _pendingSteerProjection.reconcileCurrentPendingSteerProjections();
     _historyHasMore = hasMore && nextCursor != null;
     _historyNextCursor = _historyHasMore ? nextCursor : null;
     _historyHasNewer = hasNewer && nextNewerCursor != null;
     _historyNextNewerCursor = _historyHasNewer ? nextNewerCursor : null;
+    _displayedHistoryGeneration = displayedHistoryGeneration;
     _emitMessages();
   }
 
@@ -541,29 +623,14 @@ class DeviceConversationStore {
     return newer.isNotEmpty || !_historyHasNewer;
   }
 
-  bool hasReplayBoundary({
-    required String sessionId,
-    required String targetRequestId,
-    String? targetTurnId,
-    String? targetMessageId,
-  }) {
-    if (_currentSessionId != sessionId) return false;
-    return _conversation.events.any(
-      (event) =>
-          event.requestId == targetRequestId ||
-          (targetTurnId != null && event.turnId == targetTurnId) ||
-          (targetMessageId != null && event.messageId == targetMessageId),
-    );
-  }
-
-  void applyTurnReplayAccepted({
+  bool applyTurnReplayAccepted({
     required String sessionId,
     required String targetRequestId,
     String? targetTurnId,
     String? targetRunId,
     String? targetMessageId,
   }) {
-    if (_currentSessionId != sessionId) return;
+    if (_currentSessionId != sessionId) return false;
     final hidden = _conversation.hideSupersededTail(
       sessionId: sessionId,
       targetRequestId: targetRequestId,
@@ -574,6 +641,7 @@ class DeviceConversationStore {
     if (hidden) {
       _emitMessages();
     }
+    return hidden;
   }
 
   void setQueuedMessages(List<CanonicalEvent> events) {
@@ -675,8 +743,10 @@ class DeviceConversationStore {
   }
 
   SessionExecutionApplyResult applyExecutionSnapshot(
-    SessionExecutionSnapshot snapshot,
-  ) {
+    SessionExecutionSnapshot snapshot, {
+    ExecutionApplySource source = ExecutionApplySource.live, int? arrivedAtMicros,
+  }) {
+    final retained = _executionTrace.enabled && _executionTrace.hadRetainedState(_executionRegistry, snapshot.sessionId);
     final result = _executionRegistry.apply(snapshot);
     if (result.changed) {
       final notice = _runtimeNoticeBySessionId[snapshot.sessionId];
@@ -689,34 +759,38 @@ class DeviceConversationStore {
       _emitProcessingIfChanged(before);
       _emitAttention();
     }
+    _executionTrace.record(result, source: source, arrivedAtMicros: arrivedAtMicros, hadRetainedState: retained);
     return result;
   }
 
   SessionExecutionApplyResult applyExecutionPayload(
     Map<String, dynamic> payload, {
     String? expectedSessionId,
-  }) => applyExecutionSnapshot(
-    SessionExecutionSnapshot.fromJson(
-      payload,
-      expectedSessionId: expectedSessionId,
-    ),
-  );
+  }) {
+    final arrivalMicros = _executionTrace.captureArrival();
+    return applyExecutionSnapshot(
+      SessionExecutionSnapshot.fromJson(payload, expectedSessionId: expectedSessionId),
+      arrivedAtMicros: arrivalMicros,
+    );
+  }
 
   SessionExecutionApplyResult hydrateExecutionSnapshot(
     Map<String, dynamic>? payload, {
     required String sessionId,
+    ExecutionApplySource source = ExecutionApplySource.hydration,
   }) => applyExecutionSnapshot(
-    SessionExecutionSnapshot.fromNullablePayload(payload, sessionId: sessionId),
+    SessionExecutionSnapshot.fromNullablePayload(payload, sessionId: sessionId), source: source,
   );
 
   void hydrateSessionState(
     Map<String, dynamic> payload, {
     required String sessionId,
+    ExecutionApplySource source = ExecutionApplySource.hydration,
   }) {
     final executionPayload = payload['execution_snapshot'];
     hydrateExecutionSnapshot(
       executionPayload is Map ? Map<String, dynamic>.from(executionPayload) : null,
-      sessionId: sessionId,
+      sessionId: sessionId, source: source,
     );
 
     final rawRoute = payload['route_snapshot'];
@@ -841,6 +915,7 @@ class DeviceConversationStore {
   }
 
   void dispose() {
+    _streamGate.dispose();
     unawaited(_messagesController.close());
     unawaited(_queuedMessagesController.close());
     unawaited(_processingController.close());
@@ -849,6 +924,8 @@ class DeviceConversationStore {
     unawaited(_attentionController.close());
     unawaited(_routeController.close());
     unawaited(_stopRecoveryController.close());
+    unawaited(_stopRecoveryHistoryController.close());
+    unawaited(_pendingSteerSendNowResultController.close());
   }
 
   void _emitMessages() {

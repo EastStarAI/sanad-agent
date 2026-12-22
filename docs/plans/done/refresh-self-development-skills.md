@@ -17,7 +17,7 @@ Align the repository's development and testing skills with the current `sanad-de
 The current skills contain stale guidance:
 
 - `sanad-agentic-developer` describes linked-worktree isolation through `SANAD_STATE_HOME` while the runtime now assigns one worktree-scoped `SANAD_HOME` and removes inherited `SANAD_STATE_HOME`.
-- `sanad-client-tester` repeats the old state-home model and says driver/worktree runs disable cloud by default, while local and cloud connections are enabled by default and local-only verification requires `--no-cloud`.
+- the tester skill repeated the old state-home model and said driver/worktree runs disable cloud by default, while local and cloud connections are enabled by default and local-only verification requires `--no-cloud`.
 - `sanad-subagent-developer` tells agents to offset ports and construct a relative `SANAD_HOME` manually instead of delegating runtime allocation to `sanad-dev`.
 - several skill links and client paths still use stale `.agent/skills/` or parent-repository `sanad-agent/` prefixes.
 - the skills do not explain the stronger live self-development path in which the active daemon edits its current source, observes live logs, requests its own controlled restart, persists the tool result/checkpoint, and resumes after the supervisor starts the updated source.
@@ -25,7 +25,7 @@ The current skills contain stale guidance:
 ## Scope
 
 - Refresh `.agents/skills/sanad-agentic-developer/SKILL.md`.
-- Refresh stale runtime guidance and paths in `.agents/skills/sanad-client-tester/SKILL.md`.
+- Refresh stale runtime guidance and paths in the tester skill's `SKILL.md`.
 - Refresh `.agents/skills/sanad-subagent-developer/SKILL.md` and stale local skill links in `.agents/skills/sanad-orchestrator/SKILL.md`.
 - Update the developer guide and product feature documentation so the self-development modes are discoverable outside the skills.
 

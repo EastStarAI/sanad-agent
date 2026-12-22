@@ -1,0 +1,4 @@
+# GitHub-hosted runner labels newer than this actionlint version's embedded list.
+self-hosted-runner:
+  labels:
+    - xcode-27

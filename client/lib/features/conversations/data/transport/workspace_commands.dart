@@ -4,6 +4,7 @@ import 'package:sanad_client/features/conversations/data/transport/conversation_
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/domain/models/slash_command_entry.dart';
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
+import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 
 /// Owns the workspace and folder commands that `ConversationCommands`
 /// exposes: workspace CRUD, folder CRUD, tree browsing, and slash lookup.
@@ -322,6 +323,78 @@ class WorkspaceCommands {
       expectedEvent: 'workspace.folder_deleted',
       fallbackMessage: 'Failed to delete folder',
     );
+  }
+
+  Future<WorkspacePolicy> getWorkspacePolicy(String workspacePath) async {
+    final requestId = generateConversationRequestId();
+    final result = await _gateway.request(
+      command: 'workspace.get_policy',
+      payload: {'request_id': requestId, 'workspace_path': workspacePath},
+      requestId: requestId,
+    );
+    if (result != null) {
+      final payload = result['payload'] as Map<String, dynamic>? ?? result;
+      return WorkspacePolicy.fromJson(payload);
+    }
+    throw StateError('Failed to get workspace policy');
+  }
+
+  Future<WorkspacePolicy> setWorkspacePermissionMode({
+    required String workspaceId,
+    required String workspacePath,
+    required WorkspacePermissionMode mode,
+    String? sessionId,
+  }) async {
+    final requestId = generateConversationRequestId();
+    final result = await _gateway.request(
+      command: 'workspace.set_permission_mode',
+      payload: {
+        'request_id': requestId,
+        'workspace_id': workspaceId,
+        'workspace_path': workspacePath,
+        'permission_mode': mode.value,
+      },
+      requestId: requestId,
+    );
+    final normalizedSessionId = sessionId?.trim();
+    if (normalizedSessionId != null && normalizedSessionId.isNotEmpty) {
+      // The session-level override is written first: a session started with
+      // `sanad run --allow-all-tools` keeps its own authority until the Agent
+      // clears it, and the picker must never read "Default" while the Agent
+      // still auto-approves that session.
+      final sessionRequestId = generateConversationRequestId();
+      await _gateway.request(
+        command: 'set_session_permission_mode',
+        payload: {
+          'request_id': sessionRequestId,
+          'session_id': normalizedSessionId,
+          'permission_mode': mode.value,
+        },
+        requestId: sessionRequestId,
+      );
+    }
+    if (result != null) {
+      final payload = result['payload'] as Map<String, dynamic>? ?? result;
+      return WorkspacePolicy.fromJson(payload);
+    }
+    throw StateError('Failed to set workspace permission mode');
+  }
+
+  Stream<WorkspacePolicy> watchWorkspacePolicy(String workspaceId) {
+    return _gateway.events
+        .where((event) {
+          final eventName = event['event'] as String?;
+          if (eventName != 'workspace.policy_changed') return false;
+          final payload = event['payload'] as Map<String, dynamic>? ?? {};
+          return payload['workspace_id'] == workspaceId;
+        })
+        .map((event) {
+          final payload = event['payload'] as Map<String, dynamic>? ?? {};
+          final policyJson = payload['policy'] is Map<String, dynamic>
+              ? payload['policy'] as Map<String, dynamic>
+              : payload;
+          return WorkspacePolicy.fromJson(policyJson);
+        });
   }
 
   void _requireFolderMutationAcknowledgment(

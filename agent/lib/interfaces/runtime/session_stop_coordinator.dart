@@ -11,6 +11,7 @@ import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 
+import 'session_command_outcome_publisher.dart';
 import 'session_queue_coordinator.dart';
 import 'session_turn_executor.dart';
 
@@ -59,6 +60,49 @@ class SessionStopCoordinator {
 
   final Map<String, Future<void>> _stopRequests = {};
 
+  /// Per-session serial chain shared by full stops, active-turn interruptions,
+  /// send-now promotion/finalization, and pending-steer cancellation. Two
+  /// concurrent intents never coalesce: each waits its turn and evaluates
+  /// independently, while ordinary stops keep their existing single-flight
+  /// dedupe through `_stopRequests`.
+  final Map<String, Future<void>> _interruptionTails = {};
+
+  late final SessionCommandOutcomePublisher _outcomePublisher =
+      SessionCommandOutcomePublisher(emit: _emitResponse);
+
+  /// Runs one session-scoped mutation inside the shared serialization chain.
+  Future<T> serializeSessionOperation<T>(
+    String sessionId,
+    Future<T> Function() action,
+  ) => _serializeInterruption(sessionId, action);
+
+  Future<T> _serializeInterruption<T>(
+    String sessionId,
+    Future<T> Function() action,
+  ) {
+    final previous = _interruptionTails[sessionId];
+    final completer = Completer<void>();
+    final tail = completer.future;
+    _interruptionTails[sessionId] = tail;
+    return () async {
+      if (previous != null) {
+        try {
+          await previous;
+        } catch (_) {
+          // A failed earlier interruption never blocks the next one.
+        }
+      }
+      try {
+        return await action();
+      } finally {
+        if (identical(_interruptionTails[sessionId], tail)) {
+          _interruptionTails.remove(sessionId);
+        }
+        completer.complete();
+      }
+    }();
+  }
+
   /// Requests a stop for [sessionId] from outside the normal gateway event flow.
   ///
   /// Works in `waiting`, `blocked`, and `fatal` states independently of any
@@ -76,13 +120,16 @@ class SessionStopCoordinator {
     if (existing != null) {
       return existing;
     }
-    final future = _executeStop(
+    final future = _serializeInterruption(
       sessionId,
-      forceEmitStopped: forceEmitStopped,
-      stopRequestId: stopRequestId,
-      recoveryOwnerToken: recoveryOwnerToken,
-      stopRunId: stopRunId,
-      preserveInteractiveWait: preserveInteractiveWait,
+      () => _executeStop(
+        sessionId,
+        forceEmitStopped: forceEmitStopped,
+        stopRequestId: stopRequestId,
+        recoveryOwnerToken: recoveryOwnerToken,
+        stopRunId: stopRunId,
+        preserveInteractiveWait: preserveInteractiveWait,
+      ),
     );
     _stopRequests[sessionId] = future;
     void clearCompletedStop() {
@@ -98,6 +145,238 @@ class SessionStopCoordinator {
       ),
     );
     return future;
+  }
+
+  /// Interrupts only the active turn for an atomic pending-steer send-now.
+  ///
+  /// Unlike a full stop this never marks the session stopping, never captures
+  /// stop-draft recovery, never drops queued events, and never terminalizes or
+  /// cancels queued durable work. It cancels the live active run (or breaks a
+  /// restored suspended/blocked/waiting recovery with no live run), clears the
+  /// recovery notice/checkpoints so a suspended session can drain, prepares
+  /// (but does not commit) the cancelled tool terminals, and returns the
+  /// prepared durable interruption for the promotion transaction to commit and
+  /// publish.
+  Future<ActiveTurnInterruption> interruptActiveTurn({
+    required String sessionId,
+    Iterable<String> bufferedSteerRequestIds = const [],
+  }) => serializeSessionOperation(
+    sessionId,
+    () => interruptActiveTurnUnserialized(
+      sessionId: sessionId,
+      bufferedSteerRequestIds: bufferedSteerRequestIds,
+    ),
+  );
+
+  /// The un-serialized interruption body for callers that already hold the
+  /// per-session serialization chain across interruption and promotion.
+  Future<ActiveTurnInterruption> interruptActiveTurnUnserialized({
+    required String sessionId,
+    Iterable<String> bufferedSteerRequestIds = const [],
+  }) => _executeInterruptActiveTurn(sessionId, bufferedSteerRequestIds);
+
+  Future<ActiveTurnInterruption> _executeInterruptActiveTurn(
+    String sessionId,
+    Iterable<String> bufferedSteerRequestIds,
+  ) async {
+    final activeRun = _turnExecutor.getActiveRun(sessionId);
+    final stoppedRunId = activeRun?.runId;
+    final stoppedTurnId = activeRun?.turnId;
+    final stoppedModelStepId = activeRun?.agentRunner.currentModelStepId;
+    final store = persistedState;
+    final activeWorkItems =
+        store
+            ?.findAllWorkItems(sessionId)
+            .where(
+              (item) =>
+                  item.state == SessionWorkState.running ||
+                  item.state == SessionWorkState.resuming ||
+                  item.state == SessionWorkState.waiting ||
+                  item.state == SessionWorkState.blocked,
+            )
+            .toList(growable: false) ??
+        const [];
+    final activeWorkItemIds = activeWorkItems
+        .map((item) => item.workItemId)
+        .toList(growable: false);
+    final hadSuspendedRecovery =
+        activeRun == null &&
+        (_suspendedEvents.containsKey(sessionId) ||
+            store?.findNotice(sessionId) != null);
+    final hadWork =
+        activeRun != null || activeWorkItems.isNotEmpty || hadSuspendedRecovery;
+
+    Future<void>? stopFuture;
+    if (activeRun != null) {
+      _logger.info(
+        'Send now: interrupting active run for session $sessionId',
+      );
+      activeRun.agentRunner.removeBufferedPendingSteers(
+        bufferedSteerRequestIds,
+      );
+      stopFuture = activeRun.requestStop();
+      _releaseInFlightProjection(sessionId, activeRun: activeRun);
+      if (getIt.isRegistered<RuntimeRecoveryService>()) {
+        final recovery = getIt<RuntimeRecoveryService>();
+        recovery.abort(sessionId, runId: activeRun.runId);
+        recovery.clear(
+          sessionId,
+          reasonOverride: 'stopped',
+          runId: activeRun.runId,
+        );
+      }
+      persistedState?.deleteNotice(sessionId);
+      await _awaitRunStop(sessionId, stopFuture);
+    } else if (activeRun == null &&
+        (activeWorkItems.isNotEmpty || hadSuspendedRecovery)) {
+      _logger.info(
+        'Send now: clearing suspended recovery without a live run for session '
+        '$sessionId',
+      );
+      _releaseInFlightProjection(sessionId, activeRun: null);
+      _suspendedEvents.remove(sessionId);
+      if (getIt.isRegistered<RuntimeRecoveryService>()) {
+        final recovery = getIt<RuntimeRecoveryService>();
+        recovery.abort(sessionId);
+        recovery.clear(sessionId, reasonOverride: 'stopped');
+      }
+      store?.deleteNotice(sessionId);
+      store?.deleteSuspendedCheckpointsForSession(sessionId);
+    }
+
+    String? toolWorkItemId;
+    String? toolRunId;
+    int? toolGeneration;
+    String? toolModelStepId;
+    String? cleanupOutcome;
+    if (activeRun != null && activeRun.workItemId != null) {
+      toolWorkItemId = activeRun.workItemId;
+      toolRunId = activeRun.runId;
+      toolGeneration = activeRun.generation;
+      toolModelStepId = stoppedModelStepId;
+      final cleanupReport = activeRun.cancellationScope.report;
+      cleanupOutcome =
+          cleanupReport?.finalState.name ??
+          activeRun.cancellationScope.state.name;
+    } else if (activeRun == null && activeWorkItems.isNotEmpty) {
+      final candidate = activeWorkItems.firstWhere(
+        (item) =>
+            item.state == SessionWorkState.running ||
+            item.state == SessionWorkState.resuming,
+        orElse: () => activeWorkItems.first,
+      );
+      final metadata = candidate.continuationMetadata;
+      final ownerRunId = metadata['owner_run_id']?.toString();
+      final ownerGeneration = switch (metadata['owner_generation']) {
+        int() => metadata['owner_generation'] as int,
+        _ => int.tryParse('${metadata['owner_generation'] ?? ''}'),
+      };
+      if (ownerRunId != null &&
+          ownerRunId.isNotEmpty &&
+          ownerGeneration != null) {
+        toolWorkItemId = candidate.workItemId;
+        toolRunId = ownerRunId;
+        toolGeneration = ownerGeneration;
+      }
+    }
+
+    final prepared = toolWorkItemId != null &&
+            toolRunId != null &&
+            toolGeneration != null
+        ? ToolTerminalizationService(
+            repository: store,
+          ).prepareExecutingTools(
+            sessionId: sessionId,
+            history: activeRun?.agentRunner.history ?? const [],
+            durableHistory: _durableHistory(sessionId),
+            workItemId: toolWorkItemId,
+            runId: toolRunId,
+            generation: toolGeneration,
+            modelStepId: toolModelStepId,
+            cleanupOutcome: cleanupOutcome,
+          )
+        : const PreparedToolTerminals();
+
+    return ActiveTurnInterruption(
+      hadActiveTurn: activeRun != null,
+      hadWork: hadWork,
+      runId: stoppedRunId,
+      turnId: stoppedTurnId,
+      modelStepId: stoppedModelStepId,
+      activeWorkItemIds: activeWorkItemIds,
+      toolWorkItemId: toolWorkItemId,
+      toolRunId: toolRunId,
+      toolGeneration: toolGeneration,
+      preparedToolTerminals: prepared,
+    );
+  }
+
+  List<Message> _durableHistory(String sessionId) {
+    if (!getIt.isRegistered<SessionManager>()) return const [];
+    return getIt<SessionManager>().getMessages(sessionId);
+  }
+
+  /// Prepares (does not commit) the cancelled tool terminals of one durable
+  /// owner. Pure: no memory or durable write.
+  ///
+  /// Shared by the interruption above and the parked-owner settlement so both
+  /// commit the same paired call/result rows.
+  PreparedToolTerminals prepareOwnerToolTerminals(
+    String sessionId,
+    SessionWorkItem owner, {
+    List<Message> history = const [],
+    String? modelStepId,
+    String? cleanupOutcome,
+  }) {
+    final metadata = owner.continuationMetadata;
+    final runId = metadata['owner_run_id']?.toString();
+    final generation = switch (metadata['owner_generation']) {
+      int() => metadata['owner_generation'] as int,
+      _ => int.tryParse('${metadata['owner_generation'] ?? ''}'),
+    };
+    if (runId == null || runId.isEmpty || generation == null) {
+      return const PreparedToolTerminals();
+    }
+    return ToolTerminalizationService(repository: persistedState)
+        .prepareExecutingTools(
+          sessionId: sessionId,
+          history: history,
+          durableHistory: _durableHistory(sessionId),
+          workItemId: owner.workItemId,
+          runId: runId,
+          generation: generation,
+          modelStepId: modelStepId,
+          cleanupOutcome: cleanupOutcome,
+        );
+  }
+
+  Future<void> _awaitRunStop(
+    String sessionId,
+    Future<void> stopFuture,
+  ) async {
+    try {
+      await stopFuture.timeout(runStopCleanupTimeout);
+    } on TimeoutException {
+      _logger.warning(
+        'Run stop cleanup exceeded the bounded deadline for session '
+        '$sessionId; publication remains invalidated.',
+      );
+    } on RuntimeRecoveryCancelled catch (error) {
+      // Stop intentionally aborts an active recovery wait. The stream
+      // cancellation can surface that expected lifecycle transition through
+      // the subscription cancellation Future; durable cleanup must continue.
+      _logger.info(
+        'Runtime recovery cancelled while stopping session $sessionId: '
+        '$error',
+      );
+    } on RuntimeRecoveryRequired catch (error) {
+      // Recovery can race with Stop before stream cancellation completes.
+      // Stop is authoritative and must still transition durable state to idle.
+      _logger.info(
+        'Runtime recovery transition superseded by stop for session '
+        '$sessionId: $error',
+      );
+    }
   }
 
   Future<void> _executeStop(
@@ -206,29 +485,7 @@ class SessionStopCoordinator {
     // query must agree with the stop acknowledgement (Task 134).
     persistedState?.deleteNotice(sessionId);
     if (stopFuture != null) {
-      try {
-        await stopFuture.timeout(runStopCleanupTimeout);
-      } on TimeoutException {
-        _logger.warning(
-          'Run stop cleanup exceeded the bounded deadline for session '
-          '$sessionId; publication remains invalidated.',
-        );
-      } on RuntimeRecoveryCancelled catch (error) {
-        // Stop intentionally aborts an active recovery wait. The stream
-        // cancellation can surface that expected lifecycle transition through
-        // the subscription cancellation Future; durable cleanup must continue.
-        _logger.info(
-          'Runtime recovery cancelled while stopping session $sessionId: '
-          '$error',
-        );
-      } on RuntimeRecoveryRequired catch (error) {
-        // Recovery can race with Stop before stream cancellation completes.
-        // Stop is authoritative and must still transition durable state to idle.
-        _logger.info(
-          'Runtime recovery transition superseded by stop for session '
-          '$sessionId: $error',
-        );
-      }
+      await _awaitRunStop(sessionId, stopFuture);
     }
     if (activeRun != null && activeRun.workItemId != null) {
       final cleanupReport = activeRun.cancellationScope.report;
@@ -247,26 +504,11 @@ class SessionStopCoordinator {
                 activeRun.cancellationScope.state.name,
           );
       for (final record in terminalRecords) {
-        _emitResponse(
-          GatewayResponse(
-            sessionId: sessionId,
-            message: Message(
-              role: MessageRole.tool,
-              content: record.message,
-              metadata: record.toHistoryMetadata(
-                modelStepId: stoppedModelStepId,
-              ),
-            ),
-            isComplete: true,
-            runId: record.runId,
-            turnId: stoppedTurnId,
-            modelStepId: stoppedModelStepId,
-            toolCallId: record.toolCallId,
-            toolName: record.toolName,
-            isToolResult: true,
-            isToolError: record.isError,
-            isToolCancelled: record.isTerminalCancelled,
-          ),
+        _outcomePublisher.toolTerminalCancelled(
+          sessionId: sessionId,
+          record: record,
+          turnId: stoppedTurnId,
+          modelStepId: stoppedModelStepId,
         );
       }
     }
@@ -291,27 +533,11 @@ class SessionStopCoordinator {
             publishExecutionChange: false,
           );
     if (hadWork) {
-      _emitResponse(
-        GatewayResponse(
-          sessionId: sessionId,
-          message: Message(
-            role: MessageRole.assistant,
-            content: 'Execution stopped.',
-            metadata: {
-              'canonical_event_type': 'stopped',
-              'canonical_payload': {
-                'session_id': sessionId,
-                'run_id': ?stoppedRunId,
-                'turn_id': ?stoppedTurnId,
-                'model_step_id': ?stoppedModelStepId,
-              },
-            },
-          ),
-          isComplete: true,
-          runId: stoppedRunId,
-          turnId: stoppedTurnId,
-          modelStepId: stoppedModelStepId,
-        ),
+      _outcomePublisher.stopped(
+        sessionId: sessionId,
+        runId: stoppedRunId,
+        turnId: stoppedTurnId,
+        modelStepId: stoppedModelStepId,
       );
       // Durable cleanup is already committed, but response delivery is
       // asynchronous while execution-snapshot publication is synchronous.
@@ -428,4 +654,38 @@ class SessionStopCoordinator {
     _suspendedEvents.remove(sessionId);
     return true;
   }
+}
+
+/// Result of the `interruptActiveTurn` interruption mode.
+///
+/// Carries the active-turn identities, the active (non-queued) durable work
+/// item ids to cancel inside the promotion transaction, and the prepared but
+/// uncommitted cancelled tool terminals.
+class ActiveTurnInterruption {
+  final bool hadActiveTurn;
+
+  /// Whether any active turn or durable suspended/blocked recovery work was
+  /// interrupted, so callers publish `stopped` even without a live `ActiveRun`.
+  final bool hadWork;
+  final String? runId;
+  final String? turnId;
+  final String? modelStepId;
+  final List<String> activeWorkItemIds;
+  final String? toolWorkItemId;
+  final String? toolRunId;
+  final int? toolGeneration;
+  final PreparedToolTerminals preparedToolTerminals;
+
+  const ActiveTurnInterruption({
+    required this.hadActiveTurn,
+    bool? hadWork,
+    this.runId,
+    this.turnId,
+    this.modelStepId,
+    this.activeWorkItemIds = const [],
+    this.toolWorkItemId,
+    this.toolRunId,
+    this.toolGeneration,
+    this.preparedToolTerminals = const PreparedToolTerminals(),
+  }) : hadWork = hadWork ?? hadActiveTurn;
 }

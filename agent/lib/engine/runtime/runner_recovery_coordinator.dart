@@ -2,20 +2,23 @@ import 'dart:async';
 
 import 'package:logging/logging.dart';
 
+import '../../capabilities/image/image_preparation.dart';
+import '../../capabilities/image/image_worker.dart';
 import '../../capabilities/models/tool_schema.dart';
 import '../../core/agent_runtime_service.dart';
 import '../../core/config.dart';
 import '../../core/di.dart';
 import '../../core/models/llm_provider_state.dart';
 import '../../core/models/message.dart';
+import '../../core/provider_runtime/provider_error_envelope.dart';
 import '../../core/provider_runtime/route_capability_resolver.dart';
 import '../../core/provider_runtime/runtime_failure_reason.dart';
 import '../../core/provider_runtime/runtime_notice.dart';
 import '../../core/provider_runtime/runtime_recovery_exception.dart';
 import '../../core/provider_runtime/runtime_recovery_service.dart';
+import '../../core/provider_runtime/terminal_failure_record.dart';
 import '../../core/provider_thinking/thinking_route_session_sync.dart';
 import '../../core/provider_thinking/thinking_wire_vocabulary.dart';
-import '../../core/secrets_redactor.dart';
 import '../../core/storage/storage_full_failure.dart';
 import '../../evolution/compaction/model_projection_builder.dart';
 import '../../evolution/db/persisted_runtime_state_repository.dart';
@@ -89,8 +92,6 @@ abstract class RunnerRecoveryHost {
 /// Coordinates runtime error handling, automatic failover, retry budgets,
 /// recovery notices, and provider state clearance for the agent runner.
 class RunnerRecoveryCoordinator {
-  static const SecretsRedactor _secretsRedactor = SecretsRedactor();
-
   final RunnerRecoveryHost host;
   final Logger _logger;
   bool overflowCompactionRetried = false;
@@ -120,6 +121,7 @@ class RunnerRecoveryCoordinator {
       case RuntimeFailureReason.rateLimit:
       case RuntimeFailureReason.upstreamRateLimit:
       case RuntimeFailureReason.overloaded:
+      case RuntimeFailureReason.providerUnavailable:
         return 3;
       case RuntimeFailureReason.toolRuntimeError:
       case RuntimeFailureReason.localRuntimeError:
@@ -190,16 +192,31 @@ class RunnerRecoveryCoordinator {
     return '\n\nRetrying automatically $wait (attempt $attempt of $budget).';
   }
 
+  /// Provider-primary notice body: the sanitized provider message is the
+  /// body. The generic app sentence is used only when the provider sent no
+  /// readable message, and no `Provider response:` suffix duplicates it.
   String buildNoticeMessage(
     RuntimeFailureReason reason,
     String? providerBody,
-    String? providerDisplayName,
-  ) {
-    final base = defaultAppMessage(reason, providerDisplayName);
-    final raw = providerBody?.trim();
-    if (raw == null || raw.isEmpty) return base;
-    final redacted = _secretsRedactor.redact(raw);
-    return '$base\n\nProvider response: $redacted';
+    String? providerDisplayName, {
+    bool usageWindowEnvelope = false,
+  }) {
+    // A closed usage window with no trusted reset: the honest reset copy is
+    // the message, and the provider text cannot improve it.
+    if (reason == RuntimeFailureReason.billing && usageWindowEnvelope) {
+      return unavailableUsageResetMessage(providerDisplayName);
+    }
+    final providerMessage = ProviderErrorEnvelope.parse(providerBody).message;
+    if (providerMessage != null) return providerMessage;
+    return defaultAppMessage(reason, providerDisplayName);
+  }
+
+  /// Honest copy for a closed usage window whose reset could not be trusted:
+  /// no deadline is promised because none was proven.
+  String unavailableUsageResetMessage(String? providerDisplayName) {
+    final p = providerDisplayName == null ? '' : '$providerDisplayName ';
+    return 'The ${p}usage limit is reached and its reset time is '
+        'unavailable. Switch provider or retry later.';
   }
 
   String defaultAppMessage(
@@ -217,6 +234,8 @@ class RunnerRecoveryCoordinator {
         return 'Too many requests to $p. Wait or switch provider.';
       case RuntimeFailureReason.overloaded:
         return '${p}is currently overloaded. Retry shortly.';
+      case RuntimeFailureReason.providerUnavailable:
+        return '${p}is temporarily unavailable. Retry shortly.';
       case RuntimeFailureReason.timeout:
         return 'The request to ${p}took too long to complete.';
       case RuntimeFailureReason.networkError:
@@ -309,6 +328,62 @@ class RunnerRecoveryCoordinator {
     return true;
   }
 
+  Never _throwTurnFailed({
+    required RuntimeRecoveryService recovery,
+    required String? providerInstanceId,
+    required String? modelId,
+    required RuntimeFailureReason reason,
+    required String title,
+    required String message,
+    String? providerMessage,
+  }) {
+    final displayName = recovery.providerDisplayName(providerInstanceId);
+    throw RuntimeTurnFailed(
+      host.sessionId,
+      TerminalFailureRecord.fromFailure(
+        sessionId: host.sessionId,
+        requestId: host.turnRoute.turnRequestId ?? '',
+        runId: host.authoritativeRunId ?? '',
+        workItemId: host.authoritativeWorkItemId,
+        providerInstanceId: providerInstanceId,
+        providerDisplayName: displayName,
+        model: modelId,
+        reason: reason,
+        title: title,
+        message: message,
+        providerMessage: providerMessage,
+      ),
+    );
+  }
+
+  Never handleLocalAttachmentFailure(
+    LocalAttachmentFailure error, {
+    required String? providerInstanceId,
+    required String? modelId,
+  }) {
+    final recovery = _recoveryService;
+    if (recovery == null ||
+        providerInstanceId == null ||
+        providerInstanceId.isEmpty) {
+      throw error;
+    }
+    const reason = RuntimeFailureReason.invalidRequest;
+    final displayName = recovery.providerDisplayName(providerInstanceId);
+    recovery.reportFailure(
+      sessionId: host.sessionId,
+      reason: reason,
+      title: 'Image attachment could not be prepared',
+      message: error.safeMessage,
+      providerInstanceId: providerInstanceId,
+      providerDisplayName: displayName,
+      requestId: host.turnRoute.turnRequestId,
+      retryAfter: null,
+      forceBlocked: true,
+      runId: host.authoritativeRunId,
+    );
+    throw RuntimeRecoveryRequired(host.sessionId, reason);
+  }
+
   Future<bool> handleRuntimeFailure(
     Object error, {
     required String? providerInstanceId,
@@ -320,7 +395,8 @@ class RunnerRecoveryCoordinator {
     List<ToolSchema>? failedProviderTools,
   }) async {
     if (error is RateLimitCancelled ||
-        error is ProviderRequestCancelledException) {
+        error is ProviderRequestCancelledException ||
+        error is ImageProcessingCancelled) {
       throw RuntimeRecoveryCancelled(host.sessionId);
     }
     final recovery = _recoveryService;
@@ -329,94 +405,91 @@ class RunnerRecoveryCoordinator {
         providerInstanceId.isEmpty) {
       return false;
     }
+    if (error is LocalAttachmentFailure) {
+      handleLocalAttachmentFailure(
+        error,
+        providerInstanceId: providerInstanceId,
+        modelId: modelId,
+      );
+    }
     if (error is LocalImageCapabilityException) {
-      const reason = RuntimeFailureReason.invalidRequest;
-      final displayName = recovery.providerDisplayName(providerInstanceId);
-      recovery.reportFailure(
-        sessionId: host.sessionId,
-        reason: reason,
+      _throwTurnFailed(
+        recovery: recovery,
+        providerInstanceId: providerInstanceId,
+        modelId: modelId,
+        reason: RuntimeFailureReason.invalidRequest,
         title: 'Image input not supported',
         message: error.userMessage,
-        providerInstanceId: providerInstanceId,
-        providerDisplayName: displayName,
-        requestId: host.turnRoute.turnRequestId,
-        retryAfter: null,
-        forceBlocked: true,
-        runId: host.authoritativeRunId,
       );
-      throw RuntimeRecoveryRequired(host.sessionId, reason);
     }
     // History with no truthful wire representation for this route is rejected
     // before dispatch: no failover, retry, thinking change or history change.
     if (error is ProviderHistoryProjectionException) {
-      const reason = RuntimeFailureReason.invalidRequest;
       final displayName = recovery.providerDisplayName(providerInstanceId);
-      recovery.reportFailure(
-        sessionId: host.sessionId,
-        reason: reason,
+      _throwTurnFailed(
+        recovery: recovery,
+        providerInstanceId: providerInstanceId,
+        modelId: modelId,
+        reason: RuntimeFailureReason.invalidRequest,
         title: 'Conversation history not supported by this model',
         message: error.userMessage(
           providerDisplayName: displayName ?? 'this provider',
           modelId: modelId,
         ),
-        providerInstanceId: providerInstanceId,
-        providerDisplayName: displayName,
-        requestId: host.turnRoute.turnRequestId,
-        retryAfter: null,
-        forceBlocked: true,
-        runId: host.authoritativeRunId,
       );
-      throw RuntimeRecoveryRequired(host.sessionId, reason);
     }
     // A local thinking-wire rejection (an explicitly selected budget the request
     // cannot honour) is decided before dispatch, so it must be presented as the
     // actionable configuration problem it is rather than as a provider failure.
     if (error is ThinkingWireSerializationException) {
-      const reason = RuntimeFailureReason.invalidRequest;
-      final displayName = recovery.providerDisplayName(providerInstanceId);
-      recovery.reportFailure(
-        sessionId: host.sessionId,
-        reason: reason,
+      _throwTurnFailed(
+        recovery: recovery,
+        providerInstanceId: providerInstanceId,
+        modelId: modelId,
+        reason: RuntimeFailureReason.invalidRequest,
         title: 'Thinking option not supported',
         message: error.message,
-        providerInstanceId: providerInstanceId,
-        providerDisplayName: displayName,
-        requestId: host.turnRoute.turnRequestId,
-        retryAfter: null,
-        forceBlocked: true,
-        runId: host.authoritativeRunId,
       );
-      throw RuntimeRecoveryRequired(host.sessionId, reason);
     }
     // A local full disk is the operator's machine, not the provider. It is
     // presented with its own title and never carries a provider response body,
     // so a failed write cannot be read as "the provider errored".
     if (StorageFullFailure.matches(error)) {
-      const reason = RuntimeFailureReason.storageFull;
-      final displayName = recovery.providerDisplayName(providerInstanceId);
-      recovery.reportFailure(
-        sessionId: host.sessionId,
-        reason: reason,
+      _throwTurnFailed(
+        recovery: recovery,
+        providerInstanceId: providerInstanceId,
+        modelId: modelId,
+        reason: RuntimeFailureReason.storageFull,
         title: 'Storage full',
         message:
             'The local disk is full, so this turn could not be saved. '
             'Free disk space, then retry.',
-        providerInstanceId: providerInstanceId,
-        providerDisplayName: displayName,
-        requestId: host.turnRoute.turnRequestId,
-        retryAfter: null,
-        forceBlocked: true,
-        runId: host.authoritativeRunId,
       );
-      throw RuntimeRecoveryRequired(host.sessionId, reason);
     }
     final httpFailure = asHttpFailure(error);
-    final httpRetryAfter = httpFailure?.retryAfter;
     final providerBody = httpFailure?.body ?? error.toString();
+    // Every deadline of this failure comes from one UTC observation and one
+    // hint resolution against it, never from wall-clock getters called twice.
+    final failureNowUtc = recovery.nowUtc();
+    final hint = httpFailure?.resolveRetryHint(failureNowUtc);
+    // Structured envelope recognition is owned by the HTTP exception and
+    // scoped to HTTP 429; it never depends on whether a hint resolved, so a
+    // closed window with no parseable reset still takes the billing wall.
+    final usageWindowEnvelope =
+        httpFailure?.statusCode == 429 &&
+        (httpFailure?.isUsageWindowEnvelope ?? false);
+    final usageWindowReset =
+        (hint?.isUsageWindowReset ?? false) ? hint!.retryAfter : null;
+    // A zero or short generic throttle header never makes a closed usage
+    // window temporary: only a validated usage-window reset is trusted there.
+    final hasTrustedReset =
+        hint != null && (!usageWindowEnvelope || usageWindowReset != null);
+    final trustedRetryAfter = hasTrustedReset ? hint.retryAfter : null;
     final reason = RuntimeFailureReason.classify(
       statusCode: httpFailure?.statusCode,
       body: providerBody,
-      hasTrustedTemporaryReset: httpRetryAfter != null,
+      hasTrustedTemporaryReset: hasTrustedReset,
+      usageWindowEnvelope: usageWindowEnvelope,
     );
     // Overflow compaction is automatic too: the per-run breaker opened by a
     // failed automatic or overflow compaction blocks it for the rest of the
@@ -505,14 +578,35 @@ class RunnerRecoveryCoordinator {
       }
     }
 
-    final retryAfter = httpRetryAfter ?? fallbackRetryDelay(reason, attempt);
+    final retryAfter =
+        trustedRetryAfter ??
+        (usageWindowEnvelope ? Duration.zero : fallbackRetryDelay(reason, attempt));
+    // One canonical UTC due time for a trusted provider reset: the notice, the
+    // provider-instance hold, and the scheduled retry all name this instant.
+    final trustedReset = usageWindowReset != null ? trustedRetryAfter : null;
+    final dueAt = trustedReset == null
+        ? null
+        : failureNowUtc.add(trustedReset);
+    // A validated hold that is already longer wins: the notice, the persisted
+    // wait and the actual admission all use the effective stored instant.
+    var canonicalDueAt = dueAt;
     final decision = reason.decision();
     final budget = automaticRetryBudget(reason);
     final exhaustedAutomaticRetries = attempt >= budget;
     if (reason == RuntimeFailureReason.rateLimit ||
         reason == RuntimeFailureReason.upstreamRateLimit) {
-      recovery.recordProviderCooldown(providerInstanceId, retryAfter);
+      if (dueAt != null) {
+        canonicalDueAt = recovery.recordUsageHoldUntil(
+          providerInstanceId,
+          dueAt,
+        );
+      } else {
+        recovery.recordProviderCooldown(providerInstanceId, retryAfter);
+      }
     }
+    final waitKind = canonicalDueAt == null
+        ? null
+        : RuntimeNotice.waitKindUsageWindowReset;
 
     if (!streamStarted && decision.allowAutoFailover) {
       failedProviderInstanceIds.add(providerInstanceId);
@@ -599,17 +693,23 @@ class RunnerRecoveryCoordinator {
     }
 
     if (!streamStarted && budget > 0 && !exhaustedAutomaticRetries) {
-      final scheduleNote = automaticRetryScheduleNote(
-        attempt: attempt + 1,
-        budget: budget,
-        delay: retryAfter,
-      );
+      // A validated usage reset is announced by its absolute instant: relative
+      // seconds copy is never embedded for that wait kind.
+      final scheduleNote = canonicalDueAt != null
+          ? ''
+          : automaticRetryScheduleNote(
+              attempt: attempt + 1,
+              budget: budget,
+              delay: retryAfter,
+            );
       recovery.reportFailure(
         sessionId: host.sessionId,
         reason: reason,
         providerInstanceId: providerInstanceId,
         requestId: host.turnRoute.turnRequestId,
         retryAfter: retryAfter,
+        resumeAt: canonicalDueAt,
+        waitKind: waitKind,
         runId: host.authoritativeRunId,
         // The attempt is scheduled, so the canonical state is `waiting` with
         // the attempt counters a reader needs to tell it apart from a stop.
@@ -617,14 +717,40 @@ class RunnerRecoveryCoordinator {
         retryAttempt: attempt + 1,
         retryBudget: budget,
         message:
-            '${buildNoticeMessage(reason, providerBody, recovery.providerDisplayName(providerInstanceId))}'
+            '${buildNoticeMessage(reason, providerBody, recovery.providerDisplayName(providerInstanceId), usageWindowEnvelope: usageWindowEnvelope)}'
             '$scheduleNote',
       );
-      final resumed = await recovery.waitForRetry(
-        host.sessionId,
-        retryAfter,
-        runId: host.authoritativeRunId,
-      );
+      // A provider reset deadline is waited for exactly: no jitter shifts it,
+      // the wake rechecks the UTC due instant, and a later hold extension
+      // learned by another session postpones this wake again.
+      var waitDelay = canonicalDueAt == null
+          ? retryAfter
+          : canonicalDueAt.difference(recovery.nowUtc());
+      var waitUntil = canonicalDueAt;
+      bool resumed;
+      while (true) {
+        resumed = await recovery.waitForRetry(
+          host.sessionId,
+          waitDelay.isNegative ? Duration.zero : waitDelay,
+          addJitter: waitUntil == null,
+          runId: host.authoritativeRunId,
+          dueAt: waitUntil,
+        );
+        if (!resumed || waitUntil == null) break;
+        final extendedUntil = recovery.usageHoldUntil(providerInstanceId);
+        if (extendedUntil == null || !extendedUntil.isAfter(waitUntil)) break;
+        // Publish and persist the extended canonical deadline for this wait
+        // before waiting again, so the visible notice never shows the old time.
+        final published = recovery.publishWaitingDeadline(
+          host.sessionId,
+          extendedUntil,
+          runId: host.authoritativeRunId,
+          requestId: host.turnRoute.turnRequestId,
+        );
+        waitUntil = published?.resumeAt?.toUtc() ?? extendedUntil;
+        final remaining = waitUntil.difference(recovery.nowUtc());
+        waitDelay = remaining.isNegative ? Duration.zero : remaining;
+      }
       if (!resumed) {
         if (recovery.isStopped(
           host.sessionId,
@@ -683,32 +809,60 @@ class RunnerRecoveryCoordinator {
       return true;
     }
 
-    final budgetExhaustedWaiting =
-        exhaustedAutomaticRetries &&
-        reason.decision().noticeStatus == RuntimeNoticeStatus.waiting;
     final displayName = recovery.providerDisplayName(providerInstanceId);
     final retryNote = automaticRetryNote(
       attempt: attempt,
       budget: budget,
       streamStarted: streamStarted,
     );
+    // A terminal provider failure owns no automatic attempt, so it is always
+    // parked: waiting would promise a retry that does not exist, and a deadline
+    // would make a reader (or a restart) treat it as scheduled. A fatal reason
+    // keeps its fatal status; every waiting-class reason becomes blocked.
     recovery.reportFailure(
       sessionId: host.sessionId,
       reason: reason,
       providerInstanceId: providerInstanceId,
       requestId: host.turnRoute.turnRequestId,
-      retryAfter: budgetExhaustedWaiting ? null : retryAfter,
-      message: '${buildNoticeMessage(reason, providerBody, displayName)}'
+      message:
+          '${buildNoticeMessage(reason, providerBody, displayName, usageWindowEnvelope: usageWindowEnvelope)}'
           '$retryNote',
-      forceBlocked: budgetExhaustedWaiting,
+      forceBlocked: true,
       runId: host.authoritativeRunId,
-      // The terminal notice names the budget the run already spent, so a reader
-      // sees an exhausted retry instead of guessing from prose. Counters are
-      // published only when the loop actually ran and gave up: a failure that
-      // was never eligible must not look like one with budget left.
+      // The terminal notice names the budget the run already spent, so a
+      // reader sees an exhausted retry instead of guessing from prose. Counters
+      // are published only when the loop actually ran and gave up: a failure
+      // that was never eligible must not look like one with budget left.
       retryAttempt: budget > 0 && !streamStarted ? attempt : null,
       retryBudget: budget > 0 && !streamStarted ? budget : null,
     );
     throw RuntimeRecoveryRequired(host.sessionId, reason);
+  }
+
+  Future<bool> debugTryOverflowCompactionRecovery({
+    required Object error,
+    required String? providerInstanceId,
+    required String? modelId,
+    bool streamStarted = false,
+    int attempt = 0,
+    List<Message>? failedProviderProjection,
+    List<ToolSchema>? failedProviderTools,
+  }) async {
+    try {
+      return await handleRuntimeFailure(
+        error,
+        providerInstanceId: providerInstanceId,
+        modelId: modelId,
+        attempt: attempt,
+        streamStarted: streamStarted,
+        failedProviderInstanceIds: <String>{},
+        failedProviderProjection: failedProviderProjection,
+        failedProviderTools: failedProviderTools,
+      );
+    } on RuntimeRecoveryRequired {
+      return false;
+    } on RuntimeTurnFailed {
+      return false;
+    }
   }
 }

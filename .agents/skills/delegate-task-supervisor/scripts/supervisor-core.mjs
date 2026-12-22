@@ -67,14 +67,19 @@ export function readJson(path, label = path) {
   }
 }
 
+// A request acknowledgement, a run completion, and a follow view are waited
+// for event-first (a watcher) with this bounded rescan as the contract: a
+// missed filesystem event must not strand the caller until its deadline.
+export const WAIT_RESCAN_MS = 500;
+
 export function sleepSync(milliseconds) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
 }
 
-export function writeJsonAtomic(path, value) {
+export function writeTextAtomic(path, text) {
   mkdirSync(dirname(path), { recursive: true });
   const temporary = `${path}.${process.pid}.tmp`;
-  writeFileSync(temporary, `${JSON.stringify(value, null, 2)}\n`, 'utf8');
+  writeFileSync(temporary, text, 'utf8');
   const deadline = Date.now() + 2_000;
   while (true) {
     try {
@@ -87,6 +92,10 @@ export function writeJsonAtomic(path, value) {
       sleepSync(25);
     }
   }
+}
+
+export function writeJsonAtomic(path, value) {
+  writeTextAtomic(path, `${JSON.stringify(value, null, 2)}\n`);
 }
 
 export function getArgValue(args, taskId, ...flags) {
@@ -154,6 +163,70 @@ export function stripSessionArguments(args) {
   return stripped;
 }
 
+// The route flags a Sanad task declares. An existing session keeps the route the
+// daemon currently holds, so `continue` reads, strips, and re-applies these in
+// one owner instead of guessing at the argument list.
+const ROUTE_FLAGS = [
+  { flag: '--provider', key: 'provider' },
+  { flag: '--model', key: 'model' },
+  { flag: '--thinking-mode', key: 'thinkingMode' },
+];
+
+function emptyRoute() {
+  return { provider: null, model: null, thinkingMode: null };
+}
+
+export function routeArguments(args) {
+  const route = emptyRoute();
+  if (!Array.isArray(args)) return route;
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    for (const { flag, key } of ROUTE_FLAGS) {
+      if (arg === flag) {
+        const value = args[index + 1];
+        if (typeof value === 'string' && value.trim() && !value.startsWith('-')) {
+          route[key] = value.trim();
+        }
+        index += 1;
+        break;
+      }
+      if (arg.startsWith(`${flag}=`)) {
+        const value = arg.slice(flag.length + 1).trim();
+        route[key] = value || null;
+        break;
+      }
+    }
+  }
+  return route;
+}
+
+export function stripRouteArguments(args) {
+  const stripped = [];
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (ROUTE_FLAGS.some(({ flag }) => arg === flag)) {
+      index += 1;
+      continue;
+    }
+    if (ROUTE_FLAGS.some(({ flag }) => arg.startsWith(`${flag}=`))) continue;
+    stripped.push(arg);
+  }
+  return stripped;
+}
+
+// Explicit route values replace every stored occurrence (space or `=` form), so
+// an attempt never carries two values for the same flag.
+export function withRouteArguments(args, route) {
+  const explicit = ROUTE_FLAGS.filter(({ key }) => {
+    const value = route?.[key];
+    return typeof value === 'string' && value.length > 0;
+  });
+  if (!explicit.length) return [...args];
+  const stripped = stripRouteArguments(args);
+  for (const { flag, key } of explicit) stripped.push(flag, route[key]);
+  return stripped;
+}
+
 // The arguments a task is actually spawned with: its declared ones plus the
 // `--home` pin a managed custom Home injects.
 export function effectiveTaskArgs(args, home) {
@@ -165,6 +238,7 @@ export function runPaths(runDir) {
     manifest: join(runDir, 'manifest.json'),
     journal: join(runDir, 'events.jsonl'),
     tasks: join(runDir, 'tasks.json'),
+    runningCards: join(runDir, 'running-cards.txt'),
     requests: join(runDir, 'requests'),
     supervisorLog: join(runDir, 'supervisor.log'),
   };
@@ -204,6 +278,10 @@ export function publicTask(task, runDir, initialStatus = 'queued') {
     remote: task.remote ?? false,
     remoteDevice: task.remoteDevice ?? null,
     status: initialStatus,
+    // The card numbers a task names and the role it runs as: the supervisor
+    // forwards them to the machine's card hook and knows nothing else about them.
+    cards: task.cards ?? [],
+    role: task.role ?? null,
     pid: null,
     startedAt: null,
     finishedAt: null,
@@ -211,6 +289,7 @@ export function publicTask(task, runDir, initialStatus = 'queued') {
     signal: null,
     resultPath: derived.resultPath,
     timelinePath: derived.timelinePath,
+    briefPath: task.briefPath ?? null,
     timelineFormat: task.timelineFormat,
     stdoutPath: derived.stdoutPath,
     stderrPath: derived.stderrPath,
@@ -275,6 +354,12 @@ export function readResultDigest(resultPath) {
     headSha: pick('head_sha', 'headSha', 'sha'),
     prUrl: pick('pr_url', 'prUrl', 'pull_request_url'),
     summary,
+    // The route the turn actually ran on: the adapter label, the precise
+    // provider instance, and the model. A continued session keeps its stored
+    // route, so a differing result here is the only local evidence of a switch.
+    provider: pick('provider', 'provider_name'),
+    providerInstanceId: pick('provider_instance_id', 'providerInstanceId'),
+    model: pick('model', 'model_name'),
     // The attempt window is what tells a result of *this* task from a later
     // attempt that reused the same `--out-dir`.
     startedAt: pick('started_at', 'startedAt'),
@@ -287,6 +372,44 @@ export function readResultDigest(resultPath) {
     cause: pick('cause', 'error_cause', 'block_cause'),
     error: pick('error', 'error_message'),
   };
+}
+
+// The route a result, manifest state, or daemon projection names, normalized to
+// the fields that identify it. The provider instance id is the precise
+// identity; the adapter label is display only. Unknown dimensions are omitted,
+// never present as null, so merging an end into a digest cannot erase a known
+// field.
+export function routeEnd(source) {
+  if (!source || typeof source !== 'object') return null;
+  const text = (...values) => {
+    for (const value of values) {
+      if (typeof value === 'string' && value.trim()) return value.trim();
+    }
+    return null;
+  };
+  const route = {};
+  const provider = text(source.provider, source.providerName, source.provider_name);
+  const providerInstanceId = text(source.providerInstanceId, source.provider_instance_id);
+  const model = text(source.model, source.modelName, source.model_name);
+  if (provider) route.provider = provider;
+  if (providerInstanceId) route.providerInstanceId = providerInstanceId;
+  if (model) route.model = model;
+  return Object.keys(route).length ? route : null;
+}
+
+// Two route ends differ when a dimension both ends name disagrees. The provider
+// is compared by instance id only: an adapter label and an instance id can name
+// the same provider, so a label is never evidence of a switch.
+export function routeChange(fromSource, toSource) {
+  const fromRoute = routeEnd(fromSource);
+  const toRoute = routeEnd(toSource);
+  if (!fromRoute || !toRoute) return null;
+  const changed = [];
+  if (fromRoute.providerInstanceId && toRoute.providerInstanceId
+    && fromRoute.providerInstanceId !== toRoute.providerInstanceId) changed.push('provider');
+  if (fromRoute.model && toRoute.model
+    && fromRoute.model.toLowerCase() !== toRoute.model.toLowerCase()) changed.push('model');
+  return changed.length ? { fromRoute, toRoute, changed } : null;
 }
 
 export function sha256(value) {

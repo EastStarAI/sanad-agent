@@ -42,7 +42,7 @@ Every command and turn carries a daemon-derived `CommandAuthority`. User decisio
 - The governing policy is derived only from the validated tool root (`execution_root` when set, else the registered workspace path), never from workspace display metadata. The innermost registered workspace containing the root owns writes (durable grants), else the root's `exec_root:` key. Every containing registered workspace, plus the root's own `exec_root:` row when one exists, combines most restrictively: Full Access only when all grant it, Protected or disabled discovery when any requires it, denies from all scopes, allows only from the owning scope. Records of the same folder under different stored spellings (the daemon can register a session's raw path again at start-up) count as one scope: they share grants, the owning key is the lowest id, and only records with a stored policy combine, so an automatically created duplicate cannot cancel the owner's choice.
 - Clean defaults: `default` permission, `direct` execution, `owner_only` discovery, no grants.
 - Unknown stored values resolve to the restrictive posture (`protected`, `disabled`, `default`); a corrupt grant list grants nothing.
-- `<workspace>/.sanad/settings.json` is never read, seeded from, or written as policy. Legacy permission fields there are ignored and left untouched. There is no permission migration.
+- A workspace settings document is never read, seeded from, or written as policy: not the Home-owned `<SANAD_HOME>/workspaces/<workspace-id>/settings.json` and not the previous `<workspace>/.sanad/settings.json`. Legacy permission fields there are ignored and left untouched. There is no permission migration; the settings owner reads the previous folder once for its own settings migration, and that migration never yields policy.
 - The table is additive. An older Agent on the same Sanad Home ignores it; no column is renamed or dropped.
 
 ### Mutation rules
@@ -58,7 +58,7 @@ Every command and turn carries a daemon-derived `CommandAuthority`. User decisio
 ### Approval bypass
 
 - Workspace `full_access` skips prompts; explicit workspace `deny` entries still win.
-- Turn-level `allow_all_tools` is honoured only on an `owner` turn. Only the CLI sends it as a turn (`sanad run --yes`, locally or through the remote CLI relay); a Sanad Client changes the same durable session authority through `set_session_permission_mode` instead of stamping its own turns. Session metadata `permission_mode` never grants anything on its own.
+- Turn-level `allow_all_tools` is honoured only on an `owner` turn. Only the CLI sends it as a turn (`sanad run --allow-all-tools`, locally or through the remote CLI relay); a Sanad Client changes the same durable session authority through `set_session_permission_mode` instead of stamping its own turns. Session metadata `permission_mode` never grants anything on its own.
 - `allow_all_tools` is durable session authority, not a per-turn flag. A turn that omits it inherits the value stored on the session, so a Client message into a `sanad run --allow-all-tools` session keeps the session's terminal and workspace permissions at the same execution root and prompts for nothing. A turn that states the key is authoritative, and the stored `permission_mode` always matches it (`full_access` or `default_mode`).
 
 ## 3. Child-process environment

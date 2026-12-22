@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -10,6 +11,7 @@ import 'package:sanad_client/features/conversations/data/repositories/view_image
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_style_helper.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_link_builder.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
 import 'package:sanad_client/shared/widgets/copy_button.dart';
 import 'package:sanad_client/shared/widgets/file_extension_icon.dart';
@@ -25,7 +27,7 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(
           body: UserMessageTile(event: event),
         ),
@@ -46,7 +48,7 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(
           body: SingleChildScrollView(
             child: UserMessageTile(event: event),
@@ -82,7 +84,7 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(
           body: UserMessageTile(event: event),
         ),
@@ -102,7 +104,7 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(
           body: UserMessageTile(event: event),
         ),
@@ -124,7 +126,7 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(
           body: UserMessageTile(
             event: event,
@@ -173,7 +175,7 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(
           body: UserMessageTile(event: event),
         ),
@@ -195,7 +197,7 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(
           body: UserMessageTile(
             event: event,
@@ -231,7 +233,7 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(
           body: SingleChildScrollView(
             child: UserMessageTile(event: event),
@@ -283,7 +285,7 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(
           body: UserMessageTile(event: event),
         ),
@@ -310,7 +312,7 @@ void main() {
         timestamp: DateTime.utc(2026, 7, 23),
       );
       await tester.pumpWidget(
-        MaterialApp(
+        _localizedApp(
           home: Scaffold(
             body: UserMessageTile(event: event),
           ),
@@ -335,7 +337,7 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(
           body: SingleChildScrollView(
             child: UserMessageTile(event: event),
@@ -359,7 +361,7 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(
           body: UserMessageTile(event: event),
         ),
@@ -389,7 +391,7 @@ void main() {
       timestamp: DateTime.utc(2026, 7, 23),
     );
 
-    Widget host() => MaterialApp(
+    Widget host() => _localizedApp(
       home: Scaffold(
         body: UserMessageTile(
           event: event,
@@ -426,7 +428,7 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(body: UserMessageTile(event: event)),
       ),
     );
@@ -439,6 +441,238 @@ void main() {
     expect(paragraphs.single.children, hasLength(1));
     expect(find.text('Before \uFFFC middle docs after', findRichText: true), findsOneWidget);
     expect(find.byType(UserMessageFileChip), findsOneWidget);
+  });
+
+  testWidgets('inline code stays inline with user message text instead of splitting the paragraph', (tester) async {
+    const brief =
+        'This is a resume of the cancelled `live-gmail-retry` session. Keep the same goal and boundaries from\n'
+        'the original brief (`/path/to/briefs/live-gmail-retry.md`). Check what you\n'
+        'already did (evidence directory, runtime state, connector state) and continue from there — do not\n'
+        'repeat finished work.';
+    final event = CanonicalEvent(
+      id: 'msg-inline-code-flow',
+      kind: EventKind.userMessage,
+      text: brief,
+      timestamp: DateTime.utc(2026, 7, 23),
+    );
+
+    await tester.pumpWidget(
+      _localizedApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 714,
+            child: UserMessageTile(event: event),
+          ),
+        ),
+      ),
+    );
+
+    final body = find.byKey(const Key('user_message_body:msg-inline-code-flow'));
+    // One paragraph: both inline code chips are WidgetSpans of a single
+    // merged rich text, so no Wrap child splits the flow or centers lines
+    // against each other.
+    final paragraphs = tester.widgetList<Wrap>(find.descendant(of: body, matching: find.byType(Wrap)));
+    expect(paragraphs, hasLength(1));
+    expect(paragraphs.single.children, hasLength(1));
+    expect(
+      find.text(
+        'This is a resume of the cancelled \uFFFC session. Keep the same goal and boundaries from\n'
+        'the original brief (\uFFFC). Check what you\n'
+        'already did (evidence directory, runtime state, connector state) and continue from there — do not\n'
+        'repeat finished work.',
+        findRichText: true,
+      ),
+      findsOneWidget,
+    );
+    expect(find.text('live-gmail-retry'), findsOneWidget);
+    expect(find.text('/path/to/briefs/live-gmail-retry.md'), findsOneWidget);
+  });
+
+  testWidgets('RTL user message keeps inline code in bidi order without WidgetSpan placeholders', (tester) async {
+    const text =
+        'الإصلاح في `main` يستخدم `--flag` ثم `/path/to/file.md` مع **مدموج**';
+    final event = CanonicalEvent(
+      id: 'msg-rtl-inline-code',
+      kind: EventKind.userMessage,
+      text: text,
+      timestamp: DateTime.utc(2026, 7, 23),
+    );
+    await tester.binding.setSurfaceSize(const Size(1200, 400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      _localizedApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 1100,
+            child: UserMessageTile(event: event),
+          ),
+        ),
+      ),
+    );
+
+    final body = find.byKey(const Key('user_message_body:msg-rtl-inline-code'));
+    final richFinder = find.descendant(
+      of: body,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is RichText && widget.text.toPlainText().contains('الإصلاح'),
+      ),
+    );
+    expect(richFinder, findsOneWidget);
+    final paragraph = tester.renderObject<RenderParagraph>(richFinder);
+    final plain = paragraph.text.toPlainText();
+
+    expect(plain, isNot(contains('\uFFFC')));
+    expect(plain, isNot(contains('**')));
+    expect(plain, contains('main'));
+    expect(plain, contains('--flag'));
+    expect(plain, contains('/path/to/file.md'));
+
+    double tokenLeft(String token) {
+      final start = plain.indexOf(token);
+      expect(start, greaterThanOrEqualTo(0), reason: 'missing "$token" in "$plain"');
+      final boxes = paragraph.getBoxesForSelection(
+        TextSelection(baseOffset: start, extentOffset: start + token.length),
+      );
+      expect(boxes, isNotEmpty);
+      return boxes.first.left;
+    }
+
+    // Reading order is right-to-left: words and code spans stay in logical
+    // order even though the app locale around the message is LTR.
+    expect(tokenLeft('الإصلاح'), greaterThan(tokenLeft('main')));
+    expect(tokenLeft('main'), greaterThan(tokenLeft('يستخدم')));
+    expect(tokenLeft('يستخدم'), greaterThan(tokenLeft('--flag')));
+    expect(tokenLeft('--flag'), greaterThan(tokenLeft('/path/to/file.md')));
+    expect(tokenLeft('/path/to/file.md'), greaterThan(tokenLeft('مدموج')));
+
+    // Leading punctuation stays LTR inside each isolated code span.
+    expect(tokenLeft('--flag'), lessThan(tokenLeft('flag')));
+    expect(tokenLeft('/path/to/file.md'), lessThan(tokenLeft('path')));
+  });
+
+  testWidgets('collapsed multiline user message keeps compact width and start alignment', (tester) async {
+    const text =
+        'خطوة نموذج جديدة \n'
+        'بعمني :\n'
+        'tool_use\n'
+        'tool_result\n'
+        'thought_stream\n'
+        'thought_stream\n'
+        'thought_stream\n'
+        'thought_stream\n'
+        'tool_use\n'
+        'tool_result\n'
+        '\n'
+        '\n'
+        'سوف تصبح \n'
+        'tool_use\n'
+        'tool_result\n'
+        'thought_stream\n'
+        'tool_use\n'
+        'tool_result';
+    final event = CanonicalEvent(
+      id: 'msg-collapsed-compact-width',
+      kind: EventKind.userMessage,
+      text: text,
+      timestamp: DateTime.utc(2026, 7, 23),
+    );
+    await tester.binding.setSurfaceSize(const Size(900, 600));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      _localizedApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 880,
+            child: UserMessageTile(event: event),
+          ),
+        ),
+      ),
+    );
+
+    final body = find.byKey(const Key('user_message_body:msg-collapsed-compact-width'));
+    expect(find.text('Read more'), findsOneWidget);
+    final collapsedRect = tester.getRect(body);
+    expect(collapsedRect.width, lessThan(400));
+
+    final richFinder = find.descendant(
+      of: body,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is RichText && widget.text.toPlainText().contains('خطوة'),
+      ),
+    );
+    expect(richFinder, findsOneWidget);
+    final paragraph = tester.renderObject<RenderParagraph>(richFinder);
+    final paragraphTopLeft = tester.getTopLeft(richFinder);
+    final plain = paragraph.text.toPlainText();
+    final start = plain.indexOf('خطوة');
+    expect(start, greaterThanOrEqualTo(0));
+    final firstLineBoxes = paragraph.getBoxesForSelection(
+      TextSelection(baseOffset: start, extentOffset: start + 'خطوة نموذج جديدة'.length),
+    );
+    expect(firstLineBoxes, isNotEmpty);
+    final lineRight = paragraphTopLeft.dx + firstLineBoxes.first.right;
+    expect(
+      collapsedRect.right - lineRight,
+      lessThan(4),
+      reason: 'RTL first line should start at the right edge of the compact bubble',
+    );
+
+    await tester.tap(find.text('Read more'));
+    await tester.pumpAndSettle();
+    final expandedRect = tester.getRect(body);
+    expect(collapsedRect.width, closeTo(expandedRect.width, 1.0));
+    expect(find.text('See less'), findsOneWidget);
+  });
+
+  testWidgets('long inline code in LTR user message stays in flow without overlapping lines', (tester) async {
+    const path = '/Volumes/Storage/development/projects/desktop-agent/sanad-agent/.agent/worktrees/study-merge-queue';
+    final event = CanonicalEvent(
+      id: 'msg-ltr-long-code',
+      kind: EventKind.userMessage,
+      text: 'Worktree `$path` (detached origin/main).',
+      timestamp: DateTime.utc(2026, 7, 23),
+    );
+    await tester.binding.setSurfaceSize(const Size(520, 400));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      _localizedApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 480,
+            child: UserMessageTile(event: event),
+          ),
+        ),
+      ),
+    );
+
+    final body = find.byKey(const Key('user_message_body:msg-ltr-long-code'));
+    final richFinder = find.descendant(
+      of: body,
+      matching: find.byWidgetPredicate(
+        (widget) => widget is RichText && widget.text.toPlainText().contains('detached origin/main'),
+      ),
+    );
+    expect(richFinder, findsOneWidget);
+    final paragraph = tester.renderObject<RenderParagraph>(richFinder);
+    final plain = paragraph.text.toPlainText();
+    expect(find.text(path), findsNothing);
+    expect(plain, contains(path));
+
+    final start = plain.indexOf('(detached origin/main)');
+    expect(start, greaterThanOrEqualTo(0));
+    final boxes = paragraph.getBoxesForSelection(
+      TextSelection(baseOffset: start, extentOffset: start + '(detached origin/main)'.length),
+    );
+    expect(boxes, isNotEmpty);
+    final pathStart = plain.indexOf(path);
+    final pathBoxes = paragraph.getBoxesForSelection(
+      TextSelection(baseOffset: pathStart, extentOffset: pathStart + path.length),
+    );
+    expect(pathBoxes, isNotEmpty);
+    expect(boxes.first.top - pathBoxes.last.bottom, greaterThanOrEqualTo(0));
   });
 
   testWidgets('long file reference URIs do not trigger Read more for a short message', (tester) async {
@@ -455,7 +689,7 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(body: UserMessageTile(event: event)),
       ),
     );
@@ -480,7 +714,7 @@ void main() {
     );
 
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(
           body: UserMessageTile(event: event),
         ),
@@ -530,7 +764,7 @@ void main() {
         'image-2',
       ]);
       await tester.pumpWidget(
-        MaterialApp(
+        _localizedApp(
           home: Scaffold(
             body: SizedBox(
               width: 600,
@@ -550,9 +784,10 @@ void main() {
       expect(find.byKey(const ValueKey('user_attachment_image-2')), findsOneWidget);
       expect(find.byKey(const ValueKey('user_file_attachment_file-1')), findsOneWidget);
       expect(
-        find.byKey(const ValueKey('user_attachment_unavailable_image-2')),
+        find.byKey(const ValueKey('user_attachment_no_longer_available_image-2')),
         findsOneWidget,
       );
+      expect(find.text('Attachment no longer available'), findsOneWidget);
       expect(loader.loadedIds, ['image-1']);
 
       await tester.tap(
@@ -576,7 +811,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(loader.loadedIds, ['image-1', 'file-1']);
 
-      await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+      await tester.pumpWidget(_localizedApp(home: const SizedBox.shrink()));
       expect(loader.cancelCount, 2);
     },
   );
@@ -698,7 +933,7 @@ void main() {
       },
     );
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(
           body: SizedBox(width: 600, child: UserMessageTile(event: event, attachmentMediaLoader: loader)),
         ),
@@ -729,7 +964,7 @@ void main() {
       sessionId: 'session-1',
     );
     await tester.pumpWidget(
-      MaterialApp(
+      _localizedApp(
         home: Scaffold(
           body: UserMessageTile(
             event: event,
@@ -805,3 +1040,11 @@ class _FakeAttachmentLoader implements UserAttachmentMediaLoader {
     );
   }
 }
+
+/// The attachment and image surfaces resolve their copy through the app
+/// localization catalog, so this suite pumps the real delegates.
+Widget _localizedApp({required Widget home}) => MaterialApp(
+  localizationsDelegates: AppLocalizations.localizationsDelegates,
+  supportedLocales: AppLocalizations.supportedLocales,
+  home: home,
+);

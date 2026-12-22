@@ -311,14 +311,107 @@ void main() {
       expect(tester.widget<Text>(find.byKey(message)).data, 'Downloading image-20261021-090507.png');
     });
 
-    testWidgets('mobile has no saver, so the Download control is hidden', (tester) async {
+    testWidgets('an injected null saver still hides the Download control', (tester) async {
       await pumpGallery(tester, saver: null, provideSaver: true);
       await openThumbnail(tester, 0);
       expect(find.byKey(download), findsNothing);
       expect(find.byKey(next), findsOneWidget, reason: 'navigation is independent of download');
     });
 
-    test('platform saver: Downloads on desktop, none on mobile', () {
+    testWidgets('mobile resolves the photo-library saver and renders the Download control', (tester) async {
+      addTearDown(() {
+        AppPlatform.overrideIsDesktop = null;
+        AppPlatform.overrideIsMobile = null;
+      });
+      AppPlatform.overrideIsDesktop = false;
+      AppPlatform.overrideIsMobile = true;
+
+      await pumpGallery(tester, provideSaver: false);
+      await openThumbnail(tester, 0);
+
+      expect(find.byKey(download), findsOneWidget);
+      expect(ImageDownloadSaverScope.resolve(tester.element(find.byKey(lightbox))), isA<GalImageLibrarySaver>());
+    });
+
+    testWidgets('shows the localized photo-library confirmation in English and Arabic', (tester) async {
+      for (final locale in const [Locale('en'), Locale('ar')]) {
+        await tester.pumpWidget(
+          _app(
+            locale: locale,
+            saver: _FakeSaver(outcome: ImageDownloadOutcome.savedToLibrary, fileName: 'holiday.png'),
+            child: ResponsiveMediaGallery(
+              events: [_viewImageEvent('img-0', 'a'), _viewImageEvent('img-1', 'b')],
+              viewImageMediaLoader: _GalleryLoader(),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await openThumbnail(tester, 0);
+        await tester.tap(find.byKey(download));
+        await tester.pumpAndSettle();
+
+        final expected = lookupAppLocalizations(locale).lightboxDownloadSavedToLibrary('holiday.png');
+        expect(tester.widget<Text>(find.byKey(message)).data, expected);
+        if (locale.languageCode == 'ar') {
+          expect(
+            expected,
+            isNot(lookupAppLocalizations(const Locale('en')).lightboxDownloadSavedToLibrary('holiday.png')),
+          );
+        }
+        await tester.pumpWidget(const SizedBox());
+      }
+    });
+
+    testWidgets('shows each localized photo-library failure in English and Arabic', (tester) async {
+      for (final locale in const [Locale('en'), Locale('ar')]) {
+        final l10n = lookupAppLocalizations(locale);
+        final en = lookupAppLocalizations(const Locale('en'));
+        final messages = <String>{};
+        for (final code in const [
+          ImageDownloadException.permissionDenied,
+          ImageDownloadException.storageFull,
+          ImageDownloadException.unsupportedFormat,
+        ]) {
+          await tester.pumpWidget(
+            _app(
+              locale: locale,
+              saver: _FakeSaver(error: ImageDownloadException(code)),
+              child: ResponsiveMediaGallery(
+                events: [_viewImageEvent('img-0', 'a'), _viewImageEvent('img-1', 'b')],
+                viewImageMediaLoader: _GalleryLoader(),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          await openThumbnail(tester, 0);
+          await tester.tap(find.byKey(download));
+          await tester.pumpAndSettle();
+
+          final expected = switch (code) {
+            ImageDownloadException.permissionDenied => l10n.lightboxDownloadPermissionDenied,
+            ImageDownloadException.storageFull => l10n.lightboxDownloadStorageFull,
+            ImageDownloadException.unsupportedFormat => l10n.lightboxDownloadUnsupportedFormat,
+            _ => l10n.lightboxDownloadFailed,
+          };
+          expect(tester.widget<Text>(find.byKey(message)).data, expected);
+          if (locale.languageCode == 'ar') {
+            final english = switch (code) {
+              ImageDownloadException.permissionDenied => en.lightboxDownloadPermissionDenied,
+              ImageDownloadException.storageFull => en.lightboxDownloadStorageFull,
+              ImageDownloadException.unsupportedFormat => en.lightboxDownloadUnsupportedFormat,
+              _ => en.lightboxDownloadFailed,
+            };
+            expect(expected, isNot(english));
+          }
+          messages.add(expected);
+          await tester.pumpWidget(const SizedBox());
+        }
+        expect(messages, hasLength(3), reason: 'each failure has its own message');
+        expect(messages, isNot(contains(l10n.lightboxDownloadFailed)));
+      }
+    });
+
+    test('platform saver: Downloads on desktop, photo library on mobile, none when unknown', () {
       addTearDown(() {
         AppPlatform.overrideIsDesktop = null;
         AppPlatform.overrideIsMobile = null;
@@ -327,6 +420,8 @@ void main() {
       expect(ImageDownloadSaver.forPlatform(), isA<DownloadsDirectoryImageSaver>());
       AppPlatform.overrideIsDesktop = false;
       AppPlatform.overrideIsMobile = true;
+      expect(ImageDownloadSaver.forPlatform(), isA<GalImageLibrarySaver>());
+      AppPlatform.overrideIsMobile = false;
       expect(ImageDownloadSaver.forPlatform(), isNull);
     });
   });
@@ -417,9 +512,15 @@ class _AttachmentLoader implements UserAttachmentMediaLoader {
 }
 
 class _FakeSaver implements ImageDownloadSaver {
-  _FakeSaver({this.error});
+  _FakeSaver({
+    this.error,
+    this.outcome = ImageDownloadOutcome.saved,
+    this.fileName = 'image.png',
+  });
 
   final Object? error;
+  final ImageDownloadOutcome outcome;
+  final String fileName;
   final List<String?> preferredNames = [];
   final List<Uint8List> savedBytes = [];
 
@@ -428,6 +529,6 @@ class _FakeSaver implements ImageDownloadSaver {
     preferredNames.add(preferredName);
     savedBytes.add(bytes);
     if (error != null) throw error!;
-    return const ImageDownloadResult(fileName: 'image.png', outcome: ImageDownloadOutcome.saved);
+    return ImageDownloadResult(fileName: fileName, outcome: outcome);
   }
 }

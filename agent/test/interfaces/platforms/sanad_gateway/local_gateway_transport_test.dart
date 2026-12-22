@@ -429,6 +429,74 @@ void main() {
   );
 
   test(
+    'staged pending attachment media resolves exact scope without exposing paths',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'sanad-pending-attachment-relay-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final state = AgentStateDatabase.inMemory();
+      addTearDown(state.dispose);
+      _insertAttachmentTestSession(state, 'session-1');
+      final store = AttachmentStore(state, stateHome: directory.path);
+      await store.initialize();
+      getIt.registerSingleton<AttachmentStore>(store);
+      const bytes = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+      final upload = await store.create(
+        fileName: 'pending-photo.png',
+        expectedSize: bytes.length,
+        expectedSha256: sha256.convert(bytes).toString(),
+      );
+      await store.write(upload, bytes);
+      final staged = await store.commit(
+        upload,
+        sessionId: 'session-1',
+        admissionId: 'steer-pending',
+      );
+
+      Future<HttpClientResponse> fetch({
+        String sessionId = 'session-1',
+        String deviceId = 'hardware-1',
+      }) async {
+        final client = HttpClient();
+        addTearDown(() => client.close(force: true));
+        final uri = Uri.parse(
+          'http://127.0.0.1:$port/media/attachment/${staged.mediaId}',
+        ).replace(
+          queryParameters: {'session_id': sessionId, 'device_id': deviceId},
+        );
+        final request = await client.getUrl(uri);
+        request.headers.set(LocalGatewayCredentials.headerName, token.value);
+        return request.close();
+      }
+
+      final response = await fetch();
+      expect(response.statusCode, HttpStatus.ok);
+      expect(
+        await response.fold<List<int>>([], (all, chunk) => all..addAll(chunk)),
+        bytes,
+      );
+      expect(response.headers.contentType?.mimeType, 'image/png');
+      expect(response.headers.value('x-content-type-options'), 'nosniff');
+      expect(
+        response.headers.value(HttpHeaders.cacheControlHeader),
+        'private, no-store',
+      );
+      expect(
+        response.headers.value('content-disposition'),
+        'inline; filename="attachment.png"',
+      );
+
+      final wrongDevice = await fetch(deviceId: 'hardware-2');
+      expect(wrongDevice.statusCode, HttpStatus.forbidden);
+      await wrongDevice.drain<void>();
+      final wrongSession = await fetch(sessionId: 'session-2');
+      expect(wrongSession.statusCode, HttpStatus.notFound);
+      await wrongSession.drain<void>();
+    },
+  );
+
+  test(
     'attached payload is cloned into a distinct replay admission without Client bytes',
     () async {
       final home = await Directory.systemTemp.createTemp('sanad-replay-clone-');
@@ -1112,6 +1180,64 @@ void main() {
       await peerFrames.cancel();
     },
   );
+
+  test('attachment-bearing steer is refused once over local WS', () async {
+    final socket = await WebSocket.connect(
+      'ws://127.0.0.1:$port/ws',
+      headers: {LocalGatewayCredentials.headerName: token.value},
+    );
+    addTearDown(socket.close);
+    final frames = StreamIterator<dynamic>(socket);
+    addTearDown(frames.cancel);
+    expect(await frames.moveNext(), isTrue); // register_success
+
+    socket.add(
+      jsonEncode({
+        'type': 'execute_command',
+        'command': 'session.steer',
+        'request_id': 'req-local-steer',
+        'payload': {
+          'session_id': 'session-1',
+          'request_id': 'req-local-steer',
+          'message': 'look at this',
+          'attachment_ids': ['att-1'],
+        },
+      }),
+    );
+    // A quick synchronous acknowledgement guarantees the stream advances even
+    // when the refusal is missing, so the regression fails without waiting for
+    // the suite timeout.
+    socket.add(
+      jsonEncode({
+        'type': 'client.hello',
+        'protocol': 'sanad.identity_presence',
+        'version': 1,
+        'client_instance_id': '00000000-0000-4000-8000-000000000003',
+      }),
+    );
+
+    final advanced = <Map<String, dynamic>>[];
+    while (true) {
+      expect(
+        await frames.moveNext().timeout(const Duration(seconds: 5)),
+        isTrue,
+      );
+      final frame = jsonDecode(frames.current as String) as Map<String, dynamic>;
+      if (frame['type'] == 'client.hello_ack') break;
+      advanced.add(frame);
+    }
+
+    expect(advanced, hasLength(1));
+    final refusal = advanced.single;
+    expect(refusal['type'], 'device_event');
+    expect(refusal['event'], 'error');
+    expect(refusal['session_id'], 'session-1');
+    final payload = refusal['payload'] as Map<String, dynamic>;
+    expect(payload['session_id'], 'session-1');
+    expect(payload['request_id'], 'req-local-steer');
+    expect(payload['code'], 'steer_attachments_unsupported');
+    expect(payload['is_fatal'], isFalse);
+  });
 }
 
 Message _attachmentMediaMessage(String path) => Message(

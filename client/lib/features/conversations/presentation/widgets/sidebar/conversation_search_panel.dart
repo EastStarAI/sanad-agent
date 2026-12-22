@@ -8,6 +8,7 @@ import '../../../../devices/domain/models/device_config.dart';
 import '../../../domain/models/session_search.dart';
 import '../../bloc/session_search_cubit.dart';
 import '../../bloc/session_search_state.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 class ConversationSearchButton extends StatelessWidget {
   final DeviceConfig device;
@@ -181,6 +182,7 @@ class _ConversationSearchPanelState extends State<ConversationSearchPanel> {
               children: [
                 Expanded(
                   child: TextField(
+                    cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
                     key: const Key('conversation_search_field'),
                     controller: _controller,
                     focusNode: _focusNode,
@@ -212,9 +214,7 @@ class _ConversationSearchPanelState extends State<ConversationSearchPanel> {
                               alignment: Alignment.center,
                               decoration: BoxDecoration(
                                 shape: BoxShape.circle,
-                                color: Theme.of(context)
-                                    .colorScheme
-                                    .surfaceContainerHighest,
+                                color: Theme.of(context).colorScheme.surfaceContainerHighest,
                               ),
                               child: const Icon(
                                 Symbols.close_rounded,

@@ -3,8 +3,10 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_workspace_coordinator.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_helpers.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
 
 /// Permission-mode selector chip with its approval-gated menu.
@@ -45,6 +47,8 @@ class ComposerPermissionModeChip extends StatelessWidget {
 
     return PopupMenuButton<WorkspacePermissionMode>(
       key: const Key('permission_mode_selector_button'),
+      requestFocus: AppPlatform.isMobile ? false : null,
+      onOpened: AppPlatform.isMobile ? () => dismissComposerKeyboardForOverlay(context) : null,
       tooltip: tooltipText,
       enabled: !isLoadingPermissionMode,
       child: _buildChip(context, label),

@@ -1,8 +1,11 @@
 # 174b — Desktop OS notifications
 
-**Status:** implemented — G0–G4 closed on this host, G5 partially closed (unit and
-widget evidence complete; live desktop pass per platform not executable here);
-review findings W2, W3, W4, and S3 applied
+**Status:** implemented on `feat/174-notifications` (formerly
+`task/174b-desktop-notifications`) — G0–G4 closed on this host, G5 partially
+closed (unit and widget evidence complete; live desktop pass per platform not
+executable here); review findings W2, W3, W4, and S3 applied. Note: `174a` is
+now implemented on the same branch (historical "174a unstarted" notes below
+reflect the time `174b` was written).
 **Owners:** new `client/lib/features/notifications/`, `client/lib/infrastructure/socket/event_deduplicator.dart`, `client/lib/app.dart`
 **Plan:** [174](../174-client-notifications-and-push-delivery.md)
 **Depends on:** `174a` (payload and kinds)

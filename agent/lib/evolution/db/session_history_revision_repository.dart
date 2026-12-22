@@ -1,6 +1,7 @@
 import 'package:sqlite3/sqlite3.dart';
 
 import 'agent_state_database.dart';
+import 'sqlite_transaction.dart';
 import '../models/compaction_operation_record.dart';
 
 /// Reads and bumps monotonic `sessions.history_revision` for compaction CAS.
@@ -42,23 +43,31 @@ class SessionHistoryRevisionRepository {
     bumpDatabase(transaction.db, sessionId, by: by);
   }
 
+  /// Bumps the revision on one connection.
+  ///
+  /// A caller's transaction keeps owning the boundary; in autocommit this is a
+  /// single-statement write that opens the same retried boundary as every
+  /// other write, so a held lock delays the bump instead of failing a turn.
+  /// The increment is never applied twice: only the `BEGIN` is retried.
   static void bumpDatabase(
     Database db,
     String sessionId, {
     int by = 1,
   }) {
     assert(by > 0, 'history revision bump must be positive');
-    db.execute(
-      '''
-      UPDATE sessions
-      SET history_revision = history_revision + ?, updated_at = ?
-      WHERE session_id = ?
-      ''',
-      [
-        by,
-        DateTime.now().toUtc().toIso8601String(),
-        sessionId,
-      ],
-    );
+    SqliteTransaction.joinOrRun(db, () {
+      db.execute(
+        '''
+        UPDATE sessions
+        SET history_revision = history_revision + ?, updated_at = ?
+        WHERE session_id = ?
+        ''',
+        [
+          by,
+          DateTime.now().toUtc().toIso8601String(),
+          sessionId,
+        ],
+      );
+    });
   }
 }

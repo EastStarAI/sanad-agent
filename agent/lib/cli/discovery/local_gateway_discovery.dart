@@ -32,11 +32,17 @@ class GatewayDiscoveryException implements Exception {
 /// daemon. Collapsing both into `null` is what let an explicit target fail
 /// later with an opaque WebSocket `401` instead of a Home-aware refusal.
 class HealthProbe {
-  const HealthProbe({this.body, this.statusCode});
+  const HealthProbe({this.body, this.statusCode, this.timedOut = false});
 
-  /// The endpoint did not answer at all: refused connection, timeout, or an
-  /// unparseable transport answer. Historical "no daemon here".
+  /// The endpoint did not answer at all: refused connection or an unparseable
+  /// transport answer. Historical "no daemon here".
   static const HealthProbe noAnswer = HealthProbe();
+
+  /// The health request exceeded its deadline before the endpoint answered.
+  ///
+  /// This is the only failure a startup attach retry treats as ambiguous:
+  /// refusals, answered failures, and malformed answers are definitive.
+  static const HealthProbe timeout = HealthProbe(timedOut: true);
 
   /// The decoded payload of a healthy answer, or null when the endpoint
   /// answered something else.
@@ -45,6 +51,9 @@ class HealthProbe {
   /// The HTTP status the endpoint answered with, or null when it never
   /// answered.
   final int? statusCode;
+
+  /// Whether the request timed out before the endpoint answered.
+  final bool timedOut;
 
   /// Whether the endpoint answered over HTTP at all.
   bool get answered => statusCode != null;
@@ -62,8 +71,49 @@ class HealthProbe {
 
   @override
   String toString() =>
-      'HealthProbe(statusCode: $statusCode, healthy: $isHealthy)';
+      'HealthProbe(statusCode: $statusCode, healthy: $isHealthy, '
+      'timedOut: $timedOut)';
 }
+
+/// What one discovery call is deciding, which selects its probe retry policy.
+enum GatewayDiscoveryIntent {
+  /// A single bounded request per targeted probe. Used by explicit discover
+  /// callers and the forced-standalone ownership pre-check, which must decide
+  /// from one definitive answer.
+  singleProbe,
+
+  /// Initial automatic `sanad run` attach: retry a targeted probe only when
+  /// it timed out, inside one monotonic startup budget.
+  startupAttach,
+}
+
+/// Timeout-only retry budget for a [GatewayDiscoveryIntent.startupAttach]
+/// targeted probe sequence.
+class StartupAttachProbeBudget {
+  const StartupAttachProbeBudget({
+    this.attemptTimeout = LocalGatewayDiscovery.targetedProbeTimeout,
+    this.totalBudget = LocalGatewayDiscovery.targetedProbeTotalBudget,
+    this.retryDelay = LocalGatewayDiscovery.targetedProbeRetryDelay,
+  });
+
+  /// Deadline of one probe attempt, clamped to remaining total budget.
+  final Duration attemptTimeout;
+
+  /// Monotonic budget across all attempts and delays in one discovery call.
+  final Duration totalBudget;
+
+  /// Pause between a timed-out attempt and the next one.
+  final Duration retryDelay;
+}
+
+/// Sends one `/health` request. Tests inject this seam instead of live HTTP.
+typedef LocalGatewayProbeSender =
+    Future<HealthProbe> Function({
+      required String host,
+      required int port,
+      required String token,
+      required Duration timeout,
+    });
 
 /// Information discovered about the active local gateway.
 class GatewayDiscoveryResult {
@@ -104,11 +154,32 @@ class LocalGatewayDiscovery {
   /// Tests use it to exercise both branches deterministically.
   final bool? homeSelected;
 
+  /// Optional sink for bounded, content-free startup attach retry notices.
+  final StringSink? diagnostics;
+
+  /// Retry policy applied to targeted probes under
+  /// [GatewayDiscoveryIntent.startupAttach].
+  final StartupAttachProbeBudget startupAttachBudget;
+
+  /// Test seam replacing live HTTP for targeted probes.
+  final LocalGatewayProbeSender? probeSender;
+
+  /// Test seam replacing the monotonic clock that enforces the startup budget.
+  final Duration Function()? probeElapsedClock;
+
+  /// Test seam replacing the retry pause.
+  final Future<void> Function(Duration delay)? probeDelay;
+
   const LocalGatewayDiscovery({
     this.sanadHomeOverride,
     this.environment,
     this.clientFactory,
     this.homeSelected,
+    this.diagnostics,
+    this.startupAttachBudget = const StartupAttachProbeBudget(),
+    this.probeSender,
+    this.probeElapsedClock,
+    this.probeDelay,
   });
 
   static const String defaultHost = '127.0.0.1';
@@ -131,6 +202,12 @@ class LocalGatewayDiscovery {
   /// WebSocket connect timeout, and an unreachable loopback endpoint still
   /// fails fast with a refused connection.
   static const Duration targetedProbeTimeout = Duration(seconds: 2);
+
+  /// Total monotonic budget for startup attach targeted probe retries.
+  static const Duration targetedProbeTotalBudget = Duration(seconds: 15);
+
+  /// Pause between timed-out startup attach probe attempts.
+  static const Duration targetedProbeRetryDelay = Duration(milliseconds: 250);
 
   /// Bounded deadline for speculative probes (the default port and the
   /// worktree port scan) whose worst-case cost multiplies across the scanned
@@ -319,12 +396,71 @@ class LocalGatewayDiscovery {
         return HealthProbe(body: decoded, statusCode: response.statusCode);
       }
       return HealthProbe(statusCode: response.statusCode);
+    } on TimeoutException catch (_) {
+      return HealthProbe.timeout;
     } catch (_) {
       return HealthProbe.noAnswer;
     } finally {
       if (closeClient) {
         httpClient.close();
       }
+    }
+  }
+
+  Future<HealthProbe> _sendProbe({
+    required String host,
+    required int port,
+    required String token,
+    required Duration timeout,
+  }) {
+    final sender = probeSender;
+    if (sender != null) {
+      return sender(host: host, port: port, token: token, timeout: timeout);
+    }
+    return probeHealth(host: host, port: port, token: token, timeout: timeout);
+  }
+
+  /// Runs targeted probe attempts under one monotonic startup budget, retrying
+  /// only when an attempt timed out. Any other outcome is definitive.
+  Future<HealthProbe> _probeStartupAttach({
+    required String host,
+    required int port,
+    required String token,
+  }) async {
+    final budget = startupAttachBudget;
+    final elapsedClock = probeElapsedClock;
+    final stopwatch = elapsedClock == null ? (Stopwatch()..start()) : null;
+    Duration elapsed() =>
+        elapsedClock != null ? elapsedClock() : stopwatch!.elapsed;
+    final wait = probeDelay ?? Future<void>.delayed;
+    var attempts = 0;
+    var last = HealthProbe.timeout;
+
+    while (true) {
+      final remaining = budget.totalBudget - elapsed();
+      if (remaining <= Duration.zero) return last;
+      if (attempts > 0) {
+        diagnostics?.writeln(
+          'daemon busy; retrying health probe (attempt ${attempts + 1}).',
+        );
+      }
+      attempts++;
+      final attemptTimeout = remaining < budget.attemptTimeout
+          ? remaining
+          : budget.attemptTimeout;
+      last = await _sendProbe(
+        host: host,
+        port: port,
+        token: token,
+        timeout: attemptTimeout,
+      );
+      if (!last.timedOut) return last;
+      final remainingAfter = budget.totalBudget - elapsed();
+      if (remainingAfter <= Duration.zero ||
+          remainingAfter <= budget.retryDelay) {
+        return last;
+      }
+      await wait(budget.retryDelay);
     }
   }
 
@@ -355,15 +491,21 @@ class LocalGatewayDiscovery {
   /// that refuses it cannot be that Home's daemon. An explicit target that does
   /// not answer at all stays "not running", which keeps `--standalone` working.
   ///
-  /// [probeTimeout] overrides the deadline of every probe. When omitted,
-  /// probes of an explicitly targeted endpoint (an explicit URL or port
-  /// override) use [targetedProbeTimeout], while speculative probes (default
+  /// [probeTimeout] overrides the deadline of every probe and keeps targeted
+  /// probes single-attempt. When omitted, probes of an explicitly targeted
+  /// endpoint (an explicit URL, port override, or selected-Home runtime
+  /// record) use [targetedProbeTimeout], while speculative probes (default
   /// port and worktree port scan) use [speculativeProbeTimeout].
+  ///
+  /// [intent] selects the retry policy for targeted probes: [singleProbe]
+  /// keeps one request, while [startupAttach] retries only a timed-out probe
+  /// inside [startupAttachBudget].
   Future<GatewayDiscoveryResult> discover({
     String? urlOverride,
     int? portOverride,
     String? tokenOverride,
     Duration? probeTimeout,
+    GatewayDiscoveryIntent intent = GatewayDiscoveryIntent.singleProbe,
   }) async {
     final env = environment ?? Platform.environment;
 
@@ -392,8 +534,19 @@ class LocalGatewayDiscovery {
     // An explicit target is the only evidence that a specific endpoint is
     // served, so it gets the wider targeted bound; speculative probes stay on
     // the cheaper bound because their cost multiplies across the scan range.
-    final targetedProbe = probeTimeout ?? targetedProbeTimeout;
     final speculativeProbe = probeTimeout ?? speculativeProbeTimeout;
+    Future<HealthProbe> probeTargeted(String host, int port) {
+      final timeout = probeTimeout;
+      if (timeout != null || intent != GatewayDiscoveryIntent.startupAttach) {
+        return _sendProbe(
+          host: host,
+          port: port,
+          token: token,
+          timeout: timeout ?? targetedProbeTimeout,
+        );
+      }
+      return _probeStartupAttach(host: host, port: port, token: token);
+    }
 
     // 1. Explicit endpoint URL. Only `--gateway-url` is an explicit target: the
     //    inherited `SANAD_GATEWAY_URL` / `LOCAL_GATEWAY_URL` are parent-process
@@ -422,12 +575,7 @@ class LocalGatewayDiscovery {
       final wsUri = Uri.parse('$wsScheme://$authority:$port$path');
       final httpUri = Uri.parse('$httpScheme://$authority:$port');
 
-      final health = await probeHealth(
-        host: host,
-        port: port,
-        token: token,
-        timeout: targetedProbe,
-      );
+      final health = await probeTargeted(host, port);
 
       _requireServesHome(
         health,
@@ -454,12 +602,7 @@ class LocalGatewayDiscovery {
     // 2. Explicit `--port` override. Same requirement as an explicit URL: the
     //    target must prove it serves this Home.
     if (portOverride != null) {
-      final health = await probeHealth(
-        host: defaultHost,
-        port: portOverride,
-        token: token,
-        timeout: targetedProbe,
-      );
+      final health = await probeTargeted(defaultHost, portOverride);
 
       _requireServesHome(
         health,
@@ -517,12 +660,7 @@ class LocalGatewayDiscovery {
         );
       }
 
-      final health = await probeHealth(
-        host: record.host,
-        port: record.port,
-        token: token,
-        timeout: targetedProbe,
-      );
+      final health = await probeTargeted(record.host, record.port);
       if (health.rejectedAuthentication) {
         // The record's endpoint answered and refused this Home's credential, so
         // something else now holds the port the record names. Connecting would
@@ -538,8 +676,8 @@ class LocalGatewayDiscovery {
       if (!health.isHealthy) {
         throw GatewayDiscoveryException(
           'The runtime record for Sanad Home $selectedHome points at '
-          '${record.host}:${record.port}, but no healthy daemon answered. '
-          'Start or restart the Agent for this Home.',
+          '${record.host}:${record.port}, but a healthy daemon was not '
+          'confirmed. Start or restart the Agent for this Home.',
           code: 'home_runtime_unhealthy',
         );
       }
@@ -569,12 +707,7 @@ class LocalGatewayDiscovery {
     final envPortStr = env['LOCAL_GATEWAY_PORT'];
     final envPort = envPortStr != null ? int.tryParse(envPortStr) : null;
     if (envPort != null) {
-      final health = await probeHealth(
-        host: defaultHost,
-        port: envPort,
-        token: token,
-        timeout: targetedProbe,
-      );
+      final health = await probeTargeted(defaultHost, envPort);
 
       _requireServesHome(
         health,

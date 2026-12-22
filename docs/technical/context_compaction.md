@@ -129,7 +129,11 @@ Removing `ContextEngine` does **not** alter these independent paths:
   bounded, and a fitted thin side that rounds to zero keeps one pixel instead
   of producing a non-finite scale. An image without recorded dimensions is
   bounded by the same per-image ceiling instead of its transport size, and
-  declared `media_bytes` keep byte-based accounting. The estimate therefore never charges
+  declared `media_bytes` keep byte-based accounting. The shared
+  `ImageMediaAccounting` owner (`agent/lib/capabilities/image/image_media_accounting.dart`)
+  owns the image pricing constants and formula and classifies encoded media
+  with bounded prefix parsing and iterative scans rather than payload regexes;
+  estimators delegate to it. The estimate therefore never charges
   the serialized transport for opaque replay or encoded media, and confirmed
   baseline deltas reuse that same basis. Ordering fingerprints are unchanged,
   so a baseline measured on a different (for example pre-repair) pricing basis
@@ -330,6 +334,18 @@ Terminal result visible to orchestrator and protocol mappers.
 - Model projection injects summary content through the projection builder into the ephemeral provider payload only.
 - Timeline shows compaction **events**, not summary text (Plan 53 §4.7).
 
+### 4.7.1 Skill reminder after a boundary (card 239)
+
+The normal model-facing projection of a summary ends with one English reminder
+line when the boundary removed skills from the conversation:
+
+`Skills loaded earlier in this conversation; compaction removed their text: `A`, `B`. Before you continue, reload the ones that define your current role or that your current task needs. Skip those that only served finished side work.`
+
+- Names come from code, never the model, and from every tool call in the boundary's own source range (card 251): a `skill_load` call gives its trimmed skill label unless its result is an error, and one regular expression over the argument text gives every path ending exactly in `/SKILL.md`, whole and as written. Paths containing `$` are skipped. Names are deduplicated exactly in first-seen order, and a name the retained tail still carries is not named. There is no path normalization, name-to-path matching, file/directory check or per-tool branch, so an extra name is accepted rather than wrong reload advice.
+- Each boundary extracts only its own source range. `loadedSkillNames` is an optional additive field of `internal_summary_json`; a row without it reads as empty, and no earlier list is carried into a later summary.
+- The reminder is rendered only on the normal projection and the measurements that price it. The summary pass re-renders the marked prior-summary message from the typed previous summary without the line, and fit, send and repair share that one base, so a pass is never skipped for a line it would not send. Nothing is stripped from a summary's text.
+- No UI, setting, automatic reload, hook or schema migration is involved; manual, automatic and overflow compactions share the same path.
+
 ### 4.8 Target Ratio and Tail Budgeting Semantics
 
 Compaction policy declares two primary thresholds:
@@ -342,7 +358,7 @@ Compaction policy declares two primary thresholds:
    - summary: the generated summary in the form the model projection transmits (`CompactionSummaryProjection.format`);
    - retained tail: the newest connected rows, transmitted verbatim with their media and replay.
 2. **Measurement before selection.** `ContextCompactionEngine.measureRequest` measures the fixed overhead and the complete current request. `CompactionCoordinator` gives the engine the active route's wire meter (`CompactionWireMeter`, the adapter's `WireInputUsageMeasurer` with the request's exact tools and options), so both are measured through the route's own codec (`fixed_overhead_measurement: wire_estimate`). A route without wire measurement falls back to the provider-neutral estimate (`estimate`). Selection and the claim stay synchronous after this await. Every path measures what the next ordinary request transmits: auto preflight measures the prospective request itself, overflow measures the failed request, and manual compaction first prepares its idle seed with the session's per-turn tool catalog and runtime context (`LocalRuntimeOrchestrator.prepareIdleRequest`, Task 118b D1). Before that fix, the manual seed carried neither, so live r1 recorded a fixed overhead of 1125 tokens while the follow-up request carried about 3863. The fixed overhead itself is measured by one helper for every trigger, `ContextCompactionEngine.measureRequest`: the leading system messages of the request's provider projection plus its provider tools (the explicit tool schemas when given). The same session state therefore reports the same `fixed_overhead_tokens` from manual and automatic compaction (Task 118b round 5 regression).
-3. **Tail budget.** `prepareSelection` gives the tail `targetRequestTokens − fixed overhead − summary reservation`, never below zero. The summary reservation is the previous summary's transmitted size when one exists, otherwise `CompactionTargetPolicy.summaryReservationTokens` (2048, the instruction's "about two pages"). The reservation is a planning value only and never enters a reported measurement. The existing progress guard still caps the tail at 50% of the current history tokens. A zero budget keeps only the newest connected exchange (`CompactionTailSelector.minimalTailStart`).
+3. **Tail budget.** `prepareSelection` gives the tail `targetRequestTokens − fixed overhead − summary reservation`, never below zero. The summary reservation is the previous summary's transmitted size when one exists, otherwise `CompactionTargetPolicy.summaryReservationTokens` (4096: 300 real completed compactions measured a median of 2374 summary tokens before the two required fields and 2939 after, p90 4825, so the old 2048 was already below the median). The reservation is a planning value only and never enters a reported measurement. The existing progress guard still caps the tail at 50% of the current history tokens. A zero budget keeps only the newest connected exchange (`CompactionTailSelector.minimalTailStart`).
 4. **Measured result.** After the summary is generated, `buildCandidate` measures summary and tail on the route's wire (or by estimate) and records in `decision_snapshot`: `fixed_overhead_tokens`, `summary_reservation_tokens`, `tail_budget_tokens`, `summary_tokens`, `retained_tail_tokens`, `estimated_request_tokens_after`, `estimated_target_outcome` (`met` / `not_met`) and `target_feasibility`. The target is `infeasible` when the intact overhead, the summary and the newest connected exchange alone exceed it. That case compacts normally and reports the measured result; nothing is trimmed, dropped or lowered to force a fit.
 5. **Hard bounds.** Only two conditions reject a candidate: the post-compaction request does not fit the usable input budget even after projection-only pruning, or it is not smaller than the request it replaces (no progress). Both fail with `projectionStillOverBudget`. A tail above the target is not a failure; it is a measured `not_met`.
 6. **Ranges are immutable after the claim.** The summary covers the whole visible conversation, but the source and tail ranges are persisted by the claim before the summarizer runs, and activation keeps them. The tail is therefore not reselected after the summary exists; a summary larger than its reservation is reported through the measured target outcome.
@@ -522,10 +538,13 @@ in `messages.data`; no duplicate tool/media blobs enter compaction rows. The
 fingerprint excludes mutable per-turn metrics and relocates the same logical
 anchor when recovery/edit gives its row a new AUTOINCREMENT id.
 
-The completed lifecycle event may be republished with the same deterministic
-event id after provider reconciliation. Live clients fold that update into the
-existing tile, and history hydration reads the same confirmed value. Later
-tool-loop responses cannot replace the first confirmed value.
+One compaction produces exactly one completed lifecycle event on successful
+activation plus at most one same-id enrichment republish when
+`provider_confirmed_request_tokens_after` first becomes available. Live clients
+fold that update into the existing tile, and history hydration reads the same
+confirmed value. Later tool-loop responses and repeated identical
+confirmations cannot replace the first confirmed value; a repeat confirmation is
+a daemon no-op that emits nothing and writes nothing.
 Client transport deduplication therefore distinguishes exact redelivery from a
 same-id payload enrichment: the cache key includes a canonical payload
 fingerprint, so the enriched event is applied once without minting a competing
@@ -594,7 +613,7 @@ Dart helper: `CompactionBoundaryValidity` in `agent/lib/evolution/models/compact
 | Component | Role |
 |---|---|
 | `ModelProjectionBuilder` | Reads canonical history + newest **eligible** completed boundary; emits ephemeral provider conversation list |
-| `CompactionSummaryProjection` | Formats internal summary as one projected **user** message (`sanad_compaction_summary: true` metadata) |
+| `CompactionSummaryProjection` | Formats internal summary as one projected **user** message (`sanad_compaction_summary: true` metadata); every section in `CompactionInternalSummary.requiredSectionKeys` is transmitted, and the `Not recorded.` placeholder adds no line |
 | `CanonicalConversationTimeline` | Full `messages.id` ordering for UI/audit; independent of projection |
 | `CompactionBoundaryValidity` | Eligibility checks; missing source endpoints or missing retained-tail start mark the boundary ineligible (falling back to older boundaries or full history) while numeric gaps between present endpoints remain valid |
 

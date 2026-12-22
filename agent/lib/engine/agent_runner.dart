@@ -24,14 +24,14 @@ import '../evolution/memory/file_memory_store.dart';
 import '../plugins/plugin_manager.dart';
 import '../core/models/tool_call.dart';
 import '../core/utils/scrubber.dart';
-import '../core/provider_runtime/runtime_recovery_exception.dart';
+import '../core/utils/turn_stage_trace.dart';
 import '../core/provider_thinking/thinking_route_preference.dart';
 import '../core/provider_thinking/thinking_route_preference_store.dart';
 import '../core/provider_thinking/thinking_selection_resolver.dart';
 import 'agent_context_assembler.dart';
 import 'llm_request_dumper.dart';
 import 'history_healer.dart';
-import 'history_image_pruner.dart';
+import 'runtime/tool_media_retention.dart';
 import 'metrics_tracker.dart';
 import 'tool_concurrency_evaluator.dart';
 import 'runtime/continuation_checkpoint_coordinator.dart';
@@ -39,6 +39,8 @@ import 'runtime/deferred_tool_result.dart';
 import 'runtime/llm_route_snapshot.dart';
 import 'runtime/response_continuation_coordinator.dart';
 import 'runtime/steer_coordinator.dart' as steer_lib;
+import 'runtime/runner_pending_steer_bridge.dart';
+import 'runtime/runner_steer_callbacks.dart';
 import 'runtime/tool_execution_coordinator.dart';
 import 'runtime/run_cancellation_scope.dart';
 import 'runtime/thinking_field_rejection.dart';
@@ -58,7 +60,9 @@ import 'runtime/runner_compaction_orchestrator.dart';
 import 'runtime/runner_resume_coordinator.dart';
 import 'runtime/runner_admission_gate.dart';
 import 'runtime/runner_context_projector.dart';
+import 'runtime/runner_construction_trace.dart';
 import 'runtime/runner_stream_coordinator.dart';
+import 'runtime/precommitted_root_dispatch.dart';
 
 /// Legacy re-exports so existing imports of the steer constants from
 /// `agent_runner.dart` continue to work without touching call sites.
@@ -77,7 +81,7 @@ class PendingSteerDeliveryCommit {
   });
 }
 
-class AgentRunner
+class AgentRunner with ModelStepImagePreparationHost
     implements
         RunnerRecoveryHost,
         RunnerCompactionHost,
@@ -205,12 +209,8 @@ class AgentRunner
   String? _authoritativeWorkItemId;
   int? _authoritativeGeneration;
   LLMRouteSnapshot? _lastSuccessfulLlmRoute;
-  void Function(PendingSteerRecord record)? _onPendingSteerChanged;
-  PendingSteerDeliveryCommit Function(
-    List<Message> history,
-    List<steer_lib.PendingSteerPlacement> placements,
-  )?
-  _onCommitPendingSteerDelivery;
+  late final RunnerPendingSteerBridge _pendingSteerBridge =
+      RunnerPendingSteerBridge(this);
   FutureOr<void> Function(Message message)? _onRootMessageCommitted;
 
   /// Exact adapter/provider/model route that completed the latest LLM request
@@ -222,17 +222,6 @@ class AgentRunner
   /// True between turn admission and the end of that turn's entry point.
   /// Only an admitted turn may move [_turnCapabilityProfile] to a new route.
   bool _turnCapabilityProfileAdmitted = false;
-
-  static bool _profileMatchesRoute(
-    RouteCapabilityProfile? profile,
-    String? providerInstanceId,
-    String? modelId,
-  ) =>
-      profile != null &&
-      providerInstanceId != null &&
-      modelId != null &&
-      profile.providerInstanceId.trim() == providerInstanceId.trim() &&
-      profile.modelId.trim() == modelId.trim();
 
   /// Completes once the most recently cancelled turn stream has unwound.
   @visibleForTesting
@@ -260,6 +249,8 @@ class AgentRunner
         );
 
   Future<void> _admitTurnCapabilityProfile() async {
+    final trace = TurnStageTrace.current;
+    final capabilityWatch = trace?.begin();
     _turnCapabilityProfileAdmitted = true;
     final routing = _turnRoute.resolveTurnRouting();
     final pId = routing.providerId;
@@ -289,6 +280,11 @@ class AgentRunner
     } else {
       _turnCapabilityProfile = null;
     }
+    trace?.stage(
+      'capability',
+      watch: capabilityWatch,
+      fields: {'resolved': _turnCapabilityProfile != null},
+    );
   }
 
   @override
@@ -320,7 +316,11 @@ class AgentRunner
     _authoritativeGeneration = generation;
     _lastSuccessfulLlmRoute = null;
     _compactionOrchestrator.resetRunFlags();
-    _turnRoute.setTurnRunId(runId);
+    _turnRoute.setTurnRunId(
+      runId,
+      workItemId: workItemId,
+      generation: generation,
+    );
   }
 
   void configureRootMessageCommitted(
@@ -341,8 +341,10 @@ class AgentRunner
   }) {
     _authoritativeRunId = runId;
     _authoritativeGeneration = generation;
-    _onPendingSteerChanged = onChanged;
-    _onCommitPendingSteerDelivery = onCommitDelivery;
+    _pendingSteerBridge.configure(
+      onChanged: onChanged,
+      onCommitDelivery: onCommitDelivery,
+    );
   }
 
   void endAuthoritativeRun(String? runId) {
@@ -352,8 +354,7 @@ class AgentRunner
     _authoritativeWorkItemId = null;
     _authoritativeGeneration = null;
     _admissionGate.clearCancellationScope();
-    _onPendingSteerChanged = null;
-    _onCommitPendingSteerDelivery = null;
+    _pendingSteerBridge.clear();
     _onRootMessageCommitted = null;
     _activeProviderInstanceId = null;
     _turnRoute.setTurnRunId(null);
@@ -489,12 +490,19 @@ class AgentRunner
   }) : pluginManager = pluginManager ?? PluginManager(),
        _deferredToolResultResolver = deferredToolResultResolver,
        _attachmentStore = attachmentStore {
+    final trace = TurnStageTrace.current;
+    final ctorWatch = trace?.begin();
+    SessionHistoryReadInfo? sessionRead;
+    HistoryHealReport? healReport;
     if (existingSessionId != null) {
-      final session = sessionManager.getSession(existingSessionId);
+      final session = sessionManager.getSession(
+        existingSessionId,
+        onHistoryRead: trace == null ? null : (read) => sessionRead = read,
+      );
       if (session != null) {
         sessionId = session.sessionId;
         history = session.messages.toList();
-        _healHistory();
+        healReport = _healHistory();
       } else {
         final defaultModel = getIt.isRegistered<Config>()
             ? getIt<Config>().llmModel
@@ -513,6 +521,7 @@ class AgentRunner
     _initCollaborators();
     _initPlugins();
     _initMemory();
+    recordRunnerCtorTrace(trace, ctorWatch, sessionRead, healReport);
   }
 
   void _initCollaborators() {
@@ -550,11 +559,13 @@ class AgentRunner
   }
 
   void _saveHistory() {
+    final watch = TurnStageTrace.current?.begin();
     sessionManager.saveSessionHistory(sessionId, history);
+    recordHistorySaveTrace(watch, history);
   }
 
   void _pruneProcessedHistoryImages() {
-    final result = HistoryImagePruner.prune(history);
+    final result = pruneHistoryWithDurableMedia(history, sessionId: sessionId);
     if (!result.changed) return;
     history = List<Message>.of(result.messages);
     _saveHistory();
@@ -573,10 +584,8 @@ class AgentRunner
   void pruneProcessedHistoryImages() => _pruneProcessedHistoryImages();
 
   void _reloadPersistedHistory() {
-    final session = sessionManager.getSession(sessionId);
-    if (session != null) {
-      history = session.messages.toList();
-    }
+    final session = loadSessionWithReloadTrace(sessionManager, sessionId);
+    if (session != null) history = session.messages.toList();
   }
 
   int _appendOrReuseUserMessage(Message userMessage, String? requestId) {
@@ -613,10 +622,13 @@ class AgentRunner
     String? requestId,
     DateTime? receivedAt,
   }) async {
+    final trace = TurnStageTrace.current;
     final attachments = _pendingUserAttachments;
     _pendingUserAttachments = const [];
     _reloadPersistedHistory();
+    releaseOrphanedPrecommittedRoots();
     var index = _persistedUserMessageIndex(requestId);
+    if (index != -1) index = preparePrecommittedRootForDispatch(index, requestId);
     if (index == -1) {
       final candidate = Message(
         role: MessageRole.user,
@@ -634,6 +646,7 @@ class AgentRunner
         if (requestId == null || requestId.isEmpty) {
           throw StateError('Attachment admission requires a request identity.');
         }
+        final appendWatch = trace?.begin();
         index = _appendOrReuseUserMessage(candidate, requestId);
         final attachmentStore = getIt<AttachmentStore>();
         history = attachmentStore.claimAdmissionAndPersist(
@@ -651,20 +664,27 @@ class AgentRunner
             );
           },
         );
+        recordAppendRootTrace(trace, appendWatch, inserted: true, attachments: attachments.length);
         _reloadPersistedHistory();
         index = _persistedUserMessageIndex(requestId);
         if (index >= 0 && index < history.length) {
+          final notifyWatch = trace?.begin();
           await pluginManager.notifyMessage(history[index]);
+          recordNotifyMessageTrace(trace, notifyWatch);
         }
       } else {
+        final appendWatch = trace?.begin();
         final commit = sessionManager.appendRootUserMessage(
           sessionId,
           candidate,
         );
+        recordAppendRootTrace(trace, appendWatch, inserted: commit.inserted);
         if (commit.inserted) {
           history.add(commit.message);
           index = history.length - 1;
+          final notifyWatch = trace?.begin();
           await pluginManager.notifyMessage(commit.message);
+          recordNotifyMessageTrace(trace, notifyWatch);
         } else {
           _reloadPersistedHistory();
           index = _persistedUserMessageIndex(requestId);
@@ -686,45 +706,14 @@ class AgentRunner
     return history[index];
   }
 
-  void _healHistory() {
-    final suspendedToolCallIds = sessionManager
-        .listSuspendedCheckpoints(status: 'awaiting_permission')
-        .where((checkpoint) => checkpoint.sessionId == sessionId)
-        .map((checkpoint) => checkpoint.toolCallId)
-        .toSet();
-    final deferredToolCallIds =
-        getIt.isRegistered<PersistedRuntimeStateRepository>()
-        ? HistoryHealer.deferredToolCallIds(
-            workItems: getIt<PersistedRuntimeStateRepository>()
-                .findAllWorkItems(sessionId),
-            sessionId: sessionId,
-          )
-        : const <String>{};
-    final activeToolCallIds =
-        getIt.isRegistered<PersistedRuntimeStateRepository>()
-        ? getIt<PersistedRuntimeStateRepository>()
-              .findAllWorkItems(sessionId)
-              .where(
-                (item) =>
-                    item.state != SessionWorkState.completed &&
-                    item.state != SessionWorkState.cancelled,
-              )
-              .expand(
-                (item) => List<String>.from(
-                  item.continuationMetadata['currently_executing_tools']
-                          as List? ??
-                      const [],
-                ),
-              )
-              .toSet()
-        : const <String>{};
-    HistoryHealer.healHistory(
+  HistoryHealReport? _healHistory() {
+    return HistoryHealer.healForSession(
       history: history,
       sessionManager: sessionManager,
       sessionId: sessionId,
-      suspendedToolCallIds: suspendedToolCallIds,
-      deferredToolCallIds: deferredToolCallIds,
-      activeToolCallIds: activeToolCallIds,
+      persistedState: getIt.isRegistered<PersistedRuntimeStateRepository>()
+          ? getIt<PersistedRuntimeStateRepository>()
+          : null,
     );
   }
 
@@ -736,6 +725,7 @@ class AgentRunner
 
   void _beginModelStep() {
     currentModelStepId = 'model_step_${const Uuid().v4()}';
+    beginModelStepImagePreparation(attachmentStore, cancellationScope);
     _metricsTracker?.beginInvocation();
     _contextUsageSnapshotFuture = null;
     _compactionOrchestrator.confirmedWireProof = null;
@@ -773,6 +763,7 @@ class AgentRunner
     String? thinkingMode,
     DateTime? receivedAt,
   }) async {
+    _turnRoute.failedProviderIds.clear();
     _admissionGate.resetStopRequested();
     memoryStore.resetConsolidationFailures();
     _metricsTracker = MetricsTracker(startTime: receivedAt);
@@ -813,6 +804,7 @@ class AgentRunner
 
       return response;
     } finally {
+      disposeModelStepImagePreparation();
       _turnRoute.setTurnRequestId(null);
       _turnCapabilityProfileAdmitted = false;
     }
@@ -893,7 +885,7 @@ class AgentRunner
     final mId = routing.model ?? _turnRoute.effectiveModel;
 
     final existingProfile = _turnCapabilityProfile;
-    final matchesRoute = _profileMatchesRoute(existingProfile, pId, mId);
+    final matchesRoute = existingProfile?.matchesRoute(pId, mId) ?? false;
 
     final profile = matchesRoute
         ? existingProfile
@@ -936,11 +928,8 @@ class AgentRunner
       cancellationScope: cancellationScope,
       routeCapabilitySnapshot: profile?.rawOverride,
       routeCapabilityProfile: profile,
-      attachmentStore:
-          _attachmentStore ??
-          (getIt.isRegistered<AttachmentStore>()
-              ? getIt<AttachmentStore>()
-              : null),
+      attachmentStore: attachmentStore,
+      imagePreparationContext: stepImagePreparationContext,
     );
   }
 
@@ -948,11 +937,21 @@ class AgentRunner
     _steerCoordinator.steer(text);
   }
 
-  void steerEvent(String text, {String? requestId, DateTime? receivedAt}) {
+  void steerEvent(
+    String text, {
+    String? requestId,
+    DateTime? receivedAt,
+    String? messageId,
+    String? turnId,
+    List<String> attachmentIds = const [],
+  }) {
     _steerCoordinator.steerEvent(
       text,
       requestId: requestId,
       receivedAt: receivedAt,
+      messageId: messageId,
+      turnId: turnId,
+      attachmentIds: attachmentIds,
     );
   }
 
@@ -962,85 +961,23 @@ class AgentRunner
   void removeBufferedPendingSteers(Iterable<String> requestIds) =>
       _steerCoordinator.removePendingSteers(requestIds);
 
-  bool _reservePendingSteer(steer_lib.PendingSteer steer) {
-    final requestId = steer.requestId;
-    final runId = _authoritativeRunId;
-    final generation = _authoritativeGeneration;
-    if (requestId == null ||
-        runId == null ||
-        generation == null ||
-        !getIt.isRegistered<PersistedRuntimeStateRepository>()) {
-      return true;
-    }
-    final mutation = getIt<PersistedRuntimeStateRepository>().pendingInputs
-        .reserve(
-          sessionId: sessionId,
-          requestId: requestId,
-          runId: runId,
-          generation: generation,
-        );
-    final record = mutation.record;
-    if (record != null) _onPendingSteerChanged?.call(record);
-    return mutation.outcome == PendingSteerReserveOutcome.reserved;
-  }
+  bool reservePendingSteerForCallback(steer_lib.PendingSteer steer) =>
+      _pendingSteerBridge.reserve(steer);
 
-  void _commitPendingSteerDelivery(
+  void commitPendingSteerDeliveryForCallback(
     List<steer_lib.PendingSteerPlacement> placements,
-  ) {
-    final commit = _onCommitPendingSteerDelivery;
-    if (commit == null) {
-      _saveHistory();
-      for (final placement in placements) {
-        _markPendingSteerDeliveredFallback(placement.steer);
-      }
-      return;
-    }
-    final result = commit(List<Message>.unmodifiable(history), placements);
-    history = List<Message>.from(result.history);
-    for (final record in result.records) {
-      _onPendingSteerChanged?.call(record);
-    }
-  }
+  ) => _pendingSteerBridge.commit(placements);
 
-  void _markPendingSteerDeliveredFallback(steer_lib.PendingSteer steer) {
-    final requestId = steer.requestId;
-    final runId = _authoritativeRunId;
-    final generation = _authoritativeGeneration;
-    if (requestId == null ||
-        runId == null ||
-        generation == null ||
-        !getIt.isRegistered<PersistedRuntimeStateRepository>()) {
-      return;
-    }
-    final record = getIt<PersistedRuntimeStateRepository>().pendingInputs
-        .markDelivered(
-          sessionId: sessionId,
-          requestId: requestId,
-          runId: runId,
-          generation: generation,
-        );
-    if (record != null) _onPendingSteerChanged?.call(record);
-  }
+  void releasePendingSteerAfterDeliveryFailureForCallback(
+    steer_lib.PendingSteer steer,
+  ) => _pendingSteerBridge.releaseAfterDeliveryFailure(steer);
 
-  void _releasePendingSteerAfterDeliveryFailure(steer_lib.PendingSteer steer) {
-    final requestId = steer.requestId;
-    final runId = _authoritativeRunId;
-    final generation = _authoritativeGeneration;
-    if (requestId == null ||
-        runId == null ||
-        generation == null ||
-        !getIt.isRegistered<PersistedRuntimeStateRepository>()) {
-      return;
-    }
-    final record = getIt<PersistedRuntimeStateRepository>().pendingInputs
-        .releaseDeliveryAfterFailure(
-          sessionId: sessionId,
-          requestId: requestId,
-          runId: runId,
-          generation: generation,
-        );
-    if (record != null) _onPendingSteerChanged?.call(record);
-  }
+  bool get supportsAttachmentSteerDeliveryForCallback =>
+      _pendingSteerBridge.supportsAttachmentSteerDelivery;
+
+  List<UserAttachment> loadPendingSteerAttachmentsForCallback(
+    steer_lib.PendingSteer steer,
+  ) => _pendingSteerBridge.loadPendingSteerAttachments(steer);
 
   bool _claimOwnedAutomaticRetry() {
     if (!getIt.isRegistered<PersistedRuntimeStateRepository>()) {
@@ -1107,12 +1044,14 @@ class AgentRunner
       ctx: _checkpointCtx,
       resumeHistoryLength: history.length,
     );
-    final tools = registry.allTools.map((t) => t.schema).toList();
+    final tools = registry.payloadTools.map((t) => t.schema).toList();
 
-    _steerCoordinator.drainPreApiSteer(_RunnerSteerCallbacks(this));
+    _steerCoordinator.drainPreApiSteer(RunnerSteerCallbacks(this));
 
-    var effectiveHistory = await _prepareProviderHistory(
-      runtimeSystemPrompt: runtimeSystemPrompt,
+    final applyLeakInstruction = continuation.takeLeakInstruction();
+    var effectiveHistory = await continuation.withLeakInstructionFrom(
+      () => _prepareProviderHistory(runtimeSystemPrompt: runtimeSystemPrompt),
+      applyLeakInstruction,
     );
 
     final routing = _turnRoute.resolveTurnRouting();
@@ -1130,7 +1069,7 @@ class AgentRunner
 
     AgentResponse response;
     final attemptsByProviderInstanceId = <String, int>{};
-    final failedProviderInstanceIds = <String>{};
+    final failedProviderInstanceIds = _turnRoute.failedProviderIds;
     var thinkingFieldRetried = false;
     DispatchedReservation? dispatchedReservation;
     while (true) {
@@ -1294,8 +1233,9 @@ class AgentRunner
           finalizeMissing('route_failover');
         }
         try {
-          effectiveHistory = await _prepareProviderHistory(
-            runtimeSystemPrompt: runtimeSystemPrompt,
+          effectiveHistory = await continuation.withLeakInstructionFrom(
+            () => _prepareProviderHistory(runtimeSystemPrompt: runtimeSystemPrompt),
+            applyLeakInstruction,
           );
         } catch (prepError) {
           finalizeMissing('no_provider_usage');
@@ -1354,7 +1294,13 @@ class AgentRunner
         if (currentModelStepId != null) 'model_step_id': currentModelStepId,
       },
     );
-
+    if (continuation.claimLeakRetryFor(responseMessage)) {
+      _settleProviderRequest();
+      return await _getNextResponse(
+        runtimeSystemPrompt: runtimeSystemPrompt,
+        continuation: continuation,
+      );
+    }
     if (RunnerStreamCoordinator.hasPersistableAssistantState(responseMessage)) {
       history.add(responseMessage);
       await pluginManager.notifyMessage(responseMessage);
@@ -1380,16 +1326,16 @@ class AgentRunner
 
     if (_steerCoordinator.hasPendingSteers) {
       _settleProviderRequest();
-      _steerCoordinator.markLastAssistantSupersededBySteer(
-        _RunnerSteerCallbacks(this),
+      final callbacks = RunnerSteerCallbacks(this);
+      final delivered = _steerCoordinator.appendPendingSteersAsUserMessages(
+        callbacks,
       );
-      _steerCoordinator.appendPendingSteersAsUserMessages(
-        _RunnerSteerCallbacks(this),
-      );
-      return await _getNextResponse(
-        runtimeSystemPrompt: runtimeSystemPrompt,
-        continuation: continuation,
-      );
+      if (delivered > 0) {
+        return await _getNextResponse(
+          runtimeSystemPrompt: runtimeSystemPrompt,
+          continuation: continuation,
+        );
+      }
     }
 
     if (responseMessage.finishReason == LLMFinishReason.incomplete &&
@@ -1629,22 +1575,15 @@ class AgentRunner
     int attempt = 0,
     List<Message>? failedProviderProjection,
     List<ToolSchema>? failedProviderTools,
-  }) async {
-    try {
-      return await _handleRuntimeFailure(
-        error,
-        providerInstanceId: providerInstanceId,
-        modelId: modelId,
-        attempt: attempt,
-        streamStarted: streamStarted,
-        failedProviderInstanceIds: {},
-        failedProviderProjection: failedProviderProjection,
-        failedProviderTools: failedProviderTools,
-      );
-    } on RuntimeRecoveryRequired {
-      return false;
-    }
-  }
+  }) => _recoveryCoordinator.debugTryOverflowCompactionRecovery(
+    error: error,
+    providerInstanceId: providerInstanceId,
+    modelId: modelId,
+    streamStarted: streamStarted,
+    attempt: attempt,
+    failedProviderProjection: failedProviderProjection,
+    failedProviderTools: failedProviderTools,
+  );
 
   // --- RunnerRecoveryHost, RunnerCompactionHost, RunnerResumeHost ---
 
@@ -1716,7 +1655,7 @@ class AgentRunner
     String? providerInstanceId,
     String? modelId,
   ) =>
-      _profileMatchesRoute(_turnCapabilityProfile, providerInstanceId, modelId);
+      _turnCapabilityProfile?.matchesRoute(providerInstanceId, modelId) ?? false;
 
   @override
   void resolveTurnCapabilityProfile({
@@ -1788,6 +1727,7 @@ class AgentRunner
 
   @override
   void endTurnCapabilityAdmission() {
+    disposeModelStepImagePreparation();
     _turnCapabilityProfileAdmitted = false;
   }
 
@@ -1799,7 +1739,7 @@ class AgentRunner
   steer_lib.SteerCoordinator get steerCoordinator => _steerCoordinator;
 
   @override
-  steer_lib.SteerCallbacks get steerCallbacks => _RunnerSteerCallbacks(this);
+  steer_lib.SteerCallbacks get steerCallbacks => RunnerSteerCallbacks(this);
 
   @override
   FutureOr<void> Function(Message)? get onRootMessageCommitted =>
@@ -1815,6 +1755,9 @@ class AgentRunner
   void resetMetricsTracker(DateTime? receivedAt) {
     _metricsTracker = MetricsTracker(startTime: receivedAt);
   }
+
+  @override
+  Set<String> get failedProviderIds => _turnRoute.failedProviderIds;
 
   @override
   void setActiveRoute(String? provider, String? model) {
@@ -1919,107 +1862,11 @@ class _RunnerToolCallbacks
   void applyPendingSteerToToolResults(int numToolCalls) {
     _runner._steerCoordinator.applyPendingSteerToToolResults(
       numToolCalls,
-      _RunnerSteerCallbacks(_runner),
+      RunnerSteerCallbacks(_runner),
     );
   }
 
   @override
   RouteImageSupport currentImageSupport() =>
       _runner._turnCapabilityProfile?.imageSupport ?? RouteImageSupport.unknown;
-}
-
-/// Bridges [SteerCoordinator] history access back to the runner so the
-/// coordinator never owns a history list.
-class _RunnerSteerCallbacks implements steer_lib.SteerCallbacks {
-  final AgentRunner _runner;
-
-  _RunnerSteerCallbacks(this._runner);
-
-  @override
-  int get currentTurnStartIndex => _runner._currentTurnStartIndex;
-
-  @override
-  int get historyLength => _runner.history.length;
-
-  @override
-  MessageRole messageRoleAt(int index) => _runner.history[index].role;
-
-  @override
-  String? messageContentAt(int index) => _runner.history[index].content;
-
-  @override
-  Map<String, dynamic>? messageMetadataAt(int index) =>
-      _runner.history[index].metadata;
-
-  @override
-  void updateMessage(
-    int index, {
-    String? content,
-    Map<String, dynamic>? metadata,
-  }) {
-    final msg = _runner.history[index];
-    var updatedToolResult = msg.toolResult;
-    var clearToolResult = false;
-    if (content != null && updatedToolResult != null) {
-      final previousText = updatedToolResult.displayText;
-      if (content.startsWith(previousText)) {
-        final suffix = content.substring(previousText.length);
-        final blocks = updatedToolResult.blocks.toList();
-        final lastTextIndex = blocks.lastIndexWhere(
-          (block) => block is ToolTextBlock,
-        );
-        final previousBlock = blocks[lastTextIndex] as ToolTextBlock;
-        blocks[lastTextIndex] = ToolTextBlock(
-          text: '${previousBlock.text}$suffix',
-        );
-        updatedToolResult = ToolExecutionResult(
-          blocks: blocks,
-          isError: updatedToolResult.isError,
-          errorCode: updatedToolResult.errorCode,
-        );
-      } else {
-        clearToolResult = true;
-      }
-    }
-    _runner.history[index] = msg.copyWith(
-      content: content ?? msg.content,
-      toolResult: clearToolResult ? null : updatedToolResult,
-      clearToolResult: clearToolResult,
-      metadata: metadata ?? msg.metadata,
-    );
-  }
-
-  @override
-  void addUserMessage(Message message) {
-    _runner.history.add(message);
-  }
-
-  @override
-  void rollbackAddedUserMessages(int count) {
-    if (count <= 0 || count > _runner.history.length) return;
-    _runner.history.removeRange(
-      _runner.history.length - count,
-      _runner.history.length,
-    );
-  }
-
-  @override
-  int lastAssistantIndex() {
-    return _runner.history.lastIndexWhere(
-      (message) => message.role == MessageRole.assistant,
-    );
-  }
-
-  @override
-  void commitPendingSteerDelivery(
-    List<steer_lib.PendingSteerPlacement> placements,
-  ) => _runner._commitPendingSteerDelivery(placements);
-
-  @override
-  bool reservePendingSteer(steer_lib.PendingSteer steer) =>
-      _runner._reservePendingSteer(steer);
-
-  @override
-  void releasePendingSteerAfterDeliveryFailure(steer_lib.PendingSteer steer) =>
-      _runner._releasePendingSteerAfterDeliveryFailure(steer);
 }

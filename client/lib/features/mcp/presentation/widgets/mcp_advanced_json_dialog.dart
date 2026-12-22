@@ -7,6 +7,7 @@ import 'package:sanad_client/features/mcp/data/mcp_runtime_client.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_runtime_models.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
+import 'package:sanad_client/core/theme/activity_animation_policy.dart';
 
 /// Shows the one-server Advanced JSON editor for [server].
 ///
@@ -29,7 +30,9 @@ Future<bool?> showMcpAdvancedJsonDialog({
     context: context,
     builder: (dialogContext) => StatefulBuilder(
       builder: (context, setDialogState) => AlertDialog(
-        title: Text('Advanced JSON · ${server.name}'),
+        title: Text(
+          AppLocalizations.of(context)!.mcpAdvancedJsonTitle(server.name),
+        ),
         content: SizedBox(
           width: 680,
           child: SingleChildScrollView(
@@ -39,6 +42,7 @@ Future<bool?> showMcpAdvancedJsonDialog({
                 Text(AppLocalizations.of(context)!.mcpPreviewRequiredNote),
                 const SizedBox(height: 12),
                 TextField(
+                  cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
                   controller: controller,
                   minLines: 12,
                   maxLines: 20,
@@ -50,8 +54,13 @@ Future<bool?> showMcpAdvancedJsonDialog({
                 ),
                 if (preview != null) ...[
                   const SizedBox(height: 12),
-                  Text('${preview!.diff.length} fields changed'),
-                  for (final item in preview!.diff) Text('• ${item.field}'),
+                  Text(
+                    AppLocalizations.of(
+                      context,
+                    )!.mcpFieldsChanged(preview!.diff.length),
+                  ),
+                  for (final item in preview!.diff)
+                    Text(AppLocalizations.of(context)!.mcpFieldBullet(item.field)),
                 ],
                 if (error != null) ...[
                   const SizedBox(height: 12),
@@ -62,7 +71,10 @@ Future<bool?> showMcpAdvancedJsonDialog({
           ),
         ),
         actions: [
-          TextButton(onPressed: busy ? null : () => Navigator.pop(context, false), child: Text(AppLocalizations.of(context)!.mcpCancel)),
+          TextButton(
+            onPressed: busy ? null : () => Navigator.pop(context, false),
+            child: Text(AppLocalizations.of(context)!.mcpCancel),
+          ),
           OutlinedButton(
             onPressed: busy
                 ? null

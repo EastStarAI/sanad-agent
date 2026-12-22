@@ -254,6 +254,31 @@ final class AttachmentStore {
     return p.isWithin(_root.path, canonical) ? canonical : null;
   }
 
+  /// Resolves one still-staged attachment for authenticated media retrieval.
+  ///
+  /// Pending steer rows are not history messages yet, so their previews must
+  /// resolve by exact session and media identity without exposing local paths.
+  UserAttachment? findStagedAttachmentByMediaId({
+    required String sessionId,
+    required String mediaId,
+  }) {
+    if (sessionId.trim().isEmpty || mediaId.trim().isEmpty) return null;
+    final rows = _state.db.select(
+      '''
+      SELECT * FROM user_attachments
+      WHERE session_id = ? AND media_id = ? AND status = 'staged'
+      LIMIT 1
+      ''',
+      [sessionId, mediaId],
+    );
+    if (rows.length != 1) return null;
+    try {
+      return _attachmentFromRow(rows.single);
+    } on Object {
+      return null;
+    }
+  }
+
   /// Resolves a durable private reference inside this store and revalidates
   /// its immutable size and digest before any authenticated media transport.
   Future<Uint8List?> readVerifiedAttachment(
@@ -278,6 +303,124 @@ final class AttachmentStore {
       return Uint8List.fromList(bytes);
     } on Object {
       return null;
+    }
+  }
+
+  /// Copies one attached payload into this store as an independent attachment
+  /// owned by [sessionId] and [messageId].
+  ///
+  /// A forked conversation copies message content, not ownership: the source
+  /// payload stays with the source conversation, so deleting that conversation
+  /// must not destroy bytes a surviving message still shows. Returns null on any
+  /// verification or write failure, and the caller then never claims the bytes.
+  UserAttachment? adoptForForkSync({
+    required String sessionId,
+    required String messageId,
+    required UserAttachment attachment,
+  }) {
+    if (sessionId.trim().isEmpty || messageId.trim().isEmpty) return null;
+    final rows = _state.db.select(
+      '''SELECT * FROM user_attachments
+         WHERE attachment_id = ? AND status = 'attached' ''',
+      [attachment.id],
+    );
+    if (rows.length != 1) return null;
+    final source = _attachmentFromRow(rows.single);
+    if (source.sha256 != attachment.sha256 ||
+        source.sizeBytes != attachment.sizeBytes ||
+        source.mimeType != attachment.mimeType) {
+      return null;
+    }
+    final sourcePath = p.normalize(
+      p.join(_root.path, rows.single['relative_path'] as String),
+    );
+    if (!p.isWithin(_root.path, sourcePath)) return null;
+    final attachmentId = const Uuid().v4();
+    final mediaId = const Uuid().v4();
+    final relativePath = p.join(attachmentId, payloadFileName);
+    final targetDirectory = Directory(p.join(_root.path, attachmentId));
+    try {
+      final bytes = File(sourcePath).readAsBytesSync();
+      if (bytes.length != source.sizeBytes ||
+          sha256.convert(bytes).toString() != source.sha256) {
+        return null;
+      }
+      _secureDirectorySync(targetDirectory);
+      final target = File(p.join(_root.path, relativePath));
+      target.writeAsBytesSync(bytes, flush: true);
+      _secureFileSync(target);
+      // The caller owns the surrounding write transaction (fork commit), so the
+      // ownership row joins that same atomic boundary instead of opening a
+      // nested one.
+      _state.db.execute(
+        '''
+        INSERT INTO user_attachments (
+          attachment_id, media_id, session_id, admission_id, message_id,
+          status, safe_name, mime_type, byte_size, sha256, kind,
+          relative_path, created_at
+        ) VALUES (?, ?, ?, 'fork', ?, 'attached', ?, ?, ?, ?, ?, ?, ?)
+        ''',
+        [
+          attachmentId,
+          mediaId,
+          sessionId,
+          messageId,
+          source.safeName,
+          source.mimeType,
+          source.sizeBytes,
+          source.sha256,
+          source.kind == UserAttachmentKind.image ? 'image' : 'file',
+          relativePath,
+          DateTime.now().toUtc().toIso8601String(),
+        ],
+      );
+      return UserAttachment(
+        id: attachmentId,
+        safeName: source.safeName,
+        mimeType: source.mimeType,
+        sizeBytes: source.sizeBytes,
+        sha256: source.sha256,
+        kind: source.kind,
+        agentLocalReference: p.join(storageDirectoryName, relativePath),
+        mediaId: mediaId,
+      );
+    } on Object {
+      if (targetDirectory.existsSync()) {
+        try {
+          targetDirectory.deleteSync(recursive: true);
+        } on Object {
+          // A refused cleanup is removed by the next orphan sweep.
+        }
+      }
+      return null;
+    }
+  }
+
+  /// Removes one payload directory promoted by an aborted fork attempt.
+  ///
+  /// The ownership row never committed, so this deletes only files this process
+  /// just created under the store root and touches no metadata.
+  void discardPromotedForForkSync(String attachmentId) {
+    if (!RegExp(r'^[0-9a-fA-F-]{36}$').hasMatch(attachmentId)) return;
+    final directory = Directory(p.join(_root.path, attachmentId));
+    if (!p.isWithin(_root.path, directory.path)) return;
+    if (directory.existsSync()) directory.deleteSync(recursive: true);
+  }
+
+  void _secureDirectorySync(Directory directory) {
+    directory.createSync(recursive: true);
+    if (!_enforcePermissions || Platform.isWindows) return;
+    final result = Process.runSync('chmod', ['700', directory.path]);
+    if (result.exitCode != 0) {
+      throw const FileSystemException('Could not secure attachment directory.');
+    }
+  }
+
+  void _secureFileSync(File file) {
+    if (!_enforcePermissions || Platform.isWindows) return;
+    final result = Process.runSync('chmod', ['600', file.path]);
+    if (result.exitCode != 0) {
+      throw const FileSystemException('Could not secure attachment file.');
     }
   }
 
@@ -427,6 +570,45 @@ final class AttachmentStore {
     return List<String>.unmodifiable(paths);
   }
 
+  /// Claims the staged rows of one admission for [messageId] inside the
+  /// caller's transaction.
+  ///
+  /// The predicate is the ownership boundary: the row must belong to this
+  /// session, this admission, and either still be staged or already point at
+  /// the same message (an idempotent retry). Exactly one row per id must
+  /// change, so a foreign, missing, or doubly claimed id fails the whole
+  /// transaction.
+  int claimAdmissionRows(
+    AgentStateTransaction transaction, {
+    required String sessionId,
+    required String admissionId,
+    required List<String> attachmentIds,
+    required String messageId,
+  }) {
+    if (messageId.isEmpty) {
+      throw const AttachmentStoreException(
+        AttachmentStoreErrorCode.ownershipMismatch,
+      );
+    }
+    for (final attachmentId in attachmentIds) {
+      transaction.db.execute(
+        '''
+        UPDATE user_attachments
+        SET message_id = ?, status = 'attached'
+        WHERE attachment_id = ? AND session_id = ? AND admission_id = ?
+          AND (status = 'staged' OR message_id = ?)
+        ''',
+        [messageId, attachmentId, sessionId, admissionId, messageId],
+      );
+      if (transaction.db.updatedRows != 1) {
+        throw const AttachmentStoreException(
+          AttachmentStoreErrorCode.ownershipMismatch,
+        );
+      }
+    }
+    return attachmentIds.length;
+  }
+
   List<Message> claimAdmissionAndPersist({
     required String sessionId,
     required String admissionId,
@@ -458,27 +640,13 @@ final class AttachmentStore {
         final messageId = MessageHistoryIdentity.read(
           userMessages.single,
         ).messageId;
-        if (messageId.isEmpty) {
-          throw const AttachmentStoreException(
-            AttachmentStoreErrorCode.ownershipMismatch,
-          );
-        }
-        for (final attachmentId in attachmentIds) {
-          transaction.db.execute(
-            '''
-          UPDATE user_attachments
-          SET message_id = ?, status = 'attached'
-          WHERE attachment_id = ? AND session_id = ? AND admission_id = ?
-            AND (status = 'staged' OR message_id = ?)
-          ''',
-            [messageId, attachmentId, sessionId, admissionId, messageId],
-          );
-          if (transaction.db.updatedRows != 1) {
-            throw const AttachmentStoreException(
-              AttachmentStoreErrorCode.ownershipMismatch,
-            );
-          }
-        }
+        claimAdmissionRows(
+          transaction,
+          sessionId: sessionId,
+          admissionId: admissionId,
+          attachmentIds: attachmentIds,
+          messageId: messageId,
+        );
         return persisted;
       });
     } on AttachmentStoreException {

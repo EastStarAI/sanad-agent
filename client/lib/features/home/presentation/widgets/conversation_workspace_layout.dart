@@ -13,8 +13,10 @@ import 'package:sanad_client/features/conversations/presentation/widgets/sidebar
 import 'package:sanad_client/features/home/data/sidebar_preferences.dart';
 import 'package:sanad_client/features/home/presentation/widgets/workspace_shortcut_handler.dart';
 import 'package:sanad_client/infrastructure/platform/window_manager_service.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sanad_client/shared/widgets/glass_backdrop_filter.dart';
 
 class ConversationWorkspaceLayout extends StatefulWidget {
   final Widget child;
@@ -217,7 +219,9 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
                       valueListenable: WindowManagerService.compactModeListenable,
                       builder: (context, isCompact, _) => IconButton(
                         key: const Key('desktop_compact_window_btn'),
-                        tooltip: isCompact ? 'Restore window size' : 'Use phone-size window',
+                        tooltip: isCompact
+                            ? AppLocalizations.of(context)!.restoreWindowSize
+                            : AppLocalizations.of(context)!.phoneWindowSize,
                         onPressed: WindowManagerService.toggleCompactMode,
                         icon: Icon(
                           isCompact ? Symbols.open_in_full : Symbols.phone_iphone,
@@ -333,7 +337,7 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
                 margin: isMacOS ? const EdgeInsets.all(8) : EdgeInsets.zero,
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(12),
-                  child: BackdropFilter(
+                  child: GlassBackdropFilter(
                     filter: ImageFilter.blur(sigmaX: 15, sigmaY: 15),
                     child: Container(
                       decoration: BoxDecoration(

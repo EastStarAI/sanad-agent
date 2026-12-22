@@ -9,6 +9,7 @@ import '../../core/models/message.dart';
 import '../../core/models/agent_response.dart';
 import '../../core/models/llm_provider_state.dart';
 import '../../core/models/tool_call.dart';
+import '../../capabilities/image/image_preparation.dart';
 import '../../capabilities/models/tool_schema.dart';
 import 'llm_adapter.dart';
 import '../../core/provider_thinking/aggregator_thinking_wire_codec.dart';
@@ -39,7 +40,9 @@ import 'package:crypto/crypto.dart';
 
 import 'provider_request_transport.dart';
 import 'tagged_reasoning_parser.dart';
+import 'tool_call_leak.dart';
 import 'tool_result_wire_codec.dart';
+import 'chat_structured_reasoning.dart';
 import 'chat_reasoning_replay_policy.dart';
 import 'user_attachment_wire_discloser.dart';
 import '../../evolution/attachments/attachment_store.dart';
@@ -561,6 +564,7 @@ class BaseOpenAIAdapter
       throw LlmHttpException.fromResponse(
         response,
         operation: 'generateResponse',
+        requestUri: url,
       );
     }
 
@@ -575,16 +579,22 @@ class BaseOpenAIAdapter
       throw const FormatException('Chat completion choice has no message.');
     }
 
-    final structuredReasoning = _extractStructuredReasoning(choice);
+    final structuredReasoning = ChatStructuredReasoning.extract(choice);
     final tagged = splitTaggedReasoning(choice['content']?.toString() ?? '');
     final reasoning = structuredReasoning.visibleText ?? tagged.reasoning;
-    final content = tagged.content;
+    var content = tagged.content;
     final toolCalls = _parseToolCalls(choice['tool_calls']);
     final usage = _asStringMap(data?['usage']);
-    final finishReason = _normalizeFinishReason(
+    var finishReason = _normalizeFinishReason(
       choiceEnvelope['finish_reason'],
       hasToolCalls: toolCalls.isNotEmpty,
     );
+    final leakedToolCall =
+        toolCalls.isEmpty && ToolCallLeak.isLeak(content ?? '');
+    if (leakedToolCall) {
+      content = '';
+      finishReason = LLMFinishReason.incomplete;
+    }
     final providerState = _providerStateForReasoning(
       details: structuredReasoning.details,
       reasoningContent: structuredReasoning.providerContent,
@@ -601,6 +611,11 @@ class BaseOpenAIAdapter
         toolCalls: toolCalls.isEmpty ? null : toolCalls,
         reasoning: reasoning,
         providerState: providerState,
+        metadata: leakedToolCall
+            ? const {
+                ToolCallLeak.causeMetadataKey: ToolCallLeak.causeMetadataValue,
+              }
+            : null,
       ),
       isToolCall: toolCalls.isNotEmpty,
       usage: usage,
@@ -699,6 +714,8 @@ class BaseOpenAIAdapter
       final tagFallback = TaggedReasoningStreamParser();
       var emittedProviderState = false;
       final contentBuffer = StringBuffer();
+      final rawContentBuffer = StringBuffer();
+      final leakStage = ToolCallLeakStage();
       final reasoningBuffer = StringBuffer();
       final providerReasoningContentBuffer = StringBuffer();
       var hasProviderReasoningContent = false;
@@ -767,7 +784,7 @@ class BaseOpenAIAdapter
             final delta = _asStringMap(choice?['delta']);
             if (delta == null) continue;
 
-            final structuredReasoning = _extractStructuredReasoning(delta);
+            final structuredReasoning = ChatStructuredReasoning.extract(delta);
             reasoningObservation = reasoningObservation.merge(
               ReasoningFieldObservation.of(delta),
             );
@@ -782,8 +799,12 @@ class BaseOpenAIAdapter
             final taggedChunk = contentChunk == null
                 ? const TaggedReasoningText()
                 : tagFallback.add(contentChunk);
+            String? visibleContent;
             if (taggedChunk.content != null) {
-              contentBuffer.write(taggedChunk.content);
+              rawContentBuffer.write(taggedChunk.content);
+              final visible = leakStage.feed(taggedChunk.content!);
+              visibleContent = visible.isEmpty ? null : visible;
+              if (visibleContent != null) contentBuffer.write(visibleContent);
             }
             if (taggedChunk.reasoning != null) {
               reasoningBuffer.write(taggedChunk.reasoning);
@@ -835,7 +856,7 @@ class BaseOpenAIAdapter
                   );
             if (providerState != null) emittedProviderState = true;
 
-            if (taggedChunk.content != null ||
+            if (visibleContent != null ||
                 taggedChunk.reasoning != null ||
                 structuredReasoning.visibleText != null ||
                 usage != null ||
@@ -843,7 +864,7 @@ class BaseOpenAIAdapter
               yield AgentResponse(
                 message: Message(
                   role: MessageRole.assistant,
-                  content: taggedChunk.content,
+                  content: visibleContent,
                   reasoning:
                       structuredReasoning.visibleText ?? taggedChunk.reasoning,
                   providerState: providerState,
@@ -859,17 +880,21 @@ class BaseOpenAIAdapter
         }
 
         final pendingTagged = tagFallback.finish();
-        if (pendingTagged.content != null || pendingTagged.reasoning != null) {
-          if (pendingTagged.content != null) {
-            contentBuffer.write(pendingTagged.content);
-          }
+        String? pendingVisible;
+        if (pendingTagged.content != null) {
+          rawContentBuffer.write(pendingTagged.content);
+          final visible = leakStage.feed(pendingTagged.content!);
+          pendingVisible = visible.isEmpty ? null : visible;
+          if (pendingVisible != null) contentBuffer.write(pendingVisible);
+        }
+        if (pendingVisible != null || pendingTagged.reasoning != null) {
           if (pendingTagged.reasoning != null) {
             reasoningBuffer.write(pendingTagged.reasoning);
           }
           yield AgentResponse(
             message: Message(
               role: MessageRole.assistant,
-              content: pendingTagged.content,
+              content: pendingVisible,
               reasoning: pendingTagged.reasoning,
             ),
             model: resolvedModel,
@@ -893,6 +918,24 @@ class BaseOpenAIAdapter
               name: partial.name ?? '',
               arguments: decodedArguments,
             ),
+          );
+        }
+
+        final releasedContent = leakStage.finish(
+          fullText: rawContentBuffer.toString(),
+          hasWireToolCalls: completedToolCalls.isNotEmpty,
+        );
+        final leaked = leakStage.leaked;
+        if (releasedContent.isNotEmpty && !leaked) {
+          contentBuffer.write(releasedContent);
+          yield AgentResponse(
+            message: Message(
+              role: MessageRole.assistant,
+              content: releasedContent,
+            ),
+            model: resolvedModel,
+            provider: _providerForModel(resolvedModel),
+            finishReason: streamFinishReason,
           );
         }
 
@@ -944,10 +987,27 @@ class BaseOpenAIAdapter
           );
         }
 
+        if (leaked) {
+          yield AgentResponse(
+            message: Message(
+              role: MessageRole.assistant,
+              content: '',
+              metadata: const {
+                ToolCallLeak.causeMetadataKey: ToolCallLeak.causeMetadataValue,
+              },
+            ),
+            model: resolvedModel,
+            provider: _providerForModel(resolvedModel),
+            finishReason: LLMFinishReason.incomplete,
+          );
+        }
+
         if (LLMRequestDumper.isEnabled) {
-          final effectiveFinishReason = completedToolCalls.isNotEmpty
-              ? LLMFinishReason.toolCalls
-              : streamFinishReason;
+          final effectiveFinishReason = leaked
+              ? LLMFinishReason.incomplete
+              : completedToolCalls.isNotEmpty
+                  ? LLMFinishReason.toolCalls
+                  : streamFinishReason;
           await LLMRequestDumper.dumpResponse({
             'status_code': response.statusCode,
             'message': {
@@ -1080,6 +1140,7 @@ class BaseOpenAIAdapter
         await ToolResultWireCodec.loadVerifiedUserAttachments(
           history,
           attachmentStore: options.attachmentStore,
+          preparationContext: options.imagePreparationContext,
         );
     final body = <String, dynamic>{
       'model': resolvedModel,
@@ -1095,7 +1156,8 @@ class BaseOpenAIAdapter
       ),
       if (stream) 'stream': true,
       if (stream) 'stream_options': const {'include_usage': true},
-      if (options.maxOutputTokens != null)
+      // Compatibility gateways need not accept this optional OpenAI field.
+      if (!options.connectionProbe && options.maxOutputTokens != null)
         'max_completion_tokens': options.maxOutputTokens,
     };
 
@@ -1164,7 +1226,7 @@ class BaseOpenAIAdapter
   Map<String, dynamic> _messageToWire(
     Message message,
     ChatReasoningReplay reasoningReplay, {
-    Map<String, String>? verifiedAttachments,
+    Map<String, PreparedImage>? verifiedAttachments,
     AttachmentStore? attachmentStore,
   }) {
     dynamic content = message.role == MessageRole.tool
@@ -1185,16 +1247,11 @@ class BaseOpenAIAdapter
         parts.add({'type': 'text', 'text': effectiveText});
       }
       for (final att in partition.safeImages) {
-        final b64 =
-            verifiedAttachments?[att.id] ??
-            ToolResultWireCodec.userAttachmentBase64(
-              att,
-              preloadedBase64: verifiedAttachments,
-            );
-        if (b64 != null) {
+        final prepared = verifiedAttachments?[att.id];
+        if (prepared != null) {
           parts.add({
             'type': 'image_url',
-            'image_url': {'url': 'data:${att.mimeType};base64,$b64'},
+            'image_url': {'url': prepared.dataUri},
           });
         }
       }
@@ -1306,54 +1363,6 @@ class BaseOpenAIAdapter
         ProviderStateProvenance.issuerModelKey: resolvedModel,
         ProviderStateProvenance.reasoningFieldKey: observation.wire,
       },
-    );
-  }
-
-  _StructuredReasoning _extractStructuredReasoning(
-    Map<String, dynamic> payload,
-  ) {
-    final details = <dynamic>[];
-    final visible = <String>[];
-
-    void collectVisible(dynamic value) {
-      if (value is String) {
-        if (value.trim().isNotEmpty) visible.add(value);
-        return;
-      }
-      if (value is List) {
-        for (final item in value) {
-          collectVisible(item);
-        }
-        return;
-      }
-      final map = _asStringMap(value);
-      if (map == null) return;
-      for (final key in const ['text', 'content', 'summary']) {
-        if (map.containsKey(key)) collectVisible(map[key]);
-      }
-    }
-
-    final rawDetails = payload['reasoning_details'];
-    if (rawDetails is List) {
-      details.addAll(rawDetails);
-    } else if (rawDetails != null) {
-      details.add(rawDetails);
-    }
-
-    final reasoningContent = payload['reasoning_content'];
-    final reasoning = payload['reasoning'];
-    if (reasoningContent != null) {
-      collectVisible(reasoningContent);
-    } else if (reasoning != null) {
-      collectVisible(reasoning);
-    } else if (rawDetails != null) {
-      collectVisible(rawDetails);
-    }
-
-    return _StructuredReasoning(
-      visibleText: visible.isEmpty ? null : visible.join(),
-      details: details,
-      providerContent: reasoningContent,
     );
   }
 
@@ -1494,16 +1503,4 @@ class _PartialToolCall {
       argumentsBuffer.write(argumentsChunk);
     }
   }
-}
-
-class _StructuredReasoning {
-  final String? visibleText;
-  final List<dynamic> details;
-  final dynamic providerContent;
-
-  const _StructuredReasoning({
-    this.visibleText,
-    this.details = const [],
-    this.providerContent,
-  });
 }

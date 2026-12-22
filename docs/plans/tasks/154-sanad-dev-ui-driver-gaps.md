@@ -74,7 +74,7 @@ expose a widget's tooltip text in the inspected snapshot.
 - [x] `docs/technical/flutter_vm_driver_cli.md`: the new commands, parameters, channels, and tooltip projection.
 - [x] `docs/qa_maintenance/flutter_vm_driver_cli_qa.md`: one row per new verified behavior.
 - [x] `scripts/flutter_driver_cli/AGENTS.md`: the allowlist law, the long-press and hover bounds, and the channel set.
-- [x] `.agents/skills/sanad-client-tester/references/interactive-ui-testing.md`: the new commands only.
+- [x] `.agents/skills/sanad-tester/references/interactive-ui-testing.md`: the new commands only.
 
 ## Acceptance Criteria
 

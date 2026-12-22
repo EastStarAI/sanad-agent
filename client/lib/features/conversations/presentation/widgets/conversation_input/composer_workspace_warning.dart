@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 
 /// Reminder that the first message needs a selected workspace.
@@ -27,7 +28,7 @@ class ComposerWorkspaceWarning extends StatelessWidget {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                'Select a workspace before your first Sanad Agent message.',
+                AppLocalizations.of(context)!.selectWorkspaceBeforeFirstMessage,
                 style: AppTypography.text(context,
                   color: colorScheme.onSurface,
                   fontSize: 12,

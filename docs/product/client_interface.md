@@ -103,6 +103,15 @@ the custom maximize caption observes native maximize and full-screen changes,
 switches to the restore glyph while either state is active, and restores rather
 than requesting maximize again.
 
+The two Schedules pages use that same conversation content slot. Opening
+**Schedules** from the navigation surface replaces the conversation with the
+device's schedule list, and opening one schedule replaces it with that
+schedule's detail. Neither page renders an app bar of its own, so a compact
+layout gives each header a leading back control: the list's returns to the
+device's conversations, and the detail's returns to the list. A wide layout
+keeps the list header unchanged, because the persistent sidebar already carries
+that navigation.
+
 Opening a conversation with active work shows its latest event so current
 progress is immediately visible. An idle conversation resumes from the event
 where the user last stopped after manually scrolling. If no saved reading
@@ -189,7 +198,17 @@ exists.
 
 The composer accepts files through image paste, drag-and-drop, and a File Picker
 opened by the `+` button on the left beside Permission Mode, which now share one
-behavior. Provider-safe images (PNG, JPEG, WebP, GIF) up to 5 MiB become
+behavior. On iOS and Android the `+` button first asks for the source: Camera,
+Photo Library, or Files. Camera captures one photo with the system camera, Photo
+Library uses the system photo picker and admits every chosen image, and Files
+opens exactly the same File Picker as every other platform. All three converge on
+the routing described below, so the attachment limits, ordering, and admission
+are identical whichever source produced the file, and Android also re-admits a
+capture the system kept while it destroyed the activity that started the camera
+intent. Desktop and web show no source sheet and keep the direct File Picker.
+Camera and gallery picks are bounded to a 2560 px long edge at JPEG quality 85,
+because a full-resolution capture otherwise exceeds the 5 MiB attachment cap.
+Provider-safe images (PNG, JPEG, WebP, GIF) up to 5 MiB become
 attachment-rail items above the text field. Other image formats and non-image
 files become inline file tokens (displaying a file-type icon and name) when the
 active agent runs on the same machine; the token exports as a Markdown link (label: the file name;
@@ -220,12 +239,25 @@ name, size, status, and remove action; other files admitted to the rail use
 compact cards with the same controls and the same file-type icon as file
 references. Sent messages and the inline message editor show non-image
 attachments with that file-type icon too. Validation or remote transfer shows
-progress, and Send remains unavailable until every attachment is ready. A failed
-item preserves the draft and offers Retry or Remove. On a remote device, the
-client never sends its local path as runtime input: the file must be admitted on
-the agent first. Missing hosted attachment capability disables remote attachment
-admission with a clear error rather than embedding bytes in the conversation
-command.
+progress, and Send remains unavailable until every attachment is ready. On an
+image send, the composer enters its sending state immediately when Enter or Send
+is pressed, keeps the image visible in the rail with a thin progress indicator,
+and blocks duplicate submission until admission settles; hosted uploads show a
+determinate bar (with percentage text only when real byte progress exists) driven
+by chunk acknowledgements that stay below 100% until the terminal acceptance
+acknowledgement, while the single local admission request shows an
+indeterminate bar. Image-only drafts send without text. A failed item preserves
+the draft, clears the sending state, keeps every image as failed, and offers
+manual Retry or Remove; non-image attachments keep their ready state and never
+show image upload-failed copy. Retry resets the failed images of that failed
+submission and re-dispatches the full retained submission (text and all retained
+attachments) once with the original delivery intent, Enter/Send stays blocked
+while failed, and nothing resends automatically. New-conversation, existing-conversation, and
+steer image sends keep the same retained progress and immediate sending state.
+On a remote device, the client never sends its local path as runtime input: the
+file must be admitted on the agent first. Missing hosted attachment capability
+disables remote attachment admission with a clear error rather than embedding
+bytes in the conversation command.
 
 A workspace created elsewhere in the client appears on the selector's first
 opening; users never need to close and reopen the menu to refresh it.
@@ -244,16 +276,27 @@ safe preview and other files use an authenticated download. Single line breaks
 typed with Shift+Enter stay visible as line breaks in the user message instead
 of collapsing into spaces, and `file://` file references render as inert
 icon-and-name chips (full path in the tooltip) that never navigate, while
-ordinary `http`/`https` links keep their existing style and open behavior. Chips
-and links flow inline with the surrounding paragraph, and the collapsed
-"Read more" measure counts a file reference by its displayed name rather than
-its raw URI. Internal agent
-paths and media credentials are never displayed.
+ordinary `http`/`https` links keep their existing style and open behavior.
+Chips, inline code spans, and links flow inline with the surrounding paragraph.
+Inline code that fits on one line renders as a compact chip, while long code
+spans wrap inline as highlighted monospace text without overlapping following
+lines; in right-to-left messages inline code stays in that inline flow so the
+surrounding sentence keeps its reading order. The collapsed "Read more" measure
+counts a file reference by its displayed name rather than its raw URI. A
+collapsed user message keeps the compact bubble width and start-aligned text
+while clipping vertically, then expands to the full message on demand. Internal
+agent paths and media credentials are never displayed.
 
 A `view_image` tool row is titled `View Image` and places its thumbnail directly
 below the title. It loads only near the viewport and opens the full image on
-activation. Local and remote routes present the same row; expired or pruned
-media leaves the row visible with `Image no longer available`.
+activation. Local and remote routes present the same row. On a remote device the
+client asks the hosted relay for at most two images at a time and queues the
+rest, so a conversation holding many images no longer loses a subset of them. A
+row states what it knows: media that is gone (a pruned or expired descriptor, or
+a definite not-found answer) reads `Image no longer available` with no action, a
+temporary failure reads that the image could not be loaded right now and offers
+`Retry`, and any other failure keeps the neutral `Image unavailable` state with
+no action. An attached image follows the same three states.
 
 When several images sit together (a gallery of consecutive View Image or
 screenshot results, or the images attached to one message), the lightbox shows
@@ -265,7 +308,11 @@ shown image to the Downloads folder on macOS, Windows, and Linux under its
 attachment name, or `image-<date>-<time>` for tool images. An existing file is
 never replaced: a ` (1)` style number is added instead. A short localized
 message names the saved file or reports the failure. On Web the browser
-downloads the image; on mobile the button is hidden. Images already seen are
+downloads the image. On iOS and Android the image is saved to the device photo
+library; denying photo access shows a localized message that directs the user
+to enable it in Settings, and storage-full or unsupported-format failures each
+have their own localized message. The button is hidden only when no saver is
+supplied. Images already seen are
 kept in a bounded in-memory cache per device, so returning to a conversation,
 gallery, or lightbox shows them immediately without loading again. Images from
 cloud devices are forgotten on sign-out or when another account signs in. Multiline
@@ -326,7 +373,7 @@ While the agent is working:
 
 - a normal send can steer the active run at the next safe boundary;
 - `Ctrl+Enter` or `Cmd+Enter` explicitly adds work to the queue;
-- queued work can be promoted to steering or removed;
+- queued work can be promoted to steering or removed, except that Steer is hidden while the conversation is parked or blocked and no live turn can accept it;
 - Stop cancels active generation and restores unexecuted input to the draft;
 - reconnect and restart restore the authoritative session state.
 
@@ -366,7 +413,22 @@ allowances and reset times through this interface.
 
 Runtime recovery cards let the user retry, choose another provider manually,
 or accept an eligible automatic failover. Route changes remain visible and do
-not silently substitute a different model.
+not silently substitute a different model. The message the Agent sent is the
+card's main text, with one localized hint derived from the failure reason (a
+reason without a hint shows none). While an automatic attempt is scheduled the
+card shows its countdown beside the Agent's attempt counter (`2 of 5`). For an
+unavailable model, Change model/provider leads the actions while Retry remains
+available.
+
+Failed-turn cards are durable terminal error cards in the timeline: they render
+the daemon's message as primary text and any provider message as secondary
+labeled text, with localized action labels. Retry appears on the latest active
+root's card for every failure class and is never gated by the descriptor's
+retryable flag; Change model/provider appears only when that class's existing
+`change_provider` action is present (unchanged per-class `uiActions`
+behavior); older failed cards stay read-only
+with a localized unavailable label. A failed-turn card is never rendered in the
+composer and is removed with its superseded tail after accepted replay.
 
 ## Workspaces and settings
 

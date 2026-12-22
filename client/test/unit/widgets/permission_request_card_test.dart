@@ -3,11 +3,19 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/permission_request_card.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/permission_request_presentation.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
+
+/// Builds the presentation with the English catalog, matching the assertions.
+PermissionRequestPresentation _presentation(DeviceSuspendedRequest request) =>
+    PermissionRequestPresentation.fromRequest(
+      request,
+      lookupAppLocalizations(const Locale('en')),
+    );
 
 void main() {
   group('PermissionRequestPresentation', () {
     test('formats shell execution as a labeled command', () {
-      final presentation = PermissionRequestPresentation.fromRequest(
+      final presentation = _presentation(
         request(toolName: 'shell_execute', toolInput: const {'command': 'pwd'}),
       );
 
@@ -17,7 +25,7 @@ void main() {
     });
 
     test('formats external file reads without raw map syntax', () {
-      final presentation = PermissionRequestPresentation.fromRequest(
+      final presentation = _presentation(
         request(
           toolName: 'file_read',
           toolInput: const {
@@ -34,7 +42,7 @@ void main() {
     });
 
     test('classifies safe write and edit inputs without inventing content', () {
-      final writePresentation = PermissionRequestPresentation.fromRequest(
+      final writePresentation = _presentation(
         request(
           toolName: 'file_write',
           toolInput: const {
@@ -43,7 +51,7 @@ void main() {
           },
         ),
       );
-      final editPresentation = PermissionRequestPresentation.fromRequest(
+      final editPresentation = _presentation(
         request(
           toolName: 'file_edit',
           toolInput: const {
@@ -62,7 +70,7 @@ void main() {
         isNot(contains('content')),
       );
 
-      final multiEditPresentation = PermissionRequestPresentation.fromRequest(
+      final multiEditPresentation = _presentation(
         request(
           toolName: 'file_edit',
           toolInput: const {
@@ -81,7 +89,7 @@ void main() {
     });
 
     test('shows MCP server, tool, and readable nested inputs', () {
-      final presentation = PermissionRequestPresentation.fromRequest(
+      final presentation = _presentation(
         request(
           toolName: 'mcp__github__create_issue',
           toolInput: const {
@@ -116,7 +124,7 @@ void main() {
     });
 
     test('falls back to a generic title and humanized labels', () {
-      final presentation = PermissionRequestPresentation.fromRequest(
+      final presentation = _presentation(
         request(
           toolName: 'custom_tool',
           toolInput: const {'target_id': '42', 'dryRun': true},
@@ -145,6 +153,8 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
           body: PermissionRequestCard(
             request: externalRead,

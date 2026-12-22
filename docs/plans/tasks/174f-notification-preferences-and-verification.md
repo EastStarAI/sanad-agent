@@ -1,6 +1,8 @@
 # 174f — Notification preferences and cross-platform verification
 
-**Status:** implemented — G0–G2 and G5 closed on this host; G3 partially
+**Status:** implemented on `feat/174-notifications` (commit `fbac7ffa`,
+formerly `task/174f-preferences`) — G0–G2 and G5 closed on this host; G3
+partially
 executed (Linux and build evidence recorded, every platform that cannot run here
 is `[!]` with its owner); G4 closed for the boundaries this repository owns.
 The review follow-up (B1 mute-versus-ceiling, W1 test-action honesty, W2/W3 copy
@@ -10,8 +12,9 @@ cubit, declaration), `client/lib/features/settings/…/notifications_page.dart`,
 `agent/lib/interfaces/notifications/` (declaration, profiles, composer,
 dispatcher), `client/lib/infrastructure/socket/` (registration envelope)
 **Plan:** [174](../174-client-notifications-and-push-delivery.md)
-**Depends on:** `174b` (desktop delivery). `174c`, `174d`, and `174e` are still
-unstarted; the obligations they inherit are listed in G0 and in the open items.
+**Depends on:** `174b` (desktop delivery). `174c` and `174d` are now implemented on
+`feat/174-notifications` (device/browser verification open); `174e` lives in the
+private hosted repository (unmerged and undeployed).
 
 ## Goal
 
@@ -141,12 +144,15 @@ notification reports the same state instead of claiming success.
 - [ ] Windows: permission, toast display, collapse behavior, cancellation
       limitation under NSIS. `[!]` — not executable here.
 - [ ] Android: foreground same session, foreground other session, background,
-      terminated, action, revoked token. `[!]` — `174c` unstarted.
+      terminated, action, revoked token. `[!]` — `174c` implemented on branch;
+      provider module and device verification open.
 - [ ] iOS: foreground suppression for the same session, background, terminated,
-      action, installed web app path. `[!]` — `174c` unstarted.
+      action, installed web app path. `[!]` — `174c` implemented on branch; App ID
+      Push capability/profile and device verification open.
 - [ ] Web: closed tab, open tab same session, open tab other session, installed
-      iOS web app. `[!]` — `174d` unstarted. The web release build and the
-      settings surface it carries are verified.
+      iOS web app. `[!]` — `174d` implemented on branch; live browser and relay
+      verification open. The web release build and the settings surface it
+      carries are verified.
 
 ### G4 — Failure and edge behavior — closed for this repository's boundaries
 
@@ -363,10 +369,10 @@ means it was not executed here, with the reason and the owner.
 | Linux | OS banner display, runtime urgency, click, action | `[!]` | No display (`DISPLAY` unset) and no notification daemon (`ServiceUnknown`); 174b recorded the same limit | release QA on a Linux desktop |
 | macOS | Permission prompt, hidden-window delivery, click, action, quit limitation | `[!]` | No macOS host | macOS release QA (`174b` limitation 1) |
 | Windows | Permission, toast display, collapse, cancellation under NSIS | `[!]` | No Windows host | Windows release QA (`174b` limitation 2) |
-| Android | Foreground same session, foreground other session, background, terminated, action, revoked token | `[!]` | No Android SDK or device; `174c` unstarted | `174c` owner |
-| iOS | Foreground suppression for the same session, background, terminated, action, installed web app | `[!]` | No Apple host; `174c` unstarted | `174c` owner |
+| Android | Foreground same session, foreground other session, background, terminated, action, revoked token | `[!]` | `174c` implemented on branch; no Android SDK/device, Firebase provider module missing | `174c` owner |
+| iOS | Foreground suppression for the same session, background, terminated, action, installed web app | `[!]` | `174c` implemented on branch; no Apple host, Push capability/profile missing | `174c` owner |
 | Web | Release build compiles with the new settings surface | **PASS** | `fvm flutter build web --release` | client |
-| Web | Closed tab, open tab same session, open tab other session | `[!]` | No browser target here (the browser-only guard skips: 3 skipped) and `174d` unstarted | `174d` owner |
+| Web | Closed tab, open tab same session, open tab other session | `[!]` | `174d` implemented on branch; no browser target/relay route here (the browser-only guard skips: 3 skipped) | `174d` owner |
 | Web | Installed iOS web app delivery | `[!]` | Requires an iPhone/iPad host and `174d` | `174d` owner |
 | Any | Agent offline at dispatch time, then reconnect | `[!]` (live) | Needs a live Agent + Client pair with a display; the quiet-window behavior underneath is unit tested | `174b` owner |
 | Any | Relay unreachable: fail closed with a metric | `[!]` | The relay is the hosted service (`174e`); this repository has no relay code | `174e` owner |

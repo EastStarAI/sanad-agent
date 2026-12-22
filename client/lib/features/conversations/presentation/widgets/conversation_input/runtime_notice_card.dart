@@ -1,8 +1,10 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
 
 class RuntimeNoticeCard extends StatefulWidget {
   final RuntimeNotice notice;
@@ -70,7 +72,12 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
 
   bool get _hasCountdown => _remaining != null;
 
+  /// A closed provider usage window names its reset as an absolute local
+  /// time, never as a ticking seconds countdown.
+  bool get _isUsageWindowReset => widget.notice.isUsageWindowReset;
+
   Duration? get _remaining {
+    if (_isUsageWindowReset) return null;
     final resumeAt = widget.notice.resumeAt;
     if (resumeAt != null) {
       final delta = resumeAt.difference(_now);
@@ -84,6 +91,35 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
       return delta.isNegative ? null : delta;
     }
     return null;
+  }
+
+  /// The localized absolute reset time for a closed provider window.
+  String? _usageWindowResetTime(BuildContext context) {
+    if (!_isUsageWindowReset) return null;
+    final resumeAt = widget.notice.resumeAt;
+    if (resumeAt == null) return null;
+    final l10n = AppLocalizations.of(context)!;
+    final time = _formatAbsoluteTime(context, resumeAt.toLocal(), _now);
+    return widget.notice.status == 'blocked'
+        ? l10n.runtimeLimitResetsAt(time)
+        : l10n.runtimeRetryScheduledAt(time);
+  }
+
+  /// Locale time on the same local day, locale medium date and time otherwise.
+  static String _formatAbsoluteTime(
+    BuildContext context,
+    DateTime at,
+    DateTime now,
+  ) {
+    final material = MaterialLocalizations.of(context);
+    final time = material.formatTimeOfDay(
+      TimeOfDay.fromDateTime(at),
+      alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+    );
+    final sameDay =
+        at.year == now.year && at.month == now.month && at.day == now.day;
+    if (sameDay) return time;
+    return '${material.formatMediumDate(at)} $time';
   }
 
   DateTime? _deriveRetryDeadline() {
@@ -127,6 +163,42 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
       fontSize: 12,
       height: 1.4,
     );
+    final hint = _reasonHint(context);
+    final attemptLabel = _attemptLabel(context);
+    final stopChip = widget.notice.actions.contains('stop')
+        ? _ActionChip(
+            actionKey: const Key('runtime_notice_stop'),
+            label: AppLocalizations.of(context)!.stop,
+            onPressed: widget.onStop,
+          )
+        : null;
+    final retryChip = widget.notice.actions.contains('retry')
+        ? _ActionChip(
+            actionKey: const Key('runtime_notice_retry'),
+            label: AppLocalizations.of(context)!.retry,
+            onPressed: widget.onRetry,
+          )
+        : null;
+    final changeProviderChip =
+        widget.notice.actions.contains('change_provider') ||
+            widget.notice.actions.contains('continue_with_provider')
+        ? _ActionChip(
+            actionKey: const Key('runtime_notice_change_provider'),
+            label: AppLocalizations.of(context)!.changeProvider,
+            onPressed: widget.onChangeProvider,
+          )
+        : null;
+    // An unavailable model cannot recover on the same route, so the provider
+    // change leads. Retry stays: the Agent owns which actions exist and keeps
+    // Retry for every parked failure.
+    final providerChangeFirst = widget.notice.reason == 'model_not_found';
+    final actionChips = <Widget>[
+      if (providerChangeFirst && changeProviderChip != null) changeProviderChip,
+      if (stopChip != null) stopChip,
+      if (retryChip != null) retryChip,
+      if (!providerChangeFirst && changeProviderChip != null)
+        changeProviderChip,
+    ];
 
     return Container(
       width: double.infinity,
@@ -155,50 +227,132 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
           ),
           if ((widget.notice.message ?? '').trim().isNotEmpty) ...[
             const SizedBox(height: 6),
-            SelectableText(widget.notice.message!, style: bodyStyle),
+            SelectableText(
+              widget.notice.message!,
+              key: const Key('runtime_notice_message'),
+              textDirection: TextUtils.getTextDirection(widget.notice.message),
+              style: AppTypography.text(context,
+                color: colorScheme.onSurface,
+                fontSize: 13,
+                height: 1.4,
+              ),
+            ),
+          ],
+          if (hint != null) ...[
+            const SizedBox(height: 4),
+            Text(
+              hint,
+              key: const Key('runtime_notice_hint'),
+              style: bodyStyle,
+            ),
           ],
           if (_remaining != null) ...[
             const SizedBox(height: 6),
+            Wrap(
+              spacing: 6,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  AppLocalizations.of(
+                    context,
+                  )!.runtimeContinuingIn(_formatDuration(_remaining!)),
+                  style: bodyStyle,
+                ),
+                if (attemptLabel != null)
+                  Text(
+                    attemptLabel,
+                    key: const Key('runtime_notice_attempt'),
+                    style: bodyStyle,
+                  ),
+              ],
+            ),
+          ],
+          if (_usageWindowResetTime(context) != null) ...[
+            const SizedBox(height: 6),
             Text(
-              'Continuing automatically in ${_formatDuration(_remaining!)}.',
+              _usageWindowResetTime(context)!,
               style: bodyStyle,
             ),
           ],
           if (widget.notice.requestsPerMinuteLimit != null) ...[
             const SizedBox(height: 4),
-            Text(
-              'Limit: ${widget.notice.requestsPerMinuteLimit} requests/min.',
+        Text(
+          AppLocalizations.of(
+            context,
+          )!.runtimeRateLimit(widget.notice.requestsPerMinuteLimit!),
               style: bodyStyle,
             ),
           ],
-          if (widget.notice.actions.isNotEmpty) ...[
+          if (actionChips.isNotEmpty) ...[
             const SizedBox(height: 10),
             Wrap(
               spacing: 8,
               runSpacing: 8,
-              children: [
-                if (widget.notice.actions.contains('stop'))
-                  _ActionChip(
-                    label: 'Stop',
-                    onPressed: widget.onStop,
-                  ),
-                if (widget.notice.actions.contains('retry'))
-                  _ActionChip(
-                    label: 'Retry',
-                    onPressed: widget.onRetry,
-                  ),
-                if (widget.notice.actions.contains('change_provider') ||
-                    widget.notice.actions.contains('continue_with_provider'))
-                  _ActionChip(
-                    label: 'Change Provider',
-                    onPressed: widget.onChangeProvider,
-                  ),
-              ],
+              children: actionChips,
             ),
           ],
         ],
       ),
     );
+  }
+
+  /// One hint line for a known failure reason. The wire reason decides; an
+  /// unknown or unmapped reason shows none.
+  String? _reasonHint(BuildContext context) {
+    final l10n = AppLocalizations.of(context)!;
+    switch (widget.notice.reason) {
+      case 'auth':
+        return l10n.runtimeHintAuth;
+      case 'billing':
+        return l10n.runtimeHintBilling;
+      case 'rate_limit':
+      case 'upstream_rate_limit':
+        return l10n.runtimeHintRateLimit;
+      case 'overloaded':
+        return l10n.runtimeHintOverloaded;
+      case 'timeout':
+        return l10n.runtimeHintTimeout;
+      case 'network_error':
+        return l10n.runtimeHintNetwork;
+      case 'tls_certificate':
+        return l10n.runtimeHintTls;
+      case 'context_overflow':
+        return l10n.runtimeHintContextOverflow;
+      case 'payload_too_large':
+        return l10n.runtimeHintPayloadTooLarge;
+      case 'invalid_request':
+        return l10n.runtimeHintInvalidRequest;
+      case 'model_not_found':
+        return l10n.runtimeHintModelUnavailable;
+      case 'provider_unavailable':
+        return l10n.runtimeHintProviderUnavailable;
+      case 'content_policy_blocked':
+        return l10n.runtimeHintContentPolicy;
+      case 'tool_runtime_error':
+        return l10n.runtimeHintToolRuntime;
+      case 'local_runtime_error':
+        return l10n.runtimeHintLocalRuntime;
+      case 'storage_full':
+        return l10n.runtimeHintStorageFull;
+      default:
+        return null;
+    }
+  }
+
+  /// The automatic attempt beside the countdown: only while waiting, and only
+  /// when the Agent published both counters.
+  String? _attemptLabel(BuildContext context) {
+    final attempt = widget.notice.retryAttempt;
+    final budget = widget.notice.retryBudget;
+    if (!widget.notice.isWaiting ||
+        attempt == null ||
+        budget == null ||
+        attempt < 1 ||
+        budget < 1 ||
+        attempt > budget) {
+      return null;
+    }
+    return AppLocalizations.of(context)!.runtimeRetryAttempt(attempt, budget);
   }
 
   static String _formatDuration(Duration duration) {
@@ -234,10 +388,12 @@ class _RuntimeNoticeCardState extends State<RuntimeNoticeCard> {
 }
 
 class _ActionChip extends StatelessWidget {
+  final Key actionKey;
   final String label;
   final VoidCallback? onPressed;
 
   const _ActionChip({
+    required this.actionKey,
     required this.label,
     required this.onPressed,
   });
@@ -245,6 +401,7 @@ class _ActionChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return OutlinedButton(
+      key: actionKey,
       onPressed: onPressed,
       style: OutlinedButton.styleFrom(
         visualDensity: VisualDensity.compact,

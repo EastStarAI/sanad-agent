@@ -228,7 +228,13 @@ class SanadCommandRunner extends CommandRunner<int> {
       ),
     );
     addCommand(ModelsCommand(customAction: handlerFor('models')));
-    addCommand(ProvidersCommand(customAction: handlerFor('providers')));
+    addCommand(
+      ProvidersCommand(
+        clientFactory: clientFactory,
+        clientOverride: client is LocalGatewayCliClient ? client : null,
+        customAction: handlerFor('providers'),
+      ),
+    );
     addCommand(SkillsCommand(customAction: handlerFor('skills')));
     addCommand(McpCommand(customAction: handlerFor('mcp')));
     addCommand(MemoryCommand(customAction: handlerFor('memory')));
@@ -239,7 +245,7 @@ class SanadCommandRunner extends CommandRunner<int> {
   @override
   Future<int?> runCommand(ArgResults topLevelResults) async {
     if (topLevelResults['version'] == true) {
-      printVersion(output: stdoutSink);
+      await printVersion(output: stdoutSink);
       return 0;
     }
 
@@ -289,6 +295,23 @@ class SanadCommandRunner extends CommandRunner<int> {
       if (commandResults['help'] == true) {
         cmd.printUsage();
         return 0;
+      }
+      // The branch command is invoked directly here, so its own parsed
+      // options are not installed as `argResults` by the `args` package.
+      // Expose them as the global override: a leaf command reads its own
+      // options first and the globals second, and this keeps that same
+      // precedence for a family invoked without a subcommand.
+      if (cmd is SanadCommand) {
+        cmd.overrideGlobalResults = commandResults;
+      }
+      // A branch command is invoked directly here, so the `args` package never
+      // gets to reject a trailing token it does not recognize as a subcommand.
+      // The family decides whether that token is a usage error.
+      if (cmd is SanadCommand && commandResults.rest.isNotEmpty) {
+        final message = cmd.unknownSubcommandMessage(commandResults.rest.first);
+        if (message != null) {
+          throw UsageException(message, cmd.usage);
+        }
       }
       return await cmd.run();
     }
@@ -418,11 +441,15 @@ class SanadCommandRunner extends CommandRunner<int> {
   /// still secret-free, so an unrelated subcommand of the same family keeps the
   /// vault instead of inheriting a blanket exemption.
   ///
-  /// `schedule list` reads the agent-state database read-only, and
-  /// `skills list` reads the bundled and user skill directories.
+  /// `schedule list` reads the agent-state database read-only, `skills list`
+  /// reads the bundled and user skill directories, and `mcp list` reads the
+  /// Home's `mcp_config.json` without resolving a secret or opening the vault.
   static const Map<String, Set<String>> secretFreeSubcommands = {
     'schedule': {'list'},
     'skills': {'list'},
+    'mcp': {'list'},
+    // `providers usage` talks only to the daemon, which owns every credential.
+    'providers': {'usage'},
   };
 
   /// Commands that select their own runtime, where each runtime decides for

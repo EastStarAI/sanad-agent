@@ -1,0 +1,6 @@
+1.0.29
+
+- Edit and retry any earlier message, even before a compaction.
+- Send every pending steer at once with Send now, and keep photos and files attached to a steer.
+- Save images to your photos and keep long conversations smooth on mobile.
+- Reliability fixes.

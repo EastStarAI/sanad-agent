@@ -22,9 +22,11 @@ import {
   secondsOption,
   sha256,
   singleRun,
+  WAIT_RESCAN_MS,
   writeJsonAtomic,
 } from './supervisor-core.mjs';
 import { validateSpec } from './supervisor-spec.mjs';
+import { manualRetryRefusal, planManualRetry } from './supervisor-retry.mjs';
 import { describeQueuedTask, formatQueueOutcome, queueSnapshot } from './supervisor-views.mjs';
 import { TERMINAL_STATUSES } from './supervisor-events.mjs';
 
@@ -71,11 +73,13 @@ function sendControlRequest(runDir, requestData, timeoutMs = 15_000) {
   writeJsonAtomic(reqFile, { id: reqId, ...requestData });
 
   let watcher = null;
+  let rescan = null;
 
   return new Promise((resolvePromise, reject) => {
     let deadlineTimer = null;
     const cleanup = () => {
       if (deadlineTimer) clearTimeout(deadlineTimer);
+      if (rescan) clearInterval(rescan);
       if (watcher) {
         try { watcher.close(); } catch {}
       }
@@ -84,12 +88,12 @@ function sendControlRequest(runDir, requestData, timeoutMs = 15_000) {
     };
 
     const check = () => {
-      if (!existsSync(ackFile)) return;
+      if (!existsSync(ackFile)) return false;
       let ack;
       try {
         ack = JSON.parse(readFileSync(ackFile, 'utf8'));
       } catch {
-        return;
+        return false;
       }
       cleanup();
       if (ack.ok) {
@@ -97,6 +101,7 @@ function sendControlRequest(runDir, requestData, timeoutMs = 15_000) {
       } else {
         reject(new Error(ack.error || 'request rejected by supervisor'));
       }
+      return true;
     };
 
     try {
@@ -113,16 +118,15 @@ function sendControlRequest(runDir, requestData, timeoutMs = 15_000) {
       return;
     }
 
+    rescan = setInterval(check, WAIT_RESCAN_MS);
     deadlineTimer = setTimeout(() => {
+      if (check()) return;
       const supervisorAlive = processIsAlive(manifest.supervisorPid);
       cleanup();
-      reject(new Error(supervisorAlive
-        ? `request timed out after ${timeoutMs}ms`
-        : 'supervisor process died before acknowledging request'));
+      reject(new Error(`request timed out after ${timeoutMs}ms${supervisorAlive ? '' : ' (supervisor PID not reachable)'}`));
     }, timeoutMs);
 
-    // Register first and rescan second so an acknowledgement written during
-    // watcher setup is still consumed without an interval-based polling loop.
+    // Check once after registration to catch an acknowledgement written during setup.
     check();
   });
 }
@@ -131,8 +135,9 @@ export async function addCommand(options) {
   const runDir = singleRun(options, 'add');
   if (!options.spec) fail('add requires --spec');
   const manifest = loadManifest(runDir);
-  const existingIds = new Set(Object.keys(manifest.tasks || {}));
-  const tasks = validateSpec(readJson(resolve(options.spec), 'task spec'), existingIds);
+  const tasks = validateSpec(readJson(resolve(options.spec), 'task spec'), manifest.tasks ?? {}, {
+    rolesFile: manifest.rolesFile ?? null,
+  });
   try {
     const ack = await sendControlRequest(runDir, {
       type: 'add',
@@ -164,8 +169,9 @@ export async function enqueueCommand(options) {
   let request;
   if (options.spec) {
     const manifest = loadManifest(runDir);
-    const existingIds = new Set(Object.keys(manifest.tasks || {}));
-    const tasks = validateSpec(readJson(resolve(options.spec), 'task spec'), existingIds);
+    const tasks = validateSpec(readJson(resolve(options.spec), 'task spec'), manifest.tasks ?? {}, {
+      rolesFile: manifest.rolesFile ?? null,
+    });
     request = { type: 'enqueue', spec: true, tasks };
   } else {
     let taskIds = [];
@@ -220,6 +226,12 @@ export async function continueCommand(options) {
   if (!existsSync(briefPath) || !statSync(briefPath).isFile()) {
     fail(`--brief-file does not exist: ${briefPath}`);
   }
+  const provider = normalizeRetryRoute(options.provider);
+  const model = normalizeRetryRoute(options.model);
+  const thinkingMode = normalizeRetryRoute(options['thinking-mode']);
+  if (options.provider != null && !provider) fail('--provider must not be empty');
+  if (options.model != null && !model) fail('--model must not be empty');
+  if (options['thinking-mode'] != null && !thinkingMode) fail('--thinking-mode must not be empty');
   const verifyMs = verifyOption(options);
   const manifest = loadManifest(runDir);
   const state = requireTask(manifest, options.task);
@@ -239,8 +251,13 @@ export async function continueCommand(options) {
       taskId: options.task,
       briefPath: resolve(briefPath),
       newSession: options['new-session'] === true,
+      provider,
+      model,
+      thinkingMode,
     });
     const verification = await observeLaunch(runDir, [options.task], { verifyMs });
+    const routeFlags = ack.routeFlags ?? { provider: null, model: null, thinkingMode: null };
+    const routeKept = ack.routeKept === true;
     if (options.json) {
       process.stdout.write(`${JSON.stringify({
         runDir,
@@ -254,6 +271,8 @@ export async function continueCommand(options) {
         newSession: ack.newSession,
         archived: ack.archived,
         archiveDir: ack.archiveDir,
+        routeFlags,
+        routeKept,
         active: ack.active,
         maxConcurrency: ack.maxConcurrency,
         verification,
@@ -263,6 +282,7 @@ export async function continueCommand(options) {
         `Continued task ${ack.taskId} as attempt ${ack.attempt} (previous: ${ack.previousStatus}).`
         + ` Brief: ${ack.briefPath}${ack.newSession ? ' (new session)' : ''}\n`,
       );
+      process.stdout.write(`  route: ${routeKept ? 'none — session route kept' : formatRouteFlags(routeFlags)}\n`);
       if (ack.archived?.length) {
         process.stdout.write(`  archived attempt ${ack.previousAttempt}: ${ack.archiveDir}\n`);
       }
@@ -272,6 +292,15 @@ export async function continueCommand(options) {
   } catch (error) {
     fail(error.message, 1);
   }
+}
+
+// The route a continue actually sent, in the flags a caller reads.
+function formatRouteFlags(route) {
+  const parts = [];
+  if (route?.provider) parts.push(`--provider ${route.provider}`);
+  if (route?.model) parts.push(`--model ${route.model}`);
+  if (route?.thinkingMode) parts.push(`--thinking-mode ${route.thinkingMode}`);
+  return parts.length ? parts.join(' ') : 'none — session route kept';
 }
 
 export async function steerCommand(options) {
@@ -352,6 +381,8 @@ export async function retryCommand(options) {
   if (!state.sessionId) {
     fail(`task ${options.task} has no recorded session id yet; wait until the session is observable, then retry`);
   }
+  const retryPlan = planManualRetry({ status: state.status, provider, model });
+  if (retryPlan.action === 'refuse') fail(manualRetryRefusal(options.task, state.status));
 
   try {
     const ack = await sendControlRequest(runDir, {
@@ -639,9 +670,11 @@ function waitForRunCompletion(runDir, timeoutMs = 60_000) {
   const manifestPath = runPaths(runDir).manifest;
   return new Promise((resolvePromise, reject) => {
     let watcher;
+    let rescan;
     let deadlineTimer;
     const cleanup = () => {
       if (deadlineTimer) clearTimeout(deadlineTimer);
+      if (rescan) clearInterval(rescan);
       try { watcher?.close(); } catch {}
     };
     const check = () => {
@@ -649,7 +682,7 @@ function waitForRunCompletion(runDir, timeoutMs = 60_000) {
       try {
         manifest = loadManifest(runDir);
       } catch {
-        return;
+        return false;
       }
       if (manifest.status === 'running' && !processIsAlive(manifest.supervisorPid)) {
         // The worker writes its terminal state before it exits, so a reader can
@@ -666,14 +699,15 @@ function waitForRunCompletion(runDir, timeoutMs = 60_000) {
         cleanup();
         if (latest && ['completed', 'stale'].includes(latest.status)) {
           resolvePromise(latest);
-          return;
+        } else {
+          reject(new Error('supervisor process died before the run completed'));
         }
-        reject(new Error('supervisor process died before the run completed'));
-        return;
+        return true;
       }
-      if (!['completed', 'stale'].includes(manifest.status)) return;
+      if (!['completed', 'stale'].includes(manifest.status)) return false;
       cleanup();
       resolvePromise(manifest);
+      return true;
     };
     try {
       watcher = watch(dirname(manifestPath), (_eventType, filename) => {
@@ -684,10 +718,13 @@ function waitForRunCompletion(runDir, timeoutMs = 60_000) {
         reject(new Error(`run completion watch failed: ${error.message}`));
       });
     } catch (error) {
+      cleanup();
       reject(new Error(`run completion watch failed: ${error.message}`));
       return;
     }
+    rescan = setInterval(check, WAIT_RESCAN_MS);
     deadlineTimer = setTimeout(() => {
+      if (check()) return;
       cleanup();
       reject(new Error(`run did not complete within ${timeoutMs}ms`));
     }, timeoutMs);

@@ -40,11 +40,16 @@ export function workerRetryArgs(policy) {
 export function workerFollowArgs(policy) {
   return [
     '--follow-poll-ms', String(policy.pollMs),
+    '--follow-poll-max-ms', String(policy.maxPollMs),
     '--follow-deadline-ms', String(policy.deadlineMs),
     '--follow-lost-polls', String(policy.lostAfterPolls),
     '--follow-unreadable-grace-ms', String(policy.unreadableGraceMs),
     '--follow-probe-timeout-ms', String(policy.probeTimeoutMs),
   ];
+}
+
+export function workerCardArgs(cardHook) {
+  return cardHook ? ['--card-hook', cardHook] : [];
 }
 
 export function windowsBatchQuote(value) {
@@ -63,7 +68,7 @@ export function launchThroughWindowsExplorer(scriptPath) {
   // The caller verifies the requested effect instead of trusting that status.
 }
 
-export function writeWindowsWorkerBroker(runDir, paths, maxConcurrency, queuedStallMs, progressStallMs, autoRetry, follow, closeWhenIdle = false, cancelForceKillMs = CANCEL_FORCE_KILL_MS) {
+export function writeWindowsWorkerBroker(runDir, paths, maxConcurrency, queuedStallMs, progressStallMs, autoRetry, follow, closeWhenIdle = false, cancelForceKillMs = CANCEL_FORCE_KILL_MS, cardHook = null) {
   const workerPath = join(runDir, 'start-supervisor.cmd');
   const brokerPath = join(runDir, 'start-supervisor.vbs');
   const command = [
@@ -77,6 +82,7 @@ export function writeWindowsWorkerBroker(runDir, paths, maxConcurrency, queuedSt
     ...workerRetryArgs(autoRetry),
     ...workerFollowArgs(follow),
     '--cancel-force-kill-ms', String(cancelForceKillMs),
+    ...workerCardArgs(cardHook),
     ...(closeWhenIdle ? ['--close-when-idle'] : []),
   ].map(windowsBatchQuote).join(' ');
   writeFileSync(

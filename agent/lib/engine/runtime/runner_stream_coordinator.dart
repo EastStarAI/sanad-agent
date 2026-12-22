@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:logging/logging.dart';
 
 import '../../capabilities/registry/tools_registry.dart';
+import '../../capabilities/image/image_worker.dart';
 import '../../core/models/tool_execution_result.dart';
 import '../../core/models/agent_response.dart';
 import '../../core/models/llm_provider_state.dart';
@@ -15,6 +16,7 @@ import '../../evolution/memory/file_memory_store.dart';
 import '../../evolution/models/compaction_operation_record.dart';
 import '../../plugins/plugin_manager.dart';
 import '../adapters/llm_adapter.dart';
+import '../adapters/tool_call_leak.dart';
 import '../adapters/llm_request_options.dart';
 import '../adapters/provider_request_cancelled_exception.dart';
 import '../adapters/rate_limited_llm_adapter.dart';
@@ -53,6 +55,10 @@ abstract class RunnerStreamHost {
   ToolExecutionCallbacks get toolCallbacks;
   RunCancellationScope? get cancellationScope;
   bool shouldParallelizeToolBatch(List<ToolCall> toolCalls);
+
+  /// Provider instance ids that already failed during the current turn,
+  /// carried across its model steps and resumes so none is retried within it.
+  Set<String> get failedProviderIds;
 
   /// Compaction boundary of the provider projection built for the current
   /// request, or `null` when it has none.
@@ -174,7 +180,8 @@ class RunnerStreamCoordinator {
   static bool _isCancellationUnwindError(Object error) =>
       error is RuntimeRecoveryCancelled ||
       error is RateLimitCancelled ||
-      error is ProviderRequestCancelledException;
+      error is ProviderRequestCancelledException ||
+      error is ImageProcessingCancelled;
 
   void _reportDetachedTurnStreamUnwindError(Object error, StackTrace stack) {
     // Cancellation signals are the expected end of a stopped run.
@@ -238,6 +245,8 @@ class RunnerStreamCoordinator {
   }) async* {
     if (host.admissionGate.stopRequested) return;
     host.admissionGate.resetStopRequested();
+    // A new user turn starts with no failed providers; a resume keeps them.
+    host.failedProviderIds.clear();
     host.memoryStore.resetConsolidationFailures();
     host.resetMetricsTracker(receivedAt);
     final effectiveRequestId = requestId ?? host.turnRoute.turnRequestId;
@@ -392,12 +401,17 @@ class RunnerStreamCoordinator {
       ctx: host.checkpointCtx,
       resumeHistoryLength: host.history.length,
     );
-    final tools = host.registry.allTools.map((t) => t.schema).toList();
+    final tools = host.registry.payloadTools.map((t) => t.schema).toList();
 
     host.steerCoordinator.drainPreApiSteer(host.steerCallbacks);
 
     var effectiveHistory = await host.prepareProviderHistory(
       runtimeSystemPrompt: runtimeSystemPrompt,
+    );
+    final applyLeakInstruction = continuation.takeLeakInstruction();
+    effectiveHistory = continuation.withLeakInstruction(
+      effectiveHistory,
+      applyLeakInstruction,
     );
 
     // Streamed text is accumulated in growable buffers: a provider may emit
@@ -429,7 +443,7 @@ class RunnerStreamCoordinator {
     }
 
     final attemptsByProviderInstanceId = <String, int>{};
-    final failedProviderInstanceIds = <String>{};
+    final failedProviderInstanceIds = host.failedProviderIds;
     var thinkingFieldRetried = false;
     DispatchedReservation? dispatchedReservation;
     while (true) {
@@ -681,8 +695,11 @@ class RunnerStreamCoordinator {
           finalizeMissingUnlessRecorded('route_failover');
         }
         try {
-          effectiveHistory = await host.prepareProviderHistory(
-            runtimeSystemPrompt: runtimeSystemPrompt,
+          effectiveHistory = continuation.withLeakInstruction(
+            await host.prepareProviderHistory(
+              runtimeSystemPrompt: runtimeSystemPrompt,
+            ),
+            applyLeakInstruction,
           );
         } catch (prepError) {
           finalizeMissingUnlessRecorded('no_provider_usage');
@@ -699,6 +716,24 @@ class RunnerStreamCoordinator {
     if (host.admissionGate.stopRequested) return;
 
     if (lastMessage != null) {
+      if (lastMessage.metadata?[ToolCallLeak.causeMetadataKey] ==
+          ToolCallLeak.causeMetadataValue) {
+        if (host.admissionGate.stopRequested) return;
+        _settleProviderRequest();
+        if (!continuation.claimLeakRetryFor(lastMessage)) {
+          throw const ToolCallLeakException();
+        }
+        yield* streamNextResponse(
+          runtimeSystemPrompt: runtimeSystemPrompt,
+          onToolEvent: onToolEvent,
+          onSteerContinuation: onSteerContinuation,
+          continuation: continuation,
+          onThoughtDelta: onThoughtDelta,
+          onReasoningDelta: onReasoningDelta,
+          streamReservationHolder: streamReservationHolder,
+        );
+        return;
+      }
       if (lastMessage.toolCalls != null && lastMessage.toolCalls!.isNotEmpty) {
         isToolCall = true;
       }
@@ -756,23 +791,21 @@ class RunnerStreamCoordinator {
       } else {
         if (host.steerCoordinator.hasPendingSteers) {
           _settleProviderRequest();
-          host.steerCoordinator.markLastAssistantSupersededBySteer(
-            host.steerCallbacks,
-          );
-          host.steerCoordinator.appendPendingSteersAsUserMessages(
-            host.steerCallbacks,
-          );
-          onSteerContinuation?.call();
-          yield* streamNextResponse(
-            runtimeSystemPrompt: runtimeSystemPrompt,
-            onToolEvent: onToolEvent,
-            onSteerContinuation: onSteerContinuation,
-            continuation: continuation,
-            onThoughtDelta: onThoughtDelta,
-            onReasoningDelta: onReasoningDelta,
-            streamReservationHolder: streamReservationHolder,
-          );
-          return;
+          final delivered = host.steerCoordinator
+              .appendPendingSteersAsUserMessages(host.steerCallbacks);
+          if (delivered > 0) {
+            onSteerContinuation?.call();
+            yield* streamNextResponse(
+              runtimeSystemPrompt: runtimeSystemPrompt,
+              onToolEvent: onToolEvent,
+              onSteerContinuation: onSteerContinuation,
+              continuation: continuation,
+              onThoughtDelta: onThoughtDelta,
+              onReasoningDelta: onReasoningDelta,
+              streamReservationHolder: streamReservationHolder,
+            );
+            return;
+          }
         }
         if (assistantMessage.finishReason == LLMFinishReason.incomplete &&
             continuation.claimIncompleteContinuation()) {
@@ -814,21 +847,19 @@ class RunnerStreamCoordinator {
       }
       if (host.steerCoordinator.hasPendingSteers) {
         _settleProviderRequest();
-        host.steerCoordinator.markLastAssistantSupersededBySteer(
-          host.steerCallbacks,
-        );
-        host.steerCoordinator.appendPendingSteersAsUserMessages(
-          host.steerCallbacks,
-        );
-        onSteerContinuation?.call();
-        yield* streamNextResponse(
-          runtimeSystemPrompt: runtimeSystemPrompt,
-          onToolEvent: onToolEvent,
-          onSteerContinuation: onSteerContinuation,
-          onThoughtDelta: onThoughtDelta,
-          onReasoningDelta: onReasoningDelta,
-          streamReservationHolder: streamReservationHolder,
-        );
+        final delivered = host.steerCoordinator
+            .appendPendingSteersAsUserMessages(host.steerCallbacks);
+        if (delivered > 0) {
+          onSteerContinuation?.call();
+          yield* streamNextResponse(
+            runtimeSystemPrompt: runtimeSystemPrompt,
+            onToolEvent: onToolEvent,
+            onSteerContinuation: onSteerContinuation,
+            onThoughtDelta: onThoughtDelta,
+            onReasoningDelta: onReasoningDelta,
+            streamReservationHolder: streamReservationHolder,
+          );
+        }
       }
     }
   }

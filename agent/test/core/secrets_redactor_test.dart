@@ -167,6 +167,25 @@ void main() {
     });
   });
 
+  group('SecretsRedactor.redact — URL credentials and account ids', () {
+    test('redacts credentials embedded in a URL', () {
+      const input =
+          'request failed for https://user:pass@host.example/v1/chat: 502';
+      final out = redactor.redact(input);
+      expect(out, isNot(contains('user:pass')));
+      expect(out, contains('host.example'));
+      expect(out, contains('502'));
+    });
+
+    test('redacts a provider account id', () {
+      const input = 'billing failure for acct_123456789012345 on upstream';
+      final out = redactor.redact(input);
+      expect(out, isNot(contains('acct_123456789012345')));
+      expect(out, contains('acct-***'));
+      expect(out, contains('upstream'));
+    });
+  });
+
   group('SecretsRedactor.redactValue — structured payloads', () {
     test('redacts nested maps and lists without changing structure', () {
       final out =

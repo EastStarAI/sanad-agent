@@ -1,6 +1,6 @@
 # 174c — Mobile push delivery
 
-**Status:** implemented on `task/174c-mobile-push` — device verification open (`[!]`)
+**Status:** implemented on `feat/174-notifications` (formerly `task/174c-mobile-push`) — device verification and Firebase/APNs setup open (`[!]`)
 **Owners:** new mobile notification module in `client/`, `client/android`, `client/ios`, `client/lib/infrastructure/socket/event_deduplicator.dart`
 **Plan:** [174](../174-client-notifications-and-push-delivery.md)
 **Depends on:** `174a` (payload and kinds), `174e` (relay delivery boundary)

@@ -4,13 +4,13 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
+import 'package:sanad_agent/evolution/media/tool_result_media_store.dart';
 import 'package:logging/logging.dart';
 import 'package:sanad_agent/core/auth/auth_manager.dart';
 import 'package:sanad_agent/core/auth/colocated_auth_coupling.dart';
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/di.dart';
-import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/core/sanad_home/loopback_policy.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_identity.dart';
 import 'package:sanad_agent/core/utils/logger.dart';
@@ -29,6 +29,7 @@ import 'package:sanad_agent/interfaces/runtime/daemon_restart_coordinator.dart';
 import 'capabilities_loader.dart';
 import 'delivery_presence_controller.dart';
 import 'local_daemon/http_control_routes.dart';
+import 'local_daemon/local_e2e_fixture_handler.dart';
 import 'local_daemon/local_media_stream_handler.dart';
 import 'sanad_protocol_bridge.dart';
 import 'protocol/authenticated_command_origin.dart';
@@ -165,7 +166,16 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
         localDeviceId: () => _localDeviceId,
         attachmentStore: () => getIt<AttachmentStore>(),
         viewImageMediaHistoryLoader: viewImageMediaHistoryLoader,
+        toolResultMediaStore: _toolResultMediaStore,
       );
+
+  final ToolResultMediaStore? _injectedToolResultMediaStore;
+
+  ToolResultMediaStore? get _toolResultMediaStore =>
+      _injectedToolResultMediaStore ??
+      (getIt.isRegistered<ToolResultMediaStore>()
+          ? getIt<ToolResultMediaStore>()
+          : null);
 
   LocalDaemonServerPlatform({
     LocalGatewaySecurity? security,
@@ -175,9 +185,11 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
     this.clientProfiles,
     this.viewImageMediaHistoryLoader,
     PlatformRuntimeBridge? platformRuntimeBridge,
+    ToolResultMediaStore? toolResultMediaStore,
   }) : _security = security,
        _injectedAuthCoupling = authCoupling,
-       _injectedPlatformRuntimeBridge = platformRuntimeBridge;
+       _injectedPlatformRuntimeBridge = platformRuntimeBridge,
+       _injectedToolResultMediaStore = toolResultMediaStore;
 
   @override
   Future<void> initialize() async {
@@ -342,8 +354,10 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
   void _acceptClient(WebSocket socket) {
     _clients.add(socket);
     _socketDeviceIds[socket] = _localDeviceId;
-    _logger.info(
-      '🔌 [client] Local client connected. Active local clients: ${_clients.length}',
+    // Anonymous local probes (CLI status/history queries) are transport-only:
+    // they stay FINE until a valid `client.hello` identifies a live Client.
+    _logger.fine(
+      '🔌 [client] Local client socket accepted. Active local clients: ${_clients.length}',
     );
 
     final welcomePayload = {
@@ -351,7 +365,7 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
       'platform_id': platformId,
       'url': _config.localGatewayUrl,
     };
-    _logger.info('⬆️ [client] Sending register_success to client');
+    _logger.fine('⬆️ [client] Sending register_success to client');
     logFinePayload('⬆️ [client] Welcome payload:', welcomePayload);
     _sendToSocket(socket, welcomePayload);
 
@@ -360,6 +374,9 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
         await _handleClientMessage(socket, data);
       },
       onDone: () {
+        final identifiedOrigin = _clientOrigins[socket];
+        final wasIdentified = _clientInstances.containsKey(socket)
+            || identifiedOrigin != null;
         _clients.remove(socket);
         _socketDeviceIds.remove(socket);
         // The instance registration belongs to this socket: release only this
@@ -386,9 +403,16 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
           _sessionDeviceIds.remove(sessionId);
           _sessionHardwareIds.remove(sessionId);
         }
-        _logger.info(
-          '🔌 [client] Local client disconnected. Active local clients: ${_clients.length}',
-        );
+        if (wasIdentified) {
+          final tag = identifiedOrigin?.displayTag ?? 'client';
+          _logger.info(
+            '🔌 [$tag] Local client disconnected. Active local clients: ${_clients.length}',
+          );
+        } else {
+          _logger.fine(
+            '🔌 [client] Local client disconnected. Active local clients: ${_clients.length}',
+          );
+        }
       },
       onError: (Object error, StackTrace stackTrace) {
         _logger.warning(
@@ -432,6 +456,8 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
       // held per connection so one closing socket cannot erase a registration
       // another live socket still holds.
       final previousInstanceId = _clientInstances[socket];
+      final wasIdentified = _clientInstances.containsKey(socket)
+          || _clientOrigins.containsKey(socket);
       _clientInstances[socket] = instanceId;
       if (previousInstanceId != null && previousInstanceId != instanceId) {
         clientProfiles?.forget(previousInstanceId, connectionKey: socket);
@@ -441,6 +467,12 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
         envelope,
       );
       deliveryPresence?.updateLocalMember(socket, clientInstanceId: instanceId);
+      if (!wasIdentified) {
+        final tag = _clientOrigins[socket]?.displayTag ?? 'client';
+        _logger.info(
+          '🔌 [$tag] Local client connected. Active local clients: ${_clients.length}',
+        );
+      }
       _sendToSocket(socket, const {
         'type': 'client.hello_ack',
         'protocol': 'sanad.identity_presence',
@@ -489,7 +521,7 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
       }
       final canonicalEvent = CanonicalEvent.fromJson(eventMap);
       if (_e2eTestModeEnabled &&
-          await _handleE2eFixtureProtocolEvent(socket, canonicalEvent)) {
+          await handleLocalE2eFixtureProtocolEvent(canonicalEvent)) {
         return;
       }
       await handleIncomingProtocolEvent(
@@ -586,39 +618,6 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
     _eventController.add(gatewayEvent);
   }
 
-  Future<bool> _handleE2eFixtureProtocolEvent(
-    WebSocket socket,
-    CanonicalEvent event,
-  ) async {
-    switch (event.type) {
-      case 'debug.runtime_notice_wait':
-        if (!getIt.isRegistered<RuntimeRecoveryService>()) {
-          return true;
-        }
-        final sessionId =
-            event.sessionId ?? event.payload['session_id']?.toString() ?? '';
-        if (sessionId.isEmpty) {
-          return true;
-        }
-        final retryAfterMs =
-            int.tryParse(event.payload['retry_after_ms']?.toString() ?? '') ??
-            30000;
-        await getIt<RuntimeRecoveryService>().reportRateLimitWait(
-          sessionId: sessionId,
-          providerInstanceId:
-              event.payload['provider_instance_id']?.toString() ??
-              'e2e-provider',
-          retryAfter: Duration(milliseconds: retryAfterMs),
-          requestId: event.payload['request_id']?.toString(),
-          limit: int.tryParse(
-            event.payload['requests_per_minute']?.toString() ?? '',
-          ),
-        );
-        return true;
-    }
-    return false;
-  }
-
   Map<String, dynamic>? _decodeMessage(dynamic data) {
     try {
       if (data is String) {
@@ -642,6 +641,12 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
     return null;
   }
 
+  bool _isFineResponseEvent(String eventType) =>
+      eventType == 'thought_stream' ||
+      eventType == 'reasoning_stream' ||
+      eventType == CanonicalEventTypes.sessionStatus ||
+      eventType == CanonicalEventTypes.sessionHistory;
+
   Future<void> _sendAgentEventToSocket(
     WebSocket socket,
     Map<String, dynamic> envelope,
@@ -653,7 +658,7 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
     };
     final eventType = payload['event'] ?? payload['type'] ?? 'unknown';
     final clientTag = _clientOrigins[socket]?.displayTag ?? 'client';
-    if (eventType == 'thought_stream' || eventType == 'reasoning_stream') {
+    if (_isFineResponseEvent(eventType)) {
       _logger.fine('⬆️ [$clientTag] Sending device_event: $eventType');
     } else {
       _logger.info('⬆️ [$clientTag] Sending device_event: $eventType');
@@ -776,7 +781,7 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
       DeliveryScope.platformFamily || DeliveryScope.hardware => 'clients',
       DeliveryScope.device => 'client',
     };
-    if (eventType == 'thought_stream' || eventType == 'reasoning_stream') {
+    if (_isFineResponseEvent(eventType)) {
       _logger.fine('⬆️ [$clientTag] Sending device_event response: $eventType');
     } else {
       _logger.info('⬆️ [$clientTag] Sending device_event response: $eventType');

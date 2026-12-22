@@ -114,16 +114,29 @@ PrChecksVerdict classifyChecks(List<PrCheckState> checks) {
 bool hasPendingChecks(List<PrCheckState> checks) =>
     checks.any((check) => check.isPending);
 
+/// Minimum poll interval allowed (Decision D15: at least 30 seconds).
+const Duration minPollInterval = Duration(seconds: 30);
+
+/// Returns an error message when [interval] is below [minPollInterval],
+/// otherwise null.
+String? validatePollInterval(Duration interval) {
+  if (interval < minPollInterval) {
+    return 'poll interval must be at least ${minPollInterval.inSeconds}s '
+        '(got ${interval.inSeconds}s)';
+  }
+  return null;
+}
+
 /// Options for [watchPrChecks].
 class PrChecksOptions {
   const PrChecksOptions({
-    this.interval = const Duration(seconds: 5),
+    this.interval = minPollInterval,
     this.timeout = const Duration(minutes: 7),
     this.ghCommand = 'gh',
     this.quiet = false,
   });
 
-  /// Poll interval (default 5 seconds).
+  /// Poll interval (default and minimum 30 seconds).
   final Duration interval;
 
   /// Maximum watch duration (default 7 minutes).
@@ -221,6 +234,15 @@ Future<PrChecksResult> watchPrChecks(
   DateTime Function()? now,
   Future<void> Function(Duration delay)? sleeper,
 }) async {
+  final intervalError = validatePollInterval(options.interval);
+  if (intervalError != null) {
+    return PrChecksResult(
+      verdict: PrChecksVerdict.error,
+      pollCount: 0,
+      lastChecks: const [],
+      error: intervalError,
+    );
+  }
   final clock = now ?? DateTime.now;
   final sleep = sleeper ?? Future.delayed;
   final deadline = clock().add(options.timeout);

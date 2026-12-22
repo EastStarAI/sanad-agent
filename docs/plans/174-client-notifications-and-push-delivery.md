@@ -2,8 +2,8 @@
 title: "Client Notifications and Push Delivery"
 description: "Agent-owned notification decisions, local OS delivery on desktop, mobile push, and web push, all through a content-opaque hosted relay."
 status: active
-current_gate: "174b implementation (174a implemented)"
-remaining_estimate: "174b–174f unstarted"
+current_gate: "174a–174d, 174f, 174g implemented on branch (merged main 7f7cc819); 174e in hosted repo; live/device verification and credentials open"
+remaining_estimate: "174e deployment/merge, Android/iOS credentials, desktop/mobile/web live passes"
 ---
 
 # Plan 174 — Client Notifications and Push Delivery
@@ -192,4 +192,19 @@ Planning complete. The plan is accepted.
   inside one vocabulary, the test probe names the kind it borrows, and the device
   chrome around the page is localized. The task file records the fail-before
   evidence, the open items, and the live acceptance steps.
-- `174e`–`174f` are authored and unstarted.
+- `174e` (hosted delivery boundary) lives in the private hosted repository on
+  `origin/task/174e-relay-delivery` (unmerged and undeployed); live per-provider
+  delivery and secret injection remain open.
+- `174f` (preferences, localization, and cross-platform verification) is
+  implemented on `feat/174-notifications` (commit `fbac7ffa`, formerly
+  `task/174f-preferences`): global and per-kind preferences, Agent declaration
+  wiring, Settings UI, and RTL localization are in place; live multi-platform
+  passes remain open in the task file.
+- **Merge update (`main` `7f7cc819` into `feat/174-notifications`):** merged
+  local `main` (1072 commits behind, 9 conflicts resolved preserving `main`'s
+  session/compaction/queue/Stop/wait/error-card behavior and canonical device
+  l10n keys, plus notification dispatch/copy/hooks layered on top).
+  `local_daemon_server_platform.dart` stayed under the 1000-line ratchet by
+  extracting E2E fixture dispatch to
+  `agent/lib/interfaces/platforms/sanad_gateway/local_daemon/local_e2e_fixture_handler.dart`.
+  No new features, Firebase, or Apple setup were added in this merge.

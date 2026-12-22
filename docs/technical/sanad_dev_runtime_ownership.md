@@ -351,18 +351,26 @@ Sanad Home, Agent port, and every attached Client survive unchanged: the
 ordinary path performs no supervisor handoff, no fresh launcher, and no Client
 restart. Restarting from inside one of the daemon's own sessions is the same
 transport with the requester's session and tool-call identity attached, so the
-conversations that were running continue after the daemon returns and the
-requesting tool call resolves through its deferred result.
+conversations that were running continue after the daemon returns. That origin
+cannot be proven by a blocking probe: the daemon exits only after the
+requesting tool result is durable, and the result cannot be persisted until the
+CLI returns, so a requester-bound restart reports the accepted handoff with the
+pre-restart owner pid instead of waiting on itself. The supervisor journal at
+`<home>/logs/agent-supervisor.log` and `sanad-dev status` own the replacement
+proof for that call. Only the source-switch flow emits a requester-bound
+deferred result; a plain restart has none.
 
 The CLI's restart transport is `POST /restart`. `force`, `permanent`, and
 `timeout_seconds` are validated before anything moves (`invalid_force`,
 `invalid_permanent`, `invalid_timeout`), `timeout_seconds` is bounded to
 1–3600, and an omitted timeout falls back to
 `SessionRunOrchestrator.controlledRestartCheckpointTimeout` — one minute, which
-is also the default of `sanad-dev restart agent --timeout`. After acceptance the
-CLI waits for the authenticated `/health` endpoint of the same port and
+is also the default of `sanad-dev restart agent --timeout`. After acceptance
+the CLI waits for the authenticated `/health` endpoint of the same port and
 workspace hash for at most that timeout, so a restart that never returns is
-reported instead of assumed.
+reported instead of assumed. The one exception is a request that carries the
+Agent-tool requester identity: it returns as soon as the daemon accepts, for
+the reason above.
 
 An accepted request crosses the same all-session admission drain as a resumable
 shutdown: `beginControlledRestartDrain()` followed by
@@ -401,7 +409,9 @@ command contract. No arguments render static help without mutation. `install`
 owns verified FVM, pinned Flutter, and the checkout-owned user shim, then stops.
 `setup` ensures tooling, resolves the Release Contract, standalone CLI, Agent,
 and Client packages, then compiles the package-owned runtime CLI through FVM
-into a checkout-local native artifact before stopping. `setup`, `run`, and
+into a checkout-local native artifact, and finally prepares the checkout's native
+dictation runtime through the Agent's acquisition tool before stopping. `setup`,
+`run`, and
 `switch` preserve a functional user shim owned by another checkout; changing
 shim ownership remains an explicit `install --force` action. `run` ensures only
 missing or stale install/setup/runtime-artifact stages before entering that CLI.
@@ -410,6 +420,20 @@ handoff transaction. Preparation failure occurs before runtime mutation, so the
 source group remains unchanged. Other runtime commands never bootstrap implicitly and
 fail with the exact setup recovery command when the prepared CLI is missing or
 stale.
+
+Dictation preparation is the one stage that is deliberately not fatal: `setup`
+awaits it and reports the tool's own machine keys, while `run` starts it
+detached so the attempt owns its log and outlives the launcher; `switch`
+prepares nothing. A failure only leaves dictation unavailable. Every attempt
+appends to `agent/native/.stt-prepare.log`, bounded to 1 MiB per attempt, and a
+fresh `agent/native/.stt-preparing` claim whose pid is still running means an
+attempt is in progress, so neither `setup`, `run`, nor the daemon's retry starts
+a second one. The claim is one atomic exclusive create, so a loser reports
+`busy` and no two attempts ever stage the same runtime directory; a claim whose
+owner is provably gone is taken over instead of blocking retries for the whole
+window. The stage reports the failed stage, its typed cause, that log, and the
+`sanad-dev setup` retry rather than a raw developer command. See
+[Native Dictation Runtime Platforms](native_stt_runtime_platforms.md#source-checkout-preparation-sanad-dev).
 
 Missing FVM is installed from pinned official release archives after
 per-platform SHA-256 verification; detecting ready FVM, Flutter, shim, or package
@@ -662,7 +686,11 @@ The documentation row deliberately runs before the asset row and matches
 `none`. A requested driver-mode change (the running pair has no
 `lib/driver_main.dart` Client) also selects `stop + run`. The start commit is the
 `source_commit` recorded in the launcher lease at launch; a lease that predates
-that field yields a note and inspects the working tree only.
+that field yields a note and inspects the working tree only. A proved-healthy
+Agent restart never moves `source_commit`: it writes the restart sidecar below,
+which only `status` and `inventory` report, because the running Client may not
+have loaded that range yet and no fingerprint covers a committed change it never
+applied.
 
 After a successful `apply`, the command records a per-path content snapshot in
 `<runtime directory>/apply-baseline.json`: the repository-relative path of every
@@ -711,7 +739,18 @@ artifact, and with no prepared artifact at all every command asks for `setup`.
 product version (`Runtime version:`) from the Client pubspec. When the launcher
 lease records a commit that value wins; a lease that predates the field, or no
 lease at all, falls back to the worktree `HEAD`, so the line always names a commit
-instead of a placeholder.
+instead of a placeholder. A proved-healthy Agent restart wins over the lease:
+the restart command reads the worktree `HEAD` just before it sends the restart
+request and, once the replacement is proved healthy, writes
+`dev/runtime-restart-source-<agent port>.json` beside the lease with the launcher
+id, runtime nonce, and commit. Only the restart command writes that sidecar, so
+the lease is never rewritten and no launcher write can be lost. `status` and
+`inventory` report its commit only while both identities still match the live
+lease; a leftover file from another launcher is ignored, and the file is deleted
+wherever the lease is deleted. The read-before-request leaves a small window: a
+checkout between that read and the supervisor spawning the child can make the
+recorded commit differ from the child's actual source. That window is accepted
+rather than closed with another lock.
 
 ### `sanad-dev inventory` is one read-only view
 
@@ -725,6 +764,7 @@ sanad-dev inventory            # compact table, one line per item
 sanad-dev inventory --all      # expands every row with its detail
 sanad-dev inventory --json     # stable machine-readable document (schema 2)
 sanad-dev inventory --pr       # also ask gh for each worktree pull request
+sanad-dev inventory --no-size --no-pr --no-remote  # cheap read-only summary for a watcher
 ```
 
 `inventory` is strictly read-only: it never starts, stops, restarts, repairs,
@@ -876,6 +916,11 @@ A `pull_request` object carries `number`, `state` (`OPEN`, `CLOSED`, `MERGED`),
 `skipped`, or `missing`; `upstream_state` is `none`, `tracking`, or `gone`;
 `removal` is `safe` or `keep`; `pull_request_lookup` is `not_requested`, `ok`,
 `unavailable`, or `timeout`.
+
+The `source_commit` of a runtime row is the reported commit: the restart
+sidecar's commit when its launcher id and runtime nonce match the lease,
+otherwise the lease's launch commit (or the worktree `HEAD` when neither is
+recorded).
 
 The document is stable: a key is added rather than renamed or removed, and the
 `class`, `state`, `kind`, and `removal` values are the lowercase names used by

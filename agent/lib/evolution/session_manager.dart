@@ -6,9 +6,12 @@ import 'package:sanad_agent/core/config.dart';
 import 'package:uuid/uuid.dart';
 
 import 'attachments/attachment_store.dart';
+import 'media/tool_result_media_store.dart';
 import 'cron_scheduler.dart';
 import 'db/agent_state_database.dart';
 import 'db/session_db.dart';
+import 'db/session_history_summary.dart';
+import 'models/compaction_operation_record.dart';
 import 'models/session_query.dart';
 import 'models/session_search.dart';
 import 'models/session_history_page.dart';
@@ -16,6 +19,20 @@ import 'models/session_state.dart';
 import 'models/suspended_checkpoint.dart';
 import 'compaction/model_context_projection.dart';
 import '../core/models/message.dart';
+import '../core/utils/turn_stage_trace.dart';
+
+/// Result of one session history read, for turn-stage attribution only.
+class SessionHistoryReadInfo {
+  final bool cacheHit;
+  final int rows;
+  final int chars;
+
+  const SessionHistoryReadInfo({
+    required this.cacheHit,
+    required this.rows,
+    required this.chars,
+  });
+}
 
 class SessionManager {
   static SessionManager? _instance;
@@ -28,6 +45,14 @@ class SessionManager {
   static const int _maxHistorySnapshotChars = 32 * 1024 * 1024;
 
   late final SessionDB _db;
+
+  /// Daemon-readiness hook for the search projection.
+  ///
+  /// Deliberately a fire-and-forget call: the build is chunked and yields between
+  /// chunks, so it starts behind the already-serving daemon instead of in front of
+  /// it. Returns whether a build was actually started, which is `false` for an
+  /// in-memory database and for one that is already fully projected.
+  bool startSearchPrewarmBeforeNeed() => _db.startSearchPrewarmBeforeNeed();
   final Map<String, Map<String, dynamic>> _inFlightSnapshots = {};
   final Map<String, _InFlightStream> _inFlightStreams = {};
   final LinkedHashMap<String, _SessionHistorySnapshot> _historySnapshots =
@@ -69,6 +94,10 @@ class SessionManager {
   /// restore it, but the text lives in a growable buffer that is materialized
   /// only when [getInFlightSnapshot] reads it. Rebuilding the accumulated
   /// string on every delta would copy the entire prefix per token.
+  ///
+  /// [seq] is the run-owned `stream_seq` of this delta. It is recorded so the
+  /// projection can state which deltas its text already contains; it is
+  /// projection metadata only and never becomes durable state.
   void appendInFlightDelta({
     required String sessionId,
     required String runId,
@@ -76,6 +105,7 @@ class SessionManager {
     required String? modelStepId,
     required String type,
     required String delta,
+    int? seq,
   }) {
     final existing = _inFlightStreams[sessionId];
     if (existing != null &&
@@ -85,7 +115,7 @@ class SessionManager {
           turnId: turnId,
           modelStepId: modelStepId,
         )) {
-      existing.append(delta);
+      existing.append(delta, seq: seq);
       return;
     }
     // A snapshot written whole by a caller is the seed for this stream only
@@ -106,7 +136,7 @@ class SessionManager {
       turnId: turnId,
       modelStepId: modelStepId,
       seed: seedContent,
-    )..append(delta);
+    )..append(delta, seq: seq);
   }
 
   Map<String, dynamic>? getInFlightSnapshot(String sessionId) {
@@ -144,11 +174,23 @@ class SessionManager {
     // ProviderInstanceRepository so state.db is never opened twice. Falls back
     // to a standalone SessionDB when DI is not initialized (isolated tests).
     if (getIt.isRegistered<AgentStateDatabase>()) {
-      _db = SessionDB.fromState(getIt<AgentStateDatabase>());
+      _db = SessionDB.fromState(
+        getIt<AgentStateDatabase>(),
+        attachmentStore: _registeredAttachmentStore,
+        toolResultMediaStore: _registeredToolResultMediaStore,
+      );
     } else {
       _db = SessionDB();
     }
   }
+
+  static AttachmentStore? _registeredAttachmentStore() =>
+      getIt.isRegistered<AttachmentStore>() ? getIt<AttachmentStore>() : null;
+
+  static ToolResultMediaStore? _registeredToolResultMediaStore() =>
+      getIt.isRegistered<ToolResultMediaStore>()
+      ? getIt<ToolResultMediaStore>()
+      : null;
 
   @visibleForTesting
   static void resetForTesting() {
@@ -199,19 +241,65 @@ class SessionManager {
     return _db.getSessionRecord(sessionId)?.title;
   }
 
-  SessionState? getSession(String sessionId) {
+  SessionState? getSession(
+    String sessionId, {
+    void Function(SessionHistoryReadInfo info)? onHistoryRead,
+    String? traceStage,
+  }) {
+    final trace = traceStage == null ? null : TurnStageTrace.current;
+    final watch = trace?.begin();
+    final reportsRead = onHistoryRead != null || trace != null;
+    void recordRead(SessionHistoryReadInfo info) {
+      onHistoryRead?.call(info);
+      if (trace != null && traceStage != null) {
+        trace.stage(
+          traceStage,
+          watch: watch,
+          fields: {
+            'cache': info.cacheHit
+                ? TurnStageToken.hit
+                : TurnStageToken.miss,
+            'rows': info.rows,
+            'chars': info.chars,
+          },
+        );
+      }
+    }
     final record = _db.getSessionRecord(sessionId);
     if (record == null) {
       _historySnapshots.remove(sessionId);
+      if (reportsRead) {
+        recordRead(
+          const SessionHistoryReadInfo(cacheHit: false, rows: 0, chars: 0),
+        );
+      }
       return null;
     }
     final cached = _historySnapshots.remove(sessionId);
     if (cached != null && cached.historyRevision == record.historyRevision) {
       _historySnapshots[sessionId] = cached;
+      if (reportsRead) {
+        recordRead(
+          SessionHistoryReadInfo(
+            cacheHit: true,
+            rows: cached.messages.length,
+            chars: cached.retainedChars,
+          ),
+        );
+      }
       return _withMessages(record, cached.messages);
     }
     final messages = _db.getMessages(sessionId);
     _cacheHistory(sessionId, record.historyRevision, messages);
+    if (reportsRead) {
+      recordRead(
+        SessionHistoryReadInfo(
+          cacheHit: false,
+          rows: messages.length,
+          chars: _historySnapshots[sessionId]?.retainedChars ?? 0,
+        ),
+      );
+    }
     return _withMessages(record, messages);
   }
 
@@ -253,11 +341,21 @@ class SessionManager {
     }
     if (getIt.isRegistered<AttachmentStore>()) {
       getIt<AttachmentStore>().deleteSessionSync(sessionId);
+      _releaseDurableToolMedia(sessionId);
       _historySnapshots.remove(sessionId);
       return;
     }
     _db.deleteSession(sessionId);
+    _releaseDurableToolMedia(sessionId);
     _historySnapshots.remove(sessionId);
+  }
+
+  /// Releases only the durable media this conversation owns. A surviving fork
+  /// keeps its own copied bytes, so nothing another message references is lost.
+  void _releaseDurableToolMedia(String sessionId) {
+    if (getIt.isRegistered<ToolResultMediaStore>()) {
+      getIt<ToolResultMediaStore>().deleteSessionSync(sessionId);
+    }
   }
 
   void updateSessionModel(String sessionId, String model) {
@@ -302,6 +400,12 @@ class SessionManager {
       );
       _db.saveSession(updatedSession);
     }
+  }
+
+  /// Drops the cached history snapshot for [sessionId] after another owner
+  /// committed rows in its own transaction.
+  void invalidateHistorySnapshot(String sessionId) {
+    _historySnapshots.remove(sessionId);
   }
 
   void saveSessionHistory(String sessionId, List<Message> messages) {
@@ -415,6 +519,20 @@ class SessionManager {
     return _db.getPersistedMessages(sessionId);
   }
 
+  /// Whole-session projected history counts without reading a history page.
+  SessionHistorySummary summarizeHistory(String sessionId) =>
+      _db.messageRepository.summarizeProjectedHistory(sessionId);
+
+  /// Whole-session status history projection: summary plus latest visible
+  /// compaction operation.
+  SessionHistoryStatusProjection projectStatusHistory(
+    String sessionId,
+    Iterable<CompactionOperationRecord> compactionOperations,
+  ) => _db.messageRepository.projectStatusHistory(
+    sessionId,
+    compactionOperations,
+  );
+
   SessionHistoryPage getPersistedMessagePage(
     String sessionId, {
     int limit = defaultSessionHistoryPageSize,
@@ -434,6 +552,21 @@ class SessionManager {
 
   int? activeRowIdForMessageId(String sessionId, String messageId) =>
       _db.activeRowIdForMessageId(sessionId, messageId);
+
+  Message? latestActiveDurableMessage({
+    required String sessionId,
+    required MessageRole role,
+    String? requestId,
+    String? runId,
+  }) => _db.latestActiveDurableMessage(
+    sessionId: sessionId,
+    role: role,
+    requestId: requestId,
+    runId: runId,
+  );
+
+  String? latestActiveTurnId(String sessionId) =>
+      _db.latestActiveTurnId(sessionId);
 
   int? legacyRouteNoticeAnchorRowId(
     String sessionId,
@@ -550,6 +683,7 @@ class _InFlightStream {
   final StringBuffer _buffer;
   String? _materialized;
   int _materializedLength = -1;
+  int? _lastSeq;
   DateTime _updatedAt = DateTime.now();
 
   bool matches({
@@ -563,9 +697,10 @@ class _InFlightStream {
       this.turnId == turnId &&
       this.modelStepId == modelStepId;
 
-  void append(String delta) {
+  void append(String delta, {int? seq}) {
     if (delta.isEmpty) return;
     _buffer.write(delta);
+    if (seq != null) _lastSeq = seq;
     _updatedAt = DateTime.now();
   }
 
@@ -586,6 +721,10 @@ class _InFlightStream {
       'content': _materialized!,
       'timestamp': timestamp,
       'updated_at': timestamp,
+      // A whole-text projection, not a delta: a consumer adopts it as
+      // authoritative and reads [stream_seq] as the watermark its text covers.
+      'snapshot': true,
+      'stream_seq': ?_lastSeq,
     };
   }
 }

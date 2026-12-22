@@ -6,7 +6,9 @@ export '../../../../core/models/view_image_media_metadata.dart'
     show CanonicalMediaAvailability;
 
 import '../../../../core/models/message.dart';
+import '../../../../core/models/persisted_tool_media.dart';
 import '../../../../core/models/tool_execution_result.dart';
+import '../../../../evolution/media/tool_result_media_store.dart';
 import '../../../models/delivery/models.dart';
 import '../../../models/device_control.dart';
 import '../../../models/remote_cli.dart';
@@ -32,12 +34,14 @@ final class ViewImageMediaProjection {
     required String? toolName,
     required String? toolCallId,
     required ToolExecutionResult? result,
+    List<PersistedToolImageMedia> persisted = const [],
   }) {
     final metadata = ViewImageMediaMetadata.project(
       sessionId: sessionId,
       toolName: toolName,
       toolCallId: toolCallId,
       result: result,
+      persisted: persisted,
     );
     if (metadata == null) return null;
     final image = result!.blocks.whereType<ToolImageBlock>().firstOrNull;
@@ -54,11 +58,20 @@ final class ViewImageMediaProjection {
     );
   }
 
-  static CanonicalViewImageMedia? resolve({
+  /// Resolves one published media identity against durable history.
+  ///
+  /// Identity comes from the message's own bytes while the image is inline, and
+  /// from its binary-free durable reference after pruning. The reference is
+  /// authoritative even when the originating tool-call pairing is no longer in
+  /// the provided history. Both the local authenticated route and the hosted
+  /// relay use this single resolver, so an authorized conversation sees the same
+  /// bytes on either transport.
+  static Future<CanonicalViewImageMedia?> resolve({
     required String sessionId,
     required String mediaId,
     required List<Message> messages,
-  }) {
+    ToolResultMediaStore? mediaStore,
+  }) async {
     final toolNames = <String, String>{};
     for (final message in messages) {
       for (final call in message.toolCalls ?? const []) {
@@ -67,13 +80,36 @@ final class ViewImageMediaProjection {
       if (message.role != MessageRole.tool) continue;
       final callId =
           message.toolCallId ?? message.metadata?['tool_call_id']?.toString();
+      final persisted = PersistedToolImageMedia.readFromMetadata(
+        message.metadata,
+      );
+      PersistedToolImageMedia? ref;
+      for (final media in persisted) {
+        if (media.mediaId == mediaId) ref = media;
+      }
       final projection = project(
         sessionId: sessionId,
         toolName: callId != null ? toolNames[callId] : null,
         toolCallId: callId,
         result: message.toolResult,
+        persisted: persisted,
       );
-      if (projection?.mediaId == mediaId) return projection;
+      if (projection?.mediaId != mediaId && ref == null) continue;
+      if (projection?.bytes != null) return projection;
+      if (ref == null) return projection;
+      final store = mediaStore;
+      if (store == null) return projection;
+      final bytes = await store.readVerified(sessionId: sessionId, media: ref);
+      if (bytes == null) return projection;
+      return CanonicalViewImageMedia(
+        mediaId: ref.mediaId,
+        safeName: ViewImageMediaMetadata.safeNameFor(ref.mimeType),
+        mimeType: ref.mimeType,
+        width: ref.width,
+        height: ref.height,
+        availability: CanonicalMediaAvailability.available,
+        bytes: bytes,
+      );
     }
     return null;
   }
@@ -135,8 +171,23 @@ class CanonicalEventTypes {
   static const String toolCall = 'tool_call';
   static const String finalAnswer = 'final_answer';
 
+  /// Additive display-only terminal failure row/event (Plan 460a).
+  static const String failedTurn = 'failed_turn';
+
   static const String getSessionHistory = 'get_session_history';
   static const String sessionHistory = 'session_history';
+
+  /// Bounded whole-session status projection for polling observers. It never
+  /// loads a history page, projects rows, or embeds messages.
+  static const String getSessionStatus = 'get_session_status';
+  static const String sessionStatus = 'session_status';
+
+  /// Task 175 — narrow read of the in-flight stream projection. It never
+  /// paginates, projects rows, or rebuilds history: it answers with the one
+  /// running assistant stream (or an explicit `absent`) so a consumer that lost
+  /// or misordered deltas can adopt authoritative text without a full reload.
+  static const String sessionStreamState = 'session.stream_state';
+  static const String sessionStreamStateResult = 'session.stream_state_result';
   static const String getSessions = 'get_sessions';
   static const String sessionsList = 'sessions_list';
   static const String searchSessions = 'search_sessions';
@@ -343,6 +394,11 @@ class CanonicalEventTypes {
       'session.pending_steer_cancel';
   static const String sessionPendingSteerCancelResult =
       'session.pending_steer_cancel_result';
+  // Plan 566: atomic send-now promotion of pending steers.
+  static const String sessionPendingSteerSendNow =
+      'session.pending_steer_send_now';
+  static const String sessionPendingSteerSendNowResult =
+      'session.pending_steer_send_now_result';
   static const String sessionQueuedMessageDelete =
       'session.queued_message_delete';
   static const String sessionQueuedMessageDeleteResult =
@@ -376,6 +432,9 @@ class CanonicalEventTypes {
   static const String providerUsageSupport = 'provider.usage.support';
   static const String providerUsageSupportResult =
       'provider.usage.support_result';
+  // Task 662: CLI explicit usage read (bounded live attempt + last-good cache).
+  static const String providerUsageRead = 'provider.usage.read';
+  static const String providerUsageReadResult = 'provider.usage.read_result';
 
   // ── Task 82: remote device control ────────────────────────────────────
   static const String deviceUpdateCheck = DeviceControlCommands.updateCheck;

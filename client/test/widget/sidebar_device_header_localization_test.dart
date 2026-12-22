@@ -60,7 +60,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text(arabic.devicesThisDevice), findsOneWidget);
-    expect(find.text(arabic.devicesLocalBadge), findsOneWidget);
+    expect(find.text(arabic.localBadge), findsOneWidget);
     expect(find.text('This device'), findsNothing, reason: 'no English name in an Arabic interface');
     expect(find.text('local'), findsNothing, reason: 'no English badge in an Arabic interface');
   });
@@ -121,7 +121,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.text(arabic.devicesNone), findsOneWidget);
+    expect(find.text(arabic.noDevices), findsOneWidget);
     expect(find.text('No devices'), findsNothing);
   });
 
@@ -144,7 +144,7 @@ void main() {
     await tester.tap(find.byKey(const Key('sidebar_device_switcher_btn')));
     await tester.pumpAndSettle();
 
-    expect(find.text(arabic.devicesSettingsMenuItem), findsOneWidget);
+    expect(find.text(arabic.deviceSettingsTitle), findsOneWidget);
     expect(find.text('Device Settings'), findsNothing);
   });
 

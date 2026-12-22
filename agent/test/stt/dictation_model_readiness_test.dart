@@ -22,14 +22,24 @@ void main() {
   String platformDir() =>
       SttNativeTarget.tryCurrent()?.nativeDirectory ?? 'macos';
 
-  /// Writes the whisper shim for this CPU so the runtime gate passes and the
-  /// only remaining question is the model.
+  /// Writes the whole whisper runtime for this CPU so the runtime gate passes and
+  /// the only remaining question is the model.
+  ///
+  /// The set, not the shim alone: readiness refuses a runtime whose siblings are
+  /// absent, because nothing can load one.
   void installRuntime() {
     final target = SttNativeTarget.tryCurrent();
     if (target == null) return;
-    File(
-      '${workdir.path}/native/${target.nativeDirectory}/${target.shimFileName}',
-    ).writeAsBytesSync(nativeBinaryFor(target.os, target.cpu));
+    final directory = Directory(
+      '${workdir.path}/native/${target.nativeDirectory}',
+    )..createSync(recursive: true);
+    for (final name in target.requiredLibraries) {
+      File('${directory.path}/$name').writeAsBytesSync(
+        name == target.shimFileName
+            ? nativeBinaryFor(target.os, target.cpu)
+            : const [0],
+      );
+    }
   }
 
   /// A `stt.model_path` override pointing at one ggml file is a loadable model

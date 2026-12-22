@@ -48,6 +48,8 @@ Test boundary-1, boundary, and boundary+1 for each numeric limit.
 
 Detail assertions: `low=768`, `auto=2048`, `high=4096`, and `original` preserves verified source bytes/MIME/dimensions or fails. No mode enlarges. Opaque resized images use JPEG quality 85; alpha images use PNG compression 6. No temp file remains after success, error, or timeout.
 
+Unified image preparation (Task 635) assertions: a deterministic reported-size 16-bit RGB PNG (reported `4,890,839` bytes, ~4.9 MB (~4.66 MiB), 1320×2868) passes the real verified attachment reader and the real `view_image` plus `system_screenshot` producers at the same `auto` detail and yields identical decoded bytes, normalized MIME, dimensions, base64, and data URI, including PNG→JPEG normalization; canonical history and on-disk attachment bytes stay unchanged; replaying a prepared `ToolImageBlock` is not double-normalized. User GIF attachments stay bounded wire-compatibility passthrough only when the verified signature fits the 4 MiB base64 cap; oversized GIF and missing/corrupt attachments fail locally with safe text and zero HTTP requests. OpenAI Chat and Codex measure and build the reported-size PNG without `StackOverflowError` and within the cap. The runner-owned `ImagePreparationContext` memoizes in-flight and successful verified preparations once per model step by id + SHA-256 + detail, starts a cold context for a new step, rejects conflicting claims or store mismatch, and a canceled context or queued/active image worker cancellation yields no late result or HTTP request while releasing worker permits once. Focused owners: `agent/test/capabilities/image_preparation_test.dart`, `agent/test/capabilities/image_worker_cancellation_test.dart`, `agent/test/engine/adapters/image_preparation_context_test.dart`, and `agent/test/engine/adapters/chat_tool_image_projection_test.dart`.
+
 ## Provider matrix
 
 | Adapter | Required request behavior |
@@ -129,6 +131,42 @@ Automated model/policy ownership: `agent/test/core/models/user_attachment_test.d
 | Ordinary file/decode/permission errors | Failure reason honestly visible without inventing network/contact-error banners. |
 | History hydration parity | Reopened session displays identical error presentation and title suffix as live stream. |
 | Event/cache JSON | Contains metadata and opaque `media_id`; no base64, private path, or public URL. |
+
+## Client hosted media admission and failure states (Task 481)
+
+Client-owned rows. The public wire envelope is unchanged; only the client's
+admission, retry, and presentation behavior is specified here.
+
+| Scenario | Required result |
+|---|---|
+| More than two hosted media requests at once (tool images and attachment media) | At most two `conversation_media_fetch` envelopes are outstanding; the remainder are queued FIFO and admitted as permits release. |
+| Queue wait longer than the route deadline | The waiter is still emitted and served; the 30-second deadline is measured from admission only. |
+| Waiter cancelled before admission | No `conversation_media_fetch` and no `conversation_media_cancel` for that request; its permit is never consumed. |
+| Active route cancelled or abandoned for an integrity failure | Exactly one `conversation_media_cancel` for a still-open route; the permit is released and the next waiter is admitted. No server cancel acknowledgement is assumed. |
+| Relay refusal `rate_limited` | Exactly one retry, re-admitted through the same FIFO; the second refusal surfaces the temporary state. |
+| Active route with no answer until its own deadline | Ends as the typed `deadlineExceeded` outcome and sends exactly one `conversation_media_cancel` for the still-open route; it is never retried automatically. |
+| Waiter's own deadline after a long queue wait | The waiter ends `deadlineExceeded` 30 seconds after its admission, not 30 seconds after it was requested. |
+| Relay refusal `unavailable`, `size_limit`, `invalid_request`, unknown code | One attempt, no retry, no relabeling; the ambiguous `unavailable` answer never claims deletion. |
+| Transport loss during a load | Queued and in-flight routes end immediately; nothing is re-emitted and no permit leaks. Frames from the previous connection never complete a newer route. |
+| Owner disposal with queued and in-flight requests | Every waiter and every in-flight route settles with `disconnected`, nothing is emitted or cancelled, the permit is released, and a second disposal is a no-op. |
+| Ready-state gate | An unready or local transport emits no route at all. |
+| Hosted bytes completing after an account switch | The caller still receives its bytes, and the hosted cache is not repopulated for the previous account. |
+| Local transport, hosted uploads, byte-cache hits | Unchanged; none of them pass through the hosted media queue. |
+| Row states | Known permanent absence → `Image no longer available` (no action); temporary (`rate_limited` after its retry, transport loss, deadline expiry) → localized temporary sentence plus `Retry`; every other failure → `Image unavailable` (no action). |
+
+Automated coverage: `client/test/unit/services/hosted_media_relay_client_test.dart`
+owns admission order, the bound, cancellation in both phases, refusal outcomes,
+the retry budget and its re-queue, disconnect/old-generation cleanup, and the
+deadline start. `client/test/unit/conversations/conversation_media_cache_test.dart`
+owns the account-generation guard on hosted cache writes.
+`client/test/widget/view_image_media_retry_test.dart` owns the three row states,
+the retry controls (`view_image_retry`, `user_attachment_retry_<id>`), the
+permanent surfaces (`view_image_no_longer_available`,
+`user_attachment_no_longer_available_<id>`), and the Arabic copy.
+
+The shared live hosted-relay scenario (refused-request count and
+time-to-first-paint on a many-image conversation) is a later live run; it is not
+claimed by these deterministic transport-double suites.
 
 ## Client Typed Tool Failure Presentation and Hydration Parity
 

@@ -72,7 +72,19 @@ class SocketConnectionController {
   bool _isDisposed = false;
   Future<void>? _connectFuture;
   Completer<void>? _readyCompleter;
-  String? _lastIncomingEventName;
+
+  /// Monotonic revision of the access credential. A handshake built from an
+  /// older revision can never become the authoritative connection: its
+  /// rejection is reported as `stale` instead of being mistaken for a session
+  /// revocation, and the next connection attempt replaces it.
+  int _accessTokenRevision = 0;
+  int _attemptRevision = -1;
+  int? _connectedRevision;
+
+  /// One INFO line per streamed kind and model step, keyed by
+  /// `(kind, session_id, model_step_id ?? run_id)`.
+  final Set<(String, String, String)> _loggedStreamSteps = <(String, String, String)>{};
+  bool _dictationEventLogged = false;
   String? _lastOutgoingEventName;
 
   RelayEventHandler? onRelayEvent;
@@ -176,32 +188,71 @@ class SocketConnectionController {
     if (_authToken == token) return;
 
     _authToken = token;
+    _accessTokenRevision += 1;
     if (token == null && _socket != null) {
       disconnect();
     }
   }
 
+  /// Revision of the credential the current (or last) attempt was built from.
+  int get accessTokenRevision => _accessTokenRevision;
+
+  /// Connects once, and never lets a handshake built from a superseded
+  /// credential stand in for the current one.
+  ///
+  /// A live connection with the current credential is reused. An attempt that
+  /// is still authenticating is reused only while it was built from the same
+  /// credential; otherwise it is awaited (so its caller is never stranded on a
+  /// socket this method tears down) and replaced by an attempt that carries the
+  /// current credential.
   Future<void> connect() async {
     _explicitDisconnect = false;
-    if (isReady) return;
 
-    if (_connectFuture != null) {
-      _logger.info(
-        '[${hashCode}]: ⏳ Connection already in progress, waiting...',
-      );
-      return _connectFuture!;
-    }
+    for (var attempt = 0; attempt < 2; attempt += 1) {
+      if (isReady && _connectedRevision == _accessTokenRevision) return;
 
-    _connectFuture = _connectInternal();
-    try {
-      await _connectFuture!;
-    } finally {
-      _connectFuture = null;
+      final inFlight = _connectFuture;
+      if (inFlight != null && _attemptRevision == _accessTokenRevision) {
+        _logger.info(
+          '[${hashCode}]: ⏳ Connection already in progress, waiting...',
+        );
+        return inFlight;
+      }
+      if (inFlight != null) {
+        // This caller joined a handshake built from a credential that has since
+        // been replaced. Wait for its owner to release it, then own the
+        // replacement instead of connecting a second time in parallel.
+        _logger.info(
+          '[${hashCode}]: ♻️ Replacing a handshake built from a superseded access token',
+        );
+        try {
+          await inFlight;
+        } catch (_) {
+          // Its outcome belongs to the credential that was replaced.
+        }
+        continue;
+      }
+
+      final revision = _accessTokenRevision;
+      final operation = _connectInternal(revision);
+      _connectFuture = operation;
+      _attemptRevision = revision;
+      try {
+        await operation;
+      } finally {
+        if (identical(_connectFuture, operation)) {
+          _connectFuture = null;
+        }
+      }
+      // This caller owns exactly one attempt. If the credential changed while
+      // it ran, the caller that made the change owns the replacement.
+      return;
     }
   }
 
-  Future<void> _connectInternal() async {
-    _lastIncomingEventName = null;
+  Future<void> _connectInternal(int revision) async {
+    _loggedStreamSteps.clear();
+    _dictationEventLogged = false;
     _lastOutgoingEventName = null;
     if (!isLocalTransport && _authToken == null) {
       _logger.warning('[${hashCode}]: ⚠️ No auth token provided. Waiting...');
@@ -219,12 +270,20 @@ class SocketConnectionController {
     if (isLocalTransport) {
       await _connectLocalWebSocket();
     } else {
-      await _connectCloudSocketIo();
+      await _connectCloudSocketIo(revision);
     }
 
     try {
       await _readyCompleter!.future.timeout(const Duration(seconds: 10));
     } catch (_) {
+      // A failed handshake that was already superseded by a newer credential is
+      // not a connection failure: the caller's next iteration replaces it.
+      if (revision != _accessTokenRevision) {
+        _logger.info(
+          '[${hashCode}]: Superseded handshake ended without becoming the connection',
+        );
+        return;
+      }
       _logger.severe('[${hashCode}]: Connection timeout or error');
       if (_lifecycleState != SocketLifecycleState.ready) {
         _setLifecycleState(SocketLifecycleState.error);
@@ -235,7 +294,8 @@ class SocketConnectionController {
     }
   }
 
-  Future<void> _connectCloudSocketIo() async {
+  Future<void> _connectCloudSocketIo(int revision) async {
+    final attemptToken = _authToken;
     if (_socket != null) {
       _logger.info('[${hashCode}]: 🧹 Disposing stale socket before reconnect id=${_socket!.id}');
       _socket!.disconnect();
@@ -247,7 +307,7 @@ class SocketConnectionController {
     _socket = _cloudSocketFactory(
       _url,
       socket_io.OptionBuilder().setTransports(['websocket']).enableForceNew().disableAutoConnect().setExtraHeaders({
-        'Authorization': 'Bearer $_authToken',
+        'Authorization': 'Bearer $attemptToken',
       }).build(),
     );
 
@@ -292,7 +352,7 @@ class SocketConnectionController {
       _setLifecycleState(SocketLifecycleState.authenticating);
 
       final authData = {
-        'token': _authToken,
+        'token': attemptToken,
         'hardware_id': _hardwareId,
         'platform': AppPlatform.name,
         if (_clientInstanceId != null) 'client_instance_id': _clientInstanceId,
@@ -323,6 +383,13 @@ class SocketConnectionController {
     _socket!.on('auth_success', (data) {
       final payload = data is Map<String, dynamic> ? data : <String, dynamic>{};
       _logger.info('[${hashCode}]: auth_success id=${_socket?.id}');
+      if (revision != _accessTokenRevision) {
+        // A newer credential already owns the connection lifecycle. Release the
+        // awaiter without publishing this handshake as the live session.
+        _completeReadyError(StateError('Superseded handshake'));
+        return;
+      }
+      _connectedRevision = revision;
       _authSuccessController.add(payload);
       _setLifecycleState(SocketLifecycleState.ready);
       _completeReady();
@@ -330,6 +397,21 @@ class SocketConnectionController {
 
     _socket!.on('auth_error', (data) {
       final payload = data is Map<String, dynamic> ? data : <String, dynamic>{};
+      if (revision != _accessTokenRevision) {
+        // The credential this handshake carried has already been replaced. This
+        // says nothing about the session, so it is reported as stale and never
+        // as an authentication failure that could end the session.
+        _logger.info(
+          '[${hashCode}]: Ignoring a rejection from a superseded handshake',
+        );
+        _authFailureController.add({...payload, 'stale': true});
+        _completeReadyError(
+          StateError(
+            payload['message']?.toString() ?? 'Socket authentication failed',
+          ),
+        );
+        return;
+      }
       _authFailureController.add(payload);
       _setLifecycleState(SocketLifecycleState.authFailed);
       _completeReadyError(
@@ -490,6 +572,7 @@ class SocketConnectionController {
 
     switch (type) {
       case 'register_success':
+        _connectedRevision = _accessTokenRevision;
         _authSuccessController.add(payload);
         _setLifecycleState(SocketLifecycleState.ready);
         _completeReady();
@@ -537,15 +620,15 @@ class SocketConnectionController {
     // A resume-driven reconnect can race the post-authentication connect. Tearing
     // down a connection that is still being established leaves the first caller
     // waiting for a socket that no longer exists (a 10s timeout on the device),
-    // so a live or in-flight connection is reused instead.
-    if (_connectFuture != null || isReady || _lifecycleState == SocketLifecycleState.authenticating) {
-      _logger.info(
-        '[${hashCode}]: reconnect skipped state=${_lifecycleState.name} '
-        'inFlight=${_connectFuture != null}',
-      );
-      return _connectFuture ?? Future<void>.value();
+    // so `connect()` awaits that attempt instead. A live connection is reused
+    // only while it was authenticated with the current credential.
+    if (isReady) {
+      if (_connectedRevision == _accessTokenRevision) {
+        _logger.info('[${hashCode}]: reconnect skipped: connection is current');
+        return;
+      }
+      disconnect();
     }
-    disconnect();
     await connect();
   }
 
@@ -561,6 +644,7 @@ class SocketConnectionController {
     unawaited(_localSocket?.close());
     _localSocket = null;
     _socket = null;
+    _connectedRevision = null;
     _setSocketConnected(false);
     _setLifecycleState(SocketLifecycleState.disconnected);
   }
@@ -681,17 +765,24 @@ class SocketConnectionController {
     _logOutgoingSocketEvent(event, data);
   }
 
-  /// Events that may arrive hundreds of times per second.
+  /// Streamed reasoning surfaces whose payload is delta text.
   ///
-  /// A streamed answer is deltas; a dictation install is progress. Logging every
-  /// one of them produced 150-250 INFO lines/s during a model download, which
-  /// buries every other line and violates the project's clean-logging law, so
-  /// these log the first of each run instead of each event.
-  static const Set<String> _rateLimitedEventNames = {
+  /// They arrive hundreds of times per second, so each kind logs once per
+  /// model step instead of once per delta. Interleaved tool events and other
+  /// sessions never reset the budget; only a new model step or reconnect does.
+  static const Set<String> _streamedEventNames = {
     'thought_stream',
     'reasoning_stream',
-    'dictation_event',
   };
+
+  /// A dictation install is progress; logging every frame produced 150-250
+  /// INFO lines/s during a model download. It logs once per run, and any
+  /// non-stream event ends that run.
+  static const Set<String> _rateLimitedEventNames = {'dictation_event'};
+
+  /// Upper bound for remembered stream steps so a long-lived Client does not
+  /// grow this set without limit.
+  static const int _maxLoggedStreamSteps = 256;
 
   /// Outgoing events that repeat for the whole length of one action.
   ///
@@ -713,12 +804,16 @@ class SocketConnectionController {
         currentEventName = eventName.toString();
       }
 
-      if (_rateLimitedEventNames.contains(currentEventName)) {
-        if (_lastIncomingEventName == currentEventName) {
-          return;
-        }
+      if (_streamedEventNames.contains(currentEventName)) {
+        if (!_shouldLogStreamStep(currentEventName, data)) return;
+      } else if (_rateLimitedEventNames.contains(currentEventName)) {
+        if (_dictationEventLogged) return;
+        _dictationEventLogged = true;
+      } else {
+        // A non-stream event ends a dictation run, so the next install logs
+        // once again. It does not reset model-step stream budgets.
+        _dictationEventLogged = false;
       }
-      _lastIncomingEventName = currentEventName;
 
       final debugData = _formatDebugData(_boundedSocketLogData(event, data));
       _logger.info('$logMessage: $debugData');
@@ -750,6 +845,29 @@ class SocketConnectionController {
     } catch (_) {
       _logger.severe('Logging error for outgoing event');
     }
+  }
+
+  bool _shouldLogStreamStep(String eventName, dynamic data) {
+    final key = _streamLogKey(eventName, data);
+    if (!_loggedStreamSteps.add(key)) return false;
+    if (_loggedStreamSteps.length > _maxLoggedStreamSteps) {
+      _loggedStreamSteps.remove(_loggedStreamSteps.first);
+    }
+    return true;
+  }
+
+  (String, String, String) _streamLogKey(String eventName, dynamic data) {
+    final envelope = data is Map ? data : const <String, dynamic>{};
+    final nested = envelope['payload'];
+    final payload = nested is Map ? nested : const <String, dynamic>{};
+    String field(String key) {
+      final value = payload[key] ?? envelope[key];
+      return value is String ? value : '';
+    }
+
+    final modelStepId = field('model_step_id');
+    final step = modelStepId.isNotEmpty ? modelStepId : field('run_id');
+    return (eventName, field('session_id'), step);
   }
 
   Map<String, dynamic> _boundedSocketLogData(String event, dynamic data) {

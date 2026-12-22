@@ -54,6 +54,8 @@ This contract applies to `client/lib/features/settings/`.
 - Selecting a device inside Settings changes inspection context only.- Update the active conversation device only through an explicit Set as active action delegated to `DeviceCubit`.
 - Show Cloud Connection mutation only when the inspected target resolves to the local route.
 - Device Overview rename UI must wait for the authoritative inventory mutation result and remain open with an actionable error when the mutation fails.
+- Device Overview's Agent version row resolves Agent-reported values only, in precedence order: non-empty device `metadata.version`, an explicit Check for updates `current_version`, the cached device capability `agent_version`, then the localized unknown state. It never displays the Client version or a default `1.0.0`, and page load never triggers an update check.
+- Device Overview update apply waits for reconnect by Agent-reported version in the same update-check precedence without `current_version`: non-empty inventory `metadata.version`, then the cached capability `agent_version` that the online transition refreshes through `DeviceCapabilitiesStore`. A reported mismatch keeps waiting and times out. An older Agent that reports no version completes only after the online-triggered capability refresh window (`DeviceCapabilitiesStore.requestTimeout`) settles, leaving an explicit post-apply Check for updates as the running-version confirmation. The wait sends no new command or request, and restart (`expectedVersion: null`) still completes on offline then online.
 
 ## Runtime Queries
 - Providers, MCP, Skills, Workspace, and device settings queries must use `DeviceCommandClient` with explicit device identity.
@@ -78,7 +80,7 @@ This contract applies to `client/lib/features/settings/`.
 - Settings pages are one library each under `client/lib/features/settings/presentation/widgets/settings_pages/`; `settings_screen.dart` composes them and owns destination selection.
 - Shared page chrome (`PageFrame`, `SettingsCard`) stays in `client/lib/features/settings/presentation/widgets/settings_widgets.dart`; a page keeps its own private helpers in its own file.
 - Cross-page embedding that already existed stays explicit: `workspace_page.dart` renders the Skills page and the embedded MCP screen rather than duplicating them.
-- The desktop update-check copy pinned by `client/test/tool/settings_update_contract_test.dart` lives in `settings_pages/general_page.dart`.
+- The desktop update-check copy pinned by `client/test/tool/tool_contract_pack_test.dart` lives in `settings_pages/general_page.dart`.
 
 ## Client-Owned Preferences
 - General application preferences such as theme remain client-owned and must not emit agent commands.

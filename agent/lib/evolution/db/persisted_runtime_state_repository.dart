@@ -4,6 +4,7 @@ import 'package:meta/meta.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../../core/models/message.dart';
+import '../attachments/attachment_store.dart';
 import 'message_history_identity.dart';
 import '../models/session_execution_snapshot.dart';
 import '../models/suspended_checkpoint.dart';
@@ -35,7 +36,9 @@ import 'suspended_checkpoint_repository.dart';
 // facade only re-dispatches. Cleanup is composition-based via
 // `RuntimeStateCleanup`.
 class PersistedRuntimeStateRepository {
+  final AgentStateDatabase _state;
   final Database _db;
+  final AttachmentStore? _attachmentStore;
   late final SessionWorkItemRepository _workItems;
   late final SessionExecutionSnapshotRepository _executionSnapshots;
   late final SessionExecutionStateCoordinator _executionState;
@@ -45,11 +48,18 @@ class PersistedRuntimeStateRepository {
   late final LegacyRuntimeStateMigrator _legacy;
   late final RuntimeStateCleanup _cleanup;
 
-  PersistedRuntimeStateRepository(Database db)
-    : this.fromState(AgentStateDatabase.attached(db));
+  PersistedRuntimeStateRepository(Database db, {AttachmentStore? attachmentStore})
+    : this.fromState(
+        AgentStateDatabase.attached(db),
+        attachmentStore: attachmentStore,
+      );
 
-  PersistedRuntimeStateRepository.fromState(AgentStateDatabase state)
-    : _db = state.db {
+  PersistedRuntimeStateRepository.fromState(
+    AgentStateDatabase state, {
+    AttachmentStore? attachmentStore,
+  }) : _state = state,
+       _db = state.db,
+       _attachmentStore = attachmentStore {
     _workItems = SessionWorkItemRepository(state);
     _executionSnapshots = SessionExecutionSnapshotRepository(state);
     _pendingInputs = PendingInputRepository(state);
@@ -71,6 +81,13 @@ class PersistedRuntimeStateRepository {
 
   @visibleForTesting
   Database get db => _db;
+
+  /// The transaction boundary over the same connection used by every
+  /// repository in this aggregate, so composed transactions share one owner.
+  AgentStateDatabase get state => _state;
+
+  /// Attachment store used by atomic steer promotion when registered.
+  AttachmentStore? get attachmentStore => _attachmentStore;
 
   /// Direct access to the work-item repository (Gate E composition).
   /// Use this when a caller needs only work-item operations and wants
@@ -237,6 +254,7 @@ class PersistedRuntimeStateRepository {
     int? limitRpm,
     int? retryAttempt,
     int? retryBudget,
+    String? waitKind,
     List<String> actions = const [],
     DateTime? createdAt,
   }) => _notices.upsertNotice(
@@ -255,12 +273,15 @@ class PersistedRuntimeStateRepository {
     limitRpm: limitRpm,
     retryAttempt: retryAttempt,
     retryBudget: retryBudget,
+    waitKind: waitKind,
     actions: actions,
     createdAt: createdAt,
   );
 
-  PersistedRuntimeNotice? findNotice(String sessionId) =>
-      _notices.findNotice(sessionId);
+  PersistedRuntimeNotice? findNotice(
+    String sessionId, {
+    AgentStateTransaction? transaction,
+  }) => _notices.findNotice(sessionId, transaction: transaction);
 
   Map<String, PersistedRuntimeNotice> findAllNotices() =>
       _notices.findAllNotices();
@@ -353,8 +374,10 @@ class PersistedRuntimeStateRepository {
       .value;
 
   /// Finds a work item by ID.
-  SessionWorkItem? findWorkItem(String workItemId) =>
-      _workItems.findWorkItem(workItemId);
+  SessionWorkItem? findWorkItem(
+    String workItemId, {
+    AgentStateTransaction? transaction,
+  }) => _workItems.findWorkItem(workItemId, transaction: transaction);
 
   /// Finds the single active (non-terminal) work item for a session, or null.
   SessionWorkItem? findActiveWorkItem(String sessionId) =>
@@ -370,11 +393,13 @@ class PersistedRuntimeStateRepository {
   SessionWorkItem? claimNextQueuedWorkItem(
     String sessionId, {
     SessionWorkState toState = SessionWorkState.running,
+    String? expectedWorkItemId,
   }) => _executionState
       .claimNext(
         sessionId,
         isResume: toState == SessionWorkState.resuming,
         toState: toState,
+        expectedWorkItemId: expectedWorkItemId,
       )
       .value;
 
@@ -772,6 +797,9 @@ class PersistedRuntimeNotice {
   /// daemon's `retrying (n/N)` intact instead of degrading to bare `retrying`.
   final int? retryBudget;
 
+  /// How the deadline is to be read; see `RuntimeNotice.waitKind`.
+  final String? waitKind;
+
   final List<String> actions;
   final String createdAt;
   final String updatedAt;
@@ -792,6 +820,7 @@ class PersistedRuntimeNotice {
     this.limitRpm,
     this.retryAttempt,
     this.retryBudget,
+    this.waitKind,
     this.actions = const [],
     required this.createdAt,
     required this.updatedAt,
@@ -814,6 +843,7 @@ class PersistedRuntimeNotice {
       limitRpm: row['limit_rpm'] as int?,
       retryAttempt: row['retry_attempt'] as int?,
       retryBudget: row['retry_budget'] as int?,
+      waitKind: row['wait_kind'] as String?,
       actions: _decodeJsonList(row['actions'] as String? ?? '[]'),
       createdAt:
           row['created_at'] as String? ??
@@ -849,7 +879,11 @@ class PersistedRuntimeNotice {
     if (limitRpm != null) 'limit': {'requests_per_minute': limitRpm},
     if (retryAttempt != null) 'retry_attempt': retryAttempt,
     if (retryBudget != null) 'retry_budget': retryBudget,
-    'actions': actions,
+    if (waitKind != null) 'wait_kind': waitKind,
+    // The durable row stores enum names (`changeProvider`), while every reader
+    // and the live broadcast speak wire snake_case (`change_provider`). This
+    // single read projection owns that normalization.
+    'actions': actions.map(_wireValue).toList(),
   };
 }
 

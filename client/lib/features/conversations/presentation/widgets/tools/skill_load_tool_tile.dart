@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/app_markdown_renderer.dart';
@@ -55,7 +56,7 @@ class SkillLoadToolTile extends StatelessWidget {
           const SizedBox(height: 8),
         ],
         Text(
-          'Loading skill...',
+          AppLocalizations.of(context)!.loadingSkill,
           style: AppTypography.text(context,
             fontSize: 12,
             color: Theme.of(
@@ -80,7 +81,10 @@ class SkillLoadToolTile extends StatelessWidget {
         border: Border.all(color: errorColor.withValues(alpha: 0.2)),
       ),
       child: Text(
-        event.text.isNotEmpty ? event.text : (event.toolOutput?.toString() ?? 'Failed to load skill.'),
+        event.text.isNotEmpty
+            ? event.text
+            : (event.toolOutput?.toString() ??
+                  AppLocalizations.of(context)!.failedToLoadSkill),
         style: AppTypography.mono(fontSize: 11, color: errorColor),
       ),
     );

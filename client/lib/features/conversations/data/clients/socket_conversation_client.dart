@@ -4,17 +4,19 @@ import 'dart:async';
 
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
+import 'package:sanad_client/features/conversations/domain/models/device_conversation_store_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_processing_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_query.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_search.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/data/mappers/device_event_mapper.dart';
+import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/data/mappers/unified_device_mapper.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_command_gateway.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_commands.dart';
 import 'package:sanad_client/features/conversations/data/transport/conversation_event_handler.dart';
-import 'package:sanad_client/features/conversations/data/transport/conversation_request_id.dart';
+import 'package:sanad_client/features/conversations/data/clients/conversation_resync_coordinator.dart';
 import 'package:sanad_client/features/conversations/domain/conversation_client.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/runtime_notice.dart';
@@ -25,6 +27,7 @@ import 'package:sanad_client/features/conversations/domain/models/slash_command_
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
+import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
@@ -33,12 +36,18 @@ import 'package:sanad_client/features/conversations/domain/repositories/conversa
 import 'package:sanad_client/infrastructure/socket/sanad_socket_service.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_policy.dart';
 
-class SocketConversationClient implements ConversationClient, AttachmentSendClient, AttachmentReplayClient {
+class SocketConversationClient
+    implements
+        ConversationClient,
+        ConversationOpenHistoryRefreshClient,
+        AttachmentSendClient,
+        AttachmentReplayClient {
   static final _logger = Logger('SocketConversationClient');
 
   DeviceConfig _config;
   final DeviceEventMapper _mapper;
   final DeviceConversationStore _store;
+  final DeviceCapabilitiesStore _capabilitiesStore;
   final _sessionsController = StreamController<List<Session>>.broadcast();
   final _sessionCreatedController = StreamController<Session>.broadcast();
   ConversationCommandGateway? _gateway;
@@ -50,10 +59,15 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
   List<Session>? _lastSessionsSnapshot;
   final Map<String, SessionQueryResult> _sessionQueryCache = {};
   final Map<String, Future<SessionQueryResult>> _sessionQueryRequests = {};
+  final Map<String, int> _sessionQueryGenerations = {};
   bool _sessionsHydrationPending = true;
   Future<SessionQueryResult>? _defaultRefreshInFlight;
   int _defaultRefreshGeneration = 0;
   int _sessionQueryGeneration = 0;
+  late final _resyncCoordinator = ConversationResyncCoordinator(
+    listSessions: getSessions, activeSessionId: () => _store.currentSessionId,
+    isConnected: () => isConnected, commands: () => _commands,
+  );
 
   static const _defaultSessionQueryCacheKey = '__default__';
   static const _legacyDefaultPageSize = 100;
@@ -65,6 +79,7 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
     DeviceConversationStoreSnapshot? initialStoreSnapshot,
   }) : _config = config,
        _mapper = UnifiedDeviceMapper(),
+       _capabilitiesStore = capabilitiesStore,
        _store = DeviceConversationStore(
          thinkingStreamMode: capabilitiesStore.getForAgent(config.id).thinkingStreamMode,
          initialSnapshot: initialStoreSnapshot,
@@ -73,6 +88,7 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
     unawaited(
       capabilitiesStore.ensureFreshForAgent(_config).then((caps) {
         _store.setThinkingStreamMode(caps.thinkingStreamMode);
+        _store.attachStreamRepair(supported: caps.supportsStreamSequence);
       }),
     );
   }
@@ -106,6 +122,11 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
 
   @override
   Stream<StopDraftRecovery> get stopRecoveries => _store.stopRecoveries;
+  @override
+  Stream<StopRecoveryHistorySnapshot> get stopRecoveryHistory => _store.stopRecoveryHistory;
+
+  @override
+  Stream<PendingSteerSendNowResult> get pendingSteerSendNowResults => _store.pendingSteerSendNowResults;
 
   @override
   Stream<Map<String, SessionAttentionState>> get attentionStates => _store.attentionStates;
@@ -144,6 +165,7 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
 
   @override
   void activateSession(String sessionId) {
+    _resyncCoordinator.markSessionResolved(sessionId);
     _store.activateSession(sessionId);
   }
 
@@ -172,6 +194,7 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
         )
         .then((session) {
           _invalidateSessionsSnapshot();
+          _resyncCoordinator.markSessionResolved(session.id);
           return session;
         });
   }
@@ -186,6 +209,7 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
     String? model,
     String? thinkingMode,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    SendLatencyStamp? sendStamp,
   }) {
     return _commands!.sendMessage(
       message,
@@ -196,6 +220,7 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
       model: model,
       thinkingMode: thinkingMode,
       intent: intent,
+      sendStamp: sendStamp,
     );
   }
 
@@ -210,6 +235,8 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
     String? thinkingMode,
     required List<Map<String, dynamic>> attachments,
     MessageDeliveryIntent intent = MessageDeliveryIntent.auto,
+    SendLatencyStamp? sendStamp,
+    void Function(int fileIndex, double progress)? onAttachmentUploadProgress,
   }) => _commands!.sendMessageWithAttachments(
     message,
     sessionId: sessionId,
@@ -220,6 +247,8 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
     thinkingMode: thinkingMode,
     attachments: attachments,
     intent: intent,
+    sendStamp: sendStamp,
+    onAttachmentUploadProgress: onAttachmentUploadProgress,
   );
 
   @override
@@ -236,19 +265,24 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
   }
 
   @override
-  Future<String?> deleteQueuedMessage({
-    required String requestId,
-    required String sessionId,
-  }) => _commands!.deleteQueuedMessage(
-    requestId: requestId,
-    sessionId: sessionId,
-  );
+  Future<String?> deleteQueuedMessage({required String requestId, required String sessionId}) =>
+      _commands!.deleteQueuedMessage(requestId: requestId, sessionId: sessionId);
 
   @override
   Future<String?> cancelPendingSteer({
-    required String requestId,
+    required String requestId, required String sessionId,
+    String? commandRequestId, String? recoveryOwnerToken,
+  }) => _commands!.cancelPendingSteer(
+    requestId: requestId, sessionId: sessionId,
+    commandRequestId: commandRequestId, recoveryOwnerToken: recoveryOwnerToken,
+  );
+
+  @override
+  Future<String?> sendPendingSteerNow({
     required String sessionId,
-  }) => _commands!.cancelPendingSteer(requestId: requestId, sessionId: sessionId);
+    required String messageId,
+    required String requestId,
+  }) => _commands!.sendPendingSteerNow(sessionId: sessionId, messageId: messageId, requestId: requestId);
 
   @override
   Future<String?> stop({
@@ -275,7 +309,7 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
   );
 
   @override
-  Future<void> acknowledgeStopRecovery({
+  Future<bool> acknowledgeStopRecovery({
     required String sessionId,
     required String stopRequestId,
     String? claimantId,
@@ -301,6 +335,7 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) => _commands!.replayTurn(
     sessionId: sessionId,
     targetRequestId: targetRequestId,
@@ -314,6 +349,7 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
     thinkingMode: thinkingMode,
     confirmedReplayUnsafe: confirmedReplayUnsafe,
     confirmedDropSteers: confirmedDropSteers,
+    requireLatestRoot: requireLatestRoot,
   );
 
   @override
@@ -331,6 +367,7 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) => _commands!.replayTurn(
     sessionId: sessionId,
     targetRequestId: targetRequestId,
@@ -345,6 +382,7 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
     thinkingMode: thinkingMode,
     confirmedReplayUnsafe: confirmedReplayUnsafe,
     confirmedDropSteers: confirmedDropSteers,
+    requireLatestRoot: requireLatestRoot,
   );
 
   @override
@@ -439,9 +477,7 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
       }
       return await _fetchSessionQuery(resolvedQuery, queryKey: queryKey);
     } catch (error) {
-      _logger.severe(
-        '[SocketConversationClient] Failed to fetch sessions: $error',
-      );
+      _logger.severe('[SocketConversationClient] Failed to fetch sessions: $error');
       if (exactCached != null) {
         return exactCached;
       }
@@ -455,18 +491,19 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
     }
   }
 
-  Future<SessionQueryResult> _fetchSessionQuery(
-    SessionQueryRequest query, {
-    required String queryKey,
-  }) {
+  Future<SessionQueryResult> _fetchSessionQuery(SessionQueryRequest query, {required String queryKey}) {
     final inFlight = _sessionQueryRequests[queryKey];
     if (inFlight != null) {
       return inFlight;
     }
 
     final generation = _sessionQueryGeneration;
+    final queryGeneration = _sessionQueryGenerations[queryKey] ?? 0;
     final future = _commands!.getSessions(query: query).then((result) {
-      if (generation == _sessionQueryGeneration) {
+      // An authoritative list reply resolves its rows even when a concurrent
+      // snapshot invalidation already superseded this cache generation.
+      _resyncCoordinator.markSessionsResolved(result.sessions);
+      if (generation == _sessionQueryGeneration && queryGeneration == (_sessionQueryGenerations[queryKey] ?? 0)) {
         _sessionQueryCache[queryKey] = result;
       }
       return result;
@@ -481,53 +518,43 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
 
   Future<SessionQueryResult> _fetchLegacyDefaultSessions() {
     final inFlight = _defaultRefreshInFlight;
-    if (inFlight != null) {
-      return inFlight;
-    }
+    if (inFlight != null) return inFlight;
     final generation = ++_defaultRefreshGeneration;
     final future = _fetchLegacyDefaultSessionsUncached(generation);
     _defaultRefreshInFlight = future;
     return future.whenComplete(() {
-      if (identical(_defaultRefreshInFlight, future)) {
-        _defaultRefreshInFlight = null;
-      }
+      if (identical(_defaultRefreshInFlight, future)) _defaultRefreshInFlight = null;
     });
   }
 
-  Future<SessionQueryResult> _fetchLegacyDefaultSessionsUncached(
-    int generation,
-  ) async {
-    final allSessions = <Session>[];
+  /// Publishes the one bounded legacy default page.
+  ///
+  /// The default (unfiltered) query is a single first page, never a corpus
+  /// walk: no cursor is sent and no second request is issued, so cold start,
+  /// reconnect, and the legacy manual refresh stay bounded. Further rows are
+  /// available only through an explicit paginated query.
+  Future<SessionQueryResult> _fetchLegacyDefaultSessionsUncached(int generation) async {
+    final page = await _commands!.getSessions(
+      query: SessionQueryRequest(limit: _legacyDefaultPageSize),
+    );
+    final sessions = <Session>[];
     final seenIds = <String>{};
-    String? cursor;
-
-    while (true) {
-      final page = await _commands!.getSessions(
-        query: SessionQueryRequest(
-          limit: _legacyDefaultPageSize,
-          cursor: cursor,
-        ),
-      );
-      for (final session in page.sessions) {
-        if (seenIds.add(session.id)) {
-          allSessions.add(session);
-        }
+    for (final session in page.sessions) {
+      if (seenIds.add(session.id)) {
+        sessions.add(session);
       }
-      if (!page.hasMore || page.nextCursor == null) {
-        final result = SessionQueryResult(
-          sessions: allSessions,
-          hasMore: false,
-        );
-        if (generation == _defaultRefreshGeneration) {
-          _lastSessionsSnapshot = allSessions;
-          _sessionQueryCache[_defaultSessionQueryCacheKey] = result;
-          _sessionsHydrationPending = false;
-          _publishDefaultSessions(allSessions);
-        }
-        return result;
-      }
-      cursor = page.nextCursor;
     }
+    final result = SessionQueryResult(sessions: sessions, hasMore: false);
+    // A superseded default reply does not publish, but its sessions are still
+    // authoritative for resume resolution.
+    _resyncCoordinator.markSessionsResolved(sessions);
+    if (generation == _defaultRefreshGeneration) {
+      _lastSessionsSnapshot = sessions;
+      _sessionQueryCache[_defaultSessionQueryCacheKey] = result;
+      _sessionsHydrationPending = false;
+      _publishDefaultSessions(sessions);
+    }
+    return result;
   }
 
   @override
@@ -551,7 +578,11 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
 
   @override
   Future<SessionQueryResult> refreshSessions({SessionQueryRequest? query}) {
-    _invalidateSessionsSnapshot();
+    if (query == null || query.isDefault) {
+      _invalidateSessionsSnapshot();
+    } else {
+      _invalidateSessionQuery(query);
+    }
     return getSessions(query: query);
   }
 
@@ -672,18 +703,17 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
   @override
   String? get historyNextNewerCursor => _store.historyNextNewerCursor;
 
-  /// Re-syncs the session list and the open conversation after a reconnect or
-  /// a device re-announce. A request still in flight from an earlier attempt
-  /// may never be answered (it raced the re-announce), so this always issues a
-  /// fresh request instead of joining it.
-  Future<void> synchronizeAfterReconnect() async {
+  /// Re-syncs the session list and the open conversation concurrently.
+  Future<void> synchronizeAfterReconnect() {
     _invalidateSessionsSnapshot();
-    await getSessions();
-    final activeSessionId = _store.currentSessionId;
-    if (activeSessionId != null && activeSessionId.isNotEmpty && isConnected) {
-      await loadSessionHistory(activeSessionId);
-    }
+    return _resyncCoordinator.synchronize();
   }
+
+  @override
+  Future<void> awaitOpenHistoryRefresh(String sessionId) => _resyncCoordinator.awaitOpenHistoryRefresh(sessionId);
+  @override
+  Future<void> retryOpenConversationHistoryRefresh(String sessionId) =>
+      _resyncCoordinator.retryOpenConversationHistoryRefresh(sessionId);
 
   @override
   Future<void> updateSessionTitle(String sessionId, String title) {
@@ -752,7 +782,13 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
     _sessionQueryGeneration++;
     _sessionQueryRequests.clear();
     _sessionsHydrationPending = true;
-    _clearSessionQueryCache();
+    _sessionQueryCache.clear();
+  }
+
+  void _invalidateSessionQuery(SessionQueryRequest query) {
+    _sessionQueryCache.remove(query.cacheKey);
+    final _ = _sessionQueryRequests.remove(query.cacheKey);
+    _sessionQueryGenerations[query.cacheKey] = (_sessionQueryGenerations[query.cacheKey] ?? 0) + 1;
   }
 
   void _bindSocketService(SanadSocketService socketService) {
@@ -769,6 +805,7 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
       gateway: gateway,
       conversationStore: _store,
       mapper: _mapper,
+      onSessionHydrated: _resyncCoordinator.markSessionResolved,
     );
     _eventHandler = ConversationEventHandler(
       device: _config,
@@ -779,10 +816,14 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
         await _commands?.loadSessionHistory(sessionId);
       },
     );
+    // The store owns ordering; the transport only supplies the one narrow
+    // repair query and the peer's declared support for it.
+    _store.attachStreamRepair(
+      request: _commands!.readStreamState,
+      supported: _capabilitiesStore.getForAgent(_config.id).supportsStreamSequence,
+    );
     _sessionEventsSubscription = gateway.events.listen(_forwardSessionEvent);
-    _socketLifecycleSubscription = socketService.lifecycleStateStream.listen((
-      state,
-    ) {
+    _socketLifecycleSubscription = socketService.lifecycleStateStream.listen((state) {
       if (state != SocketLifecycleState.ready) {
         _sessionsHydrationPending = true;
       }
@@ -803,10 +844,15 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
         final sessionPayload = Map<String, dynamic>.from(session as Map);
         final sessionId = (sessionPayload['session_id'] ?? sessionPayload['id'])?.toString();
         if (sessionId != null && sessionId.isNotEmpty) {
-          _store.hydrateSessionState(sessionPayload, sessionId: sessionId);
+          _store.hydrateSessionState(
+            sessionPayload,
+            sessionId: sessionId,
+            source: ExecutionApplySource.reconciliation,
+          );
         }
         return Session.fromJson(sessionPayload);
       }).toList();
+      _resyncCoordinator.markSessionsResolved(mapped);
       _lastSessionsSnapshot = mapped;
       _sessionQueryCache[_defaultSessionQueryCacheKey] = SessionQueryResult(
         sessions: mapped,
@@ -832,10 +878,9 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
     }
 
     if (eventName == 'session_updated' || eventName == 'session_deleted' || eventName == 'user_message') {
+      // A canonical session change is applied locally by its owner and only
+      // invalidates the shared snapshot here; it never triggers a list fetch.
       _invalidateSessionsSnapshot();
-      if (eventName == 'user_message' && isConnected && _commands != null && _lastSessionsSnapshot != null) {
-        unawaited(_fetchLegacyDefaultSessions());
-      }
     }
   }
 
@@ -843,10 +888,6 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
     if (!_sessionsController.isClosed) {
       _sessionsController.add(sessions);
     }
-  }
-
-  void _clearSessionQueryCache() {
-    _sessionQueryCache.clear();
   }
 
   String _sessionQueryCacheKeyFor(SessionQueryRequest? query) =>
@@ -881,21 +922,10 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
 
   @override
   Future<WorkspacePolicy> getWorkspacePolicy(String workspacePath) async {
-    final gateway = _gateway;
-    if (gateway == null) {
+    if (_gateway == null) {
       throw StateError('Command gateway not initialized');
     }
-    final requestId = generateConversationRequestId();
-    final result = await gateway.request(
-      command: 'workspace.get_policy',
-      payload: {'request_id': requestId, 'workspace_path': workspacePath},
-      requestId: requestId,
-    );
-    if (result != null) {
-      final payload = result['payload'] as Map<String, dynamic>? ?? result;
-      return WorkspacePolicy.fromJson(payload);
-    }
-    throw StateError('Failed to get workspace policy');
+    return _commands!.getWorkspacePolicy(workspacePath);
   }
 
   @override
@@ -905,68 +935,27 @@ class SocketConversationClient implements ConversationClient, AttachmentSendClie
     required WorkspacePermissionMode mode,
     String? sessionId,
   }) async {
-    final gateway = _gateway;
-    if (gateway == null) {
+    if (_gateway == null) {
       throw StateError('Command gateway not initialized');
     }
-    final requestId = generateConversationRequestId();
-    final result = await gateway.request(
-      command: 'workspace.set_permission_mode',
-      payload: {
-        'request_id': requestId,
-        'workspace_id': workspaceId,
-        'workspace_path': workspacePath,
-        'permission_mode': mode.value,
-      },
-      requestId: requestId,
+    return _commands!.setWorkspacePermissionMode(
+      workspaceId: workspaceId,
+      workspacePath: workspacePath,
+      mode: mode,
+      sessionId: sessionId,
     );
-    final normalizedSessionId = sessionId?.trim();
-    if (normalizedSessionId != null && normalizedSessionId.isNotEmpty) {
-      // The session-level override is written first: a session started with
-      // `sanad run --allow-all-tools` keeps its own authority until the Agent
-      // clears it, and the picker must never read "Default" while the Agent
-      // still auto-approves that session.
-      final sessionRequestId = generateConversationRequestId();
-      await gateway.request(
-        command: 'set_session_permission_mode',
-        payload: {
-          'request_id': sessionRequestId,
-          'session_id': normalizedSessionId,
-          'permission_mode': mode.value,
-        },
-        requestId: sessionRequestId,
-      );
-    }
-    if (result != null) {
-      final payload = result['payload'] as Map<String, dynamic>? ?? result;
-      return WorkspacePolicy.fromJson(payload);
-    }
-    throw StateError('Failed to set workspace permission mode');
   }
 
   @override
   Stream<WorkspacePolicy> watchWorkspacePolicy(String workspaceId) {
-    final gateway = _gateway;
-    if (gateway == null) {
+    if (_gateway == null) {
       return const Stream.empty();
     }
-    return gateway.events
-        .where((event) {
-          final eventName = event['event'] as String?;
-          if (eventName != 'workspace.policy_changed') return false;
-          final payload = event['payload'] as Map<String, dynamic>? ?? {};
-          return payload['workspace_id'] == workspaceId;
-        })
-        .map((event) {
-          final payload = event['payload'] as Map<String, dynamic>? ?? {};
-          final policyJson = payload['policy'] is Map<String, dynamic>
-              ? payload['policy'] as Map<String, dynamic>
-              : payload;
-          return WorkspacePolicy.fromJson(policyJson);
-        });
+    return _commands!.watchWorkspacePolicy(workspaceId);
   }
 
   void dispose() {
+    _resyncCoordinator.dispose();
     _disposeTransportBindings();
     unawaited(_sessionsController.close());
     unawaited(_sessionCreatedController.close());
