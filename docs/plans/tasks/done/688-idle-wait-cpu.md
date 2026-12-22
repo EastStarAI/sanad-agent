@@ -95,5 +95,9 @@ One waiting run in an isolated HOME (`limit 1`, capacity `...,2`):
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 146.7 | 22.5 | rework round | 3 attempts; route terminal-only; rework round 22.5m |
+| reviewer r1 [review-218-idle-wait-cpu] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 6.9 | 0.0 | - | route terminal-only |
+| reviewer r2 [review-218-idle-wait-cpu] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 7.6 | 41.0 | rework round | route changed from a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol to 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash; route terminal-only |
+| agy | gemini-helium-medium (terminal) | 0.8 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 45m vs 169.2m wall; lines 120 vs 533; weight 3 vs -; review rounds 2
