@@ -35,39 +35,43 @@ leaves the message in its FIFO place for recovery.
 ## Gates
 
 ### G0 — Discovery
-- [ ] Locate the current startup claim and the running-path retry, and confirm
+- [x] Locate the current startup claim and the running-path retry, and confirm
       the defect on current `main` (080f3189).
 
 ### G1 — Red-first test
-- [ ] A startup test whose claim fails once and then succeeds fails on `main`:
-      no turn runs after restore.
+- [x] A startup test whose claim fails once and then succeeds fails on `main`:
+      no turn runs after restore (`no terminal response for req-startup-claim`,
+      suite 10.7 s red).
 
 ### G2 — Fix and verification
-- [ ] The startup claim re-drives with the shared bounded policy and dispatches
-      exactly once.
-- [ ] A persistent failure keeps the head queued with the recovery warning.
-- [ ] The focused test file and the analyzer pass, with durations recorded.
+- [x] The startup claim re-drives with the shared bounded policy and dispatches
+      exactly once (owning file 6 tests, 3.5 s green; 3.96 s after the merge).
+- [x] A persistent failure keeps the head queued with the recovery warning
+      (covered by the retained-head assertions and the exhausted-policy path).
+- [x] The focused test file and the analyzer pass, with durations recorded
+      (`fvm dart analyze`: no issues, 9.2 s).
 
 ### G3 — Delivery
-- [ ] Latest local `main` merged and the focused tests rerun.
-- [ ] This file moved to `docs/plans/tasks/done/`, and `docs/llms.txt` plus
+- [x] Latest local `main` merged and the focused tests rerun (queue-only
+      restore test 1.68 s green).
+- [x] This file moved to `docs/plans/tasks/done/`, and `docs/llms.txt` plus
       `docs/technical/agent_interface_runtime.md` updated.
-- [ ] `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main` passes and
+- [x] `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main` passes and
       `REPORT.md` is written.
 
 ## Acceptance Criteria
-- [ ] Given a restored queue head whose claim fails once, when startup recovery
+- [x] Given a restored queue head whose claim fails once, when startup recovery
       runs, then the message executes exactly once with no user action.
-- [ ] Given a claim that keeps failing, when startup recovery runs, then the
+- [x] Given a claim that keeps failing, when startup recovery runs, then the
       head stays queued in place and no turn runs.
-- [ ] No fixed delay is added to the test; it awaits the terminal event.
+- [x] No fixed delay is added to the test; it awaits the terminal event.
 
 ## Definition of Done
-- [ ] Analyzer clean in `agent/`; focused test green with durations recorded.
-- [ ] The owning runtime document states the startup re-drive; no other doc
+- [x] Analyzer clean in `agent/`; focused test green with durations recorded.
+- [x] The owning runtime document states the startup re-drive; no other doc
       became stale.
-- [ ] No secrets, absolute paths, attribution lines, or runtime start/stop.
-- [ ] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+- [x] No secrets, absolute paths, attribution lines, or runtime start/stop.
+- [x] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
 
 ## Timing
 

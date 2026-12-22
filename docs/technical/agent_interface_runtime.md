@@ -91,7 +91,9 @@ message as not accepted, exactly like a storage failure. Completed tool results
 and the partial streamed answer of the failed turn stay in history as an
 interrupted turn keeps them. A crash after the commit leaves only the queued
 row, which startup recovery claims and drains; a transient claim failure at
-startup leaves that row for the next Send or restart instead of re-driving it.
+startup re-drives that same head with the bounded claim retry the running queue
+uses, keeping the row in its FIFO place, and only an exhausted retry leaves it
+for recovery.
 A crash before it leaves the parked owner
 and notice intact. A waiting request keeps its wake-and-resume semantics
 instead of being replaced, and Retry without a new message resumes the parked
