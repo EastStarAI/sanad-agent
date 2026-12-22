@@ -15,8 +15,12 @@ void main(List<String> arguments) {
   final repoRoot = agentRoot.parent;
   final manifestFile = File(p.join(agentRoot.path, _manifestPath));
   final manifest = _readManifest(manifestFile, repoRoot);
-  final generated = _render(manifest);
   final output = File(p.join(agentRoot.path, _outputPath));
+  final generation = nextGeneration(
+    output.existsSync() ? output.readAsStringSync() : '',
+    manifest.revision,
+  );
+  final generated = _render(manifest, generation);
 
   if (check) {
     if (!output.existsSync() ||
@@ -231,12 +235,13 @@ void _walk(
   }
 }
 
-String _render(_Bundle bundle) {
+String _render(_Bundle bundle, int generation) {
   final out = StringBuffer()
     ..writeln('// This file is generated. Do not edit manually.')
     ..writeln("import 'dart:convert';")
     ..writeln("import 'dart:io';")
     ..writeln()
+    ..writeln("const bundledSkillsGeneration = $generation;")
     ..writeln("const bundledSkillsRevision = '${bundle.revision}';")
     ..writeln('const bundledSkills = <BundledSkill>[');
   for (final skill in bundle.skills) {
@@ -333,6 +338,21 @@ String _required(Map<String, dynamic> row, String key) {
 }
 
 String _literal(String value) => jsonEncode(value);
+
+/// The next generation: the same content keeps the number, any other content is
+/// one past the highest number in [previous], so a merge of two regenerations
+/// lands above both.
+int nextGeneration(String previous, String revision) {
+  final numbers = RegExp(
+    r'const bundledSkillsGeneration = (\d+);',
+  ).allMatches(previous).map((match) => int.parse(match.group(1)!));
+  final generation = numbers.fold(0, (a, b) => a > b ? a : b);
+  final unchanged =
+      generation > 0 &&
+      !previous.contains('<<<<<<<') &&
+      previous.contains("const bundledSkillsRevision = '$revision';");
+  return unchanged ? generation : generation + 1;
+}
 
 class _Bundle {
   const _Bundle({
