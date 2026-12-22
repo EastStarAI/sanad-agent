@@ -23,27 +23,27 @@ Make live UI verification fast and resilient by adding recorded JSON recipes wit
 - [x] Record `docs/plans/tasks/728-recorded-ui-recipes.md` with goal, gates, and acceptance criteria.
 
 ### G1 — Driver and CLI Tool Fixes (red first)
-- [ ] Batch step `"optional": true` skips (counts as skipped, not failed) when its target is absent and continues the batch.
-- [ ] `obscured` refuses only when the topmost hit does not belong to the target (fixing ancestor gesture detectors while keeping real overlays/clips/absorbing wrappers refused) and names the covering page or element.
-- [ ] `enter_text` verifies the field's controller text without echoing the value, and `inspect_ui` reads non-obscured `TextFormField` controller text.
-- [ ] A batch reads a settled fresh tree after a step that changed the page before the next step runs.
-- [ ] `sanad-dev ui batch -h` shows one complete runnable example including `--var` and `optional`.
-- [ ] `--var name=value` (repeatable) substitutes `{{name}}` placeholders before parsing JSON recipes; malformed entries and missing values fail before connecting; `sanad-dev` forwards `--var` as a value-taking flag.
+- [x] Batch step `"optional": true` skips (counts as skipped, not failed) when its target is absent and continues the batch.
+- [x] `obscured` refuses only when the topmost hit does not belong to the target (fixing ancestor gesture detectors while keeping real overlays/clips/absorbing wrappers refused) and names the covering page or element.
+- [x] `enter_text` verifies the field's controller text without echoing the value, and `inspect_ui` reads non-obscured `TextFormField` controller text.
+- [x] A batch reads a settled fresh tree after a step that changed the page before the next step runs.
+- [x] `sanad-dev ui batch -h` shows one complete runnable example including `--var` and `optional`.
+- [x] `--var name=value` (repeatable) substitutes `{{name}}` placeholders before parsing JSON recipes; malformed entries and missing values fail before connecting; `sanad-dev` forwards `--var` as a value-taking flag.
 
 ### G2 — Repository Recipes and Key Guard (red first)
-- [ ] Add `provider-add-openai.json`, `conversation-send.json`, `settings-language-toggle.json`, and `settings-open-each-page.json` under `client/test/interactive/recipes/`.
-- [ ] Remove `client/test/interactive/sample_recipe.json` and update its reference in `.agents/skills/sanad-tester/references/interactive-ui-testing.md`.
-- [ ] Add one unit test reading every recipe under `client/test/interactive/recipes/` and proving each fixed key still exists in `client/lib/`.
+- [x] Add `provider-add-openai.json`, `conversation-send.json`, `settings-language-toggle.json`, and `settings-open-each-page.json` under `client/test/interactive/recipes/`.
+- [x] Remove `client/test/interactive/sample_recipe.json` and update its reference in `.agents/skills/sanad-tester/references/interactive-ui-testing.md`.
+- [x] Add one unit test reading every recipe under `client/test/interactive/recipes/` and proving each fixed key still exists in `client/lib/`.
 
 ### G3 — Skills and Bundled Output
-- [ ] Update `.agents/skills/sanad-tester/SKILL.md`: recipe first, then batch, single commands only for exploring; Test Home data stays; live report MUST contain `Result`, `Obstacles` (what, minutes lost, how passed, what removes it), and `Time` (per scenario and total), replacing the existing vague line.
-- [ ] Update `.agents/skills/sanad-orchestrator/SKILL.md` with one line: after each live test the coordinator reads `Obstacles` and decides: small fix, existing card, or new card.
-- [ ] Regenerate bundled skills via `agent/tool/generate_bundled_skills.dart` and verify `--check`.
+- [x] Update `.agents/skills/sanad-tester/SKILL.md`: recipe first, then batch, single commands only for exploring; Test Home data stays; live report MUST contain `Result`, `Obstacles` (what, minutes lost, how passed, what removes it), and `Time` (per scenario and total), replacing the existing vague line.
+- [x] Update `.agents/skills/sanad-orchestrator/SKILL.md` with one line: after each live test the coordinator reads `Obstacles` and decides: small fix, existing card, or new card.
+- [x] Regenerate bundled skills via `agent/tool/generate_bundled_skills.dart` and verify `--check`.
 
 ### G4 — Verification and Delivery
-- [ ] Focused tests for driver, `flutter_driver_cli`, `sanad_dev`, and recipes pass; analyzers clean.
-- [ ] `test/guards` pass for every changed package; `check_plan_numbers.rb` and `check_done_gates.rb main` pass.
-- [ ] Local commits only, no push, no attribution lines.
+- [x] Focused tests for driver, `flutter_driver_cli`, `sanad_dev`, and recipes pass; analyzers clean.
+- [x] `test/guards` pass for every changed package; `check_plan_numbers.rb` and `check_done_gates.rb main` pass.
+- [x] Local commits only, no push, no attribution lines.
 
 ## Acceptance Criteria
 - [ ] Given a batch step with `"optional": true` whose target is absent, when `runBatch` runs, then the step reports `success: true`, `skipped: true`, and subsequent steps still execute.
