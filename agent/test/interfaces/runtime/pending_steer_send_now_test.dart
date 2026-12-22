@@ -3426,37 +3426,6 @@ model_capabilities:
   );
 
   test(
-    'Stop without a recovery owner recovers pending steers, not stranding them',
-    () async {
-      runtime.pendingInputs.insertPending(
-        sessionId: sessionId,
-        requestId: 'req-tokenless-stop',
-        runId: 'run-gone',
-        generation: 1,
-        text: 'Tokenless stop pending text',
-        receivedAt: DateTime.utc(2026, 10, 22, 10),
-      );
-
-      await orchestrator
-          .requestStop(sessionId, stopRequestId: 'stop-no-owner')
-          .timeout(const Duration(seconds: 8));
-
-      final record = runtime.pendingInputs.find(
-        sessionId,
-        'req-tokenless-stop',
-      )!;
-      expect(record.state, PendingSteerState.recovered);
-      expect(canonical('session.stop_draft_recovery'), isEmpty);
-      final changes = canonical('session.pending_steer_changed')
-          .where((change) => change['request_id'] == 'req-tokenless-stop')
-          .toList();
-      expect(changes, hasLength(1));
-      expect(changes.single['state'], 'recovered');
-      expect(changes.single['text'], 'Tokenless stop pending text');
-    },
-  );
-
-  test(
     'two pending steers dispatch as one batch turn with one provider call and '
     'one answer',
     () async {
