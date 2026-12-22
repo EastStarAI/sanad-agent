@@ -1,0 +1,100 @@
+---
+base_branch: main
+merge_into: main
+size: S
+weight: 2
+estimate_lines: 120
+estimate_time: 45m
+estimate_rationale: "S: one supervisor validation module, its focused tests, and one reference; weight 2: one spec boundary and no live runtime."
+---
+
+# AGY Role Skills
+
+Card 215. A supervisor run with `--roles-file` refused an `agy` task that named
+its role and cards: `agy task has no readable brief: role skills cannot be
+checked`. The brief path was recorded only for Sanad's `--brief-file` and for
+Claude's `--brief`, so the relay's own `--brief` was invisible; and the role's
+user skills were resolved only in the task's `home`, which an `agy` task could
+not declare.
+
+## Goal
+
+A relay task (`agy`, `opencode`, `claude`) with a role and cards is admitted
+when its `--brief` ends with the role's load-first block, refused with one
+actionable line otherwise, and its card hook fires at attempt start exactly as
+for a Sanad task.
+
+## Locked decisions
+
+- **Relay brief:** for `agy` and `opencode`, an absolute `--brief` is recorded as
+  the task's brief (Claude already required and recorded it). The relays also
+  read stdin, so `--brief` stays optional for a role-less task; a role task
+  without one keeps the existing refusal that names the missing brief.
+- **User-skill location (smallest rule):** the task's declared `home` stays the
+  only user-skills location, and the relay implementers may now declare it for
+  the role check only. Reason: `supervisor-role-skills.mjs` states that the
+  caller's environment is never a hidden search path, so the Home that owns
+  `skills/` must be declared in the spec, never inferred from `HOME`,
+  `SANAD_HOME`, or a scan of `--add-dir`; a relay has no managed Home of its
+  own, so the declaration is never injected as `--home` and never exported as
+  `SANAD_HOME`.
+- **Not weakened:** the same exact final block, the same manifest parity, and
+  the same one-line refusals (missing brief, missing skill with the searched
+  locations, missing block with the text to add).
+- **Cards:** no card-hook change; admission was the only blocker for an `agy`
+  role task's card event.
+
+## Gates
+
+### G0 - Discovery and task record
+
+- [x] Read the supervisor skill, its reference, the role-skills and card-hook tests, and the real `agy` spec.
+- [x] Confirm 686 is free in `docs/plans/tasks/` and `docs/plans/tasks/done/`.
+- [x] Keep this task file tracked.
+
+### G1 - Red tests
+
+- [ ] `role_skills_test.mjs`: an `agy` task with `--brief`, `role`, and `cards` is admitted with `home`; refused when the block is missing or a skill is not installed; refused without `--brief`.
+- [ ] `role_skills_test.mjs`: `opencode` reads `--brief` too, and a relay `home` never adds `--home` to the effective args.
+- [ ] `card_hook_test.mjs`: the card hook fires at the attempt start of an admitted `agy` role task.
+- [ ] Sanad behavior is unchanged (existing role and home tests).
+
+### G2 - Implementation
+
+- [ ] `supervisor-spec.mjs` records `--brief` for `agy`/`opencode` and accepts `home` for the relay implementers.
+- [ ] The relay `home` stays out of `--home` injection and `SANAD_HOME` export.
+- [ ] G1 tests pass.
+
+### G3 - Docs and bundle
+
+- [ ] `references/task-specs.md` owns the relay brief and Home rule.
+- [ ] Bundled skills regenerated with `fvm dart run tool/generate_bundled_skills.dart`; bundle tests pass.
+
+### G4 - Verification and delivery
+
+- [ ] Focused supervisor suites green with durations; full supervisor suite green.
+- [ ] Latest local `main` merged into the branch; tests rerun.
+- [ ] This file moved to `docs/plans/tasks/done/` with its `docs/llms.txt` line.
+- [ ] Branch pushed to `gitlab`; `REPORT.md` written outside the worktree.
+
+## Acceptance Criteria
+
+- [ ] Given a run with `--roles-file` and an `agy` task with `role: writer`, `cards: [5]`, and `--brief`, when the brief ends with the writer block, then the spec is admitted and the card hook receives `--event started --task <id> --role writer --card 5`.
+- [ ] Given the same task with a brief missing the block, then it is refused with the block as one JSON-escaped string and the brief is unchanged.
+- [ ] Given the same task with a role skill installed nowhere the task can see, then it is refused naming the role, the skill, and the searched locations.
+- [ ] Given no `--brief` on a role task, then the refusal still says the brief is not readable.
+- [ ] Given a Sanad task with `home`, then `--home` is still injected and `SANAD_HOME` still exported.
+
+## Definition of Done
+
+- [ ] `node --test test/*_test.mjs` from the supervisor skill directory passes.
+- [ ] Bundle tests pass after regeneration.
+- [ ] Every changed reference is updated in the same change.
+- [ ] No live supervisor, queue, or runtime was started, stopped, or signalled.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---|---|---|---|
+
+Estimate vs actual: time -; lines -; weight -; review rounds -
