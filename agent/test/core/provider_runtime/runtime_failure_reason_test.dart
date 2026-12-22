@@ -464,6 +464,25 @@ void main() {
       );
     });
 
+    test('handshake terminated by the peer → networkError', () {
+      expect(
+        RuntimeFailureReason.classify(
+          body: 'HandshakeException: Connection terminated during handshake',
+        ),
+        equals(RuntimeFailureReason.networkError),
+      );
+      expect(
+        RuntimeFailureReason.classify(
+          body:
+              'HandshakeException: Handshake error in client (OS Error: '
+              'CERTIFICATE_VERIFY_FAILED: certificate has expired'
+              '(handshake.cc:380))',
+        ),
+        equals(RuntimeFailureReason.tlsCertificate),
+        reason: 'a certificate failure is permanent, never a network retry',
+      );
+    });
+
     test('ssl transient alert stays networkError', () {
       expect(
         RuntimeFailureReason.classify(
