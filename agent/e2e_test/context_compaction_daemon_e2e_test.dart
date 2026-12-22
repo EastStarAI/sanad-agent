@@ -1107,6 +1107,245 @@ void main() {
       }
     },
   );
+
+  test(
+    'F.53.14 a scripted non-streaming summary completes a manual compaction with a pending steer',
+    () async {
+      final fixture = await ScriptedProviderFixture.start(
+        holdSummary: true,
+        countNeedles: const ['STEER_A'],
+      );
+      final h = await _CompactionHarness.create(
+        providerBaseUrl: fixture.baseUrl,
+      );
+      try {
+        await h.writeCompactionConfig();
+        final sessionId = 'plan53-manual-summary-${_unique()}';
+        await h.seedSession(
+          sessionId: sessionId,
+          providerInstanceId: h.providerInstanceId,
+          initialUserContent: 'seed ${'s' * 3990}',
+          fillerCount: 3,
+          fillerLength: 4000,
+        );
+        final client = await h.startDaemon();
+        try {
+          final compact = client.executeCompact(
+            sessionId: sessionId,
+            requestId: 'compact-summary-${_unique()}',
+            timeout: const Duration(seconds: 90),
+          );
+          await fixture.waitForRequest(' summary ');
+          client._send(<String, dynamic>{
+            'type': 'execute_command',
+            'command': 'think',
+            'payload': <String, dynamic>{
+              'request_id': 'steer-manual-summary',
+              'session_id': sessionId,
+              'message': 'STEER_A while the summary is held',
+              'provider_instance_id': h.providerInstanceId,
+              'model': 'test-model',
+              'delivery_intent': 'auto',
+            },
+          });
+          await h.waitForPendingSteerMessageId('steer-manual-summary');
+          fixture.releaseSummary();
+
+          final execution = await compact;
+          expect(execution.lifecycle, ['started', 'completed']);
+          final answer = await client.waitForAnswer(
+            sessionId: sessionId,
+            timeout: const Duration(seconds: 30),
+          );
+          expect(answer['content'], ordinaryAnswer);
+
+          final lines = fixture.requests;
+          expect(
+            lines.where((line) => line.contains(' summary ')),
+            hasLength(1),
+            reason: 'the accepted summary must not be repaired: $lines',
+          );
+          expect(
+            lines.firstWhere((line) => line.contains(' summary ')),
+            contains('STEER_A=0'),
+          );
+          expect(
+            lines.where(
+              (line) =>
+                  line.contains(' ordinary ') && line.contains('STEER_A=1'),
+            ),
+            hasLength(1),
+          );
+        } finally {
+          await client.close();
+        }
+      } finally {
+        await h.dispose();
+        await fixture.stop();
+      }
+    },
+  );
+
+  test(
+    'F.53.15 a scripted non-streaming summary completes an automatic compaction with a pending steer',
+    () async {
+      final fixture = await ScriptedProviderFixture.start(
+        holdSummary: true,
+        countNeedles: const ['STEER_A'],
+      );
+      final h = await _CompactionHarness.create(
+        providerBaseUrl: fixture.baseUrl,
+      );
+      try {
+        await h.writeCompactionConfig();
+        final sessionId = 'plan53-auto-summary-${_unique()}';
+        await h.seedSession(
+          sessionId: sessionId,
+          providerInstanceId: h.providerInstanceId,
+          initialUserContent: 'seed ${'s' * 3990}',
+          fillerCount: 3,
+          fillerLength: 4000,
+        );
+        final client = await h.startDaemon();
+        try {
+          final execution = await client.executeAutoWithPendingSteer(
+            sessionId: sessionId,
+            firstRequestId: 'auto-summary-first-${_unique()}',
+            steerRequestId: 'steer-auto-summary',
+            steerMessage: 'STEER_A while the automatic summary is held',
+            providerInstanceId: h.providerInstanceId,
+            model: 'test-model',
+            timeout: const Duration(seconds: 90),
+            onSteerSent: () async {
+              await h.waitForPendingSteerMessageId('steer-auto-summary');
+              fixture.releaseSummary();
+            },
+          );
+          expect(execution.compactionIds, hasLength(1));
+          expect(execution.lifecycle, ['started', 'completed']);
+          expect(execution.answers, isNotEmpty);
+
+          final lines = fixture.requests;
+          expect(
+            lines.where((line) => line.contains(' summary ')),
+            hasLength(1),
+            reason: 'the accepted summary must not be repaired: $lines',
+          );
+          expect(
+            lines.firstWhere((line) => line.contains(' summary ')),
+            contains('STEER_A=0'),
+          );
+          final steerLine = await fixture.waitForRequest('STEER_A=1');
+          expect(steerLine, contains(' ordinary '));
+        } finally {
+          await client.close();
+        }
+      } finally {
+        await h.dispose();
+        await fixture.stop();
+      }
+    },
+  );
+
+  test(
+    'F.53.16 a summary 429 fails rate_limited without a wait banner',
+    () async {
+      final fixture = await ScriptedProviderFixture.start(
+        rateLimitSummary: true,
+      );
+      final h = await _CompactionHarness.create(
+        providerBaseUrl: fixture.baseUrl,
+      );
+      try {
+        await h.writeCompactionConfig();
+        final sessionId = 'plan53-rate-limit-${_unique()}';
+        await h.seedSession(
+          sessionId: sessionId,
+          providerInstanceId: h.providerInstanceId,
+          initialUserContent: 'seed ${'s' * 3990}',
+          fillerCount: 3,
+          fillerLength: 4000,
+        );
+        final client = await h.startDaemon();
+        try {
+          final refused = await client.executeCompact(
+            sessionId: sessionId,
+            requestId: 'compact-429-${_unique()}',
+            timeout: const Duration(seconds: 90),
+          );
+          expect(refused.lifecycle, ['started', 'failed']);
+          expect(refused.result['failure_cause'], 'rate_limited');
+          expect(
+            refused.notices.where((notice) => notice['status'] == 'waiting'),
+            isEmpty,
+            reason:
+                'a refused summary is a terminal rate_limited failure, not a '
+                'provider wait owned by the reservation',
+          );
+
+          fixture.summaryRateLimitFile.deleteSync();
+          final retried = await client.executeCompact(
+            sessionId: sessionId,
+            requestId: 'compact-429-retry-${_unique()}',
+            timeout: const Duration(seconds: 90),
+          );
+          expect(retried.lifecycle, ['started', 'completed']);
+        } finally {
+          await client.close();
+        }
+      } finally {
+        await h.dispose();
+        await fixture.stop();
+      }
+    },
+  );
+
+  test(
+    'F.53.17 a summary 429 during automatic compaction keeps the turn and shows no wait banner',
+    () async {
+      final fixture = await ScriptedProviderFixture.start(
+        rateLimitSummary: true,
+      );
+      final h = await _CompactionHarness.create(
+        providerBaseUrl: fixture.baseUrl,
+      );
+      try {
+        await h.writeCompactionConfig();
+        final sessionId = 'plan53-auto-rate-limit-${_unique()}';
+        await h.seedSession(
+          sessionId: sessionId,
+          providerInstanceId: h.providerInstanceId,
+          initialUserContent: 'seed ${'s' * 3990}',
+          fillerCount: 3,
+          fillerLength: 4000,
+        );
+        final client = await h.startDaemon();
+        try {
+          final execution = await client.executeAuto(
+            sessionId: sessionId,
+            requestId: 'auto-429-${_unique()}',
+            providerInstanceId: h.providerInstanceId,
+            model: 'test-model',
+            timeout: const Duration(seconds: 90),
+          );
+          expect(execution.lifecycle, ['started', 'failed']);
+          expect(
+            execution.notices.where((notice) => notice['status'] == 'waiting'),
+            isEmpty,
+            reason:
+                'a refused summary is a terminal rate_limited failure, not a '
+                'provider wait owned by the reservation',
+          );
+          expect(execution.finalAnswer['content'], ordinaryAnswer);
+        } finally {
+          await client.close();
+        }
+      } finally {
+        await h.dispose();
+        await fixture.stop();
+      }
+    },
+  );
 }
 
 List<Map<String, dynamic>> _compactionRows(Map<String, dynamic> history) {
@@ -1349,6 +1588,20 @@ LOG_LEVEL=INFO
       stateDb.dispose();
     }
   }
+
+  /// Writes the small loopback window and the automatic threshold the live
+  /// compaction matrix uses, so a 16000-character seed is real pressure and a
+  /// manual compaction is not a no-op.
+  Future<void> writeCompactionConfig({
+    int windowTokens = 16000,
+    double threshold = 0.25,
+  }) => File('${sanadHome.path}/config.yaml').writeAsString('''
+context:
+  modelLimits:
+    test-model: $windowTokens
+compaction:
+  threshold: $threshold
+''');
 
   /// Declares thinking unsupported for the fixture route models and registers
   /// the synthetic E2E provider so an explicit stored selection is rejected
@@ -1599,10 +1852,15 @@ model_capabilities:
 }
 
 class _CompactionExecution {
-  const _CompactionExecution({required this.result, required this.lifecycle});
+  const _CompactionExecution({
+    required this.result,
+    required this.lifecycle,
+    this.notices = const [],
+  });
 
   final Map<String, dynamic> result;
   final List<String> lifecycle;
+  final List<Map<String, dynamic>> notices;
 }
 
 class _AutoQueueExecution {
@@ -1624,11 +1882,25 @@ class _AutoExecution {
     required this.compactionIds,
     required this.lifecycle,
     required this.finalAnswer,
+    this.notices = const [],
   });
 
   final Set<String> compactionIds;
   final List<String> lifecycle;
   final Map<String, dynamic> finalAnswer;
+  final List<Map<String, dynamic>> notices;
+}
+
+class _AutoSteerExecution {
+  const _AutoSteerExecution({
+    required this.compactionIds,
+    required this.lifecycle,
+    required this.answers,
+  });
+
+  final Set<String> compactionIds;
+  final List<String> lifecycle;
+  final List<Map<String, dynamic>> answers;
 }
 
 class _CompactionClient {
@@ -1685,6 +1957,7 @@ class _CompactionClient {
 
     final lifecycleById = <String, List<String>>{};
     final terminals = <String, Map<String, dynamic>>{};
+    final notices = <Map<String, dynamic>>[];
     String? admittedId;
     final deadline = DateTime.now().add(timeout);
     while (DateTime.now().isBefore(deadline)) {
@@ -1699,6 +1972,9 @@ class _CompactionClient {
           ? Map<String, dynamic>.from(frame['payload'] as Map)
           : <String, dynamic>{};
       if (payload['session_id'] != sessionId) continue;
+      if (eventName == CanonicalEventTypes.sessionRuntimeNotice) {
+        notices.add(payload);
+      }
 
       if (eventName == CanonicalEventTypes.contextCompactionStarted ||
           eventName == CanonicalEventTypes.contextCompactionCompleted ||
@@ -1732,6 +2008,7 @@ class _CompactionClient {
         return _CompactionExecution(
           result: terminal,
           lifecycle: lifecycleById[admittedId]!,
+          notices: notices,
         );
       }
     }
@@ -1746,6 +2023,10 @@ class _CompactionClient {
     required String firstRequestId,
     required String queuedRequestId,
     required Duration timeout,
+    String queuedMessage = 'queued during compaction',
+    String queuedDeliveryIntent = 'queue',
+    String providerInstanceId = 'e2e-provider',
+    String model = 'e2e-model',
   }) async {
     void sendThink(
       String requestId,
@@ -1759,8 +2040,8 @@ class _CompactionClient {
           'request_id': requestId,
           'session_id': sessionId,
           'message': message,
-          'provider_instance_id': 'e2e-provider',
-          'model': 'e2e-model',
+          'provider_instance_id': providerInstanceId,
+          'model': model,
           'delivery_intent': deliveryIntent,
         },
       });
@@ -1802,8 +2083,8 @@ class _CompactionClient {
           queuedFollowUpSent = true;
           sendThink(
             queuedRequestId,
-            'queued during compaction',
-            deliveryIntent: 'queue',
+            queuedMessage,
+            deliveryIntent: queuedDeliveryIntent,
           );
         }
         continue;
@@ -1836,6 +2117,8 @@ class _CompactionClient {
     required String requestId,
     required Duration timeout,
     String message = 'trigger automatic compaction',
+    String providerInstanceId = 'e2e-provider',
+    String model = 'e2e-model',
   }) async {
     _send(<String, dynamic>{
       'type': 'execute_command',
@@ -1844,14 +2127,95 @@ class _CompactionClient {
         'request_id': requestId,
         'session_id': sessionId,
         'message': message,
-        'provider_instance_id': 'e2e-provider',
-        'model': 'e2e-model',
+        'provider_instance_id': providerInstanceId,
+        'model': model,
         'delivery_intent': 'auto',
       },
     });
 
     final compactionIds = <String>{};
     final lifecycle = <String>[];
+    final notices = <Map<String, dynamic>>[];
+    final deadline = DateTime.now().add(timeout);
+    while (DateTime.now().isBefore(deadline)) {
+      final remaining = deadline.difference(DateTime.now());
+      final moved = await frames.moveNext().timeout(remaining);
+      if (!moved) break;
+      final frame =
+          jsonDecode(frames.current as String) as Map<String, dynamic>;
+      if (frame['type'] != 'device_event') continue;
+      final payload = frame['payload'] is Map
+          ? Map<String, dynamic>.from(frame['payload'] as Map)
+          : <String, dynamic>{};
+      if ((payload['session_id'] ?? frame['session_id']) != sessionId) continue;
+      final eventName = frame['event']?.toString();
+      if (eventName == CanonicalEventTypes.sessionRuntimeNotice) {
+        notices.add(payload);
+      }
+      if (eventName == CanonicalEventTypes.contextCompactionStarted ||
+          eventName == CanonicalEventTypes.contextCompactionCompleted ||
+          eventName == CanonicalEventTypes.contextCompactionFailed) {
+        final compactionId = payload['compaction_id']?.toString();
+        if (compactionId != null && compactionId.isNotEmpty) {
+          compactionIds.add(compactionId);
+        }
+        lifecycle.add(switch (eventName) {
+          CanonicalEventTypes.contextCompactionStarted => 'started',
+          CanonicalEventTypes.contextCompactionCompleted => 'completed',
+          _ => 'failed',
+        });
+        continue;
+      }
+      if (eventName == CanonicalEventTypes.finalAnswer) {
+        return _AutoExecution(
+          compactionIds: compactionIds,
+          lifecycle: lifecycle,
+          finalAnswer: payload,
+          notices: notices,
+        );
+      }
+    }
+    throw TimeoutException(
+      'Timed out waiting for auto compaction on $sessionId (lifecycle=$lifecycle)',
+      timeout,
+    );
+  }
+
+  /// Runs one automatic compaction and sends [steerMessage] once its started
+  /// tile appears, returning at the first final answer after the compaction
+  /// terminal. The pending steer is proven by the fixture request log, not by
+  /// a fixed answer count: it may be folded into the same turn or drained as a
+  /// follow-up.
+  Future<_AutoSteerExecution> executeAutoWithPendingSteer({
+    required String sessionId,
+    required String firstRequestId,
+    required String steerRequestId,
+    required String steerMessage,
+    required String providerInstanceId,
+    required String model,
+    required Duration timeout,
+    Future<void> Function()? onSteerSent,
+  }) async {
+    void sendThink(String requestId, String message) {
+      _send(<String, dynamic>{
+        'type': 'execute_command',
+        'command': 'think',
+        'payload': <String, dynamic>{
+          'request_id': requestId,
+          'session_id': sessionId,
+          'message': message,
+          'provider_instance_id': providerInstanceId,
+          'model': model,
+          'delivery_intent': 'auto',
+        },
+      });
+    }
+
+    sendThink(firstRequestId, 'trigger automatic compaction');
+    final compactionIds = <String>{};
+    final lifecycle = <String>[];
+    final answers = <Map<String, dynamic>>[];
+    var steerSent = false;
     final deadline = DateTime.now().add(timeout);
     while (DateTime.now().isBefore(deadline)) {
       final remaining = deadline.difference(DateTime.now());
@@ -1877,18 +2241,28 @@ class _CompactionClient {
           CanonicalEventTypes.contextCompactionCompleted => 'completed',
           _ => 'failed',
         });
+        if (eventName == CanonicalEventTypes.contextCompactionStarted &&
+            !steerSent) {
+          steerSent = true;
+          sendThink(steerRequestId, steerMessage);
+          await onSteerSent?.call();
+        }
         continue;
       }
       if (eventName == CanonicalEventTypes.finalAnswer) {
-        return _AutoExecution(
-          compactionIds: compactionIds,
-          lifecycle: lifecycle,
-          finalAnswer: payload,
-        );
+        answers.add(payload);
+        if (lifecycle.contains('completed')) {
+          return _AutoSteerExecution(
+            compactionIds: compactionIds,
+            lifecycle: lifecycle,
+            answers: answers,
+          );
+        }
       }
     }
     throw TimeoutException(
-      'Timed out waiting for auto compaction on $sessionId (lifecycle=$lifecycle)',
+      'Timed out waiting for auto compaction and its answer on $sessionId '
+      '(lifecycle=$lifecycle, answers=${answers.length})',
       timeout,
     );
   }

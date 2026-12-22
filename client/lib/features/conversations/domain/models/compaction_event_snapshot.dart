@@ -130,12 +130,6 @@ class CompactionEventSnapshot extends Equatable {
     (true, EventStatus.cancelled) => 'Auto context compaction cancelled',
   };
 
-  String get detailTriggerLabel => switch (trigger) {
-    CompactionTriggerKind.manual => 'Manual',
-    CompactionTriggerKind.auto => 'Auto',
-    CompactionTriggerKind.overflow => 'Context overflow',
-  };
-
   int? get reclaimedTokens {
     final before = estimatedRequestTokensBefore;
     final after = estimatedRequestTokensAfter;

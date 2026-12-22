@@ -59,7 +59,7 @@ class _CompactionEventTileState extends State<CompactionEventTile> {
               child: Semantics(
                 label: [
                   timelineLabel,
-                  snapshot.detailTriggerLabel,
+                  _triggerLabel(context, snapshot.trigger),
                 ].join(', '),
                 button: true,
                 child: Tooltip(
@@ -115,15 +115,29 @@ class _CompactionEventTileState extends State<CompactionEventTile> {
     );
   }
 
-  /// The cancelled terminal is ARB-owned copy in both locales; the five
-  /// older sibling labels stay the model's English text (recorded follow-up).
+  /// Every timeline state is ARB-owned copy in both locales; the model keeps
+  /// no English label path for the tile.
   String _timelineLabel(BuildContext context, CompactionEventSnapshot snapshot) {
-    if (snapshot.status != EventStatus.cancelled) return snapshot.timelineLabel;
-    final copy = AppLocalizations.of(context);
-    if (copy == null) return snapshot.timelineLabel;
-    return snapshot.trigger.isAutoLike
-        ? copy.autoContextCompactionCancelled
-        : copy.contextCompactionCancelled;
+    final copy = AppLocalizations.of(context)!;
+    return switch ((snapshot.trigger.isAutoLike, snapshot.status)) {
+      (false, EventStatus.running) => copy.contextCompacting,
+      (true, EventStatus.running) => copy.autoContextCompacting,
+      (false, EventStatus.done) => copy.contextCompacted,
+      (true, EventStatus.done) => copy.autoContextCompacted,
+      (false, EventStatus.error) => copy.contextCompactionFailed,
+      (true, EventStatus.error) => copy.autoContextCompactionFailed,
+      (false, EventStatus.cancelled) => copy.contextCompactionCancelled,
+      (true, EventStatus.cancelled) => copy.autoContextCompactionCancelled,
+    };
+  }
+
+  String _triggerLabel(BuildContext context, CompactionTriggerKind trigger) {
+    final copy = AppLocalizations.of(context)!;
+    return switch (trigger) {
+      CompactionTriggerKind.manual => copy.compactionTriggerManual,
+      CompactionTriggerKind.auto => copy.compactionTriggerAuto,
+      CompactionTriggerKind.overflow => copy.compactionTriggerOverflow,
+    };
   }
 
   String _detailText(CompactionEventSnapshot snapshot, [BuildContext? context]) {
