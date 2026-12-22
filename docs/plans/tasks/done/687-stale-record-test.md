@@ -53,9 +53,9 @@ closed run until its deadline") and keeps a 500 ms bounded rescan; the requester
   removed the test fails at 60.9 s (`run did not complete within 60000ms`), with it the test passes.
 
 ### G2 — Verification and delivery
-- [ ] Full supervisor suite green 3 times in a row with durations (see Current status).
-- [ ] Merge the latest local `main`, rerun the affected tests.
-- [ ] Move this file to `docs/plans/tasks/done/` and update `docs/llms.txt`.
+- [x] Full supervisor suite green 3 times in a row with durations (see Current status).
+- [x] Merge the latest local `main`, rerun the affected tests (`single_instance_test.mjs` 5 passed, 2.9 s).
+- [x] Move this file to `docs/plans/tasks/done/` and update `docs/llms.txt`.
 
 ## Acceptance Criteria
 - [x] The deterministic reproduction fails before and passes after the fix.
@@ -69,6 +69,15 @@ closed run until its deadline") and keeps a 500 ms bounded rescan; the requester
 ## Current status
 
 Done. All gates closed on `fix/156-stale-record-test`.
+
+- Deterministic reproduction: fails before (15.2 s acknowledgement deadline), passes after (1.9 s);
+  with only the completion rescan removed it fails at 60.9 s.
+- Bounded load reproduction: 3 of 40 iterations timed out before, 0 of 60 after.
+- Full supervisor suite (15 files, `--test-concurrency=1`), all green: baseline before the change
+  281.8 s / 236 tests and 331.7 s (paired, under the landing-queue load); after the change 308.1 s,
+  419.1 s, 393.9 s, and 299.1 s / 237 tests. The spread is the concurrently running landing queue
+  (load average 4–5), not the change: the only deterministic addition is the new test at 1.9 s, and
+  the four original tests of the file kept their durations (file 0.8 s before, 2.9 s after).
 
 ## Timing
 
