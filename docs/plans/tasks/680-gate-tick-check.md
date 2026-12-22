@@ -52,10 +52,10 @@ line. Older done files stay unchecked history.
 - [x] The test proves: a moved file with an open gate fails naming the file and line; ticking the gate passes; moving the file back passes; modifying an old done file with open gates passes; an item inside a fenced block is not a gate; a newly added done file with an open gate fails.
 
 ### G2 — Registration and documentation
-- [ ] Register the checker and its test in `testQueueDocsGovernanceCommands()`.
-- [ ] Add the step to the `docs-governance` CI job with `BASE_SHA` and `fetch-depth: 0`.
-- [ ] Document the guard in `docs/operations/continuous_integration.md`.
-- [ ] Run the docs governance commands locally.
+- [x] Register the checker and its test in `testQueueDocsGovernanceCommands()`.
+- [x] Add the step to the `docs-governance` CI job with `BASE_SHA` and `fetch-depth: 0`.
+- [x] Document the guard in `docs/operations/continuous_integration.md`.
+- [x] Run the docs governance commands locally.
 
 ### G3 — Delivery
 - [ ] Merge the latest local `main`, rerun the focused tests.

@@ -44,7 +44,9 @@ write() {
 }
 
 commit() { git -C "$repo" add -A && git -C "$repo" commit -q -m "$1"; }
-run() { (cd "$repo" && "$checker" "$@"); }
+# Fixture runs resolve main/origin/main inside their own repository; an
+# inherited CI BASE_SHA points at the real repository's object, not this one.
+run() { (unset BASE_SHA; cd "$repo" && "$checker" "$@"); }
 
 # main keeps an old archived file with an open gate: history, not this branch.
 write docs/plans/tasks/done/100-old.md <<'EOF'

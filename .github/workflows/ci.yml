@@ -1117,12 +1117,22 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v6
+        with:
+          # The archived-gate guard needs the pull-request base commit, like
+          # the classify and history jobs.
+          fetch-depth: 0
       - name: Validate community manifests and skills
         run: ruby scripts/community/validate_governance.rb
       - name: Validate unique active plan numbers
         run: |
           ruby scripts/ci/check_plan_numbers.rb
           scripts/ci/test_plan_numbers.sh
+      - name: Validate closed gates in archived plans
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+        run: |
+          ruby scripts/ci/check_done_gates.rb
+          scripts/ci/test_done_gates.sh
       - name: Validate tracked VS Code configuration
         run: |
           test "$(git ls-files '.vscode/*.json' | sort)" = $'.vscode/extensions.json\n.vscode/launch.json\n.vscode/tasks.json'
