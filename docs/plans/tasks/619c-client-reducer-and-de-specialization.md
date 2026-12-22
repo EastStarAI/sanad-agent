@@ -89,7 +89,7 @@ the expected reason before implementing.
 
 ### G1 — Normalize to EventStatus and remove the parallel lifecycle
 
-- [ ] **Red:** extend
+- [x] **Red:** extend
       `client/test/unit/mappers/compaction_event_mapper_test.dart` and
       `client/test/unit/services/unified_device_mapper_usage_test.dart`: a
       `context_compaction.failed` payload with `operation_status: cancelled`
@@ -97,12 +97,12 @@ the expected reason before implementing.
       payload maps to `EventStatus.error`; a payload without the field is
       unchanged; a reconnect replay merges to one terminal. They fail because
       the mapper still decodes the compaction lifecycle enum.
-- [ ] **Implement:** normalize the legacy fields in the mapper and delete
+- [x] **Implement:** normalize the legacy fields in the mapper and delete
       `CompactionLifecycleState` and its rank from the model and the store,
       using `EventStatus` everywhere.
-- [ ] **Green:** both files pass, plus
+- [x] **Green:** both files pass, plus
       `client/test/unit/models/compaction_event_snapshot_test.dart`.
-- [ ] **Commit:** `refactor(619c): normalize compaction to EventStatus`.
+- [x] **Commit:** `refactor(619c): normalize compaction to EventStatus`.
 
 ### G2 — One terminal guard
 

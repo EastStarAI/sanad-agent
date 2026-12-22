@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:sanad_client/core/theme/app_typography.dart';
+import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/compaction_failure_formatter.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -22,22 +23,27 @@ class _CompactionEventTileState extends State<CompactionEventTile> {
     final colorScheme = Theme.of(context).colorScheme;
     final snapshot = widget.snapshot;
     final indicator = switch (snapshot.status) {
-      CompactionLifecycleStatus.started => SizedBox(
+      EventStatus.running => SizedBox(
         width: kActivityDotsInlineSize,
         height: kActivityDotsInlineSize,
         child: ActivityDotsIndicator(
           color: colorScheme.primary,
         ),
       ),
-      CompactionLifecycleStatus.completed => Icon(
+      EventStatus.done => Icon(
         Icons.check_circle_outline,
         size: 16,
         color: colorScheme.primary,
       ),
-      CompactionLifecycleStatus.failed => Icon(
+      EventStatus.error => Icon(
         Icons.error_outline,
         size: 16,
         color: colorScheme.error,
+      ),
+      EventStatus.cancelled => Icon(
+        Icons.block,
+        size: 16,
+        color: colorScheme.onSurfaceVariant,
       ),
     };
 
@@ -167,7 +173,7 @@ class _CompactionEventTileState extends State<CompactionEventTile> {
         'Context window: ${_formatTokens(snapshot.contextWindowTokens!)} tokens',
       );
     }
-    if (snapshot.status == CompactionLifecycleStatus.failed ||
+    if (snapshot.status == EventStatus.error ||
         snapshot.failureReason != null ||
         snapshot.failureStage != null ||
         snapshot.failureCause != null) {

@@ -3,6 +3,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/core/presentation/activity/activity_dots_indicator.dart';
+import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/compaction_event_tile.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -16,7 +17,7 @@ void main() {
             snapshot: CompactionEventSnapshot(
               sessionId: 'session-1',
               compactionId: 'cmp-1',
-              status: CompactionLifecycleStatus.started,
+              status: EventStatus.running,
               trigger: CompactionTriggerKind.manual,
             ),
           ),
@@ -36,7 +37,7 @@ void main() {
             snapshot: CompactionEventSnapshot(
               sessionId: 'session-1',
               compactionId: 'cmp-2',
-              status: CompactionLifecycleStatus.completed,
+              status: EventStatus.done,
               trigger: CompactionTriggerKind.auto,
             ),
           ),
@@ -60,7 +61,7 @@ void main() {
               snapshot: CompactionEventSnapshot(
                 sessionId: 'session-1',
                 compactionId: 'cmp-wide',
-                status: CompactionLifecycleStatus.completed,
+                status: EventStatus.done,
                 trigger: CompactionTriggerKind.auto,
               ),
             ),
@@ -89,7 +90,7 @@ void main() {
             snapshot: CompactionEventSnapshot(
               sessionId: 'session-1',
               compactionId: 'cmp-confirmed',
-              status: CompactionLifecycleStatus.completed,
+              status: EventStatus.done,
               trigger: CompactionTriggerKind.auto,
               contextWindowTokens: 400000,
               effectiveInputBudgetTokens: 394880,
@@ -137,7 +138,7 @@ void main() {
             snapshot: CompactionEventSnapshot(
               sessionId: 'session-1',
               compactionId: 'cmp-clamp',
-              status: CompactionLifecycleStatus.completed,
+              status: EventStatus.done,
               trigger: CompactionTriggerKind.manual,
               contextWindowTokens: 128000,
               effectiveInputBudgetTokens: 120000,
@@ -179,7 +180,7 @@ void main() {
             snapshot: CompactionEventSnapshot(
               sessionId: 'session-1',
               compactionId: 'cmp-touch-target',
-              status: CompactionLifecycleStatus.failed,
+              status: EventStatus.error,
               trigger: CompactionTriggerKind.overflow,
               failureReason: 'projection_still_over_budget',
             ),
@@ -211,7 +212,7 @@ void main() {
             snapshot: CompactionEventSnapshot(
               sessionId: 'session-1',
               compactionId: 'cmp-details',
-              status: CompactionLifecycleStatus.failed,
+              status: EventStatus.error,
               trigger: CompactionTriggerKind.overflow,
               contextWindowTokens: 100000,
               estimatedRequestTokensBefore: 80000,
@@ -262,7 +263,7 @@ void main() {
               snapshot: CompactionEventSnapshot(
                 sessionId: 'session-1',
                 compactionId: 'cmp-hit-target',
-                status: CompactionLifecycleStatus.completed,
+                status: EventStatus.done,
                 trigger: CompactionTriggerKind.auto,
                 contextWindowTokens: 400000,
               ),
@@ -288,34 +289,34 @@ void main() {
   testWidgets('renders all terminal labels without narrow-layout overflow', (
     tester,
   ) async {
-    final cases = <(CompactionLifecycleStatus, CompactionTriggerKind, String)>[
+    final cases = <(EventStatus, CompactionTriggerKind, String)>[
       (
-        CompactionLifecycleStatus.started,
+        EventStatus.running,
         CompactionTriggerKind.manual,
         'Context compacting',
       ),
       (
-        CompactionLifecycleStatus.started,
+        EventStatus.running,
         CompactionTriggerKind.auto,
         'Auto context compacting',
       ),
       (
-        CompactionLifecycleStatus.completed,
+        EventStatus.done,
         CompactionTriggerKind.manual,
         'Context compacted',
       ),
       (
-        CompactionLifecycleStatus.completed,
+        EventStatus.done,
         CompactionTriggerKind.auto,
         'Auto context compacted',
       ),
       (
-        CompactionLifecycleStatus.failed,
+        EventStatus.error,
         CompactionTriggerKind.manual,
         'Context compaction failed',
       ),
       (
-        CompactionLifecycleStatus.failed,
+        EventStatus.error,
         CompactionTriggerKind.overflow,
         'Auto context compaction failed',
       ),
@@ -345,7 +346,7 @@ void main() {
       await tester.pump();
       expect(find.text(label), findsOneWidget);
       expect(tester.takeException(), isNull);
-      if (status != CompactionLifecycleStatus.started) {
+      if (status != EventStatus.running) {
         expect(find.byType(CircularProgressIndicator), findsNothing);
       }
     }
@@ -365,7 +366,7 @@ void main() {
                   snapshot: CompactionEventSnapshot(
                     sessionId: 'session-1',
                     compactionId: 'cmp-large-text',
-                    status: CompactionLifecycleStatus.failed,
+                    status: EventStatus.error,
                     trigger: CompactionTriggerKind.overflow,
                   ),
                 ),
@@ -394,7 +395,7 @@ void main() {
             snapshot: const CompactionEventSnapshot(
               sessionId: 'session-1',
               compactionId: 'cmp-thinking-unsupported',
-              status: CompactionLifecycleStatus.failed,
+              status: EventStatus.error,
               trigger: CompactionTriggerKind.manual,
               failureStage: 'preparation',
               failureCause: 'thinking_capability_unsupported',
@@ -426,7 +427,7 @@ void main() {
             snapshot: const CompactionEventSnapshot(
               sessionId: 'session-1',
               compactionId: 'cmp-timeout',
-              status: CompactionLifecycleStatus.failed,
+              status: EventStatus.error,
               trigger: CompactionTriggerKind.auto,
               failureStage: 'provider',
               failureCause: 'timeout',
@@ -463,7 +464,7 @@ void main() {
                 snapshot: CompactionEventSnapshot(
                   sessionId: 'session-1',
                   compactionId: 'cmp-ar',
-                  status: CompactionLifecycleStatus.failed,
+                  status: EventStatus.error,
                   trigger: CompactionTriggerKind.manual,
                   failureStage: 'preparation',
                   failureCause: 'thinking_capability_unsupported',

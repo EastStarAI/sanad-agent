@@ -1,17 +1,6 @@
 import 'package:equatable/equatable.dart';
 
-enum CompactionLifecycleStatus {
-  started,
-  completed,
-  failed;
-
-  static CompactionLifecycleStatus fromWire(Object? value) => switch (value?.toString()) {
-    'started' => CompactionLifecycleStatus.started,
-    'completed' => CompactionLifecycleStatus.completed,
-    'failed' => CompactionLifecycleStatus.failed,
-    final other => throw FormatException('Unknown compaction status: $other'),
-  };
-}
+import 'canonical_event.dart';
 
 enum CompactionTriggerKind {
   manual,
@@ -31,7 +20,7 @@ enum CompactionTriggerKind {
 class CompactionEventSnapshot extends Equatable {
   final String sessionId;
   final String compactionId;
-  final CompactionLifecycleStatus status;
+  final EventStatus status;
   final CompactionTriggerKind trigger;
   final String? failureReason;
   final String? failureStage;
@@ -72,7 +61,6 @@ class CompactionEventSnapshot extends Equatable {
   factory CompactionEventSnapshot.fromJson(
     Map<String, dynamic> json, {
     String? expectedSessionId,
-    CompactionLifecycleStatus? expectedStatus,
   }) {
     final sessionId = _requiredString(json['session_id'], 'session_id');
     if (expectedSessionId != null && sessionId != expectedSessionId) {
@@ -81,12 +69,7 @@ class CompactionEventSnapshot extends Equatable {
       );
     }
     final compactionId = _requiredString(json['compaction_id'], 'compaction_id');
-    final status = CompactionLifecycleStatus.fromWire(json['status']);
-    if (expectedStatus != null && status != expectedStatus) {
-      throw FormatException(
-        'Compaction snapshot status $status does not match $expectedStatus.',
-      );
-    }
+    final status = _normalizeStatus(json);
     return CompactionEventSnapshot(
       sessionId: sessionId,
       compactionId: compactionId,
@@ -119,13 +102,32 @@ class CompactionEventSnapshot extends Equatable {
 
   String get logicalEventId => 'compaction_$compactionId';
 
+  /// Normalizes the legacy lifecycle fields to the shared [EventStatus].
+  ///
+  /// The Agent keeps the legacy `status` (`started|completed|failed`) so an old
+  /// Client stays correct, and adds `operation_status: cancelled` when a
+  /// failure is really a cancellation. Unknown additive values are ignored.
+  static EventStatus _normalizeStatus(Map<String, dynamic> json) {
+    if (json['operation_status']?.toString() == 'cancelled') {
+      return EventStatus.cancelled;
+    }
+    return switch (json['status']?.toString()) {
+      'started' => EventStatus.running,
+      'completed' => EventStatus.done,
+      'failed' => EventStatus.error,
+      final other => throw FormatException('Unknown compaction status: $other'),
+    };
+  }
+
   String get timelineLabel => switch ((trigger.isAutoLike, status)) {
-    (false, CompactionLifecycleStatus.started) => 'Context compacting',
-    (true, CompactionLifecycleStatus.started) => 'Auto context compacting',
-    (false, CompactionLifecycleStatus.completed) => 'Context compacted',
-    (true, CompactionLifecycleStatus.completed) => 'Auto context compacted',
-    (false, CompactionLifecycleStatus.failed) => 'Context compaction failed',
-    (true, CompactionLifecycleStatus.failed) => 'Auto context compaction failed',
+    (false, EventStatus.running) => 'Context compacting',
+    (true, EventStatus.running) => 'Auto context compacting',
+    (false, EventStatus.done) => 'Context compacted',
+    (true, EventStatus.done) => 'Auto context compacted',
+    (false, EventStatus.error) => 'Context compaction failed',
+    (true, EventStatus.error) => 'Auto context compaction failed',
+    (false, EventStatus.cancelled) => 'Context compaction cancelled',
+    (true, EventStatus.cancelled) => 'Auto context compaction cancelled',
   };
 
   String get detailTriggerLabel => switch (trigger) {

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/compaction_failure_formatter.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -419,7 +420,7 @@ void main() {
       const snapshot = CompactionEventSnapshot(
         sessionId: 'session-1',
         compactionId: 'cmp-1',
-        status: CompactionLifecycleStatus.failed,
+        status: EventStatus.error,
         trigger: CompactionTriggerKind.manual,
         failureStage: 'provider',
         failureCause: 'timeout',
