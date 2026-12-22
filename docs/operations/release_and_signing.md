@@ -728,9 +728,11 @@ signature and reads its badging, and requires the bundle's signer certificate to
 match the APK's. The bundle carries no readable manifest without bundletool, so
 the version identity comes from the universal APK Gradle signs in the same
 invocation, and the certificate comparison carries that provenance onto the
-bundle; Play proves the `versionCode` once more from the upload response. Both
-`client/release/android/build_signed_aab.sh` and the lane's reuse step call this
-script, and the build script runs it twice: `--preflight` before Gradle so a
+bundle; Play proves the `versionCode` once more from the upload response.
+`.github/workflows/release.yml`'s `client-android` job,
+`client/release/android/build_signed_aab.sh`, and the lane's reuse step all call
+this script (no workflow invokes `apksigner` directly), and the build script runs
+it twice: `--preflight` before Gradle so a
 wrong package never costs a build, and the full proof afterwards. The proof reads
 the newest stable Android `build-tools` and never a preview directory, and it
 accepts either certificate digest shape `apksigner` emits for one key

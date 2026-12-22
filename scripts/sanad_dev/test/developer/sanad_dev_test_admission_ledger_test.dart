@@ -144,22 +144,25 @@ void main() {
   });
 
   test(
-    'a group-less reservation is reclaimed only when stale and orphaned',
+    'a group-less reservation is reclaimed only on confirmed owner exit',
     () async {
       final base = DateTime.now();
-      final admission = admissionLedger(root, now: () => base);
-      await admission.admit(
-        runId: 'no-group',
-        kind: 'runner',
-        proposals: const [admissionProposal],
-      );
-
       Future<List<String>> attempt(
         String runId, {
         required TestAdmissionProcessState ownerState,
         required Duration later,
       }) async {
-        final next = admissionLedger(root,
+        // One ledger per case: a reclaim in an earlier case must not decide a
+        // later one.
+        final caseRoot = Directory(p.join(root.path, runId))..createSync();
+        final seed = admissionLedger(caseRoot, now: () => base);
+        await seed.admit(
+          runId: 'no-group',
+          kind: 'runner',
+          proposals: const [admissionProposal],
+        );
+        final next = admissionLedger(
+          caseRoot,
           now: () => base.add(later),
           probe: (target, {group = false}) => ownerState,
         );
@@ -173,18 +176,27 @@ void main() {
         return ids;
       }
 
+      // Owner exit is enough, even before the old stale TTL.
       expect(
         await attempt(
           'fresh',
           ownerState: TestAdmissionProcessState.gone,
           later: const Duration(minutes: 1),
         ),
-        contains('no-group'),
+        isNot(contains('no-group')),
       );
       expect(
         await attempt(
           'owner-alive',
           ownerState: TestAdmissionProcessState.alive,
+          later: const Duration(hours: 2),
+        ),
+        contains('no-group'),
+      );
+      expect(
+        await attempt(
+          'owner-ambiguous',
+          ownerState: TestAdmissionProcessState.ambiguous,
           later: const Duration(hours: 2),
         ),
         contains('no-group'),
@@ -197,6 +209,125 @@ void main() {
         ),
         isNot(contains('no-group')),
       );
+    },
+  );
+
+  test('a killed owner without a group frees the next level-2 run', () async {
+    final ledgerRoot = TestAdmissionLedgerRoot(root.path);
+    final probe = p.join(
+      Directory.current.path,
+      'test',
+      'support',
+      'test_admission_ledger_probe.dart',
+    );
+    final killed = await Process.start(Platform.resolvedExecutable, [
+      probe,
+      'admit',
+      '--root',
+      ledgerRoot.directory,
+      '--run',
+      'killed-owner',
+      '--kind',
+      'runner',
+      '--cores',
+      '10',
+      '--cost-cores',
+      '1',
+      '--cost-memory',
+      '$admissionGib',
+      '--pressure',
+      '2',
+      '--hold',
+      '5000',
+    ], workingDirectory: Directory.current.path);
+    final killedOutput = killed.stdout.transform(utf8.decoder).join();
+    final admission = admissionLedger(
+      root,
+      pressure: 2,
+      probe: probeTestAdmissionProcess,
+      retry: const TestAdmissionRetry(
+        attempts: 3,
+        delay: Duration(milliseconds: 50),
+      ),
+    );
+    final deadline = DateTime.now().add(const Duration(seconds: 60));
+    while (!(await reservationIds(admission)).contains('killed-owner')) {
+      if (DateTime.now().isAfter(deadline)) fail('the probe never reserved');
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+    }
+    killed.kill(ProcessSignal.sigkill);
+    await killed.exitCode;
+    await killedOutput;
+
+    // The next request reclaims the killed owner's slot without a TTL delay.
+    final next = await admission.admit(
+      runId: 'next',
+      kind: 'probe',
+      proposals: const [admissionProposal],
+    );
+    expect(next.admitted, isTrue, reason: '${next.waitReason}');
+    expect(await reservationIds(admission), isNot(contains('killed-owner')));
+    await next.lease!.release();
+  });
+
+  test(
+    'a level-2 race between two processes admits one, then the waiter',
+    () async {
+      final ledgerRoot = TestAdmissionLedgerRoot(root.path);
+      final probe = p.join(
+        Directory.current.path,
+        'test',
+        'support',
+        'test_admission_ledger_probe.dart',
+      );
+      final startAt = DateTime.now()
+          .add(const Duration(milliseconds: 800))
+          .millisecondsSinceEpoch;
+      Future<Map<String, dynamic>> run(String id) async {
+        final process = await Process.start(Platform.resolvedExecutable, [
+          probe,
+          'admit',
+          '--root',
+          ledgerRoot.directory,
+          '--run',
+          id,
+          '--kind',
+          'runner',
+          '--cores',
+          '10',
+          '--cost-cores',
+          '1',
+          '--cost-memory',
+          '$admissionGib',
+          '--pressure',
+          '2',
+          '--attempts',
+          '40',
+          '--delay',
+          '50',
+          '--hold',
+          '800',
+          '--start-at',
+          '$startAt',
+        ], workingDirectory: Directory.current.path);
+        final output = await process.stdout.transform(utf8.decoder).join();
+        await process.exitCode;
+        return jsonDecode(output.trim().split('\n').last)
+            as Map<String, dynamic>;
+      }
+
+      final results = await Future.wait([run('race-a'), run('race-b')]);
+      final later = (results[0]['ts_grant'] as int) >
+              (results[1]['ts_grant'] as int)
+          ? results[0]
+          : results[1];
+      for (final result in results) {
+        expect(result['admitted'], isTrue, reason: '${result['wait']}');
+        // Each grant saw only its own charge: never two runs at once.
+        expect(result['outstanding_cores'], 1);
+      }
+      // The loser waited inside its one request and was admitted after.
+      expect(later['attempts'] as int, greaterThan(1));
     },
   );
 
@@ -350,6 +481,47 @@ void main() {
       expect(await file.readAsString(), futureVersion);
     },
   );
+
+  test('level 2 pressure admits one run at a time from the ledger', () async {
+    final admission = admissionLedger(root, pressure: 2);
+
+    // Two requests at the same instant: the lock and the durable reservation
+    // leave exactly one admitted.
+    final racing = await Future.wait([
+      admission.admit(
+        runId: 'race-a',
+        kind: 'probe',
+        proposals: const [admissionProposal],
+      ),
+      admission.admit(
+        runId: 'race-b',
+        kind: 'probe',
+        proposals: const [admissionProposal],
+      ),
+    ]);
+    final granted = racing.where((outcome) => outcome.admitted).toList();
+    expect(granted, hasLength(1));
+    final waiting = racing.firstWhere((outcome) => !outcome.admitted);
+    expect(waiting.waitReason, contains('memory-pressure-2'));
+    expect(waiting.waitReason, contains('one run at a time'));
+
+    // The second starts only after the first ends.
+    final held = granted.single.lease!;
+    final blocked = await admission.admit(
+      runId: 'blocked',
+      kind: 'probe',
+      proposals: const [admissionProposal],
+    );
+    expect(blocked.admitted, isFalse);
+    await held.release();
+    final next = await admission.admit(
+      runId: 'blocked',
+      kind: 'probe',
+      proposals: const [admissionProposal],
+    );
+    expect(next.admitted, isTrue);
+    await next.lease!.release();
+  });
 
   test('concurrent processes never hold more than the budget', () async {
     final ledgerRoot = TestAdmissionLedgerRoot(root.path);
