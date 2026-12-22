@@ -33,7 +33,7 @@ this page owns the verification evidence.
 | Scenario | Evidence |
 | --- | --- |
 | Lane selection matches CI classification (agent, client, docs, sanad-dev, native-stt, `all` trigger, unmatched fallback, release-only selects docs governance); missing manifest fails closed to every lane | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
-| The sanad-dev lane runs the whole package suite through the sharded path: a changed test outside the declared list runs, an unchanged non-declared file runs, a deleted declared file is skipped, and an empty declared list still runs the suite | `scripts/sanad_dev/test/developer/sanad_dev_test_sanad_dev_lane_selection_test.dart`, `scripts/sanad_dev/test/support/test_queue_sanad_dev_lane_probe.dart` |
+| The sanad-dev lane runs the whole package suite through the sharded path: a newly added test and an unchanged non-declared file run, a deleted entry is skipped, and an empty declared list still runs the whole suite, including the separate isolated pass at concurrency 1 | `scripts/sanad_dev/test/developer/sanad_dev_test_sanad_dev_lane_selection_test.dart`, `scripts/sanad_dev/test/support/test_queue_sanad_dev_lane_probe.dart` |
 | Declared test entries exclude provisioning tools; client web predicate is scoped; docs governance includes offline release/fork checks | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
 | Changed files come from a temp Git repository diff | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
 | Admission applies the reserve formula and cost table: idle 10-core/16 GiB with 12 GiB available grants four 2 GiB workers, 4 GiB after reserve grants two, and below reserve or unknown readings deny with a wait reason | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
@@ -235,7 +235,7 @@ the runner-side cutover evidence. Owner:
 `scripts/sanad_dev/lib/src/developer/developer_test_runner_holder.dart` and
 `scripts/sanad_dev/lib/src/developer/developer_test_runner_state.dart`; the
 focused suite is
-`scripts/sanad_dev/test/developer/sanad_dev_test_runner_test.dart`.
+`scripts/sanad_dev/test/developer/sanad_dev_test_runner_holder_probes_test.dart`.
 
 - A subprocess holder cannot receive an in-process fake reading, so tests
   inject capacity with `SANAD_DEV_TEST_RUNNER_CAPACITY`
@@ -363,7 +363,7 @@ the isolation evidence behind parallel file shards and the executor seam.
 - The exact input set matters: a first attempt that omitted `docs/` failed one
   brand-asset test that reads `../docs/assets/...` from `client/`. The tested
   input set includes every path a subset reads outside its package.
-- Executor seam: `scripts/sanad_dev/test/developer/sanad_dev_test_queue_performance_test.dart`
+- Executor seam: `scripts/sanad_dev/test/developer/sanad_dev_test_shard_executor_test.dart`
   proves overlap up to the cap, a hard fan-out cap, plan-order aggregation after
   out-of-order completion, full drain after a failure, empty-partition
   skipping with exact coverage, deterministic failure/flake aggregation, and

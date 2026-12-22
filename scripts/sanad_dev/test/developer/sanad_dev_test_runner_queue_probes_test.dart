@@ -8,6 +8,7 @@ import 'package:sanad_dev/src/infrastructure/test_queue_lock.dart';
 import 'package:test/test.dart';
 
 import '../support/test_runner_fixture.dart';
+import '../support/test_runner_probe_observations.dart';
 
 void main() {
   group('shared test runner process probes', () {
@@ -21,11 +22,11 @@ void main() {
       repo = fixture.workspace.path;
       agentDir = p.join(repo, 'agent');
       clientDir = p.join(repo, 'client');
-      await _git(repo, ['init']);
-      await _git(repo, ['config', 'user.name', 'Test']);
-      await _git(repo, ['config', 'user.email', 'test@example.com']);
-      await _git(repo, ['add', '.']);
-      await _git(repo, ['commit', '-m', 'base']);
+      await runRunnerProbeGit(repo, ['init']);
+      await runRunnerProbeGit(repo, ['config', 'user.name', 'Test']);
+      await runRunnerProbeGit(repo, ['config', 'user.email', 'test@example.com']);
+      await runRunnerProbeGit(repo, ['add', '.']);
+      await runRunnerProbeGit(repo, ['commit', '-m', 'base']);
     });
 
     tearDown(() => fixture.tearDown());
@@ -98,7 +99,7 @@ void main() {
 
     test('one Client file is charged one worker and forwards its argv',
         () async {
-      await _writeSettings(fixture.stateRoot, {'queue': 'on', 'limit': 2});
+      await writeRunnerProbeSettings(fixture.stateRoot, {'queue': 'on', 'limit': 2});
       final testFile = File(p.join(clientDir, 'test', 'a_test.dart'))
         ..createSync(recursive: true);
       await testFile.writeAsString('');
@@ -128,14 +129,14 @@ exit 0
 
       final one = await reserve(['test/a_test.dart']);
       expect(one['cores'], 2);
-      expect(one['memory_bytes'], 2 * _gib);
+      expect(one['memory_bytes'], 2 * runnerProbeGib);
       final call = (await fixture.calls()).single;
       expect(call, contains('test/a_test.dart'));
       expect(call, isNot(contains('concurrency')));
 
       final suite = await reserve(['test/a_test.dart', 'test/b_test.dart']);
       expect(suite['cores'], 4);
-      expect(suite['memory_bytes'], 4 * _gib);
+      expect(suite['memory_bytes'], 4 * runnerProbeGib);
 
       await File(p.join(clientDir, '--fake_test.dart')).writeAsString('');
       final flag = await reserve(['--fake_test.dart']);
@@ -189,7 +190,7 @@ exit 3
       await fixture.fakeTestScript.writeAsString(
         '#!/bin/sh\nsleep 4\nexit 0\n',
       );
-      await _writeSettings(fixture.stateRoot, {'queue': 'on', 'limit': 1});
+      await writeRunnerProbeSettings(fixture.stateRoot, {'queue': 'on', 'limit': 1});
 
       final runFuture = _startSlowRun(fixture, agentDir);
       await _waitForSlotHeld(fixture.stateRoot);
@@ -221,7 +222,7 @@ exit 3
 
     test('settings race a held admission lock and mutate only after it '
         'commits the slot', () async {
-      await _writeSettings(fixture.stateRoot, {'queue': 'on', 'limit': 1});
+      await writeRunnerProbeSettings(fixture.stateRoot, {'queue': 'on', 'limit': 1});
       final holder = await Process.start(
         fixture.dartExecutable,
         [
@@ -327,7 +328,7 @@ while [ ! -f "${releaseDir.path}/\$\$" ]; do sleep 0.05; done
 printf 'end %s %s\\n' "\$SANAD_TEST_BARRIER_ID" "\$\$" >> "${events.path}"
 exit 0
 ''');
-      await _writeSettings(fixture.stateRoot, {'queue': 'on', 'limit': 2});
+      await writeRunnerProbeSettings(fixture.stateRoot, {'queue': 'on', 'limit': 2});
       // Disjoint package roots: admission, not path serialization, is what
       // this test observes.
       final callers = [
@@ -345,14 +346,14 @@ exit 0
           ),
         );
       }
-      await _waitForEventCount(events, 'start', 2);
+      await waitForRunnerProbeEventCount(events, 'start', 2);
       await Future<void>.delayed(const Duration(milliseconds: 700));
-      expect(await _eventLines(events, 'start'), hasLength(2));
+      expect(await runnerProbeEventLines(events, 'start'), hasLength(2));
       final startedPids = await _eventPids(events, 'start');
       for (final pid in startedPids.take(1)) {
         await File(p.join(releaseDir.path, '$pid')).writeAsString('go\n');
       }
-      await _waitForEventCount(events, 'start', 3);
+      await waitForRunnerProbeEventCount(events, 'start', 3);
       for (final pid in await _eventPids(events, 'start')) {
         await File(p.join(releaseDir.path, '$pid')).writeAsString('go\n');
       }
@@ -362,8 +363,8 @@ exit 0
       }
       expect(results.map((result) => result.stdout),
           anyElement(contains('waiting for a slot')));
-      final starts = await _eventLines(events, 'start');
-      final ends = await _eventLines(events, 'end');
+      final starts = await runnerProbeEventLines(events, 'start');
+      final ends = await runnerProbeEventLines(events, 'end');
       expect(starts, hasLength(3));
       expect(ends, hasLength(3));
       final concurrent = <String>{};
@@ -398,7 +399,7 @@ while [ ! -f "${releaseDir.path}/\$\$" ]; do sleep 0.05; done
 printf 'end %s %s\\n' "\$SANAD_TEST_BARRIER_ID" "\$\$" >> "${events.path}"
 exit 0
 ''');
-      await _writeSettings(fixture.stateRoot, {'queue': 'on', 'limit': 3});
+      await writeRunnerProbeSettings(fixture.stateRoot, {'queue': 'on', 'limit': 3});
       final callers = [
         agentDir,
         p.join(repo, 'shared', 'widgets'),
@@ -417,10 +418,10 @@ exit 0
           ),
         );
       }
-      await _waitForEventCount(events, 'start', 1);
+      await waitForRunnerProbeEventCount(events, 'start', 1);
       await Future<void>.delayed(const Duration(milliseconds: 700));
       expect(
-        await _eventLines(events, 'start'),
+        await runnerProbeEventLines(events, 'start'),
         hasLength(1),
         reason: 'one core admits exactly one workload even with limit 3',
       );
@@ -428,7 +429,7 @@ exit 0
         for (final pid in await _eventPids(events, 'start')) {
           await File(p.join(releaseDir.path, '$pid')).writeAsString('go\n');
         }
-        await _waitForEventCount(events, 'start', admitted + 1);
+        await waitForRunnerProbeEventCount(events, 'start', admitted + 1);
       }
       for (final pid in await _eventPids(events, 'start')) {
         await File(p.join(releaseDir.path, '$pid')).writeAsString('go\n');
@@ -437,7 +438,7 @@ exit 0
         final result = await run;
         expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
       }
-      expect(await _eventLines(events, 'end'), hasLength(callers.length));
+      expect(await runnerProbeEventLines(events, 'end'), hasLength(callers.length));
       final recordLines = await File(
         p.join(fixture.stateRoot, 'runs.jsonl'),
       ).readAsLines();
@@ -455,7 +456,7 @@ while [ ! -f "${releaseDir.path}/\$\$" ]; do sleep 0.05; done
 printf 'end %s %s\\n' "\$SANAD_TEST_BARRIER_ID" "\$\$" >> "${events.path}"
 exit 0
 ''');
-      await _writeSettings(fixture.stateRoot, {'queue': 'on', 'limit': 2});
+      await writeRunnerProbeSettings(fixture.stateRoot, {'queue': 'on', 'limit': 2});
       final callers = [
         agentDir,
         p.join(repo, 'shared', 'widgets'),
@@ -474,16 +475,16 @@ exit 0
           ),
         );
       }
-      await _waitForEventCount(events, 'start', 2);
+      await waitForRunnerProbeEventCount(events, 'start', 2);
       await Future<void>.delayed(const Duration(milliseconds: 700));
       expect(
-        await _eventLines(events, 'start'),
+        await runnerProbeEventLines(events, 'start'),
         hasLength(2),
         reason: 'the stored limit, not the four-run budget, caps this run',
       );
       final firstPid = (await _eventPids(events, 'start')).first;
       await File(p.join(releaseDir.path, firstPid)).writeAsString('go\n');
-      await _waitForEventCount(events, 'start', 3);
+      await waitForRunnerProbeEventCount(events, 'start', 3);
       for (final pid in await _eventPids(events, 'start')) {
         await File(p.join(releaseDir.path, pid)).writeAsString('go\n');
       }
@@ -491,7 +492,7 @@ exit 0
         final result = await run;
         expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
       }
-      expect(await _eventLines(events, 'end'), hasLength(callers.length));
+      expect(await runnerProbeEventLines(events, 'end'), hasLength(callers.length));
     });
 
   });
@@ -524,43 +525,7 @@ Future<bool> _processHasOpenFile(int pid, String path) async {
   return false;
 }
 
-Future<void> _writeSettings(String stateRoot, Map<String, Object> value) async {
-  await Directory(stateRoot).create(recursive: true);
-  await File(
-    p.join(stateRoot, 'settings.json'),
-  ).writeAsString('${jsonEncode(value)}\n');
-}
-
-Future<List<String>> _eventLines(File events, String kind) async {
-  if (!await events.exists()) return const [];
-  return events
-      .readAsLinesSync()
-      .where((line) => line.startsWith('$kind '))
-      .toList();
-}
-
 Future<List<String>> _eventPids(File events, String kind) async {
-  final lines = await _eventLines(events, kind);
+  final lines = await runnerProbeEventLines(events, kind);
   return lines.map((line) => line.split(' ').last).toList();
 }
-
-Future<void> _waitForEventCount(File events, String kind, int count) async {
-  final deadline = DateTime.now().add(const Duration(seconds: 27));
-  while (DateTime.now().isBefore(deadline)) {
-    if ((await _eventLines(events, kind)).length >= count) return;
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-  }
-  throw StateError('timed out waiting for $count $kind events');
-}
-
-Future<void> _git(String cwd, List<String> args) async {
-  final result = await Process.run('git', ['-C', cwd, ...args]);
-  if (result.exitCode != 0) {
-    throw StateError('git ${args.join(' ')} failed: ${result.stderr}');
-  }
-}
-
-const int _gib = 1024 * 1024 * 1024;
-
-/// The same ledger the CLI resolves from the fixture HOME, read in-process.
-

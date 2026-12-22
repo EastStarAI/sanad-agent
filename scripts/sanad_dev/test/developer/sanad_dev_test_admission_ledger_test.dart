@@ -25,7 +25,7 @@ void main() {
   });
   test('a reservation is reclaimed only on a confirmed absent group', () async {
     var groupState = TestAdmissionProcessState.alive;
-    final admission = admissionLedger(root, 
+    final admission = admissionLedger(root,
       probe: (target, {group = false}) =>
           group ? groupState : TestAdmissionProcessState.alive,
     );
@@ -62,7 +62,7 @@ void main() {
     'a marker-bearing reservation is reclaimed only when the marked work is gone',
     () async {
       var escaped = TestAdmissionProcessState.alive;
-      final admission = admissionLedger(root, 
+      final admission = admissionLedger(root,
         probe: (target, {group = false}) => group
             ? TestAdmissionProcessState.gone
             : TestAdmissionProcessState.alive,
@@ -106,7 +106,7 @@ void main() {
   test('a throwing probe or marker scan never frees a reservation', () async {
     var groupThrows = true;
     var escapedThrows = true;
-    final admission = admissionLedger(root, 
+    final admission = admissionLedger(root,
       probe: (target, {group = false}) {
         if (group && groupThrows) throw StateError('group probe failed');
         return TestAdmissionProcessState.gone;
@@ -159,7 +159,7 @@ void main() {
         required TestAdmissionProcessState ownerState,
         required Duration later,
       }) async {
-        final next = admissionLedger(root, 
+        final next = admissionLedger(root,
           now: () => base.add(later),
           probe: (target, {group = false}) => ownerState,
         );
@@ -263,7 +263,7 @@ void main() {
         ],
       ).toJsonString(),
     );
-    final outcome = await admissionLedger(root, 
+    final outcome = await admissionLedger(root,
       costCores: 9,
     ).admit(runId: 'runner', kind: 'runner', proposals: const [admissionProposal]);
     expect(outcome.admitted, isTrue);

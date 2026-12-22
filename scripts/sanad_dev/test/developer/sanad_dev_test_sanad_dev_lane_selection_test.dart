@@ -36,8 +36,8 @@ Future<void> _deleteSanadDevLaneFixture(_SanadDevLaneFixture fixture) async {
 }
 
 /// One candidate checkout for the sanad-dev lane: a declared test, a declared
-/// test the branch deletes, a changed test outside the declared list, an
-/// unchanged test, one shared/auth_lock test, and a fake `fvm` that records
+/// test the branch deletes, a newly added test outside the declared list, an
+/// unchanged test, an isolated test, one shared/auth_lock test, and a fake `fvm` that records
 /// its working directory plus arguments.
 Future<_SanadDevLaneFixture> _createSanadDevLaneFixture({
   String laneInputs = _sanadDevLaneInputs,
@@ -67,8 +67,12 @@ Future<_SanadDevLaneFixture> _createSanadDevLaneFixture({
 
   await writeTest('test/cli/declared_test.dart', '// declared\n');
   await writeTest('test/cli/deleted_test.dart', '// deleted on the branch\n');
-  await writeTest('test/developer/broken_test.dart', '// broken v1\n');
   await writeTest('test/developer/unchanged_test.dart', '// unchanged\n');
+  await writeTest(
+    'test/developer/isolated_test.dart',
+    '// Directory.current'
+        " = 'isolated';\n",
+  );
   final authTest = File(
     p.join(
       candidate.path,
@@ -152,7 +156,10 @@ exit 0
   await git(['add', '-A']);
   await git(['commit', '-qm', 'base']);
   final baseSha = await git(['rev-parse', 'HEAD']);
-  await writeTest('test/developer/broken_test.dart', '// broken v2\n');
+  await writeTest(
+    'test/developer/broken_test.dart',
+    '// added on the branch\n',
+  );
   await File(
     p.join(
       candidate.path,
@@ -213,8 +220,9 @@ Future<Map<String, dynamic>> _runSanadDevLaneProbe(
 /// Test files the sanad-dev lane passed to `dart test`, in invocation order.
 List<String> _sanadDevTestFiles(Map<String, dynamic> result) {
   final files = <String>[];
-  for (final line
-      in (result['invocations'] as List).map((line) => line.toString())) {
+  for (final line in (result['invocations'] as List).map(
+    (line) => line.toString(),
+  )) {
     final separator = line.indexOf('|');
     if (separator < 0) continue;
     final cwd = line.substring(0, separator);
@@ -228,28 +236,30 @@ List<String> _sanadDevTestFiles(Map<String, dynamic> result) {
   return files;
 }
 
-
 void main() {
-  test('sanad-dev lane runs a changed test outside the declared list', () async {
-    final fixture = await _createSanadDevLaneFixture();
-    addTearDown(() => _deleteSanadDevLaneFixture(fixture));
-    final result = await _runSanadDevLaneProbe(fixture);
-    expect(
-      result['passed'],
-      isTrue,
-      reason: (result['logs'] as List).join('\n'),
-    );
-    final files = _sanadDevTestFiles(result);
-    expect(
-      files,
-      containsAll([
-        'test/cli/declared_test.dart',
-        'test/developer/broken_test.dart',
-      ]),
-    );
-    expect(files, contains('test/developer/unchanged_test.dart'));
-    expect(files, isNot(contains('test/cli/deleted_test.dart')));
-  });
+  test(
+    'sanad-dev lane runs a changed test outside the declared list',
+    () async {
+      final fixture = await _createSanadDevLaneFixture();
+      addTearDown(() => _deleteSanadDevLaneFixture(fixture));
+      final result = await _runSanadDevLaneProbe(fixture);
+      expect(
+        result['passed'],
+        isTrue,
+        reason: (result['logs'] as List).join('\n'),
+      );
+      final files = _sanadDevTestFiles(result);
+      expect(
+        files,
+        containsAll([
+          'test/cli/declared_test.dart',
+          'test/developer/broken_test.dart',
+        ]),
+      );
+      expect(files, contains('test/developer/unchanged_test.dart'));
+      expect(files, isNot(contains('test/cli/deleted_test.dart')));
+    },
+  );
 
   test(
     'sanad-dev lane rejects a broken test changed outside the declared list',
@@ -268,39 +278,34 @@ void main() {
     },
   );
 
-  test('sanad-dev lane runs changed tests when the declared list is empty',
-      () async {
-    final fixture = await _createSanadDevLaneFixture(laneInputs: '');
-    addTearDown(() => _deleteSanadDevLaneFixture(fixture));
-    final result = await _runSanadDevLaneProbe(fixture);
-    expect(
-      result['passed'],
-      isTrue,
-      reason: (result['logs'] as List).join('\n'),
-    );
-    expect(
-      _sanadDevTestFiles(result),
-      contains('test/developer/broken_test.dart'),
-    );
-  });
-
-  test('sanad-dev lane runs the whole package suite, not only the selection',
-      () async {
-    final fixture = await _createSanadDevLaneFixture();
-    addTearDown(() => _deleteSanadDevLaneFixture(fixture));
-    final result = await _runSanadDevLaneProbe(fixture);
-    expect(
-      result['passed'],
-      isTrue,
-      reason: (result['logs'] as List).join('\n'),
-    );
-    expect(
-      _sanadDevTestFiles(result),
-      containsAll([
-        'test/cli/declared_test.dart',
-        'test/developer/broken_test.dart',
-        'test/developer/unchanged_test.dart',
-      ]),
-    );
-  });
+  test(
+    'sanad-dev lane runs changed tests when the declared list is empty',
+    () async {
+      final fixture = await _createSanadDevLaneFixture(laneInputs: '');
+      addTearDown(() => _deleteSanadDevLaneFixture(fixture));
+      final result = await _runSanadDevLaneProbe(fixture);
+      expect(
+        result['passed'],
+        isTrue,
+        reason: (result['logs'] as List).join('\n'),
+      );
+      expect(
+        _sanadDevTestFiles(result),
+        unorderedEquals([
+          'test/cli/declared_test.dart',
+          'test/developer/broken_test.dart',
+          'test/developer/unchanged_test.dart',
+          'test/developer/isolated_test.dart',
+        ]),
+      );
+      final isolatedCalls = (result['invocations'] as List)
+          .cast<String>()
+          .where((line) => line.contains('test/developer/isolated_test.dart'));
+      expect(isolatedCalls, [
+        matches(
+          r'\|dart test test/developer/isolated_test\.dart --concurrency 1 --file-reporter ',
+        ),
+      ]);
+    },
+  );
 }

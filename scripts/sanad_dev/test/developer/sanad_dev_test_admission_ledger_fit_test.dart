@@ -199,7 +199,7 @@ void main() {
         ],
       ).toJsonString(),
     );
-    final big = await admissionLedger(root, 
+    final big = await admissionLedger(root,
       costCores: 4,
     ).admit(runId: 'big-runner', kind: 'runner', proposals: const [admissionProposal]);
     expect(big.admitted, isFalse);
@@ -316,7 +316,7 @@ void main() {
       late final TestAdmissionLedgerLease held;
       final runnerAdmitted = <bool>[];
       var round = 1;
-      final queue = admissionLedger(root, 
+      final queue = admissionLedger(root,
         costCores: 4,
         retry: const TestAdmissionRetry(attempts: 3, delay: Duration.zero),
         sleep: (_) async {

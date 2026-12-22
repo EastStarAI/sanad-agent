@@ -61,7 +61,7 @@ owning test files are green.
 ### G3 - Part 3: lane runs the whole tool suite
 
 - [x] The `sanad-dev` lane runs the whole `scripts/sanad_dev` test suite through the sharded path, the shorter selection is deleted, and `docs/qa_maintenance/local_test_queue_qa.md` is updated.
-- [x] A lane selection test proves the whole suite runs, red first (`sanad-dev lane runs the whole package suite, not only the selection`: 2 of 3 fixture files before, 3 of 3 after), with measured lane duration before (137 s, 74 files, card 200) and after (103.2 s non-isolated + 6.4 s isolated, 85 files).
+- [x] The lane selection probes fail with the old selection and pass with the whole suite: an added test is discovered, an unchanged non-declared test runs, a deleted entry is skipped, and an empty declared list still runs the isolated file separately at concurrency 1. Measured lane duration before: 137 s (74 files, card 200); after: 103.2 s non-isolated + 6.4 s isolated (85 files).
 
 ### G4 - Delivery
 

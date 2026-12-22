@@ -8,6 +8,7 @@ import 'package:sanad_dev/src/infrastructure/test_queue_lock.dart';
 import 'package:test/test.dart';
 
 import '../support/test_runner_fixture.dart';
+import '../support/test_runner_probe_observations.dart';
 
 void main() {
   group('shared test runner process probes', () {
@@ -19,11 +20,11 @@ void main() {
       await fixture.setUp();
       repo = fixture.workspace.path;
       agentDir = p.join(repo, 'agent');
-      await _git(repo, ['init']);
-      await _git(repo, ['config', 'user.name', 'Test']);
-      await _git(repo, ['config', 'user.email', 'test@example.com']);
-      await _git(repo, ['add', '.']);
-      await _git(repo, ['commit', '-m', 'base']);
+      await runRunnerProbeGit(repo, ['init']);
+      await runRunnerProbeGit(repo, ['config', 'user.name', 'Test']);
+      await runRunnerProbeGit(repo, ['config', 'user.email', 'test@example.com']);
+      await runRunnerProbeGit(repo, ['add', '.']);
+      await runRunnerProbeGit(repo, ['commit', '-m', 'base']);
     });
 
     tearDown(() => fixture.tearDown());
@@ -144,8 +145,8 @@ exit 0
       const capacity = TestQueueSystemCapacity(
         cpuCores: 1,
         loadAverage: 0,
-        freeMemoryBytes: 8 * _gib,
-        totalMemoryBytes: 16 * _gib,
+        freeMemoryBytes: 8 * runnerProbeGib,
+        totalMemoryBytes: 16 * runnerProbeGib,
         memoryPressureLevel: 1,
       );
       final ledger = _fixtureLedger(fixture, capacity);
@@ -158,7 +159,7 @@ exit 0
       addTearDown(() async {
         await queueLease!.release();
       });
-      await _writeSettings(fixture.stateRoot, {'queue': 'on', 'limit': 1});
+      await writeRunnerProbeSettings(fixture.stateRoot, {'queue': 'on', 'limit': 1});
       final events = File(p.join(repo, 'mutual-queue-first.log'));
       await fixture.fakeTestScript.writeAsString('''
 #!/bin/sh
@@ -184,11 +185,11 @@ exit 0
       const capacity = TestQueueSystemCapacity(
         cpuCores: 1,
         loadAverage: 0,
-        freeMemoryBytes: 8 * _gib,
-        totalMemoryBytes: 16 * _gib,
+        freeMemoryBytes: 8 * runnerProbeGib,
+        totalMemoryBytes: 16 * runnerProbeGib,
         memoryPressureLevel: 1,
       );
-      await _writeSettings(fixture.stateRoot, {'queue': 'on', 'limit': 1});
+      await writeRunnerProbeSettings(fixture.stateRoot, {'queue': 'on', 'limit': 1});
       await fixture.fakeTestScript.writeAsString(
         '#!/bin/sh\nsleep 3\nexit 0\n',
       );
@@ -247,7 +248,7 @@ exit 0
     test('linked-worktree wrapper from nested client/ and agent/ passes '
         'literal arguments and exit codes', () async {
       final linked = Directory(p.join(fixture.root.path, 'linked'));
-      await _git(repo, ['worktree', 'add', '-b', 'feat/x', linked.path]);
+      await runRunnerProbeGit(repo, ['worktree', 'add', '-b', 'feat/x', linked.path]);
       final wrapper = p.join(linked.path, 'scripts', 'sanad-dev');
       await Directory(p.dirname(wrapper)).create(recursive: true);
       await File(wrapper).writeAsString(await File(fixture.repoWrapperSource).readAsString());
@@ -340,7 +341,7 @@ while [ ! -s "${ready.path}" ] && [ \$i -lt 500 ]; do sleep 0.02; i=\$((i+1)); d
 printf 'end \$\$\\n' >> "${events.path}"
 exit 0
 ''');
-      await _writeSettings(fixture.stateRoot, {'queue': 'on', 'limit': 1});
+      await writeRunnerProbeSettings(fixture.stateRoot, {'queue': 'on', 'limit': 1});
       const oneRunCapacity = '1,0,8589934592,17179869184,0';
       final first = await Process.start(
         fixture.dartExecutable,
@@ -352,8 +353,8 @@ exit 0
           'SANAD_DEV_TEST_RUNNER_CAPACITY': oneRunCapacity,
         },
       );
-      await _waitForEventCount(events, 'start', 1);
-      await _waitForEventCount(events, 'end', 1);
+      await waitForRunnerProbeEventCount(events, 'start', 1);
+      await waitForRunnerProbeEventCount(events, 'end', 1);
       final detachedPid = int.parse((await ready.readAsString()).trim());
       final detachedAlive = await Process.run('ps', ['-p', '$detachedPid']);
       expect(
@@ -382,7 +383,7 @@ exit 0
         reason: 'CLI death must not release the holder reservation',
       );
       final linked = Directory(p.join(fixture.root.path, 'linked-kill'));
-      await _git(repo, ['worktree', 'add', '-b', 'feat/kill', linked.path]);
+      await runRunnerProbeGit(repo, ['worktree', 'add', '-b', 'feat/kill', linked.path]);
       final second = await cli([
         'test',
         'b_test.dart',
@@ -452,41 +453,7 @@ exit 0
   });
 }
 
-Future<void> _writeSettings(String stateRoot, Map<String, Object> value) async {
-  await Directory(stateRoot).create(recursive: true);
-  await File(
-    p.join(stateRoot, 'settings.json'),
-  ).writeAsString('${jsonEncode(value)}\n');
-}
-
-Future<List<String>> _eventLines(File events, String kind) async {
-  if (!await events.exists()) return const [];
-  return events
-      .readAsLinesSync()
-      .where((line) => line.startsWith('$kind '))
-      .toList();
-}
-
-Future<void> _waitForEventCount(File events, String kind, int count) async {
-  final deadline = DateTime.now().add(const Duration(seconds: 27));
-  while (DateTime.now().isBefore(deadline)) {
-    if ((await _eventLines(events, kind)).length >= count) return;
-    await Future<void>.delayed(const Duration(milliseconds: 50));
-  }
-  throw StateError('timed out waiting for $count $kind events');
-}
-
-Future<void> _git(String cwd, List<String> args) async {
-  final result = await Process.run('git', ['-C', cwd, ...args]);
-  if (result.exitCode != 0) {
-    throw StateError('git ${args.join(' ')} failed: ${result.stderr}');
-  }
-}
-
-const int _gib = 1024 * 1024 * 1024;
-
 /// The same ledger the CLI resolves from the fixture HOME, read in-process.
-
 TestAdmissionLedger _fixtureLedger(
   SharedTestRunnerFixture fixture,
   TestQueueSystemCapacity capacity,
@@ -505,8 +472,8 @@ Future<List<String>> _ledgerRunIds(SharedTestRunnerFixture fixture) async {
       const TestQueueSystemCapacity(
         cpuCores: 8,
         loadAverage: 0,
-        freeMemoryBytes: 8 * _gib,
-        totalMemoryBytes: 16 * _gib,
+        freeMemoryBytes: 8 * runnerProbeGib,
+        totalMemoryBytes: 16 * runnerProbeGib,
         memoryPressureLevel: 1,
       ),
     ).snapshot();
@@ -576,4 +543,3 @@ Future<bool> _slotReleased(String stateRoot) async {
 }
 
 /// True when [pid] currently has [path] open (via `lsof` on POSIX hosts).
-
