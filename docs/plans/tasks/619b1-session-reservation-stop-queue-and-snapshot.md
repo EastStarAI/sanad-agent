@@ -238,6 +238,9 @@ the expected reason before implementing.
 - [ ] **Red:** extend
       `agent/test/interfaces/compaction_queue_integration_test.dart` and
       `agent/test/interfaces/runtime/pre_start_failure_queue_release_test.dart`:
+      Remaining: the two added cases (Stop before the claim, Send before the
+      claim) are not written yet; the owning files stay green with their
+      existing cases.
       only work captured by the Stop decision is cancelled; a Send after
       synchronous invalidation stays queued; the matching owner is released and
       another is not, without an early drain while the interruption chain owns
@@ -247,12 +250,19 @@ the expected reason before implementing.
       turn and captured queue are still cancelled, and no second terminal is
       emitted. It fails because the manual owner is not part
       of the decision.
-- [ ] **Implement:** route the manual owner through
+- [x] **Implement:** route the manual owner through
       `SessionStopCoordinator.requestStop` (invalidate, capture and cancel,
       release the matching owner, drain once), with no second cancel API.
-- [ ] **Green:** both files pass, plus
+      Done: `SessionStopCoordinator` takes the orchestrator's one owner map,
+      counts the owner as work, invalidates it synchronously beside the active
+      run, and releases only the identical owner before the durable cleanup.
+      The single drain at the end is unchanged; the admission's later release
+      finds no owner and does not drain.
+- [x] **Green:** both files pass, plus
       `agent/test/interfaces/runtime/session_restart_checkpoint_test.dart`.
-- [ ] **Commit:** `feat(619b1): cancel the manual owner inside the Stop decision`.
+      Result: 24 tests in the three owning files, 75 with the preflight,
+      admission and coordinator files (5s), guards 43 (12s), analyzer clean.
+- [x] **Commit:** `feat(619b1): cancel the manual owner inside the Stop decision`.
 
 ### G5 — Documentation, verification, archive
 

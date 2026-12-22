@@ -185,6 +185,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       listRecoverableSuspensions: _startupRecovery.listRecoverableSuspensions,
       emitResponse: _emitResponse,
       drainNextQueuedEvent: _drainNextQueuedEvent,
+      manualOwners: _compactingSessionOwners,
       runStopCleanupTimeout: runStopCleanupTimeout,
       logger: _logger,
     );
