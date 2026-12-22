@@ -144,10 +144,10 @@ the threat model.
 - [x] **Commit:** `docs(723): record the evidence and estimate`.
 
 ### G1 - Caller authorization and safe open
-- [ ] **Red:** absent, untrusted, wrong-device, wrong-session and ambiguous callers are refused with no content and no metadata; a symlink swapped after the check, a traversal path, a special file and a protected path are refused; an authorized caller on a registered trusted workspace passes.
-- [ ] **Implement:** authorization + root-bound open.
-- [ ] **Green:** policy tests.
-- [ ] **Commit:** `feat(723): authorize and safely open workspace files`.
+- [x] **Red:** absent, untrusted, wrong-device, wrong-session and ambiguous callers are refused with no content and no metadata; a symlink swapped after the check, a traversal path, a special file and a protected path are refused; an authorized caller on a registered trusted workspace passes.
+- [x] **Implement:** authorization + root-bound open.
+- [x] **Green:** policy tests (`test/interfaces/runtime/workspace_file_content_reader_test.dart`, 13 tests, 1011 ms).
+- [x] **Commit:** `feat(723): authorize and safely open workspace files`.
 
 ### G2 - Bounded reader
 - [ ] **Red:** a text file pages by logical lines with strictly advancing offsets; a revision change is refused; growth is re-checked; a file over each cap is clipped; binary is reported without content; `.env` is redacted; a known key file is refused; slow I/O hits the deadline and leaves no abandoned read; concurrent reads stay bounded.
