@@ -49,8 +49,9 @@ class CapabilityToolGroupDetail extends StatelessWidget {
   final bool busy;
   final bool workspaceScope;
 
-  /// True when this connector's tool inspection failed: known tools stay and
-  /// only the missing part is explained.
+  /// True when this connector's tool inspection failed: known tools stay,
+  /// only the missing part is explained, and writes stay disabled until the
+  /// inventory is confirmed.
   final bool toolsError;
 
   /// Writes the group's new value and reports whether the Agent accepted it.
@@ -77,7 +78,9 @@ class CapabilityToolGroupDetail extends StatelessWidget {
 
   /// Whether the one switch of this row may write, whichever owner it has.
   bool get _canToggleRow =>
-      _switchEnabled && (!row.isConnector || onConnectorToggle != null);
+      _switchEnabled &&
+      !toolsError &&
+      (!row.isConnector || onConnectorToggle != null);
 
   @override
   Widget build(BuildContext context) {
@@ -223,6 +226,7 @@ class CapabilityToolGroupDetail extends StatelessWidget {
                     onChanged:
                         row.canWrite &&
                             !busy &&
+                            !toolsError &&
                             !member.locked &&
                             member.editable &&
                             !row.locked &&

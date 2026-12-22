@@ -566,7 +566,7 @@ class ToolGroupsCommandHandler {
             config: server,
             // A cache read: this projection never opens a connection.
             cachedTools: manager.cachedToolSpecsFor(
-              server.name,
+              server,
               workspacePath: workspacePath,
             ),
           ),

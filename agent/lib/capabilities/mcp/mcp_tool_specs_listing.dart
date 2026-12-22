@@ -142,32 +142,54 @@ final class McpToolSpecsListing {
     return List<LocalToolSpec>.unmodifiable(specs);
   }
 
-  /// The tool specs already discovered for [serverName] in [workspacePath].
+  /// The tool specs already discovered for [server] in [workspacePath].
   ///
   /// Returns `null` when this connector has no usable cached answer (never
-  /// discovered here, or its last discovery failed). Reading the cache never
-  /// connects: a settings read must stay side-effect free, so an unknown
-  /// connector is reported as unknown and the caller asks the lazy inspection
-  /// path instead.
-  List<LocalToolSpec>? cachedFor(String serverName, {String? workspacePath}) {
+  /// discovered here, its last discovery failed, or the entry was recorded for
+  /// a different configuration such as a draft test or a stale edit). Reading
+  /// the cache never connects: a settings read must stay side-effect free, so
+  /// an unknown connector is reported as unknown and the caller asks the lazy
+  /// inspection path instead.
+  List<LocalToolSpec>? cachedFor(
+    McpServerConfig server, {
+    String? workspacePath,
+  }) {
     final cache = _specsCache[workspacePath ?? 'global'];
-    final entry = cache?[serverName.trim().toLowerCase()];
+    final entry = cache?[server.name.trim().toLowerCase()];
     if (entry == null || entry.failed) return null;
+    if (entry.fingerprint != _fingerprint(server)) return null;
     return entry.specs;
   }
 
   /// Records the tools one successful inspection listed, so the next settings
   /// read serves them from the cache without opening a connection.
   ///
-  /// The entry uses the same configuration fingerprint as a discovery pass, so
-  /// a later configuration change invalidates it exactly as before. A draft
-  /// inspection is harmless: its fingerprint differs from the stored config
-  /// and is never hit.
-  void record(
+  /// Only an inspection of the connector's current effective configuration is
+  /// recorded: a draft test or a stale edit must never replace the tools the
+  /// settings read serves. A configuration change makes the entry unservable
+  /// through the fingerprint until a new listing refreshes it.
+  Future<void> record(
     McpServerConfig server,
     List<Tool> tools, {
     String? workspacePath,
-  }) {
+  }) async {
+    final List<McpServerConfig> servers;
+    try {
+      servers = await listServers(workspacePath);
+    } catch (_) {
+      return;
+    }
+    McpServerConfig? effective;
+    for (final candidate in servers) {
+      if (candidate.name.trim().toLowerCase() ==
+          server.name.trim().toLowerCase()) {
+        effective = candidate;
+        break;
+      }
+    }
+    if (effective == null || _fingerprint(effective) != _fingerprint(server)) {
+      return;
+    }
     final cache = _specsCache.putIfAbsent(workspacePath ?? 'global', () => {});
     cache[server.name.trim().toLowerCase()] = McpServerToolSpecsCacheEntry(
       fingerprint: _fingerprint(server),

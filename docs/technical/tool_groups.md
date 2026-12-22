@@ -58,7 +58,8 @@ The block is versioned so a downgrade never widens access:
   and reported as unresolved, so a newer build's decision survives an older
   one's write.
 
-Version 3 stores five sets under the same block:
+Version 3 stores four sets plus the `disabled_connector_tools` map under the
+same block:
 
 ```json
 {
@@ -75,12 +76,14 @@ Version 3 stores five sets under the same block:
 
 `disabled_connector_tools` maps a connector id to the tool names narrowed off
 inside it, and is omitted when empty. A connector tool name is the spec's
-source `original_name` when the server reports one, falling back to
-`mcp__<server>__<tool>`. Reading is fail-closed like the other fields: a
-non-map, a non-list value, a non-string or empty name, or more than the bounded
-number of stored entries unreads the whole document instead of guessing. A
-connector key repeated with different whitespace is merged, and narrowing is
-additive (`narrowedBy` unions the sets).
+source `original_name` when the server reports one; otherwise the
+`mcp__<server>__` namespace prefix is stripped from the spec name to leave the
+raw tool segment, or the whole spec name when that prefix does not match.
+Reading is fail-closed like the other fields: a non-map, a non-list value, a
+non-string or empty name, or more than the bounded number of stored entries
+unreads the whole document instead of guessing. A connector key repeated with
+different whitespace is merged, and narrowing is additive (`narrowedBy` unions
+the sets).
 
 Mutations are serialized in the store: each toggle is a read-modify-write of one
 document, so two toggles that arrive together cannot lose one another. A group

@@ -11,6 +11,7 @@ import 'package:sanad_windows_path/windows_path.dart';
 
 import '../../engine/runtime/run_cancellation_scope.dart';
 import '../models/local_tool_spec.dart';
+import '../permissions/permission_manager.dart';
 import '../permissions/workspace_policy.dart';
 import '../permissions/workspace_policy_scope.dart';
 import '../permissions/workspace_policy_store.dart';
@@ -146,14 +147,15 @@ class McpRuntimeManager {
   Future<List<LocalToolSpec>> listToolSpecs({String? workspacePath}) =>
       _toolSpecsListing.list(workspacePath: workspacePath);
 
-  /// The tools already discovered for [serverName] here, or `null` when unknown.
+  /// The tools already discovered for [server] here, or `null` when unknown or
+  /// the cached listing was recorded for a different configuration.
   ///
   /// A settings read uses this instead of [listToolSpecs] so it never opens a
   /// connection; an unknown connector is completed by the lazy inspection path.
   List<LocalToolSpec>? cachedToolSpecsFor(
-    String serverName, {
+    McpServerConfig server, {
     String? workspacePath,
-  }) => _toolSpecsListing.cachedFor(serverName, workspacePath: workspacePath);
+  }) => _toolSpecsListing.cachedFor(server, workspacePath: workspacePath);
 
   Future<List<Tool>> _listServerTools(McpServerConfig server) async {
     var client = await _getOrConnectClient(server);
@@ -195,7 +197,7 @@ class McpRuntimeManager {
     }
     final toolPolicy = await _toolGroupStore.read(workspacePath);
     if (!toolPolicy.allowsConnector(serverName)) {
-      throw StateError(
+      throw ToolPermissionDeniedException(
         "MCP server '$serverName' is disabled in this workspace.",
       );
     }
@@ -203,7 +205,7 @@ class McpRuntimeManager {
     // control document: this narrowing never writes `enabled`, `disabledTools`,
     // `toolSelection`, credentials, or OAuth.
     if (!toolPolicy.isConnectorToolKeyEnabled(serverName, toolName)) {
-      throw StateError(
+      throw ToolPermissionDeniedException(
         "Tool '$toolName' of MCP server '$serverName' is disabled in this "
         'workspace.',
       );
@@ -481,7 +483,7 @@ class McpRuntimeManager {
         // An explicit inspection already paid for the connection, so its
         // listing is recorded for the next settings read: `tools.groups` then
         // serves these tools from the cache instead of connecting again.
-        _toolSpecsListing.record(
+        await _toolSpecsListing.record(
           serverConfig,
           tools,
           workspacePath: workspacePath,

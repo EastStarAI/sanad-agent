@@ -1002,14 +1002,145 @@ void main() {
         find.byKey(const Key('capabilities_connector_tools_error')),
         findsOneWidget,
       );
-      expect(
-        find.byKey(
-          const Key(
-            'capabilities_tool_member_switch_connector:demo-server_hello',
-          ),
+      final hello = find.byKey(
+        const Key(
+          'capabilities_tool_member_switch_connector:demo-server_hello',
         ),
+      );
+      expect(hello, findsOneWidget);
+      // A failed inspection disables writes: the inventory is not confirmed.
+      expect(tester.widget<SwitchListTile>(hello).onChanged, isNull);
+      final master = find.byKey(
+        const Key('capabilities_tool_group_switch_connector:demo-server'),
+      );
+      expect(master, findsOneWidget);
+      expect(tester.widget<SwitchListTile>(master).onChanged, isNull);
+      // The master control and its handoff stay visible beside the note.
+      expect(
+        find.byKey(const Key('capabilities_open_connectors_btn')),
         findsOneWidget,
       );
+    });
+
+    testWidgets('a connector tool locked by the global baseline offers no write', (
+      tester,
+    ) async {
+      groupsClient.connectorControls = const [
+        ToolGroupConnectorEntry(
+          id: 'connector:demo-server',
+          name: 'demo-server',
+          enabled: false,
+          globalEnabled: false,
+          workspaceEnabled: true,
+          locked: true,
+          toolsKnown: true,
+          tools: [
+            ToolGroupMemberEntry(
+              id: 'hello',
+              enabled: false,
+              globalEnabled: false,
+              workspaceEnabled: true,
+              locked: true,
+              editable: true,
+            ),
+          ],
+        ),
+      ];
+      await _pumpPage(
+        tester,
+        initialTab: CapabilityTab.tools,
+        size: const Size(1200, 1200),
+      );
+
+      await tester.tap(
+        find.byKey(const Key('capabilities_tool_group_connector:demo-server')),
+      );
+      await _pumpFrames(tester);
+
+      final master = find.byKey(
+        const Key('capabilities_tool_group_switch_connector:demo-server'),
+      );
+      final hello = find.byKey(
+        const Key('capabilities_tool_member_switch_connector:demo-server_hello'),
+      );
+      expect(tester.widget<SwitchListTile>(master).onChanged, isNull);
+      expect(tester.widget<SwitchListTile>(hello).onChanged, isNull);
+      expect(tester.widget<SwitchListTile>(hello).value, isFalse);
+      expect(
+        find.byKey(const Key('capabilities_tool_group_locked_note')),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a connector inspection error clears when the workspace changes', (
+      tester,
+    ) async {
+      mcpClient.failInspection = true;
+      groupsClient.connectorControls = const [
+        ToolGroupConnectorEntry(
+          id: 'connector:demo-server',
+          name: 'demo-server',
+          enabled: true,
+          globalEnabled: true,
+          workspaceEnabled: true,
+          locked: false,
+          toolsKnown: false,
+          tools: [
+            ToolGroupMemberEntry(
+              id: 'hello',
+              enabled: true,
+              globalEnabled: true,
+              workspaceEnabled: true,
+              locked: false,
+              editable: true,
+            ),
+          ],
+        ),
+      ];
+      await _pumpToolsTab(tester, device, workspaceId: 'ws-1');
+      await tester.tap(
+        find.byKey(const Key('capabilities_tool_group_connector:demo-server')),
+      );
+      await _pumpFrames(tester);
+      expect(
+        find.byKey(const Key('capabilities_connector_tools_error')),
+        findsOneWidget,
+      );
+
+      // The same connector is already known in the next workspace: no new
+      // failure can explain a note left over from the previous one.
+      mcpClient.failInspection = false;
+      groupsClient.connectorControls = const [
+        ToolGroupConnectorEntry(
+          id: 'connector:demo-server',
+          name: 'demo-server',
+          enabled: true,
+          globalEnabled: true,
+          workspaceEnabled: true,
+          locked: false,
+          toolsKnown: true,
+          tools: [
+            ToolGroupMemberEntry(
+              id: 'hello',
+              enabled: true,
+              globalEnabled: true,
+              workspaceEnabled: true,
+              locked: false,
+              editable: true,
+            ),
+          ],
+        ),
+      ];
+      await _pumpToolsTab(tester, device, workspaceId: 'ws-2');
+      await tester.tap(
+        find.byKey(const Key('capabilities_tool_group_connector:demo-server')),
+      );
+      await _pumpFrames(tester);
+      expect(
+        find.byKey(const Key('capabilities_connector_tools_error')),
+        findsNothing,
+      );
+      expect(mcpClient.inspectServerCalls, 1);
     });
 
     testWidgets('a rejected connector tool write reverts its switch', (

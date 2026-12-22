@@ -92,7 +92,8 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
   bool _groupsFailed = false;
 
   /// Connectors whose tool inspection failed. One bounded flag per connector:
-  /// its previously known tools stay on screen and only writes are explained.
+  /// its previously known tools stay on screen, writes stay disabled, and the
+  /// missing part is explained. Cleared when the scope changes.
   final Set<String> _connectorToolErrors = <String>{};
 
   DeviceSettingsSnapshot? _settings;
@@ -124,6 +125,7 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
       _groups = null;
       _settings = null;
       _selectedRowId = null;
+      _connectorToolErrors.clear();
       _startForDevice();
       return;
     }
@@ -131,6 +133,7 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
         oldWidget.scope != widget.scope) {
       _groups = null;
       _selectedRowId = null;
+      _connectorToolErrors.clear();
       if (widget.device.isOnline) _retry();
       return;
     }
