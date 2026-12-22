@@ -5,6 +5,8 @@ List<List<String>> testQueueDocsGovernanceCommands() => [
   ['ruby', 'scripts/community/validate_governance.rb'],
   ['ruby', 'scripts/ci/check_plan_numbers.rb'],
   ['bash', 'scripts/ci/test_plan_numbers.sh'],
+  ['ruby', 'scripts/ci/check_done_gates.rb'],
+  ['bash', 'scripts/ci/test_done_gates.sh'],
   ['ruby', 'scripts/ci/check_workflow_fork_guards.rb'],
   ['bash', 'scripts/ci/test_workflow_fork_guards.sh'],
   [
