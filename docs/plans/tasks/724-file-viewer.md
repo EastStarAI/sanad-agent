@@ -1,0 +1,89 @@
+---
+title: "724: file tabs and the file viewer"
+status: "todo"
+current_gate: "G1"
+remaining_estimate: "100%"
+priority: "normal"
+parent_plan: "../308-right-panel.md"
+depends_on: "722, 723"
+base_branch: "plan/308-right-panel"
+merge_into: "plan/308-right-panel"
+size: M
+weight: 5
+estimate_time: "5h"
+estimate_lines: 340
+estimate_rationale: "M by files; weight 5 because it renders untrusted remote content in several formats, pages it, and must stay usable on a low-end phone near the caps."
+---
+
+# 724 - File tabs and the file viewer
+
+## Goal
+
+The real viewer behind the placeholder: one file per tab, rendered safely, paged
+without reprocessing, and explicit about everything that is not simple text.
+
+## Locked decisions and scope
+
+- One tab per workspace-relative path; each tab keeps its scroll state across
+  activation switches.
+- Markdown through the existing renderer in safe mode: no automatic images,
+  network or local resource loads. Highlighted code only for small
+  known-language inputs; large code/Markdown uses lazy plain rows.
+- Load one page at a time, append once without reprocessing earlier pages,
+  preserve scroll, drop stale replies, stop at a named cumulative display cap.
+- States: loading, empty, binary/image (name + size), truncated with "load
+  more", outside workspace, missing, unsupported Agent, error with retry.
+- Refresh re-reads from zero.
+- The sheet keeps its vertical drag/scroll; code scrolls horizontally and stays
+  LTR; paths LTR.
+- Header: icon, file name, path, close.
+
+## Reference map at head (repository-relative)
+
+- `client/lib/features/conversations/presentation/widgets/tools/file_tool_tile.dart:261,333-350,367,369,421,485-493`.
+- `client/lib/features/conversations/presentation/widgets/app_markdown_renderer.dart:21,77-89`.
+- `client/lib/features/conversations/presentation/widgets/tools/code_highlighting.dart:18,38-65,73-108`.
+- `client/lib/features/conversations/domain/models/workspace_file_content.dart` (723).
+- `client/lib/features/right_panel/right_panel_controller.dart` (721), `tabs/files_tab.dart` (722).
+
+## Gates
+
+### G1 - Shared code view
+- [ ] **Red:** the tool row and the viewer render the same code block for the same input; line numbers, horizontal scroll and selection.
+- [ ] **Implement:** extract `CodeContentView`; both call sites use it.
+- [ ] **Green:** widget test for both call sites.
+- [ ] **Commit:** `refactor(724): share the code content view`.
+
+### G2 - Viewer states
+- [ ] **Red:** each state renders its own widget and no state leaks another's actions; a stale reply is ignored; "load more" appends once.
+- [ ] **Implement:** the viewer tab.
+- [ ] **Green:** state tests with a fake transport.
+- [ ] **Commit:** `feat(724): render file contents`.
+
+### G3 - Tabs and refresh
+- [ ] **Red:** opening the same path twice activates one tab; refresh replaces content; closing the last tab removes the strip.
+- [ ] **Implement:** tab wiring.
+- [ ] **Green:** controller + widget test.
+- [ ] **Commit:** `feat(724): manage file tabs`.
+
+### G4 - Performance profile
+- [ ] Profile opening, paging and scrolling near the caps on a low-end phone and a fast host; record frame misses, CPU and peak memory. No smoothness claim before the numbers.
+- [ ] If a cap is too high, lower the display cap or make rows lazier.
+- [ ] **Commit:** `perf(724): profile the viewer near the caps`.
+
+### G5 - Phone and RTL
+- [ ] **Red:** at 390x844 the viewer opens full height, a 200-char line scrolls horizontally without overflow, Arabic Markdown is RTL, code and paths are LTR, and tab switching keeps scroll.
+- [ ] **Implement:** phone sizing.
+- [ ] **Green:** phone-width test.
+- [ ] **Commit:** `feat(724): fit the viewer on a phone`.
+
+### G6 - Verification and archive
+- [ ] `fvm flutter analyze`, focused tests, archive with timing and UI evidence.
+- [ ] **Commit:** `docs(724): archive the task`.
+
+## Acceptance criteria
+
+- [ ] Every non-text case is a visible state, not a crash or a blank tab.
+- [ ] One renderer per format, shared with the tool row.
+- [ ] Paging is measured, not assumed smooth.
+- [ ] Phone-width test at 390x844 passes.
