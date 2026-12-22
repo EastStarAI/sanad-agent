@@ -157,8 +157,9 @@ class ChatGptUsageAdapter implements ProviderUsageResetAdapter {
         'Usage response was malformed.',
       );
     } catch (e) {
-      // Network/unknown error — message stays generic; details stay in logs.
-      _log.warning('ChatGPT usage fetch error: $e');
+      // Network/unknown error — neither the message nor the log interpolates
+      // the exception value, which can echo credentials or response text.
+      _log.warning('ChatGPT usage fetch error (${e.runtimeType})');
       throw const ProviderUsageUnavailableException();
     } finally {
       client.close();
