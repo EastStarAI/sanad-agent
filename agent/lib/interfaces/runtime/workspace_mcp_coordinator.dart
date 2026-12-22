@@ -113,6 +113,18 @@ class WorkspaceMcpCoordinator {
     ],
   };
 
+  /// Rejects a client-supplied draft that names a vault reference.
+  ///
+  /// A client never needs one: stored credentials are inherited by identity,
+  /// and new secrets travel as `_secretMutations` values. Accepting a pasted
+  /// reference would let a draft attach or keep a vault entry it does not own.
+  static void _requireNoSecretRefs(McpServerConfig draft) {
+    if (_secretRefsOf([draft]).isEmpty) return;
+    throw const FormatException(
+      'MCP credentials cannot be supplied as vault references.',
+    );
+  }
+
   McpRuntimeManager get mcpRuntimeManager => _mcpRuntimeManager;
   McpOAuthService get mcpOAuthService => _mcpOAuthService;
 
@@ -249,6 +261,7 @@ class WorkspaceMcpCoordinator {
     );
     _validateProtocolEra(normalizedConfig);
     var server = McpServerConfig.fromJson(normalizedConfig);
+    _requireNoSecretRefs(server);
     final serverKey = server.name.trim().toLowerCase();
     final existingIndex = servers.indexWhere(
       (entry) => entry.name.trim().toLowerCase() == serverKey,
@@ -587,7 +600,9 @@ class WorkspaceMcpCoordinator {
       workspaceId: workspaceId,
       config: {
         'name': server.name,
-        ...server.toConfigJson(),
+        // The snapshot is ref-free: revocation clears the credentials through
+        // the reset mutation instead of re-submitting their vault handles.
+        ...server.toSnapshotJson(),
         '_secretMutations': const {'reset_oauth': true},
       },
     );
@@ -646,6 +661,7 @@ class WorkspaceMcpCoordinator {
     if (draftConfig != null) {
       _validateProtocolEra(draftConfig);
       server = McpServerConfig.fromJson({'name': serverName, ...draftConfig});
+      _requireNoSecretRefs(server);
       if (existing != null) {
         server = _boundToStored(existing, server, {
           'name': serverName,
@@ -738,71 +754,75 @@ class WorkspaceMcpCoordinator {
   ///
   /// Identity is the resource address, a stated token address, the transport,
   /// and the kind of sign-in. Credentials and daemon-owned OAuth state belong
-  /// to that identity: any difference means a different connector, so nothing
-  /// stored is carried over and the user signs in again. An omitted token
-  /// address is inherited, so a partial save of the same connector keeps
-  /// working.
-  bool _sameConnectorIdentity(McpServerConfig stored, McpServerConfig draft) =>
-      stored.serverUrl == draft.serverUrl &&
-      stored.command == draft.command &&
-      (draft.oauthTokenUrl == null ||
-          stored.oauthTokenUrl == draft.oauthTokenUrl) &&
-      stored.transport == draft.transport &&
-      stored.authType == draft.authType;
+  /// to that identity, so any difference means a different connector. An
+  /// omitted token address is inherited; an explicitly null one is a change.
+  bool _sameConnectorIdentity(
+    McpServerConfig stored,
+    McpServerConfig draft,
+    Map<String, dynamic> json,
+  ) {
+    final token = _statedTokenUrl(json);
+    return stored.serverUrl == draft.serverUrl &&
+        stored.command == draft.command &&
+        (!token.stated || stored.oauthTokenUrl == token.value) &&
+        stored.transport == draft.transport &&
+        stored.authType == draft.authType;
+  }
 
-  /// The draft bound to the stored connector [stored].
+  /// The token address [json] states, and whether it states one at all.
   ///
-  /// Identity is the resource address, a stated token address, the transport,
-  /// and the kind of sign-in. A save that keeps it inherits credentials,
-  /// client identity, endpoints, scopes, and expiry; any difference drops them
-  /// all (the caller cleans references no other document names), and a stored
-  /// HTTPS connector is refused when the draft says HTTP.
+  /// Legacy top-level `oauthTokenUrl` wins over nested `oauth.tokenUrl`, as it
+  /// does in [McpServerConfig.fromJson], so presence follows the parsed value.
+  ({bool stated, String? value}) _statedTokenUrl(Map<String, dynamic> json) {
+    final oauth = json['oauth'];
+    final legacy = json.containsKey('oauthTokenUrl');
+    if (!legacy && (oauth is! Map || !oauth.containsKey('tokenUrl'))) {
+      return (stated: false, value: null);
+    }
+    final raw = legacy ? json['oauthTokenUrl'] : (oauth as Map)['tokenUrl'];
+    return (stated: true, value: raw is String ? raw.trim() : null);
+  }
+
+  /// [draft] bound to the connector stored as [stored].
+  ///
+  /// Stored credentials and omitted OAuth fields belong to the identity above:
+  /// they are inherited only while it is unchanged. A changed identity keeps
+  /// the draft's own settings and fresh completion metadata but never the
+  /// stored references or omitted grant state; the caller cleans what is left
+  /// unreferenced. A stored HTTPS connector is refused when the draft says HTTP.
   McpServerConfig _boundToStored(
     McpServerConfig stored,
     McpServerConfig draft,
     Map<String, dynamic> json,
   ) {
     _requireNoSchemeDowngrade(stored, draft);
-    if (!_sameConnectorIdentity(stored, draft)) {
-      return McpServerConfig.fromJson({
-        ...json,
-        'oauth': const <String, dynamic>{},
-        'bearerTokenRef': null,
-        'secretEnv': const <String, dynamic>{},
-        'secretHeaders': const <String, dynamic>{},
-      });
-    }
-    return McpServerConfig.fromJson({
-      ...json,
-      'bearerTokenRef': draft.bearerTokenRef ?? stored.bearerTokenRef,
-      'secretEnv': {...stored.secretEnv, ...draft.secretEnv},
-      'secretHeaders': {...stored.secretHeaders, ...draft.secretHeaders},
-      'toolSelection': json.containsKey('toolSelection')
-          ? json['toolSelection']
-          : stored.toolSelection?.toJson(),
-      'protocolEra': json.containsKey('protocolEra')
-          ? json['protocolEra']
-          : stored.protocolEra.name,
-      'oauth': {
-        ..._storedOAuthJson(stored),
-        ...?(json['oauth'] as Map?)?.cast<String, dynamic>(),
-      },
-    });
+    final oauth = json['oauth'];
+    bool states(String field) => oauth is Map && oauth.containsKey(field);
+    T? inherit<T>(String field, T? storedValue) =>
+        states(field) ? null : storedValue;
+    final bound = _sameConnectorIdentity(stored, draft, json)
+        ? draft.copyWith(
+            bearerTokenRef: stored.bearerTokenRef,
+            secretEnv: {...stored.secretEnv, ...draft.secretEnv},
+            secretHeaders: {...stored.secretHeaders, ...draft.secretHeaders},
+            oauthClientSecretRef: stored.oauthClientSecretRef,
+            oauthAccessTokenRef: stored.oauthAccessTokenRef,
+            oauthRefreshTokenRef: stored.oauthRefreshTokenRef,
+            oauthClientId: inherit('clientId', stored.oauthClientId),
+            oauthAuthUrl: inherit('authUrl', stored.oauthAuthUrl),
+            oauthTokenUrl: inherit('tokenUrl', stored.oauthTokenUrl),
+            oauthGrantedScopes: inherit('grantedScopes', stored.oauthGrantedScopes),
+            oauthTokenEndpointAuthMethod: inherit('tokenEndpointAuthMethod', stored.oauthTokenEndpointAuthMethod),
+            oauthResourceIndicatorsSupported: inherit('resourceIndicatorsSupported', stored.oauthResourceIndicatorsSupported),
+            tokenExpiry: inherit('tokenExpiry', stored.tokenExpiry),
+          )
+        : draft;
+    return bound.copyWith(
+      // Per-server preferences follow the name, not the connector identity.
+      toolSelection: json.containsKey('toolSelection') ? null : stored.toolSelection,
+      protocolEra: json.containsKey('protocolEra') ? null : stored.protocolEra,
+    );
   }
-
-  /// The daemon-owned OAuth state a same-connector save or test inherits.
-  static Map<String, dynamic> _storedOAuthJson(McpServerConfig stored) => {
-    'clientId': stored.oauthClientId,
-    'authUrl': stored.oauthAuthUrl,
-    'tokenUrl': stored.oauthTokenUrl,
-    'grantedScopes': stored.oauthGrantedScopes,
-    'tokenEndpointAuthMethod': stored.oauthTokenEndpointAuthMethod?.wireName,
-    'tokenExpiry': stored.tokenExpiry?.toUtc().toIso8601String(),
-    'resourceIndicatorsSupported': stored.oauthResourceIndicatorsSupported,
-    'accessTokenRef': stored.oauthAccessTokenRef,
-    'refreshTokenRef': stored.oauthRefreshTokenRef,
-    'clientSecretRef': stored.oauthClientSecretRef,
-  };
 
   /// Refuses a draft that would move a stored HTTPS connector to plain HTTP.
   void _requireNoSchemeDowngrade(

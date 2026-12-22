@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:mcp_client/mcp_client.dart';
+import 'package:sanad_agent/capabilities/mcp/mcp_config_codec.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_oauth_service.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_secret_store.dart';
@@ -103,6 +104,28 @@ void main() {
           },
         },
       }),
+    );
+  }
+
+  Future<Map<String, dynamic>> save(
+    Map<String, dynamic> config, {
+    Map<String, dynamic> secretMutations = const {},
+  }) => send(CanonicalEventTypes.saveMcpServer, {
+    'scope': 'global',
+    'config': config,
+    if (secretMutations.isNotEmpty) 'secrets': secretMutations,
+  });
+
+  Future<Map<String, dynamic>> storedServer([
+    String name = 'azure-devops',
+  ]) async {
+    final document =
+        jsonDecode(
+              await File('${tempDir.path}/mcp_config.json').readAsString(),
+            )
+            as Map<String, dynamic>;
+    return Map<String, dynamic>.from(
+      (document['mcpServers'] as Map)[name] as Map,
     );
   }
 
@@ -539,60 +562,48 @@ void main() {
   test('a save keeps stored credentials only while the connector identity '
       'is unchanged', () async {
     registerRuntime();
-
-    Future<Map<String, dynamic>> storedConfig() async {
-      final document =
-          jsonDecode(
-                await File('${tempDir.path}/mcp_config.json').readAsString(),
-              )
-              as Map<String, dynamic>;
-      return Map<String, dynamic>.from(
-        (document['mcpServers'] as Map)['azure-devops'] as Map,
-      );
-    }
-
-    Future<Map<String, dynamic>> save(
-      Map<String, dynamic> config, {
-      Map<String, dynamic> secretMutations = const {},
-    }) => send(CanonicalEventTypes.saveMcpServer, {
-      'scope': 'global',
-      'config': {'name': 'azure-devops', ...config},
-      if (secretMutations.isNotEmpty) 'secrets': secretMutations,
-    });
-
-    final changes = <String, Map<String, dynamic> Function(Map<String, dynamic>)>{
-      'resource address': (stored) => {
-        ...stored,
+    const identity = {
+      'name': 'azure-devops',
+      'url': 'https://mcp.dev.azure.com/',
+      'transport': 'streamableHttp',
+      'authType': 'oauth',
+    };
+    final changes = <String, Map<String, dynamic>>{
+      'resource address': {
+        ...identity,
         'url': 'https://mcp.dev.azure.com/other',
       },
-      'token address': (stored) => {
-        ...stored,
-        'oauth': {
-          ...stored['oauth'] as Map,
-          'tokenUrl': 'https://auth.example/other-token',
-        },
+      'token address': {
+        ...identity,
+        'oauth': {'tokenUrl': 'https://auth.example/other-token'},
       },
-      'transport': (stored) => {...stored, 'transport': 'sse'},
-      'sign-in kind': (stored) => {...stored, 'authType': 'bearer'},
+      'transport': {...identity, 'transport': 'sse'},
+      'sign-in kind': {...identity, 'authType': 'bearer'},
     };
     for (final change in changes.entries) {
       await seedConnectedConnector();
       final envelope = await save(
-        change.value(await storedConfig()),
+        change.value,
         secretMutations: change.key == 'sign-in kind'
             ? {'bearer_token': 'new-bearer'}
             : const {},
       );
       expect(envelope['event'], isNot('error'), reason: change.key);
-      final server = await storedConfig();
-      final oauth = server['oauth'] as Map? ?? const {};
+      final oauth = (await storedServer())['oauth'] as Map? ?? const {};
       expect(oauth['accessTokenRef'], isNull, reason: change.key);
       expect(oauth['refreshTokenRef'], isNull, reason: change.key);
       expect(oauth['clientSecretRef'], isNull, reason: change.key);
       expect(oauth['clientId'], isNull, reason: change.key);
-      expect(oauth['tokenUrl'], isNull, reason: change.key);
       expect(oauth['grantedScopes'], isNull, reason: change.key);
       expect(oauth['tokenExpiry'], isNull, reason: change.key);
+      // A stated address is the draft's own; an omitted one is not inherited.
+      expect(
+        oauth['tokenUrl'],
+        change.key == 'token address'
+            ? 'https://auth.example/other-token'
+            : isNull,
+        reason: change.key,
+      );
       // References no document names any more are removed from the vault.
       expect(secrets.resolve(accessRef), isNull, reason: change.key);
       expect(secrets.resolve(refreshRef), isNull, reason: change.key);
@@ -601,14 +612,139 @@ void main() {
 
     // A stored HTTPS connector is refused when the draft says HTTP.
     await seedConnectedConnector();
-    final refused = await save({
-      ...await storedConfig(),
-      'url': 'http://mcp.dev.azure.com/',
-    });
+    final refused = await save({...identity, 'url': 'http://mcp.dev.azure.com/'});
     expect(refused['event'], 'error');
-    final kept = await storedConfig();
+    final kept = await storedServer();
     expect(kept['url'], 'https://mcp.dev.azure.com/');
     expect((kept['oauth'] as Map)['accessTokenRef'], accessRef);
+  });
+
+  test('a new client ID and token address in the same save as a new address '
+      'are kept', () async {
+    registerRuntime();
+    await seedConnectedConnector();
+    final envelope = await save({
+      'name': 'azure-devops',
+      'url': 'https://mcp.dev.azure.com/other',
+      'transport': 'streamableHttp',
+      'authType': 'oauth',
+      'oauth': {
+        'clientId': 'app-2',
+        'tokenUrl': 'https://auth.example/token-v2',
+      },
+    });
+    expect(envelope['event'], isNot('error'));
+    final oauth = (await storedServer())['oauth'] as Map;
+    expect(oauth['clientId'], 'app-2');
+    expect(oauth['tokenUrl'], 'https://auth.example/token-v2');
+    expect(oauth['accessTokenRef'], isNull);
+    expect(secrets.resolve(accessRef), isNull);
+  });
+
+  test('a completion with a newly discovered token address keeps the fresh '
+      'grant', () async {
+    registerRuntime();
+    await seedConnectedConnector();
+    final envelope = await save(
+      {
+        'name': 'azure-devops',
+        'url': 'https://mcp.dev.azure.com/',
+        'transport': 'streamableHttp',
+        'authType': 'oauth',
+        'oauth': {
+          'clientId': 'app-1',
+          'authUrl': 'https://auth.example/authorize',
+          'tokenUrl': 'https://auth.example/token-v2',
+          'grantedScopes': ['vso.work', 'vso.build'],
+          'tokenEndpointAuthMethod': 'client_secret_post',
+          'resourceIndicatorsSupported': true,
+          'tokenExpiry': '2027-02-01T00:00:00.000Z',
+        },
+      },
+      secretMutations: {
+        'oauth': {
+          'access_token': 'fresh-access',
+          'refresh_token': 'fresh-refresh',
+        },
+      },
+    );
+    expect(envelope['event'], isNot('error'));
+    final oauth = (await storedServer())['oauth'] as Map;
+    expect(oauth['tokenUrl'], 'https://auth.example/token-v2');
+    expect(oauth['grantedScopes'], ['vso.work', 'vso.build']);
+    expect(oauth['tokenExpiry'], '2027-02-01T00:00:00.000Z');
+    expect(oauth['accessTokenRef'], isNot(accessRef));
+    expect(secrets.resolve(oauth['accessTokenRef'] as String), 'fresh-access');
+  });
+
+  test('a save refuses a pasted vault reference on an existing and a new '
+      'name', () async {
+    registerRuntime();
+    await seedConnectedConnector();
+    final drafts = {
+      'azure-devops': {
+        'oauth': {'accessTokenRef': accessRef},
+      },
+      'pasted-ref': {'oauthAccessTokenRef': accessRef},
+    };
+    for (final draft in drafts.entries) {
+      final envelope = await save({
+        'name': draft.key,
+        'url': 'https://example.test/mcp',
+        'transport': 'streamableHttp',
+        'authType': 'oauth',
+        ...draft.value,
+      });
+      expect(envelope['event'], 'error', reason: draft.key);
+    }
+    // Neither the stored connector nor its secret changed.
+    final stored = (await storedServer())['oauth'] as Map;
+    expect(stored['accessTokenRef'], accessRef);
+    expect(secrets.resolve(accessRef), 'access-token-value');
+    final document =
+        jsonDecode(
+              await File('${tempDir.path}/mcp_config.json').readAsString(),
+            )
+            as Map<String, dynamic>;
+    expect((document['mcpServers'] as Map).containsKey('pasted-ref'), isFalse);
+  });
+
+  test('an explicitly null token address detaches the stored credentials',
+      () async {
+    registerRuntime();
+    await seedConnectedConnector();
+    final envelope = await save({
+      'name': 'azure-devops',
+      'url': 'https://mcp.dev.azure.com/',
+      'transport': 'streamableHttp',
+      'authType': 'oauth',
+      'oauth': {'tokenUrl': null},
+    });
+    expect(envelope['event'], isNot('error'));
+    final oauth = (await storedServer())['oauth'] as Map? ?? const {};
+    expect(oauth['tokenUrl'], isNull);
+    expect(oauth['accessTokenRef'], isNull);
+    expect(oauth['grantedScopes'], isNull);
+    expect(secrets.resolve(accessRef), isNull);
+  });
+
+  test('an exported connector previews and saves back under the ref-free '
+      'rule', () async {
+    registerRuntime();
+    await seedConnectedConnector();
+    final store = SanadSettingsStore(homeDirectoryPath: tempDir.path);
+    const codec = McpConfigCodec();
+    final exported = codec.exportServers(await store.readUserMcpServers());
+    expect(exported, isNot(contains('mcp-secret://')));
+    final preview = codec.previewImport(exported);
+    final envelope = await save({
+      'name': 'azure-devops',
+      ...preview.servers.single.toConfigJson(),
+    });
+    expect(envelope['event'], isNot('error'));
+    final oauth = (await storedServer())['oauth'] as Map;
+    expect(oauth['clientId'], 'app-1');
+    expect(oauth['accessTokenRef'], accessRef);
   });
 
   test('reauthorizing a connected entry reuses the stored client instead of '

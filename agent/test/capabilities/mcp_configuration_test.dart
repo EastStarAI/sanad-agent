@@ -287,6 +287,49 @@ void main() {
     expect(manager.headers?['Authorization'], 'Bearer stored-access');
   });
 
+  test('Test Connection refuses a pasted vault reference on an existing and '
+      'a new name', () async {
+    final manager = _CapturingMcpRuntimeManager();
+    final runtime = LocalWorkspaceRuntimeService(
+      sanadHomePath: home.path,
+      mcpRuntimeManager: manager,
+    );
+    final accessRef = await McpSecretStore(
+      homeDirectoryPath: home.path,
+    ).put('stored-access');
+    await File('${home.path}/mcp_config.json').writeAsString(
+      jsonEncode({
+        'mcpServers': {
+          'oauth74': {
+            'url': 'https://example.test/mcp',
+            'transport': 'streamableHttp',
+            'authType': 'oauth',
+            'oauth': {'accessTokenRef': accessRef},
+          },
+        },
+      }),
+    );
+
+    for (final name in ['oauth74', 'new-oauth74']) {
+      await expectLater(
+        runtime.inspectMcpDraft(
+          serverName: name,
+          scope: 'global',
+          draftConfig: {
+            'url': 'https://example.test/mcp',
+            'transport': 'streamableHttp',
+            'authType': 'oauth',
+            'oauth': {'accessTokenRef': accessRef},
+          },
+        ),
+        throwsA(isA<FormatException>()),
+        reason: name,
+      );
+    }
+    // Nothing was probed, so no stored credential was resolved or sent.
+    expect(manager.headers, isNull);
+  });
+
   group('import and Advanced JSON codec', () {
     const codec = McpConfigCodec();
 

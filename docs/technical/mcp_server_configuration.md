@@ -318,13 +318,23 @@ admission, and answers `connector_authorization_missing` when there is nothing s
 If the custom-server form cannot start OAuth, it shows a localized message in the inspection panel
 without the endpoint or provider details. A new authorization attempt clears the previous result.
 
-Credentials and daemon-owned OAuth state (`clientId`, `authUrl`, `tokenUrl`, `grantedScopes`,
-`tokenExpiry`, `resourceIndicatorsSupported`, and every secret reference) are kept on a save or a
-Test Connection only while the connector identity is unchanged: the resource address, a stated token
-address, the transport, and the kind of sign-in must match the stored entry. Any difference drops
-them all and cleans the references no other document names, so the user signs in again; a stored
-HTTPS connector is refused when the draft says HTTP. A partial save of the same connector still
-keeps them.
+A client draft carries no vault reference. Save and Test refuse one - `bearerTokenRef`,
+OAuth access/refresh/client-secret references, or a secret argument, environment
+value, or header - on an existing name and on a new one, so a raw client cannot
+attach or retain a vault entry it does not own; new secrets travel only as
+mutation values.
+
+Stored credentials and omitted OAuth fields are inherited from the stored entry
+only while the connector identity is unchanged: resource address, stated token
+address, transport, and kind of sign-in must match. An omitted token address is
+inherited, while an explicitly null one is a change that detaches the
+credentials. A changed identity keeps the draft's own settings and the
+completion metadata it carries - a newly discovered token address, scopes,
+expiry, and the fresh secret written by the completion - but never the stored
+references or grant state the draft omitted; references no other document names
+are cleaned after the write. The stored client identity and endpoints therefore
+survive an ordinary partial save and do not follow a different connector. A
+stored HTTPS connector is refused when the draft says HTTP.
 
 **Unreferenced secret cleanup.** A save that replaces, removes, or resets a connector credential
 deletes only the stored entry's own old references. The entry is the one whose trimmed name

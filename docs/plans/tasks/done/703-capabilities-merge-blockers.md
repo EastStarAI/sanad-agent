@@ -200,6 +200,30 @@ Both were repaired on `merge/546-on-main` with red-first tests. A custom OAuth
 server still has no catalog-style sign-out; 546g scoped revocation to catalog
 entries, so that is reported rather than repaired.
 
+## Critic decision, round 3 (2026-12-22)
+
+The critic held card 74 for one narrow Agent repair round and kept the partial-save
+fix and the Client refused-start panel/retry reset. Binding decision
+(`critic-74-oauth-scope/DECISION.md`), ceiling +80 net production lines across
+`61166d207`, `9161573e9` and this round:
+
+- Ref-free drafts: one check after parsing, before Save/Test inherit or resolve
+  anything (new names included), reusing `_secretRefsOf`; revocation submits the
+  ref-free snapshot instead of its vault handles.
+- Identity gate on inheritance: stored credentials and omitted OAuth fields are
+  inherited only while resource address, token address, transport and sign-in kind
+  match (command kept). A change keeps the draft's new settings and completion
+  metadata, never the stored refs or omitted grant state. Tool selection and
+  protocol inheritance stay independent; the HTTPS downgrade rejection and the
+  post-write cleanup stay.
+- Tests: ref-free ordinary drafts, omitted vs explicit-null token address,
+  changed-address Save/probe, fresh completion metadata, rejected legacy/nested
+  refs on existing and new names. Docs: the narrower rule in the MCP contract and
+  the MCP configuration page.
+
+Not in scope: STDIO argument edits retaining stored secret env, custom-server
+sign-out discoverability, rename semantics, URL normalization.
+
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
