@@ -61,9 +61,9 @@ for a Sanad task.
 
 ### G2 - Implementation
 
-- [ ] `supervisor-spec.mjs` records `--brief` for `agy`/`opencode` and accepts `home` for the relay implementers.
-- [ ] The relay `home` stays out of `--home` injection and `SANAD_HOME` export.
-- [ ] G1 tests pass.
+- [x] `supervisor-spec.mjs` records `--brief` for `agy`/`opencode` and accepts `home` for the relay implementers (`a relay task reads its --brief for the role check, and its Home only locates skills`).
+- [x] The relay `home` stays out of `--home` injection and `SANAD_HOME` export (same test plus `an agy task with a role and a card fires the hook at its attempt start`; the `SANAD_HOME` assertion fails without the worker scoping).
+- [x] G1 tests pass (`role_skills_test`, `claude_implementer_test`, `card_hook_test`: 29 passed, 5.9s).
 
 ### G3 - Docs and bundle
 

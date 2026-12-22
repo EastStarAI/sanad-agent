@@ -454,7 +454,7 @@ test('a real attempt start calls the configured hook once and keeps running-card
 test('an agy task with a role and a card fires the hook at its attempt start', async (t) => {
   const root = fixture('delegate-card-agy-role-test-');
   const env = { ...process.env, XDG_CONFIG_HOME: join(root, 'config') };
-  const workspace = join(root, 'workspace');
+  const workspace = root;
   const home = join(root, 'home');
   mkdirSync(join(workspace, '.agents', 'skills', 'graphify'), { recursive: true });
   writeFileSync(join(workspace, '.agents', 'skills', 'graphify', 'SKILL.md'), '# graphify\n', 'utf8');
@@ -474,7 +474,19 @@ test('an agy task with a role and a card fires the hook at its attempt start', a
     ...skills.map((skill) => `- ${skill.id}: ${skill.path}`),
     '',
   ].join('\n');
-  const implementer = writeImplementer(root, 300);
+  const envProbe = join(root, 'env.txt');
+  const implementer = join(root, 'implementer.mjs');
+  writeFileSync(implementer, `
+    import {mkdirSync, writeFileSync} from 'node:fs';
+    import {dirname} from 'node:path';
+    const [delay, resultPath] = process.argv.slice(2);
+    mkdirSync(dirname(resultPath), {recursive:true});
+    writeFileSync(${JSON.stringify(envProbe)}, process.env.SANAD_HOME ?? '');
+    setTimeout(() => {
+      writeFileSync(resultPath, JSON.stringify({status:'completed', exitCode:0}));
+      process.exit(0);
+    }, Number(delay));
+  `, 'utf8');
   const hookLog = join(root, 'hook.log');
   const hook = join(root, 'hook.mjs');
   writeFileSync(hook, `
@@ -500,9 +512,12 @@ test('an agy task with a role and a card fires the hook at its attempt start', a
   assert.equal(hookEvent.role, 'writer');
   const calls = readFileSync(hookLog, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
   assert.deepEqual(calls[0], ['--event', 'started', '--task', 't1', '--role', 'writer', '--card', '5']);
-  // The relay Home is a skills root only: the relay never receives --home.
+  // The relay Home is a skills root only: the relay never receives --home and
+  // never inherits it as SANAD_HOME.
   const persisted = JSON.parse(readFileSync(join(runDir, 'tasks.json'), 'utf8'));
   assert.equal(persisted.tasks[0].effectiveArgs.includes('--home'), false);
+  await waitForCondition(() => existsSync(envProbe));
+  assert.notEqual(readFileSync(envProbe, 'utf8'), home);
   await waitForCondition(() => readJournal(runDir).some((event) => event.to === 'completed'));
 });
 

@@ -192,7 +192,7 @@ test('a relay task reads its --brief for the role check, and its Home only locat
   assert.match(fails({ tasks: [opaque] }, { roles }), /task g3 agy task has no readable brief: role skills cannot be checked/);
 
   // opencode is a relay too.
-  const opencode = { ...relayTask('g4', brief, workspace, { role: 'writer' }), implementer: 'opencode' };
+  const opencode = { ...relayTask('g4', brief, workspace, { role: 'writer', home }), implementer: 'opencode' };
   assert.equal(JSON.parse(run({ tasks: [opencode] }, { roles }))[0].briefPath, brief);
 });
 
