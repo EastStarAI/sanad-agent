@@ -575,7 +575,115 @@ void main() {
         turn.complete('done');
       },
     );
+    test(
+      'a Send that classified idle before the reservation is queued, not run',
+      () async {
+        final workspace = _GatedWorkspaceService();
+        getIt.registerSingleton<LocalWorkspaceRuntimeService>(workspace);
+        when(mockSessionManager.db).thenReturn(SessionDB.fromState(state));
+        final now = DateTime.utc(2026, 8, 29);
+        when(mockSessionManager.getSession(any)).thenReturn(
+          SessionState(
+            sessionId: 'session-compact-queue',
+            model: 'gpt-4o',
+            workspaceId: 'ws-old',
+            createdAt: now,
+            updatedAt: now,
+            lastUserMessageAt: now,
+          ),
+        );
+        final gatedRuntime = _GatedRuntimeOrchestrator(
+          workspace,
+          getIt<LocalRuntimeCatalog>(),
+        );
+        getIt.registerSingleton<LocalRuntimeOrchestrator>(gatedRuntime);
+        when(
+          mockAgentRunner.streamMessage(
+            any,
+            runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
+            providerId: anyNamed('providerId'),
+            model: anyNamed('model'),
+            thinkingMode: anyNamed('thinkingMode'),
+            receivedAt: anyNamed('receivedAt'),
+            onToolEvent: anyNamed('onToolEvent'),
+            onSteerContinuation: anyNamed('onSteerContinuation'),
+            onThoughtDelta: anyNamed('onThoughtDelta'),
+            onReasoningDelta: anyNamed('onReasoningDelta'),
+          ),
+        ).thenAnswer((_) => Stream.value('done'));
+
+        // The Send classifies idle, then yields in workspace resolution.
+        final send = orchestrator.handleEvent(
+          GatewayEvent(
+            sessionId: 'session-compact-queue',
+            platformId: 'test-platform',
+            message: Message(role: MessageRole.user, content: 'Races compact'),
+            turnRequest: AgentTurnRequest(
+              sessionId: 'session-compact-queue',
+              message: 'Races compact',
+              requestId: 'send-races-compact',
+              workspaceId: 'ws-late',
+            ),
+          ),
+        );
+        await workspace.entered.future;
+
+        // /compact reserves while the Send has not acquired the chain yet.
+        final pendingCompact = orchestrator.handleCompactCommand(
+          sessionId: 'session-compact-queue',
+          requestId: 'compact-races-send',
+        );
+        await gatedRuntime.entered.future;
+
+        workspace.release.complete();
+        await send;
+
+        expect(
+          orchestrator.getQueuedEvents('session-compact-queue').length,
+          1,
+          reason: 'the Send is queued behind the manual owner',
+        );
+        expect(orchestrator.isSessionBusy('session-compact-queue'), isFalse);
+        verifyNever(
+          mockAgentRunner.streamMessage(
+            any,
+            runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
+            providerId: anyNamed('providerId'),
+            model: anyNamed('model'),
+            thinkingMode: anyNamed('thinkingMode'),
+            receivedAt: anyNamed('receivedAt'),
+            onToolEvent: anyNamed('onToolEvent'),
+            onSteerContinuation: anyNamed('onSteerContinuation'),
+            onThoughtDelta: anyNamed('onThoughtDelta'),
+            onReasoningDelta: anyNamed('onReasoningDelta'),
+          ),
+        );
+
+        gatedRuntime.release.complete();
+        await pendingCompact;
+      },
+    );
   });
+}
+
+class _GatedWorkspaceService extends LocalWorkspaceRuntimeService {
+  _GatedWorkspaceService()
+    : super(
+        sanadHomePath: '/tmp/sanad-compaction-queue-test',
+        currentWorkingDirectory: '/tmp/sanad-compaction-queue-test',
+      );
+
+  final entered = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<Map<String, dynamic>?> describeWorkspace(
+    String workspaceIdOrPath,
+  ) async {
+    entered.complete();
+    await release.future;
+    return null;
+  }
 }
 
 class _GatedRuntimeOrchestrator extends LocalRuntimeOrchestrator {

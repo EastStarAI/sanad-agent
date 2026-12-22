@@ -1,7 +1,7 @@
 ---
 title: "619b1: Session reservation-only admission chain, Stop, queue capture and snapshot authority"
 status: "done"
-current_gate: "G5 complete"
+current_gate: "G5 complete (round 5 review rework closed)"
 remaining_estimate: "0%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
@@ -308,6 +308,27 @@ the expected reason before implementing.
 - [x] Committed on the task branch, merged into the plan branch after review; no
       runtime restarted or switched (live acceptance is 619d).
 - [x] This file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
+
+## Round 5 review rework
+
+Four review blockers reopened G2, G3 and G4 (Red and Green) and the G5
+verification. All four are re-closed, each with a test observed red before its
+fix:
+
+- Stop during an admitted summary: the exact owner stays mapped until its row
+  is terminal; `SessionStopCoordinator` commits the started-row cancellation
+  (`CompactionCoordinator.cancelClaimed`) before the acknowledgement and the
+  drain. A terminal committed first is kept and not emitted again.
+- Send against `/compact`: the serialized immediate Send decision rechecks the
+  manual owner, so a Send that classified idle earlier is queued. The one order
+  and the duplicate check are unchanged.
+- Only a claimed reservation is projected as running; release always
+  recomputes to queued or idle.
+- An exception after the durable claim is inside the coordinator's protected
+  region, so the row is settled and the exact owner is still released.
+
+No public shape changed: `ManualCompactionReservation`, the owner map and
+`requestStop` are untouched. Production delta: 49 net lines (ceiling 60).
 
 ## Timing
 

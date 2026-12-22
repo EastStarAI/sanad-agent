@@ -53,6 +53,7 @@ class SessionSendAdmissionCoordinator {
   final PersistedRuntimeStateRepository? Function() _getPersistedState;
   final SessionCommandOutcomePublisher _outcomePublisher;
   final bool Function(String sessionId) _isSessionBusy;
+  final bool Function(String sessionId) _isSessionCompacting;
   final void Function(String sessionId) _drainNextQueuedEvent;
   final Set<String> _busySessions;
   final void Function(String sessionId, DateTime receivedAt)
@@ -65,6 +66,7 @@ class SessionSendAdmissionCoordinator {
     required PersistedRuntimeStateRepository? Function() getPersistedState,
     required SessionCommandOutcomePublisher outcomePublisher,
     required bool Function(String sessionId) isSessionBusy,
+    required bool Function(String sessionId) isSessionCompacting,
     required void Function(String sessionId) drainNextQueuedEvent,
     required Set<String> busySessions,
     required void Function(String sessionId, DateTime receivedAt)
@@ -75,6 +77,7 @@ class SessionSendAdmissionCoordinator {
        _getPersistedState = getPersistedState,
        _outcomePublisher = outcomePublisher,
        _isSessionBusy = isSessionBusy,
+       _isSessionCompacting = isSessionCompacting,
        _drainNextQueuedEvent = drainNextQueuedEvent,
        _busySessions = busySessions,
        _recordUserMessageAccepted = recordUserMessageAccepted;
@@ -164,6 +167,26 @@ class SessionSendAdmissionCoordinator {
         final store = _getPersistedState();
         if (_duplicateAdmission(event: event, request: request, store: store) !=
             null) {
+          return;
+        }
+        // A manual compaction may have reserved after this Send classified
+        // idle; the serialized decision rechecks it so the message queues
+        // behind the owner instead of racing its summary.
+        if (_isSessionCompacting(event.sessionId)) {
+          final queued = _queueCoordinator.enqueue(
+            event.sessionId,
+            event,
+            request,
+            SessionWorkState.queued,
+            trace: trace,
+          );
+          if (queued?.state == SessionWorkState.queued) {
+            _acknowledgeQueued(
+              event: event,
+              request: request,
+              receivedAt: receivedAt,
+            );
+          }
           return;
         }
         final enqueueWatch = trace?.begin();

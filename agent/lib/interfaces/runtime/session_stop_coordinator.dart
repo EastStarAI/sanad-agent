@@ -5,6 +5,7 @@ import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_exception.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
+import 'package:sanad_agent/engine/runtime/compaction_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/tool_terminalization_service.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
@@ -518,12 +519,18 @@ class SessionStopCoordinator {
         );
       }
     }
-    // Release only the owner this decision invalidated, before the durable
-    // cleanup recomputes the snapshot, and never drain here: one FIFO drain
-    // follows after the acknowledgement.
-    if (manualStopped && identical(_manualOwners[sessionId], manualOwner)) {
-      _manualOwners.remove(sessionId);
-      manualOwner!.settle();
+    // The exact owner stays mapped until its row is terminal: commit the
+    // cancellation of the claimed summary before the acknowledgement and the
+    // drain. A terminal another writer committed first is kept and is never
+    // emitted again.
+    if (manualStopped) {
+      if (getIt.isRegistered<CompactionCoordinator>()) {
+        getIt<CompactionCoordinator>().cancelClaimed(manualOwner!.compactionId);
+      }
+      if (identical(_manualOwners[sessionId], manualOwner)) {
+        _manualOwners.remove(sessionId);
+        manualOwner!.settle();
+      }
     }
     final hasNewerDurableWork =
         persistedState

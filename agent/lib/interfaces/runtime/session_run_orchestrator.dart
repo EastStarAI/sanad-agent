@@ -226,6 +226,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       getPersistedState: () => persistedState,
       outcomePublisher: _outcomePublisher,
       isSessionBusy: isSessionBusy,
+      isSessionCompacting: isSessionCompacting,
       drainNextQueuedEvent: _drainNextQueuedEvent,
       busySessions: _busySessions,
       recordUserMessageAccepted: (sessionId, receivedAt) =>

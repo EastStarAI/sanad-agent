@@ -35,6 +35,10 @@ class SessionCompactAdmission {
        _executionState = executionState;
 
   final Map<String, ManualCompactionReservation> _owners;
+
+  /// Only a claimed reservation is a running owner; an admitted but unclaimed
+  /// one never reaches the snapshot.
+  final Set<String> _claimedCompactionIds = <String>{};
   final bool Function(String sessionId) _isSessionBusy;
   final SessionOperationSerializer _serializeOperation;
   final void Function(String sessionId) _drainNextQueuedEvent;
@@ -228,6 +232,7 @@ class SessionCompactAdmission {
         request: request,
         force: true,
         onClaimed: () {
+          _claimedCompactionIds.add(request.compactionId);
           _projectManualOwner(request.sessionId);
           if (!claimed.isCompleted) claimed.complete();
         },
@@ -238,7 +243,6 @@ class SessionCompactAdmission {
     } finally {
       await reservation.cancellationScope.cancel();
       _release(reservation);
-      _projectManualOwner(reservation.sessionId);
     }
   }
 
@@ -271,7 +275,7 @@ class SessionCompactAdmission {
 
   ActiveManualOwner? _activeManualOwner(String sessionId) {
     final owner = _owners[sessionId];
-    return owner == null
+    return owner == null || !_claimedCompactionIds.contains(owner.compactionId)
         ? null
         : (requestId: owner.requestId, startedAt: owner.startedAt);
   }
@@ -280,10 +284,14 @@ class SessionCompactAdmission {
   void _projectManualOwner(String sessionId) =>
       _executionState()?.recompute(sessionId);
 
-  /// Releases only the matching owner; drains once when it settled it.
+  /// Releases only the matching owner and always recomputes the projection to
+  /// queued or idle, whether or not the next Send can be claimed.
   void _release(ManualCompactionReservation r) {
     if (!identical(_owners[r.sessionId], r)) return;
     _owners.remove(r.sessionId);
-    if (r.settle()) _drainNextQueuedEvent(r.sessionId);
+    _claimedCompactionIds.remove(r.compactionId);
+    final settled = r.settle();
+    _projectManualOwner(r.sessionId);
+    if (settled) _drainNextQueuedEvent(r.sessionId);
   }
 }
