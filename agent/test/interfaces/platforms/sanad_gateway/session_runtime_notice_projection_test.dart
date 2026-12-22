@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:get_it/get_it.dart';
 import 'package:sanad_agent/cli/models/runtime_retry_state.dart';
 import 'package:sanad_agent/core/constants.dart';
+import 'package:sanad_agent/core/provider_runtime/recovery_notice_copy.dart';
+import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
@@ -76,6 +78,7 @@ void main() {
     int attempt = 1,
     int budget = 3,
     String reason = 'upstreamRateLimit',
+    bool storedRetry = false,
   }) {
     persisted.upsertNotice(
       sessionId: sessionId,
@@ -95,7 +98,11 @@ void main() {
           .toIso8601String(),
       retryAttempt: attempt,
       retryBudget: budget,
-      actions: const ['stop', 'changeProvider'],
+      actions: [
+        'stop',
+        if (storedRetry) 'retry',
+        'changeProvider',
+      ],
     );
   }
 
@@ -195,6 +202,54 @@ void main() {
     final retry = RuntimeRetryState.fromProjection(payload);
     expect(retry.isAutoRetrying, isFalse);
     expect(retry.isTrulyBlocked, isTrue);
+  });
+
+  test('scheduled legacy Retry absent live, hydrated and in fallback', () {
+    // Live and hydrated notices share the one Retry rule.
+    const legacy = [
+      RuntimeNoticeAction.stop,
+      RuntimeNoticeAction.retry,
+      RuntimeNoticeAction.changeProvider,
+    ];
+    expect(
+      RecoveryNoticeCopy.normalizeActions(
+        legacy,
+        status: RuntimeNoticeStatus.waiting,
+      ),
+      isNot(contains(RuntimeNoticeAction.retry)),
+      reason: 'a live scheduled wait owns its next attempt',
+    );
+    expect(
+      RecoveryNoticeCopy.withRetryRule(
+        legacy,
+        status: RuntimeNoticeStatus.waiting,
+      ),
+      isNot(contains(RuntimeNoticeAction.retry)),
+      reason: 'hydration applies the same rule to the stored row',
+    );
+    expect(
+      RecoveryNoticeCopy.withRetryRule(
+        legacy,
+        status: RuntimeNoticeStatus.blocked,
+      ),
+      contains(RuntimeNoticeAction.retry),
+      reason: 'a parked failure keeps Retry',
+    );
+
+    // The durable fallback: an older build stored the manual Retry on a
+    // scheduled wait, and the projection must not leak it.
+    final sessionId = sessions.createSession('model').sessionId;
+    holdWorkItem(sessionId, state: SessionWorkState.waiting);
+    persistScheduledRateLimitRetry(sessionId, storedRetry: true);
+    final notice = Map<String, dynamic>.from(
+      historyPayload(sessionId)['runtime_notice'] as Map,
+    );
+    expect(notice['status'], 'waiting');
+    expect(
+      (notice['actions'] as List).toSet(),
+      isNot(contains('retry')),
+      reason: 'the stored legacy Retry is stripped before projection',
+    );
   });
 
   test('a cleared row is never projected', () {

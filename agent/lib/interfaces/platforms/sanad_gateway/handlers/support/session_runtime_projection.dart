@@ -120,7 +120,11 @@ class SessionRuntimeProjection {
       orElse: () => RuntimeNoticeStatus.blocked,
     );
     final actions = <String>{
-      ...((payload['actions'] as List?) ?? const []).map((e) => e.toString()),
+      ...((payload['actions'] as List?) ?? const [])
+          .map((e) => e.toString())
+          // A row written by an older build may still carry the manual Retry
+          // for a scheduled wait; the rule below is the only source of Retry.
+          .where((action) => action != 'retry'),
       'stop',
       if (RecoveryNoticeCopy.retryAvailableFor(status)) 'retry',
       'changeProvider',

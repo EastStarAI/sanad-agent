@@ -309,23 +309,23 @@ to `gitlab`. Tick a gate only in the commit that closes it.
 
 #### G6-4 - Keep the narrow behavior changes (critic order 4)
 
-- [ ] Red: `post-stream overload reopens blocked, no timer, carries both
+- [x] Red: `post-stream overload reopens blocked, no timer, carries both
       inputs once` (extend the existing restart replacement case with the
       partial-stream-then-overload script; new recovery service and fake
       clock dispatch nothing before Send).
-- [ ] Red: `scheduled legacy Retry absent live, hydrated and in fallback`
+- [x] Red: `scheduled legacy Retry absent live, hydrated and in fallback`
       (seed a scheduled row with legacy Retry; strip it before constructing
       the fallback list in `session_runtime_projection.dart`).
-- [ ] Red: `hydrated partial plus notice, no final answer, ordered provider
+- [x] Red: `hydrated partial plus notice, no final answer, ordered provider
       context` (mark or provider-preserve the interrupted text as
       non-terminal in both the Dart and SQL predicates of
       `terminal_assistant_classifier.dart`; assert the ordered non-empty
       sequence around call/result/partial).
-- [ ] Keep: seeded legacy exclusion, Retry-only restart, and card 184
+- [x] Keep: seeded legacy exclusion, Retry-only restart, and card 184
       notice-write tests. Keep D2 in the runner.
-- [ ] Reopen unsupported G5 ticks (done above) and trim contract/QA docs to
+- [x] Reopen unsupported G5 ticks (done above) and trim contract/QA docs to
       the verified guarantees.
-- [ ] Touched agent and client suites, both packages' guard tests, both
+- [x] Touched agent and client suites, both packages' guard tests, both
       analyzers in independent lanes, durations beside 223 in 25 s and 89 in
       60 s.
 

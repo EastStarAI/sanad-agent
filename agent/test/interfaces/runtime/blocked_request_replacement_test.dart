@@ -59,6 +59,10 @@ class _ScriptedAdapter implements LLMAdapter {
   /// answer before failing terminally.
   bool toolThenPartialFailure = false;
 
+  /// When set, call 1 streams a partial answer and then fails with a terminal
+  /// overload.
+  bool partialThenOverload = false;
+
   @override
   Future<AgentResponse> generateResponse(
     List<dynamic> history, {
@@ -80,6 +84,17 @@ class _ScriptedAdapter implements LLMAdapter {
   }) async* {
     calls++;
     histories.add(history.whereType<Message>().toList(growable: false));
+    if (partialThenOverload && calls == 1) {
+      yield AgentResponse(
+        message: Message(role: MessageRole.assistant, content: 'partial answer'),
+      );
+      throw const LlmHttpException(
+        statusCode: 503,
+        body: 'provider overloaded',
+        headers: {},
+        operation: 'generateStream',
+      );
+    }
     if (toolThenPartialFailure) {
       if (calls == 1) {
         yield AgentResponse(
@@ -977,6 +992,88 @@ void main() {
       hasLength(1),
     );
   });
+
+  test(
+    'post-stream overload reopens blocked, no timer, carries both inputs once',
+    () async {
+      const sessionId = 's-63-overload';
+      await createSession(sessionId);
+      adapter.partialThenOverload = true;
+
+      await orchestrator.handleEvent(think(sessionId, 'req-1', 'first'));
+      await waitFor(
+        () =>
+            recovery.activeNotice(sessionId)?.status ==
+                RuntimeNoticeStatus.blocked &&
+            adapter.calls == 1,
+        reason: 'the terminal overload parks the streamed turn',
+      );
+      expect(
+        recovery.activeNotice(sessionId)?.resumeAt,
+        isNull,
+        reason: 'a parked overload owns no deadline',
+      );
+      expect(
+        sessions.getMessages(sessionId).last.metadata?['interrupted'],
+        isTrue,
+        reason: 'the streamed text is kept as interrupted context',
+      );
+
+      // Reopen with a fresh recovery service. A deadline in the past would
+      // dispatch at once if the parked notice armed any timer.
+      await responseSub.cancel();
+      orchestrator.dispose();
+      recovery = RuntimeRecoveryService(
+        getIt<ProviderInstanceRepository>(),
+        ProviderRateLimiter(),
+      )..attachPersistedState(runtime);
+      getIt.registerSingleton<RuntimeRecoveryService>(recovery);
+      final reopened = SessionRunOrchestrator();
+      getIt.registerSingleton<SessionRunOrchestrator>(reopened);
+      responses = [];
+      responseSub = reopened.responses.listen(responses.add);
+      await reopened.restorePersistedState();
+      orchestrator = reopened;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+      final hydrated = runtime.findNotice(sessionId);
+      expect(hydrated?.status, 'blocked');
+      expect(
+        hydrated?.resumeAt,
+        isNull,
+        reason: 'a parked overload persists no deadline to arm a timer',
+      );
+      expect(
+        recovery.activeNotice(sessionId),
+        isNull,
+        reason: 'a blocked notice stays durable-only, so no timer owns it',
+      );
+      expect(adapter.calls, 1, reason: 'nothing dispatches before Send');
+
+      adapter.calls = 1;
+      await orchestrator.handleEvent(think(sessionId, 'req-2', 'second'));
+      final terminal = await terminalFor('req-2');
+      expect(terminal.message.metadata?['error_code'], isNull);
+
+      final wire = adapter.histories.last;
+      expect(userContents(wire), ['first', 'second']);
+      final partialIndex = wire.indexWhere(
+        (message) =>
+            message.role == MessageRole.assistant &&
+            message.content == 'partial answer',
+      );
+      final secondIndex = wire.indexWhere(
+        (message) =>
+            message.role == MessageRole.user && message.content == 'second',
+      );
+      expect(partialIndex, isNonNegative);
+      expect(partialIndex, lessThan(secondIndex));
+      expect(
+        wire.where((message) => message.content == 'partial answer'),
+        hasLength(1),
+        reason: 'the interrupted text is carried exactly once',
+      );
+    },
+  );
 
   test('reopen before and after the replacement commit', () async {
     const sessionId = 's-63-reopen';
