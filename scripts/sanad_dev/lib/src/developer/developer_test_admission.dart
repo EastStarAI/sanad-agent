@@ -583,46 +583,19 @@ TestAdmissionDecision decideTestAdmission({
   );
 }
 
-/// Outstanding charges seen by one request, with at most one focused exception.
+/// Memory of the largest live landing lease, or zero.
 ///
-/// A landing job keeps its lease while its shards run, and available memory
-/// already reflects what those shards use. Charging the whole lease again can
-/// deny a short focused run that fits. One focused run at a time - no other
-/// focused reservation exists - may set aside the memory of at most one landing
-/// lease. Its cores, the reserve, every other reservation and the landing grant
-/// stay unchanged, so the accepted overcommit is the unused part of that lease
-/// for one short run.
-TestAdmissionReservation testAdmissionChargedReservations({
-  required Iterable<TestAdmissionLedgerEntry> reservations,
-  required String runId,
-}) {
-  var cores = 0;
-  var memoryBytes = 0;
-  for (final entry in reservations) {
-    cores += entry.cores;
-    memoryBytes += entry.memoryBytes;
-  }
-  final outstanding = TestAdmissionReservation(
-    cores: cores,
-    memoryBytes: memoryBytes,
-  );
-  if (!runId.startsWith(testAdmissionFocusedRunIdPrefix)) return outstanding;
-  if (reservations.any(
-    (entry) => entry.runId.startsWith(testAdmissionFocusedRunIdPrefix),
-  )) {
-    return outstanding;
-  }
-  var landingMemory = 0;
-  for (final entry in reservations) {
-    if (!entry.runId.startsWith(testAdmissionLandingRunIdPrefix)) continue;
-    if (entry.memoryBytes > landingMemory) landingMemory = entry.memoryBytes;
-  }
-  if (landingMemory == 0) return outstanding;
-  return TestAdmissionReservation(
-    cores: cores,
-    memoryBytes: max(0, memoryBytes - landingMemory),
-  );
-}
+/// Available memory already reflects what a landing job's shards use, so
+/// charging the whole lease again can deny a short focused run that fits. One
+/// focused run at a time may set aside that lease's memory; its cores, the
+/// reserve, the pressure veto and every other charge stay. This bounds the
+/// amount, not the lifetime: it is not a time limit and not proof against
+/// later landing allocations.
+int testAdmissionLandingMemory(
+  Iterable<TestAdmissionLedgerEntry> reservations,
+) => reservations
+    .where((entry) => entry.runId.startsWith(testAdmissionLandingRunIdPrefix))
+    .fold(0, (largest, entry) => max(largest, entry.memoryBytes));
 
 /// Bounded retry policy for a waiting admission request.
 class TestAdmissionRetry {
@@ -689,21 +662,6 @@ class TestAdmissionWaitPolicy {
       (sleep ?? Future<void>.delayed)(duration);
 
   DateTime clock() => (now ?? DateTime.now)();
-
-  /// This policy with the given clock and sleep seams replaced.
-  ///
-  /// Lets a test drive the real caller's delays without reconstructing them.
-  TestAdmissionWaitPolicy withSeams({
-    DateTime Function()? now,
-    Future<void> Function(Duration duration)? sleep,
-  }) => TestAdmissionWaitPolicy(
-    limit: limit,
-    noticeInterval: noticeInterval,
-    initialDelay: initialDelay,
-    maxDelay: maxDelay,
-    sleep: sleep ?? this.sleep,
-    now: now ?? this.now,
-  );
 }
 
 String _formatAdmissionElapsed(Duration duration) {

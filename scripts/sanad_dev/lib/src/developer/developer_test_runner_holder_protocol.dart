@@ -122,76 +122,21 @@ Future<void> writeSharedTestRunnerStatus(
 const String _sharedTestRunnerPackageLockWait =
     'package-lock: another test holds this package build root';
 
-/// What one waiting status waits for, derived only from its own fields.
-enum _SharedTestRunnerWaitPhase { slot, packageLock, admission }
-
-_SharedTestRunnerWaitPhase _sharedTestRunnerWaitPhase(
-  SharedTestRunnerStatus status,
-) {
-  final reason = status.message;
-  if (reason == null) return _SharedTestRunnerWaitPhase.slot;
-  if (reason == _sharedTestRunnerPackageLockWait) {
-    return _SharedTestRunnerWaitPhase.packageLock;
-  }
-  return _SharedTestRunnerWaitPhase.admission;
-}
-
-/// One bounded wait line naming the phase and elapsed time.
+/// One wait line for a waiting holder status.
 ///
 /// The documented ten-minute limit belongs only to an admission wait; a slot
 /// or package-lock wait is reported without it.
-String _sharedTestRunnerWaitLine(
-  SharedTestRunnerStatus status,
-  _SharedTestRunnerWaitPhase phase,
-  Duration elapsed,
-) {
-  final clock = _formatAdmissionElapsed(elapsed);
-  switch (phase) {
-    case _SharedTestRunnerWaitPhase.slot:
-      return 'test queue: waiting for a slot $clock '
-          '(busy ${status.busy}/${status.limit}, limit ${status.limit})';
-    case _SharedTestRunnerWaitPhase.packageLock:
-      return 'test queue: waiting for the package lock $clock';
-    case _SharedTestRunnerWaitPhase.admission:
-      return 'test queue: waiting for admission $clock of '
-          '${_formatAdmissionElapsed(testQueueAdmissionWaitLimit)}: '
-          '${status.message}';
+String sharedTestRunnerWaitLine(SharedTestRunnerStatus status) {
+  final reason = status.message;
+  if (reason == null) {
+    return 'test queue: waiting for a slot '
+        '(busy ${status.busy}/${status.limit})';
   }
-}
-
-/// Turns polled holder statuses into at most one wait notice per phase change
-/// or notice interval, so a long wait stays visible without flooding.
-class _SharedTestRunnerWaitNotice {
-  String _key = '';
-  DateTime _since = DateTime.now();
-  Duration _noticed = Duration.zero;
-  String? _reason;
-
-  /// The line to print for [status], or null while no notice is due.
-  String? observe(SharedTestRunnerStatus status) {
-    if (status.state != 'waiting') {
-      _key = '';
-      return null;
-    }
-    final phase = _sharedTestRunnerWaitPhase(status);
-    final key = phase.name;
-    final now = DateTime.now();
-    if (key != _key) {
-      _key = key;
-      _since = now;
-      _noticed = Duration.zero;
-      _reason = status.message;
-      return _sharedTestRunnerWaitLine(status, phase, Duration.zero);
-    }
-    final elapsed = now.difference(_since);
-    if (status.message == _reason &&
-        elapsed - _noticed < testQueueAdmissionNoticeInterval) {
-      return null;
-    }
-    _reason = status.message;
-    _noticed = elapsed;
-    return _sharedTestRunnerWaitLine(status, phase, elapsed);
+  if (reason == _sharedTestRunnerPackageLockWait) {
+    return 'test queue: waiting for the package lock';
   }
+  return 'test queue: waiting for admission (up to '
+      '${testQueueAdmissionWaitLimit.inMinutes} min): $reason';
 }
 
 SharedTestRunnerStatus? readSharedTestRunnerStatusSync(String statusPath) {

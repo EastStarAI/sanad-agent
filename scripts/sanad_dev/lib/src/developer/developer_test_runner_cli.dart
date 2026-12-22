@@ -175,14 +175,16 @@ Future<void> _handleSharedTestRunnerRun(
     );
   }
 
-  final waitNotice = _SharedTestRunnerWaitNotice();
+  String? announcedWait;
   SharedTestRunnerStatus? last;
   while (true) {
     final status = readSharedTestRunnerStatusSync(statusPath);
     if (status != null) {
       last = status;
-      final notice = waitNotice.observe(status);
-      if (notice != null) stdout.writeln(notice);
+      if (status.state == 'waiting' && status.message != announcedWait) {
+        announcedWait = status.message;
+        stdout.writeln(sharedTestRunnerWaitLine(status));
+      }
       if (status.state == 'done') {
         await _reportSharedTestRunnerDone(status, logPath, runId);
         exitCode = status.exit ?? sharedTestRunnerStateErrorExit;

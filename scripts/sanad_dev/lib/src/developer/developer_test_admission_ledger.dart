@@ -325,6 +325,7 @@ class TestAdmissionLedgerPending {
     required this.minCores,
     required this.minMemoryBytes,
     required this.requestedAt,
+    this.singleFileRun = false,
   });
 
   final int ticket;
@@ -334,6 +335,10 @@ class TestAdmissionLedgerPending {
   final int minMemoryBytes;
   final DateTime requestedAt;
 
+  /// True when the request is one existing test file, the only shape that may
+  /// use the focused memory exception.
+  final bool singleFileRun;
+
   Map<String, Object?> toJson() => {
     'ticket': ticket,
     'run_id': runId,
@@ -341,6 +346,7 @@ class TestAdmissionLedgerPending {
     'min_cores': minCores,
     'min_memory_bytes': minMemoryBytes,
     'requested_at': requestedAt.toUtc().toIso8601String(),
+    if (singleFileRun) 'single_file': true,
   };
 
   static TestAdmissionLedgerPending? fromJson(Object? raw) {
@@ -364,6 +370,7 @@ class TestAdmissionLedgerPending {
       minCores: minCores,
       minMemoryBytes: minMemory,
       requestedAt: requestedAt,
+      singleFileRun: raw['single_file'] == true,
     );
   }
 }
@@ -582,6 +589,7 @@ class TestAdmissionLedger {
     String? workMarkerFile,
     int? ceiling,
     bool retainPending = false,
+    bool singleFileRun = false,
   }) async {
     if (runId.isEmpty) {
       throw const TestAdmissionLedgerException('run-id-required');
@@ -605,6 +613,7 @@ class TestAdmissionLedger {
           workMarker: workMarker,
           workMarkerFile: workMarkerFile,
           ceiling: ceiling,
+          singleFileRun: singleFileRun,
         );
         final lease = result.lease;
         if (lease != null) {
@@ -713,6 +722,7 @@ class TestAdmissionLedger {
     required String? workMarker,
     required String? workMarkerFile,
     required int? ceiling,
+    required bool singleFileRun,
   }) => _withLock(() async {
     var document = await _readDocumentLocked();
     if (document.reservations.any((entry) => entry.runId == runId)) {
@@ -742,6 +752,7 @@ class TestAdmissionLedger {
               minCores: minimum.cores,
               minMemoryBytes: minimum.memoryBytes,
               requestedAt: at,
+              singleFileRun: singleFileRun,
             ),
           ])
           .withNextTicket(document.nextTicket + 1);
@@ -754,16 +765,15 @@ class TestAdmissionLedger {
     // Final sampling happens inside the transaction, after reclaim, so a
     // grant is always fitted to the ledger it is written into.
     final capacity = _readCapacity();
-    final charged = testAdmissionChargedReservations(
-      reservations: document.reservations,
-      runId: runId,
+    final focusedHeld = document.reservations.any(
+      (entry) => entry.runId.startsWith(testAdmissionFocusedRunIdPrefix),
     );
-    if (charged.memoryBytes != document.outstanding.memoryBytes) {
-      _log?.call(
-        'admission focused exception: set aside ${document.outstanding.memoryBytes - charged.memoryBytes} '
-        'bytes of one landing lease for $runId',
-      );
-    }
+    final landingMemory = testAdmissionLandingMemory(document.reservations);
+    final credit = singleFileRun && !focusedHeld ? landingMemory : 0;
+    final charged = TestAdmissionReservation(
+      cores: document.outstanding.cores,
+      memoryBytes: max(0, document.outstanding.memoryBytes - credit),
+    );
     final decision = decideTestAdmission(
       capacity: capacity,
       costTable: _costTable,
@@ -772,7 +782,6 @@ class TestAdmissionLedger {
       ceiling: ceiling,
     );
     _log?.call(decision.describe());
-    final head = document.head;
 
     if (!decision.admitted) {
       if (changed) await _writeDocumentLocked(document);
@@ -781,19 +790,43 @@ class TestAdmissionLedger {
       );
     }
 
-    // Fairness: a non-head request may only take capacity the head still
-    // needs, so a stream of small grants cannot starve it. A head that does
-    // not fit even in the empty budget can never be admitted by waiting and
-    // must not block the machine.
+    // Fairness: a non-head grant may not take capacity the head still needs.
+    // The head is judged by its own charge - a landing head always in full, a
+    // focused one-file head with the exception only while it is free - so a
+    // head that fits is preserved and one that cannot fit never blocks.
+    final head = document.head;
     if (head != null && head.runId != runId) {
-      final headFitsNow =
-          head.minCores <= decision.cpuBudget &&
-          head.minMemoryBytes <= decision.memoryBudget;
-      final headPreserved =
-          head.minCores <= decision.cpuBudget - decision.grantedCores &&
-          head.minMemoryBytes <=
-              decision.memoryBudget - decision.grantedMemoryBytes;
-      if (headFitsNow && !headPreserved) {
+      final callerFocused = runId.startsWith(testAdmissionFocusedRunIdPrefix);
+      final after = TestAdmissionReservation(
+        cores: document.outstanding.cores + decision.grantedCores,
+        memoryBytes:
+            document.outstanding.memoryBytes + decision.grantedMemoryBytes,
+      );
+      bool fits(TestAdmissionReservation outstanding, int credit) {
+        final budget = decideTestAdmission(
+          capacity: capacity,
+          costTable: _costTable,
+          reservations: TestAdmissionReservation(
+            cores: outstanding.cores,
+            memoryBytes: max(0, outstanding.memoryBytes - credit),
+          ),
+          proposals: const [],
+        );
+        return head.minCores <= budget.cpuBudget &&
+            head.minMemoryBytes <= budget.memoryBudget;
+      }
+
+      final fitsNow = fits(
+        document.outstanding,
+        head.singleFileRun && !focusedHeld ? landingMemory : 0,
+      );
+      final fitsAfter = fits(
+        after,
+        head.singleFileRun && !(focusedHeld || callerFocused)
+            ? max(landingMemory, decision.grantedMemoryBytes)
+            : 0,
+      );
+      if (fitsNow && !fitsAfter) {
         if (changed) await _writeDocumentLocked(document);
         return _AdmissionLedgerAttempt(
           waitReason:

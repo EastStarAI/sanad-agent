@@ -341,77 +341,46 @@ void main() {
       expect(calls.single, contains('--limit 9'));
     });
 
-    test('flutter localizations are prepared from this package before the '
-        'test', () async {
-      final l10n = Directory(p.join(clientDir, 'lib', 'l10n'))
+    test('one Client file is charged one worker and forwards its argv',
+        () async {
+      await _writeSettings(fixture.stateRoot, {'queue': 'on', 'limit': 2});
+      final testFile = File(p.join(clientDir, 'test', 'a_test.dart'))
         ..createSync(recursive: true);
-      await File(
-        p.join(clientDir, 'l10n.yaml'),
-      ).writeAsString('arb-dir: lib/l10n\n');
-      for (final locale in const ['en', 'ar']) {
-        File(p.join(l10n.path, 'app_$locale.arb')).writeAsStringSync('{}');
-      }
-      await fixture.fakeTestScript.writeAsString(r'''
+      await testFile.writeAsString('');
+      final saved = File(p.join(repo, 'saved-ledger.json'));
+      final ledgerPath = p.join(
+        fixture.home.path,
+        '.sanad',
+        'dev',
+        'test-admission',
+        'ledger.json',
+      );
+      await fixture.fakeTestScript.writeAsString('''
 #!/bin/sh
-if [ "$1" = "gen-l10n" ]; then
-  : > lib/l10n/app_localizations.dart
-  : > lib/l10n/app_localizations_en.dart
-  : > lib/l10n/app_localizations_ar.dart
-  exit ${FAKE_GEN_L10N_EXIT:-0}
-fi
+cp "$ledgerPath" "${saved.path}"
 echo test-output
 exit 0
 ''');
-      Future<List<String>> runAndCalls({Map<String, String>? environment}) async {
-        if (await fixture.callsFile.exists()) {
-          await fixture.callsFile.delete();
-        }
-        final result = await cli(
-          ['test/a_test.dart'],
-          caller: clientDir,
-          environment: environment,
-        );
+      Future<Map<String, Object?>> reserve(List<String> files) async {
+        if (await saved.exists()) await saved.delete();
+        final result = await cli(['--', ...files], caller: clientDir);
         expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
-        return [
-          for (final call in await fixture.calls()) call.split('|').last,
-        ];
+        final document =
+            jsonDecode(await saved.readAsString()) as Map<String, Object?>;
+        return ((document['reservations'] as List).single as Map)
+            .cast<String, Object?>();
       }
 
-      // Missing outputs: generation runs once, before the test.
-      expect(await runAndCalls(), ['gen-l10n', 'test test/a_test.dart']);
+      final one = await reserve(['test/a_test.dart']);
+      expect(one['cores'], 2);
+      expect(one['memory_bytes'], 2 * _gib);
+      final call = (await fixture.calls()).single;
+      expect(call, contains('test/a_test.dart'));
+      expect(call, isNot(contains('concurrency')));
 
-      // A missing locale output is stale even when the base file is fresh.
-      File(p.join(l10n.path, 'app_localizations_ar.dart')).deleteSync();
-      expect(await runAndCalls(), ['gen-l10n', 'test test/a_test.dart']);
-
-      // Fresh outputs do nothing.
-      expect(await runAndCalls(), ['test test/a_test.dart']);
-
-      // A removed ARB leaves an unused orphan; it is not an expected output.
-      File(p.join(l10n.path, 'app_ar.arb')).deleteSync();
-      expect(await runAndCalls(), ['test test/a_test.dart']);
-
-      // A stale set regenerates; a failed generation fails before the test.
-      for (final name in const [
-        'app_localizations.dart',
-        'app_localizations_en.dart',
-      ]) {
-        File(p.join(l10n.path, name)).setLastModifiedSync(
-          DateTime.now().subtract(const Duration(minutes: 5)),
-        );
-      }
-      if (await fixture.callsFile.exists()) await fixture.callsFile.delete();
-      final failed = await cli(
-        ['test/a_test.dart'],
-        caller: clientDir,
-        environment: {'FAKE_GEN_L10N_EXIT': '1'},
-      );
-      expect(failed.exitCode, sharedTestRunnerStateErrorExit);
-      expect('${failed.stdout}${failed.stderr}', contains('gen-l10n'));
-      expect(
-        [for (final call in await fixture.calls()) call.split('|').last],
-        ['gen-l10n'],
-      );
+      final suite = await reserve(['test/a_test.dart', 'test/b_test.dart']);
+      expect(suite['cores'], 4);
+      expect(suite['memory_bytes'], 4 * _gib);
     });
 
     test('non-zero test exit is preserved and noisy output is bounded', () async {
@@ -847,6 +816,22 @@ exit 0
       expect(lines.take(2).every((line) => line.startsWith('start ')), isTrue,
           reason: 'disjoint package roots must overlap: $lines');
       expect(lines.skip(2).every((line) => line.startsWith('end ')), isTrue);
+    });
+
+    test('a serialized run prints the package-lock wait', () async {
+      final root = SharedTestRunnerRoot(fixture.stateRoot);
+      final canonical = await sharedTestRunnerCanonicalPackagePath(agentDir);
+      final lock = await TestQueueOsLock.tryAcquire(
+        File(root.pathLockFile(canonical)),
+      );
+      expect(lock, isNotNull);
+      final run = cli(['test/a_test.dart']);
+      final status = await _waitForRunnerStatus(fixture.stateRoot, 'waiting');
+      expect(status['message'], contains('package-lock'));
+      await lock!.release();
+      final result = await run;
+      expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+      expect(result.stdout, contains('waiting for the package lock'));
     });
 
     test('a queue reservation makes the runner wait until it is released', () async {

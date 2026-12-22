@@ -13,16 +13,15 @@ class _SharedTestRunnerAdmission {
 /// the stored limit keeps capping how many holders exist at once (slots). The
 /// lease is the holder's: it is not released while the workload tree lives, and
 /// a dead holder leaves it to reclaim instead of freeing it early.
-/// [onWait] fires once per distinct wait reason, so the caller can surface
-/// what the run waits for. [now] and [sleep] replace the focused policy's clock
-/// seams for tests without reconstructing its delays.
+/// [singleFileRun] marks one bare test file, the only shape that may use the
+/// focused memory exception. [onWait] fires once per distinct wait reason, so
+/// the caller can surface what the run waits for.
 Future<TestAdmissionLedgerLease?> admitSharedTestRunnerWorkload({
   required TestAdmissionLedger ledger,
   required String runId,
   required String packageKind,
+  required bool singleFileRun,
   TestAdmissionWaitPolicy policy = _focusedAdmissionWaitPolicy,
-  DateTime Function()? now,
-  Future<void> Function(Duration duration)? sleep,
   void Function(String message)? log,
   Future<void> Function(String reason)? onWait,
 }) async {
@@ -33,10 +32,20 @@ Future<TestAdmissionLedgerLease?> admitSharedTestRunnerWorkload({
       final outcome = await ledger.admit(
         runId: runId,
         kind: kind,
-        proposals: [TestAdmissionProposal(kind: kind, ceiling: 1)],
+        proposals: [
+          TestAdmissionProposal(
+            kind: kind,
+            ceiling: 1,
+            // One resolved file schedules one suite, so a Flutter run over one
+            // file is charged one tester worker; the pinned tester resolves it
+            // without a forwarded --concurrency flag.
+            testerConcurrency: singleFileRun && kind == 'client' ? 1 : null,
+          ),
+        ],
         // Keep the pending ticket across samples so the common pending order
         // gives this run its turn instead of letting peers jump it.
         retainPending: true,
+        singleFileRun: singleFileRun,
       );
       final reason = outcome.waitReason;
       if (outcome.lease == null && reason != null && reason != announcedReason) {
@@ -46,7 +55,7 @@ Future<TestAdmissionLedgerLease?> admitSharedTestRunnerWorkload({
       return (value: outcome.lease, waitReason: reason);
     },
     log: log ?? (_) {},
-    policy: policy.withSeams(now: now, sleep: sleep),
+    policy: policy,
   );
   if (lease == null) {
     try {
@@ -56,6 +65,23 @@ Future<TestAdmissionLedgerLease?> admitSharedTestRunnerWorkload({
     }
   }
   return lease;
+}
+
+/// True when [arguments] name exactly one existing test file.
+///
+/// A directory, a suite name, a flag or several arguments can run any number
+/// of tests, so only one bare `_test.dart` file is priced as a single run.
+Future<bool> sharedTestRunnerSingleFile(
+  String packageDirectory,
+  List<String> arguments,
+) async {
+  if (arguments.length != 1) return false;
+  final argument = arguments.single;
+  if (!argument.endsWith('_test.dart')) return false;
+  final path = p.isAbsolute(argument)
+      ? argument
+      : p.join(packageDirectory, argument);
+  return File(path).exists();
 }
 
 /// Runs the detached slot holder for one run request.
@@ -147,18 +173,11 @@ Future<int> runSharedTestRunnerHolderCommand(
       canonicalPackagePath: canonicalPackagePath,
     );
 
-    // Generated localizations are inputs of the test compile. Preparing them
-    // here - after the package path lock and before any admission wait - makes
-    // a fresh worktree compile, and makes a broken generation fail fast
-    // instead of after minutes of queueing.
-    if (request.flutter) {
-      await _ensureFlutterTestLocalizations(
-        packageDirectory: request.packageDirectory,
-        fvm: request.fvm,
-      );
-    }
-
     if (settings.queueOn) {
+      final singleFile = await sharedTestRunnerSingleFile(
+        request.packageDirectory,
+        request.testArguments,
+      );
       final ledger =
           admissionLedger ??
           TestAdmissionLedger(
@@ -171,6 +190,7 @@ Future<int> runSharedTestRunnerHolderCommand(
         ledger: ledger,
         runId: '$testAdmissionFocusedRunIdPrefix${request.runId}',
         packageKind: request.packageKind,
+        singleFileRun: singleFile,
         policy: admissionWait,
         onWait: (reason) => writeSharedTestRunnerStatus(
           root,

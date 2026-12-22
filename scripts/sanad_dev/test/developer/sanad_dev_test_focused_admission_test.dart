@@ -3,26 +3,27 @@ import 'dart:io';
 import 'package:sanad_dev/sanad_dev_cli.dart';
 import 'package:test/test.dart';
 
+const int _gib = 1024 * 1024 * 1024;
 const int _mib = 1024 * 1024;
-const int _gib = 1024 * _mib;
 
-/// One focused run may be fitted on measured memory alone.
+/// The focused memory exception is conditional and bounded.
 ///
-/// A landing job's lease is charged in full while available memory already
-/// reflects what its shards use, so a short focused run behind it can be
-/// denied for minutes. The accepted overcommit is the unused part of one
-/// landing lease, for one short run.
+/// One focused run at a time, and only for one existing test file, may set
+/// aside the largest landing lease's memory. It bounds the amount, not the
+/// lifetime, and guarantees neither side a fixed wait.
 void main() {
   late Directory root;
   late int free;
   late double load;
   late int pressure;
+  late int samples;
 
   setUp(() async {
     root = await Directory.systemTemp.createTemp('sanad-focused-admission-');
     free = 12 * _gib;
     load = 0;
     pressure = 1;
+    samples = 0;
   });
 
   tearDown(() async {
@@ -35,14 +36,16 @@ void main() {
 
   TestAdmissionLedger ledger() => TestAdmissionLedger(
     root: TestAdmissionLedgerRoot(root.path),
-    readCapacity: () => TestQueueSystemCapacity(
-      cpuCores: 10,
-      loadAverage: load,
-      freeMemoryBytes: free,
-      totalMemoryBytes: 16 * _gib,
-      memoryPressureLevel: pressure,
-    ),
-    costTable: testAdmissionDefaultCostTable,
+    readCapacity: () {
+      samples += 1;
+      return TestQueueSystemCapacity(
+        cpuCores: 10,
+        loadAverage: load,
+        freeMemoryBytes: free,
+        totalMemoryBytes: 16 * _gib,
+        memoryPressureLevel: pressure,
+      );
+    },
     retry: const TestAdmissionRetry(attempts: 1),
     sleep: (_) async {},
     probe: (target, {group = false}) => TestAdmissionProcessState.alive,
@@ -52,12 +55,21 @@ void main() {
   Future<TestAdmissionLedgerOutcome> ask(
     TestAdmissionLedger admission,
     String runId,
-    String kind,
-  ) => admission.admit(
+    String kind, {
+    bool singleFile = true,
+    int? testerConcurrency,
+  }) => admission.admit(
     runId: runId,
     kind: kind,
-    proposals: [TestAdmissionProposal(kind: kind, ceiling: 1)],
+    proposals: [
+      TestAdmissionProposal(
+        kind: kind,
+        ceiling: 1,
+        testerConcurrency: testerConcurrency,
+      ),
+    ],
     retainPending: true,
+    singleFileRun: singleFile,
   );
 
   /// Holds the recorded 4 cores / 4 GiB Client landing lease.
@@ -69,14 +81,14 @@ void main() {
     return outcome.lease!;
   }
 
-  /// The recorded sample: 10 cores, 16 GiB, load 2.52, 6.53 GiB available.
+  /// Recorded sample: 10 cores, 16 GiB, load 2.52, 6.53 GiB available.
   void recordedSample() {
     load = 2.52;
     free = (6.53 * _gib).round();
   }
 
-  test('the recorded sample admits an Agent focused run behind the landing '
-      'lease', () async {
+  test('the recorded sample admits one Agent file behind the landing lease',
+      () async {
     final admission = ledger();
     final landing = await holdLanding(admission);
     recordedSample();
@@ -84,8 +96,8 @@ void main() {
     final focused = await ask(admission, 'shared-test-runner-1', 'agent');
 
     expect(focused.admitted, isTrue, reason: '${focused.waitReason}');
-    expect(focused.lease!.memoryBytes, 1536 * _mib);
     expect(focused.lease!.cores, 1);
+    expect(focused.lease!.memoryBytes, 1536 * _mib);
     // The landing lease is untouched: the exception changes no grant.
     expect(landing.cores, 4);
     expect(landing.memoryBytes, 4 * _gib);
@@ -93,7 +105,28 @@ void main() {
     await landing.release();
   });
 
-  test('a second focused run is not given the same exception', () async {
+  test('one Agent file and one Client file are admitted on the first sample',
+      () async {
+    final admission = ledger();
+    final landing = await holdLanding(admission);
+    recordedSample();
+
+    for (final (kind, concurrency) in [('agent', null), ('client', 1)]) {
+      samples = 0;
+      final outcome = await ask(
+        admission,
+        'shared-test-runner-$kind',
+        kind,
+        testerConcurrency: concurrency,
+      );
+      expect(outcome.admitted, isTrue, reason: '$kind: ${outcome.waitReason}');
+      expect(samples, 1, reason: '$kind must not need a second sample');
+      await outcome.lease!.release();
+    }
+    await landing.release();
+  });
+
+  test('a second focused run gets no credit', () async {
     final admission = ledger();
     final landing = await holdLanding(admission);
     recordedSample();
@@ -108,28 +141,25 @@ void main() {
     await landing.release();
   });
 
-  test('a Client focused run needs more than the recorded sample charges',
+  test('a Client suite keeps the two-worker charge and gets no exception',
       () async {
     final admission = ledger();
     final landing = await holdLanding(admission);
     recordedSample();
 
-    // Its measured request is 4 cores / 4 GiB (tester concurrency 2), while
-    // the sample leaves 3 cores and 3.33 GiB after the reserve.
-    final denied = await ask(admission, 'shared-test-runner-1', 'client');
-    expect(denied.admitted, isFalse);
-    expect(denied.waitReason, isNotNull);
+    final suite = await ask(
+      admission,
+      'shared-test-runner-1',
+      'client',
+      singleFile: false,
+    );
 
-    // With the sample's load and enough available memory it is admitted.
-    load = 0;
-    free = 8 * _gib;
-    final admitted = await ask(admission, 'shared-test-runner-1', 'client');
-    expect(admitted.admitted, isTrue, reason: '${admitted.waitReason}');
-    await admitted.lease!.release();
+    expect(suite.admitted, isFalse);
+    expect(suite.waitReason, contains('memory-exhausted'));
     await landing.release();
   });
 
-  test('a real memory shortage and the pressure veto still deny', () async {
+  test('a real shortage and the pressure veto still deny', () async {
     final admission = ledger();
     final landing = await holdLanding(admission);
     load = 2.52;
@@ -146,67 +176,50 @@ void main() {
     await landing.release();
   });
 
-  test('a landing request gets no exception and is never starved by one',
-      () async {
+  test('an unfittable head never blocks, a fitting one is preserved', () async {
     final admission = ledger();
     final landing = await holdLanding(admission);
-    recordedSample();
+    load = 0;
+    free = (7.3 * _gib).round();
+    // A landing head has 0.10 GiB after charges, so it cannot fit at all.
+    final head = await ask(
+      admission,
+      'test-queue-49-123-2',
+      'client',
+      singleFile: false,
+    );
+    expect(head.admitted, isFalse);
     final focused = await ask(admission, 'shared-test-runner-1', 'agent');
     expect(focused.admitted, isTrue, reason: '${focused.waitReason}');
-
-    final nextLanding = await ask(admission, 'test-queue-49-123-2', 'agent');
-
-    expect(nextLanding.admitted, isFalse);
-    expect(nextLanding.waitReason, contains('memory-exhausted'));
     await focused.lease!.release();
+
+    // At 11.30 GiB the 4 GiB head fits, but not after a 1.5 GiB grant.
+    free = (11.3 * _gib).round();
+    final preserved = await ask(admission, 'shared-test-runner-2', 'agent');
+    expect(preserved.admitted, isFalse);
+    expect(preserved.waitReason, contains('pending-order'));
     await landing.release();
   });
 
-  test('a denied focused wait samples at 1 s doubling to the 3 s cap',
+  test('a focused head keeps its credit only while no grant takes it',
       () async {
-    final start = DateTime.utc(2026, 12, 22);
-    var clock = start;
-    var samples = 0;
-    final sampleAt = <Duration>[];
-    final notices = <String>[];
-    final admission = TestAdmissionLedger(
-      root: TestAdmissionLedgerRoot(root.path),
-      readCapacity: () {
-        samples += 1;
-        sampleAt.add(clock.difference(start));
-        return TestQueueSystemCapacity(
-          cpuCores: 10,
-          loadAverage: 0,
-          // Five denials below the reserve, then an idle machine.
-          freeMemoryBytes: samples <= 5 ? 3 * _gib : 12 * _gib,
-          totalMemoryBytes: 16 * _gib,
-        );
-      },
-      costTable: testAdmissionDefaultCostTable,
-      retry: const TestAdmissionRetry(attempts: 1),
-      sleep: (_) async {},
+    final admission = ledger();
+    final landing = await holdLanding(admission);
+    load = 0;
+    free = 5 * _gib; // The one-file head cannot fit yet: 1.80 GiB left.
+    final head = await ask(
+      admission,
+      'shared-test-runner-head',
+      'client',
+      testerConcurrency: 1,
     );
+    expect(head.admitted, isFalse);
 
-    final lease = await admitSharedTestRunnerWorkload(
-      ledger: admission,
-      runId: 'shared-test-runner-retry',
-      packageKind: 'agent',
-      now: () => clock,
-      sleep: (duration) async => clock = clock.add(duration),
-      onWait: (reason) async => notices.add(reason),
-    );
+    free = (8.2 * _gib).round(); // It fits now with the exception: 5.00 GiB.
+    final blocked = await ask(admission, 'shared-test-runner-1', 'agent');
 
-    expect(lease, isNotNull);
-    expect(sampleAt, const [
-      Duration.zero,
-      Duration(seconds: 1),
-      Duration(seconds: 3),
-      Duration(seconds: 6),
-      Duration(seconds: 9),
-      Duration(seconds: 12),
-    ]);
-    expect(notices, hasLength(1));
-    expect(notices.single, contains('memory-exhausted'));
-    await lease!.release();
+    expect(blocked.admitted, isFalse);
+    expect(blocked.waitReason, contains('pending-order'));
+    await landing.release();
   });
 }
