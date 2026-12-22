@@ -612,7 +612,10 @@ automatic retries after the initial request. Recovery applies short exponential
 backoff plus jitter, and each Codex transport attempt owns a fresh HTTP client.
 Any reasoning, metadata, content, or tool event closes this transparent-retry
 window. If the three total attempts fail, the runtime emits the normal blocked
-network notice; it does not reinterpret the failure as a rate limit.
+network notice; it does not reinterpret the failure as a rate limit. A
+Responses stream `error` event is raised as the same `LlmHttpException` an HTTP
+failure uses (status 200, the structured event as body), so stream errors reach
+the same classifier and notice copy instead of a second error parser.
 
 ### Chat Completions reasoning continuity
 
@@ -849,6 +852,8 @@ or model caches.
 
 `retry_attempt` (1-based) and `retry_budget` describe the automatic retry the runtime scheduled for a `waiting` notice, and the budget a `blocked` notice already spent. `retry_attempt < retry_budget` means another attempt is still coming, which is how a headless observer distinguishes a retrying turn from a stopped one.
 
+`actions[]` is always wire snake_case (`change_provider`, never `changeProvider`). The durable row stores enum names; the notice payload owner normalizes them once when the payload is built, so the live broadcast, `session show`, and every projection agree without each reader translating.
+
 Client processing contract:
 - `blocked`, `waiting`, `fatal`, and `cleared` end the active in-flight turn from the conversation UI perspective; the composer must not remain in a perpetual "processing" state after these notices.
 - `resuming` is transient and may re-enter the processing state while the daemon retries or resumes the suspended turn.
@@ -938,14 +943,37 @@ classifier. It maps HTTP status + body patterns to a structured reason and a
 `FailureDecision` (notice status, retryable, allow auto failover, UI actions).
 Key distinctions (Plan 30 §7.2):
 
+The body is parsed first into a pure `ProviderErrorEnvelope`
+(`provider_error_envelope.dart`): `{error:{type,code,message}}`, a string
+`error`, or a top-level `message`. Only a nonblank string message becomes copy;
+it is redacted through the shared secrets redactor and bounded to 2000
+characters, and map/list values are never serialized. The envelope exposes only
+a string error type; numeric codes are not a separate field. An HTML error page
+is markup, not copy: a non-JSON body that starts with `<` yields no message, so
+the notice falls back to the generic sentence (no HTML stripping). A transient
+envelope (`server_error`, `internal_error`, `upstream_error`,
+`overloaded_error`, `model_unavailable`, or unavailable-style message text)
+classifies as `provider_unavailable` in the generic 400, 5xx, and no-status
+arms. Auth, billing, content policy, context overflow, rate limits, and true
+model-not-found keep precedence (`401 + server_error` stays `auth`), and any
+5xx that matches no sharper body class falls back to `provider_unavailable`
+rather than `unknown`.
+
+The recovery notice body is the provider's own sanitized message; the generic
+app sentence is used only when the provider sent none, and no
+`Provider response:` suffix duplicates the provider text. The Client derives
+its one-line hint from the reason instead of receiving a hint field.
+
 - `rate_limit` (429 account/key): waiting + retryable + allows failover.
 - `upstream_rate_limit` (aggregator hit limit): does not exhaust the current credential; prefers failover.
-- `overloaded` (503/overload): waiting + retryable, does **not** mark the account consumed.
+- `overloaded` (503/overload): waiting + retryable, does **not** mark the account consumed; failover allowed.
+- `provider_unavailable` (transient provider body or bare 5xx): waiting + retryable + allows failover, offering `stop`, `retry`, and `change_provider`.
 - `billing` (402/insufficient credits): blocked, **not** retried on the same instance; failover allowed.
 - `auth` (401/403): blocked with `open_provider_settings`.
 - `network_error`: up to two bounded automatic retries before the first stream
   event, then blocked with manual retry. `timeout` keeps its smaller bounded
-  retry budget before becoming blocked.
+  retry budget before becoming blocked. Both allow failover.
+- `invalid_request` (400 rejected format): blocked with no automatic retry; failover allowed.
 - `context_overflow` / `content_policy_blocked`: fatal.
 - `storage_full`: blocked, not retried automatically, no auto failover, manual
   retry only. A full local disk is classified before provider failure text, so
@@ -959,8 +987,19 @@ Key distinctions (Plan 30 §7.2):
 Controlled by the `PROVIDER_AUTO_FAILOVER` env flag (default `true`). When
 enabled and the active instance fails with a failover-eligible reason, the
 agent searches for a qualified candidate:
+
 1. Same `templateId`, same model, `status=ready`, `allow_auto_failover=true`, not excluded.
 2. Any template, exact same model id, ready, allowed, not excluded.
+
+Failover-eligible reasons are `overloaded`, `timeout`, `network_error`,
+`provider_unavailable`, `invalid_request`, `billing`, `rate_limit`,
+`upstream_rate_limit`, and `model_not_found`. Auth, TLS, context
+overflow/payload too large, content policy, tool/local runtime, storage full,
+and unknown are denied. Failover runs at most once per failed instance per
+turn, before the stream starts, and keeps the exact requested model id. The
+failed-instance set is turn-scoped state owned by the turn route: every model
+step and stream resume shares it, and only a new user turn clears it, so a
+waiting-retry resume keeps the exclusions.
 
 No fuzzy/semantic model matching is allowed. A selected candidate keeps the
 exact requested model id. The authoritative route transaction updates the

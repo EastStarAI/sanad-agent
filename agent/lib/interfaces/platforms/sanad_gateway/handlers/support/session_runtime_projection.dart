@@ -127,7 +127,7 @@ class SessionRuntimeProjection {
           .where((action) => action != 'retry'),
       'stop',
       if (RecoveryNoticeCopy.retryAvailableFor(status)) 'retry',
-      'changeProvider',
+      'change_provider',
     }.toList();
     payload['actions'] = actions;
     return payload;

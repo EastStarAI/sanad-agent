@@ -1,5 +1,5 @@
 import '../../core/models/message.dart';
-import '../../core/secrets_redactor.dart';
+import '../../core/provider_runtime/provider_error_envelope.dart';
 import '../../core/provider_runtime/runtime_failure_reason.dart';
 
 /// Sanitized, bounded descriptor of a turn that closed on a terminal failure.
@@ -10,8 +10,6 @@ import '../../core/provider_runtime/runtime_failure_reason.dart';
 class TerminalFailureRecord {
   static const String displayKindKey = 'display_kind';
   static const String failedTurnDisplayKind = 'failed_turn';
-  static const int maxProviderMessageLength = 2000;
-  static const _secretsRedactor = SecretsRedactor();
 
   final String sessionId;
   final String requestId;
@@ -125,13 +123,8 @@ class TerminalFailureRecord {
     );
   }
 
-  static String? sanitizeProviderMessage(String? raw) {
-    final trimmed = raw?.trim();
-    if (trimmed == null || trimmed.isEmpty) return null;
-    final redacted = _secretsRedactor.redact(trimmed);
-    if (redacted.length <= maxProviderMessageLength) return redacted;
-    return '${redacted.substring(0, maxProviderMessageLength)}…';
-  }
+  static String? sanitizeProviderMessage(String? raw) =>
+      ProviderErrorEnvelope.sanitizeMessage(raw);
 
   static String snakeCase(String camel) {
     final out = StringBuffer();

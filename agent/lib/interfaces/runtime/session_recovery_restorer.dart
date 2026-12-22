@@ -912,7 +912,7 @@ class SessionRecoveryRestorer {
       message:
           'The daemon restored blocked work for this session. Review it and choose retry, change provider, or stop.',
       providerInstanceId: providerInstanceId,
-      actions: const ['stop', 'retry', 'changeProvider'],
+      actions: const ['stop', 'retry', 'change_provider'],
     );
   }
 }

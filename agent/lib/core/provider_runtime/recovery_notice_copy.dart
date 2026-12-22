@@ -21,6 +21,8 @@ class RecoveryNoticeCopy {
         return '${p}Rate limit reached';
       case RuntimeFailureReason.overloaded:
         return '${p}Provider overloaded';
+      case RuntimeFailureReason.providerUnavailable:
+        return '${p}Provider unavailable';
       case RuntimeFailureReason.timeout:
         return 'Request timed out';
       case RuntimeFailureReason.networkError:
@@ -59,6 +61,8 @@ class RecoveryNoticeCopy {
         return 'Too many requests. Wait or switch provider.';
       case RuntimeFailureReason.overloaded:
         return 'The provider is currently overloaded. Retry shortly.';
+      case RuntimeFailureReason.providerUnavailable:
+        return 'The provider is temporarily unavailable. Retry shortly.';
       case RuntimeFailureReason.timeout:
         return 'The request took too long to complete.';
       case RuntimeFailureReason.networkError:
