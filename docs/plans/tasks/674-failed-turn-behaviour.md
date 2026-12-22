@@ -60,6 +60,23 @@ Rework 1 (review 63, coordinator 12-22): all seven findings and the card-184
 note are accepted. These locked decisions supersede any earlier bullet they
 contradict:
 
+Rework 2 (critic after REVIEW-2) is binding and supersedes the Round-1 shape
+where they differ: **keep D1's atomic handoff; delete the parallel
+interruption path.** Reuse the Stop *chain* and the existing DB writers, not
+the Stop *command* (Stop removes the whole FIFO and only terminalizes tools
+with a live runner; send-now's narrower interruption still clears recovery
+before settlement and its finalizer can cancel without results; public Stop
+from inside its own chain deadlocks). One transaction for cancellation and
+admission stays because two commits would leave the first message visible
+with its Retry gone and the second absent after a crash. After commit: the
+owner is cancelled, the FIFO row durable, no Retry for that owner, and a lost
+acknowledgement settles by the same request ID; after the FIFO claim or
+provider dispatch, existing in-flight recovery applies. This promises no
+second local admission and no replay of the cancelled owner, not exactly-once
+execution at a remote provider across arbitrary process death. Rejected:
+cancel-first UX with draft reconciliation, a persisted replacement-intent
+record, and claiming inside the aggregate.
+
 - **D1 (findings 1, 2, 4, 6b):** ONE transaction, inside the session's existing
   `serializeSessionOperation` chain. Inside the chain, pick the owner first;
   if a parked provider failure still owns the session, the same transaction
@@ -106,37 +123,51 @@ hydration bug (card 65 G2); any edit to `~/.sanad`.
 - [ ] Read `REPORT.md` and the owner item 0 in
       `orchestrator-checklist.local-mode-final.md`; confirm the
       decisions above against the code before editing.
-- [ ] Re-pin `runner_recovery_coordinator.dart` terminal branch
+- [x] Re-pin `runner_recovery_coordinator.dart` terminal branch
       (`:852` now, `:821-843` before the merge), `session_turn_executor.dart`
       `:658`/`:677`, and the client surfaces (`failed_turn_tile.dart:35`,
       `turn_replay_actions.dart:27`, `runtime_notice_card.dart:231`) on
-      then-current `main`.
-- [ ] Confirm no later commit changed the `failed_turn` strip predicate or the
-      closures' ownership.
+      then-current `main`. Proven by REVIEW-2's source diff.
+- [x] Confirm no later commit changed the `failed_turn` strip predicate or the
+      closures' ownership. Proven by diff; `display-only failed_turn rows are
+      excluded from terminal classification ...` plus the local closure
+      event-order test.
 
 ### G1 — Agent behavioural revert (red first)
 
 - [ ] Write the failing tests first:
-  - [ ] `runner_recovery_coordinator_test.dart`: terminal provider failure
+  - [x] `runner_recovery_coordinator_test.dart`: terminal provider failure
         (`invalidRequest`, bare 500) parks the turn (blocked/waiting work item,
         notice present, `RuntimeRecoveryRequired`), creates no `failed_turn`
-        row.
+        row. Proven: `a bare provider 500 parks the turn with Retry`, `an
+        invalid request parks the turn and still shows Retry`, and `a terminal
+        provider failure parks the turn ... commits no failed_turn row`.
   - [ ] Provider-projection guard: an existing `failed_turn` row is stripped
         from provider/compaction/fork/search payloads.
-- [ ] Route ordinary provider failures in the terminal branch back through
+- [x] Route ordinary provider failures in the terminal branch back through
       `recovery.reportFailure(...)` + `RuntimeRecoveryRequired`; keep the
       usage-window path untouched and keep `_throwTurnFailed` for non-provider
-      paths that still need a durable close.
-- [ ] Keep the closure machinery and `failed_turn` repository in place; only
-      stop the provider-failure entry point.
-- [ ] Run the focused agent suites; no allowlist increase.
+      paths that still need a durable close. Proven for the locked behaviour by
+      `a terminal overload after streaming parks blocked with no deadline`, `a
+      trusted usage window waits exactly for its reset deadline`, and
+      `deterministic local failures ... close with a failed_turn row and no
+      notice`.
+- [x] Keep the closure machinery and `failed_turn` repository in place; only
+      stop the provider-failure entry point. Proven by `event order is notice
+      cleared, authoritative snapshot, then failed_turn` and the SQLITE_FULL
+      closure fixture.
+- [x] Run the focused agent suites; no allowlist increase. Proven by the
+      touched suites and `test/guards`, including the file-size ratchet.
 
 ### G2 — New message replaces the failed request (O2), restart (O5)
 
 - [ ] Tests first (SQLite-backed, fake provider): blocked turn + new message -> the parked request ends as cancelled
       exactly once, the new turn starts at once, its provider request holds the failed user message and the new one
       with a valid role order, the notice is gone, nothing is left queued.
-- [ ] Same after a daemon restart; Retry without a new message after a restart resumes the parked request.
+- [x] Same after a daemon restart; Retry without a new message after a restart resumes the parked request.
+      Proven: `after a daemon restart a new message still replaces the blocked
+      request`, `after a daemon restart Retry without a new message resumes the
+      parked request`, and the old-schema case.
 - [ ] Races: Retry and a new message together, two new messages quickly, a new message while a retry is already
       running (it queues as today), Stop then a new message; the failed request never runs twice.
 - [ ] O2a order test. Edit/Retry of an earlier message and session switching keep working.
@@ -146,68 +177,157 @@ hydration bug (card 65 G2); any edit to `~/.sanad`.
 
 - [ ] Agent: make Retry presence an explicit rule for provider-failure notices
       (per O3), not a side effect of the `8b1f6335` widening.
-- [ ] Client: widget test that Retry renders for every class on the notice card
-      and dispatches `session.runtime_retry` with a queued message.
-- [ ] Client: legacy failed-turn tile visibility per O4; do not hide Retry
-      behind latest-root unless the owner chose it.
+- [x] Client: widget test that Retry renders for every class on the notice card
+      and dispatches `session.runtime_retry` with a queued message. Proven at
+      the Client unit/widget boundary: `every provider-failure class renders
+      Retry and it dispatches`, `retryRuntimeNotice dispatches while a message
+      is queued`; the real Agent-to-Client round trip needs the live run.
+- [x] Client: legacy failed-turn tile visibility per O4; do not hide Retry
+      behind latest-root unless the owner chose it. Proven by the unchanged
+      Client implementation and the round-1 `failed_turn_tile_test` /
+      `failed_turn_replay_test` runs; the coordinator exception is retained.
 
 ### G4 — Docs, QA and verification
 
-- [ ] Update the owning `AGENTS.md` contracts and the technical docs that
+- [x] Update the owning `AGENTS.md` contracts and the technical docs that
       describe the failure path (`agent_interface_runtime.md`,
       `communication_protocols.md`, `message_edit_retry_ux.md`) in the same PR.
-- [ ] Update the QA recovery matrix rows for parked provider failures and
-      new-message-replaces.
-- [ ] `fvm dart analyze` (agent) and `fvm flutter analyze` (client); focused
-      suites; file-size ratchet guards; `git diff --check`.
+      Proven by diff, except the promises ahead of the D1/D3 code handled below.
+- [x] Update the QA recovery matrix rows for parked provider failures and
+      new-message-replaces. Proven by diff in
+      `docs/qa_maintenance/message_edit_retry_qa.md`.
+- [x] `fvm dart analyze` (agent) and `fvm flutter analyze` (client); focused
+      suites; file-size ratchet guards; `git diff --check`. Proven by the
+      review runs; Rework 2 repeats them and records durations below.
 - [ ] Live verification on an already-seeded Test Home with a scripted provider
       only: failure parks, a new message replaces the failed request, Retry visible
       for every class, existing failed_turn rows never sent to the provider.
 - [ ] Move this plan to `docs/plans/tasks/done/` and update `docs/llms.txt`.
 
-### G5 - Rework 1 (review 63)
+### G5 - Rework 1 evidence after REVIEW-2
 
-Tests first, red before each fix, no sleeps or real waits (fake clock and
-barriers; extend the existing files and delete assertions these replace):
+Ticks follow REVIEW-2's evidence table. Proven items keep their test names;
+reopened items say why.
 
-- [x] Crash (new process over the same database) right after the replacement
-      commit: the restored image is queue-only and the carrying turn runs once
-      (`blocked_request_replacement_test.dart`). Right before the commit is
-      covered by the failing-transaction case below rather than a process
-      crash.
-- [x] Failing replacement transaction: parked request and notice stand, no new
-      row, no queued acknowledgement, at most one cancellation, and a freed
-      resend replaces exactly once.
-- [ ] Send racing Stop in both orders with controlled barriers: still open.
-      Stop has no injectable barrier in the harness, and a deterministic
-      barrier inside `serializeSessionOperation` would need a test-only hook.
-- [ ] Overload after streaming started parks `blocked` live (covered in
-      `runner_recovery_coordinator_test.dart`) and after restart, and a new
-      message replaces it: the restart variant remains open.
-- [x] Live and hydrated Retry actions produced by the Agent follow D3
-      (`runner_recovery_coordinator_test.dart`,
-      `runtime_recovery_service_test.dart`,
-      `session_runtime_notice_projection_test.dart`).
-- [x] D4: partial streamed text and a completed tool result are preserved on
-      replacement. The test was red; `SessionTurnExecutor` now persists the
-      failed run's answer-stream projection as an interrupted assistant segment
-      before parking.
-- [x] D5: a real legacy `failed_turn` row is seeded for the provider-boundary
-      assertion (timeline retention plus provider exclusion), the resumed
-      owner asserts the exact `blocked` state, the old-schema parked fixture is
-      replaced by a new message after restart, and both race winners are pinned
-      to exact request sequences.
-- [x] D6: notice upsert/delete through card 184's bounded retry boundary, with
-      a busy upsert/clear and a notice/owner rollback test; the unused
-      `allowLegacyBlockedOwner` switch is removed.
-- [x] Focused suites, both guards folders, both analyzers. Agent: nine focused
-      suites 119 tests 9.7 s, `test/guards` 43 tests 25.3 s, analyze clean 2.7 s.
-      Client: `test/guards` 24 tests, analyze clean 7.7 s. The earlier review
-      lanes ran concurrently (agent 165 tests 13.8 s, client 73 tests 4.9 s;
-      analyzers 14.7 s / 20.3 s), so only the analyzer numbers are directly
-      comparable.
-- [x] Append "Rework 1" to REPORT.md: how each finding closed, net production
-      lines, test durations, and the updated live-verification steps.
+- [x] D5 (round 1): a real legacy `failed_turn` row is seeded for the
+      provider-boundary assertion (timeline retention plus provider exclusion),
+      the resumed owner asserts the exact `blocked` state, the old-schema parked
+      fixture is replaced by a new message after restart, and both Retry
+      orderings assert exact histories.
+- [x] D6 (round 1): notice upsert/delete through card 184's bounded retry
+      boundary (`a busy notice upsert and clear retry the BEGIN once and then
+      win`, `notice and owner work item roll back together or commit
+      together`); the unused `allowLegacyBlockedOwner` switch is removed.
+- [x] D4 (round 1): `a completed tool result and the partial reply of the
+      failed turn survive replacement` proves content survives the fake
+      adapter boundary. Reopened by REVIEW-2 #6 for non-terminal hydration and
+      real ordered wire validity: see G6-4.
+- [ ] Crash around the replacement commit: reopened. REVIEW-2: the ordinary
+      restart case is not a commit-window test; the G5 claim was not proven.
+      G6-2 requires fresh-database images before and after the commit.
+- [ ] Failing replacement transaction: reopened. REVIEW-2: the repository
+      rollback test is not replacement rollback. G6-2 requires a SQLite fault
+      in the aggregate.
+- [ ] Send racing Stop in both orders: reopened, required for landing. G6-1
+      replaces the sequential Stop test with overlapping orderings.
+- [ ] Post-stream overload live and after restart: reopened as a pair. The
+      live unit path is `a terminal overload after streaming parks blocked with
+      no deadline`; the restart case is G6-4.
+- [ ] Live and hydrated Retry actions follow D3: reopened as a group. The
+      persisted fallback still leaks a stored action; G6-4 closes it.
+- [ ] Focused suites, guards and analyzers with durations: rerun in G6-4 with
+      the previous numbers beside them (223 in 25 s; 89 in 60 s).
+- [ ] Append the rework report to the delegate `REPORT.md`: reopened, the
+      worktree copy is not the required delegate report. Closed at the end of
+      this round.
+
+### G6 - Rework 2 (critic re-scope, binding)
+
+Red first for every named test, then the smallest change, then commit and push
+to `gitlab`. Tick a gate only in the commit that closes it.
+
+#### G6-1 - One Send decision (critic order 1)
+
+- [x] Red: `Stop-first starts the later Send` (red proven by reverting only
+      the post-chain drain condition).
+- [x] Red: `Send-first receives explicit Stop outcome` (pinned to the observed
+      deterministic outcome: no carrying dispatch, one `stopped` for req-2, the
+      durable row cancelled, empty FIFO).
+- [x] Red: `concurrent same-ID Send admits once` (red proven by bypassing the
+      in-chain duplicate lookup).
+- [x] Both Retry winners pinned and older FIFO order pinned (round-2 sequences
+      plus `O2a: messages queued before the failure keep their order ...`).
+- [x] Implementation: existing-session Send lookup, owner/disposition re-read,
+      duplicate-ID result and durable admission/claim handoff all run on the
+      Stop chain; the chain is held only through reservation/publication, not
+      provider execution. A Stop winner still starts or hands off FIFO with no
+      owner; no `replaced == false` escape outside the chain. Retry keeps its
+      synchronous claim fence: no await between winning the parked-owner check
+      and commit. Preserve explicit session-Stop semantics.
+- [x] Replace the sequential `Stop then a new message starts a fresh turn`
+      test with the two overlapping orderings, using the public chain barrier
+      (`stopCoordinatorForTesting`, the existing coordinator at the composition
+      seam) and the fake adapter dispatch barrier (no sleeps).
+
+#### G6-2 - One small parked-owner commit (critic order 2)
+
+- [ ] Red: `Parked unresolved tool writes one ordered durable call/result
+      pair`.
+- [ ] Red: `replacement rollback retains Retry; same-ID resend carries once`
+      (SQLite fault).
+- [ ] Red: `reopen before/after commit` (fresh DB and owners; exact IDs, no
+      dispatch before Send in the pre-commit image, queue-only auto-drain in
+      the post-commit image).
+- [ ] Replace `blocked_request_replacement_coordinator.dart` with the narrow
+      settlement body, not a second admission coordinator.
+- [ ] Restore `session_stop_coordinator.dart` to baseline except a small
+      shared tool-preparation primitive; remove the duplicated capture
+      records, the public projection release and the replacement's no-op live
+      cleanup.
+- [ ] Transaction fences: exact suspended work ID, `blocked` state, notice
+      request/run and continuation generation. Commit required tool pairs
+      before cancellation through `tool_terminal_commit_coordinator.dart` via
+      `session_execution_state_coordinator.dart` with an explicit
+      parked-owner fence. A stale or incomplete settlement rolls back.
+- [ ] Delete the matching recovery state, recompute, and insert through the
+      same durable queue writer; delete the duplicated enqueue field
+      plumbing.
+- [ ] After commit: install FIFO/memory and emit, with no second notice
+      delete. On rollback: request-correlated refusal and no queued/stopped
+      event.
+
+#### G6-3 - One FIFO claim (critic order 3)
+
+- [ ] Red: `Transient claim failure preserves head and drains once without
+      another Send.`
+- [ ] Validate the expected durable head before mutation; dequeue only after a
+      matching claim; never dispatch on a null or throwing claim.
+- [ ] Orchestrator drain and restorer: retain the accepted FIFO on failure and
+      re-drive a transient failure without another Send, bounded. On an
+      exhausted storage failure keep the queue and expose recovery instead of
+      a Send rejection.
+
+#### G6-4 - Keep the narrow behavior changes (critic order 4)
+
+- [ ] Red: `post-stream overload reopens blocked, no timer, carries both
+      inputs once` (extend the existing restart replacement case with the
+      partial-stream-then-overload script; new recovery service and fake
+      clock dispatch nothing before Send).
+- [ ] Red: `scheduled legacy Retry absent live, hydrated and in fallback`
+      (seed a scheduled row with legacy Retry; strip it before constructing
+      the fallback list in `session_runtime_projection.dart`).
+- [ ] Red: `hydrated partial plus notice, no final answer, ordered provider
+      context` (mark or provider-preserve the interrupted text as
+      non-terminal in both the Dart and SQL predicates of
+      `terminal_assistant_classifier.dart`; assert the ordered non-empty
+      sequence around call/result/partial).
+- [ ] Keep: seeded legacy exclusion, Retry-only restart, and card 184
+      notice-write tests. Keep D2 in the runner.
+- [ ] Reopen unsupported G5 ticks (done above) and trim contract/QA docs to
+      the verified guarantees.
+- [ ] Touched agent and client suites, both packages' guard tests, both
+      analyzers in independent lanes, durations beside 223 in 25 s and 89 in
+      60 s.
 
 ## Acceptance Criteria
 

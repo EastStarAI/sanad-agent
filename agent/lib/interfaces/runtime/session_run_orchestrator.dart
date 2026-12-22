@@ -22,6 +22,7 @@ import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 
 import 'blocked_request_replacement_coordinator.dart';
+import 'session_send_admission_coordinator.dart';
 import 'session_queue_coordinator.dart';
 import 'session_turn_executor.dart';
 import 'session_recovery_send_router.dart';
@@ -95,6 +96,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   late final SessionRestartCheckpointManager _restartManager;
   late final SessionStopCoordinator _stopCoordinator;
   late final BlockedRequestReplacementCoordinator _blockedRequestReplacement;
+  late final SessionSendAdmissionCoordinator _sendAdmission;
   late final SessionPendingSteerCommandCoordinator _pendingSteerCommands;
   late final SessionSendNowCoordinator _sendNowCoordinator;
   late final SessionSteerAdmissionCoordinator _steerAdmission;
@@ -214,6 +216,15 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
           : null,
       resumeInFlight: _isResumeAlreadyInFlight,
       queueCoordinator: _queueCoordinator,
+    );
+    _sendAdmission = SessionSendAdmissionCoordinator(
+      stopCoordinator: _stopCoordinator,
+      queueCoordinator: _queueCoordinator,
+      replacement: _blockedRequestReplacement,
+      getPersistedState: () => persistedState,
+      outcomePublisher: _outcomePublisher,
+      isSessionBusy: isSessionBusy,
+      drainNextQueuedEvent: _drainNextQueuedEvent,
     );
     _steerAdmission = SessionSteerAdmissionCoordinator(
       getPersistedState: () => persistedState,
@@ -354,6 +365,10 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     _compactingSessionOwners.remove(sessionId);
     _drainNextQueuedEvent(sessionId);
   }
+
+  /// Test seam: the per-session chain shared by Stop, Retry and Send.
+  @visibleForTesting
+  SessionStopCoordinator get stopCoordinatorForTesting => _stopCoordinator;
 
   @visibleForTesting
   void debugMarkSessionBusy(String sessionId) {
@@ -814,48 +829,17 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
             'received_at': receivedAt.toUtc().toIso8601String(),
           },
         );
-        final existingWork = turnRequest.requestId == null
-            ? null
-            : persistedState?.workItems.findByRequestId(
-                event.sessionId,
-                turnRequest.requestId!,
-              );
-        if (existingWork != null) {
-          _outcomePublisher.messageClassified(
-            event,
-            requestId: turnRequest.requestId!,
-            classification: existingWork.state == SessionWorkState.queued
-                ? 'queue'
-                : 'think',
-          );
-          if (!isSessionBusy(event.sessionId)) {
-            _drainNextQueuedEvent(event.sessionId);
-          }
-          return;
-        }
         final enqueueWatch = trace?.begin();
-        // O2: a new message while a provider failure is parked replaces the
-        // failed request instead of resuming it first. The replacement writes
-        // this message's queued row in the same transaction that cancels the
-        // parked work, so nothing is acknowledged before that commit.
-        final replaced = await _blockedRequestReplacement.replaceForNewMessage(
-          sessionId: event.sessionId,
+        // One Send decision under the chain shared with Stop and Retry: the
+        // duplicate lookup, the owner re-read, and either the parked-owner
+        // settlement or the ordinary durable enqueue. See _admitQueuedSend.
+        final admission = await _sendAdmission.admit(
           event: event,
           request: queuedTurnRequest,
           trace: trace,
         );
-        if (replaced) {
-          recordEnqueueTrace(trace, enqueueWatch, true, true);
-        } else {
-          final queuedWork = _queueCoordinator.enqueue(
-            event.sessionId,
-            event,
-            queuedTurnRequest,
-            SessionWorkState.queued,
-            trace: trace,
-          );
-          recordEnqueueTrace(trace, enqueueWatch, queuedWork != null, true);
-        }
+        recordEnqueueTrace(trace, enqueueWatch, admission.durable, true);
+        if (!admission.accepted) return;
         sessionManager.recordCanonicalUserMessageAccepted(
           event.sessionId,
           receivedAt,
@@ -890,8 +874,11 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         }
 
         // The queued acknowledgement above is now the first observable
-        // effect: the row and the parked-owner cancellation are committed.
-        if (replaced) {
+        // effect: the durable handoff is committed. A Stop that won the chain
+        // leaves no active owner, so the accepted message must start instead
+        // of waiting for a drain that will never come.
+        if (admission.outcome == QueuedSendOutcome.replaced ||
+            !isSessionBusy(event.sessionId)) {
           _drainNextQueuedEvent(event.sessionId);
           return;
         }

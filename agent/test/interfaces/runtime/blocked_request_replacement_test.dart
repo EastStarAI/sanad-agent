@@ -666,23 +666,115 @@ void main() {
     },
   );
 
-  test('Stop then a new message starts a fresh turn', () async {
-    const sessionId = 's-63-stop-send';
+  test('Stop-first starts the later Send', () async {
+    const sessionId = 's-63-stop-first';
     await createSession(sessionId);
     await orchestrator.handleEvent(think(sessionId, 'req-1', 'first'));
     await waitFor(
-      () => recovery.activeNotice(sessionId)?.status ==
+      () =>
+          recovery.activeNotice(sessionId)?.status ==
           RuntimeNoticeStatus.blocked,
     );
 
-    await orchestrator.requestStop(sessionId, forceEmitStopped: true);
-    await orchestrator.handleEvent(think(sessionId, 'req-2', 'second'));
-    final terminal = await terminalFor('req-2');
+    // Hold the shared chain, then queue Stop and the Send behind it in that
+    // order: Stop runs first and leaves no owner when the Send is admitted.
+    final barrier = Completer<void>();
+    final held = orchestrator.stopCoordinatorForTesting
+        .serializeSessionOperation(sessionId, () => barrier.future);
+    final stop = orchestrator.requestStop(
+      sessionId,
+      forceEmitStopped: true,
+      stopRequestId: 'cmd-stop',
+    );
+    final send = orchestrator.handleEvent(think(sessionId, 'req-2', 'second'));
+    barrier.complete();
+    await held;
+    await stop;
+    await send;
 
+    final terminal = await terminalFor('req-2');
     expect(terminal.message.content, contains('ok'));
-    expect(adapter.calls, 2);
+    expect(adapter.calls, 2, reason: 'the accepted Send still starts');
     expect(userContents(adapter.histories[1]), ['first', 'second']);
-    expect(recovery.activeNotice(sessionId), isNull);
-    expect(orchestrator.hasSuspendedEvent(sessionId), isFalse);
+    expect(runtime.findNotice(sessionId), isNull);
+  });
+
+  test('Send-first receives explicit Stop outcome', () async {
+    const sessionId = 's-63-send-first';
+    await createSession(sessionId);
+    await orchestrator.handleEvent(think(sessionId, 'req-1', 'first'));
+    await waitFor(
+      () =>
+          recovery.activeNotice(sessionId)?.status ==
+          RuntimeNoticeStatus.blocked,
+    );
+
+    final barrier = Completer<void>();
+    final held = orchestrator.stopCoordinatorForTesting
+        .serializeSessionOperation(sessionId, () => barrier.future);
+    final hold = Completer<void>();
+    adapter.holdNext = hold;
+    final send = orchestrator.handleEvent(think(sessionId, 'req-2', 'second'));
+    // Let the Send reach the chain (all its pre-chain work is microtasks) so
+    // Stop is queued behind it deterministically.
+    await Future<void>.delayed(Duration.zero);
+    final stop = orchestrator.requestStop(
+      sessionId,
+      forceEmitStopped: true,
+      stopRequestId: 'cmd-stop',
+      stopRunId: 'req-2',
+    );
+    barrier.complete();
+    await held;
+    await send;
+    if (!hold.isCompleted) hold.complete();
+    adapter.holdNext = null;
+    await stop;
+
+    // The Send's row is durable, then Stop explicitly cancels it before the
+    // drain dispatches it: no carrying provider call, nothing removed silently.
+    expect(adapter.calls, 1);
+    expect(
+      responses.where(
+        (response) =>
+            response.message.metadata?['canonical_event_type'] == 'stopped' &&
+            (response.message.metadata?['canonical_payload']
+                as Map?)?['run_id'] ==
+                'req-2',
+      ),
+      isNotEmpty,
+      reason: 'the Send gets an explicit Stop outcome for its request',
+    );
+    expect(
+      runtime.workItems.findByRequestId(sessionId, 'req-2')?.state,
+      SessionWorkState.cancelled,
+    );
+    expect(orchestrator.getQueuedEvents(sessionId), isEmpty);
+  });
+
+  test('concurrent same-ID Send admits once', () async {
+    const sessionId = 's-63-same-id';
+    await createSession(sessionId);
+    await orchestrator.handleEvent(think(sessionId, 'req-1', 'first'));
+    await waitFor(
+      () =>
+          recovery.activeNotice(sessionId)?.status ==
+          RuntimeNoticeStatus.blocked,
+    );
+
+    final first = orchestrator.handleEvent(think(sessionId, 'req-2', 'second'));
+    final second = orchestrator.handleEvent(think(sessionId, 'req-2', 'second'));
+    await Future.wait([first, second]);
+    await terminalFor('req-2');
+
+    expect(
+      runtime.workItems
+          .findAllWorkItems(sessionId)
+          .where((item) => item.requestId == 'req-2')
+          .length,
+      1,
+      reason: 'one durable admission for one request id',
+    );
+    expect(adapter.calls, 2, reason: 'one carrying turn, never two');
   });
 }
