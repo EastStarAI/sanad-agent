@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/db/busy_retry_policy.dart';
 import 'package:sanad_agent/evolution/db/session_db.dart';
 import 'package:sanad_agent/evolution/db/sqlite_transaction.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
@@ -176,5 +177,234 @@ void main() {
           'double-rollback error',
     );
     expect(state.db.autocommit, isTrue);
+  });
+
+  group('busy BEGIN retry', () {
+    /// A file connection with a short busy timeout so a contended lock is
+    /// observed in milliseconds instead of the 5 s production default.
+    Database openConnection() {
+      final db = sqlite3.open(databasePath);
+      db.execute('PRAGMA journal_mode = WAL');
+      db.execute('PRAGMA busy_timeout = 50');
+      return db;
+    }
+
+    Database seededConnection() {
+      final db = openConnection();
+      db.execute('CREATE TABLE payloads (value INTEGER NOT NULL)');
+      return db;
+    }
+
+    test('a write boundary retries a busy BEGIN and commits after release', () {
+      final db = seededConnection();
+      addTearDown(db.dispose);
+      final holder = openConnection();
+      addTearDown(holder.dispose);
+      holder.execute('BEGIN IMMEDIATE');
+
+      final waits = <Duration>[];
+      BusyRetryPolicy.defaultWait = (delay) {
+        waits.add(delay);
+        holder.execute('ROLLBACK');
+      };
+      addTearDown(() => BusyRetryPolicy.defaultWait = sleep);
+
+      var runs = 0;
+      SqliteTransaction.runVoid(db, () {
+        runs++;
+        db.execute('INSERT INTO payloads VALUES (1)');
+      });
+
+      expect(runs, 1, reason: 'the action body must never run twice');
+      expect(waits, [const Duration(milliseconds: 50)]);
+      expect(
+        db.select('SELECT COUNT(*) AS total FROM payloads').first['total'],
+        1,
+      );
+      expect(db.autocommit, isTrue);
+    });
+
+    test('joinOrRun in autocommit retries the busy BEGIN the same way', () {
+      final db = seededConnection();
+      addTearDown(db.dispose);
+      final holder = openConnection();
+      addTearDown(holder.dispose);
+      holder.execute('BEGIN IMMEDIATE');
+
+      final waits = <Duration>[];
+      BusyRetryPolicy.defaultWait = (delay) {
+        waits.add(delay);
+        holder.execute('ROLLBACK');
+      };
+      addTearDown(() => BusyRetryPolicy.defaultWait = sleep);
+
+      var runs = 0;
+      SqliteTransaction.joinOrRun<void>(db, () {
+        runs++;
+        db.execute('INSERT INTO payloads VALUES (2)');
+      });
+
+      expect(runs, 1);
+      expect(waits, [const Duration(milliseconds: 50)]);
+      expect(
+        db.select('SELECT COUNT(*) AS total FROM payloads').first['total'],
+        1,
+      );
+    });
+
+    test('a joined boundary never retries independently', () {
+      final db = seededConnection();
+      addTearDown(db.dispose);
+
+      final waits = <Duration>[];
+      BusyRetryPolicy.defaultWait = waits.add;
+      addTearDown(() => BusyRetryPolicy.defaultWait = sleep);
+
+      final thrown = SqliteException(5, 'database is locked');
+      var innerRuns = 0;
+      Object? failure;
+      try {
+        SqliteTransaction.runVoid(db, () {
+          SqliteTransaction.joinOrRun<void>(db, () {
+            innerRuns++;
+            throw thrown;
+          });
+        });
+      } on SqliteException catch (error) {
+        failure = error;
+      }
+
+      expect(
+        identical(failure, thrown),
+        isTrue,
+        reason: 'the body failure escapes unchanged, never re-wrapped',
+      );
+      expect(
+        innerRuns,
+        1,
+        reason: 'the outer boundary retries BEGIN only, never the action',
+      );
+      expect(waits, isEmpty);
+      expect(db.autocommit, isTrue);
+    });
+
+    test('exhaustion rethrows the native busy from the last BEGIN', () {
+      final db = seededConnection();
+      addTearDown(db.dispose);
+      final holder = openConnection();
+      addTearDown(holder.dispose);
+      holder.execute('BEGIN IMMEDIATE');
+
+      final waits = <Duration>[];
+      BusyRetryPolicy.defaultWait = waits.add;
+      addTearDown(() => BusyRetryPolicy.defaultWait = sleep);
+
+      var runs = 0;
+      Object? failure;
+      try {
+        SqliteTransaction.runVoid(db, () => runs++);
+      } on SqliteException catch (error) {
+        failure = error;
+      }
+
+      expect(failure, isA<SqliteException>());
+      expect(
+        (failure! as SqliteException).resultCode,
+        anyOf(5, 6),
+        reason: 'the native BEGIN failure escapes as it was',
+      );
+      expect(runs, 0, reason: 'a failed acquisition never runs the action');
+      expect(waits, const [Duration(milliseconds: 50)]);
+      expect(db.autocommit, isTrue);
+    });
+
+    test('readSnapshot reports a busy read once and never retries', () {
+      // A rollback-journal database: an EXCLUSIVE holder blocks readers, so the
+      // snapshot's first statement really fails with SQLITE_BUSY.
+      final db = sqlite3.open(databasePath);
+      addTearDown(db.dispose);
+      db.execute('PRAGMA busy_timeout = 50');
+      db.execute('CREATE TABLE payloads (value INTEGER NOT NULL)');
+      final holder = sqlite3.open(databasePath);
+      addTearDown(holder.dispose);
+      holder.execute('BEGIN EXCLUSIVE');
+
+      final waits = <Duration>[];
+      BusyRetryPolicy.defaultWait = waits.add;
+      addTearDown(() => BusyRetryPolicy.defaultWait = sleep);
+
+      var reads = 0;
+      Object? failure;
+      try {
+        SqliteTransaction.readSnapshot(db, () {
+          reads++;
+          db.select('SELECT COUNT(*) FROM payloads');
+        });
+      } on SqliteException catch (error) {
+        failure = error;
+      }
+
+      expect(failure, isA<SqliteException>());
+      expect((failure! as SqliteException).resultCode, 5);
+      expect(reads, 1, reason: 'the read is never repeated');
+      expect(waits, isEmpty);
+    });
+
+    test('readSnapshot stays deferred: it reads while another writes', () {
+      final db = seededConnection();
+      addTearDown(db.dispose);
+      final holder = openConnection();
+      addTearDown(holder.dispose);
+      holder.execute('BEGIN IMMEDIATE');
+      holder.execute('INSERT INTO payloads VALUES (1)');
+
+      final waits = <Duration>[];
+      BusyRetryPolicy.defaultWait = waits.add;
+      addTearDown(() => BusyRetryPolicy.defaultWait = sleep);
+
+      final total = SqliteTransaction.readSnapshot(
+        db,
+        () => db.select('SELECT COUNT(*) AS total FROM payloads').first['total'],
+      );
+
+      expect(
+        total,
+        0,
+        reason: 'a deferred snapshot never waits for the write lock',
+      );
+      expect(waits, isEmpty, reason: 'a read snapshot never retries');
+    });
+
+    test('a write boundary holds the lock from BEGIN, so no 517 upgrade', () {
+      final db = seededConnection();
+      addTearDown(db.dispose);
+      final other = openConnection();
+      addTearDown(other.dispose);
+
+      SqliteTransaction.runVoid(db, () {
+        // A read before the first write is what a deferred BEGIN would turn
+        // into a stale snapshot.
+        db.select('SELECT COUNT(*) FROM payloads');
+        other.execute('PRAGMA busy_timeout = 0');
+        Object? competing;
+        try {
+          other.execute('INSERT INTO payloads VALUES (7)');
+        } on SqliteException catch (error) {
+          competing = error;
+        }
+        expect(
+          competing,
+          isA<SqliteException>(),
+          reason: 'the write lock is already owned at BEGIN',
+        );
+        // Never SQLITE_BUSY_SNAPSHOT (517): this boundary did not upgrade.
+        db.execute('INSERT INTO payloads VALUES (1)');
+      });
+
+      expect(
+        db.select('SELECT COUNT(*) AS total FROM payloads').first['total'],
+        1,
+      );
+    });
   });
 }
