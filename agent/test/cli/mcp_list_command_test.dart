@@ -57,7 +57,7 @@ void main() {
 
     final output = out.toString();
     expect(output, contains(documentPathOf(home)));
-    expect(output, contains('(none configured)'));
+    expect(output, contains('No MCP servers are configured in this document.'));
     // The previous copy named a folder this Agent never writes.
     expect(output, isNot(contains('~/.sanad/mcp')));
     expect(err.toString(), isEmpty);
@@ -83,10 +83,17 @@ void main() {
 
     final output = out.toString();
     expect(output, contains(documentPathOf(home)));
-    expect(output, isNot(contains('(none configured)')));
-    expect(output, contains('demo-http, enabled'));
+    expect(output, isNot(contains('No MCP servers are configured')));
+    // The listing is a NAME/TRANSPORT/TARGET table: enablement is
+    // configuration, not a column, and the target is the endpoint or command.
+    expect(output, contains('NAME'));
+    expect(output, contains('TRANSPORT'));
+    expect(output, contains('TARGET'));
+    expect(output, contains('demo-http'));
+    expect(output, contains('streamableHttp'));
     expect(output, contains('https://example.test/mcp'));
-    expect(output, contains('demo-stdio, disabled'));
+    expect(output, contains('demo-stdio'));
+    expect(output, contains('stdio'));
     expect(output, contains('npx demo-server'));
   });
 
@@ -121,8 +128,8 @@ void main() {
 
     expect(await run(const []), 1);
 
-    expect(out.toString(), isNot(contains('(none configured)')));
-    expect(err.toString(), contains('Failed to read MCP servers'));
+    expect(out.toString(), isNot(contains('No MCP servers are configured')));
+    expect(err.toString(), contains('is not valid JSON'));
     expect(err.toString(), contains(documentPathOf(home)));
   });
 }

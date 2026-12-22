@@ -66,9 +66,9 @@ OAuth or connector decision.
       Arabic.
 
 ### G3 — CLI listing tests follow main
-- [ ] The three failing cases in `agent/test/cli/mcp_list_command_test.dart`
+- [x] The three failing cases in `agent/test/cli/mcp_list_command_test.dart`
       assert `main`'s command output.
-- [ ] The command itself is unchanged.
+- [x] The command itself is unchanged.
 
 ### G4 — Connector name identity
 - [ ] Red test first: a connector the global document disables stays disabled
