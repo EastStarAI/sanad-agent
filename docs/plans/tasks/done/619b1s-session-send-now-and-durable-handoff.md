@@ -242,7 +242,7 @@ the expected reason before implementing.
 - [x] Older FIFO work is not purged and later Sends are not lost; a passive handoff does not leap over it.
 - [x] The boundary race has one winner: a committed boundary is kept and never reported cancelled; otherwise the compaction is cancelled before promotion.
 - [x] A stale/duplicate/terminal target is rejected before interruption and does not touch a newer owner.
-- [ ] Promotion or storage failure leaves the pending rows retryable, never acknowledged.
+- [x] Promotion or storage failure leaves the pending rows retryable, never acknowledged (`storage failure rolls back everything and stays retryable`).
 - [x] The marker exists only on a Send-now-won compaction promotion, once, daemon-owned.
 - [x] No new pending table, command, wire field or DB field.
 
@@ -251,7 +251,7 @@ the expected reason before implementing.
 - [x] Analyzer and the focused tests named above pass; the owning guard suite passes.
 - [x] Owning documentation updated; no Client change (619c owns the button).
 - [x] Size ratchet passes; no unrelated change.
-- [ ] Committed on the task branch, merged into the plan branch after review; no runtime restarted or switched (live acceptance is 619d).
+- [x] Committed on the task branch, merged into the plan branch after review; no runtime restarted or switched (live acceptance is 619d).
 
 ## Round 3
 - Merged the plan branch (619b1 final, 619b1w, 619b2, main) and repaired the two exposed regressions: the orchestrator size ratchet (moved the barrier test seam into the reservation owner) and an ordinary message steered into a waiting turn (only an explicit steer may target an owned wait).
