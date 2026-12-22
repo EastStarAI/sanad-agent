@@ -397,10 +397,14 @@ void main() {
 
       // The flow's own address is what the saved binding records.
       final second = await signIn();
-      final completed = await complete(second.flowId, second.config);
+      final completed = await complete(second.flowId, {
+        ...second.config,
+        'oauthTokenUrl': 'https://other.example/token',
+      });
       expect(completed['event'], CanonicalEventTypes.mcpOAuthCompleted);
       var saved = await stored();
       expect(saved.oauthResourceUrl, approvedUrl);
+      expect(saved.oauthTokenUrl, 'https://auth.example/token');
       expect(saved.oauthRefreshTokenRef, isNotNull);
       expect(saved.tokenExpiry, isNotNull);
 

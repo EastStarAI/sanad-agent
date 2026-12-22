@@ -348,7 +348,8 @@ the form alike - and the daemon neither backfills an address from other fields
 nor purges the stored grant; the user signs in again. A save inherits the record
 and its references only across an unchanged identity, and a draft cannot submit
 it: the value is daemon-owned, stripped from every draft, and written by the
-completion alone.
+completion alone. Completion also uses the flow's token endpoint and grant
+metadata, never an overriding alias from the submitted draft.
 
 **Unreferenced secret cleanup.** A save that replaces, removes, or resets a connector credential
 deletes only the stored entry's own old references. The entry is the one whose trimmed name

@@ -561,8 +561,19 @@ class WorkspaceMcpCoordinator {
         'The approved sign-in does not belong to this server address.',
       );
     }
+    // The flat aliases take precedence in fromJson; only the grant may set
+    // the metadata used to send its refresh credential.
+    normalized
+      ..remove('oauthClientId')
+      ..remove('oauthAuthUrl')
+      ..remove('oauthTokenUrl')
+      ..remove('oauthGrantedScopes')
+      ..remove('oauthTokenEndpointAuthMethod')
+      ..remove('oauthResourceIndicatorsSupported')
+      ..remove('tokenExpiry');
     normalized['oauth'] = {
-      ...Map<String, dynamic>.from(normalized['oauth'] as Map? ?? const {}),
+      ...Map<String, dynamic>.from(normalized['oauth'] as Map? ?? const {})
+        ..remove('authUrl'),
       'clientId': grant.clientId,
       'authorizationUrl': grant.authorizationUrl,
       'tokenUrl': grant.tokenUrl,
