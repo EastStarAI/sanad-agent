@@ -205,7 +205,7 @@ A task may carry `startAfter: "<task-id>"`, the id of an earlier task of the sam
 
 The waiter takes no concurrency seat until the named task is `completed` and the first line of its report is `READY`. The report is `REPORT.md` beside the latest brief (`briefPath`); its modification time must not predate that attempt's start. `status` and `enqueue` show `waits for <task>` before eligibility; after that, ordinary slot and stall rules apply.
 
-Any other end - failed, cancelled, blocked, no report, or another first line - starts nothing. The waiter stays `queued` and one actionable `start_after_unmet` journal event names the reason; the coordinator can cancel it, change the named task with `continue`, or enqueue a changed spec. Because the gate is read from the persisted task list and manifest, it survives a supervisor restart and a handover. A later `continue` of the named task is judged by its newest attempt, and the waiter starts once.
+Any other end - failed, cancelled, blocked, no report, or another first line - starts nothing. The waiter stays `queued` and one actionable `start_after_unmet` journal event names the reason; the coordinator continues the named task, or cancels the waiter and enqueues it under a fresh task id without `startAfter`. The gate is read from the persisted task list and manifest, so it survives a recorded `handover`; an unplanned supervisor death follows the ordinary recovery rules. A later `continue` of the named task is judged by its newest attempt, and the waiter starts once.
 
 ## Relay argument validation
 

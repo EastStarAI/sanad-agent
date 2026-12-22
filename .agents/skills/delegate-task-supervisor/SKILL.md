@@ -126,8 +126,9 @@ waits cannot be named, and an unknown id or a circle is refused at `start` and
 `enqueue`. It keeps its queue place without taking a seat until that task is
 `completed` with `READY` as the first line of its `REPORT.md` beside its brief;
 status shows `waits for <task>`. Any other end starts nothing and journals one
-actionable `start_after_unmet` event: cancel it, change it, or continue the
-named task. The wait survives a restart or handover.
+actionable `start_after_unmet` event: continue the named task, or `cancel` the
+waiter and enqueue it under a fresh id without `startAfter`. The wait survives a
+`handover`.
 
 ### 4.3. Explicit close (`close`)
 

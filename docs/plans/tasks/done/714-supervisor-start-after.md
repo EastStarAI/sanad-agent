@@ -31,7 +31,7 @@ without a workflow engine or a new conditions language.
    it. Existing commands cover that: `cancel`, `continue` of the named task, and
    `enqueue --spec` for a changed one; no new command is added.
 3. A waiting task takes no concurrency seat and is no queued stall; status
-   shows `waits for <task>`. It survives a supervisor restart and a handover
+   shows `waits for <task>`. It survives a recorded handover (narrowed after the review)
    because the gate reads the persisted task list and manifest. A later
    `continue` of the writer is judged by the newest attempt, and the reviewer
    starts once.
@@ -64,7 +64,7 @@ multi-step chains, automatic merges.
       `REPORT.md` first line says READY, and never for another end.
 - [x] Two reviewers naming one writer both start after it.
 - [x] A waiting task appears as `waits for <task>`, holds no seat, raises no
-      queued stall, and keeps waiting after a supervisor restart.
+      queued stall, and keeps waiting after a recorded handover.
 - [x] `start`/`enqueue` refuse an unknown id, a self reference, a circle, and a
       named task that itself waits.
 - [x] `node --test test/*_test.mjs` passes and the supervisor analyzer/tests
@@ -81,6 +81,9 @@ multi-step chains, automatic merges.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 19.4 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-260-start-after] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 9.0 | 1.5 | provider limit or slowness | route terminal-only |
+| reviewer r2 [review-260-start-after] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 0.7 | 0.2 | rework round | route changed from 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol to a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol; route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 60m vs 33.1m wall; lines 65 vs 536; weight 3 vs -; review rounds 2
