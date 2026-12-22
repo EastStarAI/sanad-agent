@@ -1,0 +1,566 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+import 'package:sanad_dev/sanad_dev_cli.dart';
+import 'package:sanad_dev/src/infrastructure/test_queue_lock.dart';
+import 'package:test/test.dart';
+
+import '../support/test_runner_fixture.dart';
+
+void main() {
+  group('shared test runner process probes', () {
+    final fixture = SharedTestRunnerFixture();
+    late String repo;
+    late String agentDir;
+    late String clientDir;
+
+    setUp(() async {
+      await fixture.setUp();
+      repo = fixture.workspace.path;
+      agentDir = p.join(repo, 'agent');
+      clientDir = p.join(repo, 'client');
+      await _git(repo, ['init']);
+      await _git(repo, ['config', 'user.name', 'Test']);
+      await _git(repo, ['config', 'user.email', 'test@example.com']);
+      await _git(repo, ['add', '.']);
+      await _git(repo, ['commit', '-m', 'base']);
+    });
+
+    tearDown(() => fixture.tearDown());
+
+    Future<ProcessResult> cli(
+      List<String> args, {
+      String? caller,
+      Map<String, String>? environment,
+    }) => fixture.runCli(
+      ['test', ...args],
+      callerDirectory: caller ?? agentDir,
+      environment: environment,
+    );
+
+
+    test('queue off runs immediately, prints tail five, keeps exit', () async {
+      final result = await cli(['test/a_test.dart']);
+
+      expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+      expect(result.stdout, contains('line-6'));
+      expect(result.stdout, contains('stderr-line'));
+      final lines = (result.stdout as String).trim().split('\n');
+      expect(lines.last, contains('exit=0'));
+      expect(lines.last, contains('log='));
+      expect(lines.length, 6, reason: 'tail 5 plus summary, got: $lines');
+      final calls = await fixture.calls();
+      expect(calls, hasLength(1));
+      expect(calls.single, contains(agentDir));
+      final slots = Directory(p.join(fixture.stateRoot, 'slots'));
+      expect(
+        await slots.exists() ? await slots.list().isEmpty : true,
+        isTrue,
+      );
+      // The off switch bypasses admission and slots, never path safety.
+      final paths = Directory(p.join(fixture.stateRoot, 'paths'));
+      expect(
+        await paths.exists() && (await paths.list().toList()).isNotEmpty,
+        isTrue,
+      );
+      expect(
+        File(
+          p.join(
+            fixture.home.path,
+            '.sanad',
+            'dev',
+            'test-admission',
+            'ledger.json',
+          ),
+        ).existsSync(),
+        isFalse,
+        reason: 'queue off must not touch the admission ledger',
+      );
+    });
+
+    test('flutter package and literal arguments after -- reach fvm', () async {
+      final result = await cli([
+        '--',
+        'test/widget_test.dart',
+        '--limit',
+        '9',
+      ], caller: clientDir);
+
+      expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+      final calls = await fixture.calls();
+      expect(calls, hasLength(1));
+      expect(calls.single, contains(clientDir));
+      expect(calls.single, contains('flutter|test'));
+      expect(calls.single, contains('--limit 9'));
+    });
+
+    test('one Client file is charged one worker and forwards its argv',
+        () async {
+      await _writeSettings(fixture.stateRoot, {'queue': 'on', 'limit': 2});
+      final testFile = File(p.join(clientDir, 'test', 'a_test.dart'))
+        ..createSync(recursive: true);
+      await testFile.writeAsString('');
+      final saved = File(p.join(repo, 'saved-ledger.json'));
+      final ledgerPath = p.join(
+        fixture.home.path,
+        '.sanad',
+        'dev',
+        'test-admission',
+        'ledger.json',
+      );
+      await fixture.fakeTestScript.writeAsString('''
+#!/bin/sh
+cp "$ledgerPath" "${saved.path}"
+echo test-output
+exit 0
+''');
+      Future<Map<String, Object?>> reserve(List<String> files) async {
+        if (await saved.exists()) await saved.delete();
+        final result = await cli(['--', ...files], caller: clientDir);
+        expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+        final document =
+            jsonDecode(await saved.readAsString()) as Map<String, Object?>;
+        return ((document['reservations'] as List).single as Map)
+            .cast<String, Object?>();
+      }
+
+      final one = await reserve(['test/a_test.dart']);
+      expect(one['cores'], 2);
+      expect(one['memory_bytes'], 2 * _gib);
+      final call = (await fixture.calls()).single;
+      expect(call, contains('test/a_test.dart'));
+      expect(call, isNot(contains('concurrency')));
+
+      final suite = await reserve(['test/a_test.dart', 'test/b_test.dart']);
+      expect(suite['cores'], 4);
+      expect(suite['memory_bytes'], 4 * _gib);
+
+      await File(p.join(clientDir, '--fake_test.dart')).writeAsString('');
+      final flag = await reserve(['--fake_test.dart']);
+      expect(flag['cores'], 4);
+    });
+
+    test('non-zero test exit is preserved and noisy output is bounded', () async {
+      await fixture.fakeTestScript.writeAsString('''
+#!/bin/sh
+i=0
+while [ \$i -lt 4000 ]; do
+  printf 'noisy-line-%s-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx\\n' "\$i"
+  i=\$((i + 1))
+done
+echo boom
+exit 3
+''');
+      final result = await cli(['test/a_test.dart']);
+      expect(result.exitCode, 3);
+      final out = result.stdout as String;
+      final outLines = out.trim().split('\n');
+      expect(outLines, hasLength(6));
+      // The printed tail is the true end of the test output, not the prefix.
+      expect(outLines[0], startsWith('noisy-line-3996-'));
+      expect(outLines[1], startsWith('noisy-line-3997-'));
+      expect(outLines[2], startsWith('noisy-line-3998-'));
+      expect(outLines[3], startsWith('noisy-line-3999-'));
+      expect(outLines[4], 'boom');
+      expect(outLines[5], contains('exit=3'));
+      final logPath = RegExp(
+        r'log=(.+)$',
+        multiLine: true,
+      ).firstMatch(out)!.group(1)!.trim();
+      final log = File(logPath);
+      expect(log.existsSync(), isTrue);
+      expect(
+        log.lengthSync(),
+        lessThanOrEqualTo(
+          sharedTestRunnerLogByteLimit + 200,
+        ),
+      );
+      final stored = log.readAsStringSync();
+      expect(stored, contains('output truncated; showing final'));
+      expect(stored, contains('noisy-line-3999-'));
+      expect(stored.trimRight(), endsWith('boom'));
+      expect(stored, isNot(contains('noisy-line-0-')));
+    });
+
+    test('settings change is refused while busy and the idle change applies '
+        'to the next run', () async {
+      await fixture.fakeTestScript.writeAsString(
+        '#!/bin/sh\nsleep 4\nexit 0\n',
+      );
+      await _writeSettings(fixture.stateRoot, {'queue': 'on', 'limit': 1});
+
+      final runFuture = _startSlowRun(fixture, agentDir);
+      await _waitForSlotHeld(fixture.stateRoot);
+      final refused = await cli(['--queue', 'off']);
+      expect(
+        refused.exitCode,
+        sharedTestRunnerBusyExit,
+        reason: '${refused.stderr}',
+      );
+      expect(refused.stderr, contains('cannot change'));
+      final running = await runFuture;
+      expect(running.exitCode, 0, reason: '${running.stdout}\n${running.stderr}');
+
+      final accepted = await cli(['--queue', 'off', '--limit', '3']);
+      expect(accepted.exitCode, 0, reason: '${accepted.stderr}');
+      final stored = jsonDecode(await File(fixture.settingsPath).readAsString());
+      expect(stored, {'queue': 'off', 'limit': 3});
+
+      final next = await cli(['test/a_test.dart']);
+      expect(next.exitCode, 0, reason: '${next.stdout}\n${next.stderr}');
+      final recordLines = await File(
+        p.join(fixture.stateRoot, 'runs.jsonl'),
+      ).readAsLines();
+      final lastRun = jsonDecode(recordLines.last) as Map<String, dynamic>;
+      expect(lastRun['queue'], isFalse);
+      expect(lastRun['limit'], 3);
+      expect(lastRun['slot'], isNull);
+    });
+
+    test('settings race a held admission lock and mutate only after it '
+        'commits the slot', () async {
+      await _writeSettings(fixture.stateRoot, {'queue': 'on', 'limit': 1});
+      final holder = await Process.start(
+        fixture.dartExecutable,
+        [
+          p.join(
+            Directory.current.path,
+            'test',
+            'support',
+            'test_runner_lock_probe.dart',
+          ),
+          fixture.stateRoot,
+          '3',
+        ],
+      );
+      addTearDown(() async {
+        holder.kill(ProcessSignal.sigkill);
+        await holder.exitCode;
+      });
+      final slotCommitted = Completer<void>();
+      holder.stderr.drain<void>();
+      holder.stdout
+          .transform(const SystemEncoding().decoder)
+          .transform(const LineSplitter())
+          .listen((line) {
+            if (line.trim() == 'slot-committed' && !slotCommitted.isCompleted) {
+              slotCommitted.complete();
+            }
+          });
+      await slotCommitted.future;
+
+      // The settings process is started directly so the test can observe its
+      // open-file table: while it waits on the real coordination lock it holds
+      // admission.lock open, proving the blocked attempt without a fixed sleep
+      // or any product-side test hook.
+      final settingsProcess = await Process.start(
+        fixture.dartExecutable,
+        [fixture.cliPath, 'test', '--queue', 'off'],
+        workingDirectory: agentDir,
+        environment: {
+          ...fixture.environment(),
+          'SANAD_DEV_CALLER_DIR': agentDir,
+        },
+      );
+      final settingsStdout = settingsProcess.stdout
+          .transform(const SystemEncoding().decoder)
+          .join();
+      final settingsStderr = settingsProcess.stderr
+          .transform(const SystemEncoding().decoder)
+          .join();
+      addTearDown(() async {
+        settingsProcess.kill(ProcessSignal.sigkill);
+        await settingsProcess.exitCode;
+      });
+      final coordinationLock = p.join(fixture.stateRoot, 'admission.lock');
+      final deadline = DateTime.now().add(const Duration(seconds: 30));
+      var observedBlocked = false;
+      while (DateTime.now().isBefore(deadline)) {
+        if (await _processHasOpenFile(settingsProcess.pid, coordinationLock)) {
+          observedBlocked = true;
+          break;
+        }
+        await Future<void>.delayed(const Duration(milliseconds: 25));
+      }
+      expect(
+        observedBlocked,
+        isTrue,
+        reason: 'settings request never reached the held coordination lock',
+      );
+      final whileHeld = jsonDecode(
+        await File(fixture.settingsPath).readAsString(),
+      );
+      expect(whileHeld['queue'], 'on');
+
+      holder.stdin.writeln('release');
+      await holder.stdin.flush();
+      final settingsExit = await settingsProcess.exitCode;
+      final result = ProcessResult(
+        0,
+        settingsExit,
+        await settingsStdout,
+        await settingsStderr,
+      );
+      expect(
+        result.exitCode,
+        sharedTestRunnerBusyExit,
+        reason: '${result.stdout}\n${result.stderr}',
+      );
+      expect(result.stderr, contains('hold a slot'));
+      final afterRefusal = jsonDecode(
+        await File(fixture.settingsPath).readAsString(),
+      );
+      expect(afterRefusal['queue'], 'on');
+    });
+
+    test('queue on admits at most limit workloads and admits the next '
+        'only after one ends', () async {
+      final events = File(p.join(repo, 'barrier-events.log'));
+      final releaseDir = Directory(p.join(repo, 'release'))
+        ..createSync(recursive: true);
+      await fixture.fakeTestScript.writeAsString('''
+#!/bin/sh
+printf 'start %s %s\\n' "\$SANAD_TEST_BARRIER_ID" "\$\$" >> "${events.path}"
+while [ ! -f "${releaseDir.path}/\$\$" ]; do sleep 0.05; done
+printf 'end %s %s\\n' "\$SANAD_TEST_BARRIER_ID" "\$\$" >> "${events.path}"
+exit 0
+''');
+      await _writeSettings(fixture.stateRoot, {'queue': 'on', 'limit': 2});
+      // Disjoint package roots: admission, not path serialization, is what
+      // this test observes.
+      final callers = [
+        agentDir,
+        p.join(repo, 'shared', 'widgets'),
+        p.join(repo, 'scripts', 'sanad_dev'),
+      ];
+      final runs = <Future<ProcessResult>>[];
+      for (var i = 0; i < 3; i++) {
+        runs.add(
+          fixture.runCli(
+            ['test', 'test/a_test.dart'],
+            callerDirectory: callers[i],
+            environment: {'SANAD_TEST_BARRIER_ID': 'w$i'},
+          ),
+        );
+      }
+      await _waitForEventCount(events, 'start', 2);
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      expect(await _eventLines(events, 'start'), hasLength(2));
+      final startedPids = await _eventPids(events, 'start');
+      for (final pid in startedPids.take(1)) {
+        await File(p.join(releaseDir.path, '$pid')).writeAsString('go\n');
+      }
+      await _waitForEventCount(events, 'start', 3);
+      for (final pid in await _eventPids(events, 'start')) {
+        await File(p.join(releaseDir.path, '$pid')).writeAsString('go\n');
+      }
+      final results = await Future.wait(runs);
+      for (final result in results) {
+        expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+      }
+      expect(results.map((result) => result.stdout),
+          anyElement(contains('waiting for a slot')));
+      final starts = await _eventLines(events, 'start');
+      final ends = await _eventLines(events, 'end');
+      expect(starts, hasLength(3));
+      expect(ends, hasLength(3));
+      final concurrent = <String>{};
+      for (final line in events.readAsLinesSync()) {
+        final parts = line.split(' ');
+        if (parts.first == 'start') {
+          concurrent.add(parts[1]);
+        } else {
+          concurrent.remove(parts[1]);
+        }
+        expect(
+          concurrent.length,
+          lessThanOrEqualTo(2),
+          reason: 'more than limit workloads ran together: ${line}',
+        );
+      }
+      final recordLines = await File(
+        p.join(fixture.stateRoot, 'runs.jsonl'),
+      ).readAsLines();
+      expect(recordLines, hasLength(3));
+    });
+
+    test('limit 3 with a budget for one admits one workload and keeps peers '
+        'waiting', () async {
+      final events = File(p.join(repo, 'budget-one-events.log'));
+      final releaseDir = Directory(p.join(repo, 'budget-one-release'))
+        ..createSync(recursive: true);
+      await fixture.fakeTestScript.writeAsString('''
+#!/bin/sh
+printf 'start %s %s\\n' "\$SANAD_TEST_BARRIER_ID" "\$\$" >> "${events.path}"
+while [ ! -f "${releaseDir.path}/\$\$" ]; do sleep 0.05; done
+printf 'end %s %s\\n' "\$SANAD_TEST_BARRIER_ID" "\$\$" >> "${events.path}"
+exit 0
+''');
+      await _writeSettings(fixture.stateRoot, {'queue': 'on', 'limit': 3});
+      final callers = [
+        agentDir,
+        p.join(repo, 'shared', 'widgets'),
+        p.join(repo, 'scripts', 'sanad_dev'),
+      ];
+      final runs = <Future<ProcessResult>>[];
+      for (var i = 0; i < callers.length; i++) {
+        runs.add(
+          fixture.runCli(
+            ['test', 'test/a_test.dart'],
+            callerDirectory: callers[i],
+            environment: {
+              'SANAD_TEST_BARRIER_ID': 'b$i',
+              'SANAD_DEV_TEST_RUNNER_CAPACITY': '1,0,8589934592,17179869184,0',
+            },
+          ),
+        );
+      }
+      await _waitForEventCount(events, 'start', 1);
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      expect(
+        await _eventLines(events, 'start'),
+        hasLength(1),
+        reason: 'one core admits exactly one workload even with limit 3',
+      );
+      for (var admitted = 1; admitted < callers.length; admitted++) {
+        for (final pid in await _eventPids(events, 'start')) {
+          await File(p.join(releaseDir.path, '$pid')).writeAsString('go\n');
+        }
+        await _waitForEventCount(events, 'start', admitted + 1);
+      }
+      for (final pid in await _eventPids(events, 'start')) {
+        await File(p.join(releaseDir.path, '$pid')).writeAsString('go\n');
+      }
+      for (final run in runs) {
+        final result = await run;
+        expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+      }
+      expect(await _eventLines(events, 'end'), hasLength(callers.length));
+      final recordLines = await File(
+        p.join(fixture.stateRoot, 'runs.jsonl'),
+      ).readAsLines();
+      expect(recordLines, hasLength(callers.length));
+    });
+
+    test('a budget for four with limit 2 admits two workloads', () async {
+      final events = File(p.join(repo, 'budget-four-events.log'));
+      final releaseDir = Directory(p.join(repo, 'budget-four-release'))
+        ..createSync(recursive: true);
+      await fixture.fakeTestScript.writeAsString('''
+#!/bin/sh
+printf 'start %s %s\\n' "\$SANAD_TEST_BARRIER_ID" "\$\$" >> "${events.path}"
+while [ ! -f "${releaseDir.path}/\$\$" ]; do sleep 0.05; done
+printf 'end %s %s\\n' "\$SANAD_TEST_BARRIER_ID" "\$\$" >> "${events.path}"
+exit 0
+''');
+      await _writeSettings(fixture.stateRoot, {'queue': 'on', 'limit': 2});
+      final callers = [
+        agentDir,
+        p.join(repo, 'shared', 'widgets'),
+        p.join(repo, 'scripts', 'sanad_dev'),
+      ];
+      final runs = <Future<ProcessResult>>[];
+      for (var i = 0; i < callers.length; i++) {
+        runs.add(
+          fixture.runCli(
+            ['test', 'test/a_test.dart'],
+            callerDirectory: callers[i],
+            environment: {
+              'SANAD_TEST_BARRIER_ID': 'f$i',
+              'SANAD_DEV_TEST_RUNNER_CAPACITY': '4,0,8589934592,17179869184,0',
+            },
+          ),
+        );
+      }
+      await _waitForEventCount(events, 'start', 2);
+      await Future<void>.delayed(const Duration(milliseconds: 700));
+      expect(
+        await _eventLines(events, 'start'),
+        hasLength(2),
+        reason: 'the stored limit, not the four-run budget, caps this run',
+      );
+      final firstPid = (await _eventPids(events, 'start')).first;
+      await File(p.join(releaseDir.path, firstPid)).writeAsString('go\n');
+      await _waitForEventCount(events, 'start', 3);
+      for (final pid in await _eventPids(events, 'start')) {
+        await File(p.join(releaseDir.path, pid)).writeAsString('go\n');
+      }
+      for (final run in runs) {
+        final result = await run;
+        expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
+      }
+      expect(await _eventLines(events, 'end'), hasLength(callers.length));
+    });
+
+  });
+}
+
+Future<ProcessResult> _startSlowRun(
+  SharedTestRunnerFixture fixture,
+  String agentDir,
+) => fixture.runCli(
+  ['test', 'test/a_test.dart'],
+  callerDirectory: agentDir,
+);
+
+Future<void> _waitForSlotHeld(String stateRoot) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 20));
+  while (DateTime.now().isBefore(deadline)) {
+    final slot = File(p.join(stateRoot, 'slots', '0.lock'));
+    if (await slot.exists() && await isTestQueueOsLockHeld(slot)) return;
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+  }
+  throw StateError('slot never became held');
+}
+
+Future<bool> _processHasOpenFile(int pid, String path) async {
+  final result = await Process.run('lsof', ['-a', '-p', '$pid', '-Fn']);
+  if (result.exitCode != 0) return false;
+  for (final line in result.stdout.toString().split('\n')) {
+    if (line == 'n$path') return true;
+  }
+  return false;
+}
+
+Future<void> _writeSettings(String stateRoot, Map<String, Object> value) async {
+  await Directory(stateRoot).create(recursive: true);
+  await File(
+    p.join(stateRoot, 'settings.json'),
+  ).writeAsString('${jsonEncode(value)}\n');
+}
+
+Future<List<String>> _eventLines(File events, String kind) async {
+  if (!await events.exists()) return const [];
+  return events
+      .readAsLinesSync()
+      .where((line) => line.startsWith('$kind '))
+      .toList();
+}
+
+Future<List<String>> _eventPids(File events, String kind) async {
+  final lines = await _eventLines(events, kind);
+  return lines.map((line) => line.split(' ').last).toList();
+}
+
+Future<void> _waitForEventCount(File events, String kind, int count) async {
+  final deadline = DateTime.now().add(const Duration(seconds: 27));
+  while (DateTime.now().isBefore(deadline)) {
+    if ((await _eventLines(events, kind)).length >= count) return;
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+  }
+  throw StateError('timed out waiting for $count $kind events');
+}
+
+Future<void> _git(String cwd, List<String> args) async {
+  final result = await Process.run('git', ['-C', cwd, ...args]);
+  if (result.exitCode != 0) {
+    throw StateError('git ${args.join(' ')} failed: ${result.stderr}');
+  }
+}
+
+const int _gib = 1024 * 1024 * 1024;
+
+/// The same ledger the CLI resolves from the fixture HOME, read in-process.
+
