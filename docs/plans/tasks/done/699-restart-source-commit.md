@@ -72,24 +72,24 @@ still sees every change the running Client never loaded.
 
 ### G4 - Delivery
 
-- [ ] Commit locally with the Sanad identity.
-- [ ] Merge the latest local `main`, rerun the focused tests.
-- [ ] Move this file to `docs/plans/tasks/done/`, index it in `docs/llms.txt`, update the owning
+- [x] Commit locally with the Sanad identity.
+- [x] Merge the latest local `main`, rerun the focused tests.
+- [x] Move this file to `docs/plans/tasks/done/`, index it in `docs/llms.txt`, update the owning
       technical document, and run `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main`.
 
 ## Acceptance Criteria
 
-- [ ] Given a lease with launch commit C1 and a healthy Agent restart at C2, `status`/`inventory`
+- [x] Given a lease with launch commit C1 and a healthy Agent restart at C2, `status`/`inventory`
       report C2 while the lease still records C1 as `source_commit`.
-- [ ] A failed or unproved restart writes nothing.
-- [ ] After the Agent commit is recorded, `apply`'s start commit is still C1.
-- [ ] A lease without `agent_source_commit` keeps its old behavior.
+- [x] A failed or unproved restart writes nothing.
+- [x] After the Agent commit is recorded, `apply`'s start commit is still C1.
+- [x] A lease without `agent_source_commit` keeps its old behavior.
 
 ## Definition of Done
 
-- [ ] Analyzer and focused tests pass with bounded output.
-- [ ] Owning documentation updated in the same change.
-- [ ] No secrets, absolute personal paths, attribution lines, or environment dumps in the diff.
+- [x] Analyzer and focused tests pass with bounded output.
+- [x] Owning documentation updated in the same change.
+- [x] No secrets, absolute personal paths, attribution lines, or environment dumps in the diff.
 
 ## Timing
 
