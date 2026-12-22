@@ -330,6 +330,24 @@ fix:
 No public shape changed: `ManualCompactionReservation`, the owner map and
 `requestStop` are untouched. Production delta: 49 net lines (ceiling 60).
 
+## Round 6 review rework
+
+Round 6 applies the critic's sections 2 and 4 to `bacb06c3`:
+
+- **One settlement point.** `SessionCompactAdmission._release` becomes
+  `settleOwner(reservation, {drain})`: it matches the exact owner, clears both
+  the owner map and the claimed id, settles once, projects, and drains in a
+  `finally` only when the settlement won. The admission calls it with
+  `drain: true`; a projection throw can no longer strand queued Sends.
+- **Stop retry (B1/B2).** Stop calls `requestStop()` for its synchronous
+  invalidation but no longer gates settlement on its result: for a mapped owner
+  it commits the started-row cancellation and then settles through the one
+  settlement point (an internal `settleManualOwner` callback). A failed cancel
+  write therefore leaves the owner for the retry, and the retry still cancels,
+  clears and acknowledges. `requestStopAll` stays with 619b1r.
+- **Zero-line acknowledgement (B3).** The serialized Send acknowledges the
+  queued reply when `enqueue` returns null as well as when it reports queued.
+
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |

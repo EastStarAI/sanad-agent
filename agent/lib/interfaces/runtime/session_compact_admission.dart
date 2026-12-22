@@ -144,14 +144,14 @@ class SessionCompactAdmission {
     } on CompactionCancelled {
       // The terminal travels on the lifecycle event only; the correlated reply
       // keeps its legacy shape.
-      _release(reserved);
+      settleOwner(reserved, drain: true);
       return _noOp(sessionId, requestId);
     } catch (error) {
       final diagnostics = CompactionDiagnostics.classify(
         error,
         stageHint: CompactionFailureStage.preparation,
       );
-      _release(reserved);
+      settleOwner(reserved, drain: true);
       return {
         'session_id': sessionId,
         'request_id': requestId,
@@ -162,7 +162,7 @@ class SessionCompactAdmission {
       };
     }
     if (engineRequest == null) {
-      _release(reserved);
+      settleOwner(reserved, drain: true);
       return {
         'session_id': sessionId,
         'request_id': requestId,
@@ -185,7 +185,7 @@ class SessionCompactAdmission {
       },
     );
     if (refusal != null) {
-      _release(reserved);
+      settleOwner(reserved, drain: true);
       return refusal;
     }
 
@@ -242,7 +242,7 @@ class SessionCompactAdmission {
       return (outcome: null, error: error);
     } finally {
       await reservation.cancellationScope.cancel();
-      _release(reservation);
+      settleOwner(reservation, drain: true);
     }
   }
 
@@ -284,14 +284,18 @@ class SessionCompactAdmission {
   void _projectManualOwner(String sessionId) =>
       _executionState()?.recompute(sessionId);
 
-  /// Releases only the matching owner and always recomputes the projection to
-  /// queued or idle, whether or not the next Send can be claimed.
-  void _release(ManualCompactionReservation r) {
+  /// Settles the exact owner once: clears both the owner map and its claimed
+  /// id, projects the released state, and drains only when the settlement won,
+  /// even if the projection throws.
+  void settleOwner(ManualCompactionReservation r, {bool drain = false}) {
     if (!identical(_owners[r.sessionId], r)) return;
     _owners.remove(r.sessionId);
     _claimedCompactionIds.remove(r.compactionId);
     final settled = r.settle();
-    _projectManualOwner(r.sessionId);
-    if (settled) _drainNextQueuedEvent(r.sessionId);
+    try {
+      _projectManualOwner(r.sessionId);
+    } finally {
+      if (drain && settled) _drainNextQueuedEvent(r.sessionId);
+    }
   }
 }

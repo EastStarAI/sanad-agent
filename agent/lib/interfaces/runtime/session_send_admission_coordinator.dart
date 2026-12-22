@@ -36,8 +36,7 @@ class QueuedSendAdmission {
       outcome == QueuedSendOutcome.replaced ||
       outcome == QueuedSendOutcome.enqueued;
 
-  const QueuedSendAdmission.duplicate()
-    : this._(QueuedSendOutcome.duplicate);
+  const QueuedSendAdmission.duplicate() : this._(QueuedSendOutcome.duplicate);
 }
 
 /// One Send decision under the per-session chain shared with Stop and Retry.
@@ -180,7 +179,7 @@ class SessionSendAdmissionCoordinator {
             SessionWorkState.queued,
             trace: trace,
           );
-          if (queued?.state == SessionWorkState.queued) {
+          if (queued == null || queued.state == SessionWorkState.queued) {
             _acknowledgeQueued(
               event: event,
               request: request,
