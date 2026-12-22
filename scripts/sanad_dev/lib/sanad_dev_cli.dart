@@ -65,6 +65,7 @@ part 'src/developer/developer_test_queue_graph_process.dart';
 part 'src/developer/developer_test_queue_job.dart';
 part 'src/developer/developer_test_queue_lane_context.dart';
 part 'src/developer/developer_test_queue_lane_runners.dart';
+part 'src/developer/developer_test_queue_sharded_lane.dart';
 part 'src/developer/developer_test_queue_lanes.dart';
 part 'src/developer/developer_test_queue_models.dart';
 part 'src/developer/developer_test_queue_native_prerequisites.dart';
