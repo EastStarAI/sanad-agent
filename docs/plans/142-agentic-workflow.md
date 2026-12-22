@@ -380,7 +380,9 @@ holds cards, decisions and status; each machine holds only its own disposable st
 - **D59 — The roles table carries the skills.** Skills are the main part of a role, so the
   coordinator's roles table lists every skill each role loads. It replaces the earlier rule that
   forbade a skill list in the table and the briefs. The manifests stay the matching record, and a
-  difference is fixed before dispatch. (owner, 2026-12-22)
+  difference is fixed before dispatch. The coordinator proposes the tables (roles, skills, agents,
+  providers, environments) from the Sanad reference in the template and agrees them with the user at
+  first setup, in both modes. (owner, 2026-12-22)
 
 ## Tasks
 
