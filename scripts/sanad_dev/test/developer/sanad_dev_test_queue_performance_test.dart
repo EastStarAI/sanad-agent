@@ -559,12 +559,7 @@ void main() {
       shardConcurrency: 4,
     );
     final fanOutBudgets = testQueueLaneGroupExecutions(groups, fanOut);
-    expect(fanOutBudgets.map((budget) => budget.shardConcurrency), [
-      1,
-      1,
-      1,
-      1,
-    ]);
+    expect(fanOutBudgets.map((budget) => budget.shardConcurrency), [1, 1, 1, 1]);
     final solo = testQueueLaneGroupExecutions(const [
       ['agent'],
     ], fanOut);
@@ -812,7 +807,9 @@ void main() {
         logs.where((line) => line.contains('test admission waiting')),
         hasLength(2),
       );
-      final gaveUp = logs.where((line) => line.contains('gave up')).toList();
+      final gaveUp = logs
+          .where((line) => line.contains('gave up'))
+          .toList();
       expect(gaveUp, hasLength(1));
       expect(gaveUp.single, contains('memory-pressure-2'));
       expect(logs.last, contains('blocking the job instead of failing it'));
@@ -823,122 +820,6 @@ void main() {
       );
     },
   );
-
-  group('focused yield gate', () {
-    const tightCapacity = TestQueueSystemCapacity(
-      cpuCores: 10,
-      loadAverage: 0.1,
-      freeMemoryBytes: 1024 * 1024 * 1024,
-      totalMemoryBytes: 16 * 1024 * 1024 * 1024,
-      memoryPressureLevel: 1,
-    );
-
-    /// Leaves one focused request pending in [ledger].
-    Future<void> leaveFocusedPending(
-      TestAdmissionLedger ledger, {
-      String runId = 'shared-test-runner-waiting',
-    }) async {
-      final waiting = await ledger.admit(
-        runId: runId,
-        kind: 'agent',
-        proposals: const [TestAdmissionProposal(kind: 'agent', ceiling: 1)],
-        retainPending: true,
-      );
-      expect(waiting.lease, isNull, reason: waiting.waitReason);
-    }
-
-    TestQueueFocusedYield gate(
-      TestAdmissionLedger ledger,
-      FutureOr<void> Function() onSleep, {
-      Duration limit = const Duration(seconds: 10),
-      String ownRunId = 'test-queue-own',
-      List<String>? logs,
-    }) {
-      var clock = DateTime.utc(2026, 12, 22);
-      return TestQueueFocusedYield(
-        ledger: ledger,
-        ownRunId: ownRunId,
-        limit: limit,
-        pollInterval: const Duration(seconds: 1),
-        now: () => clock,
-        sleep: (duration) async {
-          clock = clock.add(duration);
-          await onSleep();
-        },
-        log: logs?.add,
-      );
-    }
-
-    test('pauses while another admission is pending and resumes when it '
-        'clears', () async {
-      var tight = true;
-      final ledger = await _throwawayLedger(
-        capacity: () => tight ? tightCapacity : _grantingCapacity,
-      );
-      await leaveFocusedPending(ledger);
-      tight = false;
-      final logs = <String>[];
-      var sleeps = 0;
-      final yieldGate = gate(ledger, () async {
-        sleeps++;
-        if (sleeps == 3) {
-          await ledger.releasePending('shared-test-runner-waiting');
-        }
-      }, logs: logs);
-      await yieldGate.beforeShardStart();
-      expect(sleeps, 3, reason: 'it waited for the pending focused request');
-      expect(logs, hasLength(2));
-      expect(logs.first, startsWith('queue yielding new shards'));
-      expect(logs.first, contains('0m10s'));
-      expect(logs.last, contains('resumes starting shards'));
-      expect((await ledger.snapshot()).pending, isEmpty);
-    });
-
-    test('is bounded, then lets landing start shards again', () async {
-      final ledger = await _throwawayLedger(capacity: () => tightCapacity);
-      await leaveFocusedPending(ledger);
-      var sleeps = 0;
-      final yieldGate = gate(
-        ledger,
-        () => sleeps++,
-        limit: const Duration(seconds: 4),
-      );
-      await yieldGate.beforeShardStart();
-      expect(sleeps, 4);
-      // The spent bound is per job: the next start does not pause again.
-      await yieldGate.beforeShardStart();
-      expect(sleeps, 4);
-    });
-
-    test('never pauses for its own pending ticket', () async {
-      final ledger = await _throwawayLedger(capacity: () => tightCapacity);
-      await leaveFocusedPending(ledger, runId: 'test-queue-own');
-      var sleeps = 0;
-      final yieldGate = gate(ledger, () => sleeps++);
-      await yieldGate.beforeShardStart();
-      expect(sleeps, 0);
-    });
-
-    test(
-      'the shard executor awaits the start gate before every plan',
-      () async {
-        final events = <String>[];
-        final executor = TestShardExecutor(
-          maxConcurrency: 1,
-          beforeStart: () async => events.add('gate'),
-          runShard: (plan) async {
-            events.add('shard-${plan.index}');
-            return const TestQueueShardRetryOutcome(passed: true);
-          },
-        );
-        await executor.run(const [
-          TestShardPlan(index: 0, label: 'a', files: ['a']),
-          TestShardPlan(index: 1, label: 'b', files: ['b']),
-        ]);
-        expect(events, ['gate', 'shard-0', 'gate', 'shard-1']);
-      },
-    );
-  });
 
   test(
     'agent lane invokes each shard separately, covers isolated files, and retries only failed files',
@@ -1025,17 +906,17 @@ void main() {
       // scratch copies: one pub get for the candidate plus one per shard.
       final pubGets = invocations.where((line) => line == 'dart pub get');
       expect(pubGets, hasLength(5));
-      final shardInvocations = _agentTestInvocations(
-        result,
-      ).where((line) => !line.contains('isolated_test.dart'));
+      final shardInvocations = _agentTestInvocations(result).where(
+        (line) => !line.contains('isolated_test.dart'),
+      );
       expect(shardInvocations, hasLength(4));
       for (final line in shardInvocations) {
         // The admitted worker budget is split across the shard processes.
         expect(line, contains('--concurrency 1'));
       }
-      final isolated = _agentTestInvocations(
-        result,
-      ).where((line) => line.contains('isolated_test.dart'));
+      final isolated = _agentTestInvocations(result).where(
+        (line) => line.contains('isolated_test.dart'),
+      );
       expect(isolated, hasLength(1));
     },
   );

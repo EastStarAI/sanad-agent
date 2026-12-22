@@ -103,68 +103,6 @@ String _sharedTestRunnerRunId(DateTime now) {
   return '$stamp-${pid}-$random';
 }
 
-/// One bounded wait line naming the phase, elapsed, limit and reason.
-String _sharedTestRunnerWaitLine({
-  required SharedTestRunnerStatus status,
-  required Duration elapsed,
-}) {
-  final clock = _formatAdmissionElapsed(elapsed);
-  final reason = status.message;
-  if (reason == null || reason.isEmpty) {
-    return 'test queue: waiting for a slot $clock '
-        '(busy ${status.busy}/${status.limit}, limit ${status.limit})';
-  }
-  return 'test queue: waiting for admission $clock of '
-      '${_formatAdmissionElapsed(testQueueAdmissionWaitLimit)}: $reason';
-}
-
-/// Prints wait notices for one focused test invocation.
-///
-/// A notice appears when the wait reason changes and then at most once per
-/// admission notice interval, so a long admission wait stays visible without
-/// flooding the terminal. The elapsed clock is per phase: a slot wait and an
-/// admission wait each start their own, and the admission notice names the
-/// documented 10-minute bound.
-class SharedTestRunnerWaitReporter {
-  SharedTestRunnerWaitReporter({required this.write, DateTime Function()? now})
-    : _now = now ?? DateTime.now;
-
-  final void Function(String line) write;
-  final DateTime Function() _now;
-
-  DateTime? _phaseStarted;
-  String? _lastReason;
-  Duration _lastNoticeAt = Duration.zero;
-
-  /// Observes one polled status and prints only when a notice is due.
-  void observe(SharedTestRunnerStatus status) {
-    if (status.state != 'waiting') {
-      _phaseStarted = null;
-      _lastReason = null;
-      _lastNoticeAt = Duration.zero;
-      return;
-    }
-    final now = _now();
-    final reason = status.message;
-    final started = _phaseStarted;
-    // A new phase (slot wait, then admission) restarts the elapsed clock.
-    if (started == null || (reason != null) != (_lastReason != null)) {
-      _phaseStarted = now;
-      _lastReason = reason;
-      _lastNoticeAt = Duration.zero;
-      write(_sharedTestRunnerWaitLine(status: status, elapsed: Duration.zero));
-      return;
-    }
-    final elapsed = now.difference(started);
-    final reasonChanged = reason != _lastReason;
-    final due = elapsed - _lastNoticeAt >= testQueueAdmissionNoticeInterval;
-    if (!reasonChanged && !due) return;
-    _lastReason = reason;
-    _lastNoticeAt = elapsed;
-    write(_sharedTestRunnerWaitLine(status: status, elapsed: elapsed));
-  }
-}
-
 Future<void> _handleSharedTestRunnerRun(
   SharedTestRunnerRoot root,
   SharedTestRunnerArguments parsed,
@@ -237,13 +175,14 @@ Future<void> _handleSharedTestRunnerRun(
     );
   }
 
+  final waitNotice = _SharedTestRunnerWaitNotice();
   SharedTestRunnerStatus? last;
-  final waitReporter = SharedTestRunnerWaitReporter(write: stdout.writeln);
   while (true) {
     final status = readSharedTestRunnerStatusSync(statusPath);
     if (status != null) {
       last = status;
-      waitReporter.observe(status);
+      final notice = waitNotice.observe(status);
+      if (notice != null) stdout.writeln(notice);
       if (status.state == 'done') {
         await _reportSharedTestRunnerDone(status, logPath, runId);
         exitCode = status.exit ?? sharedTestRunnerStateErrorExit;

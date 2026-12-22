@@ -73,9 +73,6 @@ this page owns the verification evidence.
 | Non-default target advances and pushes only its exact ref with candidate parents, job message, and unchanged `main`; `run --target-branch` is rejected | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_cli_backup_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_queue_usability_test.dart` |
 | Job temp root is outside the repository, rejects an inside-repository `--tmp-root`, child `TMPDIR` inherits the job directory, `finally` and worker start cleanup remove it, and low disk blocks before lanes with `blocked`/`low-disk` | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_storage_test.dart` |
 | The green result is persisted before and independently of the graph refresh; a green advance refreshes only the checkout its successful fast-forward advanced (a linked target distinct from primary and candidate), while a ref-only advance, a failed landing, a diagnostic `--no-advance` job, and a requeued job rebuild nothing; under the lock the checkout is revalidated (repository, target branch, `HEAD == landed SHA`) and the complete `graphify-out/` tree is checked without following links (symlinked directory/artifacts, redirected `.graphify_root`, redirected cache entry, non-regular file, partial bootstrap destination, missing manifest all refuse with no external write), and both are rechecked after the version probe immediately before invoking; every child phase (resolver, version probe, rebuild) and the checkout/certification git calls share one deadline, use the minimal environment allowlist and an isolated HOME/TMPDIR/cache, and the rebuild child runs in a group led by the wrapper, whose pid is recorded before the tool starts; the rebuild runs from the checkout root with code-only `update .` or `extract . --code-only`, writes `built_at_commit` equal to the landed commit (or certifies a parent-stamped graph only for an empty code-only diff, refusing a non-parent stamp or a pending tracked code edit, and patching the hash on bytes so a non-ASCII graph stays valid JSON), and kills and reaps the child and its descendants on timeout; a holding process blocks the lock and a later rebuild runs after it exits; a recorded abandoned child group is terminated before its record is reused and at worker start; a failing, hung, or locked rebuild at the job level, and a wrong-version or stamp-mismatched rebuild, only log bounded safe warnings and keep `verdict=green` and `advanced=true` | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_graph_test.dart` |
-| A denied focused run samples at 1 s doubling to the 3 s cap (not the queue's 2 s to 30 s), keeps one notice naming its reason plus elapsed and the 10-minute limit, and the holder announces each distinct reason once into the status message | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart`, `scripts/sanad_dev/test/developer/sanad_dev_test_runner_test.dart` |
-| A landing job pauses new shard starts while another admission is pending (never for its own ticket), resumes when it clears, and is bounded so a waiter that can never fit cannot starve landing; running shards always drain and the executor awaits the gate before each planned shard | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_performance_test.dart` |
-| Client localizations are generated from the current package only when `l10n.yaml` exists and an output is missing or stale, before `flutter test`; fresh outputs and a package without `l10n.yaml` generate nothing, and a failed generation reports its bounded output tail | `scripts/sanad_dev/test/developer/sanad_dev_test_runner_test.dart` |
 
 ## Operator Expectations
 
@@ -586,64 +583,33 @@ the defect and the evidence for the bounded admission wait.
   `TestAdmissionWaitPolicy` injects the clock and sleep, so no test sleeps
   through the production backoff.
 
-## Focused Wait Responsiveness QA (T22c G4)
+## Focused Wait Behind a Landing Job QA (card 188)
 
-`scripts/sanad_dev/AGENTS.md` §12 owns the durable laws. This section records
-the defect, the cause and the evidence for the focused wait fix. Owners:
-`scripts/sanad_dev/lib/src/developer/developer_test_runner_holder.dart`,
-`developer_test_admission.dart`, `developer_test_focused_yield.dart` and
-`developer_test_localizations.dart`.
+`scripts/sanad_dev/AGENTS.md` §12 owns the durable laws. Recorded defect:
+focused runs waited 90-571 s for 4-55 s tests while a landing job held its
+lease, because the lease's memory was charged in full while available memory
+already reflected what its shards used.
 
-- Recorded defect: focused runs on a busy machine waited minutes for a 4-55 s
-  test. `~/.sanad/dev/test-runner/runs.jsonl` (queue on, limit 3) recorded
-  `wait_ms` 571370, 90585, 180687, 270915, 120582 and 150585, while waits with
-  no landing job were about 100 ms. The steps match the admission backoff of
-  2+4+8+16+30... s.
-- Proven cause: memory is the denying budget and the holder is the landing
-  job's admission lease. At diagnosis the ledger held one reservation,
-  `test-queue-48-...` (kind `client`, 4 cores, 4 GiB) owned by running job 48
-  (`granted_cpu=4 granted_memory=4294967296` in its log). The same sample read
-  10 cores, 16 GiB, load 2.52 and 6.53 GiB available; the 20% reserve is
-  3.44 GiB. CPU budget = 10 - 3 - 4 = 3, so an Agent run is not CPU-denied;
-  memory budget = 6.53 - 3.44 - 4 < 0, so it is denied with
-  `memory-exhausted`. Waits ending at 01:34 and 01:48 were admitted while jobs
-  46 and 48 still held their lease: real headroom recovers as shards drain, and
-  the 2 s to 30 s ladder sampled it too coarsely.
-- The reserve (`max(2 GiB, 20%)`) and the cost table are unchanged, so nothing
-  over-commits the admission budget; the queue keeps its own backoff ladder
-  and the stored queue switch and limit are untouched.
-- Focused ladder: a denied focused run samples at 1 s doubling to the 3 s cap
-  while retaining its pending ticket, so FIFO fairness is unchanged. Test:
-  `focused admission retry` asserts sample offsets 0, 1, 3, 6, 9, 12 s with an
-  injected clock and one notice carrying `0m00s of 10m00s` and the reason.
-- Landing yield: while another admission request is pending (its own ticket
-  excluded), the landing job starts no new shard. `TestQueueFocusedYield`
-  polls every 500 ms for at most 2 minutes per job, then proceeds; running
-  shards always drain and no process is signalled or reservation released.
-  Tests: `pauses while another admission is pending and resumes when it
-  clears`, `is bounded, then lets landing start shards again`, `never pauses
-  for its own pending ticket`, and `the shard executor awaits the start gate
-  before every plan`.
-- Wait visibility: the holder writes each distinct reason once into the status
-  `message` (existing schema), and the CLI prints it with elapsed and the
-  documented limit at the notice interval. Tests: `a wait notice names its
-  reason, elapsed and limit, and repeats by interval` and `the holder reports
-  each admission wait reason once`.
-- Localizations: after the package path lock and before any admission wait,
-  a Flutter package with `l10n.yaml` runs `fvm flutter gen-l10n` in its own
-  directory only when an output is missing or older than `l10n.yaml` or an
-  ARB. Tests: missing outputs generate, fresh outputs skip, an edited ARB
-  regenerates, a failed generation reports its bounded output tail, a package
-  without `l10n.yaml` does nothing, and a fake-FVM integration run records
-  `gen-l10n` before `flutter test` and only once while fresh.
-- Verification on 2026-12-22, `TMPDIR` set to a scratch volume: the six
-  focused suites (runner, queue performance, queue lanes, admission ledger,
-  queue runner, runner safety) passed 140 tests in 1 m 33.5 s; `fvm dart
-  analyze` reported no issues.
-- Pre-existing guard failure, recorded not fixed: `test/cli/sanad_dev_size_guard_test.dart`
-  already fails on `main` for its 700-line production and test file bounds
-  (for example ledger 1028, queue graph 932, lane runners 888, admission 709
-  lines). This change adds two files below the bound and grows four
-  already-over files (lane runners 888 to 904, admission 709 to 729, and three
-  test files); the master 1000-line source rule still holds for every
-  production file.
+- One focused run at a time, with no other focused reservation, may fit on
+  measured memory alone by not subtracting the memory of at most one landing
+  lease. Its cores, the reserve, the pressure veto, every other reservation and
+  the landing grant are unchanged; the accepted overcommit is that lease's
+  unused part for one short run. A second focused run and the queue itself get
+  no exception.
+- Evidence (`scripts/sanad_dev/test/developer/sanad_dev_test_focused_admission_test.dart`):
+  the recorded sample (10 cores, 16 GiB, load 2.52, 6.53 GiB available) admits
+  an Agent run behind a 4 cores/4 GiB lease; a second focused run, a real
+  shortage, the pressure veto and a landing request are denied. A Client run's
+  measured request is 4 cores/4 GiB (tester concurrency 2), so that sample
+  cannot admit it; it is admitted with enough headroom.
+- The focused retry is one private policy (1 s doubling to 3 s), proven
+  through `admitSharedTestRunnerWorkload` with an injected clock and sleep.
+- Wait lines distinguish slot, package-lock and admission waits; only
+  admission names the ten-minute limit.
+- Client localizations (`sanad_dev_test_runner_test.dart`, fake FVM): missing
+  or partial outputs generate before `flutter test`; fresh outputs and a
+  removed ARB do not; a failed generation fails fast with its output tail.
+- Verification: 134 tests across the seven touched suites in 1 m 29.0 s;
+  `fvm dart analyze` clean. The package size guard keeps its pre-existing
+  failures (ledger 1074, queue performance 1207 lines) and gains no new one
+  (`developer_test_runner_cli.dart` is 241 of 250).

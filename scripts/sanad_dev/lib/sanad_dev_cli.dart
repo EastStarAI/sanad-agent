@@ -44,7 +44,6 @@ part 'src/developer/developer_journal.dart';
 part 'src/developer/developer_test_admission.dart';
 part 'src/developer/developer_test_admission_group.dart';
 part 'src/developer/developer_test_admission_ledger.dart';
-part 'src/developer/developer_test_focused_yield.dart';
 part 'src/developer/developer_test_localizations.dart';
 part 'src/developer/developer_test_runner_arguments.dart';
 part 'src/developer/developer_test_runner_cli.dart';

@@ -61,7 +61,6 @@ class TestShardExecutor {
   TestShardExecutor({
     required int maxConcurrency,
     required this.runShard,
-    this.beforeStart,
     this.stopStartingAfterFailure = false,
   }) : maxConcurrency = maxConcurrency < 1 ? 1 : maxConcurrency;
 
@@ -70,15 +69,7 @@ class TestShardExecutor {
   final Future<TestQueueShardRetryOutcome> Function(TestShardPlan plan)
   runShard;
 
-  /// Awaited before each plan starts, and never for a plan that will not
-  /// start. The queue uses it to stop taking new shards while a focused test
-  /// waits, so running shards drain first. It must always return; the caller
-  /// owns its bound.
-  final Future<void> Function()? beforeStart;
-
-  Future<List<TestQueueShardRetryOutcome>> run(
-    List<TestShardPlan> plans,
-  ) async {
+  Future<List<TestQueueShardRetryOutcome>> run(List<TestShardPlan> plans) async {
     if (plans.isEmpty) return const [];
     final outcomes = List<TestQueueShardRetryOutcome?>.filled(
       plans.length,
@@ -93,7 +84,6 @@ class TestShardExecutor {
         final index = next++;
         if (index >= plans.length) return;
         try {
-          await beforeStart?.call();
           final outcome = await runShard(plans[index]);
           outcomes[index] = outcome;
           if (stopStartingAfterFailure && !outcome.passed) stopped = true;
@@ -106,7 +96,9 @@ class TestShardExecutor {
     }
 
     final workers = <Future<void>>[];
-    final count = maxConcurrency < plans.length ? maxConcurrency : plans.length;
+    final count = maxConcurrency < plans.length
+        ? maxConcurrency
+        : plans.length;
     for (var index = 0; index < count; index++) {
       workers.add(worker());
     }

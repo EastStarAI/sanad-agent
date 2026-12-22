@@ -9,6 +9,14 @@ const String testAdmissionLedgerDirectoryName = 'test-admission';
 /// the runner's own marked-descendant protection.
 const String testAdmissionWorkMarkerVariable = 'SANAD_DEV_TEST_ADMISSION_RUN';
 
+/// Run-id prefixes that tell the ledger's two writers apart.
+///
+/// The ledger is same-user and owner-only, so these prefixes are an accounting
+/// convention, not a security boundary. They let one focused run be fitted
+/// without charging the landing job's memory twice.
+const String testAdmissionLandingRunIdPrefix = 'test-queue-';
+const String testAdmissionFocusedRunIdPrefix = 'shared-test-runner-';
+
 /// Schema version written to the ledger document.
 ///
 /// A ledger written by an unknown version is refused instead of guessed,
@@ -521,6 +529,37 @@ class _AdmissionLedgerReclaim {
   final bool changed;
 }
 
+/// Outstanding charges seen by one request, with at most one focused exception.
+///
+/// A landing job keeps its lease while its shards run, and available memory
+/// already reflects what those shards use. Charging the whole lease again can
+/// deny a short focused run that fits. One focused run at a time - no other
+/// focused reservation exists - may set aside the memory of at most one landing
+/// lease. Its cores, the reserve, every other reservation and the landing
+/// grant itself stay unchanged, so the accepted overcommit is the unused part
+/// of that lease for one short run.
+TestAdmissionReservation _chargedReservations(
+  TestAdmissionLedgerDocument document,
+  String runId,
+) {
+  final outstanding = document.outstanding;
+  if (!runId.startsWith(testAdmissionFocusedRunIdPrefix)) return outstanding;
+  final otherFocusedHolds = document.reservations.any(
+    (entry) => entry.runId.startsWith(testAdmissionFocusedRunIdPrefix),
+  );
+  if (otherFocusedHolds) return outstanding;
+  var landingMemory = 0;
+  for (final entry in document.reservations) {
+    if (!entry.runId.startsWith(testAdmissionLandingRunIdPrefix)) continue;
+    if (entry.memoryBytes > landingMemory) landingMemory = entry.memoryBytes;
+  }
+  if (landingMemory == 0) return outstanding;
+  return TestAdmissionReservation(
+    cores: outstanding.cores,
+    memoryBytes: max(0, outstanding.memoryBytes - landingMemory),
+  );
+}
+
 /// The one owner-only admission ledger for this OS user.
 ///
 /// Every state transition runs as one transaction under a stable OS lock
@@ -746,10 +785,17 @@ class TestAdmissionLedger {
     // Final sampling happens inside the transaction, after reclaim, so a
     // grant is always fitted to the ledger it is written into.
     final capacity = _readCapacity();
+    final charged = _chargedReservations(document, runId);
+    if (charged.memoryBytes != document.outstanding.memoryBytes) {
+      _log?.call(
+        'admission focused exception: set aside ${document.outstanding.memoryBytes - charged.memoryBytes} '
+        'bytes of one landing lease for $runId',
+      );
+    }
     final decision = decideTestAdmission(
       capacity: capacity,
       costTable: _costTable,
-      reservations: document.outstanding,
+      reservations: charged,
       proposals: proposals,
       ceiling: ceiling,
     );

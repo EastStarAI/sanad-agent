@@ -13,14 +13,16 @@ class _SharedTestRunnerAdmission {
 /// the stored limit keeps capping how many holders exist at once (slots). The
 /// lease is the holder's: it is not released while the workload tree lives, and
 /// a dead holder leaves it to reclaim instead of freeing it early.
-///
-/// [onWait] fires once per distinct wait reason, so the caller can surface what
-/// the run waits for (and the CLI can add elapsed and the documented limit).
+/// [onWait] fires once per distinct wait reason, so the caller can surface
+/// what the run waits for. [now] and [sleep] replace the focused policy's clock
+/// seams for tests without reconstructing its delays.
 Future<TestAdmissionLedgerLease?> admitSharedTestRunnerWorkload({
   required TestAdmissionLedger ledger,
   required String runId,
   required String packageKind,
-  TestAdmissionWaitPolicy policy = testAdmissionFocusedWaitPolicy,
+  TestAdmissionWaitPolicy policy = _focusedAdmissionWaitPolicy,
+  DateTime Function()? now,
+  Future<void> Function(Duration duration)? sleep,
   void Function(String message)? log,
   Future<void> Function(String reason)? onWait,
 }) async {
@@ -37,16 +39,14 @@ Future<TestAdmissionLedgerLease?> admitSharedTestRunnerWorkload({
         retainPending: true,
       );
       final reason = outcome.waitReason;
-      if (outcome.lease == null &&
-          reason != null &&
-          reason != announcedReason) {
+      if (outcome.lease == null && reason != null && reason != announcedReason) {
         announcedReason = reason;
         await onWait?.call(reason);
       }
       return (value: outcome.lease, waitReason: reason);
     },
     log: log ?? (_) {},
-    policy: policy,
+    policy: policy.withSeams(now: now, sleep: sleep),
   );
   if (lease == null) {
     try {
@@ -74,7 +74,7 @@ Future<TestAdmissionLedgerLease?> admitSharedTestRunnerWorkload({
 Future<int> runSharedTestRunnerHolderCommand(
   List<String> args, {
   TestAdmissionLedger? admissionLedger,
-  TestAdmissionWaitPolicy admissionWait = testAdmissionFocusedWaitPolicy,
+  TestAdmissionWaitPolicy admissionWait = _focusedAdmissionWaitPolicy,
 }) async {
   if (args.isEmpty) return sharedTestRunnerStateErrorExit;
   final requestPath = args.first;
@@ -152,7 +152,7 @@ Future<int> runSharedTestRunnerHolderCommand(
     // a fresh worktree compile, and makes a broken generation fail fast
     // instead of after minutes of queueing.
     if (request.flutter) {
-      await ensureFlutterTestLocalizations(
+      await _ensureFlutterTestLocalizations(
         packageDirectory: request.packageDirectory,
         fvm: request.fvm,
       );
@@ -169,7 +169,7 @@ Future<int> runSharedTestRunnerHolderCommand(
           );
       lease = await admitSharedTestRunnerWorkload(
         ledger: ledger,
-        runId: 'shared-test-runner-${request.runId}',
+        runId: '$testAdmissionFocusedRunIdPrefix${request.runId}',
         packageKind: request.packageKind,
         policy: admissionWait,
         onWait: (reason) => writeSharedTestRunnerStatus(
@@ -334,6 +334,7 @@ Future<TestQueueOsLock> _acquireSharedTestRunnerPathLock({
           busy: settings.limit,
           limit: settings.limit,
           queueOn: settings.queueOn,
+          message: _sharedTestRunnerPackageLockWait,
           logPath: request.logPath,
         ),
       );

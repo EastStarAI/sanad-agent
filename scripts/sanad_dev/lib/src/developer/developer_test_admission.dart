@@ -611,24 +611,15 @@ const Duration testQueueAdmissionInitialDelay = Duration(seconds: 2);
 /// Cap of the exponential admission backoff.
 const Duration testQueueAdmissionMaxDelay = Duration(seconds: 30);
 
-/// First backoff between samples of a waiting focused test run.
+/// Wait policy of one focused shared-runner run.
 ///
-/// A focused run is short and a landing job's free-capacity window can be
-/// brief, so it samples on a short ladder instead of the queue's 2 s to 30 s
-/// one while keeping its pending ticket for fairness.
-const Duration testAdmissionFocusedInitialDelay = Duration(seconds: 1);
-
-/// Cap of the focused run admission backoff.
-const Duration testAdmissionFocusedMaxDelay = Duration(seconds: 3);
-
-/// Wait policy of one focused test run.
-///
-/// The queue keeps its own 2 s to 30 s ladder; a focused run uses the short
-/// one so it samples a brief capacity window several times per queue step.
-const TestAdmissionWaitPolicy testAdmissionFocusedWaitPolicy =
+/// A focused run is short and may wait behind a landing job's lease, so it
+/// samples on a 1 s to 3 s ladder instead of the queue's 2 s to 30 s one while
+/// keeping its pending ticket for fairness.
+const TestAdmissionWaitPolicy _focusedAdmissionWaitPolicy =
     TestAdmissionWaitPolicy(
-      initialDelay: testAdmissionFocusedInitialDelay,
-      maxDelay: testAdmissionFocusedMaxDelay,
+      initialDelay: Duration(seconds: 1),
+      maxDelay: Duration(seconds: 3),
     );
 
 /// Injectable seams and bounds for one waiting admission.
@@ -657,6 +648,21 @@ class TestAdmissionWaitPolicy {
       (sleep ?? Future<void>.delayed)(duration);
 
   DateTime clock() => (now ?? DateTime.now)();
+
+  /// This policy with the given clock and sleep seams replaced.
+  ///
+  /// Lets a test drive the real caller's delays without reconstructing them.
+  TestAdmissionWaitPolicy withSeams({
+    DateTime Function()? now,
+    Future<void> Function(Duration duration)? sleep,
+  }) => TestAdmissionWaitPolicy(
+    limit: limit,
+    noticeInterval: noticeInterval,
+    initialDelay: initialDelay,
+    maxDelay: maxDelay,
+    sleep: sleep ?? this.sleep,
+    now: now ?? this.now,
+  );
 }
 
 String _formatAdmissionElapsed(Duration duration) {
