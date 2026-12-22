@@ -79,7 +79,7 @@ loss weigh more), roles needed, and tests. Compare with the anchor tasks first.
 - **Weight is not priority or rank.** Weight is effort, complexity, uncertainty and risk; rank is
   how much of the workflow waits on a card, and priority is the order the Coordinator picks in.
 
-At landing the Coordinator fills the task file's timing table. The calibration report
+At landing the Coordinator fills the task file's timing table; in tracker mode it appends the same Markdown table to the end of the card's description, never a comment, with headings in the owner's language and the rest of the description unchanged. The calibration report
 (`timing-report.mjs calibrate` in `delegate-task-supervisor`) gives, per weight, the median actual
 time per role with its spread and the areas repeatedly under- or over-estimated; use it to keep the
 anchors honest, never as a promise.

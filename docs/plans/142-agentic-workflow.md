@@ -209,8 +209,10 @@ holds cards, decisions and status; each machine holds only its own disposable st
   messages and supervisor events, and the external event source (D38) stays off. (T28)
 
 ### Estimation and timing (owner, 2026-12-21)
-- **D43 — Per-role timing.** When a task lands, the coordinator records a timing table in its task
-  file (and, in tracker mode, a card comment): for each role (study, critic, writer, each review
+- **D43 — Per-role timing (owner update 2026-12-22: at the end of the card's description, never a
+  comment).** When a task lands, the coordinator records a timing table in its task file (and, in
+  tracker mode, the same Markdown table at the end of the card's description, with headings in the
+  owner's language and the rest of the description unchanged): for each role (study, critic, writer, each review
   round, test queue) the model, active minutes, waiting minutes and the wait reason from a fixed
   list (provider limit or slowness, seat wait, test-queue wait, owner decision, resources or
   environment, rework round) with an optional short note; then estimate versus actual for time,
