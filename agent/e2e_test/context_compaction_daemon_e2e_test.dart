@@ -943,7 +943,7 @@ void main() {
             requestId: 'compact-held-${_unique()}',
             timeout: const Duration(seconds: 90),
           );
-          await fixture.waitForRequest('summary');
+          await fixture.waitForRequest(' summary ');
           Map<String, dynamic> think(
             String requestId,
             String message, {
@@ -988,11 +988,31 @@ void main() {
           final execution = await compact;
           expect(execution.lifecycle, ['started', 'cancelled']);
           final compactionId = execution.result['compaction_id'] as String;
-          // A's real answer settles before the release; the queued FIFO turn
-          // then preflights (the release is sticky) and settles too.
-          await fixture.waitForRequest('STEER_A=1', occurrence: 2);
-          fixture.releaseSummary();
-          await fixture.waitForRequest('FIFO_B=1', occurrence: 2);
+          Future<Map<String, dynamic>> answer() => client.waitForAnswer(
+            sessionId: sessionId,
+            timeout: const Duration(seconds: 30),
+          );
+          final steerAnswer = await answer();
+          expect(steerAnswer['turn_id'], promoted['turn_id']);
+          expect(steerAnswer['content'], ordinaryAnswer);
+          File(fixture.summaryReleasePath).createSync();
+          await fixture.waitForRequest(' released ');
+          final fifoAnswer = await answer();
+          expect(fifoAnswer['turn_id'], isNot(promoted['turn_id']));
+          expect(fifoAnswer['content'], ordinaryAnswer);
+          final history = await client.loadSessionHistory(
+            sessionId: sessionId,
+            requestId: 'history-after-send-now',
+            timeout: const Duration(seconds: 30),
+          );
+          final fifo = (history['messages'] as List)
+              .whereType<Map>()
+              .singleWhere(
+                (row) =>
+                    row['type'] == 'user_message' &&
+                    row['content'] == 'FIFO_B after the batch',
+              );
+          expect(fifoAnswer['turn_id'], fifo['turn_id']);
           final stateDb = AgentStateDatabase.atPath(h.sanadStateHome.path);
           try {
             expect(
@@ -1832,7 +1852,13 @@ class _CompactionClient {
         'delivery_intent': 'auto',
       },
     });
+    return waitForAnswer(sessionId: sessionId, timeout: timeout);
+  }
 
+  Future<Map<String, dynamic>> waitForAnswer({
+    required String sessionId,
+    required Duration timeout,
+  }) async {
     final deadline = DateTime.now().add(timeout);
     while (DateTime.now().isBefore(deadline)) {
       final remaining = deadline.difference(DateTime.now());

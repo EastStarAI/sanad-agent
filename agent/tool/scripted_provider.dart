@@ -143,7 +143,14 @@ class ScriptedProviderFixture {
       if (summary && _hold && !File(summaryReleasePath).existsSync()) {
         final hold = Completer<void>();
         _held.add(hold);
-        await hold.future;
+        final timer = Timer.periodic(const Duration(milliseconds: 100), (_) {
+          if (File(summaryReleasePath).existsSync()) _releaseHeld();
+        });
+        try {
+          await hold.future;
+        } finally {
+          timer.cancel();
+        }
         if (_stopped) return;
         _record('released', body, messages);
       }
