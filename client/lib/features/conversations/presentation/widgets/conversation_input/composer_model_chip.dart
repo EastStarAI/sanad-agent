@@ -51,6 +51,12 @@ class ComposerModelChip extends StatefulWidget {
   final Color chipBgColor;
   final Color borderColor;
 
+  /// Whether opening the picker hides the mobile software keyboard first.
+  ///
+  /// The composer opts in; other placements (the schedule editor) keep the
+  /// keyboard and rely on the dialog's own focus handling.
+  final bool dismissComposerKeyboardOnOpen;
+
   /// Receives the provider instance id and model id the user picked.
   final void Function(String providerId, String modelId) onModelSelected;
 
@@ -65,6 +71,7 @@ class ComposerModelChip extends StatefulWidget {
     required this.chipBgColor,
     required this.borderColor,
     required this.onModelSelected,
+    this.dismissComposerKeyboardOnOpen = false,
   });
 
   /// The effective provider instance id: the caller's pending selection wins,
@@ -219,7 +226,7 @@ class _ComposerModelChipState extends State<ComposerModelChip> {
   }
 
   void _openModelPicker(BuildContext context) {
-    dismissComposerKeyboardForOverlay();
+    if (widget.dismissComposerKeyboardOnOpen) dismissComposerKeyboardForOverlay(context);
     unawaited(
       showDialog(
         context: context,

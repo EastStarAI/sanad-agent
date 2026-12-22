@@ -48,7 +48,7 @@ class ComposerPermissionModeChip extends StatelessWidget {
     return PopupMenuButton<WorkspacePermissionMode>(
       key: const Key('permission_mode_selector_button'),
       requestFocus: AppPlatform.isMobile ? false : null,
-      onOpened: AppPlatform.isMobile ? dismissComposerKeyboardForOverlay : null,
+      onOpened: AppPlatform.isMobile ? () => dismissComposerKeyboardForOverlay(context) : null,
       tooltip: tooltipText,
       enabled: !isLoadingPermissionMode,
       child: _buildChip(context, label),

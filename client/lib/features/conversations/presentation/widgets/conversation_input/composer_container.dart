@@ -286,7 +286,7 @@ class ComposerContainer extends StatelessWidget {
     final picker = mobileAttachmentPicker ?? MobileAttachmentPicker();
     await _recoverLostMobileCapture(context, picker);
     if (!context.mounted) return;
-    dismissComposerKeyboardForOverlay();
+    dismissComposerKeyboardForOverlay(context);
     final source = await showAttachmentSourceSheet(context);
     if (source == null || !context.mounted) return;
     switch (source) {
@@ -354,7 +354,12 @@ class ComposerContainer extends StatelessWidget {
         draftScope: ConversationInputCubit.draftScopeKey(deviceId: agentSlice.activeAgent?.id, sessionId: sessionId),
       );
     }
-    chatFocusNode.requestFocus();
+    // A cancelled mobile picker leaves the IME hidden, so focus would raise it
+    // again over the composer; only an attached item returns focus on mobile.
+    // Desktop and web keep their main behavior.
+    if (!AppPlatform.isMobile || items.isNotEmpty) {
+      chatFocusNode.requestFocus();
+    }
     return results;
   }
 
@@ -675,6 +680,7 @@ class _ComposerBoundModelChip extends StatelessWidget {
       dimTextColor: dimTextColor,
       chipBgColor: chipBgColor,
       borderColor: borderColor,
+      dismissComposerKeyboardOnOpen: true,
       onModelSelected: (providerId, modelId) {
         unawaited(
           context.read<ConversationInputCubit>().selectModel(

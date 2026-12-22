@@ -127,6 +127,8 @@ void main() {
       AppPlatform.overrideIsDesktop = null;
       AppPlatform.overrideIsMobile = null;
     });
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    addTearDown(tester.view.resetViewInsets);
     final probeFocus = FocusNode();
     addTearDown(probeFocus.dispose);
 

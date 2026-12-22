@@ -67,6 +67,7 @@ class ConversationContextChips extends StatelessWidget {
               chipBgColor: chipBgColor,
               borderColor: borderColor,
               dimTextColor: dimTextColor,
+              dismissComposerKeyboardOnOpen: true,
               onRefreshWorkspaces: () => unawaited(context.read<ConversationInputCubit>().refreshWorkspaces()),
               onWorkspaceSelected: (workspace) => context.read<ConversationInputCubit>().selectWorkspace(workspace),
               onWorkspaceCleared: () => context.read<ConversationInputCubit>().clearWorkspace(),
@@ -163,7 +164,7 @@ class ConversationContextChips extends StatelessWidget {
     return PopupMenuButton<String>(
       key: agentSelectorKey,
       requestFocus: AppPlatform.isMobile ? false : null,
-      onOpened: AppPlatform.isMobile ? dismissComposerKeyboardForOverlay : null,
+      onOpened: AppPlatform.isMobile ? () => dismissComposerKeyboardForOverlay(context) : null,
       tooltip: AppLocalizations.of(context)!.selectDevice,
       offset: const Offset(0, 32),
       color: Theme.of(context).colorScheme.surface,

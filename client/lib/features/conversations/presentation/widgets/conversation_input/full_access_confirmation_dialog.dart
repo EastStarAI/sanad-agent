@@ -12,7 +12,7 @@ class FullAccessConfirmationDialog extends StatelessWidget {
 
   /// Returns true only when the user chooses Turn On.
   static Future<bool> show(BuildContext context) async {
-    dismissComposerKeyboardForOverlay();
+    dismissComposerKeyboardForOverlay(context);
     final result = await showDialog<bool>(
       context: context,
       requestFocus: !AppPlatform.isMobile,

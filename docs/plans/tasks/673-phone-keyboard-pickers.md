@@ -18,13 +18,13 @@ On Android and iOS, opening the thinking-level menu, the model picker, or the at
 
 - The introducing change is `010d3aa6` (#571); `bf4da6a5` (#494) is not the cause (evidence: the study 64 report on the card).
 - The keyboard does not return when the picker closes; only an explicit composer tap raises it again (the #488 rule).
-- After a file is attached, focus returns as today: `attachFiles` requests focus, so the keyboard comes back once the native picker hands files over.
+- After a file is attached on mobile, focus returns as today so the keyboard comes back with the attachment; a cancelled picker returns no focus and leaves the IME hidden. Desktop and web keep main's unconditional refocus.
 - The fix is gated by `AppPlatform.isMobile`; web is not mobile (`kIsWeb` is excluded), so web keeps the desktop branch.
 - Keep #571's `requestFocus: false` on the covered mobile overlays and #571's `ComposerTapDismissRegion` classifier unchanged.
 - The dismissal is one reusable helper, `dismissComposerKeyboardForOverlay()`, called at each composer entry point, so every covered overlay reuses the same call instead of a second rule.
 - Owner decision (12-22, Decision card 183): the same dismissal also covers the remaining composer overlays on mobile - the permission, workspace, and agent menus, the full-access confirmation, and the dictation model sheet. `DictationModelSheet.show` is also used by the settings card, so that caller gets the same mobile dismissal.
 - In scope: thinking selector, composer model chip picker (both composer entry points), attachment source sheet, permission menu, workspace menu, agent selector menu, full-access confirmation, dictation model sheet.
-- Out of scope: the failed-turn picker (`turn_replay_actions.dart`) and the remote workspace browser (`workspace_picker_helper.dart`), kept as follow-ups below; also whether `attachFiles` should re-request focus after a file is chosen.
+- Out of scope: the failed-turn picker (`turn_replay_actions.dart`) and the remote workspace browser (`workspace_picker_helper.dart`), kept as follow-ups below.
 - Physical verification is the owner's iPhone check. This task runs no simulator, emulator, or device.
 
 ## Follow-ups (outside this task)
@@ -76,6 +76,18 @@ Red run: `sanad-dev test test/widget/composer_tap_outside_focus_test.dart test/w
 - [ ] Owner's iPhone check (recorded on the card): for the thinking, model, attachment, permission, workspace, agent, full-access, and dictation surfaces - the keyboard hides on open, the surface is not covered, it stays hidden on close, and a field tap restores it; iOS interactive pull still works and Android back closes without restoring.
 
 Green run: same command - 43 passed, exit 0, 10.8 s (10.0 s after merging `main`), log `1797902594472-74803-e4465.log`. Analyzer: No issues found.
+
+### G6 - Review rework (12-22)
+
+- [x] Drop the wait-then-open mechanism: no `openComposerMenuAfterKeyboardHides` / `waitForSoftwareKeyboardHidden`. The menu opens immediately and the framework re-anchors its popup as the keyboard inset animates down, so there is no gate to test.
+- [x] Read the inset with `View.of(context).viewInsets.bottom > 0`: `Scaffold` strips the bottom inset from the body's `MediaQuery`, so `MediaQuery.viewInsetsOf` reads 0 inside the composer.
+- [x] Move the dismissal out of the shared chips into the caller: `ComposerModelChip` and `ComposerWorkspaceChip` take `dismissComposerKeyboardOnOpen` (default false); the composer passes true, the schedule editor keeps the keyboard.
+- [x] In `attachFiles`, request focus only when `!AppPlatform.isMobile || items.isNotEmpty`.
+- [x] Rewrite the menu tests as one per menu that opens with the inset up, animates it down (200/100/0), and asserts the menu ends beside its chip; each is a desktop-branch test, no chrome run.
+- [x] Update `client/lib/features/dictation/AGENTS.md` (the model sheet no longer keeps a live input connection when the composer opened it) and the chip contract row of `client/lib/features/conversations/presentation/AGENTS.md`.
+- [ ] Re-run the analyzer and the four touched test files, then the client guard tests after the final merge of `main` (evidence appended below when run).
+
+Known framework limit: with a one-frame inset jump (old Android) the popup keeps its pre-jump anchor; the owner's iPhone check covers it and `MenuAnchor` is the fallback if a device shows it. A menu test therefore proves the animated case, not the instant one.
 
 ## Acceptance Criteria
 

@@ -581,7 +581,7 @@ class _RouteThinkingModeSelectorState extends State<RouteThinkingModeSelector> {
       content = PopupMenuButton<String>(
         key: const Key('route_thinking_mode_selector_button'),
         requestFocus: AppPlatform.isMobile ? false : null,
-        onOpened: AppPlatform.isMobile ? dismissComposerKeyboardForOverlay : null,
+        onOpened: AppPlatform.isMobile ? () => dismissComposerKeyboardForOverlay(context) : null,
         tooltip: selectedBudgetAnnotation == null
             ? l10n.thinkingModeSelectTooltip
             : l10n.thinkingModeSelectBudgetTooltip(selectedBudgetAnnotation),

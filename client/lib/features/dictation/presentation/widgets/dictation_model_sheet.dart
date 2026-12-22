@@ -36,7 +36,7 @@ class DictationModelSheet extends StatefulWidget {
     // The sheet is pushed on a new route, so carry the cubit explicitly instead
     // of relying on the composer's provider ancestry.
     final cubit = context.read<DictationCubit>();
-    dismissComposerKeyboardForOverlay();
+    dismissComposerKeyboardForOverlay(context);
     return showDialog<void>(
       context: context,
       requestFocus: !AppPlatform.isMobile,

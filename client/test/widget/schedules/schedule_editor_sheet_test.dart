@@ -15,6 +15,7 @@ import 'package:sanad_client/features/schedules/domain/models/schedule_error.dar
 import 'package:sanad_client/features/schedules/domain/models/schedule_preview.dart';
 import 'package:sanad_client/features/schedules/presentation/bloc/schedules_cubit.dart';
 import 'package:sanad_client/features/schedules/presentation/widgets/schedule_editor_sheet.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 
 import '../../helpers/pump_app.dart';
 import 'schedules_test_harness.dart';
@@ -153,6 +154,26 @@ void main() {
     await tester.enterText(finder, text);
     await tester.pumpAndSettle();
   }
+
+  testWidgets('the model menu leaves the schedule form focused on mobile (main behavior)', (tester) async {
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    addTearDown(tester.view.resetViewInsets);
+
+    await openEditor(tester);
+
+    final taskField = find.byKey(const Key('schedule_editor_task_field'));
+    await enterVisible(tester, taskField, 'Do the thing');
+    final taskFocus = tester
+        .widget<EditableText>(find.descendant(of: taskField, matching: find.byType(EditableText)))
+        .focusNode;
+    expect(taskFocus.hasFocus, isTrue);
+
+    await tapVisible(tester, find.byKey(const Key('model_selector_btn')));
+    expect(find.byType(ModelPickerDialog), findsOneWidget);
+    expect(taskFocus.hasFocus, isTrue, reason: 'the schedule editor is not a composer overlay');
+  });
 
   group('validation', () {
     testWidgets('the task is required and no request is sent until it is present', (tester) async {

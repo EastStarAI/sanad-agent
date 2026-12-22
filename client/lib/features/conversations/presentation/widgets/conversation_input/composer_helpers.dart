@@ -45,15 +45,25 @@ DictationCubit? readDictationCubit(BuildContext context) {
   }
 }
 
+/// Whether the platform currently shows a software keyboard.
+///
+/// Reads the view inset, not focus, so a hardware keyboard (an iPad with a
+/// Magic Keyboard, or a phone with a Bluetooth one) is never mistaken for a
+/// software keyboard that should be hidden. The view is read directly because
+/// `Scaffold` already removes the bottom inset from the body's `MediaQuery`.
+bool softwareKeyboardVisible(BuildContext context) => View.of(context).viewInsets.bottom > 0;
+
 /// Drops the software keyboard before a mobile overlay (picker, menu, sheet)
 /// covers the composer.
 ///
-/// The default `scope` disposition clears the scope's remembered child, so
-/// closing the overlay never restores focus; only an explicit composer tap
-/// raises the IME again (#488). Desktop and web keep their existing
-/// route-focus behavior, so this is a no-op there.
-void dismissComposerKeyboardForOverlay() {
+/// Mobile-only, and a no-op when no software keyboard is visible so hardware
+/// keyboards keep focus and typing. The default `scope` disposition clears the
+/// scope's remembered child, so closing the overlay never restores focus; only
+/// an explicit composer tap raises the IME again (#488). Desktop and web keep
+/// their existing route-focus behavior.
+void dismissComposerKeyboardForOverlay(BuildContext context) {
   if (!AppPlatform.isMobile) return;
+  if (!softwareKeyboardVisible(context)) return;
   FocusManager.instance.primaryFocus?.unfocus();
 }
 
