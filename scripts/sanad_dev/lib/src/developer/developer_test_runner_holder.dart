@@ -36,9 +36,7 @@ Future<TestAdmissionLedgerLease?> admitSharedTestRunnerWorkload({
           TestAdmissionProposal(
             kind: kind,
             ceiling: 1,
-            // One resolved file schedules one suite, so a Flutter run over one
-            // file is charged one tester worker; the pinned tester resolves it
-            // without a forwarded --concurrency flag.
+            // One file schedules one suite; no --concurrency flag is forwarded.
             testerConcurrency: singleFileRun && kind == 'client' ? 1 : null,
           ),
         ],

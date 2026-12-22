@@ -797,35 +797,29 @@ class TestAdmissionLedger {
     final head = document.head;
     if (head != null && head.runId != runId) {
       final callerFocused = runId.startsWith(testAdmissionFocusedRunIdPrefix);
-      final after = TestAdmissionReservation(
-        cores: document.outstanding.cores + decision.grantedCores,
-        memoryBytes:
-            document.outstanding.memoryBytes + decision.grantedMemoryBytes,
+      final headCredit = head.singleFileRun && !focusedHeld ? landingMemory : 0;
+      final budget = decideTestAdmission(
+        capacity: capacity,
+        costTable: _costTable,
+        reservations: TestAdmissionReservation(
+          cores: document.outstanding.cores,
+          memoryBytes: max(0, document.outstanding.memoryBytes - headCredit),
+        ),
+        proposals: const [],
       );
-      bool fits(TestAdmissionReservation outstanding, int credit) {
-        final budget = decideTestAdmission(
-          capacity: capacity,
-          costTable: _costTable,
-          reservations: TestAdmissionReservation(
-            cores: outstanding.cores,
-            memoryBytes: max(0, outstanding.memoryBytes - credit),
-          ),
-          proposals: const [],
-        );
-        return head.minCores <= budget.cpuBudget &&
-            head.minMemoryBytes <= budget.memoryBudget;
-      }
-
-      final fitsNow = fits(
-        document.outstanding,
-        head.singleFileRun && !focusedHeld ? landingMemory : 0,
-      );
-      final fitsAfter = fits(
-        after,
-        head.singleFileRun && !(focusedHeld || callerFocused)
-            ? max(landingMemory, decision.grantedMemoryBytes)
-            : 0,
-      );
+      // A focused grant takes the exception; a landing one can enlarge it.
+      final creditAfter = callerFocused
+          ? -headCredit
+          : max(0, decision.grantedMemoryBytes - landingMemory);
+      final fitsNow =
+          head.minCores <= budget.cpuBudget &&
+          head.minMemoryBytes <= budget.memoryBudget;
+      final fitsAfter =
+          head.minCores <= budget.cpuBudget - decision.grantedCores &&
+          head.minMemoryBytes <=
+              budget.memoryBudget -
+                  decision.grantedMemoryBytes +
+                  creditAfter;
       if (fitsNow && !fitsAfter) {
         if (changed) await _writeDocumentLocked(document);
         return _AdmissionLedgerAttempt(

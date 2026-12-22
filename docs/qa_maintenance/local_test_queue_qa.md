@@ -590,26 +590,35 @@ focused runs waited 90-571 s for 4-55 s tests while a landing job held its
 lease, because the lease's memory was charged in full while available memory
 already reflected what its shards used.
 
-- One focused run at a time, with no other focused reservation, may fit on
-  measured memory alone by not subtracting the memory of at most one landing
-  lease. Its cores, the reserve, the pressure veto, every other reservation and
-  the landing grant are unchanged; the accepted overcommit is that lease's
-  unused part for one short run. A second focused run and the queue itself get
-  no exception.
-- Evidence (`scripts/sanad_dev/test/developer/sanad_dev_test_focused_admission_test.dart`):
-  the recorded sample (10 cores, 16 GiB, load 2.52, 6.53 GiB available) admits
-  an Agent run behind a 4 cores/4 GiB lease; a second focused run, a real
-  shortage, the pressure veto and a landing request are denied. A Client run's
-  measured request is 4 cores/4 GiB (tester concurrency 2), so that sample
-  cannot admit it; it is admitted with enough headroom.
-- The focused retry is one private policy (1 s doubling to 3 s), proven
-  through `admitSharedTestRunnerWorkload` with an injected clock and sleep.
-- Wait lines distinguish slot, package-lock and admission waits; only
-  admission names the ten-minute limit.
-- Client localizations (`sanad_dev_test_runner_test.dart`, fake FVM): missing
-  or partial outputs generate before `flutter test`; fresh outputs and a
-  removed ARB do not; a failed generation fails fast with its output tail.
-- Verification: 134 tests across the seven touched suites in 1 m 29.0 s;
-  `fvm dart analyze` clean. The package size guard keeps its pre-existing
-  failures (ledger 1046, queue performance 1207 lines) and gains no new one
-  (`developer_test_runner_cli.dart` is 241 of 250).
+- Conditional and bounded: one focused run at a time, only for one bare
+  existing test file, and only with no other focused reservation, may set aside
+  the largest landing lease's memory. Cores, the reserve, the pressure veto,
+  every other reservation and the landing grant stay charged. A second focused
+  run, a multi-file run and the queue get no exception. It bounds the amount,
+  not the lifetime: there is no starvation or timing guarantee.
+- A one-file Client run is priced at one tester worker (2 cores / 2 GiB) by the
+  existing cost model; argv is forwarded unchanged and no `--concurrency=1` is
+  injected. A directory, suite or ambiguous argument keeps the measured
+  two-worker charge (4 cores / 4 GiB).
+- Head protection: a non-head grant is refused when the pending head fits now
+  under its own charge (a landing head in full, a one-file focused head with
+  the exception only while no focused grant holds it) and would no longer fit
+  after it. A head that cannot fit never blocks.
+- Measured evidence at the recorded sample (10 cores, 16 GiB, load 2.52,
+  6.53 GiB available, one 4 cores/4 GiB landing lease) from injected fixtures,
+  never the live queue: one Agent file (1 core / 1.5 GiB) and one Client file
+  (2 cores / 2 GiB at one worker) are each admitted on the first capacity
+  sample, so both wait zero backoff. Startup, package-lock and ledger time are
+  outside that evidence.
+- Wait lines: the holder's status names a slot, package-lock or admission wait,
+  and the CLI prints one line per changed reason. Only admission names the
+  ten-minute limit, and it bounds the wait between samples.
+- Deferred: preparing generated Client localizations before the wait is card
+  194 (`fvm flutter gen-l10n` in `client/` is the standard bootstrap). A removed
+  ARB can leave a stale locale active until then.
+- Verification: 7 focused admission tests, 30 admission and ledger tests, 79
+  queue tests and 27 runner tests; `fvm dart analyze` clean. The package size
+  guard keeps its pre-existing failures (admission ledger 1079 lines, queue
+  performance test 1207) and gains no new one (runner CLI 243 of 250). One
+  runner test (`limit 1: killing the invoking CLI...`) is a pre-existing flake
+  that also fails on the previous head; it passed on the recorded full run.

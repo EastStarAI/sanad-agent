@@ -67,75 +67,75 @@ minutes.
 
 ### G0 - Discovery
 
-- [ ] Record the review-2 findings, the critic re-scope and the decisions.
+- [x] Record the review-2 findings, the critic re-scope and the decisions.
 
 ### G1 - Conditional admission exception
 
-- [ ] One credit only for a one-file focused run with no other focused lease,
+- [x] One credit only for a one-file focused run with no other focused lease,
       reusing the document's outstanding charge; no per-attempt log.
-- [ ] Pending head judged by its own charge: landing in full, focused one-file
+- [x] Pending head judged by its own charge: landing in full, focused one-file
       with the exception only while free; a fitting head is preserved and an
       unfittable one does not block.
-- [ ] Injected-ledger tests: recorded Agent fit, second focused run without
+- [x] Injected-ledger tests: recorded Agent fit, second focused run without
       credit, shortage and pressure veto, head denied, head protected.
 
 ### G2 - Single-file pricing
 
-- [ ] One classification of one bare existing `_test.dart` file, used for the
+- [x] One classification of one bare existing `_test.dart` file, used for the
       exception and the Client one-worker charge; multi-file runs unchanged.
-- [ ] Wiring test: forwarded argv intact, saved reservation 2 cores/2 GiB for
+- [x] Wiring test: forwarded argv intact, saved reservation 2 cores/2 GiB for
       one Client file and 4 cores/4 GiB for a suite.
 
 ### G3 - Wait label
 
-- [ ] The CLI prints one line per changed wait reason, naming slot, package
+- [x] The CLI prints one line per changed wait reason, naming slot, package
       lock or admission; only admission names the ten-minute limit.
-- [ ] Canonical-path contention asserts the package-lock label.
+- [x] Canonical-path contention asserts the package-lock label.
 
 ### G4 - Deferred work
 
-- [ ] Localization code, hook and tests removed; card 194 named in this file
+- [x] Localization code, hook and tests removed; card 194 named in this file
       and the QA page, with the clean-worktree generation item deferred.
 
 ### G5 - Verification and delivery
 
-- [ ] Analyzer clean in `scripts/sanad_dev/`.
-- [ ] Touched suites green (independent ones in parallel); size guard keeps
+- [x] Analyzer clean in `scripts/sanad_dev/`.
+- [x] Touched suites green (independent ones in parallel); size guard keeps
       only its pre-existing failures.
-- [ ] Measured wait of one Agent file and one Client file at the recorded
+- [x] Measured wait of one Agent file and one Client file at the recorded
       sample from isolated fixtures, reported apart from startup/bootstrap.
-- [ ] `docs/qa_maintenance/local_test_queue_qa.md` and
+- [x] `docs/qa_maintenance/local_test_queue_qa.md` and
       `scripts/sanad_dev/AGENTS.md` updated; no starvation or timing claim.
-- [ ] Latest local `main` merged, tree clean, branch pushed to `gitlab`, and
+- [x] Latest local `main` merged, tree clean, branch pushed to `gitlab`, and
       `REPORT.md` (Rework 2) written to the out-dir.
-- [ ] Plan moved back to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+- [x] Plan moved back to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
 
 ## Acceptance Criteria
 
-- [ ] Given the recorded sample (10 cores, 16 GiB, load 2.52, 6.53 GiB
+- [x] Given the recorded sample (10 cores, 16 GiB, load 2.52, 6.53 GiB
       available) and a 4 cores/4 GiB landing lease, one Agent file is admitted
       while a second focused run is not.
-- [ ] Given the same sample, one Client file is priced at 2 cores/2 GiB and is
+- [x] Given the same sample, one Client file is priced at 2 cores/2 GiB and is
       admitted; a Client suite is charged 4 cores/4 GiB and is not.
-- [ ] Given a real shortage or the pressure veto, the focused run is denied.
-- [ ] Given a landing head that cannot fit, a focused grant is not blocked;
+- [x] Given a real shortage or the pressure veto, the focused run is denied.
+- [x] Given a landing head that cannot fit, a focused grant is not blocked;
       given a focused head that fits but would lose the exception, the grant
       waits.
-- [ ] A one-file run forwards its argv unchanged and the saved reservation is
+- [x] A one-file run forwards its argv unchanged and the saved reservation is
       2 cores/2 GiB; a suite's is 4 cores/4 GiB.
-- [ ] Wait lines distinguish slot, package lock and admission; only admission
+- [x] Wait lines distinguish slot, package lock and admission; only admission
       names the ten-minute limit.
-- [ ] No test is removed, skipped or weakened, and the stored queue settings
+- [x] No test is removed, skipped or weakened, and the stored queue settings
       are unchanged.
 
 ## Definition of Done
 
-- [ ] Analyzer clean; touched suites green; guard results recorded including
+- [x] Analyzer clean; touched suites green; guard results recorded including
       the pre-existing failure.
-- [ ] Documentation updated: `scripts/sanad_dev/AGENTS.md` §12 and
+- [x] Documentation updated: `scripts/sanad_dev/AGENTS.md` §12 and
       `docs/qa_maintenance/local_test_queue_qa.md`.
-- [ ] No secrets, no absolute paths, no attribution lines, no tracker writes.
-- [ ] `REPORT.md` records cause, change, before/after wait, durations, the
+- [x] No secrets, no absolute paths, no attribution lines, no tracker writes.
+- [x] `REPORT.md` records cause, change, before/after wait, durations, the
       loaded skills and follow-ups.
 
 ## Timing
