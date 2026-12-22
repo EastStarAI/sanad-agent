@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'codex_responses_codec.dart';
+import 'llm_http_exception.dart';
 
 class CodexStreamDelta {
   final String? content;
@@ -41,10 +41,14 @@ class CodexResponsesSseAccumulator {
   CodexStreamDelta addEvent(Map<String, dynamic> event) {
     final type = event['type']?.toString();
     if (type == 'error') {
-      final error = _map(event['error']);
-      throw CodexResponsesException(
-        'Failed to generate stream: ${error?['message']?.toString() ?? event['message']?.toString() ?? 'Unknown Responses stream error.'}',
-        code: error?['code']?.toString(),
+      // Reuse the HTTP exception the recovery classifier already understands
+      // instead of a second error parser: the structured event body reaches
+      // RuntimeFailureReason.classify unchanged.
+      throw LlmHttpException(
+        statusCode: 200,
+        body: jsonEncode(event),
+        headers: const {},
+        operation: 'codex.responses',
       );
     }
 

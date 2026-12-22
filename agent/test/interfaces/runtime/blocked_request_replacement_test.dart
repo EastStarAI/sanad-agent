@@ -920,6 +920,152 @@ void main() {
     expect(adapter.calls, 2, reason: 'one carrying turn, never two');
   });
 
+  test(
+    'idle Stop-first: the later Send waits on the chain and answers once',
+    () async {
+      const sessionId = 's-201-idle-stop-first';
+      await createSession(sessionId);
+      adapter.failFirstCall = false;
+
+      // Hold the shared chain, queue Stop then the idle Send behind it.
+      final barrier = Completer<void>();
+      final held = orchestrator.stopCoordinatorForTesting
+          .serializeSessionOperation(sessionId, () => barrier.future);
+      final hold = Completer<void>();
+      adapter.holdNext = hold;
+      final stop = orchestrator.requestStop(
+        sessionId,
+        stopRequestId: 'cmd-stop',
+      );
+      final send = orchestrator.handleEvent(think(sessionId, 'req-1', 'hello'));
+      // No timer: flush microtasks only, so the assertion below is an order
+      // proof, not a race with a delay.
+      for (var i = 0; i < 64; i++) {
+        await Future<void>.value();
+      }
+      expect(
+        runtime.findActiveWorkItem(sessionId),
+        isNull,
+        reason: 'the immediate Send is admitted only inside the shared chain',
+      );
+      expect(adapter.calls, 0);
+
+      barrier.complete();
+      await held;
+      await stop;
+      await waitFor(
+        () => adapter.calls == 1,
+        reason: 'the later Send starts after the Stop',
+      );
+      hold.complete();
+      adapter.holdNext = null;
+      await send;
+
+      final terminal = await terminalFor('req-1');
+      expect(terminal.message.content, contains('ok'));
+      expect(
+        responses.where(
+          (response) =>
+              response.message.metadata?['canonical_event_type'] == 'stopped',
+        ),
+        isEmpty,
+        reason: 'the Stop ran before admission and had no owner to stop',
+      );
+      expect(
+        sessions
+            .getMessages(sessionId)
+            .where(
+              (message) =>
+                  message.role == MessageRole.user &&
+                  message.content == 'hello',
+            ),
+        hasLength(1),
+      );
+    },
+  );
+
+  test(
+    'idle Send-first: the Stop serializes after admission, one outcome',
+    () async {
+      const sessionId = 's-201-idle-send-first';
+      await createSession(sessionId);
+      adapter.failFirstCall = false;
+
+      final barrier = Completer<void>();
+      final held = orchestrator.stopCoordinatorForTesting
+          .serializeSessionOperation(sessionId, () => barrier.future);
+      final hold = Completer<void>();
+      adapter.holdNext = hold;
+      final send = orchestrator.handleEvent(think(sessionId, 'req-1', 'hello'));
+      for (var i = 0; i < 64; i++) {
+        await Future<void>.value();
+      }
+      expect(
+        runtime.findActiveWorkItem(sessionId),
+        isNull,
+        reason: 'the immediate Send is admitted only inside the shared chain',
+      );
+      final stop = orchestrator.requestStop(
+        sessionId,
+        stopRequestId: 'cmd-stop',
+        stopRunId: 'req-1',
+      );
+
+      barrier.complete();
+      await held;
+      if (!hold.isCompleted) hold.complete();
+      adapter.holdNext = null;
+      await stop;
+      await send;
+
+      final work = runtime.workItems
+          .findAllWorkItems(sessionId)
+          .where((item) => item.requestId == 'req-1')
+          .toList(growable: false);
+      expect(work, hasLength(1), reason: 'one durable admission, never two');
+      final answered = responses.any(
+        (response) =>
+            response.isComplete &&
+            response.message.role == MessageRole.assistant &&
+            (response.message.content ?? '').contains('ok') &&
+            response.runId == 'req-1',
+      );
+      final cancelled = work.single.state == SessionWorkState.cancelled;
+      expect(
+        cancelled != answered,
+        isTrue,
+        reason: 'exactly one clear outcome: stopped or answered, never lost',
+      );
+      final userRows = sessions
+          .getMessages(sessionId)
+          .where(
+            (message) =>
+                message.role == MessageRole.user && message.content == 'hello',
+          )
+          .toList(growable: false);
+      expect(
+        userRows.length,
+        lessThanOrEqualTo(1),
+        reason: 'the message is never duplicated',
+      );
+      if (cancelled) {
+        expect(
+          responses.where(
+            (response) =>
+                response.message.metadata?['canonical_event_type'] ==
+                    'stopped' &&
+                (response.message.metadata?['canonical_payload']
+                        as Map?)?['run_id'] ==
+                    'req-1',
+          ),
+          hasLength(1),
+          reason: 'a stopped Send has one explicit outcome, never silence',
+        );
+      }
+      expect(orchestrator.getQueuedEvents(sessionId), isEmpty);
+    },
+  );
+
   test('Parked unresolved tool writes one ordered durable call/result pair',
       () async {
     const sessionId = 's-63-parked-tool';

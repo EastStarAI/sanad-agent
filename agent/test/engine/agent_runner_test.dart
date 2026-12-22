@@ -457,6 +457,8 @@ class _ProviderSwitchingRuntimeService extends AgentRuntimeService {
     required String sessionId,
     String? requestId,
     String? runId,
+    String? workItemId,
+    int? generation,
   }) {
     return signature.providerInstanceId == 'provider-old'
         ? oldAdapter
@@ -504,6 +506,8 @@ class _MultiProviderRuntimeService extends AgentRuntimeService {
     required String sessionId,
     String? requestId,
     String? runId,
+    String? workItemId,
+    int? generation,
   }) {
     requestedProviders.add(signature.providerInstanceId);
     return adapters[signature.providerInstanceId]!;
@@ -1480,7 +1484,7 @@ void main() {
           providerInstanceId: 'provider-1',
           requestsPerMinute: 0,
           limiter: ProviderRateLimiter(),
-          cancelToken: Completer<void>().future,
+          cancelToken: () => Completer<void>().future,
         );
         final runner = AgentRunner(turnAdapter, registry, sessionManager);
 
@@ -2258,6 +2262,17 @@ void main() {
         expect(providerA.callCount, 1);
         expect(providerB.callCount, 1);
         expect(providerC._callCount, 1);
+        expect(
+          runner.failedProviderIds,
+          containsAll(<String>['provider-a', 'provider-b']),
+          reason: 'the stream loop records failures in the turn-scoped set',
+        );
+        await runner.streamMessage('Second turn').join();
+        expect(
+          runner.failedProviderIds,
+          isEmpty,
+          reason: 'a new turn starts with no failed providers',
+        );
         expect(
           sessionManager.getSession(session.sessionId)?.providerId,
           'provider-c',
@@ -3502,7 +3517,7 @@ void main() {
         );
         // But the provider context (non-secret text) may survive.
         expect(notice.message.contains('Unauthorized'), isTrue);
-        expect(notice.message, contains('Provider response: Unauthorized'));
+        expect(notice.message, isNot(contains('Provider response:')));
       });
 
       test(

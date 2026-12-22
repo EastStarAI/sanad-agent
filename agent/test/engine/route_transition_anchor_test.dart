@@ -284,6 +284,8 @@ class _SwitchingRuntime extends AgentRuntimeService {
     required String sessionId,
     String? requestId,
     String? runId,
+    String? workItemId,
+    int? generation,
   }) => signature.providerInstanceId == 'provider-old'
       ? oldAdapter
       : newAdapter;

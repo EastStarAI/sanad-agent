@@ -253,6 +253,32 @@ void main() {
     expect(host.resolvedProvider, 'provider-2');
   });
 
+  test('a provider-unavailable failure fails over before parking', () async {
+    final host = _FailoverHost();
+    final coordinator = RunnerRecoveryCoordinator(host);
+    final failed = <String>{};
+
+    final handled = await coordinator.handleRuntimeFailure(
+      const LlmHttpException(
+        statusCode: 503,
+        body:
+            '{"error":{"type":"server_error","message":'
+            '"Upstream request failed: Endpoint is unavailable."}}',
+        headers: {},
+        operation: 'chat.completions',
+      ),
+      providerInstanceId: 'provider-1',
+      modelId: 'gpt-4o',
+      attempt: 0,
+      streamStarted: false,
+      failedProviderInstanceIds: failed,
+    );
+
+    expect(handled, isTrue);
+    expect(host.updatedProvider, 'provider-2');
+    expect(failed, contains('provider-1'));
+  });
+
   group('automatic retry classification', () {
     /// The provider failure the coordinator classifies. `retry-after: 0` keeps
     /// the automatic wait at its jitter floor so the retry path is exercised
@@ -276,7 +302,7 @@ void main() {
           modelId: 'gpt-4o',
           attempt: 0,
           streamStarted: false,
-          failedProviderInstanceIds: <String>{},
+          failedProviderInstanceIds: <String>{'provider-2'},
         );
 
         expect(handled, isTrue, reason: 'the turn continues on the same route');
@@ -324,7 +350,7 @@ void main() {
           modelId: 'gpt-4o',
           attempt: 0,
           streamStarted: false,
-          failedProviderInstanceIds: <String>{},
+          failedProviderInstanceIds: <String>{'provider-2'},
         );
 
         final waiting = notices.firstWhere(
@@ -363,7 +389,7 @@ void main() {
         modelId: 'gpt-4o',
         attempt: 0,
         streamStarted: false,
-        failedProviderInstanceIds: <String>{},
+        failedProviderInstanceIds: <String>{'provider-2'},
       );
 
       final waiting = emitted.firstWhere(
@@ -392,7 +418,7 @@ void main() {
             // The timeout budget is 1, so this call is the second failure.
             attempt: 1,
             streamStarted: false,
-            failedProviderInstanceIds: <String>{},
+            failedProviderInstanceIds: <String>{'provider-2'},
           ),
           throwsA(isA<RuntimeRecoveryRequired>()),
         );
@@ -479,9 +505,10 @@ void main() {
           httpFailure(500, 'internal server error'),
           providerInstanceId: 'provider-1',
           modelId: 'gpt-4o',
-          attempt: 0,
+          // The provider-unavailable budget is 3, so this is the fourth failure.
+          attempt: 3,
           streamStarted: false,
-          failedProviderInstanceIds: <String>{},
+          failedProviderInstanceIds: <String>{'provider-2'},
         ),
         throwsA(isA<RuntimeRecoveryRequired>()),
       );
@@ -489,7 +516,7 @@ void main() {
       final notice = recovery.activeNotice('session-1');
       expect(notice, isNotNull);
       expect(notice!.status, RuntimeNoticeStatus.blocked);
-      expect(notice.reason, RuntimeFailureReason.unknown);
+      expect(notice.reason, RuntimeFailureReason.providerUnavailable);
       expect(notice.actions, contains(RuntimeNoticeAction.retry));
     });
 
@@ -503,7 +530,7 @@ void main() {
           modelId: 'gpt-4o',
           attempt: 0,
           streamStarted: false,
-          failedProviderInstanceIds: <String>{},
+          failedProviderInstanceIds: <String>{'provider-2'},
         ),
         throwsA(isA<RuntimeRecoveryRequired>()),
       );
@@ -861,7 +888,7 @@ void main() {
       expect(notice['retry_budget'], 3);
       expect(
         (notice['actions'] as List),
-        containsAll(<String>['stop', 'changeProvider']),
+        containsAll(<String>['stop', 'change_provider']),
         reason:
             'the scheduled attempt owns the request, so no manual Retry is '
             'offered while it waits',
@@ -883,6 +910,49 @@ void main() {
         isTrue,
         reason: 'a retry in flight is never reported as a stopped turn',
       );
+    });
+  });
+
+  group('provider-primary notice copy', () {
+    test('the provider message is the notice text without a generic prefix', () {
+      final coordinator = RunnerRecoveryCoordinator(_Host());
+      final message = coordinator.buildNoticeMessage(
+        RuntimeFailureReason.providerUnavailable,
+        'Upstream request failed: Endpoint is unavailable.',
+        'provider-1',
+      );
+      expect(message, 'Upstream request failed: Endpoint is unavailable.');
+      expect(message, isNot(contains('Provider response:')));
+      expect(message, isNot(contains('temporarily unavailable')));
+    });
+
+    test('the generic sentence is used only when the provider sent none', () {
+      final coordinator = RunnerRecoveryCoordinator(_Host());
+      final generic = coordinator.buildNoticeMessage(
+        RuntimeFailureReason.invalidRequest,
+        null,
+        'provider-1',
+      );
+      expect(generic, contains('request format'));
+      expect(
+        coordinator.buildNoticeMessage(
+          RuntimeFailureReason.invalidRequest,
+          '   ',
+          'provider-1',
+        ),
+        generic,
+      );
+    });
+
+    test('the provider message is redacted and bounded', () {
+      final coordinator = RunnerRecoveryCoordinator(_Host());
+      final message = coordinator.buildNoticeMessage(
+        RuntimeFailureReason.providerUnavailable,
+        'failed with key sk-proj-AbCdEf1234567890XYZ',
+        'provider-1',
+      );
+      expect(message, isNot(contains('sk-proj-AbCdEf1234567890XYZ')));
+      expect(message, contains('sk-***'));
     });
   });
 

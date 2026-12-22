@@ -623,3 +623,53 @@ already reflected what its shards used.
   performance test 1207) and gains no new one (runner CLI 243 of 250). One
   runner test (`limit 1: killing the invoking CLI...`) is a pre-existing flake
   that also fails on the previous head; it passed on the recorded full run.
+
+## Idle Waiting CPU QA (card 218)
+
+`scripts/sanad_dev/AGENTS.md` §12 owns the durable laws. Recorded defect
+(2026-12-22): four waiting `sanad-dev test` runs burned close to one full core
+for 11 minutes while no test ran (each command ~45 s, three holders 70-96 s CPU).
+
+- Reproduction: one isolated HOME with `settings.json` `queue on, limit 1`, the
+  runner's own capacity override `SANAD_DEV_TEST_RUNNER_CAPACITY` set to a
+  pressure-2 reading, a fake FVM, and one or two waiting invocations; the live
+  runner state is never read or changed. `sample` and `ps -o time` measured the
+  per-minute CPU of the command and the holder.
+- Cause: the CLI polled the status every 50 ms and spawned `kill -0` each turn
+  (3.49 s/min); a holder waiting behind another holder rewrote the unchanged
+  waiting status and re-prepared the whole state root every 250 ms (9.17 s/min).
+- Fix (round 2, after review): no change to `secure_runtime_file.dart`, and no
+  FFI. The CLI loop runs every 100 ms, reads and decodes the status only when
+  its stat (mtime and size) changed, force-reads it every 5 s, keeps the stamp
+  after a failed read, and probes holder liveness with the existing `kill -0`
+  once a second (EPERM is not death). The slot wait writes the waiting status
+  once and again only when the shown limit changes, samples the slot once a
+  second, and the coordination lock prepares only the slots directory (its
+  validation covers the root) instead of all five state directories per turn.
+- Detection that became slower, and by how much: a dead holder is noticed
+  within about 1 s instead of 50 ms; a freed slot within 1 s instead of 250 ms;
+  a status transition is displayed within 100 ms instead of 50 ms, and a
+  rewrite the stamp cannot see is picked up by the 5 s forced reread instead of
+  immediately. Cancellation is unchanged (the CLI process still exits at once;
+  the detached holder is not cancelled, as before).
+- Evidence: the isolated waiting pair (command + slot-waiting holder) measured
+  12.7 s CPU/min (21 % of one core) before and 1.02 s/min (1.7 %) after
+  (command 0.30, holder 0.72); the reviewer measured 2.26-2.50 % on its own
+  runs. Two concurrent waiting pairs measured 1.63-2.68 % under the machine's
+  foreign load.
+- Tests: the red-first `a waiting run spawns a bounded number of helper
+  processes` (`sanad_dev_test_runner_queue_probes_test.dart`) counted 104
+  `chmod`/`kill` helper spawns in 3.0 s (2077/min) before the fix and passes the
+  ≤240/min bound after it, with a monotonic clock, the holder proven alive and
+  waiting at both ends, and bounded cleanup. `a same-stamp rewrite is only
+  late, and a forced read recovers it` covers the 5 s reread and the retained
+  stamp. Focused files passed 42 tests with 3 skipped in 81.8 s.
+- Full suite: `sanad-dev test -- test` in `scripts/sanad_dev` passed 878 tests
+  with 16 skipped in 92.1 s. Earlier runs on the loaded machine each failed one
+  timing-sensitive test (`a failing, hung, or locked rebuild never changes the
+  green verdict`, then `copies inputs into a marked root and records setup
+  cost`); each passes alone, so they are load flakes, not this change.
+- Not proven: the helper counts cover subprocess spawns, not every allocation;
+  load from a real multi-run queue with landing reservations was not re-measured
+  on this memory-pressured machine; the EPERM liveness branch has no direct
+  test seam.

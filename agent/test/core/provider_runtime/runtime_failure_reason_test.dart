@@ -1,6 +1,13 @@
 import 'package:test/test.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_error_envelope.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_failure_reason.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
+
+/// A structured HTTP 400 `server_error` body with a readable provider
+/// message, inherited from the old provider-error branch's Issue #460 fixture.
+const String _providerUnavailableBody =
+    '{"error":{"type":"server_error","message":'
+    '"Upstream request failed: Endpoint is unavailable."}}';
 
 /// The verbatim ChatGPT/Codex usage-limit envelope from Issue #442.
 const String _usageWindowBody =
@@ -232,10 +239,101 @@ void main() {
       },
     );
 
-    test('500 unknown → unknown', () {
+    test('bare 500/502/503 → providerUnavailable', () {
+      for (final status in [500, 502, 503]) {
+        expect(
+          RuntimeFailureReason.classify(statusCode: status),
+          equals(RuntimeFailureReason.providerUnavailable),
+          reason: 'HTTP $status with no clearer body is a provider outage',
+        );
+      }
+    });
+
+    test('5xx bodies keep their specific class over providerUnavailable', () {
+      const cases = <String, RuntimeFailureReason>{
+        'insufficient credits': RuntimeFailureReason.billing,
+        'rate limit exceeded': RuntimeFailureReason.rateLimit,
+        'content policy violation': RuntimeFailureReason.contentPolicyBlocked,
+        'maximum context length exceeded': RuntimeFailureReason.contextOverflow,
+        'Invalid API key': RuntimeFailureReason.auth,
+        'Unknown Model, please check the model code.':
+            RuntimeFailureReason.modelNotFound,
+      };
+      for (final status in [500, 501, 502, 503]) {
+        cases.forEach((body, expected) {
+          expect(
+            RuntimeFailureReason.classify(statusCode: status, body: body),
+            expected,
+            reason: 'HTTP $status with "$body" must keep its own class',
+          );
+        });
+      }
+    });
+
+    test('structured 400 server_error body → providerUnavailable', () {
       expect(
-        RuntimeFailureReason.classify(statusCode: 500),
-        equals(RuntimeFailureReason.unknown),
+        RuntimeFailureReason.classify(
+          statusCode: 400,
+          body: _providerUnavailableBody,
+        ),
+        equals(RuntimeFailureReason.providerUnavailable),
+      );
+    });
+
+    test('401 with server_error body stays auth (auth precedence)', () {
+      expect(
+        RuntimeFailureReason.classify(
+          statusCode: 401,
+          body: _providerUnavailableBody,
+        ),
+        equals(RuntimeFailureReason.auth),
+      );
+    });
+
+    test('400 content policy and context overflow precedence stay intact', () {
+      const prefix = '{"error":{"type":"server_error","message":';
+      expect(
+        RuntimeFailureReason.classify(
+          statusCode: 400,
+          body: '$prefix"content policy violation"}}',
+        ),
+        equals(RuntimeFailureReason.contentPolicyBlocked),
+      );
+      expect(
+        RuntimeFailureReason.classify(
+          statusCode: 400,
+          body: '$prefix"maximum context length exceeded"}}',
+        ),
+        equals(RuntimeFailureReason.contextOverflow),
+      );
+    });
+
+    test('model-unavailable is providerUnavailable, not modelNotFound', () {
+      expect(
+        RuntimeFailureReason.classify(
+          statusCode: 400,
+          body: '{"error":{"type":"server_error","message":'
+              '"Model is unavailable"}}',
+        ),
+        equals(RuntimeFailureReason.providerUnavailable),
+        reason: 'an unavailable model is transient, unlike a missing one',
+      );
+      expect(
+        RuntimeFailureReason.classify(
+          statusCode: 400,
+          body: 'Unknown Model, please check the model code.',
+        ),
+        equals(RuntimeFailureReason.modelNotFound),
+      );
+    });
+
+    test('in-stream HTTP 200 structured error body → providerUnavailable', () {
+      expect(
+        RuntimeFailureReason.classify(
+          statusCode: 200,
+          body: _providerUnavailableBody,
+        ),
+        equals(RuntimeFailureReason.providerUnavailable),
       );
     });
 
@@ -261,6 +359,19 @@ void main() {
   });
 
   group('RuntimeFailureReason.classify — body patterns (no status)', () {
+    test('transient provider text → providerUnavailable', () {
+      expect(
+        RuntimeFailureReason.classify(body: 'Endpoint is unavailable'),
+        equals(RuntimeFailureReason.providerUnavailable),
+      );
+      expect(
+        RuntimeFailureReason.classify(
+          body: 'The service is temporarily unavailable',
+        ),
+        equals(RuntimeFailureReason.providerUnavailable),
+      );
+    });
+
     test('insufficient credits → billing', () {
       expect(
         RuntimeFailureReason.classify(body: 'insufficient credits'),
@@ -377,6 +488,90 @@ void main() {
     });
   });
 
+  group('ProviderErrorEnvelope', () {
+    test('OpenAI-compatible body exposes its message and type', () {
+      final envelope = ProviderErrorEnvelope.parse(
+        '{"error":{"message":"The server had an error while processing your '
+        'request. Sorry about that!","type":"server_error","param":null,'
+        '"code":null}}',
+      );
+      expect(envelope.errorType, 'server_error');
+      expect(envelope.message, contains('The server had an error'));
+      expect(envelope.isTransient, isTrue);
+    });
+
+    test('Anthropic body exposes its message and type', () {
+      final envelope = ProviderErrorEnvelope.parse(
+        '{"type":"error","error":{"type":"overloaded_error",'
+        '"message":"Overloaded"}}',
+      );
+      expect(envelope.errorType, 'overloaded_error');
+      expect(envelope.message, 'Overloaded');
+      expect(envelope.isTransient, isTrue);
+    });
+
+    test('Gemini body exposes its readable message', () {
+      final envelope = ProviderErrorEnvelope.parse(
+        '{"error":{"code":503,"message":"The model is overloaded. Please '
+        'try again later.","status":"UNAVAILABLE"}}',
+      );
+      expect(envelope.errorType, isNull, reason: 'Gemini has no error.type');
+      expect(envelope.message, 'The model is overloaded. Please try again later.');
+    });
+
+    test('non-JSON body is trimmed and redacted', () {
+      final envelope = ProviderErrorEnvelope.parse('  Internal Server Error  ');
+      expect(envelope.errorType, isNull);
+      expect(envelope.message, 'Internal Server Error');
+      expect(envelope.isTransient, isFalse);
+    });
+
+    test('empty body has no message and is not transient', () {
+      final envelope = ProviderErrorEnvelope.parse('   ');
+      expect(envelope.message, isNull);
+      expect(envelope.isTransient, isFalse);
+      expect(ProviderErrorEnvelope.parse(null).message, isNull);
+    });
+
+    test('a key-like secret is redacted and the message is bounded', () {
+      const secret = 'sk-proj-AbCdEf1234567890XYZ';
+      final envelope = ProviderErrorEnvelope.parse(
+        '{"error":{"type":"server_error","message":'
+        '"Incorrect API key provided: $secret ${'x' * 2500}"}}',
+      );
+      expect(envelope.message, isNotNull);
+      expect(envelope.message, isNot(contains(secret)));
+      expect(envelope.message, contains('sk-***'));
+      expect(
+        envelope.message!.length,
+        lessThanOrEqualTo(ProviderErrorEnvelope.maxMessageLength + 1),
+      );
+    });
+
+    test('an HTML error page is not a usable message', () {
+      final envelope = ProviderErrorEnvelope.parse(
+        '<!DOCTYPE html><html><head><title>502 Bad Gateway</title></head>'
+        '<body><h1>502 Bad Gateway</h1><hr><center>nginx</center></body>'
+        '</html>',
+      );
+      expect(envelope.message, isNull);
+      expect(envelope.isTransient, isFalse);
+    });
+
+    test('nested map or list values never become provider copy', () {
+      final nested = ProviderErrorEnvelope.parse(
+        '{"error":{"type":"server_error","code":{"inner":"CODE"},'
+        '"message":{"detail":"NESTED-DETAIL"}}}',
+      );
+      expect(nested.message, isNull);
+      expect(nested.errorType, 'server_error');
+      final topLevel = ProviderErrorEnvelope.parse(
+        '{"message":["ARRAY"],"error":{"message":["LIST"]}}',
+      );
+      expect(topLevel.message, isNull);
+    });
+  });
+
   group('RuntimeFailureReason.decision — key distinctions', () {
     test('rate_limit is waiting + retryable + allows failover', () {
       final d = RuntimeFailureReason.rateLimit.decision();
@@ -391,10 +586,62 @@ void main() {
       expect(d.allowAutoFailover, isTrue);
     });
 
-    test('overloaded is waiting but NOT failover (server-side)', () {
+    test('overloaded is waiting and allows failover for the transient class', () {
       final d = RuntimeFailureReason.overloaded.decision();
       expect(d.noticeStatus, equals(RuntimeNoticeStatus.waiting));
-      expect(d.allowAutoFailover, isFalse);
+      expect(d.allowAutoFailover, isTrue);
+    });
+
+    test(
+      'providerUnavailable is waiting, retryable, failover and manual retry',
+      () {
+        final d = RuntimeFailureReason.providerUnavailable.decision();
+        expect(d.noticeStatus, equals(RuntimeNoticeStatus.waiting));
+        expect(d.severity, equals(RuntimeNoticeSeverity.warning));
+        expect(d.retryable, isTrue);
+        expect(d.allowAutoFailover, isTrue);
+        expect(d.allowManualRetry, isTrue);
+        expect(d.uiActions, [
+          RuntimeNoticeAction.stop,
+          RuntimeNoticeAction.retry,
+          RuntimeNoticeAction.changeProvider,
+        ]);
+      },
+    );
+
+    test('failover eligibility follows the failure class', () {
+      const allowed = [
+        RuntimeFailureReason.overloaded,
+        RuntimeFailureReason.timeout,
+        RuntimeFailureReason.networkError,
+        RuntimeFailureReason.providerUnavailable,
+        RuntimeFailureReason.invalidRequest,
+        RuntimeFailureReason.billing,
+        RuntimeFailureReason.rateLimit,
+        RuntimeFailureReason.upstreamRateLimit,
+        RuntimeFailureReason.modelNotFound,
+      ];
+      const denied = [
+        RuntimeFailureReason.auth,
+        RuntimeFailureReason.tlsCertificate,
+        RuntimeFailureReason.contextOverflow,
+        RuntimeFailureReason.payloadTooLarge,
+        RuntimeFailureReason.contentPolicyBlocked,
+        RuntimeFailureReason.toolRuntimeError,
+        RuntimeFailureReason.localRuntimeError,
+        RuntimeFailureReason.storageFull,
+        RuntimeFailureReason.unknown,
+      ];
+      for (final reason in allowed) {
+        expect(reason.decision().allowAutoFailover, isTrue, reason: '$reason');
+      }
+      for (final reason in denied) {
+        expect(
+          reason.decision().allowAutoFailover,
+          isFalse,
+          reason: '$reason',
+        );
+      }
     });
 
     test('billing is blocked + NOT retryable + allows failover', () {

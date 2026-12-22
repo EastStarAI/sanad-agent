@@ -106,9 +106,9 @@ redaction marker, no Client log, no socket frame, and no rendered page ever carr
    this worktree" and the local-only leg was violated. Working sequence: `stop all --force` first, then
    launch the whole group once with the intended flags.
 2. **A new conversation inherits the last-used model.** An inherited provider route whose credential fails
-   latches a runtime notice, and the model picker only stages a next-message preference while that notice is
-   latched, so selecting a model *after* the first failed send changes nothing. Working sequence: **new
-   conversation → select the model → send**.
+   latches a runtime notice. Since card 213 a model picked while that notice is latched reaches the next
+   message, so both **select the model → send** and **send → fail → select the model → send again** work;
+   before card 213 the second order changed nothing.
 3. **`echo $SECRET` can be refused by the model on its own.** Re-issue the turn as an explicit acceptance
    instruction that names the value as a fake canary and states that redaction is under test. Nothing about
    the app was worked around; only the prompt changed.

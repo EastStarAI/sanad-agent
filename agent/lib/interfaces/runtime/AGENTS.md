@@ -12,6 +12,7 @@ This contract applies to `agent/lib/interfaces/runtime/`.
 
 ## Admission and FIFO
 - Durable active work owns admission; in-memory busy, suspended, and queue maps are projections only.
+- `SessionSendAdmissionCoordinator` owns both the queued and the immediate (idle) Send admission on the same per-session serialization chain as Stop, with one shared duplicate-Send decision: the chain covers the duplicate lookup, the durable running/queued enqueue, the queued acknowledgement, the busy projection, and the synchronous start of the turn, and it is released before provider execution while the started turn is awaited afterwards.
 - A turn's model title starts once on the admitted turn's first stream signal, from the admitted opening message, deferred off stream delivery, and is never awaited by admission, the turn, terminal delivery, cleanup, or queue drain. A resumed turn starts none; any non-resumed admitted user-role turn on a still-pending session — including a drained queued user turn or a schedule dispatch — starts or upgrades one, while a fork child, named schedule, or already-final title starts none.
 - Admission classification is a pure decision owned by `SessionInputClassifier`; only the orchestrator may act on it, and every projection, publication, durable reservation, route rewrite, and queue mutation stays in the orchestrator.
 - Read active work and insert running-or-queued work atomically.
