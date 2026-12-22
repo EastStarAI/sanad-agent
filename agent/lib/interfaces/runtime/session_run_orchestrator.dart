@@ -631,24 +631,11 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
 
   /// Stops all daemon-owned work before a controlled restart. Each session is
   /// stopped through [requestStop], so a subclass override still applies.
-  Future<void> requestStopAll({bool preserveInteractiveWaits = false}) async {
-    final sessionIds = <String>{
-      ..._busySessions,
-      ..._suspendedEvents.keys,
-      ..._queueCoordinator.sessionIds,
-      ..._turnExecutor.activeSessionIds,
-      ..._compactingSessionOwners.keys,
-    };
-    await Future.wait(
-      sessionIds.map(
-        (sessionId) => requestStop(
-          sessionId,
-          forceEmitStopped: true,
-          preserveInteractiveWait: preserveInteractiveWaits,
-        ),
-      ),
-    );
-  }
+  Future<void> requestStopAll({bool preserveInteractiveWaits = false}) =>
+      _stopCoordinator.requestStopAll(
+        requestStop: requestStop,
+        preserveInteractiveWaits: preserveInteractiveWaits,
+      );
 
   /// Waits for running tool work to reach a durable restart-safe checkpoint.
   ///
@@ -663,9 +650,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   /// is cancelled and the exact reservation settled before the checkpoint wait.
   Future<void> beginControlledRestartDrain() async {
     _restartManager.beginControlledRestartDrain();
-    for (final sessionId in _compactingSessionOwners.keys.toList(
-      growable: false,
-    )) {
+    for (final sessionId in _compactingSessionOwners.keys.toList()) {
       await requestStop(sessionId);
     }
   }
