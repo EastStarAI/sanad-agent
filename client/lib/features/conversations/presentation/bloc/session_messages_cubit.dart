@@ -13,7 +13,6 @@ import 'package:sanad_client/features/conversations/domain/models/slash_command_
 import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
-import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
@@ -1289,7 +1288,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
 
   Future<void> refreshWorkspaces() => _workspaceCoordinator.refreshWorkspaces();
 
-  Future<SessionCompactResult> compactSession() =>
+  Future<void> compactSession() =>
       _interventionCoordinator.compactSession();
 
   Future<List<SlashCommandEntry>> searchSlashCommands({String? query}) =>

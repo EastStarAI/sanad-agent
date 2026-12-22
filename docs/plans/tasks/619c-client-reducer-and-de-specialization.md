@@ -121,7 +121,7 @@ the expected reason before implementing.
 
 ### G3 — Generic admission, no result DTO or settlement
 
-- [ ] **Red:** rewrite
+- [x] **Red:** rewrite
       `client/test/widget/compact_command_dispatch_test.dart` and
       `client/test/unit/bloc/conversation_input_cubit_test.dart`: `/compact`
       sends once, shows no pending notice, no no-op toast, no failure toast and
@@ -133,15 +133,15 @@ the expected reason before implementing.
       their subjects, and keep
       `client/test/unit/presentation/compaction_failure_formatter_test.dart`
       only for tile details. They fail against the current settlement path.
-- [ ] **Implement:** reduce `compactSession` to one dispatch through the
+- [x] **Implement:** reduce `compactSession` to one dispatch through the
       existing generic admission/error path, delete `_CompactSettlement`,
       `SessionCompactResult`, `_presentLateCompactOutcome` and
       `_presentCompactOutcome`, remove the formatter's toast branch, and delete
       the `compactionPendingStillRunning` and `compactionNotNeeded` keys from
       `client/lib/l10n/app_en.arb` and the Arabic locale.
-- [ ] **Green:** the rewritten files pass; `fvm flutter gen-l10n` is clean and no
+- [x] **Green:** the rewritten files pass; `fvm flutter gen-l10n` is clean and no
       removed key is referenced.
-- [ ] **Commit:** `refactor(619c): drop compaction result settlement and toasts`.
+- [x] **Commit:** `refactor(619c): drop compaction result settlement and toasts`.
 
 ### G4 — Kept tile, shared Stop and screenshot evidence
 

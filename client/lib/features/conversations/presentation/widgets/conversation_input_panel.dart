@@ -15,9 +15,7 @@ import 'package:sanad_client/features/conversations/presentation/bloc/composer_s
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_state.dart';
 import 'package:sanad_client/features/conversations/presentation/controllers/slash_command_text_controller.dart';
-import 'package:sanad_client/features/conversations/presentation/utils/compaction_failure_formatter.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/composer_input_router.dart';
-import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/skill_composer_utils.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_composer.dart';
@@ -32,7 +30,6 @@ import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_state
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
 import 'package:sanad_client/features/voice/presentation/widgets/voice_stream_panel.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_context_chips.dart';
-import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/utils/toast_utils.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
@@ -398,51 +395,14 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
     _hasUnsavedDraftChanges = false;
     _saveDraftNow();
 
-    final result = await _inputCubit.compactSession();
-    if (!mounted) return;
-    if (result.pending) {
-      // The acknowledgement was slower than the request window; the daemon
-      // may still be compacting. Say so neutrally and report the correlated
-      // late outcome without holding the runtime action in flight.
-      ToastUtils.showInfo(
-        context,
-        AppLocalizations.of(context)!.compactionPendingStillRunning,
-      );
-      if (result.settlement case final settlement?) {
-        unawaited(_presentLateCompactOutcome(sessionId, settlement));
-      }
-      return;
+    try {
+      await _inputCubit.compactSession();
+    } catch (error) {
+      if (!mounted) return;
+      // Admission and transport failures use the generic command feedback;
+      // the compaction lifecycle event owns the operation's own outcome.
+      _showValidationError(error.toString());
     }
-    _presentCompactOutcome(result);
-  }
-
-  Future<void> _presentLateCompactOutcome(
-    String sessionId,
-    Future<SessionCompactResult> settlement,
-  ) async {
-    final result = await settlement;
-    // A late outcome belongs to the session that requested it. The lifecycle
-    // timeline tile stays the durable surface when this panel moved on, and an
-    // unconfirmed outcome is unknown rather than failed.
-    if (!mounted || widget.sessionId?.trim() != sessionId) return;
-    if (result.unconfirmed) return;
-    _presentCompactOutcome(result);
-  }
-
-  void _presentCompactOutcome(SessionCompactResult result) {
-    if (result.accepted) return;
-    if (result.noOp) {
-      ToastUtils.showInfo(
-        context,
-        AppLocalizations.of(context)!.compactionNotNeeded,
-      );
-      return;
-    }
-    final failure = CompactionFailureFormatter.resolveForResult(
-      result,
-      l10n: AppLocalizations.of(context),
-    );
-    _showValidationError(failure.toToastMessage());
   }
 
   void _selectSlashSuggestion(SlashCommandEntry entry) {

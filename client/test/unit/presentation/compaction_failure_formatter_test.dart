@@ -205,28 +205,20 @@ void main() {
       final busy = CompactionFailureFormatter.resolve(
         stage: 'preparation',
         cause: 'session_busy',
-        outcome: 'session_busy',
       );
       expect(busy.explanation, 'Session is busy.');
       expect(busy.nextAction, 'Try /compact again when idle.');
-      expect(busy.toToastMessage(), 'Session is busy. Try /compact again when idle.');
 
       final inProgress = CompactionFailureFormatter.resolve(
         stage: 'preparation',
         cause: 'compaction_in_progress',
-        outcome: 'compaction_in_progress',
       );
       expect(inProgress.explanation, 'Context compaction is already in progress.');
       expect(inProgress.nextAction, 'Wait for the current operation to finish before retrying.');
-      expect(
-        inProgress.toToastMessage(),
-        'Context compaction is already in progress. Wait for the current operation to finish before retrying.',
-      );
 
       final unavailable = CompactionFailureFormatter.resolve(
         stage: 'preparation',
         cause: 'unavailable',
-        outcome: 'unavailable',
       );
       expect(unavailable.explanation, 'Failed to prepare context compaction.');
       expect(unavailable.nextAction, 'Check session settings and try again.');
@@ -416,7 +408,7 @@ void main() {
       expect(arBusy.nextAction, arabicL10n.compactionActionSessionBusy);
     });
 
-    test('resolveForSnapshot and resolveForResult resolve models directly', () {
+    test('resolveForSnapshot resolves the tile details directly', () {
       const snapshot = CompactionEventSnapshot(
         sessionId: 'session-1',
         compactionId: 'cmp-1',
@@ -431,19 +423,6 @@ void main() {
       expect(
         fromSnapshot.explanation,
         'Provider timed out during context summarization.',
-      );
-
-      const result = SessionCompactResult(
-        outcome: 'failed',
-        failureStage: 'preparation',
-        failureCause: 'thinking_capability_unsupported',
-      );
-      final fromResult = CompactionFailureFormatter.resolveForResult(result);
-      expect(fromResult.stage, 'preparation');
-      expect(fromResult.cause, 'thinking_capability_unsupported');
-      expect(
-        fromResult.explanation,
-        'Selected thinking mode is not supported by the active model or route.',
       );
     });
   });
