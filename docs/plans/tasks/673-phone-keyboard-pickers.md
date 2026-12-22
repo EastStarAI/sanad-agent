@@ -85,7 +85,9 @@ Green run: same command - 43 passed, exit 0, 10.8 s (10.0 s after merging `main`
 - [x] In `attachFiles`, request focus only when `!AppPlatform.isMobile || items.isNotEmpty`.
 - [x] Rewrite the menu tests as one per menu that opens with the inset up, animates it down (200/100/0), and asserts the menu ends beside its chip; each is a desktop-branch test, no chrome run.
 - [x] Update `client/lib/features/dictation/AGENTS.md` (the model sheet no longer keeps a live input connection when the composer opened it) and the chip contract row of `client/lib/features/conversations/presentation/AGENTS.md`.
-- [ ] Re-run the analyzer and the four touched test files, then the client guard tests after the final merge of `main` (evidence appended below when run).
+- [x] Re-run the analyzer and the four touched test files, then the client guard tests after the final merge of `main` (evidence appended below when run).
+
+Rework runs (after merging `main` at `87c1c2c3`): `fvm flutter analyze` - No issues found. Touched files - 97 passed, exit 0, 9.8 s, log `1797906146660-16961-4f087.log`. Client guards (`test/guards`) - 24 passed, exit 0, 4.3 s, log `1797906164552-17394-3edcd.log`.
 
 Known framework limit: with a one-frame inset jump (old Android) the popup keeps its pre-jump anchor; the owner's iPhone check covers it and `MenuAnchor` is the fallback if a device shows it. A menu test therefore proves the animated case, not the instant one.
 
