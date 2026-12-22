@@ -1,8 +1,8 @@
 ---
 title: "693 (card 236) — Provider message at a failure"
 description: "Envelope-first provider failure classification with the provider's own message as the notice body, the providerUnavailable reason, class-aligned failover before parking, and the snake_case change_provider projection fix."
-status: in_progress
-current_gate: G0
+status: done
+current_gate: G4
 base_branch: main
 merge_into: main
 size: M
@@ -78,46 +78,46 @@ projection test is added only because no existing test covers that projection.
 ### G0 — Discovery and red tests
 
 - [x] Re-pin every anchor on current `main`; record drift (none: the anchors above are on f4b1c70d).
-- [ ] Red tests first in the owning test files: the exact 400 body from the card, bare 500/502/503, no-status, an in-stream HTTP 200 structured body, model-unavailable vs model-not-found, `401 + server_error` precedence, and the decision/failover table.
-- [ ] Red envelope cases with realistic bodies: OpenAI-compatible, Anthropic and Gemini errors, a non-JSON body, an empty body, and a body containing a key-like secret (assert redacted, bounded copy).
+- [x] Red tests first in the owning test files: the exact 400 body from the card, bare 500/502/503, no-status, an in-stream HTTP 200 structured body, model-unavailable vs model-not-found, `401 + server_error` precedence, and the decision/failover table.
+- [x] Red envelope cases with realistic bodies: OpenAI-compatible, Anthropic and Gemini errors, a non-JSON body, an empty body, and a body containing a key-like secret (assert redacted, bounded copy).
 
 ### G1 — Envelope and classifier
 
-- [ ] Add `ProviderErrorEnvelope` (pure; parses `{error:{type,code,message}}`, a string `error`, and a top-level `message`; exposes the redacted bounded message and the transient flavor).
-- [ ] Add `providerUnavailable` to the enum and every exhaustive switch: waiting/warning, automatic retry true, auto failover true, manual retry true, actions `stop, retry, change_provider`.
-- [ ] Consult the envelope in the 400, 5xx and no-status arms before their generic returns; keep the precedence above; a bare 5xx returns `providerUnavailable` in one arm.
-- [ ] Apply the failover set to the decision table (and therefore the coordinator gate at `runner_recovery_coordinator.dart:607`).
+- [x] Add `ProviderErrorEnvelope` (pure; parses `{error:{type,code,message}}`, a string `error`, and a top-level `message`; exposes the redacted bounded message and the transient flavor).
+- [x] Add `providerUnavailable` to the enum and every exhaustive switch: waiting/warning, automatic retry true, auto failover true, manual retry true, actions `stop, retry, change_provider`.
+- [x] Consult the envelope in the 400, 5xx and no-status arms before their generic returns; keep the precedence above; a bare 5xx returns `providerUnavailable` in one arm.
+- [x] Apply the failover set to the decision table (and therefore the coordinator gate at `runner_recovery_coordinator.dart:607`).
 
 ### G2 — Provider-primary copy
 
-- [ ] `buildNoticeMessage`: the sanitized provider message is the notice text; the generic app sentence is used only when the provider sent none; no `Provider response:` suffix.
-- [ ] Keep the closed-usage-window honest copy for a billing envelope with no trusted reset.
-- [ ] Add `providerUnavailable` to the copy switches; no hint field on the wire.
+- [x] `buildNoticeMessage`: the sanitized provider message is the notice text; the generic app sentence is used only when the provider sent none; no `Provider response:` suffix.
+- [x] Keep the closed-usage-window honest copy for a billing envelope with no trusted reset.
+- [x] Add `providerUnavailable` to the copy switches; no hint field on the wire.
 
 ### G3 — Projection action token
 
-- [ ] Show the camelCase `changeProvider` defect with a failing test; if the test fails for the expected reason, change it to the snake_case `change_provider`, else record why it is not a defect and leave the file.
+- [x] Show the camelCase `changeProvider` defect with a failing test; if the test fails for the expected reason, change it to the snake_case `change_provider`, else record why it is not a defect and leave the file.
 
 ### G4 — Verification and closure
 
-- [ ] `fvm dart analyze` clean in `agent/`; focused suites green; file-size ratchet green; `git diff --check` clean.
-- [ ] Update the owning contracts and the provider document (`docs/technical/provider_protocol.md`) for the envelope classification, `provider_unavailable`, provider-primary copy and the failover set.
-- [ ] Merge the latest local `main`, rerun the focused tests, tick the gates, move this file to `docs/plans/tasks/done/`, update `docs/llms.txt`, and run `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main`.
+- [x] `fvm dart analyze` clean in `agent/`; focused suites green; file-size ratchet green; `git diff --check` clean.
+- [x] Update the owning contracts and the provider document (`docs/technical/provider_protocol.md`) for the envelope classification, `provider_unavailable`, provider-primary copy and the failover set.
+- [x] Merge the latest local `main`, rerun the focused tests, tick the gates, move this file to `docs/plans/tasks/done/`, update `docs/llms.txt`, and run `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main`.
 
 ## Acceptance criteria
 
-- [ ] The card's exact error body classifies as `providerUnavailable`, while auth, billing, policy, overflow and model-not-found keep precedence.
-- [ ] The notice body is the bounded, redacted provider message with no generic sentence before it; the generic sentence appears only when the provider sent no message.
-- [ ] Failover runs only for the allowed classes, once per failed instance per turn, before stream start, with the same model id.
-- [ ] A persisted notice projected to a Client carries `change_provider`, not `changeProvider`.
+- [x] The card's exact error body classifies as `providerUnavailable`, while auth, billing, policy, overflow and model-not-found keep precedence.
+- [x] The notice body is the bounded, redacted provider message with no generic sentence before it; the generic sentence appears only when the provider sent no message.
+- [x] Failover runs only for the allowed classes, once per failed instance per turn, before stream start, with the same model id.
+- [x] A persisted notice projected to a Client carries `change_provider`, not `changeProvider`.
 
 ## Definition of Done
 
-- [ ] `fvm dart analyze` clean in `agent/`.
-- [ ] Focused tests pass with recorded durations; ratchet guard green; no allowlist increase.
-- [ ] Owning `AGENTS.md` contracts and `docs/technical/provider_protocol.md` updated in the same change.
-- [ ] Commit author is `Sanad Agent <sanad-agent@eaststarai.com>`; no attribution trailers, absolute paths or secrets.
-- [ ] Plan checkboxes ticked and the plan moved to `docs/plans/tasks/done/` with its `docs/llms.txt` entry.
+- [x] `fvm dart analyze` clean in `agent/`.
+- [x] Focused tests pass with recorded durations; ratchet guard green; no allowlist increase.
+- [x] Owning `AGENTS.md` contracts and `docs/technical/provider_protocol.md` updated in the same change.
+- [x] Commit author is `Sanad Agent <sanad-agent@eaststarai.com>`; no attribution trailers, absolute paths or secrets.
+- [x] Plan checkboxes ticked and the plan moved to `docs/plans/tasks/done/` with its `docs/llms.txt` entry.
 
 ## Timing
 
