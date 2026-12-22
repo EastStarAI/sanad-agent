@@ -34,7 +34,7 @@ description: "Regression matrix for metadata-only admission, atomic root-message
 | Sentinel ids/fields and pathological long ids | No raw or underscore-sanitized ids and no free-text fields appear, including in the truncation marker; stable 16-hex digests correlate lines; request ids over 512 UTF-16 code units omit the digest (`request=-`) and correlate by trace identity; raw durable `request_id` is unchanged | `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart`, `agent/test/interfaces/runtime/turn_stage_trace_test.dart` |
 | Controlled-clock admission, enqueue, discovery, attachment append/persist, and plugin notify | `intake` at 0; `admission` 3 ms, `enqueue` 4 ms, `mcp_server` 2 ms, attachment persistence `append_root` 5 ms, `notify_message` 6 ms; exact singleton milestones, order, and correlation | `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart` |
 | Send and terminal turn with slow discovery and a fake clock | One bounded ordered trace covers `intake` through terminal emit with durations/counts only, exact singleton milestones, and no sentinel content or user path; helper formatting microbenchmark stays bounded on a 2,000-row synthetic list | `agent/test/interfaces/runtime/turn_stage_trace_test.dart` |
-| Matched tracing-off/on warm long turns | Off emits zero markers; on emits bounded per-turn marker volume into a bounded root sink; warm median/p95 and startup/first-turn are reported only, with no wall-clock pass/fail threshold | `agent/test/interfaces/runtime/turn_stage_trace_overhead_test.dart` |
+| Matched tracing-off/on consecutive turns | Off emits zero markers across cold and warm turns; on emits bounded per-turn marker volume (10..`maxStageLines`) into a `Level.INFO` bounded root sink above the disabled baseline, with no wall-clock measurement | `agent/test/interfaces/runtime/turn_stage_trace_overhead_test.dart` |
 
 ## Turn stage attribution trace
 
@@ -140,19 +140,16 @@ Regression and overhead proof:
   omission, attachment append/persist and notify markers, and exact
   controlled-clock advances for admission/enqueue/discovery/attachment
   persistence/notify through the real in-process fixture.
-- `agent/test/interfaces/runtime/turn_stage_trace_overhead_test.dart` measures
-  matched tracing-off/on warm synthetic 2,000-row turns in the same in-process
-  fixture with a representative bounded 1,000-line root log sink. Fixture
-  creation and the first warm-up turn are reported separately from warm
-  median/p95 samples. This is a synthetic, fixed-order in-process check; its
-  millisecond-scale off/on difference is inconclusive (sampling noise can
-  dominate either sign) and it is not a zero-overhead or live provider latency
-  claim. Representative runs have spanned roughly 106–119 ms warm medians with
-  ~26 markers per on turn and fixture startup 174–322 ms / warm-up 164–247 ms
-  excluded from warm statistics. Only the deterministic marker, sample, and
-  sink bounds gate the test; the wall-clock numbers are printed for observation
-  only. Console/WebSocket output and operator configuration reload cost are
-  outside this synthetic check.
+- `agent/test/interfaces/runtime/turn_stage_trace_overhead_test.dart` checks
+  matched tracing-off/on consecutive turns (one cold, one warm) in the same
+  in-process fixture with a bounded 1,000-line `Level.INFO` root log sink, one
+  MCP server, zero artificial MCP delay, and the default single-message history.
+  It verifies zero markers when disabled across reused turns, bounded per-turn
+  marker volume (`10..maxStageLines`, no accumulation) when enabled, and
+  root-sink delivery above the disabled baseline. The former 2,000-row
+  wall-clock overhead measurement was removed from the test suite because its
+  millisecond-scale off/on difference was inconclusive noise and it timed out on
+  slower runners.
 
 ## 639b admission and history-envelope measurement evidence
 

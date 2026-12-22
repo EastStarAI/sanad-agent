@@ -284,7 +284,7 @@ class TurnTraceTestLogCapture {
   List<String> get lines => records.map((record) => record.message).toList();
 }
 
-/// Bounded root sink used by the full-turn overhead measurement.
+/// Bounded `Level.INFO` root sink used by consecutive-turn trace volume checks.
 class BoundedRootLogSink {
   BoundedRootLogSink({this.maxLines = 1000}) {
     _previousLevel = Logger.root.level;
