@@ -72,7 +72,6 @@ Future<bool> _runSanadDevLane(
   _ShardContext shard,
   _LaneRecorder recorder,
 ) async {
-  final candidateRoot = shard.context.candidateWorktreePath;
   if (!await _runShardedPackageLane(
     shard: shard,
     packageRelativePath: 'shared/auth_lock',
@@ -85,21 +84,7 @@ Future<bool> _runSanadDevLane(
   )) {
     return false;
   }
-  final laneFile = File(
-    p.join(candidateRoot, 'scripts', 'ci', 'lane_inputs.txt'),
-  );
-  final inputs = parseTestQueueLaneInputs(
-    await laneFile.exists() ? await laneFile.readAsString() : '',
-  );
-  final entries = testQueueLaneTestEntries(
-    inputs,
-    'sanad-dev',
-    'scripts/sanad_dev/',
-  );
-  final changed = await _sanadDevChangedTestFiles(shard);
-  final included = <String>{...entries, ...?changed};
-  if (included.isEmpty) return true;
-  shard.log('== scripts/sanad_dev: ${included.length} file(s) ==');
+  shard.log('== scripts/sanad_dev: whole package suite ==');
   return _runShardedPackageLane(
     shard: shard,
     packageRelativePath: 'scripts/sanad_dev',
@@ -109,39 +94,7 @@ Future<bool> _runSanadDevLane(
     totalShards: 1,
     maxConcurrentShards: 1,
     isolateShards: false,
-    includeFiles: included,
   );
-}
-
-/// `scripts/sanad_dev/test` files the candidate branch changed or added,
-/// relative to the package, or null when the job carries no candidate
-/// identity or its diff cannot be read.
-///
-/// The lane declares a few entry files, so a branch that edits another test
-/// would otherwise land without running it. A deleted file is absent from the
-/// candidate listing and therefore never passed to the test binary.
-Future<Set<String>?> _sanadDevChangedTestFiles(_ShardContext shard) async {
-  final base = shard.job.base;
-  final candidate = shard.job.candidate;
-  if (base == null || base.isEmpty || candidate == null || candidate.isEmpty) {
-    return null;
-  }
-  final changed = await _defaultCandidateChangedFiles(
-    shard.context,
-    base,
-    candidate,
-  );
-  if (changed == null) {
-    shard.log('Changed files unavailable; running only the declared entries.');
-    return null;
-  }
-  const packagePrefix = 'scripts/sanad_dev/';
-  const testPrefix = '${packagePrefix}test/';
-  return {
-    for (final path in changed)
-      if (path.startsWith(testPrefix) && path.endsWith('_test.dart'))
-        path.substring(packagePrefix.length),
-  };
 }
 
 Future<bool> _runNativeSttLane(

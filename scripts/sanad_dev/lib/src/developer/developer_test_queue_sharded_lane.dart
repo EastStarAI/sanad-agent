@@ -145,7 +145,6 @@ Future<bool> _runShardedPackageLane({
   required bool isolateShards,
   bool noPubOnShards = false,
   Set<String> excludeFiles = const {},
-  Set<String>? includeFiles,
 }) async {
   final candidateRoot = shard.context.candidateWorktreePath;
   final packageDir = p.join(candidateRoot, packageRelativePath);
@@ -183,13 +182,7 @@ Future<bool> _runShardedPackageLane({
       return false;
     }
     partitions.add(
-      listed
-          .where(
-            (file) =>
-                !excludeFiles.contains(file) &&
-                (includeFiles == null || includeFiles.contains(file)),
-          )
-          .toList(),
+      listed.where((file) => !excludeFiles.contains(file)).toList(),
     );
   }
   final plans = buildTestShardPlans(
@@ -290,11 +283,7 @@ Future<bool> _runShardedPackageLane({
     return false;
   }
   final isolated = isolatedList
-      .where(
-        (f) =>
-            !excludeFiles.contains(f) &&
-            (includeFiles == null || includeFiles.contains(f)),
-      )
+      .where((f) => !excludeFiles.contains(f))
       .toList();
   if (isolated.isNotEmpty) {
     shard.log(

@@ -60,7 +60,7 @@ owning test files are green.
 
 ### G3 - Part 3: lane runs the whole tool suite
 
-- [ ] The `sanad-dev` lane runs the whole `scripts/sanad_dev` test suite through the sharded path, the shorter selection is deleted, and `docs/qa_maintenance/local_test_queue_qa.md` is updated.
+- [x] The `sanad-dev` lane runs the whole `scripts/sanad_dev` test suite through the sharded path, the shorter selection is deleted, and `docs/qa_maintenance/local_test_queue_qa.md` is updated.
 - [ ] A lane selection test proves the whole suite runs, red first, with measured lane duration before and after.
 
 Blocked on G2: the whole suite is not green while the size guard fails.

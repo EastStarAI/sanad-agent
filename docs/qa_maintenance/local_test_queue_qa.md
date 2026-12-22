@@ -33,7 +33,7 @@ this page owns the verification evidence.
 | Scenario | Evidence |
 | --- | --- |
 | Lane selection matches CI classification (agent, client, docs, sanad-dev, native-stt, `all` trigger, unmatched fallback, release-only selects docs governance); missing manifest fails closed to every lane | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
-| The sanad-dev lane runs the declared entries plus changed/added package test files: a broken changed test outside the declared list fails the lane, an unchanged non-declared file does not run, a deleted declared file is skipped, and an empty declared list still runs the changed files | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_performance_test.dart`, `scripts/sanad_dev/test/support/test_queue_sanad_dev_lane_probe.dart` |
+| The sanad-dev lane runs the whole package suite through the sharded path: a changed test outside the declared list runs, an unchanged non-declared file runs, a deleted declared file is skipped, and an empty declared list still runs the suite | `scripts/sanad_dev/test/developer/sanad_dev_test_sanad_dev_lane_selection_test.dart`, `scripts/sanad_dev/test/support/test_queue_sanad_dev_lane_probe.dart` |
 | Declared test entries exclude provisioning tools; client web predicate is scoped; docs governance includes offline release/fork checks | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
 | Changed files come from a temp Git repository diff | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
 | Admission applies the reserve formula and cost table: idle 10-core/16 GiB with 12 GiB available grants four 2 GiB workers, 4 GiB after reserve grants two, and below reserve or unknown readings deny with a wait reason | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
@@ -83,9 +83,8 @@ this page owns the verification evidence.
 - Lanes are tests only: the agent lane runs dart test shards, the client lane
   runs `fvm flutter gen-l10n` before its flutter test shards, the supervisor
   lane runs `node --test` in `.agents/skills/delegate-task-supervisor`, the
-  `sanad-dev` lane runs the declared entry test files plus every
-  `scripts/sanad_dev/test` file the branch changed or added, the docs lane runs
-  the cheap governance scripts CI runs, and the native-stt lane runs its
+  `sanad-dev` lane runs the whole `scripts/sanad_dev` test suite, the docs lane
+  runs the cheap governance scripts CI runs, and the native-stt lane runs its
   declared test entries.
 - Flakes are visible in the result line and JSON. A retry pass flips only that
   file to a flake; it never hides the failure. An incomplete reporter run marks

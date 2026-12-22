@@ -247,7 +247,7 @@ void main() {
         'test/developer/broken_test.dart',
       ]),
     );
-    expect(files, isNot(contains('test/developer/unchanged_test.dart')));
+    expect(files, contains('test/developer/unchanged_test.dart'));
     expect(files, isNot(contains('test/cli/deleted_test.dart')));
   });
 
@@ -284,4 +284,23 @@ void main() {
     );
   });
 
+  test('sanad-dev lane runs the whole package suite, not only the selection',
+      () async {
+    final fixture = await _createSanadDevLaneFixture();
+    addTearDown(() => _deleteSanadDevLaneFixture(fixture));
+    final result = await _runSanadDevLaneProbe(fixture);
+    expect(
+      result['passed'],
+      isTrue,
+      reason: (result['logs'] as List).join('\n'),
+    );
+    expect(
+      _sanadDevTestFiles(result),
+      containsAll([
+        'test/cli/declared_test.dart',
+        'test/developer/broken_test.dart',
+        'test/developer/unchanged_test.dart',
+      ]),
+    );
+  });
 }
