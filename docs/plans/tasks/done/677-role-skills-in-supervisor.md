@@ -130,21 +130,21 @@ decided the supervisor never writes a caller's brief.
 
 ### G1f - Owner decision (card 195): read-only block acceptance
 
-- [ ] Owner decision recorded in this file: the supervisor never writes a
+- [x] Owner decision recorded in this file: the supervisor never writes a
       caller's brief; a brief without its role's load-first block is refused
       with the exact text to add.
-- [ ] One entry predicate validates every manifest entry (nonblank string id,
+- [x] One entry predicate validates every manifest entry (nonblank string id,
       nonempty list of nonblank role strings) before the union, so a malformed
       entry is refused even when a valid subset matches the table.
-- [ ] The canonical block is checked on complete lines (CRLF normalised); a
+- [x] The canonical block is checked on complete lines (CRLF normalised); a
       refusal gives the exact block as one JSON-escaped string, not a bare id.
-- [ ] Remote and opaque-relay tasks are refused with one actionable line.
-- [ ] No `roleSkills` on the task record and no brief write anywhere.
-- [ ] `sanad-orchestrator` §4 says the coordinator writes the block and the
+- [x] Remote and opaque-relay tasks are refused with one actionable line.
+- [x] No `roleSkills` on the task record and no brief write anywhere.
+- [x] `sanad-orchestrator` §4 says the coordinator writes the block and the
       supervisor refuses a brief without it; no sentence still says the
       supervisor adds it.
-- [ ] `continue` stays out of scope in one documented sentence.
-- [ ] Module clearly below 170 lines, wiring at most 40 lines, about 150 test
+- [x] `continue` stays out of scope in one documented sentence.
+- [x] Module clearly below 170 lines, wiring at most 40 lines, about 150 test
       lines.
 
 ### G2 - Verification and delivery
@@ -158,23 +158,23 @@ decided the supervisor never writes a caller's brief.
 
 ## Acceptance Criteria
 
-- [ ] Given a run started with `--roles-file` and a task naming role `writer`,
+- [x] Given a run started with `--roles-file` and a task naming role `writer`,
       when its brief already carries the canonical block, then the task is
       accepted and the brief is byte for byte unchanged.
-- [ ] Given the same task with a brief missing the block or carrying an
+- [x] Given the same task with a brief missing the block or carrying an
       incomplete one, when the spec is submitted, then the supervisor refuses
       with one line that contains the exact block as a JSON-escaped string, and
       the brief is unchanged.
-- [ ] Given a roles row naming a skill that is installed nowhere the task can
+- [x] Given a roles row naming a skill that is installed nowhere the task can
       see, when the spec is submitted, then the supervisor refuses with one
       line naming the role, the skill, and where it looked.
-- [ ] Given a roles row that disagrees with the repository manifests, when the
+- [x] Given a roles row that disagrees with the repository manifests, when the
       spec is submitted, then the refusal names both lists.
-- [ ] Given no `--roles-file`, when a task with a role runs, then nothing new
+- [x] Given no `--roles-file`, when a task with a role runs, then nothing new
       happens and no roles file is read.
-- [ ] Given a remote or opaque-relay task naming a role under the option, then
+- [x] Given a remote or opaque-relay task naming a role under the option, then
       it is refused with one actionable line.
-- [ ] Given a `writer` started attempt on an `Owner Review` card, then the card
+- [x] Given a `writer` started attempt on an `Owner Review` card, then the card
       is `In Progress`; a `Closed` card and another role's `Owner Review` card
       do not move.
 
