@@ -54,6 +54,9 @@ class _ScriptedAdapter implements LLMAdapter {
 
   /// Number of streamed calls that fail with a transient overload first.
   int failStreams = 0;
+
+  /// When set, the next stream answers with a tool call instead of failing.
+  bool yieldToolNext = false;
   final List<List<Message>> histories = [];
 
   /// When set, the next provider call waits until the test releases it.
@@ -88,6 +91,23 @@ class _ScriptedAdapter implements LLMAdapter {
   }) async* {
     calls++;
     histories.add(history.whereType<Message>().toList(growable: false));
+    if (yieldToolNext) {
+      yieldToolNext = false;
+      yield AgentResponse(
+        isToolCall: true,
+        message: Message(
+          role: MessageRole.assistant,
+          toolCalls: [
+            ToolCall(
+              id: 'tool-restored',
+              name: 'echo_tool',
+              arguments: const {},
+            ),
+          ],
+        ),
+      );
+      return;
+    }
     if (failStreams > 0) {
       failStreams--;
       throw const LlmHttpException(
@@ -647,6 +667,86 @@ void main() {
     );
     expect(recovery.activeNotice(sessionId)!.retryAttempt, 5);
     expect(timers.length, before, reason: 'no sixth retry');
+  });
+
+  test('a restored retry starts from one after a successful tool answer',
+      () async {
+    const sessionId = 's-237-restored-success';
+    var clock = DateTime.now().toUtc();
+    final timers = <_RecordingTimer>[];
+
+    await createSession(sessionId);
+    adapter.failStreams = 1;
+    final firstTurn = orchestrator.handleEvent(
+      think(sessionId, 'req-1', 'first'),
+    );
+    unawaited(firstTurn.then((_) {}, onError: (_) {}));
+    await waitFor(
+      () =>
+          recovery.activeNotice(sessionId)?.status ==
+          RuntimeNoticeStatus.waiting,
+    );
+
+    await responseSub.cancel();
+    orchestrator.dispose();
+    getIt.unregister<SessionRunOrchestrator>();
+    getIt.unregister<RuntimeRecoveryService>();
+    final saved = runtime.findNotice(sessionId)!;
+    runtime.upsertNotice(
+      sessionId: sessionId,
+      requestId: saved.requestId,
+      runId: saved.runId,
+      status: saved.status,
+      reason: saved.reason,
+      severity: saved.severity,
+      title: saved.title,
+      message: saved.message,
+      providerInstanceId: saved.providerInstanceId,
+      providerDisplayName: saved.providerDisplayName,
+      retryAfterMs: saved.retryAfterMs,
+      resumeAt: saved.resumeAt,
+      limitRpm: saved.limitRpm,
+      retryAttempt: 4,
+      retryBudget: 5,
+      waitKind: saved.waitKind,
+      actions: saved.actions,
+    );
+    recovery = RuntimeRecoveryService(
+      getIt<ProviderInstanceRepository>(),
+      ProviderRateLimiter(),
+      now: () => clock,
+      scheduleTimer: (delay, callback) {
+        final timer = _RecordingTimer(delay, callback);
+        timers.add(timer);
+        return timer;
+      },
+    )..attachPersistedState(runtime);
+    getIt.registerSingleton<RuntimeRecoveryService>(recovery);
+    orchestrator = SessionRunOrchestrator();
+    getIt.registerSingleton<SessionRunOrchestrator>(orchestrator);
+    responses = [];
+    responseSub = orchestrator.responses.listen(responses.add);
+    await orchestrator.restorePersistedState();
+
+    adapter.yieldToolNext = true;
+    adapter.failStreams = 1;
+    clock = DateTime.parse(saved.resumeAt!).toUtc().add(
+      const Duration(seconds: 1),
+    );
+    timers.last.fire();
+    try {
+      await waitFor(
+        () =>
+            recovery.activeNotice(sessionId)?.status ==
+            RuntimeNoticeStatus.waiting,
+      );
+      final notice = recovery.activeNotice(sessionId)!;
+      expect(notice.retryAttempt, 1, reason: 'a success resets the ladder');
+      expect(notice.retryBudget, 5);
+      expect(timers.last.duration, const Duration(seconds: 15));
+    } finally {
+      await orchestrator.requestStop(sessionId);
+    }
   });
 
   test('O2a: messages queued before the failure keep their order and run as '

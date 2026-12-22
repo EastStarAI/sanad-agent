@@ -106,6 +106,7 @@ class RunnerRecoveryCoordinator {
       : null;
 
   void clearResumingOnProviderProgress() {
+    _restoredRetry = null;
     _recoveryService?.clearResumingOnProgress(
       host.sessionId,
       runId: host.authoritativeRunId,
