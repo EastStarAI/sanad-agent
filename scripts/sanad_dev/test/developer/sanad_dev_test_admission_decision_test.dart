@@ -210,14 +210,61 @@ void main() {
       expect(reserved.describe(), contains('reserved_memory=${4 * _gib}'));
     });
 
-    test('memory pressure vetoes admission with nominal headroom', () {
+    test('critical memory pressure vetoes admission with nominal headroom', () {
+      final decision = decideTestAdmission(
+        capacity: capacity(pressure: 4),
+        costTable: testAdmissionDefaultCostTable,
+        proposals: const [TestAdmissionProposal(kind: 'client')],
+      );
+      expect(decision.admitted, isFalse);
+      expect(decision.waitReason, contains('memory-pressure-4'));
+    });
+
+    test('level 2 pressure admits exactly one run when nothing runs', () {
       final decision = decideTestAdmission(
         capacity: capacity(pressure: 2),
         costTable: testAdmissionDefaultCostTable,
         proposals: const [TestAdmissionProposal(kind: 'client')],
       );
+      // The budget would fit two runs; level 2 holds it to one.
+      expect(decision.admitted, isTrue);
+      expect(decision.runs, 1);
+    });
+
+    test('level 2 pressure waits while another run is outstanding', () {
+      final decision = decideTestAdmission(
+        capacity: capacity(pressure: 2),
+        costTable: testAdmissionDefaultCostTable,
+        reservations: const TestAdmissionReservation(
+          cores: 1,
+          memoryBytes: _gib,
+        ),
+        proposals: const [TestAdmissionProposal(kind: 'client')],
+      );
       expect(decision.admitted, isFalse);
       expect(decision.waitReason, contains('memory-pressure-2'));
+      expect(decision.waitReason, contains('one run at a time'));
+    });
+
+    test('level 2 pressure without enough memory still refuses', () {
+      final decision = decideTestAdmission(
+        capacity: capacity(available: 2 * _gib, pressure: 2),
+        costTable: testAdmissionDefaultCostTable,
+        proposals: const [TestAdmissionProposal(kind: 'client')],
+      );
+      expect(decision.admitted, isFalse);
+      expect(decision.waitReason, contains('memory-exhausted'));
+    });
+
+    test('level 1 pressure is unchanged', () {
+      for (final pressure in [null, 1]) {
+        final decision = decideTestAdmission(
+          capacity: capacity(pressure: pressure),
+          costTable: testAdmissionDefaultCostTable,
+          proposals: const [TestAdmissionProposal(kind: 'client')],
+        );
+        expect(decision.runs, 2);
+      }
     });
 
     test('a waiting request may resample; a grant is immutable', () {

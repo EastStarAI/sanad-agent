@@ -43,6 +43,61 @@ class CompactionRangeSelection {
       );
 }
 
+/// Names the skills a compaction source range removes.
+abstract final class SkillReminder {
+  /// A path argument ending exactly in a SKILL.md file name.
+  static final _skillPath = RegExp(
+    r'''(?<![^\s"'`=(),;\[\]{}<>|&])[^\s"'`=(),;\[\]{}<>|&]*/SKILL\.md(?=$|[\s"'`=(),;\[\]{}<>|&])''',
+  );
+
+  static CompactionInternalSummary attach(
+    CompactionInternalSummary summary,
+    CompactionRangeSelection selection,
+  ) => CompactionInternalSummary(
+    previousSummaryAnchor: summary.previousSummaryAnchor,
+    currentGoal: summary.currentGoal,
+    latestUserRequest: summary.latestUserRequest,
+    successCriteria: summary.successCriteria,
+    constraints: summary.constraints,
+    completedWork: summary.completedWork,
+    activeState: summary.activeState,
+    criticalContext: summary.criticalContext,
+    decisions: summary.decisions,
+    blockers: summary.blockers,
+    filesAndPaths: summary.filesAndPaths,
+    pendingAsks: summary.pendingAsks,
+    remainingWork: summary.remainingWork,
+    loadedSkillNames: _removed(selection),
+  );
+
+  static List<String> _removed(CompactionRangeSelection selection) {
+    final retained = _labels(selection.tailMessages);
+    return _labels(selection.sourceMessages).difference(retained).toList();
+  }
+
+  /// Ordered names from every tool call, deduplicated exactly.
+  static Set<String> _labels(List<IndexedConversationMessage> rows) {
+    final results = <String, Message>{
+      for (final row in rows) ?row.message.toolCallId: row.message,
+    };
+    final labels = <String>{};
+    for (final row in rows) {
+      for (final call in row.message.toolCalls ?? const []) {
+        if (call.name == 'skill_load' &&
+            !(results[call.id]?.toolResult?.isError ?? false)) {
+          final label = call.arguments['skill']?.toString().trim() ?? '';
+          if (label.isNotEmpty && !label.contains('\n')) labels.add(label);
+        }
+        for (final match in _skillPath.allMatches(call.arguments.toString())) {
+          final path = match.group(0)!;
+          if (!path.contains(r'$') && !path.contains('*')) labels.add(path);
+        }
+      }
+    }
+    return labels;
+  }
+}
+
 /// Selects compressible head and tool-aware retained tail (Plan 53c Gate C1).
 class CompactionTailSelector {
   final int minimumRecentMessages;
