@@ -366,6 +366,10 @@ function replaceBriefArgument(args, briefPath) {
       error: null,
       cause: null,
       identity: null,
+      // The previous attempt's visible verdict is archived in `attempts`; kept
+      // here it would print "result cancelled" for the attempt that completes.
+      result: null,
+      laterResult: null,
       reportedStatus: null,
       lastProgressAt: null,
       progressStall: null,
