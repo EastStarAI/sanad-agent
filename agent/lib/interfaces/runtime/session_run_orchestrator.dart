@@ -187,6 +187,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       emitResponse: _emitResponse,
       drainNextQueuedEvent: _drainNextQueuedEvent,
       manualOwners: _compactingSessionOwners,
+      settleManualOwner: (owner) => _compactAdmission.settleOwner(owner),
       runStopCleanupTimeout: runStopCleanupTimeout,
       logger: _logger,
     );
@@ -227,6 +228,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       getPersistedState: () => persistedState,
       outcomePublisher: _outcomePublisher,
       isSessionBusy: isSessionBusy,
+      isSessionCompacting: isSessionCompacting,
       drainNextQueuedEvent: _drainNextQueuedEvent,
       busySessions: _busySessions,
       recordUserMessageAccepted: (sessionId, receivedAt) =>
@@ -767,7 +769,6 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         turnRequest: turnRequest,
         owner: _compactingSessionOwners[event.sessionId],
         notice: activeRecoveryNotice,
-        queuePromotion: isQueuePromotionCommand,
       )) {
         return;
       }
@@ -812,9 +813,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         );
         return;
       }
-      if (disposition == SessionInputDisposition.steer &&
-          activeRun != null &&
-          steerActionable) {
+      if (disposition == SessionInputDisposition.steer && activeRun != null) {
         _steerAdmission.admit(
           event: event,
           activeRun: activeRun,

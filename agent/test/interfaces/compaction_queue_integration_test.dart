@@ -7,20 +7,29 @@ import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
 import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/capabilities/runtime/local_runtime_catalog.dart';
+import 'package:sanad_agent/core/agent_runtime_service.dart';
+import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
-import 'package:sanad_agent/engine/agent_runner.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
+import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/context/compaction_summarizer.dart';
 import 'package:sanad_agent/engine/context/context_compaction_engine.dart';
+import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/compaction_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/evolution/compaction/compaction_activation_service.dart';
 import 'package:sanad_agent/evolution/compaction/model_projection_builder.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
+import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/runtime/session_execution_snapshot_repository.dart';
+import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
+import 'package:sanad_agent/evolution/db/runtime/session_work_item_repository.dart';
 import 'package:sanad_agent/evolution/db/session_db.dart';
 import 'package:sanad_agent/evolution/db/session_history_revision_repository.dart';
 import 'package:sanad_agent/evolution/db/session_projection_revision_repository.dart';
+import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/evolution/title_service.dart';
@@ -361,17 +370,10 @@ void main() {
       );
       getIt.registerSingleton<CompactionBoundaryRepository>(boundaries);
       getIt.registerSingleton<CompactionCoordinator>(
-        CompactionCoordinator(
-          engine: ContextCompactionEngine(summarizer: _ThrowingSummarizer()),
+        _coordinatorFor(
           boundaries: boundaries,
-          activation: CompactionActivationService(
-            boundaries: boundaries,
-            projectionRevisions: SessionProjectionRevisionRepository(state),
-          ),
-          projectionBuilder: ModelProjectionBuilder(
-            sessions: SessionDB.fromState(state),
-            boundaries: boundaries,
-          ),
+          state: state,
+          summarizer: _ThrowingSummarizer(),
         ),
       );
       gated = _GatedRuntimeOrchestrator(
@@ -435,10 +437,7 @@ void main() {
           ),
         );
         await pump();
-        expect(
-          orchestrator.getQueuedEvents('session-compact-queue'),
-          isEmpty,
-        );
+        expect(orchestrator.getQueuedEvents('session-compact-queue'), isEmpty);
 
         gated.release.complete();
         final reply = await pending;
@@ -566,16 +565,493 @@ void main() {
           boundaries.findStartedForSession('session-compact-queue'),
           isNull,
         );
-        expect(
-          orchestrator.getQueuedEvents('session-compact-queue'),
-          isEmpty,
-        );
+        expect(orchestrator.getQueuedEvents('session-compact-queue'), isEmpty);
         verify(mockAgentRunner.requestStop()).called(1);
 
         turn.complete('done');
       },
     );
+    test(
+      'a Send that classified idle before the reservation is queued, not run',
+      () async {
+        final workspace = _GatedWorkspaceService();
+        getIt.registerSingleton<LocalWorkspaceRuntimeService>(workspace);
+        when(mockSessionManager.db).thenReturn(SessionDB.fromState(state));
+        final now = DateTime.utc(2026, 8, 29);
+        when(mockSessionManager.getSession(any)).thenReturn(
+          SessionState(
+            sessionId: 'session-compact-queue',
+            model: 'gpt-4o',
+            workspaceId: 'ws-old',
+            createdAt: now,
+            updatedAt: now,
+            lastUserMessageAt: now,
+          ),
+        );
+        final gatedRuntime = _GatedRuntimeOrchestrator(
+          workspace,
+          getIt<LocalRuntimeCatalog>(),
+        );
+        getIt.registerSingleton<LocalRuntimeOrchestrator>(gatedRuntime);
+        when(
+          mockAgentRunner.streamMessage(
+            any,
+            runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
+            providerId: anyNamed('providerId'),
+            model: anyNamed('model'),
+            thinkingMode: anyNamed('thinkingMode'),
+            receivedAt: anyNamed('receivedAt'),
+            onToolEvent: anyNamed('onToolEvent'),
+            onSteerContinuation: anyNamed('onSteerContinuation'),
+            onThoughtDelta: anyNamed('onThoughtDelta'),
+            onReasoningDelta: anyNamed('onReasoningDelta'),
+          ),
+        ).thenAnswer((_) => Stream.value('done'));
+
+        // The Send classifies idle, then yields in workspace resolution.
+        final send = orchestrator.handleEvent(
+          GatewayEvent(
+            sessionId: 'session-compact-queue',
+            platformId: 'test-platform',
+            message: Message(role: MessageRole.user, content: 'Races compact'),
+            turnRequest: AgentTurnRequest(
+              sessionId: 'session-compact-queue',
+              message: 'Races compact',
+              requestId: 'send-races-compact',
+              workspaceId: 'ws-late',
+            ),
+          ),
+        );
+        await workspace.entered.future;
+
+        // /compact reserves while the Send has not acquired the chain yet.
+        final pendingCompact = orchestrator.handleCompactCommand(
+          sessionId: 'session-compact-queue',
+          requestId: 'compact-races-send',
+        );
+        await gatedRuntime.entered.future;
+
+        workspace.release.complete();
+        await send;
+
+        expect(
+          orchestrator.getQueuedEvents('session-compact-queue').length,
+          1,
+          reason: 'the Send is queued behind the manual owner',
+        );
+        expect(orchestrator.isSessionBusy('session-compact-queue'), isFalse);
+        verifyNever(
+          mockAgentRunner.streamMessage(
+            any,
+            runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
+            providerId: anyNamed('providerId'),
+            model: anyNamed('model'),
+            thinkingMode: anyNamed('thinkingMode'),
+            receivedAt: anyNamed('receivedAt'),
+            onToolEvent: anyNamed('onToolEvent'),
+            onSteerContinuation: anyNamed('onSteerContinuation'),
+            onThoughtDelta: anyNamed('onThoughtDelta'),
+            onReasoningDelta: anyNamed('onReasoningDelta'),
+          ),
+        );
+
+        gatedRuntime.release.complete();
+        await pendingCompact;
+      },
+    );
+
+    group('settlement under failure', () {
+      setUp(() {
+        final sessions = SessionDB.fromState(state);
+        final now = DateTime.utc(2026, 8, 29);
+        sessions.saveSession(
+          SessionState(
+            sessionId: 'session-compact-queue',
+            model: 'gpt-4o',
+            createdAt: now,
+            updatedAt: now,
+            lastUserMessageAt: now,
+          ),
+        );
+        sessions.replaceMessages('session-compact-queue', [
+          Message(role: MessageRole.user, content: 'goal: compact me'),
+          for (var i = 0; i < 100; i++)
+            Message(role: MessageRole.user, content: 'filler $i ${'x' * 2000}'),
+        ]);
+        getIt.registerSingleton<ModelProjectionBuilder>(
+          ModelProjectionBuilder(sessions: sessions, boundaries: boundaries),
+        );
+        getIt.registerSingleton<SessionHistoryRevisionRepository>(
+          SessionHistoryRevisionRepository(state),
+        );
+        getIt.registerSingleton<SessionProjectionRevisionRepository>(
+          SessionProjectionRevisionRepository(state),
+        );
+        getIt.registerSingleton<AgentRuntimeService>(
+          _TestRuntimeService(
+            Config(),
+            ProviderInstanceRepository.fromDatabase(state.db),
+          ),
+        );
+        when(
+          mockAgentRunner.prepareCompactionProviderSeed(
+            runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
+          ),
+        ).thenAnswer(
+          (_) async => CompactionProviderSeed(
+            projection: const [],
+            tools: const [],
+            options: const LLMRequestOptions(),
+          ),
+        );
+      });
+
+      test(
+        'a failed cancel write keeps the owner for the Stop retry',
+        () async {
+          final summary = _GatedSummarizer();
+          final coordinator =
+              _coordinatorFor(
+                    boundaries: boundaries,
+                    state: state,
+                    summarizer: summary,
+                    flakyCancel: true,
+                  )
+                  as _FlakyCancelCoordinator;
+          getIt.registerSingleton<CompactionCoordinator>(coordinator);
+
+          final acks = <String>[];
+          final responses = orchestrator.responses.listen((response) {
+            final type = response.message.metadata?['canonical_event_type'];
+            if (type != null) acks.add(type.toString());
+          });
+          addTearDown(responses.cancel);
+
+          final pending = orchestrator.handleCompactCommand(
+            sessionId: 'session-compact-queue',
+            requestId: 'compact-retry-stop',
+          );
+          await gated.entered.future;
+          gated.release.complete();
+          await summary.entered.future;
+          await pending;
+          expect(
+            boundaries.findStartedForSession('session-compact-queue'),
+            isNotNull,
+          );
+
+          await expectLater(
+            orchestrator.requestStop('session-compact-queue'),
+            throwsA(isA<StateError>()),
+          );
+          await pump();
+
+          expect(
+            orchestrator.isSessionCompacting('session-compact-queue'),
+            isTrue,
+            reason: 'a failed cancel write keeps the exact owner mapped',
+          );
+          expect(
+            boundaries.findStartedForSession('session-compact-queue'),
+            isNotNull,
+          );
+          expect(acks, isNot(contains('stopped')));
+
+          await orchestrator.requestStop('session-compact-queue');
+
+          expect(
+            orchestrator.isSessionCompacting('session-compact-queue'),
+            isFalse,
+          );
+          expect(
+            boundaries.findStartedForSession('session-compact-queue'),
+            isNull,
+          );
+          expect(acks.where((type) => type == 'stopped').length, 1);
+
+          summary.release.complete();
+          await pump();
+
+          expect(
+            acks.where((type) => type == 'stopped').length,
+            1,
+            reason: 'the late provider finally settles nothing again',
+          );
+          expect(coordinator.cancelCalls, 2);
+        },
+      );
+
+      test(
+        'Stop settles the exact owner once and the late finally is a no-op',
+        () async {
+          final summary = _GatedSummarizer();
+          getIt.registerSingleton<CompactionCoordinator>(
+            _coordinatorFor(
+              boundaries: boundaries,
+              state: state,
+              summarizer: summary,
+            ),
+          );
+          final observed = _ObservedRuntimeStateRepository(state);
+          getIt.registerSingleton<PersistedRuntimeStateRepository>(observed);
+
+          final pending = orchestrator.handleCompactCommand(
+            sessionId: 'session-compact-queue',
+            requestId: 'compact-settle-once',
+          );
+          await gated.entered.future;
+          gated.release.complete();
+          await summary.entered.future;
+          await pending;
+          final afterClaim = observed.observed.recomputes;
+
+          await orchestrator.requestStop('session-compact-queue');
+
+          expect(observed.observed.recomputes, afterClaim + 1);
+          expect(
+            orchestrator.isSessionCompacting('session-compact-queue'),
+            isFalse,
+          );
+
+          summary.release.complete();
+          await pump();
+
+          expect(
+            observed.observed.recomputes,
+            afterClaim + 1,
+            reason: 'the late provider finally finds no exact owner',
+          );
+          expect(
+            boundaries.findStartedForSession('session-compact-queue'),
+            isNull,
+          );
+        },
+      );
+
+      test(
+        'a projection throw on release still drains the queued Send once',
+        () async {
+          final summary = _GatedSummarizer();
+          getIt.registerSingleton<CompactionCoordinator>(
+            _coordinatorFor(
+              boundaries: boundaries,
+              state: state,
+              summarizer: summary,
+            ),
+          );
+          final observed = _ObservedRuntimeStateRepository(
+            state,
+            throwOnCall: 2,
+          );
+          getIt.registerSingleton<PersistedRuntimeStateRepository>(observed);
+
+          var sends = 0;
+          when(
+            mockAgentRunner.streamMessage(
+              any,
+              runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
+              providerId: anyNamed('providerId'),
+              model: anyNamed('model'),
+              thinkingMode: anyNamed('thinkingMode'),
+              receivedAt: anyNamed('receivedAt'),
+              onToolEvent: anyNamed('onToolEvent'),
+              onSteerContinuation: anyNamed('onSteerContinuation'),
+              onThoughtDelta: anyNamed('onThoughtDelta'),
+              onReasoningDelta: anyNamed('onReasoningDelta'),
+            ),
+          ).thenAnswer((_) {
+            sends += 1;
+            return Stream.value('done');
+          });
+
+          final pending = orchestrator.handleCompactCommand(
+            sessionId: 'session-compact-queue',
+            requestId: 'compact-release-throw',
+          );
+          await gated.entered.future;
+          gated.release.complete();
+          await summary.entered.future;
+          await pending;
+
+          await orchestrator.handleEvent(
+            GatewayEvent(
+              sessionId: 'session-compact-queue',
+              platformId: 'test-platform',
+              message: Message(role: MessageRole.user, content: 'Behind owner'),
+              turnRequest: AgentTurnRequest(
+                sessionId: 'session-compact-queue',
+                message: 'Behind owner',
+                requestId: 'send-during-release',
+              ),
+            ),
+          );
+          expect(
+            orchestrator.getQueuedEvents('session-compact-queue').length,
+            1,
+          );
+          expect(sends, 0);
+
+          summary.release.complete();
+          await pump();
+
+          expect(
+            sends,
+            1,
+            reason: 'the finally drain survives the projection throw',
+          );
+          expect(
+            orchestrator.getQueuedEvents('session-compact-queue'),
+            isEmpty,
+          );
+          expect(observed.observed.recomputes, 2);
+        },
+      );
+    });
   });
+}
+
+CompactionCoordinator _coordinatorFor({
+  required CompactionBoundaryRepository boundaries,
+  required AgentStateDatabase state,
+  required CompactionSummarizer summarizer,
+  bool flakyCancel = false,
+}) {
+  final engine = ContextCompactionEngine(summarizer: summarizer);
+  final activation = CompactionActivationService(
+    boundaries: boundaries,
+    projectionRevisions: SessionProjectionRevisionRepository(state),
+  );
+  final projectionBuilder = ModelProjectionBuilder(
+    sessions: SessionDB.fromState(state),
+    boundaries: boundaries,
+  );
+  if (flakyCancel) {
+    return _FlakyCancelCoordinator(
+      engine: engine,
+      boundaries: boundaries,
+      activation: activation,
+      projectionBuilder: projectionBuilder,
+    );
+  }
+  return CompactionCoordinator(
+    engine: engine,
+    boundaries: boundaries,
+    activation: activation,
+    projectionBuilder: projectionBuilder,
+  );
+}
+
+class _GatedSummarizer implements CompactionSummarizer {
+  final entered = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<String> summarize({required String prompt}) async {
+    entered.complete();
+    await release.future;
+    return 'synthetic summary';
+  }
+}
+
+class _FlakyCancelCoordinator extends CompactionCoordinator {
+  _FlakyCancelCoordinator({
+    required super.engine,
+    required super.boundaries,
+    required super.activation,
+    required super.projectionBuilder,
+  });
+
+  int cancelCalls = 0;
+
+  @override
+  void cancelClaimed(String compactionId) {
+    cancelCalls += 1;
+    if (cancelCalls == 1) {
+      throw StateError('synthetic cancel failure');
+    }
+    super.cancelClaimed(compactionId);
+  }
+}
+
+class _TestRuntimeService extends AgentRuntimeService {
+  _TestRuntimeService(super.config, super.repo);
+
+  @override
+  RouteSignature resolveSignature({String? providerId, String? modelId}) {
+    return const RouteSignature(
+      providerInstanceId: 'provider-1',
+      templateId: 'openai',
+      protocol: 'openai_compatible',
+      normalizedBaseUrl: 'https://api.example.com/v1',
+      modelId: 'gpt-4o',
+      configRevision: 1,
+      credentialRevision: 1,
+    );
+  }
+}
+
+class _ObservedExecutionState extends SessionExecutionStateCoordinator {
+  _ObservedExecutionState({
+    required this.database,
+    required super.state,
+    required super.workItems,
+    required super.snapshots,
+    this.throwOnCall,
+  });
+
+  final AgentStateDatabase database;
+  final int? throwOnCall;
+  int recomputes = 0;
+
+  @override
+  SessionExecutionSnapshotChange recompute(String sessionId) {
+    recomputes += 1;
+    if (recomputes == throwOnCall) {
+      throw StateError('synthetic projection failure');
+    }
+    return super.recompute(sessionId);
+  }
+}
+
+class _ObservedRuntimeStateRepository extends PersistedRuntimeStateRepository {
+  _ObservedRuntimeStateRepository(AgentStateDatabase state, {int? throwOnCall})
+    : this._(
+        _ObservedExecutionState(
+          database: state,
+          state: state,
+          workItems: SessionWorkItemRepository(state),
+          snapshots: SessionExecutionSnapshotRepository(state),
+          throwOnCall: throwOnCall,
+        ),
+      );
+
+  _ObservedRuntimeStateRepository._(this.observed)
+    : super.fromState(observed.database);
+
+  final _ObservedExecutionState observed;
+
+  @override
+  SessionExecutionStateCoordinator get executionState => observed;
+}
+
+class _GatedWorkspaceService extends LocalWorkspaceRuntimeService {
+  _GatedWorkspaceService()
+    : super(
+        sanadHomePath: '/tmp/sanad-compaction-queue-test',
+        currentWorkingDirectory: '/tmp/sanad-compaction-queue-test',
+      );
+
+  final entered = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<Map<String, dynamic>?> describeWorkspace(
+    String workspaceIdOrPath,
+  ) async {
+    entered.complete();
+    await release.future;
+    return null;
+  }
 }
 
 class _GatedRuntimeOrchestrator extends LocalRuntimeOrchestrator {

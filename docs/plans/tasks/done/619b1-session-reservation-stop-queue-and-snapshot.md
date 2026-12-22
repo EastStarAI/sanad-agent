@@ -1,7 +1,7 @@
 ---
 title: "619b1: Session reservation-only admission chain, Stop, queue capture and snapshot authority"
 status: "done"
-current_gate: "G5 complete"
+current_gate: "G5 complete (round 5 review rework closed)"
 remaining_estimate: "0%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
@@ -308,6 +308,45 @@ the expected reason before implementing.
 - [x] Committed on the task branch, merged into the plan branch after review; no
       runtime restarted or switched (live acceptance is 619d).
 - [x] This file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
+
+## Round 5 review rework
+
+Four review blockers reopened G2, G3 and G4 (Red and Green) and the G5
+verification. All four are re-closed, each with a test observed red before its
+fix:
+
+- Stop during an admitted summary: the exact owner stays mapped until its row
+  is terminal; `SessionStopCoordinator` commits the started-row cancellation
+  (`CompactionCoordinator.cancelClaimed`) before the acknowledgement and the
+  drain. A terminal committed first is kept and not emitted again.
+- Send against `/compact`: the serialized immediate Send decision rechecks the
+  manual owner, so a Send that classified idle earlier is queued. The one order
+  and the duplicate check are unchanged.
+- Only a claimed reservation is projected as running; release always
+  recomputes to queued or idle.
+- An exception after the durable claim is inside the coordinator's protected
+  region, so the row is settled and the exact owner is still released.
+
+No public shape changed: `ManualCompactionReservation`, the owner map and
+`requestStop` are untouched. Production delta: 49 net lines (ceiling 60).
+
+## Round 6 review rework
+
+Round 6 applies the critic's sections 2 and 4 to `bacb06c3`:
+
+- **One settlement point.** `SessionCompactAdmission._release` becomes
+  `settleOwner(reservation, {drain})`: it matches the exact owner, clears both
+  the owner map and the claimed id, settles once, projects, and drains in a
+  `finally` only when the settlement won. The admission calls it with
+  `drain: true`; a projection throw can no longer strand queued Sends.
+- **Stop retry (B1/B2).** Stop calls `requestStop()` for its synchronous
+  invalidation but no longer gates settlement on its result: for a mapped owner
+  it commits the started-row cancellation and then settles through the one
+  settlement point (an internal `settleManualOwner` callback). A failed cancel
+  write therefore leaves the owner for the retry, and the retry still cancels,
+  clears and acknowledges. `requestStopAll` stays with 619b1r.
+- **Zero-line acknowledgement (B3).** The serialized Send acknowledges the
+  queued reply when `enqueue` returns null as well as when it reports queued.
 
 ## Timing
 

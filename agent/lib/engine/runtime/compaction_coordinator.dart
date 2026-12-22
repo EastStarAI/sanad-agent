@@ -311,10 +311,11 @@ class CompactionCoordinator {
       ),
     );
     // The row is durable: the reply can name it before any summary I/O.
-    onClaimed?.call();
-
     CompactionCandidate candidate;
     try {
+      // Inside the protected region: a throwing projection must still settle
+      // the claimed row instead of stranding it as `started`.
+      onClaimed?.call();
       final built = await _engine.buildCandidate(
         engineRequest,
         force: force,
@@ -459,6 +460,15 @@ class CompactionCoordinator {
       ),
     );
     return CompactionOutcome.completed(candidate: candidate);
+  }
+
+  /// Cancels the claimed manual operation from its committed row; the one
+  /// cancelled terminal is emitted only when this call committed the write.
+  void cancelClaimed(String compactionId) {
+    _finalizeCancelled(
+      compactionId: compactionId,
+      trigger: CompactionTrigger.manual,
+    );
   }
 
   /// The model's declared output reservation from cached provider metadata,

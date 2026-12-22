@@ -62,13 +62,15 @@ class SessionSteerAdmissionCoordinator {
   void admit({
     required GatewayEvent event,
     required ActiveRun activeRun,
-    required String requestId,
+    required String? requestId,
     required String text,
     required List<String> attachmentIds,
     required bool isQueuePromotion,
-    required String commandRequestId,
+    required String? commandRequestId,
     required SessionManager sessionManager,
   }) {
+    if (requestId == null) return;
+    if (text.isEmpty && attachmentIds.isEmpty) return;
     final receivedAt = DateTime.now().toUtc();
     final store = _persistedState();
     var pending = store?.pendingInputs.find(event.sessionId, requestId);
@@ -94,7 +96,7 @@ class SessionSteerAdmissionCoordinator {
           sessionId: event.sessionId,
           type: 'session.queued_message_steer_result',
           targetRequestId: requestId,
-          commandRequestId: commandRequestId,
+          commandRequestId: commandRequestId ?? requestId,
           outcome: SessionCommandOutcomePublisher.wireName(
             promoted.outcome.name,
           ),
@@ -192,7 +194,7 @@ class SessionSteerAdmissionCoordinator {
         sessionId: event.sessionId,
         type: 'session.queued_message_steer_result',
         targetRequestId: requestId,
-        commandRequestId: commandRequestId,
+        commandRequestId: commandRequestId ?? requestId,
         outcome: 'promoted',
       );
     }
@@ -213,11 +215,17 @@ class SessionSteerAdmissionCoordinator {
     required AgentTurnRequest turnRequest,
     required ManualCompactionReservation? owner,
     required RuntimeNotice? notice,
-    required bool queuePromotion,
   }) {
+    final commandRequestId =
+        (event.metadata['payload'] as Map?)?['command_request_id']
+            ?.toString()
+            .trim();
+    final queuePromotion =
+        commandRequestId != null && commandRequestId.isNotEmpty;
     if (owner == null ||
         !owner.isClaimable ||
         queuePromotion ||
+        event.type != 'steer' ||
         turnRequest.deliveryIntent != MessageDeliveryIntent.auto) {
       return false;
     }
