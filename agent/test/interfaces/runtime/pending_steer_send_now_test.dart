@@ -453,6 +453,7 @@ class _SendNowRuntimeService extends AgentRuntimeService {
     String? runId,
     String? workItemId,
     int? generation,
+    String? compactionId,
   }) => turnAdapter;
 }
 

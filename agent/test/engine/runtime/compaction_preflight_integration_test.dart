@@ -118,6 +118,7 @@ class _FakeRuntimeService extends AgentRuntimeService {
     String? runId,
     String? workItemId,
     int? generation,
+    String? compactionId,
   }) =>
       turnAdapter ??
       super.adapterForTurn(
@@ -127,6 +128,7 @@ class _FakeRuntimeService extends AgentRuntimeService {
         runId: runId,
         workItemId: workItemId,
         generation: generation,
+        compactionId: compactionId,
       );
 }
 

@@ -212,8 +212,14 @@ class AgentRuntimeService {
   ///
   /// The turn owner is the identity the caller already holds for this turn
   /// ([workItemId], [runId], [generation]). Without it the request still waits
-  /// on the same limiter but never parks, wakes, or claims a turn; a standalone
-  /// compaction passes only [runId] and is attributed to that compaction.
+  /// on the same limiter but never parks, wakes, or claims a turn.
+  ///
+  /// [compactionId] marks the one caller that is a standalone compaction: its
+  /// reservation id owns the wait, its notice is attributed to that
+  /// reservation and is not persisted, and its cancellation is the
+  /// reservation scope alone. It is never inferred from a partial turn owner,
+  /// so a run-scoped wait that is not a compaction keeps the session's stop
+  /// token.
   ///
   /// When no rate limiter or recovery service is configured (e.g. isolated
   /// unit tests), this returns the raw cached adapter unchanged.
@@ -224,6 +230,7 @@ class AgentRuntimeService {
     String? runId,
     String? workItemId,
     int? generation,
+    String? compactionId,
   }) {
     final inner = adapterFor(signature);
     final limiter = _rateLimiter;
@@ -239,9 +246,6 @@ class AgentRuntimeService {
       ),
       _ => null,
     };
-    // A standalone compaction owns no work item: its reservation id owns the
-    // wait, never a turn's request or run identity.
-    final compactionId = owner == null && workItemId == null ? runId : null;
     // Resolve the instance to read its configured rate limit. The wrapper is
     // retained even at RPM 0: a durable provider usage-window hold is enforced
     // at admission regardless of local throughput, and the no-hold unlimited
