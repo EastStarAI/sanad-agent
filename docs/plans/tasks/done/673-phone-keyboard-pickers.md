@@ -31,7 +31,7 @@ On Android and iOS, opening the thinking-level menu, the model picker, or the at
 
 - Failed-turn picker: `turn_replay_actions.dart:287` keeps `requestFocus: !AppPlatform.isMobile`.
 - Remote workspace browser: `workspace_picker_helper.dart:120` keeps `requestFocus: !AppPlatform.isMobile`.
-- Pushed routes over the conversation (a settings/other page, a dialog from a message, an app bar popup menu) still restore the composer IME on return; one rule would need a navigator observer, which does not exist yet.
+- Pushed routes over the conversation (a settings/other page, a dialog from a message, an app bar popup menu) can restore the composer IME on return when the field was still focused before the push. This is Flutter's default focus restore and the same as before this task; if one of them bothers users, call the dismissal helper before that push (no navigator observer needed).
 
 ## Gates
 
@@ -74,7 +74,7 @@ Red run: `sanad-dev test test/widget/composer_tap_outside_focus_test.dart test/w
 
 - [x] `fvm flutter analyze` in `client/` is clean.
 - [x] `sanad-dev test test/widget/composer_tap_outside_focus_test.dart` passes.
-- [ ] Owner's iPhone check (recorded on the card): for the thinking, model, attachment, permission, workspace, agent, full-access, and dictation surfaces - the keyboard hides on open, the surface is not covered, it stays hidden on close, and a field tap restores it; iOS interactive pull still works and Android back closes without restoring.
+- [x] Owner's iPhone check (recorded on the card; both rounds passed 12-22, Android not checked on a device): for the thinking, model, attachment, permission, workspace, agent, full-access, and dictation surfaces - the keyboard hides on open, the surface is not covered, it stays hidden on close, and a field tap restores it; iOS interactive pull still works and Android back closes without restoring.
 
 Green run: same command - 43 passed, exit 0, 10.8 s (10.0 s after merging `main`), log `1797902594472-74803-e4465.log`. Analyzer: No issues found.
 
@@ -97,7 +97,7 @@ Known framework limit: with a one-frame inset jump (old Android) the popup keeps
 - [x] Red first in `home_keyboard_dismiss_wiring_test.dart`: with the composer field focused and the IME inset up, opening the drawer by its button or by an edge swipe and closing it restored the field focus (2 failures, `Expected: false Actual: true`).
 - [x] `dismissComposerKeyboardForDrawer()` in `composer_helpers.dart`: mobile-only `primaryFocus?.unfocus()`, intentionally without the inset gate because a swipe takes focus at drag start and the IME may already be hiding; called once from `HomeShellScaffold`'s `Scaffold.onDrawerChanged`, which the framework fires for the button and the swipe.
 - [x] Green: same file - 9 passed. The existing desktop no-op test also asserts the drawer helper's gate.
-- Audit of the other exits (throwaway probe, deleted): returning from a pushed page, closing a dialog opened from a message, and closing an app bar popup menu all restore the composer IME. They are pushed routes, so one rule for them needs a navigator observer that does not exist yet - listed as a follow-up instead of building it here.
+- Audit of the other exits (throwaway probe, deleted): returning from a pushed page, closing a dialog opened from a message, and closing an app bar popup menu all restore the composer IME. The review found this is Flutter's default and unchanged by this task; a confirmed entry point only needs the helper before its push - listed as a follow-up.
 
 Runs after merging `main` at `bf0db332`: analyzer clean; `home_keyboard_dismiss_wiring_test.dart` + `composer_tap_outside_focus_test.dart` - 42 passed, exit 0, 9.6 s (`1797908473716-85021-950ee.log`; 20.3 s before the merge, `1797908225824-57765-b1d91.log`); client guards - 24 passed, exit 0, 9.2 s (`1797908491517-85465-df7e3.log`).
 
@@ -117,14 +117,19 @@ Runs after merging `main` at `bf0db332`: analyzer clean; `home_keyboard_dismiss_
 - [x] No change outside the brief surfaces (the three named plus the owner's 12-22 steer set); any adjacent finding is a one-line follow-up.
 - [x] `client/AGENTS.md`-owned docs updated as in G4 (code and docs in the same change).
 - [x] Desktop parity tests unchanged and green; no mobile gate removed.
-- [ ] Owner's iPhone check recorded on the card.
-- [ ] Task file moved from `docs/plans/tasks/` to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+- [x] Owner's iPhone check recorded on the card.
+- [x] Task file moved from `docs/plans/tasks/` to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
 
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| study | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 11.7 | 0.0 | - | route terminal-only |
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 99.8 | 26.7 | rework round | 3 attempts; route terminal-only; rework round 26.7m |
+| reviewer r1 [review-64-phone-keyboard] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 8.6 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-64-phone-keyboard-r2] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 4.0 | 0.0 | - | route terminal-only |
+| reviewer r2 [review-64-phone-keyboard-r2] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 4.5 | 35.9 | rework round | route terminal-only |
 
 Roles with no seat in this task: browser, issue writer (out of scope).
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 120m vs 145m wall; lines 140 vs 745; weight 3 vs -; review rounds 3
