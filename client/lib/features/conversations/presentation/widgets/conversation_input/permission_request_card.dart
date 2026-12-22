@@ -36,12 +36,18 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
   void initState() {
     super.initState();
     if (!AppPlatform.isMobile) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          _focusNode.requestFocus();
-        }
-      });
+      _requestFocusIfIdle();
     }
+  }
+
+  /// Desktop number keys approve a request, so only take focus when no other
+  /// widget owns it; a pinned card must never steal focus from the composer.
+  void _requestFocusIfIdle() {
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary != null && primary != FocusManager.instance.rootScope && primary.context != null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusNode.requestFocus();
+    });
   }
 
   @override
@@ -53,7 +59,7 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
         _denyCommentController.clear();
       });
       if (!AppPlatform.isMobile) {
-        _focusNode.requestFocus();
+        _requestFocusIfIdle();
       }
     }
   }

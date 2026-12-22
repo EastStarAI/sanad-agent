@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_suspended_request.dart';
@@ -248,6 +249,52 @@ void main() {
       expect(sent, ['hello $kind']);
     });
   }
+
+  testWidgets('a card arriving while the composer is focused neither steals focus nor approves on a typed digit', (
+    tester,
+  ) async {
+    await pumpView(tester, initialMessages: sampleMessages);
+    final chatField = find.byKey(const Key('chat_input'));
+    await tester.tap(chatField);
+    await tester.pump();
+    await tester.enterText(chatField, 'still typing');
+    await tester.pump();
+    final chatFocus = FocusManager.instance.primaryFocus;
+    expect(chatFocus, isNotNull);
+
+    final request = permissionRequest(id: 'perm-late');
+    sessionMessagesCubit.emitState(
+      SessionMessagesState(
+        activeSessionId: 'session-1',
+        messages: sampleMessages,
+        nextMessageProviderId: 'p1',
+        nextMessageModel: 'm1',
+        pendingSuspendedRequest: request,
+        pendingSuspendedRequests: [request],
+      ),
+    );
+    await tester.pump();
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(find.byKey(const ValueKey('pinned_card:perm-late')), findsOneWidget);
+    expect(FocusManager.instance.primaryFocus, same(chatFocus), reason: 'a new card must not steal focus while typing');
+    await tester.sendKeyEvent(LogicalKeyboardKey.digit1);
+    await tester.pump();
+    expect(conversationRepository.permissionResponses, isEmpty, reason: 'typing 1 in the composer must never approve');
+  });
+
+  testWidgets('announces pinned cards through a live region', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await pumpView(tester, initialMessages: sampleMessages, pending: [permissionRequest(id: 'perm-1')]);
+
+    final data = tester
+        .getSemantics(find.byKey(const Key('pinned_interactive_cards_live_region')))
+        .getSemanticsData();
+    expect(data.flagsCollection.isLiveRegion, isTrue);
+    expect(data.label, contains('Allow Sanad to run this command?'));
+    semantics.dispose();
+  });
 
   testWidgets('renders two cards in request order and closing one updates its row outcome', (tester) async {
     final oldReq = permissionRequest(id: 'perm-old', createdAt: DateTime.utc(2026, 12, 22, 10, 1));

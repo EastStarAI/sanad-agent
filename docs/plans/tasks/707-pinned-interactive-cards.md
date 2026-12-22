@@ -25,7 +25,7 @@ Keep the composer visible and usable while question, permission, and secret card
 - Remove the composer replacement, chip hiding (keeping `ComposerPermissionGate.shouldShow` unchanged for the permission-mode picker), and send blocking so typing while a card waits follows today's busy-session path.
 - Add `PinnedInteractiveCards` above `ConversationInputPanel` inside `BrainActivityView`'s bottom `Positioned` slot, height-bounded from viewport `LayoutBuilder` so tall cards scroll while the composer stays usable on a phone with the keyboard open.
 - Update `BrainActivityView`'s `waitingIndicator` selector to match any pending request tool name instead of only the first.
-- Keep `ClarifyingQuestionCard`, `PermissionRequestCard`, and `SecretRequestCard` unchanged (texts, buttons, keyboard shortcuts, accessibility).
+- Keep `ClarifyingQuestionCard`, `PermissionRequestCard`, and `SecretRequestCard` texts, buttons, and keyboard shortcuts unchanged; they take desktop focus only when no other widget owns it so a new card never steals focus from the composer, and the pinned tray is a live region so a new card is announced.
 - Leave the Agent untouched; ceiling 160 net production lines.
 
 ## Gates
