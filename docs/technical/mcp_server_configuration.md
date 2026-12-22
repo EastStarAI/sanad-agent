@@ -504,11 +504,15 @@ connector truth of its own:
   the previously listed tools and their enable state; the switches stay disabled until a read
   succeeds again, so an unverifiable server cannot change what the user believes is enabled. Daemon
   error text is mapped to localized copy and never rendered verbatim.
-- **Icons resolve locally.** A connector mark is a bundled glyph keyed by the real catalog entry id,
-  then a declared icon name from a fixed allowlist, then the entry's first letter. Every shipped
-  catalog id has an intended mapping, so the first-letter fallback is reserved for an unknown or true
-  custom server. No favicon or remote image is ever requested for a connector, because an endpoint
-  can name a private host.
+- **Icons resolve locally.** A connector mark is a bundled colored brand asset (SVG or PNG) keyed
+  by the real catalog entry id; a declared icon name from a fixed allowlist and the entry's first
+  letter stay as fallbacks for an unknown or true custom server. No favicon or remote image is ever
+  requested for a connector at runtime, because an endpoint can name a private host. A mark is
+  painted on a tile chosen from its own colors: the theme surface when it reads there, otherwise
+  the near-white `#F7F7F7` plate for dark or saturated marks, or the neutral `#252525` for light
+  ones. `client/test/features/mcp/connector_brand_icon_test.dart` recomputes that table from the
+  shipped assets for every bundled id, so a new or recolored mark cannot regress to an unreadable
+  tile.
 - **Custom servers stay available.** Custom servers appear beside catalog connectors in the unified
   list with their source badge. **Add custom server** opens the typed add form; **Manage custom
   servers** opens the management screen with import with preview, export, and one-server Advanced

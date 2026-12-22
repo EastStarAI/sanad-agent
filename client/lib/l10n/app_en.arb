@@ -361,6 +361,22 @@
   "mcpDisabled": "Disabled",
   "mcpEnable": "Enable",
   "mcpDisable": "Disable",
+  "mcpEnableNamed": "Enable {name}",
+  "@mcpEnableNamed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "mcpDisableNamed": "Disable {name}",
+  "@mcpDisableNamed": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
   "mcpExpand": "Expand",
   "mcpCollapse": "Collapse",
   "mcpEdit": "Edit",
@@ -573,6 +589,44 @@
       }
     }
   },
+  "connectorCardSemantics": "{name}, {state}",
+  "@connectorCardSemantics": {
+    "placeholders": {
+      "name": {
+        "type": "String"
+      },
+      "state": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsCategoryAll": "All categories",
+  "connectorsCategoryFilter": "Filter by category",
+  "connectorsCategoryEmpty": "No connectors match the “{category}” category.",
+  "@connectorsCategoryEmpty": {
+    "placeholders": {
+      "category": {
+        "type": "String"
+      }
+    }
+  },
+  "connectorsCategoryMailCalendar": "Mail and calendar",
+  "connectorsCategoryMailCalendarDescription": "Read mail and manage calendars.",
+  "connectorsCategoryDocumentation": "Documentation",
+  "connectorsCategoryDocumentationDescription": "Search docs and knowledge bases.",
+  "connectorsCategoryChat": "Chat",
+  "connectorsCategoryChatDescription": "Send and read team messages.",
+  "connectorsCategoryProjectManagement": "Project management",
+  "connectorsCategoryProjectManagementDescription": "Track issues, projects, and tasks.",
+  "connectorsCategoryDeveloperTools": "Developer tools",
+  "connectorsCategoryDeveloperToolsDescription": "Work with code, repositories, and builds.",
+  "connectorsCategoryObservability": "Observability",
+  "connectorsCategoryObservabilityDescription": "Inspect logs, metrics, and incidents.",
+  "connectorsCategoryData": "Data",
+  "connectorsCategoryDataDescription": "Query databases and data warehouses.",
+  "connectorsCategoryOther": "Other",
+  "connectorsCategoryOtherDescription": "Connectors without a declared category.",
+  "connectorsCategoryCustomDescription": "Servers you added yourself.",
   "connectorsAddCustomServer": "Add custom server",
   "connectorsManageServers": "Manage custom servers",
   "connectorsReconnect": "Reconnect",
@@ -2734,5 +2788,6 @@
   "trayStartAgent": "Start Agent",
   "trayClientCliEnabled": "Client CLI: Enabled",
   "trayClientCliDisabled": "Client CLI: Disabled",
-  "trayQuit": "Quit"
+  "trayQuit": "Quit",
+  "createWorkspace": "Create workspace"
 }

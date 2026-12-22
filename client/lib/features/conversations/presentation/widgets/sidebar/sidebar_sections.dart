@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:material_symbols_icons/symbols.dart';
+import 'package:sanad_client/core/navigation/device_product_surface.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
@@ -70,6 +71,7 @@ class SidebarWorkspacesSection extends StatelessWidget {
               ),
               IconButton(
                 key: const Key('sidebar_create_workspace_btn'),
+                tooltip: AppLocalizations.of(context)!.createWorkspace,
                 icon: Icon(
                   Icons.create_new_folder_outlined,
                   size: 16,
@@ -345,39 +347,104 @@ class SidebarSchedulesRow extends StatelessWidget {
   const SidebarSchedulesRow({super.key, required this.onOpen});
 
   @override
+  Widget build(BuildContext context) => SidebarProductRow(
+    rowKey: const Key('schedules_sidebar_row'),
+    icon: Symbols.calendar_month,
+    label: AppLocalizations.of(context)!.schedules,
+    selected:
+        DeviceProductSurfaceScope.of(context) == DeviceProductSurface.schedules,
+    onTap: onOpen,
+  );
+}
+
+/// The `Capabilities` row of the device sidebar.
+///
+/// It opens the same capabilities page Settings hosts, inside the main pane and
+/// on its Connectors tab, so the page has one entry in the device chrome
+/// instead of a second navigation tile in Settings.
+class SidebarCapabilitiesRow extends StatelessWidget {
+  final VoidCallback onOpen;
+
+  const SidebarCapabilitiesRow({super.key, required this.onOpen});
+
+  @override
+  Widget build(BuildContext context) => SidebarProductRow(
+    rowKey: const Key('capabilities_sidebar_row'),
+    icon: Symbols.extension,
+    label: AppLocalizations.of(context)!.capabilities,
+    selected: DeviceProductSurfaceScope.of(context) ==
+        DeviceProductSurface.capabilities,
+    onTap: onOpen,
+  );
+}
+
+/// One product navigation row of the sidebar.
+///
+/// Schedule and Capabilities share this exact design so the fixed top section
+/// reads as one group instead of two one-off buttons.
+class SidebarProductRow extends StatelessWidget {
+  final Key rowKey;
+  final IconData icon;
+  final String label;
+
+  /// Whether this product surface owns the main pane right now.
+  final bool selected;
+
+  final VoidCallback onTap;
+
+  const SidebarProductRow({
+    super.key,
+    required this.rowKey,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    this.selected = false,
+  });
+
+  @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 0, vertical: 0),
-      child: Material(
-        key: const Key('schedules_sidebar_row'),
-        color: Colors.transparent,
-        borderRadius: BorderRadius.circular(6),
-        clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onOpen,
-          hoverColor: theme.colorScheme.surfaceContainer.withValues(alpha: 0.8),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
-            child: Row(
-              children: [
-                Icon(
-                  Symbols.calendar_month,
-                  size: 16,
-                  color: theme.colorScheme.onSurface.withValues(alpha: 0.5),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    AppLocalizations.of(context)!.schedules,
-                    style: TextStyle(
-                      color: theme.colorScheme.onSurface,
-                      fontSize: 12,
-                      fontWeight: FontWeight.w500,
+      child: Semantics(
+        button: true,
+        selected: selected,
+        child: Material(
+          key: rowKey,
+          color: selected
+              ? theme.colorScheme.surfaceContainer
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(6),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            hoverColor: theme.colorScheme.surfaceContainer.withValues(alpha: 0.8),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+              child: Row(
+                children: [
+                  Icon(
+                    icon,
+                    size: 16,
+                    color: selected
+                        ? theme.colorScheme.onSurface
+                        : theme.colorScheme.onSurface.withValues(alpha: 0.5),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      label,
+                      style: TextStyle(
+                        color: theme.colorScheme.onSurface,
+                        fontSize: 12,
+                        fontWeight: selected
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                      ),
                     ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),

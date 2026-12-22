@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:sanad_client/core/di/injection.dart';
@@ -8,6 +9,8 @@ import 'package:sanad_client/features/conversations/domain/models/device_workspa
 import 'package:sanad_client/features/devices/data/device_command_client.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
+import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/features/mcp/data/mcp_runtime_client.dart';
 import 'package:sanad_client/features/mcp/domain/models/connector_catalog_models.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_runtime_models.dart';
@@ -15,6 +18,7 @@ import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
 import 'package:sanad_client/features/settings/data/device_settings_client.dart';
 import 'package:sanad_client/features/settings/data/device_skills_client.dart';
 import 'package:sanad_client/features/settings/data/tool_groups_client.dart';
+import 'package:sanad_client/features/settings/presentation/screens/capabilities_route_surface.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_navigation.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/capabilities_page.dart';
 import 'package:sanad_client/features/settings/presentation/widgets/settings_pages/capabilities_tools_tab.dart';
@@ -23,6 +27,7 @@ import 'package:sanad_client/infrastructure/local_tools/workspace_tool_runtime_c
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:toastification/toastification.dart';
 
+import '../../helpers/fake_device_repository.dart';
 import '../../mocks/mock_socket_service.dart';
 
 /// Task 546d/546f — one capabilities page with Skills, Connectors, and Tools,
@@ -86,7 +91,7 @@ void main() {
       expect(resolveCapabilityTab(section: 'connectors'), CapabilityTab.connectors);
       expect(resolveCapabilityTab(section: 'skills'), CapabilityTab.skills);
       expect(resolveCapabilityTab(section: 'tools'), CapabilityTab.tools);
-      expect(resolveCapabilityTab(section: 'capabilities'), CapabilityTab.skills);
+      expect(resolveCapabilityTab(section: 'capabilities'), CapabilityTab.connectors);
       expect(
         resolveCapabilityTab(section: 'capabilities', tab: 'tools'),
         CapabilityTab.tools,
@@ -104,7 +109,7 @@ void main() {
   });
 
   group('device navigation', () {
-    testWidgets('holds exactly one capabilities entry and no removed entry', (tester) async {
+    testWidgets('holds no capabilities entry and no removed entry', (tester) async {
       tester.view.physicalSize = const Size(420, 1600);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);
@@ -131,8 +136,9 @@ void main() {
       );
 
       final l10n = await AppLocalizations.delegate.load(const Locale('en'));
-      expect(find.byKey(const Key('nav_tile_capabilities')), findsOneWidget);
-      expect(find.text(l10n.capabilities), findsOneWidget);
+      // Capabilities moved to the sidebar, so Settings no longer lists it.
+      expect(find.byKey(const Key('nav_tile_capabilities')), findsNothing);
+      expect(find.text(l10n.capabilities), findsNothing);
       expect(find.text(l10n.deviceSettings), findsOneWidget);
       expect(find.text('${device.name} Settings'), findsNothing);
       // The removed destinations keep no navigation entry of their own, so no
@@ -141,8 +147,8 @@ void main() {
       expect(find.byKey(const Key('nav_tile_mcp')), findsNothing);
       expect(find.byKey(const Key('nav_tile_skills')), findsNothing);
 
-      await tester.tap(find.byKey(const Key('nav_tile_capabilities')));
-      expect(selected, [SettingsDestination.capabilities]);
+      await tester.tap(find.byKey(const Key('nav_tile_providers')));
+      expect(selected, [SettingsDestination.providers]);
     });
   });
 
@@ -637,6 +643,57 @@ void main() {
       expect(
         find.byKey(const Key('capabilities_tool_group_connector:demo-server')),
         findsOneWidget,
+      );
+    });
+  });
+  group('capabilities route surface', () {
+    testWidgets('opens on Connectors and leaves a gap under the tab strip', (
+      tester,
+    ) async {
+      final deviceCubit = TestDeviceCubit(
+        socketService: localSocket,
+        agentRepository: FakeDeviceRepository()
+          ..seedAgents([device], activeAgentId: device.id),
+        agentClientRegistry: FakeDeviceClientRegistry(),
+      )..emitState(DeviceActive(activeAgent: device, agents: [device]));
+      addTearDown(deviceCubit.close);
+
+      tester.view.physicalSize = const Size(1200, 1200);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        Provider<McpRuntimeClient>.value(
+          value: mcpClient,
+          child: BlocProvider<DeviceCubit>.value(
+            value: deviceCubit,
+            child: ToastificationWrapper(
+              child: MaterialApp(
+                localizationsDelegates: AppLocalizations.localizationsDelegates,
+                supportedLocales: const [Locale('en'), Locale('ar')],
+                home: Scaffold(
+                  body: CapabilitiesRouteSurface(deviceId: device.id),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await _pumpFrames(tester);
+
+      final tabStrip = find.byKey(const Key('capabilities_tab_strip'));
+      expect(tabStrip, findsOneWidget);
+      expect(
+        tester.widget<TabBar>(tabStrip).controller!.index,
+        CapabilityTab.connectors.index,
+      );
+
+      final search = find.byKey(const Key('connectors_search'));
+      expect(search, findsOneWidget);
+      expect(
+        tester.getTopLeft(search).dy - tester.getBottomLeft(tabStrip).dy,
+        greaterThanOrEqualTo(12),
       );
     });
   });

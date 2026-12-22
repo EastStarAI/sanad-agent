@@ -145,14 +145,12 @@ void main() {
       final l10n = await AppLocalizations.delegate.load(const Locale('en'));
 
       expect(
-        tester
-            .widget<Text>(find.descendant(
-              of: find.byKey(const Key('connectors_state_azure-devops')),
-              matching: find.byType(Text),
-            ))
-            .data,
-        l10n.connectorsStateConnected,
-      );
+  find.descendant(
+    of: find.byKey(const Key('connectors_card_azure-devops')),
+    matching: find.byTooltip(l10n.connectorsStateConnected),
+  ),
+  findsOneWidget,
+);
       expect(
         find.text(l10n.connectorsScopesGranted),
         findsOneWidget,
@@ -281,14 +279,12 @@ void main() {
       expect(client.completeCalls.single.flowId, 'flow-1');
       final l10n = await AppLocalizations.delegate.load(const Locale('en'));
       expect(
-        tester
-            .widget<Text>(find.descendant(
-              of: find.byKey(const Key('connectors_state_azure-devops')),
-              matching: find.byType(Text),
-            ))
-            .data,
-        l10n.connectorsStateConnected,
-      );
+  find.descendant(
+    of: find.byKey(const Key('connectors_card_azure-devops')),
+    matching: find.byTooltip(l10n.connectorsStateConnected),
+  ),
+  findsOneWidget,
+);
     });
   });
 
@@ -338,14 +334,12 @@ void main() {
 
       expect(client.revokedEntries, ['azure-devops']);
       expect(
-        tester
-            .widget<Text>(find.descendant(
-              of: find.byKey(const Key('connectors_state_azure-devops')),
-              matching: find.byType(Text),
-            ))
-            .data,
-        l10n.connectorsStateAuthorizationRequired,
-      );
+  find.descendant(
+    of: find.byKey(const Key('connectors_card_azure-devops')),
+    matching: find.byTooltip(l10n.connectorsStateAuthorizationRequired),
+  ),
+  findsOneWidget,
+);
       // The entry still exists: its card is on the directory, and its tools are
       // no longer listed because the daemon no longer reports a session.
       expect(find.byKey(const Key('connectors_entry_azure-devops')), findsOneWidget);
@@ -402,14 +396,12 @@ void main() {
       expect(client.revokedEntries, ['linear']);
       // The entry is still connected because the daemon refused the removal.
       expect(
-        tester
-            .widget<Text>(find.descendant(
-              of: find.byKey(const Key('connectors_state_linear')),
-              matching: find.byType(Text),
-            ))
-            .data,
-        l10n.connectorsStateConnected,
-      );
+  find.descendant(
+    of: find.byKey(const Key('connectors_card_linear')),
+    matching: find.byTooltip(l10n.connectorsStateConnected),
+  ),
+  findsOneWidget,
+);
       await tester.pump(const Duration(seconds: 6));
     });
   });
@@ -614,14 +606,12 @@ void main() {
         findsNothing,
       );
       expect(
-        tester
-            .widget<Text>(find.descendant(
-              of: find.byKey(const Key('connectors_state_linear')),
-              matching: find.byType(Text),
-            ))
-            .data,
-        l10n.connectorsStateConnected,
-      );
+  find.descendant(
+    of: find.byKey(const Key('connectors_card_linear')),
+    matching: find.byTooltip(l10n.connectorsStateConnected),
+  ),
+  findsOneWidget,
+);
     });
 
     testWidgets('returning to the app re-checks the pending flow', (

@@ -1,6 +1,7 @@
 import 'package:logging/logging.dart';
 import 'package:sanad_client/core/navigation/app_routes.dart';
 import 'package:sanad_client/core/navigation/conversation_destination.dart';
+import 'package:sanad_client/core/navigation/device_product_surface.dart';
 import 'package:sanad_client/core/navigation/nav_trace.dart';
 import 'package:sanad_client/core/navigation/navigation_history_controller.dart';
 import 'package:sanad_client/core/navigation/route_refresh_notifier.dart';
@@ -20,6 +21,8 @@ import 'package:sanad_client/features/mcp/presentation/screens/add_mcp_server_sc
 import 'package:sanad_client/features/mcp/domain/models/mcp_runtime_models.dart';
 import 'package:sanad_client/features/mcp/domain/models/mcp_server_config.dart';
 import 'package:sanad_client/features/schedules/presentation/screens/schedules_route_surface.dart';
+import 'package:sanad_client/features/settings/domain/capabilities_tab.dart';
+import 'package:sanad_client/features/settings/presentation/screens/capabilities_route_surface.dart';
 import 'package:sanad_client/core/presentation/screens/not_found_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
@@ -41,6 +44,7 @@ class AppRouterBuilders {
     this.onboardingBuilder,
     this.schedulesBuilder,
     this.scheduleDetailBuilder,
+    this.capabilitiesBuilder,
     this.errorBuilder,
   });
 
@@ -60,6 +64,9 @@ class AppRouterBuilders {
 
   /// Overrides the schedule detail page (Task 139 C1).
   final AppRouteBuilder? scheduleDetailBuilder;
+
+  /// Overrides the main-pane capabilities surface.
+  final AppRouteBuilder? capabilitiesBuilder;
 
   final AppRouteErrorBuilder? errorBuilder;
 }
@@ -165,6 +172,17 @@ class AppRouter {
             context,
             state,
             builders.scheduleDetailBuilder ?? _defaultScheduleDetailBuilder,
+          ),
+        ),
+        // The capabilities surface is hosted by HomeScreen like the schedule
+        // pages, and declared before [AppRoutes.session] for the same reason:
+        // `capabilities` must not be captured as a session id.
+        GoRoute(
+          path: AppRoutes.capabilities,
+          pageBuilder: (context, state) => _buildPlainPage(
+            context,
+            state,
+            builders.capabilitiesBuilder ?? _defaultCapabilitiesBuilder,
           ),
         ),
         GoRoute(
@@ -500,12 +518,18 @@ class AppRouter {
   /// 139-07 hosts both Schedules routes in the device chrome, so the page keeps
   /// the real sidebar and the chrome's one device-scoped schedules cubit.
   static Widget buildSchedulesPage({required String deviceId}) =>
-      HomeScreen(deviceContent: SchedulesRouteSurface(deviceId: deviceId));
+      DeviceProductSurfaceScope(
+        surface: DeviceProductSurface.schedules,
+        child: HomeScreen(deviceContent: SchedulesRouteSurface(deviceId: deviceId)),
+      );
 
   /// The schedule detail page (Task 139 C1), hosted the same way.
   static Widget buildScheduleDetailPage({required String deviceId, required String scheduleId}) =>
-      HomeScreen(
-        deviceContent: SchedulesRouteSurface(deviceId: deviceId, scheduleId: scheduleId),
+      DeviceProductSurfaceScope(
+        surface: DeviceProductSurface.schedules,
+        child: HomeScreen(
+          deviceContent: SchedulesRouteSurface(deviceId: deviceId, scheduleId: scheduleId),
+        ),
       );
 
   static Widget _defaultSchedulesBuilder(BuildContext context, GoRouterState state) =>
@@ -515,6 +539,24 @@ class AppRouter {
       buildScheduleDetailPage(
         deviceId: state.pathParameters['deviceId'] ?? '',
         scheduleId: state.pathParameters['scheduleId'] ?? '',
+      );
+
+  /// The capabilities surface hosted in the device chrome.
+  static Widget buildCapabilitiesPage({required String deviceId, String? tab}) =>
+      DeviceProductSurfaceScope(
+        surface: DeviceProductSurface.capabilities,
+        child: HomeScreen(
+          deviceContent: CapabilitiesRouteSurface(
+            deviceId: deviceId,
+            initialTab: CapabilityTab.fromWire(tab) ?? CapabilityTab.connectors,
+          ),
+        ),
+      );
+
+  static Widget _defaultCapabilitiesBuilder(BuildContext context, GoRouterState state) =>
+      buildCapabilitiesPage(
+        deviceId: state.pathParameters['deviceId'] ?? '',
+        tab: state.uri.queryParameters['tab'],
       );
 
   /// The capabilities location that owns a removed Settings destination.

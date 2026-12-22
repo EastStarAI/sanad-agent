@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:sanad_client/features/settings/data/workspace_security_client.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
@@ -39,6 +40,8 @@ import 'package:sanad_client/features/conversations/presentation/widgets/sidebar
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_state.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/conversation_search_actions.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/conversation_search_panel.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/conversation_sidebar_scope.dart';
 import 'package:sanad_client/features/home/presentation/widgets/conversation_workspace_layout.dart';
 import 'package:sanad_client/features/home/presentation/widgets/home_keyboard_dismiss_host.dart';
@@ -518,9 +521,36 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
     });
   }
 
+  /// Opens the conversation search surface from the Ctrl+F / Cmd+F shortcut.
+  ///
+  /// It reuses the sidebar's own search dialog and hit routing, so the shortcut
+  /// and the search button cannot diverge.
+  Future<void> _openSearch() async {
+    final device = switch (context.read<DeviceCubit>().state) {
+      DeviceActive(:final activeAgent) => activeAgent,
+      _ => null,
+    };
+    if (device == null) return;
+    await openConversationSearch(
+      context,
+      device: device,
+      isDrawerMode: false,
+      onSelected: (hit) => unawaited(
+        selectConversationSearchHit(context, device: device, hit: hit),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    return BlocListener<SessionCubit, SessionState>(
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.keyF, control: true): () =>
+            unawaited(_openSearch()),
+        const SingleActivator(LogicalKeyboardKey.keyF, meta: true): () =>
+            unawaited(_openSearch()),
+      },
+      child: BlocListener<SessionCubit, SessionState>(
       listenWhen: (previous, current) {
         final previousSession = previous.selectedSession;
         final currentSession = current.selectedSession;
@@ -584,6 +614,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
                 final deviceContent = widget.deviceContent;
                 final content = isDesktop
                     ? ConversationWorkspaceLayout(
+                        onSearch: () => unawaited(_openSearch()),
                         child: deviceContent ?? const _MainContent(isMobile: false),
                       )
                     : (deviceContent ?? const _MainContent(isMobile: true));
@@ -614,6 +645,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
           },
         ),
       ), // end BlocListener<DeviceCubit>
+      ), // end CallbackShortcuts
     );
   }
 }

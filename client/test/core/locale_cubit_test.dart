@@ -89,6 +89,20 @@ void main() {
         );
       }
     });
+
+    test('the schedules product name is scheduling, not tables', () {
+      // The sidebar row, page title, and back tooltip all read this one key.
+      // "الجداول" means tables and mislabels the product; "الجدولة" is the
+      // product name the owner approved.
+      final ar =
+          jsonDecode(File('lib/l10n/app_ar.arb').readAsStringSync())
+              as Map<String, dynamic>;
+      expect(ar['schedules'], 'الجدولة');
+      final en =
+          jsonDecode(File('lib/l10n/app_en.arb').readAsStringSync())
+              as Map<String, dynamic>;
+      expect(en['schedules'], 'Schedules');
+    });
   });
 
   group('schedules screen strings', () {

@@ -20,10 +20,11 @@ class CapabilitiesPage extends StatefulWidget {
   const CapabilitiesPage({
     super.key,
     required this.device,
-    this.initialTab = CapabilityTab.skills,
+    this.initialTab = CapabilityTab.connectors,
     this.workspaceId,
     this.workspaceName,
     this.onTabChanged,
+    this.headerLeading,
   });
 
   final DeviceConfig device;
@@ -39,6 +40,10 @@ class CapabilitiesPage extends StatefulWidget {
 
   /// Reports the tab the user settled on so the host route keeps its intent.
   final ValueChanged<CapabilityTab>? onTabChanged;
+
+  /// Optional control rendered before the page title, such as the Back action
+  /// of the main-pane surface on a compact layout.
+  final Widget? headerLeading;
 
   @override
   State<CapabilitiesPage> createState() => _CapabilitiesPageState();
@@ -98,20 +103,33 @@ class _CapabilitiesPageState extends State<CapabilitiesPage> with SingleTickerPr
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(28, 24, 28, 12),
-                    child: Column(
+                    padding: EdgeInsets.fromLTRB(
+                      widget.headerLeading == null ? 28 : 8,
+                      24,
+                      28,
+                      12,
+                    ),
+                    child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          l10n.capabilities,
-                          style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
+                        if (widget.headerLeading != null) widget.headerLeading!,
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                l10n.capabilities,
+                                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                l10n.capabilitiesSubtitle(widget.device.name),
+                                style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
+                              ),
+                            ],
                           ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          l10n.capabilitiesSubtitle(widget.device.name),
-                          style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant),
                         ),
                       ],
                     ),
@@ -124,11 +142,11 @@ class _CapabilitiesPageState extends State<CapabilitiesPage> with SingleTickerPr
                     isScrollable: compact,
                     tabAlignment: compact ? TabAlignment.start : TabAlignment.fill,
                     tabs: [
-                      Tab(key: const Key('capabilities_tab_skills'), text: l10n.skills),
                       Tab(
                         key: const Key('capabilities_tab_connectors'),
                         text: l10n.capabilitiesTabConnectors,
                       ),
+                      Tab(key: const Key('capabilities_tab_skills'), text: l10n.skills),
                       Tab(key: const Key('capabilities_tab_tools'), text: l10n.capabilitiesTabTools),
                     ],
                   ),
@@ -136,19 +154,25 @@ class _CapabilitiesPageState extends State<CapabilitiesPage> with SingleTickerPr
               ),
             ),
             Expanded(
-              child: TabBarView(
-                controller: _controller,
-                children: [
-                  SkillsPage(device: widget.device),
-                  ConnectorsTabScreen(device: widget.device),
-                  CapabilityToolsTab(
-                    device: widget.device,
-                    compact: compact,
-                    workspaceId: widget.workspaceId,
-                    workspaceName: widget.workspaceName,
-                    onOpenConnectors: () => _selectTab(CapabilityTab.connectors),
-                  ),
-                ],
+              // The tab strip is chrome; the tab content keeps a deliberate
+              // gap below it so the search/header row never touches the
+              // indicator, on wide and compact layouts alike.
+              child: Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: TabBarView(
+                  controller: _controller,
+                  children: [
+                    ConnectorsTabScreen(device: widget.device),
+                    SkillsPage(device: widget.device),
+                    CapabilityToolsTab(
+                      device: widget.device,
+                      compact: compact,
+                      workspaceId: widget.workspaceId,
+                      workspaceName: widget.workspaceName,
+                      onOpenConnectors: () => _selectTab(CapabilityTab.connectors),
+                    ),
+                  ],
+                ),
               ),
             ),
           ],

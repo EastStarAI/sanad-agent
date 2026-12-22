@@ -570,6 +570,11 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
     List<CapabilityToolGroup> core,
   ) {
     final hint = _workspaceHint;
+    final scopeHint = switch (hint) {
+      'no_workspace' => l10n.capabilitiesToolGroupsNoWorkspace,
+      'fail_closed' => l10n.capabilitiesToolGroupNewerAgent,
+      _ => l10n.capabilitiesToolGroupsWorkspace(widget.workspaceName ?? ''),
+    };
     final writable = core.any((group) => group.canWrite);
     return ListView(
       key: const Key('capabilities_tool_groups'),
@@ -589,11 +594,7 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
         Padding(
           padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
           child: Text(
-            switch (hint) {
-              'no_workspace' => l10n.capabilitiesToolGroupsNoWorkspace,
-              'fail_closed' => l10n.capabilitiesToolGroupNewerAgent,
-              _ => l10n.capabilitiesToolGroupsWorkspace(widget.workspaceName ?? ''),
-            },
+            scopeHint,
             key: const Key('capabilities_tool_groups_scope'),
             style: TextStyle(
               color: Theme.of(context).colorScheme.onSurfaceVariant,

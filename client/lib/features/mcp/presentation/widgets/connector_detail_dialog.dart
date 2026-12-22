@@ -496,16 +496,18 @@ class _ConnectorDetailDialogState extends State<ConnectorDetailDialog> {
       children.add(
         Row(
           children: [
-            Semantics(
-              excludeSemantics: true,
-              label: item.enabled
-                  ? '${l10n.mcpDisable} ${item.name}'
-                  : '${l10n.mcpEnable} ${item.name}',
-              toggled: item.enabled,
-              child: Switch(
-                key: Key('connectors_detail_enabled_${item.id}'),
-                value: item.enabled,
-                onChanged: widget.onToggleEnabled,
+            MergeSemantics(
+              child: Semantics(
+                label: item.enabled
+                    ? l10n.mcpDisableNamed(item.name)
+                    : l10n.mcpEnableNamed(item.name),
+                // The Switch keeps its own toggled/enabled state and tap
+                // action; excluding its semantics left a label-only node.
+                child: Switch(
+                  key: Key('connectors_detail_enabled_${item.id}'),
+                  value: item.enabled,
+                  onChanged: widget.onToggleEnabled,
+                ),
               ),
             ),
             const SizedBox(width: 8),

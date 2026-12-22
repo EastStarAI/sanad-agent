@@ -48,6 +48,7 @@ class ConnectorListItem {
     required this.connectionState,
     required this.installed,
     required this.enabled,
+    this.category = '',
     this.catalogEntry,
     this.config,
   });
@@ -61,6 +62,9 @@ class ConnectorListItem {
   final String name;
   final String description;
   final ConnectorSource source;
+
+  /// The daemon category token of a catalog entry; empty for custom servers.
+  final String category;
   final ConnectorConnectionState connectionState;
   final bool installed;
   final bool enabled;
@@ -99,6 +103,7 @@ class ConnectorListItem {
     name: entry.name,
     description: entry.description,
     source: ConnectorSource.catalog,
+    category: entry.category,
     connectionState: entry.connectionState,
     installed: entry.connectionState.isInstalled,
     enabled:

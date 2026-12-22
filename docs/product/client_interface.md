@@ -112,6 +112,15 @@ device's conversations, and the detail's returns to the list. A wide layout
 keeps the list header unchanged, because the persistent sidebar already carries
 that navigation.
 
+The sidebar's fixed top section carries **New session** with a compact search
+icon beside it, then **Schedules**, then **Capabilities**. The search icon opens
+the same conversation search as before, and Ctrl+F (Cmd+F on macOS) opens it
+from the workspace as well. Capabilities opens the full capabilities page in
+the main pane, in the same content slot as Schedules, so the connector, skill,
+and tool surfaces no longer require a trip into Settings. The workspace and
+conversation list scrolls under that fixed section, and creating a workspace is
+an icon action explained by its tooltip.
+
 Opening a conversation with active work shows its latest event so current
 progress is immediately visible. An idle conversation resumes from the event
 where the user last stopped after manually scrolling. If no saved reading
@@ -436,7 +445,7 @@ Settings distinguish:
 - device-level provider, connector, custom-server, skill, and runtime configuration;
 - workspace-specific context, capabilities, and permissions.
 
-In **Settings → Capabilities → Connectors**, reviewed connectors and custom servers appear in one device-scoped list with source badges, search, and state filters (**All**, **Connected**, **Needs attention**, **Not connected**). Needs-attention entries sort first and disabled connectors fold into Not connected. Each compact row shows its description, state, tools summary, enable switch, primary Connect/Reconnect action, and overflow menu. Selecting a row opens a detail dialog with Overview, Authorization, Settings, and Tools sections; Settings stays above a separately scrollable, bounded tool list whose search and visible/enabled count remain fixed. Each reviewed catalog row resolves a bundled local icon from its real catalog id, with the first-letter fallback reserved for custom servers. The list header provides **Add custom server** and **Manage custom servers**. Visiting another capabilities tab and returning preserves the Connectors state instead of re-reading it, and returning from custom-server management without an edit neither changes the selected tab nor reloads the directory.
+In **Capabilities → Connectors** (opened from the sidebar), reviewed connectors and custom servers appear in one device-scoped directory with search, a category filter, and state filters (**All**, **Connected**, **Needs attention**, **Not connected**). Needs-attention entries sort first and disabled connectors fold into Not connected. Entries are grouped under category headings with a one-line description, custom servers last, in two columns on a wide directory and one list on a narrow one. Each card shows its icon, name, one-line description, and only the state or action that needs attention: a subtle status dot, a small icon-only Connect/Reconnect action, the enable switch, and an overflow menu. Selecting a card opens a detail dialog with Overview, Authorization, Settings, and Tools sections; Settings stays above a separately scrollable, bounded tool list whose search and visible/enabled count remain fixed. Each reviewed catalog row resolves a bundled colored local brand mark (SVG or PNG) from its real catalog id; the monochrome Material icon and first-letter fallback stay reserved for unknown or custom servers. The header provides add-custom-server and manage-servers icons. Visiting another capabilities tab and returning preserves the Connectors state instead of re-reading it, and returning from custom-server management without an edit neither changes the selected tab nor reloads the directory.
 
 Workspace configuration can override a user-level capability with the same
 name. Inherited entries remain identifiable so the user can see their origin.

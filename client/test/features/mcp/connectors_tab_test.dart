@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 import 'package:toastification/toastification.dart';
@@ -117,16 +118,130 @@ void main() {
       final row = find.byKey(const Key('connectors_entry_googledrive'));
       expect(row, findsOneWidget);
       expect(
-        find.descendant(
-          of: row,
-          matching: find.byIcon(Icons.folder_outlined),
-        ),
+        find.descendant(of: row, matching: find.byType(SvgPicture)),
         findsOneWidget,
       );
       expect(
         find.descendant(of: row, matching: find.text('G')),
         findsNothing,
       );
+    });
+
+    testWidgets('status filter stays centered on a wide directory', (
+      tester,
+    ) async {
+      client.catalog = _catalog(
+        entries: [
+          _entry(id: 'linear', category: 'productivity', state: 'connected'),
+        ],
+      );
+      await pumpTab(tester);
+
+      final pill = find.byKey(const Key('connectors_state_filter_btn'));
+      expect(pill, findsOneWidget);
+      expect(
+        tester.getCenter(pill).dx,
+        moreOrLessEquals(
+          tester.getCenter(find.byKey(const Key('connectors_list'))).dx,
+          epsilon: 1,
+        ),
+      );
+    });
+
+    testWidgets('category filter is an icon-only menu with an active mark', (
+      tester,
+    ) async {
+      client.catalog = _catalog(
+        entries: [
+          _entry(id: 'linear', category: 'productivity', state: 'connected'),
+          _entry(id: 'slack', category: 'chat', state: 'connected'),
+        ],
+      );
+      await pumpTab(tester);
+
+      final button = find.byKey(const Key('connectors_category_filter_btn'));
+      expect(button, findsOneWidget);
+      // The category name lives in the menu, never inside the button.
+      expect(
+        find.descendant(of: button, matching: find.text('All categories')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: button,
+          matching: find.byIcon(Icons.filter_alt_outlined),
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(button);
+      await _pumpFrames(tester);
+      expect(
+        find.byKey(const Key('connectors_category_filter_all')),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.byKey(const Key('connectors_category_filter_chat')),
+      );
+      await _pumpFrames(tester);
+
+      // An active choice is marked on the icon, still without text.
+      expect(
+        find.descendant(of: button, matching: find.byIcon(Icons.filter_alt)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: button, matching: find.text('Chat')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('the enable switch keeps on/off semantics and a 44px target', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      client.serverSnapshot = _serverSnapshot(serverName: 'linear');
+      await pumpTab(tester);
+
+      final enableSwitch = find.byKey(
+        const Key('connectors_enabled_linear'),
+      );
+      expect(tester.getSize(enableSwitch).height, greaterThanOrEqualTo(44));
+      expect(
+        tester.getSemantics(enableSwitch),
+        isSemantics(
+          hasToggledState: true,
+          isToggled: true,
+          hasEnabledState: true,
+          isEnabled: true,
+          hasTapAction: true,
+        ),
+      );
+      handle.dispose();
+    });
+
+    testWidgets('row icon actions keep a 44px touch target', (tester) async {
+      client.catalog = _catalog(
+        entries: [
+          _entry(
+            id: 'slack',
+            category: 'chat',
+            state: 'authorization_required',
+          ),
+        ],
+      );
+      client.serverSnapshot = _serverSnapshot(serverName: 'slack');
+      await pumpTab(tester);
+
+      for (final key in [
+        const Key('connectors_connect_slack'),
+        const Key('connectors_enabled_slack'),
+      ]) {
+        final target = find.byKey(key);
+        expect(target, findsOneWidget);
+        expect(tester.getSize(target).height, greaterThanOrEqualTo(44));
+      }
     });
 
     testWidgets('renders one unified list with source badges and search', (
@@ -155,36 +270,26 @@ void main() {
       expect(find.byKey(const Key('connectors_add_custom_server')), findsOneWidget);
       expect(find.byKey(const Key('connectors_manage_custom_servers')), findsOneWidget);
 
-      // Source badges distinguish catalog connectors from custom servers.
+      // Entries are grouped into category sections, and a connected row
+      // carries a subtle state dot instead of a repeated state label.
       expect(
-        tester
-            .widget<Text>(find.descendant(
-              of: find.byKey(const Key('connectors_source_badge_linear')),
-              matching: find.byType(Text),
-            ))
-            .data,
-        l10n.connectorsSourceCatalog,
+        find.byKey(const Key('connectors_category_heading_mail_calendar')),
+        findsOneWidget,
       );
       expect(
-        tester
-            .widget<Text>(find.descendant(
-              of: find.byKey(const Key('connectors_source_badge_my-own-server')),
-              matching: find.byType(Text),
-            ))
-            .data,
-        l10n.connectorsSourceCustom,
+        find.byKey(const Key('connectors_category_heading_documentation')),
+        findsOneWidget,
       );
-
-      // Connection state is on the row, not implied by an action.
       expect(
-        tester
-            .widget<Text>(find.descendant(
-              of: find.byKey(const Key('connectors_state_linear')),
-              matching: find.byType(Text),
-            ))
-            .data,
-        l10n.connectorsStateConnected,
+        find.byKey(const Key('connectors_category_heading_project_management')),
+        findsOneWidget,
       );
+      expect(
+        find.byKey(const Key('connectors_category_heading_custom')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('connectors_state_linear')), findsOneWidget);
+      expect(find.byKey(const Key('connectors_state_gmail')), findsNothing);
 
       await tester.enterText(find.byKey(const Key('connectors_search')), 'wiki');
       await _pumpFrames(tester);
@@ -415,7 +520,7 @@ void main() {
   });
 
   group('rows', () {
-    testWidgets('shows the tools summary, inline enable switch, and overflow', (
+    testWidgets('shows the inline enable switch and overflow', (
       tester,
     ) async {
       client.serverSnapshot = _serverSnapshot(
@@ -423,19 +528,13 @@ void main() {
         disabledTools: ['create_issue'],
       );
       await pumpTab(tester);
-      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
 
+      // The connected state is a subtle dot; tool counts live in the detail.
+      expect(find.byKey(const Key('connectors_state_linear')), findsOneWidget);
       expect(
-        tester
-            .widget<Text>(find.descendant(
-              of: find.byKey(const Key('connectors_state_linear')),
-              matching: find.byType(Text),
-            ))
-            .data,
-        l10n.connectorsStateConnected,
+        find.byKey(const Key('connectors_tools_summary_row_linear')),
+        findsNothing,
       );
-      // Two tools reported; create_issue is disabled in the configuration.
-      expect(find.text(l10n.connectorsToolsSummary(2, 1)), findsOneWidget);
 
       final description = tester.widget<Text>(
         find.text('Search, read, and update issues.'),
@@ -487,14 +586,22 @@ void main() {
       final deepwikiButton = find.byKey(const Key('connectors_connect_deepwiki'));
       expect(deepwikiButton, findsOneWidget);
       expect(
-        find.descendant(of: deepwikiButton, matching: find.text(l10n.connectorsConnect)),
+        find.descendant(of: deepwikiButton, matching: find.byTooltip(l10n.connectorsConnect)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: deepwikiButton, matching: find.byIcon(Icons.add)),
         findsOneWidget,
       );
 
       final slackButton = find.byKey(const Key('connectors_connect_slack'));
       expect(slackButton, findsOneWidget);
       expect(
-        find.descendant(of: slackButton, matching: find.text(l10n.connectorsReconnect)),
+        find.descendant(of: slackButton, matching: find.byTooltip(l10n.connectorsReconnect)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: slackButton, matching: find.byIcon(Icons.refresh)),
         findsOneWidget,
       );
 
@@ -564,13 +671,11 @@ void main() {
         (entryId: 'deepwiki', clientId: null, clientSecret: null),
       ]);
       expect(
-        tester
-            .widget<Text>(find.descendant(
-              of: find.byKey(const Key('connectors_state_deepwiki')),
-              matching: find.byType(Text),
-            ))
-            .data,
-        l10n.connectorsStateConnected,
+        find.descendant(
+          of: find.byKey(const Key('connectors_card_deepwiki')),
+          matching: find.byTooltip(l10n.connectorsStateConnected),
+        ),
+        findsOneWidget,
       );
       // The tools panel follows the connect without a manual reload.
       expect(find.byKey(const Key('connectors_tools_deepwiki')), findsOneWidget);
@@ -650,13 +755,11 @@ void main() {
       expect(client.completeCalls.single.toolSelection, isNull);
       final l10n = await AppLocalizations.delegate.load(const Locale('en'));
       expect(
-        tester
-            .widget<Text>(find.descendant(
-              of: find.byKey(const Key('connectors_state_linear')),
-              matching: find.byType(Text),
-            ))
-            .data,
-        l10n.connectorsStateConnected,
+        find.descendant(
+          of: find.byKey(const Key('connectors_card_linear')),
+          matching: find.byTooltip(l10n.connectorsStateConnected),
+        ),
+        findsOneWidget,
       );
       expect(find.byKey(const Key('connectors_authorizing_linear')), findsNothing);
     });
@@ -1351,13 +1454,8 @@ void main() {
       expect(find.byKey(const Key('connectors_entry_linear')), findsOneWidget);
       expect(find.byKey(const Key('connectors_entry_my-own-server')), findsOneWidget);
       expect(
-        tester
-            .widget<Text>(find.descendant(
-              of: find.byKey(const Key('connectors_source_badge_my-own-server')),
-              matching: find.byType(Text),
-            ))
-            .data,
-        l10n.connectorsSourceCustom,
+        find.byKey(const Key('connectors_category_heading_custom')),
+        findsOneWidget,
       );
       expect(find.byKey(const Key('connectors_add_custom_server')), findsOneWidget);
       expect(find.byKey(const Key('connectors_manage_custom_servers')), findsOneWidget);

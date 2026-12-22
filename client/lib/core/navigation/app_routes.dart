@@ -33,6 +33,12 @@ class AppRoutes {
   static const scheduleDetail =
       '/conversations/:deviceId/schedules/:scheduleId';
 
+  // ── Capabilities ──────────────────────────────────────────────────────────
+
+  /// Device capabilities surface hosted in the main pane, beside conversations:
+  /// /conversations/:deviceId/capabilities
+  static const capabilities = '/conversations/:deviceId/capabilities';
+
   // ── Settings ──────────────────────────────────────────────────────────────
 
   static const settings = '/settings';
@@ -94,5 +100,11 @@ class AppRoutes {
   /// Build a route string for one schedule.
   static String scheduleDetailLocation(String deviceId, String scheduleId) => Uri(
     pathSegments: ['', 'conversations', deviceId, 'schedules', scheduleId],
+  ).toString();
+
+  /// Build a route string for the main-pane capabilities surface.
+  static String capabilitiesLocation(String deviceId, {String? tab}) => Uri(
+    pathSegments: ['', 'conversations', deviceId, 'capabilities'],
+    queryParameters: tab == null || tab.isEmpty ? null : {'tab': tab},
   ).toString();
 }

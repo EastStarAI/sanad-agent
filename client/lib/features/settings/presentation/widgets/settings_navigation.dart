@@ -53,11 +53,13 @@ class SettingsNavigation extends StatelessWidget {
     final visibleWorkspaces = showAllWorkspaces ? workspaces : workspaces.take(6).toList();
     return Material(
       color: Colors.transparent, // Background handled by parent container
-      child: ListView(
-        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          // The back action is fixed at the top of the page: it stays reachable
+          // while the destination list scrolls.
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+            padding: const EdgeInsets.fromLTRB(4, 24, 4, 8),
             child: Row(
               children: [
                 IconButton(
@@ -76,7 +78,11 @@ class SettingsNavigation extends StatelessWidget {
               ],
             ),
           ),
-          NavigationLabel(AppLocalizations.of(context)!.personal),
+          Expanded(
+            child: ListView(
+              padding: const EdgeInsets.symmetric(horizontal: 4),
+              children: [
+                NavigationLabel(AppLocalizations.of(context)!.personal),
           NavigationTile(
             icon: Icons.person_outline,
             label: AppLocalizations.of(context)!.profile,
@@ -126,12 +132,6 @@ class SettingsNavigation extends StatelessWidget {
             for (final item in [
               (SettingsDestination.overview, Icons.dashboard_outlined, AppLocalizations.of(context)!.overview, 'overview'),
               (SettingsDestination.providers, Icons.hub_outlined, AppLocalizations.of(context)!.providers, 'providers'),
-              (
-                SettingsDestination.capabilities,
-                Icons.extension_outlined,
-                AppLocalizations.of(context)!.capabilities,
-                'capabilities',
-              ),
             ])
               Padding(
                 padding: const EdgeInsets.only(left: 0),
@@ -181,6 +181,9 @@ class SettingsNavigation extends StatelessWidget {
                 ),
               ),
           ],
+              ],
+            ),
+          ),
         ],
       ),
     );

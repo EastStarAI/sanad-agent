@@ -75,6 +75,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
   final Set<String> _writingEntries = {};
 
   ConnectorStateFilter _filter = ConnectorStateFilter.all;
+  String? _category;
   List<ConnectorCatalogEntrySummary> _entries = const [];
   Map<String, McpServerConfig> _configs = const {};
   McpRuntimeSnapshot? _snapshot;
@@ -104,6 +105,7 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
       _states.clear();
       _query = '';
       _filter = ConnectorStateFilter.all;
+      _category = null;
       _searchController.clear();
       _startForDevice();
       return;
@@ -954,8 +956,10 @@ class _ConnectorsTabScreenState extends State<ConnectorsTabScreen>
       query: _query,
       searchController: _searchController,
       filter: _filter,
+      category: _category,
       onQueryChanged: (value) => setState(() => _query = value),
       onFilterChanged: (value) => setState(() => _filter = value),
+      onCategoryChanged: (value) => setState(() => _category = value),
       onAddCustomServer: () => unawaited(_addCustomServer()),
       onManageServers: () => unawaited(_manageServers()),
       onOpenDetail: (item) => unawaited(_showDetail(item.key)),

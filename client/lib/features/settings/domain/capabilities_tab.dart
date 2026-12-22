@@ -1,7 +1,10 @@
 /// The three tabs hosted by the single capabilities destination.
+///
+/// Connectors comes first because it is the tab the page opens on: the
+/// connector directory is the main reason a user visits Capabilities.
 enum CapabilityTab {
-  skills('skills'),
   connectors('connectors'),
+  skills('skills'),
   tools('tools');
 
   const CapabilityTab(this.wireValue);
@@ -32,7 +35,7 @@ const Map<String, CapabilityTab> _capabilitySectionAliases = <String, Capability
 CapabilityTab? resolveCapabilityTab({String? section, String? tab}) {
   if (section == null) return null;
   if (section == 'capabilities') {
-    return CapabilityTab.fromWire(tab) ?? CapabilityTab.skills;
+    return CapabilityTab.fromWire(tab) ?? CapabilityTab.connectors;
   }
   return _capabilitySectionAliases[section];
 }
@@ -51,8 +54,8 @@ CapabilityTab? namedCapabilityTab({String? section, String? tab}) {
 /// In-memory capabilities tab selection owned above the Settings destination
 /// switch so remounting `/settings` restores it within one launch.
 ///
-/// Nothing here is persisted to disk: a new launch starts on Skills unless a
-/// route names another tab.
+/// Nothing here is persisted to disk: a new launch starts on Connectors unless
+/// a route names another tab.
 class CapabilitiesTabMemory {
   CapabilityTab? _selected;
 

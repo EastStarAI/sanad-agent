@@ -5,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:sanad_client/core/di/injection.dart';
 import 'package:sanad_client/core/navigation/account_landing.dart';
+import 'package:sanad_client/core/presentation/widgets/workspace_navigation_shortcuts.dart';
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_conversation_cache_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
@@ -58,7 +59,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       getIt<AccountLifecycleRepository>(),
     );
     _tabMemory = getIt<CapabilitiesTabMemory>();
-    _capabilitiesTab = _tabMemory.selected ?? CapabilityTab.skills;
+    _capabilitiesTab = _tabMemory.selected ?? CapabilityTab.connectors;
   }
 
   @override
@@ -250,7 +251,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
-    return BlocBuilder<DeviceCubit, DeviceState>(
+    // The same Back shortcut the conversation workspace answers, so a keyboard
+    // user leaves Settings exactly the way the fixed Back button does.
+    return WorkspaceNavigationShortcuts(
+      onBack: () => context.go(AccountLanding.forCurrentAccount(context)),
+      child: BlocBuilder<DeviceCubit, DeviceState>(
       builder: (context, state) {
         final devices = switch (state) {
           DeviceActive() => state.agents,
@@ -393,6 +398,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         );
       },
+      ),
     );
   }
 
