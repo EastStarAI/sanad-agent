@@ -69,7 +69,8 @@ not a `failed_turn` card: the notice offers Retry (alongside the class's other
 actions such as Change provider) and the parked request stays resumable.
 Sending a new message while it is parked replaces the failed request and starts
 the new turn carrying both prompts; Retry without a new message resumes the
-parked request instead.
+parked request instead, on the provider instance and model currently shown in
+the composer.
 
 A deterministic local failure (image capability, history projection,
 thinking-wire rejection, storage full) closes the turn as a durable

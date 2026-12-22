@@ -316,7 +316,11 @@ class AgentRunner with ModelStepImagePreparationHost
     _authoritativeGeneration = generation;
     _lastSuccessfulLlmRoute = null;
     _compactionOrchestrator.resetRunFlags();
-    _turnRoute.setTurnRunId(runId);
+    _turnRoute.setTurnRunId(
+      runId,
+      workItemId: workItemId,
+      generation: generation,
+    );
   }
 
   void configureRootMessageCommitted(

@@ -151,6 +151,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       resumePersistedSuspendedDecision: _resumePersistedSuspendedDecision,
       emitResponse: _emitResponse,
       logger: _logger,
+      canDrainQueue: _canDrainQueue,
       runRestoredTurnCallback:
           ({
             required GatewayEvent event,
@@ -1121,27 +1122,24 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     }
   }
 
+  bool _canDrainQueue(String sessionId) =>
+      !_controlledRestartDraining && !_responseController.isClosed &&
+      !isSessionBusy(sessionId) && !isSessionCompacting(sessionId);
+
   void _drainNextQueuedEvent(String sessionId, {int attempt = 0}) {
-    if (_controlledRestartDraining) {
-      return;
-    }
-    if (_sendNowInFlight.contains(sessionId) ||
-        isSessionBusy(sessionId) ||
-        isSessionCompacting(sessionId)) {
-      return;
-    }
+    if (!_canDrainQueue(sessionId)) return;
     final nextRun = _queueCoordinator.claimNext(sessionId);
     if (nextRun == null) {
       // The claim never dequeues on failure, so the accepted FIFO is intact.
       // Re-drive a transient storage failure without waiting for another Send,
       // bounded; an exhausted failure leaves the queue for recovery to retry.
-      final retained = _queueCoordinator.getQueuedEvents(sessionId).isNotEmpty;
-      if (attempt + 1 < SessionQueueCoordinator.claimMaxAttempts && retained) {
-        Timer(
-          SessionQueueCoordinator.claimRetryDelay,
-          () => _drainNextQueuedEvent(sessionId, attempt: attempt + 1),
-        );
-      } else if (retained) {
+      final retained = _queueCoordinator.hasQueuedEvents(sessionId);
+      if (retained &&
+          !_queueCoordinator.scheduleClaimRetry(
+            attempt,
+            (nextAttempt) =>
+                _drainNextQueuedEvent(sessionId, attempt: nextAttempt),
+          )) {
         _logger.warning(
           'Queued claim for session $sessionId kept failing; '
           'the queue is retained for recovery.',

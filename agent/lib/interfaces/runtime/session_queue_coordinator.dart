@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_route_session_sync.dart';
 import 'package:sanad_agent/core/secrets_redactor.dart';
@@ -130,6 +132,14 @@ class SessionQueueCoordinator {
   /// Bounded re-drive policy for a claim that failed without dequeuing.
   static const int claimMaxAttempts = 5;
   static const Duration claimRetryDelay = Duration(milliseconds: 100);
+
+  /// Schedules one bounded re-drive of a failed claim and returns true, or
+  /// returns false when the policy is exhausted and the queue stays retained.
+  bool scheduleClaimRetry(int attempt, void Function(int nextAttempt) retry) {
+    if (attempt + 1 >= claimMaxAttempts) return false;
+    Timer(claimRetryDelay, () => retry(attempt + 1));
+    return true;
+  }
 
   /// Claims the FIFO head durably, dequeuing it only after a matching claim.
   ///
