@@ -69,15 +69,21 @@ class SecretsRedactor {
   );
 
   /// A named CLI flag whose value is the next word: `--token abc123`,
-  /// `-password hunt4`. The flag name is diagnostic, the value is not. The
-  /// value stops at a quote so a flag inside a JSON string never eats the
-  /// string's closing quote or the punctuation after it.
+  /// `-password hunt4`. The flag name is diagnostic, the value is not. A value
+  /// that opens with a quote is a quoted value and is masked whole
+  /// (`--token="sample"`); otherwise a quote ends it, because there it can
+  /// only be the closing quote of an enclosing JSON string.
   static final RegExp _flagSecret = RegExp(
-    r'(?<![\w-])(--?(?:api[_-]?key|apikey|secret|client[_-]?secret|token|password|passwd|access[_-]?token|refresh[_-]?token|auth[_-]?token|private[_-]?key))(?:\s*=\s*|\s+)[^\s"]+',
+    r'(?<![\w-])(--?(?:api[_-]?key|apikey|secret|client[_-]?secret|token|password|passwd|access[_-]?token|refresh[_-]?token|auth[_-]?token|private[_-]?key))(?:\s*=\s*|\s+)(?:"[^"]*"|[^\s"]+)',
     caseSensitive: false,
   );
+
+  /// A JSON credential field. A quoted value is one JSON string, escapes
+  /// included, so its closing quote is part of the match and a comma or
+  /// escaped quote inside it never splits the field; a bare value keeps the
+  /// legacy bounded class.
   static final RegExp _jsonField = RegExp(
-    r'"(api[_-]?key|apikey|secret|token|password|access[_-]?token|refresh[_-]?token|authorization)"\s*:\s*"?[^",}]{4,}"?',
+    r'"(api[_-]?key|apikey|secret|token|password|access[_-]?token|refresh[_-]?token|authorization)"\s*:\s*(?:"(?:[^"\\]|\\.)*"|[^",}]{4,})',
     caseSensitive: false,
   );
   static final RegExp _sensitiveFieldName = RegExp(
@@ -101,8 +107,7 @@ class SecretsRedactor {
   String redact(String input) {
     if (input.isEmpty) return input;
     final streams = [
-      for (final rule in _rules)
-        _RuleStream(rule.$1.allMatches(input), rule.$2),
+      for (final rule in _rules) _RuleStream(rule.$1, input, rule.$2),
     ];
     for (final stream in streams) {
       stream.advance();
@@ -244,22 +249,52 @@ class _RedactionHit {
 
   /// Whether the span owns a JSON field, which wins an equal-span tie.
   final bool structured;
+
+  /// The same span widened to [end].
+  _RedactionHit withEnd(int end) => end == this.end
+      ? this
+      : _RedactionHit(
+          start: start,
+          end: end,
+          label: label,
+          mask: mask,
+          structured: structured,
+        );
 }
 
 /// One rule's forward stream with at most one pending span.
+///
+/// A rule can match inside its own hit (`x-api-key: x-api-key: value`), and
+/// `allMatches` alone would skip those starts. After a hit the stream restarts
+/// one character in and widens the run end while a nested hit extends it; the
+/// first nested hit that does not extend it ends the run, and the stream
+/// resumes at the run end, so no suffix is scanned twice for nothing.
 class _RuleStream {
-  _RuleStream(Iterable<RegExpMatch> matches, this._build)
-    : _matches = matches.iterator;
+  _RuleStream(this._pattern, this._input, this._build)
+    : _matches = _pattern.allMatches(_input).iterator;
 
-  final Iterator<RegExpMatch> _matches;
+  final RegExp _pattern;
+  final String _input;
   final _RedactionHit Function(RegExpMatch) _build;
+  Iterator<RegExpMatch> _matches;
   _RedactionHit? pending;
 
   void advance() {
     while (_matches.moveNext()) {
       final match = _matches.current;
       if (match.start == match.end) continue;
-      pending = _build(match);
+      var end = match.end;
+      var from = match.start + 1;
+      while (true) {
+        final nested = _pattern.allMatches(_input, from).iterator;
+        if (!nested.moveNext()) break;
+        final inner = nested.current;
+        if (inner.start >= end || inner.end <= end) break;
+        end = inner.end;
+        from = inner.start + 1;
+      }
+      _matches = _pattern.allMatches(_input, end).iterator;
+      pending = _build(match).withEnd(end);
       return;
     }
     pending = null;

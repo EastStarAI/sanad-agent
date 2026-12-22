@@ -280,6 +280,16 @@ void main() {
         // A flag inside a quoted JSON value must not eat the closing quote,
         // comma, or brace.
         ('{"token":"--token=abcd","ok":true}', '{"token": "***","ok":true}'),
+        // Review r3: a comma inside a quoted value stays one JSON field, and a
+        // value that opens with a quote is masked whole.
+        (
+          '{"token":"--token=abcd,tail","ok":true}',
+          '{"token": "***","ok":true}',
+        ),
+        ('--token="sample"', '--token ***'),
+        // Review r3: a rule restarts inside its own hit.
+        ('pre x-api-key: x-api-key: sample post', 'pre x-api-key: *** post'),
+        ('token=token= sample', 'token: ***'),
       ];
       for (final (input, expected) in cases) {
         expect(redactor.redact(input), expected, reason: input);
