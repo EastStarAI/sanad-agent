@@ -7,6 +7,7 @@ import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/features/conversations/domain/models/llm_usage_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/session.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/provider_route_label.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_helpers.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/context_usage_indicator.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/model_picker_dialog.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
@@ -218,6 +219,7 @@ class _ComposerModelChipState extends State<ComposerModelChip> {
   }
 
   void _openModelPicker(BuildContext context) {
+    dismissComposerKeyboardForOverlay();
     unawaited(
       showDialog(
         context: context,

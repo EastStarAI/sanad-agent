@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 
 /// Formats a draft attachment's size for the composer attachment rail.
 String formatAttachmentBytes(int bytes) {
@@ -42,5 +43,17 @@ DictationCubit? readDictationCubit(BuildContext context) {
   } on ProviderNotFoundException {
     return null;
   }
+}
+
+/// Drops the software keyboard before a mobile overlay (picker, menu, sheet)
+/// covers the composer.
+///
+/// The default `scope` disposition clears the scope's remembered child, so
+/// closing the overlay never restores focus; only an explicit composer tap
+/// raises the IME again (#488). Desktop and web keep their existing
+/// route-focus behavior, so this is a no-op there.
+void dismissComposerKeyboardForOverlay() {
+  if (!AppPlatform.isMobile) return;
+  FocusManager.instance.primaryFocus?.unfocus();
 }
 

@@ -3,6 +3,7 @@ import 'package:sanad_client/core/presentation/widgets/app_progress_indicator.da
 import 'package:sanad_client/core/theme/app_typography.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_helpers.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 
 /// Workspace selector chip: the active workspace label, its loading or locked
@@ -87,6 +88,7 @@ class ComposerWorkspaceChip extends StatelessWidget {
         side: BorderSide(color: borderColor),
       ),
       onOpened: () {
+        dismissComposerKeyboardForOverlay();
         if (availableWorkspaces.isEmpty && !isLoadingWorkspaces) {
           onRefreshWorkspaces();
         }

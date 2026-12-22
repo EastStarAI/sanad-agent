@@ -374,7 +374,7 @@ void main() {
     expect(tester.testTextInput.hasAnyClients, isTrue);
   });
 
-  testWidgets('the model selector keeps the composer keyboard focused while its dialog is open and after close', (
+  testWidgets('the model selector hides the composer keyboard while its dialog is open and after close', (
     tester,
   ) async {
     AppPlatform.overrideIsDesktop = false;
@@ -389,17 +389,17 @@ void main() {
     await tester.tap(find.byKey(const Key('model_selector_btn')));
     await tester.pumpAndSettle();
     expect(find.byType(ModelPickerDialog), findsOneWidget);
-    expect(chatFocusNode.hasFocus, isTrue, reason: 'the mobile model dialog does not take route focus');
-    expect(tester.testTextInput.hasAnyClients, isTrue, reason: 'the composer input connection stays live while open');
+    expect(chatFocusNode.hasFocus, isFalse, reason: 'the mobile model picker dismisses the composer IME');
+    expect(tester.testTextInput.hasAnyClients, isFalse, reason: 'the composer input connection closes while open');
 
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
     expect(find.byType(ModelPickerDialog), findsNothing);
-    expect(chatFocusNode.hasFocus, isTrue, reason: 'opening and closing the model chip is not an outside tap');
-    expect(tester.testTextInput.hasAnyClients, isTrue);
+    expect(chatFocusNode.hasFocus, isFalse, reason: 'closing the model picker never restores the keyboard');
+    expect(tester.testTextInput.hasAnyClients, isFalse);
   });
 
-  testWidgets('the thinking mode selector keeps the composer keyboard focused while its menu is open and after close', (
+  testWidgets('the thinking mode selector hides the composer keyboard while its menu is open and after close', (
     tester,
   ) async {
     AppPlatform.overrideIsDesktop = false;
@@ -414,17 +414,45 @@ void main() {
     await tester.tap(find.byKey(const Key('route_thinking_mode_selector_button')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('thinking_mode_option_high')), findsOneWidget);
-    expect(chatFocusNode.hasFocus, isTrue);
-    expect(tester.testTextInput.hasAnyClients, isTrue);
+    expect(chatFocusNode.hasFocus, isFalse, reason: 'the mobile thinking menu dismisses the composer IME');
+    expect(tester.testTextInput.hasAnyClients, isFalse);
 
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
-    expect(chatFocusNode.hasFocus, isTrue, reason: 'opening and closing a composer menu is not an outside tap');
+    expect(chatFocusNode.hasFocus, isFalse, reason: 'closing the thinking menu never restores the keyboard');
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+  });
+
+  testWidgets('after a picker closes, only an explicit composer tap raises the keyboard again', (tester) async {
+    AppPlatform.overrideIsDesktop = false;
+    AppPlatform.overrideIsMobile = true;
+    final chatFocusNode = await _pumpConversation(tester);
+    final chatField = find.byKey(const Key('chat_input'));
+
+    await tester.tap(chatField);
+    await tester.pump();
+    expect(chatFocusNode.hasFocus, isTrue);
+
+    await tester.tap(find.byKey(const Key('route_thinking_mode_selector_button')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('thinking_mode_option_high')), findsOneWidget);
+    expect(chatFocusNode.hasFocus, isFalse);
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+
+    await tester.tap(find.byKey(const Key('thinking_mode_option_high')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('thinking_mode_option_high')), findsNothing);
+    expect(chatFocusNode.hasFocus, isFalse, reason: 'a chosen option never restores focus');
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+
+    await tester.tap(chatField);
+    await tester.pump();
+    expect(chatFocusNode.hasFocus, isTrue);
     expect(tester.testTextInput.hasAnyClients, isTrue);
   });
 
   testWidgets(
-    'the permission mode selector keeps the composer keyboard focused while its menu is open and after close',
+    'the permission mode selector hides the composer keyboard while its menu is open and after close',
     (
       tester,
     ) async {
@@ -440,17 +468,17 @@ void main() {
       await tester.tap(find.byKey(const Key('permission_mode_selector_button')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('composer_permission_mode_default')), findsOneWidget);
-      expect(chatFocusNode.hasFocus, isTrue);
-      expect(tester.testTextInput.hasAnyClients, isTrue);
+      expect(chatFocusNode.hasFocus, isFalse, reason: 'the mobile permission menu dismisses the composer IME');
+      expect(tester.testTextInput.hasAnyClients, isFalse);
 
       await tester.tapAt(const Offset(5, 5));
       await tester.pumpAndSettle();
-      expect(chatFocusNode.hasFocus, isTrue, reason: 'opening and closing a composer menu is not an outside tap');
-      expect(tester.testTextInput.hasAnyClients, isTrue);
+      expect(chatFocusNode.hasFocus, isFalse, reason: 'closing the permission menu never restores the keyboard');
+      expect(tester.testTextInput.hasAnyClients, isFalse);
     },
   );
 
-  testWidgets('the full-access confirmation dialog keeps the composer keyboard focused while open and after cancel', (
+  testWidgets('the full-access confirmation dialog hides the composer keyboard while open and after cancel', (
     tester,
   ) async {
     AppPlatform.overrideIsDesktop = false;
@@ -467,17 +495,17 @@ void main() {
     await tester.tap(find.byKey(const Key('composer_permission_mode_full_access')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('full_access_confirmation_dialog')), findsOneWidget);
-    expect(chatFocusNode.hasFocus, isTrue, reason: 'the full-access dialog does not take route focus');
-    expect(tester.testTextInput.hasAnyClients, isTrue);
+    expect(chatFocusNode.hasFocus, isFalse, reason: 'the mobile full-access dialog dismisses the composer IME');
+    expect(tester.testTextInput.hasAnyClients, isFalse);
 
     await tester.tap(find.byKey(const Key('full_access_cancel_button')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('full_access_confirmation_dialog')), findsNothing);
-    expect(chatFocusNode.hasFocus, isTrue);
-    expect(tester.testTextInput.hasAnyClients, isTrue);
+    expect(chatFocusNode.hasFocus, isFalse, reason: 'cancelling never restores the keyboard');
+    expect(tester.testTextInput.hasAnyClients, isFalse);
   });
 
-  testWidgets('the workspace selector keeps a live text input connection while its menu is open', (tester) async {
+  testWidgets('the workspace selector hides the composer keyboard while its menu is open', (tester) async {
     AppPlatform.overrideIsDesktop = false;
     AppPlatform.overrideIsMobile = true;
     final focusNode = FocusNode();
@@ -519,16 +547,39 @@ void main() {
     await tester.tap(find.byKey(const Key('workspace_selector_btn')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('workspace_item_workspace-1')), findsOneWidget);
-    expect(focusNode.hasFocus, isTrue);
-    expect(tester.testTextInput.hasAnyClients, isTrue);
+    expect(focusNode.hasFocus, isFalse, reason: 'the mobile workspace menu dismisses the composer IME');
+    expect(tester.testTextInput.hasAnyClients, isFalse);
 
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
-    expect(focusNode.hasFocus, isTrue);
-    expect(tester.testTextInput.hasAnyClients, isTrue);
+    expect(focusNode.hasFocus, isFalse, reason: 'closing the workspace menu never restores the keyboard');
+    expect(tester.testTextInput.hasAnyClients, isFalse);
   });
 
-  testWidgets('the attachment control keeps the composer keyboard focused while its sheet is open and after close', (
+  testWidgets('the agent selector hides the composer keyboard while its menu is open and after close', (
+    tester,
+  ) async {
+    AppPlatform.overrideIsDesktop = false;
+    AppPlatform.overrideIsMobile = true;
+    final chatFocusNode = await _pumpNewConversation(tester);
+    final chatField = find.byKey(const Key('chat_input'));
+
+    await tester.tap(chatField);
+    await tester.pump();
+    expect(chatFocusNode.hasFocus, isTrue);
+
+    await tester.tap(find.byTooltip('Select Device'));
+    await tester.pumpAndSettle();
+    expect(chatFocusNode.hasFocus, isFalse, reason: 'the mobile agent menu dismisses the composer IME');
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+
+    await tester.tapAt(const Offset(5, 5));
+    await tester.pumpAndSettle();
+    expect(chatFocusNode.hasFocus, isFalse, reason: 'closing the agent menu never restores the keyboard');
+    expect(tester.testTextInput.hasAnyClients, isFalse);
+  });
+
+  testWidgets('the attachment control hides the composer keyboard while its sheet is open and after close', (
     tester,
   ) async {
     AppPlatform.overrideIsDesktop = false;
@@ -543,14 +594,14 @@ void main() {
     await tester.tap(find.byKey(const Key('composer_add_attachment')));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('attachment_source_files')), findsOneWidget);
-    expect(chatFocusNode.hasFocus, isTrue, reason: 'the mobile attachment sheet does not take route focus');
-    expect(tester.testTextInput.hasAnyClients, isTrue, reason: 'the composer input connection stays live while open');
+    expect(chatFocusNode.hasFocus, isFalse, reason: 'the mobile attachment sheet dismisses the composer IME');
+    expect(tester.testTextInput.hasAnyClients, isFalse, reason: 'the composer input connection closes while open');
 
     await tester.tapAt(const Offset(5, 5));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('attachment_source_files')), findsNothing);
-    expect(chatFocusNode.hasFocus, isTrue, reason: 'opening and closing the attachment surface is not an outside tap');
-    expect(tester.testTextInput.hasAnyClients, isTrue);
+    expect(chatFocusNode.hasFocus, isFalse, reason: 'closing the attachment sheet never restores the keyboard');
+    expect(tester.testTextInput.hasAnyClients, isFalse);
   });
 
   testWidgets('the Stop control keeps the composer keyboard focused while stopping a turn', (tester) async {

@@ -286,6 +286,7 @@ class ComposerContainer extends StatelessWidget {
     final picker = mobileAttachmentPicker ?? MobileAttachmentPicker();
     await _recoverLostMobileCapture(context, picker);
     if (!context.mounted) return;
+    dismissComposerKeyboardForOverlay();
     final source = await showAttachmentSourceSheet(context);
     if (source == null || !context.mounted) return;
     switch (source) {
