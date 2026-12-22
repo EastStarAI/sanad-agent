@@ -1,36 +1,37 @@
 ---
-title: "619d: Documentation, QA runbook, full delivery gate and live acceptance on a Test Home"
+title: "619d: QA runbook and documentation gaps, full delivery gate, both skew directions on a Test Home"
 status: "planned"
 current_gate: "Not started"
 remaining_estimate: "100%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
-depends_on: "619a, 619b1, 619b2, 619c"
+depends_on: "619a, 619b1, 619b1r, 619b2, 619c"
 base_branch: plan/619-compaction-first-class-operation
 merge_into: plan/619-compaction-first-class-operation
 size: M
 weight: 3
 estimate_time: "3h hands-on plus live runs"
 estimate_lines: 300
-estimate_rationale: "M by breadth but weight 3 because it adds no product logic: docs, the full delivery gate, and scripted live acceptance. Lines cover about 200 documentation lines and about 100 lines of recorded commands and QA matrix; the live runs are measured in elapsed time, not lines."
+estimate_rationale: "M by breadth but weight 3 because it adds no product logic: QA runbook, documentation gaps, the full delivery gate and scripted live acceptance. Lines cover about 180 documentation lines and about 120 lines of recorded commands and QA matrix; the live runs are measured in elapsed time."
 ---
 
 # 619d — Documentation, QA and Live Acceptance
 
 ## Goal
 
-Close the contract and operational record for the shared lifecycle, run the full
-delivery gate once, and prove the user-visible outcomes on a Test Home of the
-merged plan branch **before** the plan lands.
+Close the operational record, run the full delivery gate once, and prove the
+user-visible outcomes and both skew directions on a Test Home of the merged plan
+branch **before** the plan lands.
 
 ## Locked decisions and scope
 
 - Verify the locked outcomes: active state and Stop during manual compaction,
   cancelled as a distinct terminal, automatic Stop cancelling the turn, queued
-  messages captured by Stop, no compaction-specific toasts, tile shape
-  preserved, old Client terminal tile, model tool list unchanged.
-- Documentation stays in the owning pages; do not duplicate task-level
-  implementation contracts or revive retired behaviour.
+  messages captured by Stop, no compaction-specific toasts in the new Client,
+  tile shape preserved, old Client terminal tile, model tool list unchanged.
+- Documentation here is the **QA runbook plus gaps only**. 619a owns the engine
+  and protocol contracts, 619b1/619b2 own the session and CLI contracts, and
+  619c owns the Client contract.
 - Live acceptance runs the merged plan branch in the designated Test
   environment with an explicit `--home`, driver-enabled, from that
   environment's own worktree. Never the primary user Home and never this task
@@ -40,20 +41,14 @@ merged plan branch **before** the plan lands.
 
 ## Gates
 
-### G1 — Documentation
+### G1 — QA runbook and documentation gaps
 
-- [ ] Update `docs/technical/context_compaction.md`: cancelled outcome,
-      terminal fence, scope ownership, Stop/queue rule, snapshot authority,
-      migration and the no-in-place-downgrade limit.
-- [ ] Update `docs/technical/communication_protocols.md`: legacy failed type
-      plus `operation_status`, history parity, admission-only
-      `session.compact_result`, CLI settlement.
-- [ ] Update `client/lib/features/conversations/AGENTS.md` and the remaining
-      string/UX documentation where the removed notices and kept tile changed
-      the contract.
 - [ ] Update `docs/qa_maintenance/context_compaction_qa.md` with the matrix in
-      G3.
-- [ ] **Commit:** `docs(619d): close the compaction lifecycle record`.
+      G3, including both skew directions.
+- [ ] Close documentation gaps only: scan the owning pages for statements made
+      stale by the landed tasks and record each fix or deferral. Do not repeat
+      the contract edits owned by 619a–619c.
+- [ ] **Commit:** `docs(619d): update the compaction QA runbook`.
 
 ### G2 — Full delivery gate
 
@@ -70,37 +65,39 @@ merged plan branch **before** the plan lands.
       every command, exit status and log path.
 - [ ] `fvm dart analyze` in `agent/` and `fvm flutter analyze` in `client/`
       pass with bounded output.
-- [ ] **Commit:** none for this gate; the evidence goes in the report and the
-      task checklist.
+- [ ] **Commit:** none for this gate; the evidence goes in the task checklist
+      and the report.
 
 ### G3 — Live acceptance on a Test Home (before landing)
 
 - [ ] Start the merged plan branch in the designated Test environment with an
       explicit `--home` and driver mode; record the Home path, ports and branch
-      head. Use `sanad-dev ui inspect/find` for the UI assertions.
+      head. Use `sanad-dev ui inspect/find` for UI assertions.
 - [ ] Manual `/compact` on an idle conversation: active state and Stop are
       visible with no work item; Stop yields a distinct cancelled tile, the
       conversation returns idle, the previous context stays, and no summary row
       is created.
-- [ ] Manual `/compact` to completion: the tile and details are unchanged from
-      today, and no pending/no-op/error toast appears on the slow, failed, busy
-      or no-op paths.
+- [ ] Manual `/compact` to completion: the tile and details are unchanged, and
+      no pending/no-op/error toast appears on the slow, failed, busy or no-op
+      paths.
 - [ ] Automatic/preflight/overflow compaction: Stop cancels the whole turn, no
-      next provider request is dispatched, and the tool terminals are cancelled.
+      next provider request is dispatched, and tool terminals are cancelled.
 - [ ] Queued messages: a message queued during manual compaction is cancelled by
-      Stop; a message sent after Stop stays queued and is drained once.
+      Stop; a message sent after Stop stays queued and drains once.
 - [ ] Reload and reconnect: the cancelled tile survives history hydration.
 - [ ] Restart mid-compaction: startup reports interrupted work and the snapshot
-      is idle.
-- [ ] Migration: open a copy of a legacy Test Home database and confirm every
-      row survives and cancelled is accepted.
+      is idle, including a session with queued rows.
+- [ ] Migration: open a copy of a legacy Test Home database; every row survives
+      and `cancelled` is accepted.
 - [ ] CLI: `sanad compact` reports completed, failed and cancelled outcomes.
-- [ ] Skew: if an old Client build and an old Agent binary are available in the
-      Test environment, verify the old Client shows a terminal failed tile for
-      a cancelled compaction; otherwise record the automated skew tests as the
-      evidence and the live gap explicitly.
-- [ ] Record exact commands, results, skipped coverage and residual
-      limitations in this task file's evidence section.
+- [ ] **Skew direction 1, new Client + old Agent:** one dispatch, no special
+      toast, no synthetic Stop, old events and history accepted.
+- [ ] **Skew direction 2, old Client + new Agent:** the old Client shows a
+      terminal failed tile for a cancelled compaction. If no old Client build
+      exists in the Test environment, record the live gap explicitly and cite
+      the automated skew tests.
+- [ ] Record exact commands, results, skipped coverage and residual limitations
+      in this task file's evidence section.
 - [ ] **Commit:** `test(619d): record live compaction acceptance`.
 
 ### G4 — Delivery
@@ -108,9 +105,10 @@ merged plan branch **before** the plan lands.
 - [ ] Update this task and the plan status; every acceptance box has evidence.
 - [ ] Push the plan branch to the `gitlab` remote. Local mode creates no GitHub
       pull request and performs no tracker write.
-- [ ] When the plan lands on `main`, `git mv` the plan to
-      `docs/plans/done/` and every task to `docs/plans/tasks/done/`, and add
-      their entries to `docs/llms.txt`.
+- [ ] When the plan lands on `main`, move only this file and the parent:
+      `git mv docs/plans/tasks/619d-...md docs/plans/tasks/done/619d-...md` and
+      `git mv docs/plans/619-context-compaction-first-class-operation.md
+      docs/plans/done/`, then update both entries in `docs/llms.txt`.
 - [ ] **Commit:** `docs(619): deliver the compaction lifecycle`.
 
 ## Acceptance criteria
@@ -120,7 +118,8 @@ merged plan branch **before** the plan lands.
       returns idle.
 - [ ] Automatic/overflow Stop cancels the whole turn and no further model
       request is dispatched; queued messages captured by Stop are cancelled.
-- [ ] No compaction-specific toast, pending notice or result settlement remains.
+- [ ] No compaction-specific toast, pending notice or result settlement remains
+      in the new Client.
 - [ ] The tile keeps its started/completed/failed shape; cancelled is distinct;
       an old Client sees a terminal failed tile.
 - [ ] The model-facing tool list is unchanged.
@@ -133,12 +132,14 @@ merged plan branch **before** the plan lands.
 
 - [ ] Agent and Client analyzers pass; the full delivery gate and live
       acceptance are recorded with exact commands and log paths.
-- [ ] Owning documentation and the QA runbook are updated in the same change.
+- [ ] QA runbook updated; documentation gaps closed or recorded.
 - [ ] No unrelated behaviour changed; no secrets or personal data in docs or
       logs.
-- [ ] Plan and task status updated; the plan branch is pushed to `gitlab`; the
-      done-folder move and `docs/llms.txt` update happen at landing.
-- [ ] Task frontmatter status/gate updated.
+- [ ] Plan and task status updated; the plan branch is pushed to `gitlab`; this
+      task and the parent are moved to their done folders with `docs/llms.txt`
+      updated at landing.
+- [ ] Screenshot evidence from 619c attached to the card before owner review
+      (coordinator write).
 
 ## Timing
 

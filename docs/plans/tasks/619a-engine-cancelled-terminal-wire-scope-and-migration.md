@@ -1,0 +1,280 @@
+---
+title: "619a: Engine cancelled terminal, legacy wire projection and parity, Stop fence, scope through every compaction path, CHECK-rebuild migration"
+status: "planned"
+current_gate: "Not started"
+remaining_estimate: "100%"
+priority: "high"
+parent_plan: docs/plans/619-context-compaction-first-class-operation.md
+depends_on: "none (starts now on its branch cut from the plan branch; it does not wait for #63 or #212)"
+base_branch: plan/619-compaction-first-class-operation
+merge_into: plan/619-compaction-first-class-operation
+size: L
+weight: 5
+estimate_time: "5h"
+estimate_lines: 800
+estimate_rationale: "L by files touched, weight 5 by migration and concurrency risk with a wire contract in the same task. Lines cover about 260 production lines (status and outcome, legacy wire projection, cancelStarted fence, scope plumbing and classification, schema rebuild, the sample emitter) and about 540 test lines (migration fixtures, race orders, scope inheritance, live/history parity)."
+---
+
+# 619a — Cancelled Terminal, Wire Projection, Stop Fence, Scope, Migration
+
+## Goal
+
+Make a compaction able to end as `cancelled` through the existing engine
+owners, project that terminal in the legacy wire form with live/history parity,
+prove that Stop and activation cannot both commit, carry the owning
+`RunCancellationScope` through every compaction provider path, and widen the
+persisted status CHECK by a transactional table rebuild that preserves every
+existing column, constraint and index.
+
+This file is self-contained: a writer with only this file has every rule and
+reference needed for the task.
+
+## Locked decisions and scope
+
+- Extend the existing `CompactionStatus` with `cancelled`; do not add a second
+  lifecycle enum. A cancelled outcome has no failure reason and no candidate.
+- **Wire rule (B4).** For a cancelled boundary use `context_compaction.failed`
+  with legacy `status: failed` and an additive `operation_status: cancelled`;
+  the new Client normalizes it before decoding, in live and history, with the
+  same `compaction_id`. Do not persist it as failed. The old Client sees a
+  terminal failed tile, not an endless spinner. Keep the correlated
+  `session.compact_result` in its legacy shape (accepted on admission, no late
+  terminal reply). An old Client's compiled busy/no-op/timeout notices cannot be
+  removed remotely; no-toast is a new-Client guarantee.
+- **Terminal fence.** The decisive order is the terminal write, not the Stop
+  click. `cancelStarted` mirrors `completeStarted`: one synchronous SQLite
+  transaction with `WHERE compaction_id = ? AND status = 'started'`. Activation
+  keeps owner validity and the existing revision fences. If cancel commits
+  first, there is no summary, metrics or projection bump and the prior boundary
+  stays. If completion commits first, it stays completed and Stop still ends a
+  containing turn and drops the captured queue. Fail or late success emits no
+  second terminal, and a failed write never acknowledges cancelled. Never hold a
+  transaction across provider I/O.
+- **Scope.** Manual admission creates one `RunCancellationScope` keyed by
+  `compactionId` before preparation, passes that exact instance, and hands it to
+  619b1's reservation; there is no separate registry or API in 619a. Automatic
+  and overflow compaction borrow the current `ActiveRun` scope and pass it
+  explicitly. The scope travels in the existing
+  `LLMRequestOptions.cancellationScope` through provider admission, transport
+  and every full, chunk and reduction attempt, and is checked before
+  normalization can drop a closed scope
+  (`agent/lib/engine/runtime/compaction_request_factory.dart:192-207`), before
+  claim, before subsequent passes, before activation, and before ordinary
+  dispatch/retry. Typed cancellation and a termination returned by the adapter
+  both propagate through broad catches without opening the circuit breaker,
+  raising a failure notice, or invoking failed-turn closure. Before a durable
+  claim, a cancelled preparation writes no compaction row; after claim it is
+  finalized as cancelled from the committed row. Reuse
+  `SessionStopCoordinator.requestStop`; no second cancel API and no new
+  wait-owner transition here.
+- Migration is an idempotent transactional table rebuild inside
+  `CompactionSchema`; no `user_version`, no owner columns, no historical
+  backfill. An older Agent binary cannot read cancelled rows (no in-place
+  downgrade); mixed Client/Agent wire support is a separate concern.
+- No operation envelope, identity DTO, repository adapter, threshold or
+  summarisation change.
+
+## Reference map at head (repository-relative)
+
+- `agent/lib/engine/compaction/compaction_enums.dart:11-19` — `CompactionStatus`
+  and `isTerminal`.
+- `agent/lib/engine/compaction/compaction_outcome.dart:8-80` — outcome
+  assertions and factories.
+- `agent/lib/evolution/db/compaction_boundary_repository.dart:123-179`
+  (`completeStarted`), `:584-684` (`failStarted`), `:693-710`
+  (`recoverInterruptedStartedOperations`).
+- `agent/lib/evolution/compaction/compaction_activation_service.dart:26-76` —
+  activation and failure publication after a terminal write.
+- `agent/lib/engine/runtime/compaction_coordinator.dart:51-54,222-423` —
+  `eventIdFor`, claim, passes, activation and terminal emission.
+- `agent/lib/engine/context/context_compaction_engine.dart:865-870,1480-1485` —
+  the two `summarizeProvider` call sites; broad catches follow each.
+- `agent/lib/engine/context/compaction_summarizer.dart:104-137` — the separately
+  built turn adapter used by the summary.
+- `agent/lib/engine/runtime/compaction_request_factory.dart:152-216` — options
+  construction; preserves a valid base scope and drops a closed one at
+  `:192-197`.
+- `agent/lib/engine/agent_runner.dart:1542-1562,1615-1619`,
+  `agent/lib/engine/runtime/runner_compaction_orchestrator.dart:540-603`,
+  `agent/lib/engine/runtime/runner_recovery_coordinator.dart:535-578` —
+  automatic and overflow requests.
+- `agent/lib/engine/adapters/llm_request_options.dart:18-52` and
+  `agent/lib/engine/adapters/provider_request_transport.dart:12-75` — the scope
+  field and the transport that already honours it.
+- `agent/lib/interfaces/runtime/compaction_lifecycle_broadcaster.dart:15-21` —
+  the exhaustive status switch that the enum addition breaks.
+- `agent/lib/interfaces/platforms/sanad_gateway/handlers/session_history/history_row_placement.dart:164-216`
+  — the history lifecycle row and its exhaustive status switch.
+- `agent/lib/interfaces/runtime/session_compact_admission.dart:90-114,153-159`
+  — where the manual `compactionId` exists, and where a successful legacy reply
+  already carries it.
+- `agent/lib/evolution/db/schema/compaction_schema.dart:26-141` — table,
+  additive columns, both partial indexes.
+- `agent/lib/evolution/db/schema/attachments_schema.dart:59-101` — the existing
+  transactional rebuild precedent; `schema_migration_support.dart` owns
+  `tableExists`, `columnExists` and `isBusyOrLocked`.
+- `agent/lib/evolution/db/agent_state_database.dart:219-260,326-343` — the
+  synchronous transaction boundary and the pinned schema order.
+
+## Gates
+
+Each gate is one commit. Inside a gate, follow the stated order exactly; never
+leave a gate that does not compile or that writes `cancelled` before the CHECK
+accepts it.
+
+### G1 — Status CHECK widening and codec first
+
+- [ ] **Red:** extend
+      `agent/test/evolution/agent_state_schema_snapshot_test.dart` and
+      `agent/test/evolution/compaction_boundary_repository_test.dart` using the
+      raw string `'cancelled'` (not the enum, which does not exist yet): a
+      legacy table without it and a current table both migrate; every column,
+      default, FK cascade, the source/tail CHECK, both partial indexes and
+      `superseded_by_turn_id` survive; a forced rebuild failure rolls back and
+      leaves the old table readable; reopen is idempotent; the unique-started
+      invariant still rejects a second started row; history, fork and rewind
+      return the same rows; completed-boundary eligibility is unchanged. Extend
+      `agent/test/evolution/compaction_operation_record_test.dart` so the codec
+      reads a `cancelled` row. They fail because the status CHECK rejects it.
+- [ ] **Implement:** in `CompactionSchema.apply`, detect from `sqlite_master`
+      whether the status CHECK already accepts `cancelled`; if not, rebuild in
+      one `BEGIN IMMEDIATE` transaction: create the current table shape with the
+      widened CHECK, copy every current column by name, drop the old table,
+      rename, and recreate both partial indexes. Preserve busy-retry
+      classification. Teach `CompactionOperationCodec` the new wire value.
+- [ ] **Green:** the migration and codec tests pass, and
+      `agent/test/evolution/compaction_restart_persistence_test.dart` and
+      `agent/test/interfaces/compaction_history_parity_test.dart` stay green.
+- [ ] **Commit:** `feat(619a): widen the compaction status CHECK by rebuild`.
+
+### G2 — Cancelled enum, legacy wire projection and parity in one commit
+
+- [ ] **Red:** extend `agent/test/engine/compaction_types_test.dart` and
+      `agent/test/evolution/compaction_operation_record_test.dart` (cancelled is
+      terminal, no failure reason, no candidate, no summary/metrics) and extend
+      `agent/test/interfaces/compaction_lifecycle_broadcaster_test.dart` plus
+      `agent/test/interfaces/compaction_history_parity_test.dart` with the exact
+      B4 projection: event type `context_compaction.failed`, `status` exactly
+      `failed`, `operation_status` exactly `cancelled`, the same
+      `compaction_id` and event id in live and history; no legacy status field
+      ever carries `cancelled`; started/completed/failed payloads stay
+      byte-identical; a reconnect replays one terminal. They fail because the
+      enum has no cancelled.
+- [ ] **Implement, in this order inside the gate:** add `cancelled` to
+      `CompactionStatus` and `isTerminal`; add `CompactionOutcome.cancelled` and
+      relax the outcome assertions so only `failed` requires a failure reason
+      and only `completed` requires a candidate; update **every** exhaustive
+      switch in the same edit, naming
+      `compaction_lifecycle_broadcaster.dart:15-21` and
+      `history_row_placement.dart:165-174`, mapping cancelled to the legacy
+      failed type plus the additive field and keeping
+      `eventIdFor(compactionId, cancelled)` on both sides. No temporary
+      fallback.
+- [ ] **Green:** all four files pass, plus
+      `agent/test/engine/runtime/compaction_coordinator_test.dart`.
+- [ ] **Commit:** `feat(619a): project the cancelled terminal in the legacy wire form`.
+
+### G3 — Stop and activation cannot both commit
+
+- [ ] **Red:** extend
+      `agent/test/evolution/compaction_boundary_repository_test.dart` with a
+      second-connection test for both orders (cancel first → activation returns
+      `staleOperation`, no summary, metrics or projection bump, prior boundary
+      active; completion first → cancel updates 0 rows and emits no second
+      terminal), a late-response case, and a failed cancel write (never
+      acknowledge cancelled). Extend
+      `agent/test/evolution/compaction_activation_service_test.dart`: a failed
+      terminal write publishes nothing. They fail because `cancelStarted` does
+      not exist and the failure path emits after an unchecked write.
+- [ ] **Implement:** add `CompactionBoundaryRepository.cancelStarted` with the
+      `completeStarted` transaction and started-row guard; emit only from the
+      returned terminal outcome (a `staleOperation` emits nothing) in
+      `CompactionActivationService` and `CompactionCoordinator`, and map a
+      committed cancelled write to a cancelled outcome.
+- [ ] **Green:** both files pass, plus
+      `agent/test/evolution/compaction_rewind_supersession_repository_test.dart`.
+- [ ] **Commit:** `fix(619a): fence Stop against compaction activation`.
+
+### G4 — Scope through every compaction path
+
+- [ ] **Red:** extend
+      `agent/test/engine/runtime/compaction_request_options_preservation_test.dart`,
+      `agent/test/engine/context_compaction_engine_test.dart`,
+      `agent/test/engine/provider_backed_compaction_test.dart`,
+      `agent/test/engine/run_cancellation_scope_test.dart` and
+      `agent/test/interfaces/runtime/compaction_failure_containment_test.dart`:
+      manual compaction creates one scope keyed by `compactionId` before
+      preparation and passes that exact instance; automatic and overflow
+      inherit the active run scope explicitly; the scope reaches every full,
+      chunk and reduction attempt; a closed scope is checked before option
+      normalization can drop it; a cancelled scope before claim writes no row;
+      after claim the committed row is finalized cancelled; a late provider
+      response cannot activate; a typed throw and an adapter-returned
+      termination both end as cancellation; no breaker, failure notice or
+      failed-turn closure. They fail because manual compaction passes no scope
+      and the catches classify cancellation as summary failure.
+- [ ] **Implement:** create the manual scope in the admission owner and pass it
+      through `CompactionRequestFactory`; pass the borrowed turn scope
+      explicitly for automatic/overflow. Add the checks at the five points in
+      the scope rule and classify cancellation before every broad catch in the
+      coordinator, engine and runner paths.
+- [ ] **Green:** the five files pass, plus
+      `agent/test/engine/runtime/compaction_overflow_recovery_test.dart` and
+      `agent/test/engine/runtime/compaction_failure_notice_test.dart`.
+- [ ] **Commit:** `feat(619a): carry one cancellation scope through compaction`.
+
+### G5 — Sample emitter, documentation, main sync, archive
+
+- [ ] Add `agent/tool/compaction_wire_samples.dart`: a small entry that prints
+      one JSON document per terminal from the **real** broadcaster and the
+      **real** history row builder (`event_type`, `status`, `operation_status`
+      when present, `compaction_id`, and the history row fields). It exists for
+      the joint handoff test in 619c; it persists no artifact and is not a
+      fixture generator.
+- [ ] Update `docs/technical/context_compaction.md` and
+      `docs/technical/communication_protocols.md` for the cancelled outcome,
+      the legacy wire projection, the terminal fence, scope ownership and the
+      migration/downgrade limit.
+- [ ] Merge the current `main` into the task branch before final review, rerun
+      the focused tests and analyzer, and if #63 has landed recheck the shared
+      runner catches against its parked/failure paths. If either card is still
+      pending, do not wait: 619b1 syncs again once both are in `main`.
+- [ ] `fvm dart analyze` in `agent/` passes (bounded output, exit status kept);
+      run every focused file through `sanad-dev test -- <file>...`.
+- [ ] Archive this file: `git mv docs/plans/tasks/619a-...md
+      docs/plans/tasks/done/619a-...md` and add its entry to `docs/llms.txt`.
+- [ ] **Commit:** `docs(619a): close the cancelled terminal and archive the task`.
+
+## Acceptance criteria
+
+- [ ] A compaction can end `cancelled`, distinct from `failed` and `completed`,
+      with no new boundary, summary or projection revision.
+- [ ] Cancel and activation cannot both commit; the loser is rejected by the
+      started-row guard and emits nothing.
+- [ ] A late provider response never activates after cancellation.
+- [ ] Manual compaction uses its own scope; automatic and overflow use the
+      active run scope; every provider attempt receives one.
+- [ ] Cancellation never opens the breaker, shows a failure notice, or closes
+      the turn as failed.
+- [ ] Live and history carry the same legacy failed projection with
+      `operation_status: cancelled` and the same event id.
+- [ ] Existing rows survive migration with identical fields.
+- [ ] The model tool list is unchanged.
+
+## Definition of Done
+
+- [ ] Analyzer and the focused tests named above pass; the owning guard suite
+      passes.
+- [ ] Owning documentation updated; any owning `AGENTS.md` contract updated only
+      if a durable law changed.
+- [ ] Size ratchet passes; no unrelated change.
+- [ ] Committed on the task branch, merged into the plan branch after review; no
+      runtime restarted or switched (live acceptance is 619d).
+- [ ] This file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---|---|---|---|
+
+Estimate vs actual: time -; lines -; weight -; review rounds -

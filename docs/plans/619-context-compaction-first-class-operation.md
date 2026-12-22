@@ -4,7 +4,7 @@ description: "Give compaction the same active state, Stop and terminal outcomes 
 status: "pending"
 current_gate: "Ready for 619a"
 priority: "high"
-depends_on: "Plan 53 durable context compaction (completed); Task 119 manual compaction timeout feedback (completed); #63 failed-turn behaviour and #212 promote-after-wait (land before 619b1)"
+depends_on: "Plan 53 durable context compaction (completed); Task 119 manual compaction timeout feedback (completed); #63 failed-turn behaviour and #212 promote-after-wait (619b1 syncs on them, 619a does not wait)"
 related_to: "docs/technical/context_compaction.md; docs/technical/communication_protocols.md; client/lib/features/conversations/AGENTS.md; docs/qa_maintenance/context_compaction_qa.md"
 issue: "https://github.com/EastStarAI/sanad-agent/issues/619"
 ---
@@ -80,18 +80,23 @@ The owner decided and locked the following; do not re-litigate them.
    `operation_status: cancelled`, so an old Client never shows an endless
    spinner. No `context_compaction.cancelled` event type is added.
 4. **`sanad` CLI.** The compact command keeps telling its caller the final
-   outcome, read from the lifecycle event of the same compaction id. It stays
-   small because the CLI client already owns a broadcast event stream and a
-   bounded correlated settlement precedent (`_steerAckFor`): one helper and its
-   tests, not a new protocol.
+   outcome, read from the lifecycle event of the same compaction id, with one
+   additive `phase: admitted` marker on new-Agent accepted replies so the CLI
+   can tell an early admission from an old Agent's final reply.
 5. Decision 5 of the brief (fold the four task files into one) is **withdrawn**
    by the owner. Plan 619 stays a plan with separate tasks, each branched from
    and merged into the plan branch; `main` receives only the finished plan
-   branch. A second owner correction requires every task to weigh below 8, so
-   619b (admission, Stop, queue, snapshot, restart, wire form, CLI) is split
-   into 619b1 and 619b2.
+   branch. A second owner correction requires every task to weigh below 8.
 6. Every gate names its tests. The delivery gate (619d) runs every agent test
    file and the Client suites once, in parallel groups.
+7. **Round 2 accepted.** The critic's Round 2 points are applied with their
+   exact rules: the wire projection lives in 619a (its enum addition must update
+   every exhaustive switch in the same gate); 619a starts now without waiting
+   for #63/#212; 619b1 reserves only under the session chain and prepares
+   outside it; crash sweep and controlled drain are 619b1r (M/3) after 619b1 and
+   before live acceptance; 619b2 is CLI settlement only; the wire contract is
+   proven by one joint test from the real Agent output into the real Client
+   mapper, not a generated golden; every completed task archives its own file.
 
 ## 4. Shared lifecycle rule (summary)
 
@@ -111,7 +116,7 @@ compaction writes no summary, metrics, failure reason or projection bump and
 keeps the prior boundary. Existing event names stay: cancelled is
 `context_compaction.failed` with legacy `status: failed` plus
 `operation_status: cancelled`, the same `compaction_id`, in live events and
-history. The new Client normalizes it to cancelled before decoding, an old
+history. The new Client normalizes it to the existing `EventStatus`, an old
 Client renders a terminal failed tile, and tool and compaction rows share one
 `CanonicalEvent`/`EventStatus` reducer while the compaction tile and the
 completed-only usage checkpoint stay.
@@ -130,29 +135,34 @@ completed-only usage checkpoint stay.
 
 Each task is one write and review cycle on its own branch cut from the plan
 branch and merged back into it; its frontmatter carries size, weight, time,
-lines and rationale. Order: **619a → 619b1 → 619b2 → 619c → 619d**. 619b1 starts
-only after #63 and #212 have landed in the plan branch.
+lines and rationale, and its final gate archives its own file.
 
-| Task | Scope |
-|---|---|
-| [619a](tasks/619a-engine-cancelled-terminal-scope-and-migration.md) | Engine and database: cancelled terminal, Stop fence, scope through every compaction path, CHECK-rebuild migration |
-| [619b1](tasks/619b1-session-admission-stop-queue-and-restart.md) | Session: admission reservation, Stop, queue capture, snapshot authority, restart sweep, controlled drain |
-| [619b2](tasks/619b2-wire-form-and-cli-settlement.md) | Wire form (contract owner): legacy failed projection + `operation_status`, history parity, CLI settlement |
-| [619c](tasks/619c-client-reducer-and-de-specialization.md) | Client (contract consumer): normalization, one reducer, remove toasts/notices/late settlement, kept tile |
-| [619d](tasks/619d-documentation-qa-and-live-acceptance.md) | Docs, QA runbook, full delivery gate, live acceptance on a Test Home before landing |
+| Task | Scope | Depends on |
+|---|---|---|
+| [619a](tasks/619a-engine-cancelled-terminal-wire-scope-and-migration.md) | Engine and database: cancelled terminal, legacy wire projection + parity, Stop fence, scope through every path, CHECK rebuild | none |
+| [619b1](tasks/619b1-session-reservation-stop-queue-and-snapshot.md) | Session: reservation-only chain, Stop, queue capture, snapshot authority | 619a, #63, #212 |
+| [619b1r](tasks/619b1r-crash-sweep-and-controlled-drain.md) | Restart: stale snapshot repair with no durable owner, controlled drain and Stop-all accounting | 619b1 |
+| [619b2](tasks/619b2-cli-admission-and-settlement.md) | CLI: legacy rejection tokens, `phase: admitted`, correlated settlement in both callers | 619b1 |
+| [619c](tasks/619c-client-reducer-and-de-specialization.md) | Client: normalize to `EventStatus`, one reducer, remove the lifecycle enum/rank/result DTO/toasts, kept tile | 619a |
+| [619d](tasks/619d-documentation-qa-and-live-acceptance.md) | Docs gaps, QA runbook, full delivery gate, both skew directions on a Test Home before landing | 619a–619c |
 
-**Contract ownership (D57):** 619b2 owns the wire form and publishes
-`agent/test/fixtures/compaction_wire_contract.json` from the real Agent
-producer; 619c decodes that fixture with the real Client mapper. Neither side
-hand-writes it.
+**Start order:** 619a now. 619b1 after 619a and after #63/#212 are in `main`.
+619b1r and 619b2 in parallel after 619b1. 619c may run in parallel with the
+session tasks once 619a's wire projection is on the plan branch. 619d last,
+before the plan lands.
+
+**Contract ownership (D57):** 619a owns the wire form. 619c is the consumer.
+One joint test runs the real Agent live/history output into the real Client
+mapper; no generated golden, checked-in fixture or workspace loader is added
+unless that test demonstrably needs a persisted artifact.
 
 ## 7. Verification approach
 
 Per task: the owning analyzer plus the focused tests named in its gates, run
 through `sanad-dev test`. 619d runs the full delivery gate and then real-daemon
-live acceptance on a Test Home of the merged plan branch before it lands.
-Migration, protocol skew and the terminal race are tested at the owning
-boundary; the model tool list is asserted unchanged.
+live acceptance on a Test Home of the merged plan branch before it lands, with
+both skew directions named. Migration, protocol skew and the terminal race are
+tested at the owning boundary; the model tool list is asserted unchanged.
 
 ## 8. Acceptance criteria (global)
 
@@ -162,7 +172,7 @@ boundary; the model tool list is asserted unchanged.
       context intact, and never emits a second terminal.
 - [ ] Stop during an automatic compaction cancels the whole turn.
 - [ ] Queued messages captured by Stop are cancelled; later Sends survive.
-- [ ] No compaction-specific toasts or pending notices exist in the client.
+- [ ] No compaction-specific toasts or pending notices exist in the new client.
 - [ ] The compaction tile keeps its current shape.
 - [ ] The model's tool list is unchanged.
 - [ ] An old Client renders a cancelled compaction as a terminal failed tile.

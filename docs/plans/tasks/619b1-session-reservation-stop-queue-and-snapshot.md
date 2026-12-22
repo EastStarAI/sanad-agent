@@ -1,0 +1,197 @@
+---
+title: "619b1: Session reservation-only admission chain, Stop, queue capture and snapshot authority"
+status: "planned"
+current_gate: "Not started"
+remaining_estimate: "100%"
+priority: "high"
+parent_plan: docs/plans/619-context-compaction-first-class-operation.md
+depends_on: "619a; #63 failed-turn behaviour; #212 promote-after-wait (both in main before this starts)"
+base_branch: plan/619-compaction-first-class-operation
+merge_into: plan/619-compaction-first-class-operation
+size: L
+weight: 5
+estimate_time: "4h"
+estimate_lines: 600
+estimate_rationale: "L by files touched, weight 5 by an async bounded child plus the #63/#212 ownership intersection. Lines cover about 200 production lines (reservation, snapshot authority source, Stop capture and release, transaction seam) and about 400 test lines (latch races, snapshot transitions, queue FIFO, completion-first Stop through the real session path)."
+---
+
+# 619b1 — Session Reservation, Stop, Queue, Snapshot
+
+## Goal
+
+Make a manual compaction a real session operation without a second chain: it
+reserves one exact owner under the existing admission/Stop chain, prepares
+outside that chain, rechecks the owner and pinned input at claim, publishes
+ordinary `running`/`stopping` through the execution snapshot, and is cancelled
+by the same Stop decision that captures queued work.
+
+## Locked decisions and scope
+
+- **Reservation-only chain.** Under `serializeSessionOperation`, perform only
+  checks and the reservation, and freeze the input or pin its exact revision;
+  release before **any** awaited preparation. Prepare outside the chain, then
+  recheck the exact owner/scope and the pinned input at claim. Stop and Send must
+  get access while preparation is blocked.
+- Use the existing admission result shape; return **one** admission result after
+  claim/no-op is known and before summary I/O. An accepted id guarantees a
+  terminal; a Stop before claim leaves no row and must not produce an accepted id
+  the CLI will wait on.
+- **Snapshot and transaction seam.** Persist the claim and the terminal snapshot
+  recompute in the same transaction, publish after commit, and release the exact
+  live reservation without projecting it as running again. On Stop keep
+  `stopping` until capture and cancellation settle; terminalize before
+  acknowledging cancellation, and never clear or drain a newer owner. If
+  completion wins, keep the committed boundary; Stop still cancels its
+  containing turn and the captured queue. Idle only when no later work exists.
+- Capture the queue and invalidate in the same Stop decision; cancel only
+  captured work; preserve later Sends; release only the matching owner; drain
+  FIFO once after settlement.
+- Do not replace the reservation with a query of `started` rows, and do not let
+  manual admission masquerade as a steerable or replaceable turn.
+- **#63:** rebase onto it first and use its chain and one accepted Send/claim
+  path for manual busy/Stop, not a second chain or drain. The lease must not look
+  like parked failed-turn work. Preserve exact work-item CAS, prepared tool
+  terminals and publish-only recovery clear; do not revive legacy failed-turn
+  reconciliation.
+- **#212:** automatic summaries keep the exact parent owner for admission-wait
+  transitions (never substitute the summary request id); a standalone summary
+  wait must not park or wake a turn. Preserve its callback and Stop fence; add no
+  second waiting/resuming transition.
+- Keep and regression-test existing tool terminalization and captured-queue
+  policy; do not rebuild them.
+- Crash sweep and controlled drain are **619b1r**, not this task. No wire change
+  (619a owns it), no Client change, no schema change.
+
+## Reference map at head (repository-relative)
+
+- `agent/lib/interfaces/runtime/session_compact_admission.dart:44-114,140-183`
+  — barrier checks, preparation awaits, awaited `runCompaction`.
+- `agent/lib/interfaces/runtime/session_run_orchestrator.dart:310-330,640-663,733-752,1162-1189`
+  — busy/compaction projections, owner map, classifier, queue drain.
+- `agent/lib/interfaces/runtime/session_stop_coordinator.dart:73-147,348-540`
+  — the serialization chain, `requestStop`, capture, tool terminalization,
+  queue removal and the single drain.
+- `agent/lib/evolution/db/runtime/session_execution_state_coordinator.dart:927-968`
+  — `_recomputeInTransaction` and `preserveStopping`.
+- `agent/lib/evolution/db/runtime/session_execution_snapshot_repository.dart:45-119`
+  — snapshot fields and update.
+- `fix/63-failed-turn-behaviour` (head `20d41646`; work commits `de851417`,
+  `5d244387`, `d18dc987`) and `fix/212-promote-after-wait` (`a79b0a5e`).
+
+## Gates
+
+Each gate is one commit. Write the named tests first and confirm they fail for
+the expected reason before implementing.
+
+### G1 — Dependency baseline
+
+- [ ] Merge the current `main` (with #63 and #212) into the task branch and
+      record their exact chain, lease, wait and CAS APIs.
+- [ ] Run their unchanged tests first and record the green baseline:
+      `agent/test/interfaces/runtime/blocked_request_replacement_test.dart`,
+      `agent/test/core/provider_runtime/runtime_recovery_service_test.dart`,
+      `agent/test/engine/runtime/runner_admission_gate_test.dart`.
+- [ ] No 619-specific red cases in this commit; each belongs to its
+      implementing gate below.
+- [ ] **Commit:** `chore(619b1): sync the #63 and #212 ownership baseline`.
+
+### G2 — Reservation-only admission and single result
+
+- [ ] **Red:** extend
+      `agent/test/interfaces/compaction_queue_integration_test.dart` with a
+      test latch that holds preparation. Prove: Send and Stop both settle while
+      preparation is blocked; a duplicate `/compact` is busy with no second row;
+      the owner and pinned input are rechecked at claim; a Stop before claim
+      leaves no row and returns no accepted id; the result is returned once,
+      after claim/no-op, before summary I/O. It fails because the chain is held
+      across preparation and the command awaits the summary.
+- [ ] **Implement:** the reservation-only chain rule above in
+      `session_compact_admission.dart`, with one owner map in
+      `session_run_orchestrator.dart`. Prepare outside the chain and recheck at
+      claim.
+- [ ] **Green:** the file passes, plus `agent/test/cli/session_command_test.dart`.
+- [ ] **Commit:** `feat(619b1): reserve the manual owner without holding the chain`.
+
+### G3 — Snapshot authority and the transaction seam
+
+- [ ] **Red:** extend
+      `agent/test/evolution/session_execution_state_coordinator_test.dart`:
+      a manual compaction publishes `running` with a null work item, the compact
+      request id and a start time, and `canStop` is true; claim and terminal
+      recompute in the same transaction and publish after commit; the exact
+      reservation is released without a second running projection; `stopping` is
+      preserved until capture/cancellation settles; terminalization precedes the
+      cancellation acknowledgement; a newer owner is neither cleared nor
+      drained; idle only when no later work exists. It fails because only work
+      items are consulted.
+- [ ] **Implement:** one active-manual-owner lookup in the execution state
+      coordinator (active work item → active manual owner → queued → idle),
+      with the transaction seam above.
+- [ ] **Green:** the file passes, plus
+      `agent/test/interfaces/compaction_queue_integration_test.dart`.
+- [ ] **Commit:** `feat(619b1): project and settle the manual owner atomically`.
+
+### G4 — Stop capture, queue preservation, one drain, completion-first
+
+- [ ] **Red:** extend
+      `agent/test/interfaces/compaction_queue_integration_test.dart` and
+      `agent/test/interfaces/runtime/pre_start_failure_queue_release_test.dart`:
+      only work captured by the Stop decision is cancelled; a Send after
+      synchronous invalidation stays queued; the matching owner is released and
+      another is not; exactly one FIFO drain follows; idle only when no later
+      work exists. Add a **completion-first** Stop through the real session path
+      (not only the repository): the committed boundary stays, the containing
+      turn and captured queue are still cancelled, and no second terminal is
+      emitted. They fail because the manual owner is not part of the decision.
+- [ ] **Implement:** route the manual owner through
+      `SessionStopCoordinator.requestStop` (invalidate, capture and cancel,
+      release the matching owner, drain once), with no second cancel API.
+- [ ] **Green:** both files pass, plus
+      `agent/test/interfaces/runtime/session_restart_checkpoint_test.dart`.
+- [ ] **Commit:** `feat(619b1): cancel the manual owner inside the Stop decision`.
+
+### G5 — Documentation, verification, archive
+
+- [ ] Update `docs/technical/context_compaction.md` and
+      `agent/lib/interfaces/runtime/AGENTS.md` only where a durable contract
+      changed (one admission result, snapshot authority, Stop ownership).
+- [ ] `fvm dart analyze` in `agent/` passes (bounded output, exit status kept);
+      run every focused file above through `sanad-dev test -- <file>...`.
+- [ ] Archive this file: `git mv docs/plans/tasks/619b1-...md
+      docs/plans/tasks/done/619b1-...md` and add its entry to `docs/llms.txt`.
+- [ ] **Commit:** `docs(619b1): close the session owner contract and archive the task`.
+
+## Acceptance criteria
+
+- [ ] `/compact` on an idle session returns one result after claim or no-op, and
+      the snapshot reports `running` with a null work item so the Client can
+      show Stop from the snapshot alone.
+- [ ] Send and Stop are served while preparation is blocked.
+- [ ] Stop during manual compaction commits a cancelled owner, returns the
+      session to idle, creates no boundary or summary, and keeps the prior
+      boundary eligible.
+- [ ] Completion-first Stop keeps the boundary and still cancels the turn and
+      captured queue.
+- [ ] Messages queued during compaction stay out of the frozen input; messages
+      sent after Stop remain queued.
+- [ ] A second `/compact` during an active compaction creates no second row.
+- [ ] #63's parked replacement, queued claim retry and prepared terminals still
+      behave, and #212's wait release still fences Stop.
+
+## Definition of Done
+
+- [ ] Analyzer and the focused tests named above pass; the owning guard suite
+      passes.
+- [ ] Owning documentation updated; `client/lib/features/conversations/AGENTS.md`
+      untouched (619c owns it).
+- [ ] Size ratchet passes; no unrelated change.
+- [ ] Committed on the task branch, merged into the plan branch after review; no
+      runtime restarted or switched (live acceptance is 619d).
+- [ ] This file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---|---|---|---|
+
+Estimate vs actual: time -; lines -; weight -; review rounds -
