@@ -23,6 +23,7 @@
 //   2026-12-18/route-changes-reach-the-watcher     a failover emits route_changed with both routes
 //   2026-12-22/handover-reattaches                 a new supervisor settles the turn once
 //   2026-12-22/handover-unconfirmed                an ended session is read from its counts
+//   2026-12-22/card-253-last-attempt               a last-cycle event is a success
 //
 // Modules introduced by these fixes are imported dynamically inside the scenario
 // that needs them, so running this file against older scripts yields a failing
@@ -1750,5 +1751,142 @@ test('2026-12-22/handover-unconfirmed: an ended session is read from its durable
   assert.equal(settled.resultSource, 'daemon_session');
   const terminal = readJournal(runDir).filter((event) => event.taskId === 'turn' && TERMINAL_STATUSES.has(event.to));
   assert.equal(terminal.length, 1);
+  closeRun(runDir, env);
+});
+
+// ===========================================================================
+// 2026-12-22 - card 253: what a watcher prints describes what happened
+//
+// Two faces of one promise. An event flushed by the final cycle was printed
+// and then declared "watch timed out" (exit 4), so the reader discarded an
+// event the cursor had already consumed. And a task whose cancelled attempt
+// was continued printed "result cancelled" for the completed attempt, because
+// the previous attempt's visible result survived the re-dispatch.
+// ===========================================================================
+test('2026-12-22/card-253-last-attempt: a last-cycle event is a success and a continued attempt prints its own result', async () => {
+  // Part 1 - the timeout branch. A full seat plus a steady local stream keeps
+  // the external line held, so only the forced final cycle can flush it.
+  const heldRoot = incidentRoot('delegate-incident-last-cycle-');
+  const heldRun = join(heldRoot, 'run');
+  mkdirSync(heldRun, { recursive: true });
+  const journal = join(heldRun, 'events.jsonl');
+  writeFileSync(join(heldRun, 'manifest.json'), JSON.stringify({
+    version: 'delegate-supervisor.v1',
+    runDir: heldRun,
+    supervisorPid: process.pid,
+    status: 'running',
+    closed: false,
+    seq: 1,
+    startedAt: new Date().toISOString(),
+    active: 1,
+    maxConcurrency: 1,
+    tasks: {},
+  }), 'utf8');
+  const inbox = join(heldRoot, 'inbox.log');
+  writeFileSync(inbox, 'op: #9 arrived at the last moment\n', 'utf8');
+  // One local event makes the first cycle hold the external line (a full seat
+  // plus local work). The summary command is slower than the timeout and
+  // appends the next cycle's local event before sleeping, so every cycle that
+  // can run before the deadline holds the line too; it can only leave in the
+  // forced final cycle. No timing race between an appender and the watcher.
+  appendFileSync(journal, `${JSON.stringify({
+    seq: 1,
+    taskId: 'noise',
+    implementer: 'sanad',
+    workspace: heldRoot,
+    from: 'running',
+    to: 'completed',
+    at: new Date().toISOString(),
+  })}\n`, 'utf8');
+  const slowSummary = join(heldRoot, 'slow-summary.mjs');
+  writeFileSync(slowSummary, `
+    import {appendFileSync, readFileSync} from 'node:fs';
+    const journal = process.argv[2];
+    let seq = 0;
+    try {
+      for (const line of readFileSync(journal, 'utf8').split(String.fromCharCode(10))) {
+        if (!line.trim()) continue;
+        try { seq = Math.max(seq, JSON.parse(line).seq ?? 0); } catch {}
+      }
+    } catch {}
+    appendFileSync(journal, JSON.stringify({
+      seq: seq + 1,
+      taskId: 'noise',
+      implementer: 'sanad',
+      workspace: process.argv[3],
+      from: 'running',
+      to: 'completed',
+      at: new Date().toISOString(),
+    }) + String.fromCharCode(10));
+    setTimeout(() => {}, 1200);
+  `, 'utf8');
+  const outcome = await new Promise((resolvePromise) => {
+    const child = spawn(process.execPath, [
+      SUPERVISOR, 'watch',
+      '--run', heldRun,
+      '--cursor', join(heldRoot, 'cursor.json'),
+      '--external', `file:${inbox}`,
+      '--summary-command', `"${process.execPath}" "${slowSummary}" "${journal}" "${heldRoot}"`,
+      '--timeout-sec', '1',
+      '--json',
+    ], { stdio: ['ignore', 'pipe', 'pipe'] });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8');
+    child.stderr.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => { stdout += chunk; });
+    child.stderr.on('data', (chunk) => { stderr += chunk; });
+    child.on('close', (code, signal) => resolvePromise({ code, signal, stdout, stderr }));
+  });
+  assert.equal(outcome.code, 0, `a last-cycle event is a success, not a timeout: ${outcome.stderr}`);
+  assert.doesNotMatch(outcome.stderr, /watch timed out/);
+  const printed = outcome.stdout.trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  assert.equal(
+    printed.filter((entry) => String(entry.text ?? '').includes('#9 arrived at the last moment')).length,
+    1,
+    'the held event is printed exactly once',
+  );
+
+  // Part 2 - a continued attempt's line. Attempt 1 holds until it is cancelled;
+  // attempt 2 completes, and its event must not repeat attempt 1's verdict.
+  const root = incidentRoot('delegate-incident-continued-result-');
+  const runDir = join(root, 'run');
+  const env = fixtureEnv(root, { MOCK_HOLD_MS: '30000', MOCK_RUN_RESULT: 'completed' });
+  const command = writeFixtureImplementer(root);
+  const spec = writeSpec(root, [outageTask(root, 'ladder', command, 'hold')]);
+  const manifestPath = join(runDir, 'manifest.json');
+  startRun(runDir, spec, env);
+  await waitForCondition(() => {
+    const task = readJsonFile(manifestPath).tasks.ladder;
+    return task?.sessionId && task.status === 'running' ? task : null;
+  }, 20_000, 'the running first attempt');
+  runNode(SUPERVISOR, ['cancel', '--run', runDir, '--task', 'ladder', '--json'], env);
+  await waitForCondition(() => {
+    const task = readJsonFile(manifestPath).tasks.ladder;
+    return TERMINAL_STATUSES.has(task?.status) ? task : null;
+  }, 20_000, 'the cancelled first attempt');
+  // One session per task: the daemon stop must settle before a re-dispatch.
+  await waitForCondition(
+    () => readJournal(runDir).find((event) => event.kind === 'session_stop'),
+    20_000,
+    'the session stop of the cancelled attempt',
+  );
+
+  const delta = writeBrief(root, 'delta.md', 'Delta: the next attempt completes.');
+  runNode(SUPERVISOR, [
+    'continue', '--run', runDir, '--task', 'ladder', '--brief-file', delta, '--json', '--verify-sec', '5',
+  ], env);
+  await waitForCondition(() => {
+    const task = readJsonFile(manifestPath).tasks.ladder;
+    return task?.attempt === 2 && TERMINAL_STATUSES.has(task.status) ? task : null;
+  }, 20_000, 'the completed second attempt');
+
+  const events = runNode(SUPERVISOR, [
+    'watch', '--run', runDir, '--cursor', join(root, 'cursor.json'), '--once', '--json',
+  ], env).trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const completedEvent = events.find((entry) => entry.to === 'completed');
+  assert.ok(completedEvent, 'the completed attempt is printed');
+  assert.equal(completedEvent.result?.status, 'completed', 'the line carries the completed attempt result');
+  assert.doesNotMatch(completedEvent.line, /result cancelled/);
   closeRun(runDir, env);
 });
