@@ -225,7 +225,6 @@ class SessionSteerAdmissionCoordinator {
     if (owner == null ||
         !owner.isClaimable ||
         queuePromotion ||
-        event.type != 'steer' ||
         turnRequest.deliveryIntent != MessageDeliveryIntent.auto) {
       return false;
     }

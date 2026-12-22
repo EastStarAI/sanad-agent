@@ -4157,6 +4157,50 @@ model_capabilities:
   );
 
   test(
+    'an ordinary Auto message reserves under a live manual compaction',
+    () async {
+      final harness = installGatedCompaction();
+      addTearDown(() {
+        if (!harness.release.isCompleted) harness.release.complete();
+      });
+      final compactionId = await startManualCompaction(harness);
+
+      await orchestrator.handleEvent(
+        think('req-auto-manual', message: 'Auto manual text'),
+      );
+      await waitFor(
+        () => runtime.pendingInputs.find(sessionId, 'req-auto-manual') != null,
+        reason: 'auto message reserved under the manual owner',
+      );
+      final pending = runtime.pendingInputs.find(sessionId, 'req-auto-manual')!;
+      expect(pending.runId, compactionId);
+      expect(pending.generation, 0);
+      expect(pending.state, PendingSteerState.pending);
+
+      final sendNow = orchestrator.sendPendingSteerNow(
+        sessionId: sessionId,
+        messageId: pending.messageId!,
+        requestId: 'cmd-now-auto-manual',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      harness.release.complete();
+      await sendNow.timeout(const Duration(seconds: 10));
+
+      await waitFor(
+        () =>
+            !orchestrator.isSessionBusy(sessionId) &&
+            adapter.lastUserByCall.contains('Auto manual text'),
+        reason: 'promoted auto manual batch finishes',
+      );
+      expect(harness.statuses, contains(CompactionStatus.cancelled));
+      expect(
+        runtime.pendingInputs.find(sessionId, 'req-auto-manual')!.state,
+        PendingSteerState.delivered,
+      );
+    },
+  );
+
+  test(
     'a manual terminal hands its pending rows off at the normal FIFO position',
     () async {
       final harness = installGatedCompaction();
