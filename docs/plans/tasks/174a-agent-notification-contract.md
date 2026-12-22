@@ -323,6 +323,13 @@ Run from `agent/` with the FVM-managed SDK:
   decision without re-emitting it (the Client hydrates it from the session
   payload). Notifying a restored ask needs a startup hook that this task's gates
   do not name; it should be claimed before the desktop/mobile tasks ship.
+- A notification dispatched before an Agent restart is never withdrawn: the
+  dispatcher's pending-ask identity (`event_id`, key) is memory-only, so a
+  resolution after the restart finds no pending ask and emits no
+  `notification.withdraw`, and the 90-second escalation timer is gone too. The
+  banner stays until `expires_at` (30 minutes). Closing this needs a persisted
+  ask identity (or a deterministic notification id) and re-armed timers on
+  startup; it should be claimed with the restored-ask startup hook above.
 - The origin-first step names one Client instance, but the delivery scope is
   still `platform_family`. Until the relay honors `target` (`174e`) and each
   Client ignores an instruction that does not name it (`174b`/`174f`), a second

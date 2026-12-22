@@ -242,4 +242,81 @@ void main() {
       },
     );
   });
+
+  group('resolution emission failure', () {
+    test(
+      'a failed resolution emit still withdraws and disarms the timer',
+      () async {
+        final instructions = <NotificationInstructionMessage>[];
+        final dispatcher = NotificationDispatcher(
+          sink: instructions.add,
+          presence: _Presence({_instance}),
+          profiles: ClientInstanceProfiles(),
+          sessionTitle: (sessionId) => 'Fix the build',
+        );
+        final bridge = PlatformRuntimeBridge(notifications: dispatcher);
+        var emits = 0;
+        bridge
+          ..registerSessionOrigin(
+            _sessionId,
+            OriginContext(
+              platformFamily: PlatformFamily.sanadClient,
+              transport: PlatformTransport.local,
+              platformId: 'local-daemon',
+              sessionId: _sessionId,
+              clientInstanceId: _instance,
+            ),
+          )
+          ..attachResponseSink((_) {
+            emits += 1;
+            if (emits > 1) throw StateError('transport down');
+          });
+
+        final pending = bridge.requestToolPermission(
+          sessionId: _sessionId,
+          payload: const {
+            'request_id': 'permission-1',
+            'tool_name': 'shell_execute',
+            'tool_input': {'command': 'git status'},
+          },
+        );
+        await Future<void>.delayed(Duration.zero);
+        expect(
+          dispatcher.isEscalationArmed(
+            sessionId: _sessionId,
+            requestId: 'permission-1',
+          ),
+          isTrue,
+        );
+
+        bridge.handleProtocolEvent(
+          CanonicalEvent(
+            type: CanonicalEventTypes.toolPermissionResponse,
+            sessionId: _sessionId,
+            payload: const {
+              'session_id': _sessionId,
+              'request_id': 'permission-1',
+              'allowed': true,
+            },
+          ),
+        );
+        await expectLater(pending, throwsA(isA<StateError>()));
+
+        final withdrawals = instructions
+            .where(
+              (i) => i.eventType == CanonicalEventTypes.notificationWithdraw,
+            )
+            .toList();
+        expect(withdrawals, hasLength(1));
+        expect(
+          dispatcher.isEscalationArmed(
+            sessionId: _sessionId,
+            requestId: 'permission-1',
+          ),
+          isFalse,
+          reason: 'an answered ask must never escalate after the answer',
+        );
+      },
+    );
+  });
 }

@@ -984,6 +984,76 @@ void main() {
     expect(deliveryPresence.localInstanceIds, isEmpty);
   });
 
+  test('a command before hello cannot name another instance', () async {
+    final socket = await WebSocket.connect(
+      'ws://127.0.0.1:$port/ws',
+      headers: {LocalGatewayCredentials.headerName: token.value},
+    );
+    addTearDown(() => socket.close());
+    final frames = StreamIterator<dynamic>(socket);
+    expect(await frames.moveNext(), isTrue); // register_success
+
+    final events = <GatewayEvent>[];
+    final subscription = platform.eventStream.listen(events.add);
+    addTearDown(subscription.cancel);
+
+    const forged = '22222222-2222-4222-8222-222222222222';
+    socket.add(
+      jsonEncode({
+        'type': 'execute_command',
+        'command': 'think',
+        'payload': {'session_id': 'session-forged', 'message': 'run'},
+        'client_instance_id': forged,
+        'origin_client': {
+          'version': 1,
+          'client_instance_id': forged,
+          'client_kind': 'desktop',
+          'platform_family': 'macos',
+        },
+      }),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    expect(events, hasLength(1));
+    expect(events.single.metadata['client_instance_id'], isNull);
+    expect(events.single.metadata['origin_client'], isNull);
+
+    // Once this socket has said hello, only the bound id names it.
+    socket.add(
+      jsonEncode({
+        'type': 'client.hello',
+        'protocol': 'sanad.identity_presence',
+        'version': 1,
+        'client_instance_id': '11111111-1111-4111-8111-111111111111',
+      }),
+    );
+    expect(await frames.moveNext(), isTrue); // client.hello_ack
+
+    socket.add(
+      jsonEncode({
+        'type': 'execute_command',
+        'command': 'think',
+        'payload': {'session_id': 'session-bound', 'message': 'run'},
+        'client_instance_id': forged,
+        'origin_client': {
+          'version': 1,
+          'client_instance_id': forged,
+          'client_kind': 'desktop',
+          'platform_family': 'macos',
+        },
+      }),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+
+    expect(events, hasLength(2));
+    expect(
+      events.last.metadata['client_instance_id'],
+      '11111111-1111-4111-8111-111111111111',
+    );
+    expect(events.last.metadata['origin_client'], isNull);
+    await frames.cancel();
+  });
+
   test(
     'an authenticated hello registers the notification locale and capability',
     () async {

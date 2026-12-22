@@ -739,28 +739,33 @@ class PlatformRuntimeBridge {
     required DeliveryPolicy delivery,
     required OriginContext? origin,
   }) async {
-    await _emitRuntimeEvent(
-      sessionId: sessionId,
-      eventType: CanonicalEventTypes.toolPermissionResolved,
-      payload: {
-        'session_id': sessionId,
-        'request_id': requestId,
-        'outcome': outcome,
-      },
-      delivery: delivery,
-      origin: origin,
-    );
-    // Resolution is the only event that ends an ask for good, so the
-    // notification is withdrawn here and nowhere else. A late or concurrent
-    // response resolves to `already_resolved`; the dispatcher has already
-    // retired the ask, so it withdraws nothing twice.
-    _notifications?.onAskResolved(
-      sessionId: sessionId,
-      requestId: requestId,
-      reason: outcome == 'already_resolved'
-          ? NotificationWithdrawReason.alreadyResolved
-          : NotificationWithdrawReason.resolved,
-    );
+    try {
+      await _emitRuntimeEvent(
+        sessionId: sessionId,
+        eventType: CanonicalEventTypes.toolPermissionResolved,
+        payload: {
+          'session_id': sessionId,
+          'request_id': requestId,
+          'outcome': outcome,
+        },
+        delivery: delivery,
+        origin: origin,
+      );
+    } finally {
+      // Resolution is the only event that ends an ask for good, so the
+      // notification is withdrawn here and nowhere else. A late or concurrent
+      // response resolves to `already_resolved`; the dispatcher has already
+      // retired the ask, so it withdraws nothing twice. Withdrawal must not
+      // depend on the resolution event reaching its transport: a failed emit
+      // must never leave the escalation timer armed after an answer.
+      _notifications?.onAskResolved(
+        sessionId: sessionId,
+        requestId: requestId,
+        reason: outcome == 'already_resolved'
+            ? NotificationWithdrawReason.alreadyResolved
+            : NotificationWithdrawReason.resolved,
+      );
+    }
   }
 
   /// Hands one live suspension to the notification owner.

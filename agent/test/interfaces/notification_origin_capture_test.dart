@@ -47,6 +47,21 @@ void main() {
     );
   });
 
+  test(
+    'a malformed origin_client never falls back to a client-supplied id',
+    () {
+      expect(
+        manager.clientInstanceIdFor(
+          _event({
+            'origin_client': {'version': 1, 'client_instance_id': 'not-a-uuid'},
+            'client_instance_id': _instance,
+          }),
+        ),
+        isNull,
+      );
+    },
+  );
+
   test('an unprovable identity resolves to null', () {
     expect(manager.clientInstanceIdFor(_event(const {})), isNull);
     expect(

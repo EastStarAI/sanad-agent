@@ -583,12 +583,18 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
     final commandName = commandEnvelope['command'] ?? 'unknown';
     // The local envelope has no authenticated origin block, so the instance id
     // bound by this socket's `client.hello` travels with the command. It is
-    // routing identity for notification targeting, never an authority.
+    // routing identity for notification targeting, never an authority: a
+    // client-supplied `origin_client` or `client_instance_id` is dropped before
+    // translation, so only the hello-bound id can name this connection.
     final clientInstanceId = _clientInstances[socket];
+    final routedEnvelope = Map<String, dynamic>.from(commandEnvelope)
+      ..remove('origin_client')
+      ..remove('client_instance_id');
+    if (clientInstanceId != null) {
+      routedEnvelope['client_instance_id'] = clientInstanceId;
+    }
     final gatewayEvent = _protocolBridge.translateCommand(
-      clientInstanceId == null
-          ? commandEnvelope
-          : {...commandEnvelope, 'client_instance_id': clientInstanceId},
+      routedEnvelope,
       platformId,
     );
     if (gatewayEvent == null) {

@@ -278,13 +278,19 @@ class GatewayManager {
   /// treats as "cannot name the origin" and escalates immediately.
   @visibleForTesting
   String? clientInstanceIdFor(GatewayEvent event) {
-    final authenticated = AuthenticatedCommandOrigin.fromEnvelope(
-      event.metadata,
-    ).clientInstanceId;
-    if (isValidClientInstanceId(authenticated)) {
-      return authenticated!.toLowerCase();
+    final metadata = event.metadata;
+    if (metadata.containsKey('origin_client')) {
+      // The cloud envelope carries the Gateway-authored block: when it is
+      // present it is authoritative, and a malformed one is "cannot name the
+      // origin", never a reason to trust a client-supplied field instead.
+      final authenticated = AuthenticatedCommandOrigin.fromEnvelope(
+        metadata,
+      ).clientInstanceId;
+      return isValidClientInstanceId(authenticated)
+          ? authenticated!.toLowerCase()
+          : null;
     }
-    final local = event.metadata['client_instance_id'];
+    final local = metadata['client_instance_id'];
     if (isValidClientInstanceId(local)) {
       return (local! as String).toLowerCase();
     }

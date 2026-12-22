@@ -289,8 +289,9 @@ route it came from. A notification raised by the cloud route is identical to one
 raised by the local route.
 
 The Agent owns the decision and the payload: kind, urgency, copy, redaction,
-collapse identity, expiry, and target. The Client parses one additive event
-(`notification`, with `notification_dispatch` accepted as an alias) whose payload
+collapse identity, expiry, and target. The Client parses the canonical
+`notification.dispatch` event (and `notification.withdraw` for withdrawal; see
+[communication_protocols.md](communication_protocols.md) §7.1) whose payload
 carries the kind, urgency, title, body, actions, deep link, collapse key, expiry,
 and protocol version. Both a flat payload and an explicit `notification` block
 are accepted, so a producer can attach the block to an existing event.
