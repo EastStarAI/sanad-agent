@@ -259,6 +259,14 @@ the expected reason before implementing.
 - Net production lines against the plan branch: 291, above the 220 ceiling; the remaining pieces and why each is needed are in the REPORT.
 - [x] This file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
 
+## Round 4
+- Kept the reviewer's commit 9f88a94a and applied the cuts: one `admit()` with a nullable run replaces `admitUnderOwner()`, restoring the existing-work-item check, `last_user_message_at`, and the restart-draining guard; one promoted-batch publisher is shared by `_publishPromoted` and `handOffManualPending`; the Stop coordinator's manual abort block is replaced by `settleManualOwner` after `requestStop`, and `_ownsCompactionNotice` is gone (the reservation answers `ownsNotice`).
+- Findings 4-5: the Send-now marker reads the started row's final status after the interrupt; only `cancelled` or `started` marks, a `completed` boundary is kept and is never reported cancelled.
+- Finding 6: a failed handoff or promote leaves the rows pending and Send now accepts them again; the Stop-without-recovery-owner case stays open because `RuntimeStateCleanup` does not touch `session_pending_steers`.
+- The queue test `a projection throw on release still drains the queued Send once` states its Send as explicit FIFO, because an Auto Send under the live manual owner is a pending steer under the merged contract; an explicit steer may still target the reservation before it claims, an ordinary message only after.
+- Net production lines against the plan branch: 246 (369+/123-), above the 230 ceiling. Kept above the ceiling: the private `_result` backer (a nullable result would touch 40+ test call sites), `ManualCompactionReservation.debugBarrier` (moving it into tests would edit ~20 call sites across 10 files and threaten the 1299-line orchestrator ratchet), and the manual-owner admission machinery the two reviews require.
+- Verification: analyzer clean; affected agent tests and guards green (see the REPORT for durations).
+
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |

@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:logging/logging.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
-import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_exception.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/engine/runtime/compaction_coordinator.dart';
@@ -264,13 +263,9 @@ class SessionStopCoordinator {
       _logger.info(
         'Send now: cancelling manual compaction for session $sessionId',
       );
-      if (getIt.isRegistered<RuntimeRecoveryService>()) {
-        final recovery = getIt<RuntimeRecoveryService>();
-        final notice = recovery.activeNotice(sessionId);
-        if (notice != null && _ownsCompactionNotice(notice, manualOwner!)) {
-          recovery.abort(sessionId, runId: manualOwner.compactionId);
-        }
-      }
+      // requestStop() invalidated the scope (aborting its provider wait);
+      // settling releases the owner so a slow stop never holds the queue.
+      settleManualOwner(manualOwner!);
     }
 
     String? toolWorkItemId;
@@ -334,18 +329,8 @@ class SessionStopCoordinator {
       toolRunId: toolRunId,
       toolGeneration: toolGeneration,
       preparedToolTerminals: prepared,
-      cancelledCompactionId: manualStopped ? manualOwner!.compactionId : null,
     );
   }
-
-  /// Whether [notice] belongs to the exact manual reservation, so a Send now
-  /// or Stop may cancel it and never another owner's wait.
-  static bool _ownsCompactionNotice(
-    RuntimeNotice notice,
-    ManualCompactionReservation owner,
-  ) =>
-      notice.runId == owner.compactionId ||
-      notice.requestId == 'compaction:${owner.compactionId}';
 
   List<Message> _durableHistory(String sessionId) {
     if (!getIt.isRegistered<SessionManager>()) return const [];
@@ -725,9 +710,6 @@ class ActiveTurnInterruption {
   final int? toolGeneration;
   final PreparedToolTerminals preparedToolTerminals;
 
-  /// The exact manual compaction this interruption cancelled, if any.
-  final String? cancelledCompactionId;
-
   const ActiveTurnInterruption({
     required this.hadActiveTurn,
     bool? hadWork,
@@ -739,6 +721,5 @@ class ActiveTurnInterruption {
     this.toolRunId,
     this.toolGeneration,
     this.preparedToolTerminals = const PreparedToolTerminals(),
-    this.cancelledCompactionId,
   }) : hadWork = hadWork ?? hadActiveTurn;
 }

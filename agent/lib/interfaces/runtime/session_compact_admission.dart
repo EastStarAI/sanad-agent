@@ -237,6 +237,7 @@ class SessionCompactAdmission {
         request: request,
         force: true,
         onClaimed: () {
+          reservation.markClaimed();
           _claimedCompactionIds.add(request.compactionId);
           _projectManualOwner(request.sessionId);
           if (!claimed.isCompleted) claimed.complete();

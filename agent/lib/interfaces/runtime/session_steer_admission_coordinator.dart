@@ -43,12 +43,7 @@ class SessionSteerAdmissionCoordinator {
     GatewayEvent event,
     AgentTurnRequest turnRequest,
   ) {
-    final commandRequestId =
-        (event.metadata['payload'] as Map?)?['command_request_id']
-            ?.toString()
-            .trim();
-    final isQueuePromotion =
-        commandRequestId != null && commandRequestId.isNotEmpty;
+    final isQueuePromotion = isQueuePromotionEvent(event);
     final requestId = turnRequest.requestId ?? requestIdForEvent(event);
     final work = isQueuePromotion && requestId != null
         ? _persistedState()?.workItems.findByRequestId(
@@ -59,9 +54,25 @@ class SessionSteerAdmissionCoordinator {
     return steerFiles(work, turnRequest);
   }
 
+  /// Whether the event is an explicit queue promotion command.
+  static bool isQueuePromotionEvent(GatewayEvent event) {
+    final commandRequestId =
+        (event.metadata['payload'] as Map?)?['command_request_id']
+            ?.toString()
+            .trim();
+    return commandRequestId != null && commandRequestId.isNotEmpty;
+  }
+
+  /// Admits one steer under [activeRun] or, when it is null, under the live
+  /// manual reservation identified by [ownerRunId]/[ownerGeneration].
+  ///
+  /// A repeated request id is never admitted twice: existing durable work
+  /// keeps its classification and nothing is revived or run again.
   void admit({
     required GatewayEvent event,
-    required ActiveRun activeRun,
+    required ActiveRun? activeRun,
+    String? ownerRunId,
+    int? ownerGeneration,
     required String? requestId,
     required String text,
     required List<String> attachmentIds,
@@ -71,6 +82,9 @@ class SessionSteerAdmissionCoordinator {
   }) {
     if (requestId == null) return;
     if (text.isEmpty && attachmentIds.isEmpty) return;
+    final runId = activeRun?.runId ?? ownerRunId;
+    final generation = activeRun?.generation ?? ownerGeneration ?? 0;
+    if (runId == null) return;
     final receivedAt = DateTime.now().toUtc();
     final store = _persistedState();
     var pending = store?.pendingInputs.find(event.sessionId, requestId);
@@ -79,6 +93,7 @@ class SessionSteerAdmissionCoordinator {
       requestId,
     );
     if (isQueuePromotion) {
+      if (activeRun == null) return;
       final promotedIds = attachmentIds.isNotEmpty
           ? attachmentIds
           : queuedSteerAttachmentIds(existingWork?.payload);
@@ -123,8 +138,8 @@ class SessionSteerAdmissionCoordinator {
       pending ??= store?.pendingInputs.insertPending(
         sessionId: event.sessionId,
         requestId: requestId,
-        runId: activeRun.runId,
-        generation: activeRun.generation,
+        runId: runId,
+        generation: generation,
         text: text,
         receivedAt: receivedAt,
         attachmentIds: attachmentIds,
@@ -134,8 +149,8 @@ class SessionSteerAdmissionCoordinator {
         ? PendingSteerRecord(
             sessionId: event.sessionId,
             requestId: requestId,
-            runId: activeRun.runId,
-            generation: activeRun.generation,
+            runId: runId,
+            generation: generation,
             text: text,
             receivedAt: receivedAt,
             state: PendingSteerState.pending,
@@ -145,8 +160,8 @@ class SessionSteerAdmissionCoordinator {
           )
         : null;
     if (pending == null ||
-        pending.runId != activeRun.runId ||
-        pending.generation != activeRun.generation ||
+        pending.runId != runId ||
+        pending.generation != generation ||
         pending.state.name != 'pending') {
       _outcomePublisher.pendingSteerChanged(event.platformId, pending);
       return;
@@ -162,7 +177,7 @@ class SessionSteerAdmissionCoordinator {
       );
       return;
     }
-    if (store != null) {
+    if (store != null && activeRun != null) {
       activeRun.agentRunner.configurePendingSteerLifecycle(
         runId: activeRun.runId,
         generation: activeRun.generation,
@@ -176,14 +191,16 @@ class SessionSteerAdmissionCoordinator {
             ),
       );
     }
-    activeRun.agentRunner.steerEvent(
-      text,
-      requestId: requestId,
-      receivedAt: receivedAt,
-      messageId: pending.messageId,
-      turnId: activeRun.turnId,
-      attachmentIds: pending.attachmentIds,
-    );
+    if (activeRun != null) {
+      activeRun.agentRunner.steerEvent(
+        text,
+        requestId: requestId,
+        receivedAt: receivedAt,
+        messageId: pending.messageId,
+        turnId: activeRun.turnId,
+        attachmentIds: pending.attachmentIds,
+      );
+    }
     sessionManager.recordCanonicalUserMessageAccepted(
       event.sessionId,
       receivedAt,
@@ -215,98 +232,39 @@ class SessionSteerAdmissionCoordinator {
     required AgentTurnRequest turnRequest,
     required ManualCompactionReservation? owner,
     required RuntimeNotice? notice,
+    required bool draining,
+    required SessionManager sessionManager,
   }) {
-    final commandRequestId =
-        (event.metadata['payload'] as Map?)?['command_request_id']
-            ?.toString()
-            .trim();
-    final queuePromotion =
-        commandRequestId != null && commandRequestId.isNotEmpty;
     if (owner == null ||
-        !owner.isClaimable ||
-        queuePromotion ||
+        draining ||
+        isQueuePromotionEvent(event) ||
         turnRequest.deliveryIntent != MessageDeliveryIntent.auto) {
       return false;
     }
+    // An explicit steer is aimed at the compaction itself, so it may target the
+    // reservation's notice before the claim; an ordinary composer message owns
+    // steers only once the reservation is the claimed live owner.
+    if (event.type != 'steer' && !owner.isClaimed) return false;
     final requestId = turnRequest.requestId ?? requestIdForEvent(event);
     final text = event.message.content?.trim() ?? '';
     final attachmentIds = attachmentIdsFor(event, turnRequest);
     if (requestId == null || (text.isEmpty && attachmentIds.isEmpty)) {
       return false;
     }
-    if (notice != null && !_ownsCompactionWait(notice, owner.compactionId)) {
-      return false;
-    }
-    admitUnderOwner(
+    if (!owner.ownsNotice(notice)) return false;
+    admit(
       event: event,
-      requestId: requestId,
-      text: text,
-      attachmentIds: attachmentIds,
+      activeRun: null,
       ownerRunId: owner.compactionId,
       ownerGeneration: owner.cancellationScope.generation,
+      requestId: requestId,
+      text: text,
+      attachmentIds: attachmentIds,
+      isQueuePromotion: false,
+      commandRequestId: null,
+      sessionManager: sessionManager,
     );
     return true;
-  }
-
-  static bool _ownsCompactionWait(
-    RuntimeNotice notice,
-    String compactionId,
-  ) =>
-      notice.status == RuntimeNoticeStatus.waiting &&
-      (notice.runId == compactionId ||
-          notice.requestId == 'compaction:$compactionId');
-
-  /// Reserves one Auto steer under a live manual compaction reservation.
-  ///
-  /// The reservation owns no turn, work item or runner, so this only persists
-  /// the durable pending row with the reservation's compaction id/generation
-  /// and publishes the same projections an ordinary steer does. Delivery is
-  /// later owned by Send now or by the terminal passive handoff.
-  PendingSteerRecord? admitUnderOwner({
-    required GatewayEvent event,
-    required String requestId,
-    required String text,
-    required List<String> attachmentIds,
-    required String ownerRunId,
-    required int ownerGeneration,
-  }) {
-    final receivedAt = DateTime.now().toUtc();
-    final store = _persistedState();
-    var pending = store?.pendingInputs.find(event.sessionId, requestId);
-    pending ??= store?.pendingInputs.insertPending(
-      sessionId: event.sessionId,
-      requestId: requestId,
-      runId: ownerRunId,
-      generation: ownerGeneration,
-      text: text,
-      receivedAt: receivedAt,
-      attachmentIds: attachmentIds,
-    );
-    if (pending == null ||
-        pending.runId != ownerRunId ||
-        pending.generation != ownerGeneration ||
-        pending.state.name != 'pending') {
-      _outcomePublisher.pendingSteerChanged(event.platformId, pending);
-      return pending;
-    }
-    if (!_sameOrderedAttachmentIds(pending.attachmentIds, attachmentIds)) {
-      _outcomePublisher.steerRejected(
-        event: event,
-        requestId: requestId,
-        code: 'request_conflict',
-        message:
-            'Pending steer $requestId already reserves a different ordered '
-            'attachment list.',
-      );
-      return pending;
-    }
-    _outcomePublisher.pendingSteerChanged(event.platformId, pending);
-    _outcomePublisher.messageClassified(
-      event,
-      requestId: requestId,
-      classification: 'steer',
-    );
-    return pending;
   }
 
   static bool _sameOrderedAttachmentIds(List<String> left, List<String> right) {

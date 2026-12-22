@@ -910,6 +910,9 @@ void main() {
                 sessionId: 'session-compact-queue',
                 message: 'Behind owner',
                 requestId: 'send-during-release',
+                // Explicit FIFO: an Auto Send under the live manual owner is a
+                // pending steer now, so this test states the queue it drains.
+                deliveryIntent: MessageDeliveryIntent.queue,
               ),
             ),
           );

@@ -758,10 +758,8 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       // publication, reservation, and queue mutation below stays here.
       final steerRequestId = turnRequest.requestId ?? requestIdForEvent(event);
       final steerText = event.message.content?.trim() ?? '';
-      final steerAttachmentIds = _steerAdmission.attachmentIdsFor(
-        event,
-        turnRequest,
-      );
+      final steerAttachmentIds =
+          _steerAdmission.attachmentIdsFor(event, turnRequest);
       final steerActionable = steerRequestId != null &&
           (steerText.isNotEmpty || steerAttachmentIds.isNotEmpty);
       if (_steerAdmission.admitAutoUnderManualOwner(
@@ -769,6 +767,8 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         turnRequest: turnRequest,
         owner: _compactingSessionOwners[event.sessionId],
         notice: activeRecoveryNotice,
+        draining: _controlledRestartDraining,
+        sessionManager: sessionManager,
       )) {
         return;
       }
@@ -779,11 +779,10 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         ownsRun: _turnExecutor.ownsRun,
         durableActiveWork: durableActiveWork,
         activeRecoveryNotice: activeRecoveryNotice,
+        steerRequested: event.type == 'steer',
         steerOnlyRequested:
-            event.type == 'steer' &&
             (event.metadata['payload'] as Map?)?['steer_only'] == true,
         isQueuePromotionCommand: isQueuePromotionCommand,
-        steerRequested: event.type == 'steer',
         steerActionable: steerActionable,
         hasOlderWork: () =>
             _controlledRestartDraining ||

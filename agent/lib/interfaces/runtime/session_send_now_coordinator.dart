@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/engine/compaction/compaction_enums.dart';
 import 'package:sanad_agent/engine/runtime/tool_terminalization_service.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
@@ -126,11 +127,15 @@ class SessionSendNowCoordinator {
             sessionId: sessionId,
             bufferedSteerRequestIds: bufferedRequestIds,
           );
+      // The row's real status decides, not the fact that a stop was requested:
+      // a committed boundary is kept, a cancelled or still-started one means
+      // the promoted batch must not immediately compact again.
+      final finalStatus = startedCompaction == null
+          ? null
+          : boundaries?.findById(startedCompaction.compactionId)?.status;
       final compactionCancelled =
-          interruption.cancelledCompactionId != null ||
-          (startedCompaction != null &&
-              boundaries?.findStartedForSession(sessionId)?.compactionId ==
-                  startedCompaction.compactionId);
+          finalStatus == CompactionStatus.cancelled ||
+          finalStatus == CompactionStatus.started;
       final prepared = interruption.preparedToolTerminals;
       final commit = dbCoordinator.promote(
         sessionId: sessionId,
@@ -218,6 +223,15 @@ class SessionSendNowCoordinator {
         modelStepId: interruption.modelStepId,
       );
     }
+    _publishPromotedRows(sessionId, commit);
+    _outcomePublisher.pendingSteerSendNowResult(commit.result);
+  }
+
+  /// Publishes one committed promoted batch: its pending rows and their roots.
+  void _publishPromotedRows(
+    String sessionId,
+    SendNowPromotionCommit commit,
+  ) {
     for (final record in commit.promotedRecords) {
       _outcomePublisher.pendingSteerChanged(null, record);
     }
@@ -229,7 +243,6 @@ class SessionSendNowCoordinator {
         requestId: row.entry.requestId,
       );
     }
-    _outcomePublisher.pendingSteerSendNowResult(commit.result);
   }
 
   void _finalizeInterruptedWork({
@@ -311,17 +324,7 @@ class SessionSendNowCoordinator {
     );
     final dispatch = batch?.dispatch;
     if (batch == null || dispatch == null) return;
-    for (final record in batch.promotedRecords) {
-      _outcomePublisher.pendingSteerChanged(null, record);
-    }
-    for (final row in batch.publicationRows) {
-      _outcomePublisher.promotedUserMessage(
-        sessionId: reservation.sessionId,
-        message: row.rootMessage,
-        turnId: row.entry.turnId,
-        requestId: row.entry.requestId,
-      );
-    }
+    _publishPromotedRows(reservation.sessionId, batch);
     final change = batch.executionChange;
     if (change != null) {
       store.executionState.publishCommittedChange(change);
