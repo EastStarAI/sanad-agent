@@ -2,6 +2,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+const bundledSkillsGeneration = 1;
 const bundledSkillsRevision = '4451e922a853e6d8869d095be572d1d51d82e1b47fabd8993d9e5d010213afe6';
 const bundledSkills = <BundledSkill>[
   BundledSkill(
