@@ -239,7 +239,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       isAuthenticated: () => mounted && context.read<AuthCubit>().state is AuthAuthenticated,
       isAuthPending: _isAuthPending,
       readSessionKey: _readSessionKey,
-      openPushSession: AppPlatform.isAndroid ? _openAndroidPushSession : null,
+      openPushSession: _openPushSession,
       awaitReady: _awaitAuthoritativeState,
     );
     unawaited(_mobilePushService!.start());
@@ -317,13 +317,16 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     return '${state.userId}:$_authGeneration';
   }
 
-  Future<bool> _openAndroidPushSession(
+  Future<bool> _openPushSession(
     NotificationPayload payload,
+    List<DeviceConfig>? inventory,
     bool Function() isStillValid,
   ) {
     return MobilePushService.openVerifiedPushSession(
       payload: payload,
-      readDevices: _readDevices,
+      // The bootstrap snapshot is the account's current inventory; when it
+      // could not be read, an empty list keeps a cached device from winning.
+      readDevices: () => inventory ?? const <DeviceConfig>[],
       sessionsForDevice: _cache.sessionsForDevice,
       refreshSessions: (device) async {
         final result = await _conversations.refreshSessions(device);
@@ -335,10 +338,10 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
   }
 
   /// Waits on the shared auth, device, and cloud snapshot bootstrap sequence
-  /// owned by [GatewayConnectionCubit].
-  Future<void> _awaitAuthoritativeState() async {
-    if (!mounted) return;
-    await context.read<GatewayConnectionCubit>().waitForAuthenticatedBootstrap();
+  /// owned by [GatewayConnectionCubit], and returns its fresh inventory.
+  Future<List<DeviceConfig>?> _awaitAuthoritativeState() async {
+    if (!mounted) return null;
+    return context.read<GatewayConnectionCubit>().waitForAuthenticatedBootstrap();
   }
 
   @override

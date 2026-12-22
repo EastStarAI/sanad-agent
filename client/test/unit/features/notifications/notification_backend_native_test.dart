@@ -189,6 +189,24 @@ void main() {
         );
       }
     });
+
+    test('iOS decision actions require the phone to be unlocked', () {
+      final categories = FlutterLocalNotificationsAdapter.buildSettings().iOS!
+          .notificationCategories;
+      final decisionActions = <DarwinNotificationAction>[
+        for (final category in categories)
+          if (category.actions.isNotEmpty) ...category.actions,
+      ];
+
+      expect(decisionActions, isNotEmpty);
+      for (final action in decisionActions) {
+        expect(
+          action.options,
+          contains(DarwinNotificationActionOption.authenticationRequired),
+          reason: 'a decision pressed on a locked phone must not be delivered',
+        );
+      }
+    });
   });
 
   group('native adapter presentation', () {

@@ -13,6 +13,23 @@ import 'package:sanad_client/features/notifications/domain/models/notification_p
 import 'package:sanad_client/features/notifications/domain/models/notification_presence.dart';
 import 'package:sanad_client/features/notifications/domain/services/mobile_foreground_policy.dart';
 
+/// Resolves the inventory an interaction may resolve its origin against.
+///
+/// The answer comes from the authoritative bootstrap, so a cached device list
+/// cannot win over the account's current one. `null` means no fresh inventory
+/// could be established, and an interaction then opens nothing.
+typedef PushInventoryReader = Future<List<DeviceConfig>?> Function();
+
+/// Opens the session a push interaction names.
+///
+/// [inventory] is the bootstrap snapshot, or `null` when it could not be read.
+/// [isStillValid] is re-checked by the opener immediately before navigating.
+typedef PushSessionOpener = Future<bool> Function(
+  NotificationPayload payload,
+  List<DeviceConfig>? inventory,
+  bool Function() isStillValid,
+);
+
 /// Turns a push wake-up into the same visible outcome the socket produces.
 ///
 /// Push adds no rules of its own. An arrival is decided by
@@ -33,11 +50,8 @@ class MobilePushService {
     bool Function()? isAuthenticated,
     bool Function()? isAuthPending,
     String? Function()? readSessionKey,
-    Future<bool> Function(
-      NotificationPayload payload,
-      bool Function() isStillValid,
-    )? openPushSession,
-    Future<void> Function()? awaitReady,
+    PushSessionOpener? openPushSession,
+    PushInventoryReader? awaitReady,
     Duration? readinessTimeout,
     DateTime Function()? clock,
   })  : _transport = transport,
@@ -56,9 +70,14 @@ class MobilePushService {
   static bool _notAuthenticated() => false;
   static bool _notPending() => false;
 
-  /// Resolves and opens an Android push session strictly against the registered
-  /// origin device, refreshing sessions on a cache miss and rechecking account
+  /// Resolves and opens a push session strictly against the registered origin
+  /// device, refreshing sessions on a cache miss and rechecking account
   /// generation and expiry right before navigation.
+  ///
+  /// The origin is the one explicitly registered device identity in the fresh
+  /// inventory. A coincident hardware id is not an identity, and a snapshot
+  /// that names two rows for one identity is ambiguous, so neither opens a
+  /// session: the tap only opens the app.
   static Future<bool> openVerifiedPushSession({
     required NotificationPayload payload,
     required List<DeviceConfig> Function() readDevices,
@@ -67,13 +86,9 @@ class MobilePushService {
     required bool Function() isStillValid,
     required Future<void> Function(ConversationDestination destination) openDestination,
   }) async {
-    final origin = _matchOriginDevice(
-      readDevices(),
-      deviceId: payload.deviceId,
-      hardwareId: payload.hardwareId,
-    );
+    final origin = _matchOriginDevice(readDevices(), deviceId: payload.deviceId);
     if (origin == null) {
-      _logger.info('dropped Android push tap: origin device is not registered');
+      _logger.info('dropped push tap: origin device is not registered');
       return false;
     }
     var exists = sessionsForDevice(origin.id).any((session) => session.id == payload.sessionId);
@@ -82,16 +97,16 @@ class MobilePushService {
         final refreshed = await refreshSessions(origin);
         exists = refreshed.any((session) => session.id == payload.sessionId);
       } catch (error) {
-        _logger.fine('Android push session refresh failed: $error');
+        _logger.fine('push session refresh failed: $error');
         return false;
       }
     }
     if (!exists) {
-      _logger.info('dropped Android push tap: session is absent on origin device');
+      _logger.info('dropped push tap: session is absent on origin device');
       return false;
     }
     if (!isStillValid()) {
-      _logger.info('dropped Android push tap: session or expiry changed before navigation');
+      _logger.info('dropped push tap: session or expiry changed before navigation');
       return false;
     }
     await openDestination(
@@ -100,19 +115,14 @@ class MobilePushService {
     return true;
   }
 
-  static DeviceConfig? _matchOriginDevice(
-    List<DeviceConfig> devices, {
-    String? deviceId,
-    String? hardwareId,
-  }) {
-    final hasDeviceId = deviceId != null && deviceId.isNotEmpty;
-    final hasHardwareId = hardwareId != null && hardwareId.isNotEmpty;
-    if (!hasDeviceId && !hasHardwareId) return null;
-    for (final device in devices) {
-      if (hasDeviceId && device.representsDeviceId(deviceId)) return device;
-      if (hasHardwareId && device.representsDeviceId(hardwareId)) return device;
-    }
-    return null;
+  static DeviceConfig? _matchOriginDevice(List<DeviceConfig> devices, {String? deviceId}) {
+    if (deviceId == null || deviceId.isEmpty) return null;
+    final matches = <DeviceConfig>[
+      for (final device in devices)
+        if (device.canonicalDeviceKey == deviceId) device,
+    ];
+    // One explicit identity is an origin; none or several are not.
+    return matches.length == 1 ? matches.single : null;
   }
 
   final MobilePushTransport _transport;
@@ -123,16 +133,14 @@ class MobilePushService {
   final bool Function() _isAuthenticated;
   final bool Function() _isAuthPending;
   final String? Function()? _readSessionKey;
-  final Future<bool> Function(
-    NotificationPayload payload,
-    bool Function() isStillValid,
-  )? _openPushSession;
+  final PushSessionOpener? _openPushSession;
 
-  /// Waits for the authoritative state an interaction needs.
+  /// Waits for the authoritative state an interaction needs and returns the
+  /// fresh inventory it resolved.
   ///
   /// The bridge delegates to `GatewayConnectionCubit` bootstrap readiness so
   /// this service does not own a competing poller or timeout.
-  final Future<void> Function()? _awaitReady;
+  final PushInventoryReader? _awaitReady;
 
   final Duration? _readinessTimeout;
   final DateTime Function() _clock;
@@ -143,6 +151,9 @@ class MobilePushService {
   final List<StreamSubscription<MobilePushMessage>> _subscriptions = [];
   final Set<String> _inFlightTapIds = <String>{};
   final Set<String> _completedTapIds = <String>{};
+
+  /// The one serial lane every interaction enters, drained or live.
+  Future<void> _interactionTail = Future<void>.value();
   bool _started = false;
   bool _disposed = false;
 
@@ -157,14 +168,30 @@ class MobilePushService {
       onError: (Object error) => _logger.warning('push display stream error', error),
     ));
     _subscriptions.add(_transport.interactions.listen(
-      (message) => unawaited(handleInteraction(message)),
+      (message) => unawaited(_enqueueInteraction(message)),
       onError: (Object error) => _logger.warning('push interaction stream error', error),
     ));
     final pending = await _transport.takePendingInteractions();
     for (final message in pending) {
       if (_disposed) break;
-      await handleInteraction(message);
+      unawaited(_enqueueInteraction(message));
     }
+    await _interactionTail;
+  }
+
+  /// Runs one interaction after every earlier one finished.
+  ///
+  /// Drained and live taps share this lane, so the next tap starts only when the
+  /// previous one has been handled (and acknowledged), in the order the user
+  /// acted. A failed interaction is logged and never breaks the lane.
+  Future<void> _enqueueInteraction(MobilePushMessage message) {
+    final next = _interactionTail.then((_) async {
+      await handleInteraction(message);
+    });
+    _interactionTail = next.catchError((Object error, StackTrace stack) {
+      _logger.warning('push interaction failed', error, stack);
+    });
+    return next;
   }
 
   /// Handles one arrival while the process is alive.
@@ -228,7 +255,7 @@ class MobilePushService {
         return NotificationActionOutcome.dropped;
       }
       final startSessionKey = _readSessionKey?.call();
-      await _awaitAuthoritativeState();
+      final inventory = await _awaitAuthoritativeState();
       if (_disposed) return null;
       if (!_isAuthenticated()) {
         _logger.info('dropped a push interaction after sign-out');
@@ -257,7 +284,7 @@ class MobilePushService {
             _isAuthenticated() &&
             (_readSessionKey == null || _readSessionKey() == readySessionKey) &&
             !payload.isExpiredAt(_clock());
-        final opened = await openPushSession(payload, isStillValid);
+        final opened = await openPushSession(payload, inventory, isStillValid);
         if (_disposed) return null;
         outcome = opened
             ? NotificationActionOutcome.opened
@@ -285,22 +312,20 @@ class MobilePushService {
     await _transport.ackInteraction(tapId);
   }
 
-  Future<void> _awaitAuthoritativeState() async {
+  Future<List<DeviceConfig>?> _awaitAuthoritativeState() async {
     final ready = _awaitReady;
-    if (ready == null) return;
+    if (ready == null) return null;
     try {
       final timeout = _readinessTimeout;
-      if (timeout == null) {
-        await ready();
-      } else {
-        await ready().timeout(timeout);
-      }
+      if (timeout == null) return await ready();
+      return await ready().timeout(timeout);
     } on TimeoutException {
       // The router and strict opener still fail closed without authoritative state.
       _logger.info('push interaction proceeded without a replayed ask');
     } catch (error) {
       _logger.fine('push interaction readiness failed: $error');
     }
+    return null;
   }
 
   Future<void> dispose() async {

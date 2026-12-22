@@ -155,13 +155,19 @@ class GatewayConnectionCubit extends Cubit<GatewayConnectionStatus> {
   /// Shares the auth, device, and cloud snapshot bootstrap sequence with
   /// [resolveInitialRoute] for callers (such as cold push taps) that need the
   /// authenticated inventory before acting.
-  Future<bool> waitForAuthenticatedBootstrap() async {
+  ///
+  /// Returns the fresh inventory snapshot, or `null` when no authoritative
+  /// snapshot could be established (signed out, or the gateway could not
+  /// answer). The caller must not fall back to a cached inventory: a push tap
+  /// resolves its origin only against the account's current one.
+  Future<List<DeviceConfig>?> waitForAuthenticatedBootstrap() async {
     await _waitForAuthBootstrap();
-    if (_authCubit.state is! AuthAuthenticated) return false;
+    if (_authCubit.state is! AuthAuthenticated) return null;
     await _waitForDeviceBootstrap();
-    await _waitForCloudDeviceSnapshot();
+    final snapshot = await _waitForCloudDeviceSnapshot();
     await refresh(probeLocalService: AppPlatform.isDesktop);
-    return _authCubit.state is AuthAuthenticated;
+    if (_authCubit.state is! AuthAuthenticated) return null;
+    return snapshot;
   }
 
   Future<void> _waitForAuthBootstrap() async {
