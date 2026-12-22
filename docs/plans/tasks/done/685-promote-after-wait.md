@@ -1,7 +1,7 @@
 ---
 title: "Task 685 — Promote tool results after an automatic provider wait"
 description: "Card 212: a turn that waited out a provider usage window resumed in-process, ran its tools, then failed with 'Cannot atomically promote tool result' because the durable work item was left in waiting."
-status: in_progress
+status: done
 base_branch: main
 merge_into: main
 size: S
@@ -91,33 +91,41 @@ during the wait and a stale owner are still refused.
 
 ### G2 — Compatibility and delivery
 
-- [ ] `git diff main...fix/63-failed-turn-behaviour` shows the fix holds on
+- [x] `git diff main...fix/63-failed-turn-behaviour` shows the fix holds on
       both; shared files are named in the report; none of card 63's changes are
-      copied.
-- [ ] Existing stale-owner tests stay green
-      (`session_execution_state_coordinator_test.dart`).
-- [ ] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated;
+      copied. Shared: `runtime_recovery_service.dart` (card 63 adds a `persist`
+      flag to `clear`/`_emit` and a restored-actions rule; this fix adds an
+      independent method) and `session_execution_state_coordinator.dart`
+      (card 63 changes exports, tool-terminal commit and queue claim; the
+      promotion and the owner CAS are untouched).
+- [x] Existing stale-owner tests stay green
+      (`session_execution_state_coordinator_test.dart`, plus
+      `continuation_checkpoint_coordinator_test.dart`,
+      `rate_limited_llm_adapter_test.dart`,
+      `runtime_recovery_service_test.dart`, `provider_hold_admission_test.dart`:
+      58 tests, 5.0 s).
+- [x] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated;
       branch pushed to `gitlab`.
 
 ## Acceptance Criteria
 
-- [ ] Given an admission wait of a turn behind a provider hold, when the wait
+- [x] Given an admission wait of a turn behind a provider hold, when the wait
       ends at the deadline, then the work item is `resuming` under the same
       owner and each of the answer's tool results is promoted once.
-- [ ] Given the same turn with one tool call, then it completes.
-- [ ] Given a daemon restart during the wait, when the restored notice wakes,
+- [x] Given the same turn with one tool call, then it completes.
+- [x] Given a daemon restart during the wait, when the restored notice wakes,
       then the turn reruns and promotes.
-- [ ] Given Stop during the wait, then the adapter throws
+- [x] Given Stop during the wait, then the adapter throws
       `RateLimitCancelled`, no resume claim happens, and the owner is not
       `resuming`.
-- [ ] Given a stale run/generation, then promotion is still refused.
+- [x] Given a stale run/generation, then promotion is still refused.
 
 ## Definition of Done
 
-- [ ] Focused suites and the agent analyzer are green, with durations.
-- [ ] No runtime, supervisor, or landing queue is started, stopped, or
+- [x] Focused suites and the agent analyzer are green, with durations.
+- [x] No runtime, supervisor, or landing queue is started, stopped, or
       signalled; no tracker write; no secret or environment dump.
-- [ ] `REPORT.md` written outside the worktree.
+- [x] `REPORT.md` written outside the worktree.
 
 ## Timing
 
