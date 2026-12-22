@@ -246,6 +246,72 @@ void main() {
     expect(history.metadata?['failure_cause'], 'timeout');
   });
 
+  group('shared terminal normalization', () {
+    Map<String, dynamic> failedPayload({
+      String compactionId = 'cmp-terminal',
+      String? operationStatus,
+    }) => {
+      'session_id': 'session-1',
+      'compaction_id': compactionId,
+      'trigger': 'manual',
+      'status': 'failed',
+      if (operationStatus != null) 'operation_status': operationStatus,
+      'started_at': '2026-08-29T08:00:00.000Z',
+      'completed_at': '2026-08-29T08:00:01.000Z',
+    };
+
+    test('operation_status cancelled maps to the shared cancelled terminal in live and history', () {
+      final payload = failedPayload(operationStatus: 'cancelled');
+
+      final live = mapper.mapLiveEvent({
+        'event': 'context_compaction.failed',
+        'payload': payload,
+      })!;
+      final history = mapper.mapHistory([
+        {
+          'type': 'context_compaction.failed',
+          'created_at': '2026-08-29T08:00:01.000Z',
+          ...payload,
+        },
+      ]).single;
+
+      expect(live.status, EventStatus.cancelled);
+      expect(history.status, EventStatus.cancelled);
+      expect(live.text, 'Context compaction cancelled');
+      expect(live.metadata?['compaction_status'], EventStatus.cancelled.name);
+      expect(history.metadata?['compaction_status'], EventStatus.cancelled.name);
+      expect(live.contextUsage, isNull);
+    });
+
+    test('a failed payload without operation_status stays an error terminal', () {
+      final live = mapper.mapLiveEvent({
+        'event': 'context_compaction.failed',
+        'payload': failedPayload(),
+      })!;
+      final history = mapper.mapHistory([
+        {
+          'type': 'context_compaction.failed',
+          'created_at': '2026-08-29T08:00:01.000Z',
+          ...failedPayload(),
+        },
+      ]).single;
+
+      expect(live.status, EventStatus.error);
+      expect(history.status, EventStatus.error);
+      expect(live.text, 'Context compaction failed');
+      expect(live.metadata?['failure_reason'], isNull);
+    });
+
+    test('an unknown additive operation_status is ignored, not fatal', () {
+      final live = mapper.mapLiveEvent({
+        'event': 'context_compaction.failed',
+        'payload': failedPayload(operationStatus: 'some_future_state'),
+      });
+
+      expect(live!.status, EventStatus.error);
+    });
+  });
+
   test('history hydration decodes camelCase failureStage and failureCause', () {
     final event = mapper.mapHistory([
       {

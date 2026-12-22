@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 
 void main() {
@@ -7,19 +8,19 @@ void main() {
       const manualStarted = CompactionEventSnapshot(
         sessionId: 's1',
         compactionId: 'c1',
-        status: CompactionLifecycleStatus.started,
+        status: EventStatus.running,
         trigger: CompactionTriggerKind.manual,
       );
       const autoCompleted = CompactionEventSnapshot(
         sessionId: 's1',
         compactionId: 'c1',
-        status: CompactionLifecycleStatus.completed,
+        status: EventStatus.done,
         trigger: CompactionTriggerKind.auto,
       );
       const overflowFailed = CompactionEventSnapshot(
         sessionId: 's1',
         compactionId: 'c2',
-        status: CompactionLifecycleStatus.failed,
+        status: EventStatus.error,
         trigger: CompactionTriggerKind.overflow,
       );
 
@@ -66,7 +67,7 @@ void main() {
       const withSavings = CompactionEventSnapshot(
         sessionId: 's1',
         compactionId: 'c1',
-        status: CompactionLifecycleStatus.completed,
+        status: EventStatus.done,
         trigger: CompactionTriggerKind.manual,
         estimatedRequestTokensBefore: 80_000,
         estimatedRequestTokensAfter: 20_000,
@@ -74,7 +75,7 @@ void main() {
       const noSavings = CompactionEventSnapshot(
         sessionId: 's1',
         compactionId: 'c2',
-        status: CompactionLifecycleStatus.completed,
+        status: EventStatus.done,
         trigger: CompactionTriggerKind.manual,
         estimatedRequestTokensBefore: 20_000,
         estimatedRequestTokensAfter: 25_000,

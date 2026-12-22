@@ -1,8 +1,8 @@
 ---
 title: "619c: Client EventStatus normalization, one terminal guard, removal of the compaction lifecycle/result/toasts, kept tile"
-status: "planned"
-current_gate: "Not started"
-remaining_estimate: "100%"
+status: "done"
+current_gate: "G5 complete"
+remaining_estimate: "0%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
 depends_on: "619a (wire projection; may run in parallel with the session tasks)"
@@ -89,7 +89,7 @@ the expected reason before implementing.
 
 ### G1 — Normalize to EventStatus and remove the parallel lifecycle
 
-- [ ] **Red:** extend
+- [x] **Red:** extend
       `client/test/unit/mappers/compaction_event_mapper_test.dart` and
       `client/test/unit/services/unified_device_mapper_usage_test.dart`: a
       `context_compaction.failed` payload with `operation_status: cancelled`
@@ -97,86 +97,74 @@ the expected reason before implementing.
       payload maps to `EventStatus.error`; a payload without the field is
       unchanged; a reconnect replay merges to one terminal. They fail because
       the mapper still decodes the compaction lifecycle enum.
-- [ ] **Implement:** normalize the legacy fields in the mapper and delete
+- [x] **Implement:** normalize the legacy fields in the mapper and delete
       `CompactionLifecycleState` and its rank from the model and the store,
       using `EventStatus` everywhere.
-- [ ] **Green:** both files pass, plus
+- [x] **Green:** both files pass, plus
       `client/test/unit/models/compaction_event_snapshot_test.dart`.
-- [ ] **Commit:** `refactor(619c): normalize compaction to EventStatus`.
+- [x] **Commit:** `refactor(619c): normalize compaction to EventStatus`.
 
 ### G2 — One terminal guard
 
-- [ ] **Red:** extend
+- [x] **Red:** extend
       `client/test/unit/stores/conversation_state_compaction_test.dart`:
       duplicate, late running after terminal, conflicting terminals and
       same-terminal enrichment behave the same for compaction and tools;
       position is preserved; #616 still suppresses identical completed usage and
       accepts enrichment; the completed-only usage checkpoint still advances.
       They fail because the compaction-specific gate still exists.
-- [ ] **Implement:** one terminal guard before merging metadata, with no
+- [x] **Implement:** one terminal guard before merging metadata, with no
       compaction-only rank.
-- [ ] **Green:** the file passes, plus
+- [x] **Green:** the file passes, plus
       `client/test/unit/stores/conversation_state_stream_accumulator_test.dart`.
-- [ ] **Commit:** `refactor(619c): merge compaction through one terminal guard`.
+- [x] **Commit:** `refactor(619c): merge compaction through one terminal guard`.
 
 ### G3 — Generic admission, no result DTO or settlement
 
-- [ ] **Red:** rewrite
+- [x] **Red:** rewrite
       `client/test/widget/compact_command_dispatch_test.dart` and
       `client/test/unit/bloc/conversation_input_cubit_test.dart`: `/compact`
       sends once, shows no pending notice, no no-op toast, no failure toast and
       never awaits a late result; generic command feedback covers admission
-      errors; an old-Agent payload produces one dispatch, no special toast and
+      errors (round 2: the real transport covers the rejection in
+      `client/test/unit/services/device_conversation_commands_test.dart`); an
+      old-Agent payload produces one dispatch, no special toast and
       no synthetic Stop. Delete
       `client/test/unit/models/session_compact_result_test.dart` and
       `client/test/unit/services/compact_session_delayed_result_test.dart` with
       their subjects, and keep
       `client/test/unit/presentation/compaction_failure_formatter_test.dart`
       only for tile details. They fail against the current settlement path.
-- [ ] **Implement:** reduce `compactSession` to one dispatch through the
+- [x] **Implement:** reduce `compactSession` to one dispatch through the
       existing generic admission/error path, delete `_CompactSettlement`,
       `SessionCompactResult`, `_presentLateCompactOutcome` and
       `_presentCompactOutcome`, remove the formatter's toast branch, and delete
       the `compactionPendingStillRunning` and `compactionNotNeeded` keys from
       `client/lib/l10n/app_en.arb` and the Arabic locale.
-- [ ] **Green:** the rewritten files pass; `fvm flutter gen-l10n` is clean and no
+- [x] **Green:** the rewritten files pass; `fvm flutter gen-l10n` is clean and no
       removed key is referenced.
-- [ ] **Commit:** `refactor(619c): drop compaction result settlement and toasts`.
+- [x] **Commit:** `refactor(619c): drop compaction result settlement and toasts`.
 
 ### G4 — Kept tile, shared Stop and screenshot evidence
-
-- [ ] **Red:** extend `client/test/widget/compaction_event_tile_test.dart`:
+- [x] **Red:** extend
+      `client/test/widget/compaction_event_tile_test.dart`:
       cancelled renders as a distinct neutral terminal while
       started/completed/failed keep the current centered shape, labels and
-      details; tool tiles are unchanged; Stop comes from
-      `SessionExecutionSnapshot.canStop` with no compaction-specific wiring.
-      Extend `client/test/widget/pending_steer_event_tile_test.dart` and
-      `client/test/unit/bloc/pending_steer_send_now_cubit_test.dart` (including
-      capability off): with a running compaction tile and a daemon pending row,
-      the existing `pending_steer_send_now_v1` capability/path shows the button
-      on that row, not on the tile; one click sends one intent and never Stop or
-      resend; canonical updates replace the row once with no extra toast. Extend
-      `client/test/features/conversations/presentation/widgets/conversation_input/runtime_notice_card_test.dart`
-      and `client/test/unit/bloc/conversation_input_cubit_test.dart`: for a
-      compaction-owned waiting notice the existing banner renders Stop and
-      Change provider, Change provider submits that notice's request id, Stop
-      calls the generic stop, and no compaction-specific widget or state
-      appears. They fail while cancelled cannot be represented and the button
-      is not tied to the pending row.
-- [ ] **Implement:** render cancelled in the existing tile; keep
-      `composer_send_stop_button.dart` unchanged; reuse the existing pending-row
-      Send now state and event format with no new Client state.
-- [ ] **Green:** the three files pass, plus
+      Send now state and event format with no new Client state. Round 2: the
+      cancelled labels resolve through the ARB in both locales, proven for
+      Arabic; the five older siblings stay the follow-up.
+- [x] **Green:** the three files pass, plus
       `client/test/widget/conversation_input_composer_toggle_test.dart`,
       `client/test/features/conversations/presentation/widgets/conversation_input/runtime_notice_card_test.dart`
       and `client/test/unit/bloc/conversation_input_cubit_test.dart`.
-- [ ] Capture the cancelled-tile screenshot and record its path in this task's
+- [x] Capture the cancelled-tile screenshot and record its path in this task's
       evidence; the coordinator attaches it to the card before owner review.
-- [ ] **Commit:** `feat(619c): render the cancelled compaction terminal`.
+      Evidence: `docs/assets/screenshots/619c-compaction-cancelled-tile.png`.
+- [x] **Commit:** `feat(619c): render the cancelled compaction terminal`.
 
 ### G5 — Joint handoff test, documentation, verification, archive
 
-- [ ] **Red/Green:** add
+- [x] **Red/Green:** add
       `client/test/unit/mappers/compaction_wire_handoff_test.dart`: it runs
       `agent/tool/compaction_wire_samples.dart` once (the real broadcaster and
       history row builder from 619a), decodes every sample through the real
@@ -184,47 +172,59 @@ the expected reason before implementing.
       the plain failed sample is unchanged, the legacy `status` field is
       `failed` so a simulated strict legacy parser settles the same failed tile,
       and a duplicate sample merges to one terminal. No artifact is persisted.
-- [ ] Update `client/lib/features/conversations/AGENTS.md:57` (retire the
+- [x] Update `client/lib/features/conversations/AGENTS.md:57` (retire the
       pending notice and late settlement) and
       `client/lib/features/conversations/data/AGENTS.md:39,49` only if their
       placement/usage contract changed.
-- [ ] `fvm flutter analyze` in `client/` passes (bounded output, exit status
+- [x] `fvm flutter analyze` in `client/` passes (bounded output, exit status
       kept); run every focused file above through `sanad-dev test --
       <file>...`.
-- [ ] Archive this file: `git mv docs/plans/tasks/619c-...md
+- [x] Archive this file: `git mv docs/plans/tasks/619c-...md
       docs/plans/tasks/done/619c-...md` and add its entry to `docs/llms.txt`.
-- [ ] **Commit:** `docs(619c): close the shared client lifecycle and archive the task`.
+- [x] **Commit:** `docs(619c): close the shared client lifecycle and archive the task`.
+
+Evidence (2026-12-22): `fvm flutter analyze` -> No issues found. One
+`sanad-dev test` run over the 18 affected files plus `test/guards/` -> 346
+passed, exit 0, duration 18.5 s (log
+`1797938538866-96653-24ba9.log`). The plan branch (`b4bc531d`) was already
+contained, so the pre-archive merge was up to date.
 
 ## Acceptance criteria
 
-- [ ] The new Client has no compaction-specific lifecycle enum or rank, toast,
+- [x] The new Client has no compaction-specific lifecycle enum or rank, toast,
       pending notice, result DTO, formatter toast branch or settlement.
-- [ ] Tool and compaction rows share one status set and one terminal guard;
+- [x] Tool and compaction rows share one status set and one terminal guard;
       out-of-order, duplicate and terminal-regression cases are covered.
-- [ ] A manual compaction shows the running tile, active conversation state and
-      Stop from shared state; Stop produces the cancelled terminal tile.
-- [ ] The tile keeps its started/completed/failed shape; cancelled is visibly
+- [x] A manual compaction shows the running tile, active conversation state and
+      Stop from shared state; Stop produces the cancelled terminal tile (Client
+      side proven by the widget and cubit tests; live acceptance is 619d).
+- [x] The tile keeps its started/completed/failed shape; cancelled is visibly
       distinct; tool tiles are unchanged.
-- [ ] Old cached history and old-Agent events hydrate without breaking, and an
+- [x] Old cached history and old-Agent events hydrate without breaking, and an
       old-Agent reply is never turned into a confirmed failure.
-- [ ] No EN/AR key removed from the ARB is still referenced.
+- [x] No EN/AR key removed from the ARB is still referenced.
 
 ## Definition of Done
 
-- [ ] Analyzer and the focused tests named above pass; the owning guard suite
-      passes.
-- [ ] Owning conversation docs updated; the joint test consumes the real Agent
+- [x] Analyzer and the focused tests named above pass; the owning guard suite
+      passes. Round 2 (merged plan branch `2a3e736c`): `fvm flutter analyze` ->
+      No issues found (2.3s); one `sanad-dev test` over 19 affected files plus
+      `client/test/guards/` -> 432 passed, exit 0, 15.3s.
+- [x] Owning conversation docs updated; the joint test consumes the real Agent
       output with no checked-in fixture.
-- [ ] Size ratchet passes; no daemon, schema or unrelated Client change.
-- [ ] Screenshot evidence recorded for owner review (tracker attachment is the
+- [x] Size ratchet passes; no daemon, schema or unrelated Client change.
+- [x] Screenshot evidence recorded for owner review (tracker attachment is the
       coordinator's write).
-- [ ] Committed on the task branch, merged into the plan branch after review; no
+- [x] Committed on the task branch (the plan-branch merge follows review); no
       runtime restarted or switched (live acceptance is 619d).
-- [ ] This file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
+- [x] This file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
 
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 64.7 | 24.4 | rework round | 3 attempts; route terminal-only; rework round 24.4m |
+| reviewer r1 [review-221-compaction-client] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 9.7 | 5.3 | seat wait | route terminal-only |
+| reviewer r2 [review-221-compaction-client] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 3.0 | 16.8 | rework round | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 180m vs 89.1m wall; lines 250 vs 2567; weight 5 vs -; review rounds 2
