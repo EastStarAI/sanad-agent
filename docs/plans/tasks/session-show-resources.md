@@ -2,7 +2,7 @@
 title: "Task 662: Session Show and List Resource Visibility"
 description: "Expose persisted context share in `sanad session show --json`, expose live-with-cache provider account usage limits (or explicit unsupported/not_fetched) through `session show` and a dedicated `sanad providers usage` command, and make session list paginate and look up an arbitrary session id."
 status: "in-progress"
-current_gate: "G3 (CLI wiring for usage surfaces; G0–G2 complete)"
+current_gate: "G4 (session list paging and point lookup; G0–G3 complete)"
 priority: "high"
 depends_on: "Task 55 (provider account usage limits), Task 173 (OpenCode Go usage), Task 613 (bounded session status)"
 file_budget: 30
@@ -47,8 +47,9 @@ A coordinator managing agent resources from the CLI can:
 - [x] Explicit enrichment on `get_session_status`/`get_session_history` (additive request flag) resolves the authoritative session route, skips unknown sessions, and never leaves the status path history-free; add the additive daemon usage-read command with the same projection and deadline+cache rule while keeping `provider.usage.get` unchanged.
 
 ### G3 — CLI wiring for both usage surfaces
-- [ ] Red-first tests through the real CLI dispatch and gateway request path: `show --json` copies `provider_usage` verbatim for available/cached/not_fetched/unsupported and makes no extra gateway calls; `--include-messages` uses the same projection; `providers usage <instance-id> [--json]` emits the same projection; old daemon yields the explicit unsupported-command outcome; bare `providers [--json]` stays unchanged; human output labels cached age and explicit unsupported/not_fetched outcomes; gateway budget stays above the usage deadline with response headroom and an enriched timeout falls back to history without masking transport failures; sentinel secrets/credit ids never appear in stdout/stderr.
-- [ ] Extend `local_gateway_session_queries.dart` for enrichment flags, persisted-context source, budget handling, and the provider-usage read while preserving existing callers; wire `show_command.dart` and the new `providers usage` subcommand (shared gateway client base, no duplicate resolution logic).
+- [x] Red-first tests through the real CLI dispatch and gateway request path: `show --json` copies `provider_usage` verbatim for available/cached/not_fetched/unsupported and makes no extra gateway calls; `--include-messages` uses the same projection; `providers usage <instance-id> [--json]` emits the same projection; old daemon yields the explicit unsupported-command outcome; bare `providers [--json]` stays unchanged; human output labels cached age and explicit unsupported/not_fetched outcomes; gateway budget stays above the usage deadline with response headroom and an enriched timeout falls back to history without masking transport failures; sentinel secrets/credit ids never appear in stdout/stderr.
+- [x] Extend `local_gateway_session_queries.dart` for enrichment flags, persisted-context source, budget handling, and the provider-usage read while preserving existing callers; wire `show_command.dart` and the new `providers usage` subcommand (shared gateway client base, no duplicate resolution logic).
+- Evidence: red on the received tree (tests and lib half-wired: analyzer exit 3, 4.7 s); green after wiring: `session_command_test.dart` 124 passed (~2.2 s), `local_gateway_cli_client_test.dart` 64 passed (~10.2 s).
 
 ### G4 — Session list opt-in pagination and point lookup
 - [ ] Red-first tests: `--limit`/`--cursor` forwarded; `--paged --json` envelope equals daemon page fields; default `--json` remains a bare array with the same request/items; `--session` does one point lookup returning one list-shaped item and never calls `getSessions`; unknown id returns empty on genuine not-found but never on transport/protocol error; `--session` with `--limit`/`--cursor` rejected without a query; `--paged` allowed with terminal page fields; invalid `--limit` exits usage error without a query; actual cursor round-trip with page size below fixture count reaches an older session.
