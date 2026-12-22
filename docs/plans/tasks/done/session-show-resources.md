@@ -96,5 +96,6 @@ All gates complete (G0–G5); reviewed, repaired, and merged with `main` on `fea
 | reviewer | deepseek-v4.1-flash | 10.0 | 0 | - | APPROVE with a `review:` repair |
 | writer (rework) | subq-savant-1.4-free | 11.1 | 0 | - | four review suggestions |
 | writer (landing fix) | subq-savant-1.4-free | 4.2 | 0 | - | size guard, queue job 47 |
+| writer (landing fix) | subq-savant-1.4-free | 6.0 | 0 | - | Client relay grammar, queue job 48 |
 
 Estimate vs actual: time - vs 42.5m for G3-G5 (G0-G2 of 12-19 not measured here); lines - vs 4970; weight - vs 5; review rounds 1
