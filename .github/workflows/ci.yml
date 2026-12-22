@@ -1318,6 +1318,25 @@ jobs:
           grep -F 'name: client-android' .github/workflows/play-upload.yml
           grep -F 'bash client/release/android/verify_android_release.sh' .github/workflows/play-upload.yml
           grep -F 'verify_android_release.sh' client/release/android/build_signed_aab.sh
+          # The release Android job uses the same identity proof and carries no
+          # direct apksigner invocation of its own.
+          check_android_release_job() {
+            local job="$1"
+            ! grep -Fq 'apksigner' <<<"$job" &&
+              grep -Eq '^[[:space:]]+bash client/release/android/verify_android_release\.sh([[:space:]]|\\|$)' <<<"$job"
+          }
+          android_job="$(awk '/^  client-android:/{f=1;next} /^  [a-z]/{f=0} f' .github/workflows/release.yml)"
+          if ! check_android_release_job "$android_job"; then
+            echo "::error::client-android in release.yml must call verify_android_release.sh and must not invoke apksigner directly."
+            exit 1
+          fi
+          # Negative check: restored inline apksigner, missing call, and commented call must fail.
+          if check_android_release_job "$android_job"$'\n          apksigner verify foo.apk' ||
+            check_android_release_job "$(grep -v 'verify_android_release\.sh' <<<"$android_job")" ||
+            check_android_release_job "$(sed 's/bash client\/release\/android\/verify_android_release\.sh/# &/' <<<"$android_job")"; then
+            echo "::error::client-android ownership guard accepted an invalid job."
+            exit 1
+          fi
           # A dispatch has no release run to reuse, so it always builds.
           if sed -n '/^  workflow_dispatch:/,/^  workflow_call:/p' .github/workflows/play-upload.yml |
             grep -Fq 'prebuilt_run_id:'; then

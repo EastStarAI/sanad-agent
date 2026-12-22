@@ -1135,8 +1135,21 @@ jobs:
             "../dist/sanad-client-${{ needs.validate.outputs.artifact_version }}-android-universal.apk"
           cp build/app/outputs/bundle/release/app-release.aab \
             "../dist/sanad-client-${{ needs.validate.outputs.artifact_version }}-android-universal.aab"
-          "$ANDROID_HOME/build-tools/$(ls "$ANDROID_HOME/build-tools" | sort -V | tail -1)/apksigner" \
-            verify --verbose "../dist/sanad-client-${{ needs.validate.outputs.artifact_version }}-android-universal.apk"
+      - name: Verify signed Android artifacts
+        shell: bash
+        env:
+          PLAY_PACKAGE_ID: com.eaststarai.sanad
+          ARTIFACT_VERSION: ${{ needs.validate.outputs.artifact_version }}
+          VERSION_NAME: ${{ needs.validate.outputs.version }}
+          VERSION_CODE: ${{ needs.validate.outputs.build }}
+        run: |
+          set -euo pipefail
+          bash client/release/android/verify_android_release.sh \
+            --package "$PLAY_PACKAGE_ID" \
+            --version-name "$VERSION_NAME" \
+            --version-code "$VERSION_CODE" \
+            --apk "dist/sanad-client-${ARTIFACT_VERSION}-android-universal.apk" \
+            --aab "dist/sanad-client-${ARTIFACT_VERSION}-android-universal.aab"
       - uses: actions/upload-artifact@v4
         with:
           name: client-android

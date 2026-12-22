@@ -22,6 +22,7 @@ import {
   secondsOption,
   sha256,
   singleRun,
+  WAIT_RESCAN_MS,
   writeJsonAtomic,
 } from './supervisor-core.mjs';
 import { validateSpec } from './supervisor-spec.mjs';
@@ -38,10 +39,6 @@ export const RETRYABLE_TASK_STATUSES = ['blocked', 'waiting', 'retrying'];
 // the queue instead of reporting an optimistic launch.
 const DEFAULT_VERIFY_MS = 15_000;
 const VERIFY_MIN_INTERVAL_MS = 50;
-// A request acknowledgement and a run completion are waited for event-first (a
-// directory watcher) with this bounded rescan as the contract: a missed
-// filesystem event must not strand the caller until its deadline.
-const WAIT_RESCAN_MS = 500;
 // A steering message, a retry, or a follow probe is relayed to a live daemon
 // session; a hung CLI must not hold the supervisor's control-request path open
 // indefinitely.
