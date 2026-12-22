@@ -44,7 +44,11 @@ SHA="$(git -C "$ROOT" rev-parse --verify "${COMMIT:-HEAD}^{commit}" 2>/dev/null)
 VERSION="$(git -C "$ROOT" show "$SHA:agent/pubspec.yaml" 2>/dev/null | sed -n 's/^version: \([^+]*\).*/\1/p' || true)"
 [ -n "$VERSION" ] || die "No Agent version at $SHA; check --commit."
 OUT="$BUILDS/$SHA"
-cleanup() { rm -rf "$STAGE"; git -C "$ROOT" worktree prune; }
+cleanup() {
+  [ -n "$STAGE" ] || return 0
+  [ ! -d "$STAGE/src" ] || git -C "$ROOT" worktree remove --force "$STAGE/src" || return 1
+  rm -rf "$STAGE"
+}
 trap cleanup EXIT
 
 check_team() {
@@ -54,7 +58,6 @@ check_team() {
   [ "$(codesign -dv --verbose=2 "$1" 2>&1 | sed -n 's/^TeamIdentifier=//p')" = "$team" ] || die "The signed team of $1 is not $team."
 }
 file_sha() { shasum -a 256 "$1" | cut -d' ' -f1; }
-# -x: the whole command line must match, so a process that only mentions the path is never the Agent.
 daemon_pid() { pgrep -fx -- "${SANAD_BIN//./\\.} daemon --child-process" || true; }
 client_pid() { pgrep -fx -- "${APP//./\\.}/Contents/MacOS/Sanad" || true; }
 listener_pid() { lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t 2>/dev/null | head -1 || true; }
@@ -63,9 +66,11 @@ preflight() {
     die "Port $PORT is served by another runtime; run 'sanad-dev stop' first."
   fi
 }
-# The token goes to curl on stdin so it never appears in a process argument.
-token() { printf 'header = "x-sanad-local-token: %s"\n' "$(cat "$TOKEN")"; }
-health() { token | curl -fsS --max-time 2 --config - "$BASE/health"; }
+token() (
+  set +x # Keep the token out of traces as well as curl arguments.
+  printf 'header = "x-sanad-local-token: %s"\n' "$(cat "$TOKEN")"
+)
+health() { token | curl -q -fsS --noproxy '*' --max-time 2 --config - "$BASE/health"; }
 wait_served() { # version sha256 old-start
   local i body
   for ((i = 0; i < TIMEOUT; i++)); do
@@ -79,14 +84,12 @@ wait_served() { # version sha256 old-start
   done
   return 1
 }
-# The checkpoint restart: the child exits and the supervisor starts the renamed file.
 checkpoint_exit() {
   local body
   [ -n "$(daemon_pid)" ] || return 0
-  body="$(token | curl -sS --config - -X POST "$BASE/restart?timeout_seconds=$TIMEOUT")" || return 1
+  body="$(token | curl -q -sS --noproxy '*' --config - -X POST "$BASE/restart?timeout_seconds=$TIMEOUT")" || return 1
   [[ "$body" == *'"success":true'* ]]
 }
-# The running app is asked to quit by exact path; it is never killed.
 quiet_client() {
   local pid i
   pid="$(client_pid)"
@@ -101,8 +104,6 @@ quiet_client() {
   done
   die "Sanad.app did not quit; quit it yourself and rerun. Nothing was changed."
 }
-# Pre-state, then renames only: the backup is never erased before the restore.
-# The build stays immutable: only a copy beside the target is renamed in.
 txn_swap() {
   rm -rf "$TXN"
   rm -rf "$SANAD_BIN.new" "$APP.new"
