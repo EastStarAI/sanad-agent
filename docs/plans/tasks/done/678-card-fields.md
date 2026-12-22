@@ -119,6 +119,9 @@ once in the skills that shape and create them.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 19.6 | 3.7 | rework round | 2 attempts; route terminal-only |
+| reviewer r1 [review-193-card-fields] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 2.9 | 0.0 | - | route terminal-only |
+| reviewer r2 [review-193-card-fields] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 0.7 | 6.5 | rework round | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 60m vs 24.9m wall; lines 220 vs 925; weight 2 vs -; review rounds 2
