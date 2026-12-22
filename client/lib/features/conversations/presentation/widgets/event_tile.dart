@@ -287,9 +287,7 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
       final snapshot = CompactionEventSnapshot(
         sessionId: widget.event.sessionId ?? '',
         compactionId: metadata['compaction_id']?.toString() ?? widget.event.id,
-        status: CompactionLifecycleStatus.fromWire(
-          metadata['compaction_status'] ?? widget.event.status.name,
-        ),
+        status: widget.event.status,
         trigger: CompactionTriggerKind.fromWire(
           metadata['compaction_trigger'] ?? 'manual',
         ),

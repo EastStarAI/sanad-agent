@@ -491,7 +491,7 @@ LlmUsageSnapshot? latestContextUsage(List<CanonicalEvent> events) {
 
 LlmUsageSnapshot? _completedCompactionContextUsage(CanonicalEvent event) {
   final metadata = event.metadata;
-  if (metadata?['compaction_event'] != true || metadata?['compaction_status'] != 'completed') {
+  if (metadata?['compaction_event'] != true || event.status != EventStatus.done) {
     return null;
   }
   final inputTokens =
