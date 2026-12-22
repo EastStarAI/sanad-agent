@@ -208,7 +208,7 @@ export function createTimelineObserver(ctx) {
       });
       // A dropped event must not stall the turn: rescan beside the watcher and
       // clear the timer whenever the watcher is closed at task exit.
-      const rescan = setInterval(readAvailable, WAIT_RESCAN_MS);
+      const rescan = setInterval(readAvailable, WAIT_RESCAN_MS).unref();
       ctx.timelineWatchers.set(task.id, {
         close() {
           clearInterval(rescan);

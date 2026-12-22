@@ -18,7 +18,8 @@ estimate_rationale: "S by files touched (two scripts, one test file); weight 2 b
 - [x] G2: regenerate the bundled skill, merge main, rerun the test, tick gates, move to `done/`, index in `docs/llms.txt`.
 
 ## Acceptance
-- [x] No event: appended lines are consumed, never duplicated or lost.
+- [x] No event: appended lines are consumed, never duplicated or lost, including after multibyte text.
+- [x] Rescan timers do not keep a process alive on their own.
 - [x] Production change stays within the 25-line ceiling.
 
 ## Timing

@@ -1958,7 +1958,10 @@ test('a follow view drains appended lines when the watcher delivers no event', a
   // The watcher is stubbed before the CLI loads it, so no change notification
   // can reach the follow loop: only its periodic rescan can deliver new lines.
   const noWatch = join(root, 'no-watch.cjs');
-  writeFileSync(noWatch, "require('node:fs').watch = () => ({ close() {} });\n", 'utf8');
+  writeFileSync(noWatch, `require('node:fs').watch = () => {
+    const keepAlive = setInterval(() => {}, 60_000);
+    return { close() { clearInterval(keepAlive); } };
+  };\n`, 'utf8');
   const child = spawn(process.execPath, [
     '--require', noWatch,
     SUPERVISOR, 'timeline', '--run', runDir, '--task', 'rescan_task', '--follow',
@@ -1968,22 +1971,20 @@ test('a follow view drains appended lines when the watcher delivers no event', a
   const exit = new Promise((resolvePromise) => child.once('exit', resolvePromise));
 
   const observerFile = join(runDir, 'observers', `${child.pid}.json`);
-  await waitForCondition(() => existsSync(observerFile), 8_000);
-  // The observer record is written before the watcher is registered, but the
-  // whole registration is one synchronous block: a rescan tick after this pause
-  // is the first thing that can observe the appended lines.
-  await sleep(100);
-  const line = (text) => `${JSON.stringify({ type: 'text', timestamp: new Date().toISOString(), part: { text } })}\n`;
-  const firstAt = Date.now();
-  appendFileSync(timelinePath, line('rescan-first'), 'utf8');
-  await waitForCondition(() => stdout.includes('rescan-first'), 1_500);
-  const firstDelay = Date.now() - firstAt;
-  appendFileSync(timelinePath, line('rescan-second'), 'utf8');
-  await waitForCondition(() => stdout.includes('rescan-second'), 1_500);
-
-  child.kill();
-  await exit;
-  assert.ok(firstDelay < 1_500, `first line appeared after ${firstDelay}ms`);
+  try {
+    await waitForCondition(() => existsSync(observerFile), 8_000);
+    // Let the CLI finish registering the watcher before appending.
+    await sleep(100);
+    const line = (text) => `${JSON.stringify({ type: 'text', timestamp: new Date().toISOString(), part: { text } })}\n`;
+    appendFileSync(timelinePath, line('rescan-first مرحبًا'), 'utf8');
+    await waitForCondition(() => stdout.includes('rescan-first مرحبًا'), 950);
+    appendFileSync(timelinePath, line('rescan-second'), 'utf8');
+    await waitForCondition(() => stdout.includes('  text  rescan-second\n'), 950);
+  } finally {
+    child.kill();
+    await exit;
+  }
+  if (process.platform !== 'win32') assert.equal(child.exitCode, 0, 'SIGTERM closes the follow view');
   assert.equal(stdout.split('rescan-first').length - 1, 1, 'first line printed exactly once');
   assert.equal(stdout.split('rescan-second').length - 1, 1, 'second line printed exactly once');
   assert.ok(stdout.indexOf('rescan-first') < stdout.indexOf('rescan-second'), 'lines keep their order');
@@ -2027,7 +2028,8 @@ test('the worker timeline observer rescans on a missed event and stops rescannin
     }
     console.log('observed ' + JSON.stringify(seen));
   `, 'utf8');
-  assert.match(runNode(fixture, [timelinePath]), /observed \["no-event-a","no-event-b"\]/);
+  const output = execFileSync(process.execPath, [fixture, timelinePath], { encoding: 'utf8', timeout: 5_000 });
+  assert.match(output, /observed \["no-event-a","no-event-b"\]/);
 });
 
 // Remote `sanad-client` delegation: the supervisor drives the loopback Client
