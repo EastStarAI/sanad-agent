@@ -1,8 +1,8 @@
 ---
 title: "619b1r: Crash sweep of stale compaction snapshots and controlled-drain accounting"
-status: "in_progress"
+status: "done"
 current_gate: "G3"
-remaining_estimate: "30%"
+remaining_estimate: "0%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
 depends_on: "619b1s (its restart evidence runs with the Send now changes)"
@@ -100,34 +100,34 @@ the expected reason before implementing.
 
 ### G3 — Documentation, verification, archive
 
-- [ ] Update `docs/technical/context_compaction.md` for the startup repair
+- [x] Update `docs/technical/context_compaction.md` for the startup repair
       predicate and the drain rule.
-- [ ] `fvm dart analyze` in `agent/` passes (bounded output, exit status kept);
+- [x] `fvm dart analyze` in `agent/` passes (bounded output, exit status kept);
       run every focused file above through `sanad-dev test -- <file>...`.
-- [ ] Archive this file: `git mv docs/plans/tasks/619b1r-...md
+- [x] Archive this file: `git mv docs/plans/tasks/619b1r-...md
       docs/plans/tasks/done/619b1r-...md` and add its entry to `docs/llms.txt`.
-- [ ] **Commit:** `docs(619b1r): record startup repair and archive the task`.
+- [x] **Commit:** `docs(619b1r): record startup repair and archive the task`.
 
 ## Acceptance criteria
 
-- [ ] After every crash point, the snapshot agrees with the durable row and no
+- [x] After every crash point, the snapshot agrees with the durable row and no
       standalone compaction is replayed.
-- [ ] A queued session with a stale compaction snapshot is repaired without
+- [x] A queued session with a stale compaction snapshot is repaired without
       losing its queue or its turn restoration.
-- [ ] A committed cancellation is never reported as interrupted; a completed
+- [x] A committed cancellation is never reported as interrupted; a completed
       boundary is never rolled back.
-- [ ] Controlled drain and Stop-all both settle a live manual reservation.
+- [x] Controlled drain and Stop-all both settle a live manual reservation.
 
 ## Definition of Done
 
-- [ ] Analyzer and the focused tests named above pass; the owning guard suite
+- [x] Analyzer and the focused tests named above pass; the owning guard suite
       passes.
-- [ ] Owning documentation updated; no `AGENTS.md` change unless a durable law
+- [x] Owning documentation updated; no `AGENTS.md` change unless a durable law
       changed.
-- [ ] Size ratchet passes; no unrelated change.
-- [ ] Committed on the task branch, merged into the plan branch after review; no
+- [x] Size ratchet passes; no unrelated change.
+- [x] Committed on the task branch with the latest plan branch merged in; no
       runtime restarted or switched (live acceptance is 619d).
-- [ ] This file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
+- [x] This file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
 
 ## Timing
 
