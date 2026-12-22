@@ -4,15 +4,23 @@ import 'dart:math';
 import 'package:logging/logging.dart';
 
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/runtime/provider_admission_wait.dart';
 import 'provider_instance.dart';
 import 'provider_instance_repository.dart';
 import 'provider_protocol_constants.dart';
 import 'provider_rate_limiter.dart';
-import 'provider_wait_ownership.dart';
 import 'recovery_notice_copy.dart';
 import 'recovery_resume_scheduler.dart';
 import 'runtime_failure_reason.dart';
 import 'runtime_notice.dart';
+
+/// The immutable turn owner a provider admission wait parks and wakes: the
+/// work item, run, and generation the caller already holds for this turn.
+typedef TurnWaitOwner = ({
+  String workItemId,
+  String runId,
+  int generation,
+});
 
 /// Holds the active recovery state per session and broadcasts runtime notices
 /// (Plan 30 §5, §8).
@@ -47,20 +55,6 @@ class RuntimeRecoveryService {
   /// Track the last clear reason per session to help runner distinguish
   /// between stop and resume/retry when a wait is aborted.
   final Map<String, String> _lastClearReason = {};
-
-  /// Durable identity of the current admission wait: captured when the wait
-  /// parks its owner and claimed back when it ends.
-  late final ProviderWaitOwnership _waitOwnership = ProviderWaitOwnership(
-    store: () => _persistedState,
-    isStopped: isStopped,
-    onResumed: (sessionId, owner) => emitResuming(
-      sessionId: sessionId,
-      reason: 'resumed',
-      requestId: owner.requestId,
-      providerInstanceId: _active[sessionId]?.providerInstanceId,
-      runId: owner.runId,
-    ),
-  );
 
   String _runKey(String sessionId, String? runId) =>
       '$sessionId\u0000${runId ?? _currentRunIds[sessionId] ?? 'legacy'}';
@@ -384,19 +378,36 @@ class RuntimeRecoveryService {
   }
 
   /// Called by [RateLimitedLLMAdapter] right before blocking on a rate-limit
-  /// wait. Emits a `waiting` notice and returns the durable owner it parked
-  /// (null when no owned work item was parked), so the wait's end can claim
-  /// exactly that owner.
-  Future<ParkedWaitOwner?> reportRateLimitWait({
+  /// wait.
+  ///
+  /// When [owner] is supplied, parks exactly that turn owner in `waiting` in
+  /// one transaction before publishing anything and returns false when it is
+  /// not the active owner in `running`/`resuming`: the caller must then cancel
+  /// before any provider call. Without an owner (debug notice fixtures only)
+  /// it publishes the notice but never parks or claims a turn.
+  bool reportRateLimitWait({
     required String sessionId,
     required String providerInstanceId,
     required Duration retryAfter,
+    TurnWaitOwner? owner,
     int? limit,
     DateTime? usageHoldUntil,
     String? requestId,
-    String? runId,
-  }) async {
-    if (!_acceptsRun(sessionId, runId)) return null;
+  }) {
+    final runId = owner?.runId;
+    if (!_acceptsRun(sessionId, runId)) return false;
+    final store = _persistedState;
+    if (owner != null &&
+        store != null &&
+        !store.parkAdmissionWait(
+          sessionId: sessionId,
+          workItemId: owner.workItemId,
+          runId: owner.runId,
+          generation: owner.generation,
+          requestId: requestId,
+        )) {
+      return false;
+    }
     if (runId != null) _currentRunIds[sessionId] = runId;
     _lastClearReason.remove(_runKey(sessionId, runId));
     final name = _providerDisplayName(providerInstanceId);
@@ -433,52 +444,48 @@ class RuntimeRecoveryService {
     );
     _active[sessionId] = notice;
     _ensureCancelToken(sessionId, runId: runId);
-    // Gate F.2 — promote the durable work item from `running` to `waiting`
-    // so a daemon crash inside `waitForRetry` leaves a correct durable
-    // snapshot for `restorePersistedState()` to rehydrate. Without this,
-    // restore would re-queue the item as a "crashed" turn and re-run the
-    // exact request that triggered the 429.
-    _transitionActiveWorkItemToWaiting(sessionId, requestId: requestId);
-    final parked = _waitOwnership.capture(
-      sessionId,
-      runId: runId,
-      requestId: requestId,
-    );
     _emit(notice);
     _logger.info(
       'Rate-limit wait for session $sessionId on $name: ${retryAfter.inSeconds}s',
     );
-    return parked;
+    return true;
   }
 
-  /// Returns the durable owner to `resuming` once the admission wait this
-  /// service announced has ended in-process.
+  /// Returns the exact turn [owner] a granted admission wait parked from
+  /// `waiting` to `resuming` and publishes the resuming notice.
   ///
   /// [reportRateLimitWait] parks the work item in `waiting` so a crash during
   /// the wait restores truthfully, but the turn keeps running in memory after
   /// the wait. Leaving the item `waiting` makes promotion of a tool result
   /// (which only accepts `running`/`resuming`) refuse a tool that already ran.
   ///
-  /// Returns false when the captured owner was lost or the session stopped:
-  /// the caller must not admit the request.
+  /// Returns false when that owner was lost or the session stopped: the
+  /// caller must not admit the request.
   bool completeRateLimitWait({
     required String sessionId,
-    required ParkedWaitOwner? parked,
-  }) => _waitOwnership.complete(sessionId, parked);
-
-  /// Promotes the active durable work item for [sessionId] from `running`
-  /// to `waiting` when a rate-limit or other waiting-class notice is
-  /// reported. Idempotent: a no-op when the work item is already in
-  /// `waiting` / `blocked` / `resuming` or when no active item exists.
-  void _transitionActiveWorkItemToWaiting(
-    String sessionId, {
+    required TurnWaitOwner owner,
     String? requestId,
   }) {
-    _transitionActiveWorkItemToStatus(
-      sessionId,
-      target: RuntimeNoticeStatus.waiting,
+    // A stop that landed between the permit and this callback still wins.
+    if (isStopped(sessionId, runId: owner.runId)) return false;
+    final store = _persistedState;
+    if (store == null) return true;
+    final woken = store.wakeAdmissionWait(
+      sessionId: sessionId,
+      workItemId: owner.workItemId,
+      runId: owner.runId,
+      generation: owner.generation,
       requestId: requestId,
     );
+    if (!woken) return false;
+    emitResuming(
+      sessionId: sessionId,
+      reason: 'resumed',
+      requestId: requestId,
+      providerInstanceId: _active[sessionId]?.providerInstanceId,
+      runId: owner.runId,
+    );
+    return true;
   }
 
   /// Promotes the active durable work item for [sessionId] to the state

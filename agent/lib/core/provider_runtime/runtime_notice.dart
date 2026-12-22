@@ -1,14 +1,5 @@
 import 'package:sanad_agent/core/provider_runtime/runtime_failure_reason.dart';
 
-/// The durable owner a provider wait parked, captured when the wait starts so
-/// its end claims exactly that owner instead of whatever row is active then.
-typedef ParkedWaitOwner = ({
-  String workItemId,
-  String runId,
-  int generation,
-  String? requestId,
-});
-
 /// Canonical runtime recovery state for a session (Plan 30 §5.1).
 ///
 /// The agent is the single source of truth for every recovery state. The UI

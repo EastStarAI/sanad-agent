@@ -457,6 +457,8 @@ class _ProviderSwitchingRuntimeService extends AgentRuntimeService {
     required String sessionId,
     String? requestId,
     String? runId,
+    String? workItemId,
+    int? generation,
   }) {
     return signature.providerInstanceId == 'provider-old'
         ? oldAdapter
@@ -504,6 +506,8 @@ class _MultiProviderRuntimeService extends AgentRuntimeService {
     required String sessionId,
     String? requestId,
     String? runId,
+    String? workItemId,
+    int? generation,
   }) {
     requestedProviders.add(signature.providerInstanceId);
     return adapters[signature.providerInstanceId]!;

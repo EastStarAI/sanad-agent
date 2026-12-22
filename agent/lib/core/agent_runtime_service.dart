@@ -205,9 +205,15 @@ class AgentRuntimeService {
   /// Plan 30: returns a turn-scoped adapter that wraps the cached adapter with
   /// a [RateLimitedLLMAdapter] whenever admission is wired, at any configured
   /// rate limit (including 0). The wrapper is wired to the
-  /// [RuntimeRecoveryService] so a rate-limit wait broadcasts a
-  /// `session.runtime_notice`, and to the session's cancel token so
-  /// `session.runtime_stop` / provider change aborts the wait.
+  /// [RuntimeRecoveryService] so a rate-limit wait parks the turn owner it was
+  /// admitted under and broadcasts a `session.runtime_notice`, and to the
+  /// session's cancel token so `session.runtime_stop` / provider change aborts
+  /// the wait.
+  ///
+  /// The turn owner is the identity the caller already holds for this turn
+  /// ([workItemId], [runId], [generation]). Without it (every compaction
+  /// summary today) the request still waits on the same limiter but never
+  /// parks, wakes, or claims a turn, and writes no turn notice.
   ///
   /// When no rate limiter or recovery service is configured (e.g. isolated
   /// unit tests), this returns the raw cached adapter unchanged.
@@ -216,6 +222,8 @@ class AgentRuntimeService {
     required String sessionId,
     String? requestId,
     String? runId,
+    String? workItemId,
+    int? generation,
   }) {
     final inner = adapterFor(signature);
     final limiter = _rateLimiter;
@@ -223,6 +231,14 @@ class AgentRuntimeService {
     if (limiter == null || recovery == null) {
       return inner;
     }
+    final owner = switch ((workItemId, runId, generation)) {
+      (final String workItemId, final String runId, final int generation) => (
+        workItemId: workItemId,
+        runId: runId,
+        generation: generation,
+      ),
+      _ => null,
+    };
     // Resolve the instance to read its configured rate limit. The wrapper is
     // retained even at RPM 0: a durable provider usage-window hold is enforced
     // at admission regardless of local throughput, and the no-hold unlimited
@@ -234,28 +250,34 @@ class AgentRuntimeService {
       providerInstanceId: signature.providerInstanceId,
       requestsPerMinute: rpm,
       limiter: limiter,
+      // Cancellation is not ownership: an unowned request still observes the
+      // session's stop/provider change, but never parks or wakes a turn.
       cancelToken: () => recovery.cancelToken(sessionId, runId: runId),
-      onRateLimited:
-          ({
-            required providerInstanceId,
-            required retryAfter,
-            int? limit,
-            DateTime? usageHoldUntil,
-          }) => recovery.reportRateLimitWait(
-            sessionId: sessionId,
-            providerInstanceId: providerInstanceId,
-            retryAfter: retryAfter,
-            limit: limit,
-            usageHoldUntil: usageHoldUntil,
-            requestId: requestId,
-            runId: runId,
-          ),
-      // The wait ended in-process: the recovery owner returns the durable
-      // work item from `waiting` to `resuming` under the exact owner CAS.
-      onWaitCompleted: (parked) => recovery.completeRateLimitWait(
-        sessionId: sessionId,
-        parked: parked,
-      ),
+      onRateLimited: owner == null
+          ? null
+          : ({
+              required providerInstanceId,
+              required retryAfter,
+              int? limit,
+              DateTime? usageHoldUntil,
+            }) => recovery.reportRateLimitWait(
+              sessionId: sessionId,
+              providerInstanceId: providerInstanceId,
+              retryAfter: retryAfter,
+              limit: limit,
+              usageHoldUntil: usageHoldUntil,
+              requestId: requestId,
+              owner: owner,
+            ),
+      // The wait ended in-process: the exact parked owner is claimed back to
+      // `resuming`; a refused claim cancels before the provider call.
+      onWaitCompleted: owner == null
+          ? null
+          : () => recovery.completeRateLimitWait(
+              sessionId: sessionId,
+              owner: owner,
+              requestId: requestId,
+            ),
     );
   }
 

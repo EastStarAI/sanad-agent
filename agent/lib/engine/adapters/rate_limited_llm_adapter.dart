@@ -4,18 +4,17 @@ import '../../capabilities/models/tool_schema.dart';
 import '../../core/models/agent_response.dart';
 import '../../core/models/message.dart';
 import '../../core/provider_runtime/provider_rate_limiter.dart';
-import '../../core/provider_runtime/runtime_notice.dart';
 import '../../interfaces/platforms/sanad_gateway/capabilities.dart';
 import 'llm_adapter.dart';
 import 'llm_request_options.dart';
 import 'provider_request_cancelled_exception.dart';
 
 /// Callback invoked when the rate limiter blocks a request. The runtime uses
-/// it to broadcast a `session.runtime_notice` (Plan 30 §6.3, §4.1). Returns the
-/// durable owner it parked in `waiting` (null when none), so the wait's end
-/// claims exactly that owner.
+/// it to broadcast a `session.runtime_notice` (Plan 30 §6.3, §4.1) and returns
+/// whether admission is still allowed: false means the waiting turn owner was
+/// refused, so the wrapper cancels before any provider call.
 typedef RuntimeNoticeEmitter =
-    Future<ParkedWaitOwner?> Function({
+    bool Function({
       required String providerInstanceId,
       required Duration retryAfter,
       int? limit,
@@ -57,10 +56,10 @@ class RateLimitedLLMAdapter
   final RuntimeNoticeEmitter? onRateLimited;
 
   /// Optional callback fired once a wait is over and the request may proceed.
-  /// It receives the durable owner the wait parked, and returns whether that
-  /// exact owner was restored. A false result means the owner was lost (stop,
-  /// newer generation, replaced run), so the request must not be admitted.
-  final bool Function(ParkedWaitOwner? parked)? onWaitCompleted;
+  /// It returns whether the exact turn owner the wait parked was restored. A
+  /// false result means that owner was lost (stop, newer generation, replaced
+  /// run), so the request must not be admitted.
+  final bool Function()? onWaitCompleted;
 
   /// Optional cancellation token source (e.g. the recovery service's token for
   /// this run). It is read at each wait, never captured once: a later wait in
@@ -141,27 +140,24 @@ class RateLimitedLLMAdapter
     if (probe.granted) return;
 
     // Slow path: emit notice, then wait for a slot.
-    ParkedWaitOwner? parked;
-    if (onRateLimited != null) {
-      parked = await onRateLimited!(
-        providerInstanceId: providerInstanceId,
-        retryAfter: probe.retryAfter,
-        // A hold describes the provider's own window, so no local
-        // requests-per-minute limit is claimed for it, and its typed deadline
-        // is carried through so admission never shows a relative countdown.
-        limit: hold == null ? requestsPerMinute : null,
-        usageHoldUntil: hold == null
-            ? null
-            : limiter.usageHoldUntil(providerInstanceId),
-      );
+    if (onRateLimited != null && !onRateLimited!(
+      providerInstanceId: providerInstanceId,
+      retryAfter: probe.retryAfter,
+      // A hold describes the provider's own window, so no local
+      // requests-per-minute limit is claimed for it, and its typed deadline
+      // is carried through so admission never shows a relative countdown.
+      limit: hold == null ? requestsPerMinute : null,
+      usageHoldUntil: hold == null
+          ? null
+          : limiter.usageHoldUntil(providerInstanceId),
+    )) {
+      // The waiting owner was refused before anything was published.
+      throw RateLimitCancelled(providerInstanceId);
     }
     final scopeCancel = scope?.whenCancelled;
     // Read the token after the notice: reporting the wait may have retired a
     // completed token and created this wait's own live one.
-    final mergedCancel = _mergeCancelTokens(
-      cancelToken?.call(),
-      scopeCancel,
-    );
+    final mergedCancel = _mergeCancelTokens(cancelToken?.call(), scopeCancel);
     final permit = await limiter.waitForSlot(
       providerInstanceId,
       requestsPerMinute,
@@ -183,7 +179,7 @@ class RateLimitedLLMAdapter
     // `waiting`, under the same owner compare-and-set a retry wake uses. A
     // refused claim means a stop, a newer generation, or a replaced run won,
     // so this request is never admitted.
-    if (!(onWaitCompleted?.call(parked) ?? true)) {
+    if (!(onWaitCompleted?.call() ?? true)) {
       throw RateLimitCancelled(providerInstanceId);
     }
   }

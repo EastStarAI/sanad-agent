@@ -915,13 +915,17 @@ void main() {
         final held = base.add(const Duration(seconds: 6593));
         limiter.recordUsageHoldUntil('prov-window', held);
 
-        await service.reportRateLimitWait(
+        service.reportRateLimitWait(
           sessionId: 's-admit',
           providerInstanceId: 'prov-window',
           retryAfter: const Duration(seconds: 6593),
           usageHoldUntil: held,
           requestId: 'req-admit',
-          runId: 'run-admit',
+          owner: (
+            workItemId: 'work-admit',
+            runId: 'run-admit',
+            generation: 1,
+          ),
         );
 
         final notice = service.activeNotice('s-admit')!;

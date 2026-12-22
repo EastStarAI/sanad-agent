@@ -1,7 +1,7 @@
 ---
 title: "Task 685 — Promote tool results after an automatic provider wait"
 description: "Card 212: a turn that waited out a provider usage window resumed in-process, ran its tools, then failed with 'Cannot atomically promote tool result' because the durable work item was left in waiting."
-status: done
+status: "in_progress"
 base_branch: main
 merge_into: main
 size: S
@@ -50,6 +50,22 @@ during the wait and a stale owner are still refused.
   proves the resumed run promotes.
 - No new state, table, or column.
 
+## Rework 2 locked decisions
+
+1. The caller supplies the owner it already holds (work item, run,
+   generation) through `TurnRouteState`. The park accepts only that exact
+   owner in `running` or `resuming`, in one transaction, before anything is
+   published. The wake accepts only the same owner in `waiting`. A refusal
+   cancels before any provider call.
+2. A request without a turn owner (every compaction summary today) still
+   waits on the same limiter, but never parks, wakes or claims a turn and
+   writes no turn notice. Decided by the owner (2026-12-22, card 226): a
+   standalone `/compact` that waits for the provider shows no wait banner
+   until plan 619. It stays in one place.
+3. Compaction identity belongs to plan 619. Nothing is built for it here.
+4. `provider_wait_ownership.dart` and `ParkedWaitOwner` are deleted. The net
+   production line count is reported against the present diff.
+
 ## Gates
 
 ### G0 — Diagnosis and red test
@@ -72,18 +88,18 @@ during the wait and a stale owner are still refused.
 
 ### G1 — Fix in the recovery owner
 
-- [x] `RateLimitedLLMAdapter` passes the wait's captured owner to
-      `RuntimeRecoveryService.completeRateLimitWait`, which claims exactly
-      that identity back to `resuming` through `claimOwnedAutomaticRetry`
-      (work item/run/generation/request captured at park,
-      `runtime_recovery_service.dart:445,492`; adapter
-      `rate_limited_llm_adapter.dart:186`); a refused claim throws the
-      existing `RateLimitCancelled` before any provider or tool call; wired
-      at `agent_runtime_service.dart:237,255`.
+- [x] `RateLimitedLLMAdapter` passes the wait outcome back
+      `RuntimeRecoveryService.completeRateLimitWait`, which restores exactly
+      that identity to `resuming` through the exact-owner `wakeAdmissionWait`
+      compare-and-set (work item/run/generation supplied by the caller, the
+      request matched exactly when present); a refused wake throws the
+      existing `RateLimitCancelled` before any provider or tool call.
 - [x] The wait's end never adopts a newer owner: dispatch tests cover a
-      replaced run, a stale generation for a no-runId call, and a provider
-      change during a second wait in one turn (all refused or cancelled with
-      no upstream call and the winner's row untouched).
+      replaced run, a stale generation, a mismatched request, and an already
+      parked owner (all refused before publication with no upstream call and
+      the winner's row untouched), and a provider change during a second wait
+      in one turn is cancelled; a call without a turn owner never parks at
+      all.
 - [x] One tool and several tools complete; each tool runs exactly once
       (`usage_window_lifecycle_test.dart`, both promote tests; the counting
       tool runs once per call).
@@ -92,8 +108,8 @@ during the wait and a stale owner are still refused.
       the owner and promotes").
 - [x] Stop during the wait still cancels and never resumes
       (`usage_window_lifecycle_test.dart`: "Stop during the admission wait
-      cancels it and never resumes"), and a stale or stopped run never claims
-      a waiting owner ("a stale or stopped run never claims a waiting owner").
+      cancels it and never resumes"), and a stale owner never claims a
+      waiting owner (the refusal table and the wake-CAS keeper).
 
 ### G2 — Compatibility and delivery
 
@@ -109,8 +125,9 @@ during the wait and a stale owner are still refused.
       `continuation_checkpoint_coordinator_test.dart`,
       `rate_limited_llm_adapter_test.dart`,
       `runtime_recovery_service_test.dart`, `provider_hold_admission_test.dart`,
-      `usage_window_lifecycle_test.dart`, `agent_runner_test.dart` and the
-      size ratchet guard: 148 tests, 7.2 s).
+      `usage_window_lifecycle_test.dart`, `agent_runner_test.dart`,
+      `provider_backed_compaction_test.dart` and the size ratchet guard: 163
+      tests, 16.5 s).
 - [x] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated;
       branch pushed to `gitlab`.
 
@@ -129,7 +146,8 @@ during the wait and a stale owner are still refused.
 
 ## Definition of Done
 
-- [x] Focused suites and the agent analyzer are green, with durations.
+- [x] Focused suites and the agent analyzer are green, with durations:
+      163 tests in 16.5 s; `fvm dart analyze` clean in 14.3 s.
 - [x] No runtime, supervisor, or landing queue is started, stopped, or
       signalled; no tracker write; no secret or environment dump.
 - [x] `REPORT.md` written outside the worktree.
