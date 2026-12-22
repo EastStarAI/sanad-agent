@@ -44,21 +44,21 @@ estimate_rationale: "S by files touched (two workflows, one operations page, tas
 - [x] Commit Gate 4 results.
 
 ### G5 — Docs and archive
-- [ ] Update `docs/operations/release_and_signing.md` only where it is now wrong.
-- [ ] Move this task file to `docs/plans/tasks/done/702-android-identity-proof.md` and index it in `docs/llms.txt`.
-- [ ] Commit locally.
+- [x] Update `docs/operations/release_and_signing.md` only where it is now wrong.
+- [x] Move this task file to `docs/plans/tasks/done/702-android-identity-proof.md` and index it in `docs/llms.txt`.
+- [x] Commit locally.
 
 ## Acceptance Criteria
-- [ ] `.github/workflows/release.yml`'s `client-android` job contains no direct `apksigner` invocation and calls `bash client/release/android/verify_android_release.sh` for the built APK and AAB with `--package`, `--version-name`, and `--version-code`.
-- [ ] `.github/workflows/ci.yml`'s ownership guard fails when `client-android` contains an `apksigner` call or drops the shared-script invocation.
-- [ ] `client/release/android/test_verify_android_release.sh` and the applicable `ci.yml` workflow validators pass locally.
-- [ ] `docs/operations/release_and_signing.md` names the shared script as the single identity owner for both the release build and the store upload.
-- [ ] Task plan moved to `docs/plans/tasks/done/702-android-identity-proof.md` and indexed in `docs/llms.txt`.
+- [x] `.github/workflows/release.yml`'s `client-android` job contains no direct `apksigner` invocation and calls `bash client/release/android/verify_android_release.sh` for the built APK and AAB with `--package`, `--version-name`, and `--version-code`.
+- [x] `.github/workflows/ci.yml`'s ownership guard fails when `client-android` contains an `apksigner` call or drops the shared-script invocation.
+- [x] `client/release/android/test_verify_android_release.sh` and the applicable `ci.yml` workflow validators pass locally.
+- [x] `docs/operations/release_and_signing.md` names the shared script as the single identity owner for both the release build and the store upload.
+- [x] Task plan moved to `docs/plans/tasks/done/702-android-identity-proof.md` and indexed in `docs/llms.txt`.
 
 ## Definition of Done
-- [ ] Red guard observed before fixing `release.yml`, green afterwards.
-- [ ] All local checks run with durations recorded; unproven real-release-build scope stated plainly.
-- [ ] Committed locally on `fix/98-android-identity-proof` with no push and no attribution lines.
+- [x] Red guard observed before fixing `release.yml`, green afterwards.
+- [x] All local checks run with durations recorded; unproven real-release-build scope stated plainly.
+- [x] Committed locally on `fix/98-android-identity-proof` with no push and no attribution lines.
 
 ## Timing
 
