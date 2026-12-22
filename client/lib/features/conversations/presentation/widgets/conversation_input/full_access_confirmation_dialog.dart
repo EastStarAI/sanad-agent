@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/app_platform.dart';
 
+import 'composer_helpers.dart';
+
 /// Confirmation shown once, before a workspace moves from Default to Full
 /// Access. Turning Full Access off never shows it, and no banner persists
 /// after it is accepted. It changes neither execution mode nor discovery.
@@ -10,6 +12,7 @@ class FullAccessConfirmationDialog extends StatelessWidget {
 
   /// Returns true only when the user chooses Turn On.
   static Future<bool> show(BuildContext context) async {
+    dismissComposerKeyboardForOverlay(context);
     final result = await showDialog<bool>(
       context: context,
       requestFocus: !AppPlatform.isMobile,

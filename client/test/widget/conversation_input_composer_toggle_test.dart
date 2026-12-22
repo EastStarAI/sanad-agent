@@ -318,6 +318,45 @@ void main() {
     expect(focusNode.hasFocus, isTrue);
   });
 
+  testWidgets('cancelling the mobile files picker leaves the keyboard hidden and a chosen file restores focus', (
+    tester,
+  ) async {
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    addTearDown(tester.view.resetViewInsets);
+
+    var files = const <XFile>[];
+    const workspace = DeviceWorkspace(id: 'workspace-1', name: 'Project', path: '/project');
+    await pumpComposer(
+      tester,
+      capabilities: const Capability(supportsAttachments: true, supportsToolPermissions: true),
+      inputSlice: idleSlice(selectedWorkspace: workspace),
+      agentSlice: onlineAgentSlice,
+      pickAttachmentFiles: () async => files,
+    );
+
+    await tester.tap(find.byKey(const Key('chat_input')));
+    await tester.pump();
+    expect(focusNode.hasFocus, isTrue);
+
+    await tester.tap(find.byKey(const Key('composer_add_attachment')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('attachment_source_files')), findsOneWidget);
+    expect(focusNode.hasFocus, isFalse, reason: 'the sheet dismisses the mobile keyboard');
+
+    await tester.tap(find.byKey(const Key('attachment_source_files')));
+    await tester.pumpAndSettle();
+    expect(focusNode.hasFocus, isFalse, reason: 'cancelling the native picker attaches nothing');
+
+    files = [XFile.fromData(Uint8List.fromList(const [1, 2, 3]), name: 'note.txt')];
+    await tester.tap(find.byKey(const Key('composer_add_attachment')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('attachment_source_files')));
+    await tester.pumpAndSettle();
+    expect(focusNode.hasFocus, isTrue, reason: 'a picked file returns focus as before');
+  });
+
   testWidgets('mobile attach button offers camera, photo library, and files', (tester) async {
     AppPlatform.overrideIsMobile = true;
     addTearDown(() => AppPlatform.overrideIsMobile = null);
