@@ -64,28 +64,28 @@ skipped. GitHub CI is unchanged.
 
 ### G1 - Lane selection
 
-- [ ] `_runSanadDevLane` unions the declared entries with the branch's changed
+- [x] `_runSanadDevLane` unions the declared entries with the branch's changed
       or added `scripts/sanad_dev/test/*_test.dart` files.
-- [ ] The union runs through `_runShardedPackageLane` (include filter), keeping
+- [x] The union runs through `_runShardedPackageLane` (include filter), keeping
       the isolated file at concurrency 1.
-- [ ] Empty declared list and a deleted test file still produce a working lane.
+- [x] Empty declared list and a deleted test file still produce a working lane.
 
 ### G2 - Tests, red first
 
-- [ ] A lane probe with a fake `fvm` proves a broken changed test outside the
+- [x] A lane probe with a fake `fvm` proves a broken changed test outside the
       declared list fails the lane.
-- [ ] The same probe proves the declared file and the changed file both run,
+- [x] The same probe proves the declared file and the changed file both run,
       an unchanged non-declared file does not, and a deleted declared file is
       not invoked.
-- [ ] The acceptance test is red against the unmodified lane and green after
+- [x] The acceptance test is red against the unmodified lane and green after
       the change.
 
 ### G3 - Verification and delivery
 
-- [ ] `fvm dart analyze` clean in `scripts/sanad_dev/`.
-- [ ] Touched suites green (independent ones in parallel); the size guard keeps
+- [x] `fvm dart analyze` clean in `scripts/sanad_dev/`.
+- [x] Touched suites green (independent ones in parallel); the size guard keeps
       only its pre-existing failures.
-- [ ] `docs/qa_maintenance/local_test_queue_qa.md` and the owning
+- [x] `docs/qa_maintenance/local_test_queue_qa.md` and the owning
       `scripts/sanad_dev/AGENTS.md` statement updated.
 - [ ] Latest local `main` merged, tests rerun, task moved to
       `docs/plans/tasks/done/` with its `docs/llms.txt` line, branch pushed to
@@ -93,23 +93,23 @@ skipped. GitHub CI is unchanged.
 
 ## Acceptance Criteria
 
-- [ ] Given a branch that changes `scripts/sanad_dev/test/developer/x_test.dart`
+- [x] Given a branch that changes `scripts/sanad_dev/test/developer/x_test.dart`
       without declaring it, when the `sanad-dev` lane runs, then `x_test.dart`
       is invoked and a failure in it fails the lane.
-- [ ] Given an empty declared list, when the branch changed a test file, then
+- [x] Given an empty declared list, when the branch changed a test file, then
       that file still runs.
-- [ ] Given a branch that deletes a declared test file, when the lane runs,
+- [x] Given a branch that deletes a declared test file, when the lane runs,
       then the missing path is not passed to the test binary and the lane
       passes.
-- [ ] GitHub CI lane inputs and job gates are unchanged.
+- [x] GitHub CI lane inputs and job gates are unchanged.
 
 ## Definition of Done
 
-- [ ] Analyzer clean; touched suites green; pre-existing guard failures
+- [x] Analyzer clean; touched suites green; pre-existing guard failures
       recorded rather than hidden.
-- [ ] Documentation updated: `docs/qa_maintenance/local_test_queue_qa.md` and
+- [x] Documentation updated: `docs/qa_maintenance/local_test_queue_qa.md` and
       `scripts/sanad_dev/AGENTS.md`.
-- [ ] No secrets, no absolute paths, no attribution lines, no tracker writes.
+- [x] No secrets, no absolute paths, no attribution lines, no tracker writes.
 - [ ] `REPORT.md` records cause, change, tests with durations, what is not
       proven, and the loaded skills.
 
