@@ -11,6 +11,7 @@ import '../session_history_revision_repository.dart';
 import '../agent_state_database.dart';
 import '../message_history_identity.dart';
 import '../persisted_runtime_state_repository.dart';
+import 'manual_owner_projection.dart';
 import 'pending_input_repository.dart';
 import 'queue_steer_promotion.dart';
 import 'session_execution_snapshot_repository.dart';
@@ -40,6 +41,8 @@ class SessionExecutionStateCoordinator {
       StreamController<SessionExecutionSnapshot>.broadcast(sync: true);
 
   Stream<SessionExecutionSnapshot> get changes => _changes.stream;
+
+  final ManualOwnerProjection manualOwners = ManualOwnerProjection();
 
   SessionExecutionStateCoordinator({
     required AgentStateDatabase state,
@@ -954,6 +957,8 @@ class SessionExecutionStateCoordinator {
         turnStartedAt: active.createdAt,
       );
     }
+    final manual = manualOwners.update(sessionId, transaction, _snapshots);
+    if (manual != null) return manual;
     final queued = _workItems.findQueuedWorkItems(sessionId);
     if (queued.isNotEmpty) {
       final head = queued.first;

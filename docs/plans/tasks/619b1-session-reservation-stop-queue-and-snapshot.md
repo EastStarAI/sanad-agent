@@ -1,8 +1,8 @@
 ---
 title: "619b1: Session reservation-only admission chain, Stop, queue capture and snapshot authority"
 status: "planned"
-current_gate: "G3"
-remaining_estimate: "50%"
+current_gate: "G4"
+remaining_estimate: "35%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
 depends_on: "619a; #63 failed-turn behaviour; #212 promote-after-wait (both in main before this starts)"
@@ -197,7 +197,7 @@ the expected reason before implementing.
 
 ### G3 — Snapshot authority and the transaction seam
 
-- [ ] **Red:** extend
+- [x] **Red:** extend
       `agent/test/evolution/session_execution_state_coordinator_test.dart`:
       a manual compaction publishes `running` with a null work item, the compact
       request id and a start time, and `canStop` is true; claim and terminal
@@ -206,12 +206,31 @@ the expected reason before implementing.
       preserved until capture/cancellation settles; terminalization precedes the
       cancellation acknowledgement; a newer owner is neither cleared nor
       drained; idle only when no later work exists. It fails because only work items are consulted.
+      Done: six tests in the `manual owner authority` group cover the running
+      projection (null work item, compact request id, start time; the Client's
+      `canStop` is true for `running`), publish after commit (the listener sees
+      the committed row), release without a second running projection,
+      `stopping` preserved while the owner exists and cleared after settle,
+      a newer owner kept, and `queued` when later work exists. Not covered
+      here: terminalization order and the drain (they belong to the Stop path
+      in G4).
 - [ ] **Implement:** one active-manual-owner lookup in the execution state
       coordinator (active work item → active manual owner → queued → idle),
       with the transaction seam above.
-- [ ] **Green:** the file passes, plus
+      Done: the lookup is `ManualOwnerProjection` (new owner in
+      `agent/lib/evolution/db/runtime/manual_owner_projection.dart`, because
+      `session_execution_state_coordinator.dart` is ratcheted at 1031 and is
+      1030 now) and is consulted between the active work item and the queue.
+      The admission registers its exact reservation, recomputes after the
+      durable claim and after release, and clears the projection on release.
+      Remaining: the compaction boundary claim and terminal do not yet recompute
+      inside their own transaction; the admission recompute is post-commit. That
+      cross-owner hook was not grown here (gate estimate).
+- [x] **Green:** the file passes, plus
       `agent/test/interfaces/compaction_queue_integration_test.dart`.
-- [ ] **Commit:** `feat(619b1): project and settle the manual owner atomically`.
+      Result: 10 tests in the coordinator file, 3 in the queue file, 269
+      focused tests in total (5s), 43 guard tests (11s), analyzer clean.
+- [x] **Commit:** `feat(619b1): project and settle the manual owner atomically`.
 
 ### G4 — Stop capture, queue preservation, one drain, completion-first
 

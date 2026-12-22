@@ -8,6 +8,8 @@ import 'package:sanad_agent/engine/context/context_compaction_engine.dart';
 import 'package:sanad_agent/engine/runtime/compaction_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/compaction_request_factory.dart';
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
+import 'package:sanad_agent/evolution/db/runtime/manual_owner_projection.dart';
+import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 import 'package:uuid/uuid.dart';
 
 import 'local_runtime_orchestrator.dart';
@@ -25,15 +27,18 @@ class SessionCompactAdmission {
     required bool Function(String sessionId) isSessionBusy,
     required SessionOperationSerializer serializeOperation,
     required void Function(String sessionId) drainNextQueuedEvent,
+    required SessionExecutionStateCoordinator? Function() executionState,
   }) : _owners = owners,
        _isSessionBusy = isSessionBusy,
        _serializeOperation = serializeOperation,
-       _drainNextQueuedEvent = drainNextQueuedEvent;
+       _drainNextQueuedEvent = drainNextQueuedEvent,
+       _executionState = executionState;
 
   final Map<String, ManualCompactionReservation> _owners;
   final bool Function(String sessionId) _isSessionBusy;
   final SessionOperationSerializer _serializeOperation;
   final void Function(String sessionId) _drainNextQueuedEvent;
+  final SessionExecutionStateCoordinator? Function() _executionState;
 
   /// The legacy no-change reply: no boundary moved and no new token is added.
   static Map<String, dynamic> _noOp(String sessionId, String requestId) => {
@@ -69,6 +74,9 @@ class SessionCompactAdmission {
     required String sessionId,
     required String requestId,
   }) async {
+    // The snapshot projects the manual owner through this lookup: it owns no
+    // work item, so there is no row for the execution aggregate to read.
+    _executionState()?.manualOwners.findActiveManualOwner = _activeManualOwner;
     // Only checks and the reservation are under the chain.
     final boundaries = getIt.isRegistered<CompactionBoundaryRepository>()
         ? getIt<CompactionBoundaryRepository>()
@@ -97,6 +105,7 @@ class SessionCompactAdmission {
       final reservation = ManualCompactionReservation(
         sessionId: sessionId,
         compactionId: const Uuid().v4(),
+        requestId: requestId,
       );
       _owners[sessionId] = reservation;
       return reservation;
@@ -219,6 +228,7 @@ class SessionCompactAdmission {
         request: request,
         force: true,
         onClaimed: () {
+          _projectManualOwner(request.sessionId);
           if (!claimed.isCompleted) claimed.complete();
         },
       );
@@ -228,6 +238,7 @@ class SessionCompactAdmission {
     } finally {
       await reservation.cancellationScope.cancel();
       _release(reservation);
+      _projectManualOwner(reservation.sessionId);
     }
   }
 
@@ -257,6 +268,17 @@ class SessionCompactAdmission {
       if (outcome.failureCause != null) 'failure_cause': outcome.failureCause,
     };
   }
+
+  ActiveManualOwner? _activeManualOwner(String sessionId) {
+    final owner = _owners[sessionId];
+    return owner == null
+        ? null
+        : (requestId: owner.requestId, startedAt: owner.startedAt);
+  }
+
+  /// Publishes the manual owner projection after the committed claim.
+  void _projectManualOwner(String sessionId) =>
+      _executionState()?.recompute(sessionId);
 
   /// Releases only the matching owner; drains once when it settled it.
   void _release(ManualCompactionReservation r) {

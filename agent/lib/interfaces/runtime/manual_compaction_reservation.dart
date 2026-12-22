@@ -8,7 +8,10 @@ class ManualCompactionReservation {
   ManualCompactionReservation({
     required this.sessionId,
     required this.compactionId,
-  }) : cancellationScope = RunCancellationScope(
+    required this.requestId,
+    DateTime? startedAt,
+  }) : startedAt = startedAt ?? DateTime.now().toUtc(),
+       cancellationScope = RunCancellationScope(
          sessionId: sessionId,
          runId: compactionId,
          workItemId: null,
@@ -17,6 +20,8 @@ class ManualCompactionReservation {
 
   final String sessionId;
   final String compactionId;
+  final String requestId;
+  final DateTime startedAt;
   final RunCancellationScope cancellationScope;
 
   bool _stopping = false;

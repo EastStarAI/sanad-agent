@@ -118,6 +118,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         isSessionBusy: isSessionBusy,
         serializeOperation: _stopCoordinator.serializeSessionOperation,
         drainNextQueuedEvent: _drainNextQueuedEvent,
+        executionState: () => persistedState?.executionState,
       );
 
   /// Optional durable store for suspended runs and queued messages. Wired by
@@ -366,6 +367,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     _compactingSessionOwners[sessionId] = ManualCompactionReservation(
       sessionId: sessionId,
       compactionId: 'debug-barrier',
+      requestId: 'debug-barrier',
     );
   }
 
