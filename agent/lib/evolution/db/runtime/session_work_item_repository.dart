@@ -140,8 +140,11 @@ class SessionWorkItemRepository {
   }
 
   /// Finds a work item by ID.
-  SessionWorkItem? findWorkItem(String workItemId) {
-    final rows = _db.select(
+  SessionWorkItem? findWorkItem(
+    String workItemId, {
+    AgentStateTransaction? transaction,
+  }) {
+    final rows = (transaction?.db ?? _db).select(
       'SELECT * FROM session_work_items WHERE work_item_id = ?',
       [workItemId],
     );

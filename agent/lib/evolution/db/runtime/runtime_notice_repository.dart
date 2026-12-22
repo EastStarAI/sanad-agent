@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:sqlite3/sqlite3.dart';
 
+import '../agent_state_database.dart';
 import '../persisted_runtime_state_repository.dart';
 import '../sqlite_transaction.dart';
 
@@ -92,8 +93,11 @@ class RuntimeNoticeRepository {
     });
   }
 
-  PersistedRuntimeNotice? findNotice(String sessionId) {
-    final rows = _db.select(
+  PersistedRuntimeNotice? findNotice(
+    String sessionId, {
+    AgentStateTransaction? transaction,
+  }) {
+    final rows = (transaction?.db ?? _db).select(
       'SELECT * FROM session_runtime_notices WHERE session_id = ?',
       [sessionId],
     );

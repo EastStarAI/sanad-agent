@@ -5,8 +5,22 @@ import '../agent_state_database.dart';
 import '../message_history_identity.dart';
 import '../persisted_runtime_state_repository.dart';
 import '../session_history_revision_repository.dart';
-import 'session_execution_state_coordinator.dart';
 import 'session_work_item_repository.dart';
+
+/// Terminal outcome of one checked tool-terminal commit.
+enum ToolTerminalCommitOutcome { committed, noChange, staleOwner }
+
+/// Result of [ToolTerminalCommitCoordinator.commitInTransaction]: the outcome
+/// plus the exact tool call ids the commit accepted.
+class ToolTerminalCommitResult {
+  final ToolTerminalCommitOutcome outcome;
+  final List<String> committedToolCallIds;
+
+  const ToolTerminalCommitResult({
+    required this.outcome,
+    this.committedToolCallIds = const [],
+  });
+}
 
 /// Owns the durable cancelled-tool-terminal commit for the exact active run
 /// owner. Extracted from `SessionExecutionStateCoordinator` so the atomic
@@ -56,14 +70,24 @@ class ToolTerminalCommitCoordinator {
     required String runId,
     required int generation,
     required Map<String, Map<String, dynamic>> checkpointOutputs,
-    required Map<String, Message> historyMessages,
+    required     Map<String, Message> historyMessages,
     Set<String> additionalToolCallIds = const {},
+    bool allowParkedOwner = false,
   }) {
     final active = _findActiveWorkItemInTransaction(tx, sessionId);
-    if (active == null ||
-        active.workItemId != workItemId ||
-        (active.state != SessionWorkState.running &&
-            active.state != SessionWorkState.resuming) ||
+    if (active == null || active.workItemId != workItemId) {
+      return const ToolTerminalCommitResult(
+        outcome: ToolTerminalCommitOutcome.staleOwner,
+      );
+    }
+    // The ordinary path owns a live run. The parked-owner variant is opt-in and
+    // requires the exact blocked owner, so a settlement can never commit into
+    // a waiting or unrelated row.
+    final ownerStateAllowed = allowParkedOwner
+        ? active.state == SessionWorkState.blocked
+        : active.state == SessionWorkState.running ||
+              active.state == SessionWorkState.resuming;
+    if (!ownerStateAllowed ||
         active.continuationMetadata['owner_run_id'] != runId ||
         active.continuationMetadata['owner_generation'] != generation) {
       return const ToolTerminalCommitResult(

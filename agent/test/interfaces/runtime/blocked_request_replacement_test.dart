@@ -314,6 +314,72 @@ void main() {
       .map((message) => message.content ?? '')
       .toList(growable: false);
 
+  /// Seeds the durable image a crash leaves behind: one parked (blocked) owner
+  /// whose running tool call has no result yet, plus its recovery notice.
+  Future<void> seedParkedOwnerWithUnresolvedTool(
+    String sessionId, {
+    String requestId = 'req-parked',
+    String runId = 'run-parked',
+    String toolCallId = 'tool-parked',
+  }) async {
+    sessions.saveSessionHistory(sessionId, [
+      Message(
+        role: MessageRole.user,
+        content: 'first',
+        metadata: {'request_id': requestId},
+      ),
+      Message(
+        role: MessageRole.assistant,
+        content: '',
+        toolCalls: [
+          ToolCall(id: toolCallId, name: 'echo', arguments: const {'a': 1}),
+        ],
+      ),
+    ]);
+    runtime.enqueueWorkItem(
+      workItemId: 'work-$requestId',
+      sessionId: sessionId,
+      requestId: requestId,
+      providerInstanceId: providerId,
+      modelId: modelId,
+      state: SessionWorkState.blocked,
+      payload: {
+        'message': 'first',
+        'runId': runId,
+      },
+      continuationMetadata: {
+        'owner_run_id': runId,
+        'owner_generation': 1,
+        'currently_executing_tools': [toolCallId],
+        'tool_started_at': {
+          toolCallId: DateTime.now().toUtc().toIso8601String(),
+        },
+      },
+    );
+    runtime.upsertNotice(
+      sessionId: sessionId,
+      requestId: requestId,
+      runId: runId,
+      status: 'blocked',
+      reason: 'auth',
+      title: 'Provider needs attention',
+      message: 'Sign in again, then retry.',
+      actions: const ['stop', 'retry', 'changeProvider'],
+    );
+  }
+
+  /// Replaces the orchestrator the way a daemon restart does, then restores.
+  Future<void> reopen() async {
+    await responseSub.cancel();
+    orchestrator.dispose();
+    final reopened = SessionRunOrchestrator();
+    getIt.registerSingleton<SessionRunOrchestrator>(reopened);
+    responses = [];
+    responseSub = reopened.responses.listen(responses.add);
+    await reopened.restorePersistedState();
+    orchestrator = reopened;
+  }
+
   test(
     'a new message replaces the blocked request: the failed request is '
     'cancelled once and the new turn carries both user messages',
@@ -776,5 +842,174 @@ void main() {
       reason: 'one durable admission for one request id',
     );
     expect(adapter.calls, 2, reason: 'one carrying turn, never two');
+  });
+
+  test('Parked unresolved tool writes one ordered durable call/result pair',
+      () async {
+    const sessionId = 's-63-parked-tool';
+    await createSession(sessionId);
+    await seedParkedOwnerWithUnresolvedTool(sessionId);
+    await reopen();
+    expect(adapter.calls, 0, reason: 'reopening never dispatches the park');
+
+    // The parked request already spent the provider's failing first call.
+    adapter.calls = 1;
+    await orchestrator.handleEvent(think(sessionId, 'req-2', 'second'));
+    final terminal = await terminalFor('req-2');
+    expect(terminal.message.metadata?['error_code'], isNull);
+
+    final durable = sessions.getMessages(sessionId);
+    final callIndex = durable.indexWhere(
+      (message) => message.role == MessageRole.assistant &&
+          (message.toolCalls ?? const <ToolCall>[]).any(
+            (call) => call.id == 'tool-parked',
+          ),
+    );
+    final resultIndexes = [
+      for (var i = 0; i < durable.length; i++)
+        if (durable[i].role == MessageRole.tool &&
+            durable[i].toolCallId == 'tool-parked')
+          i,
+    ];
+    expect(callIndex, isNonNegative);
+    expect(resultIndexes, hasLength(1), reason: 'exactly one durable result');
+    expect(
+      resultIndexes.single,
+      greaterThan(callIndex),
+      reason: 'the result follows its call',
+    );
+    final result = durable[resultIndexes.single];
+    expect(result.metadata?['status'], 'cancelled');
+    expect(result.metadata?['is_error'], isTrue);
+
+    final wire = adapter.histories.last;
+    final wireResultIndex = wire.indexWhere(
+      (message) => message.role == MessageRole.tool &&
+          message.toolCallId == 'tool-parked',
+    );
+    final wireCallIndex = wire.indexWhere(
+      (message) => message.role == MessageRole.assistant &&
+          (message.toolCalls ?? const <ToolCall>[]).any(
+            (call) => call.id == 'tool-parked',
+          ),
+    );
+    expect(wireResultIndex, greaterThan(wireCallIndex));
+    expect(
+      runtime.findWorkItem('work-req-parked')?.state,
+      SessionWorkState.cancelled,
+    );
+    expect(runtime.findNotice(sessionId), isNull);
+  });
+
+  test('replacement rollback retains Retry; same-ID resend carries once',
+      () async {
+    const sessionId = 's-63-rollback';
+    await createSession(sessionId);
+    await seedParkedOwnerWithUnresolvedTool(sessionId);
+    await reopen();
+
+    state.db.execute('''
+      CREATE TRIGGER fail_notice_delete
+      BEFORE DELETE ON session_runtime_notices
+      BEGIN
+        SELECT RAISE(ABORT, 'notice delete blocked');
+      END;
+    ''');
+    await expectLater(
+      orchestrator.handleEvent(think(sessionId, 'req-2', 'second')),
+      completes,
+    );
+    state.db.execute('DROP TRIGGER fail_notice_delete');
+
+    expect(
+      runtime.findNotice(sessionId),
+      isNotNull,
+      reason: 'the Retry notice survives the rolled-back settlement',
+    );
+    expect(
+      runtime.findActiveWorkItem(sessionId)?.state,
+      SessionWorkState.blocked,
+    );
+    expect(runtime.workItems.findByRequestId(sessionId, 'req-2'), isNull);
+    expect(
+      sessions
+          .getMessages(sessionId)
+          .where((message) => message.toolCallId == 'tool-parked'),
+      isEmpty,
+      reason: 'the tool pair commits only with the whole aggregate',
+    );
+    final refusals = responses.where(
+      (response) =>
+          (response.message.metadata?['canonical_payload']
+              as Map?)?['code'] ==
+          'replacement_refused',
+    );
+    expect(refusals, hasLength(1));
+    expect(
+      (refusals.single.message.metadata!['canonical_payload'] as Map)['request_id'],
+      'req-2',
+      reason: 'the refusal is correlated with the Send',
+    );
+    expect(
+      responses.where(
+        (response) =>
+            response.message.metadata?['canonical_event_type'] == 'stopped' ||
+            response.message.metadata?['queued'] == true,
+      ),
+      isEmpty,
+      reason: 'a rolled-back settlement emits no queued or stopped event',
+    );
+
+    // The parked request already spent the provider's failing first call.
+    adapter.calls = 1;
+    await orchestrator.handleEvent(think(sessionId, 'req-2', 'second'));
+    final terminal = await terminalFor('req-2');
+    expect(terminal.message.metadata?['error_code'], isNull);
+    expect(
+      runtime.workItems
+          .findAllWorkItems(sessionId)
+          .where((item) => item.requestId == 'req-2'),
+      hasLength(1),
+      reason: 'the same request id carries once',
+    );
+    expect(
+      userContents(adapter.histories.last).where((text) => text == 'second'),
+      hasLength(1),
+    );
+  });
+
+  test('reopen before and after the replacement commit', () async {
+    const sessionId = 's-63-reopen';
+    await createSession(sessionId);
+    await seedParkedOwnerWithUnresolvedTool(sessionId);
+
+    // Before commit: a reopen restores the park but dispatches nothing.
+    await reopen();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(adapter.calls, 0);
+    expect(
+      runtime.findActiveWorkItem(sessionId)?.state,
+      SessionWorkState.blocked,
+    );
+    expect(orchestrator.hasSuspendedEvent(sessionId), isTrue);
+    expect(runtime.findNotice(sessionId), isNotNull);
+
+    // The Send commits the replacement and drains the new queued turn. The
+    // parked request already spent the provider's failing first call.
+    adapter.calls = 1;
+    await orchestrator.handleEvent(think(sessionId, 'req-2', 'second'));
+    await terminalFor('req-2');
+    expect(adapter.calls, 2);
+
+    // After commit: a reopen has nothing to replay or dispatch.
+    await reopen();
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+    expect(adapter.calls, 2, reason: 'no second dispatch after the commit');
+    expect(orchestrator.hasSuspendedEvent(sessionId), isFalse);
+    expect(runtime.findNotice(sessionId), isNull);
+    expect(
+      runtime.workItems.findByRequestId(sessionId, 'req-parked')?.state,
+      SessionWorkState.cancelled,
+    );
   });
 }

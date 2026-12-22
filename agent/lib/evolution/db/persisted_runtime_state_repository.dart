@@ -278,8 +278,10 @@ class PersistedRuntimeStateRepository {
     createdAt: createdAt,
   );
 
-  PersistedRuntimeNotice? findNotice(String sessionId) =>
-      _notices.findNotice(sessionId);
+  PersistedRuntimeNotice? findNotice(
+    String sessionId, {
+    AgentStateTransaction? transaction,
+  }) => _notices.findNotice(sessionId, transaction: transaction);
 
   Map<String, PersistedRuntimeNotice> findAllNotices() =>
       _notices.findAllNotices();
@@ -372,8 +374,10 @@ class PersistedRuntimeStateRepository {
       .value;
 
   /// Finds a work item by ID.
-  SessionWorkItem? findWorkItem(String workItemId) =>
-      _workItems.findWorkItem(workItemId);
+  SessionWorkItem? findWorkItem(
+    String workItemId, {
+    AgentStateTransaction? transaction,
+  }) => _workItems.findWorkItem(workItemId, transaction: transaction);
 
   /// Finds the single active (non-terminal) work item for a session, or null.
   SessionWorkItem? findActiveWorkItem(String sessionId) =>

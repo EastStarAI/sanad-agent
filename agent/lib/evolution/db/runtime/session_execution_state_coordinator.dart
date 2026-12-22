@@ -20,6 +20,8 @@ import 'tool_terminal_commit_coordinator.dart';
 
 export 'queue_steer_promotion.dart'
     show QueueMutationOutcome, QueueMutationResult;
+export 'tool_terminal_commit_coordinator.dart'
+    show ToolTerminalCommitOutcome, ToolTerminalCommitResult;
 
 /// Atomic owner of the durable session execution aggregate.
 ///
@@ -660,6 +662,7 @@ class SessionExecutionStateCoordinator {
     required int generation,
     required Map<String, Map<String, dynamic>> checkpointOutputs,
     required Map<String, Message> historyMessages,
+    bool allowParkedOwner = false,
   }) => _toolTerminals.commitInTransaction(
     transaction,
     sessionId: sessionId,
@@ -668,6 +671,7 @@ class SessionExecutionStateCoordinator {
     generation: generation,
     checkpointOutputs: checkpointOutputs,
     historyMessages: historyMessages,
+    allowParkedOwner: allowParkedOwner,
   );
 
   void _persistAssistantResult(
@@ -983,18 +987,6 @@ class SessionExecutionStateCoordinator {
       SessionWorkState.cancelled => SessionExecutionState.idle,
     };
   }
-}
-
-enum ToolTerminalCommitOutcome { committed, noChange, staleOwner }
-
-class ToolTerminalCommitResult {
-  final ToolTerminalCommitOutcome outcome;
-  final List<String> committedToolCallIds;
-
-  const ToolTerminalCommitResult({
-    required this.outcome,
-    this.committedToolCallIds = const [],
-  });
 }
 
 class SessionExecutionMutation<T> {

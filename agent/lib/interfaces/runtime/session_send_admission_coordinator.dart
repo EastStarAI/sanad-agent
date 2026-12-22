@@ -109,7 +109,6 @@ class SessionSendAdmissionCoordinator {
       if (_replacement.canSettle(
         sessionId: sessionId,
         owner: owner,
-        noticeRequestId: notice?.requestId,
         noticeStatus: notice?.status,
       )) {
         final settled = _replacement.settle(
@@ -117,7 +116,6 @@ class SessionSendAdmissionCoordinator {
           event: event,
           request: request,
           owner: owner!,
-          noticeRequestId: notice?.requestId,
           trace: trace,
         );
         if (settled) return const QueuedSendAdmission.replaced();

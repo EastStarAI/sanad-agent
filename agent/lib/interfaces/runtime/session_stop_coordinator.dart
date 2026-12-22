@@ -175,29 +175,14 @@ class SessionStopCoordinator {
     Iterable<String> bufferedSteerRequestIds = const [],
   }) => _executeInterruptActiveTurn(sessionId, bufferedSteerRequestIds);
 
-  /// Collects one active-turn interruption without changing memory or durable
-  /// state: the live run, the active durable items, and the prepared but
-  /// uncommitted tool terminals.
-  ///
-  /// Replacement composes this with its own single transaction so it never
-  /// discards recovery state before the cancellation can commit.
-  ActiveTurnInterruption prepareInterruption(String sessionId) {
-    final capture = _captureInterruption(sessionId);
-    return _interruptionResult(
-      capture,
-      _prepareToolTerminals(sessionId, capture, cleanupOutcome: null),
-    );
-  }
-
-  ({
-    ActiveRun? activeRun,
-    List<SessionWorkItem> activeWorkItems,
-    List<String> activeWorkItemIds,
-    bool hadSuspendedRecovery,
-    bool hadWork,
-  })
-  _captureInterruption(String sessionId) {
+  Future<ActiveTurnInterruption> _executeInterruptActiveTurn(
+    String sessionId,
+    Iterable<String> bufferedSteerRequestIds,
+  ) async {
     final activeRun = _turnExecutor.getActiveRun(sessionId);
+    final stoppedRunId = activeRun?.runId;
+    final stoppedTurnId = activeRun?.turnId;
+    final stoppedModelStepId = activeRun?.agentRunner.currentModelStepId;
     final store = persistedState;
     final activeWorkItems =
         store
@@ -210,54 +195,69 @@ class SessionStopCoordinator {
                   item.state == SessionWorkState.blocked,
             )
             .toList(growable: false) ??
-        const <SessionWorkItem>[];
+        const [];
+    final activeWorkItemIds = activeWorkItems
+        .map((item) => item.workItemId)
+        .toList(growable: false);
     final hadSuspendedRecovery =
         activeRun == null &&
         (_suspendedEvents.containsKey(sessionId) ||
             store?.findNotice(sessionId) != null);
-    return (
-      activeRun: activeRun,
-      activeWorkItems: activeWorkItems,
-      activeWorkItemIds: activeWorkItems
-          .map((item) => item.workItemId)
-          .toList(growable: false),
-      hadSuspendedRecovery: hadSuspendedRecovery,
-      hadWork:
-          activeRun != null ||
-          activeWorkItems.isNotEmpty ||
-          hadSuspendedRecovery,
-    );
-  }
+    final hadWork =
+        activeRun != null || activeWorkItems.isNotEmpty || hadSuspendedRecovery;
 
-  ({
-    String? workItemId,
-    String? runId,
-    int? generation,
-    PreparedToolTerminals prepared,
-  })
-  _prepareToolTerminals(
-    String sessionId,
-    ({
-      ActiveRun? activeRun,
-      List<SessionWorkItem> activeWorkItems,
-      List<String> activeWorkItemIds,
-      bool hadSuspendedRecovery,
-      bool hadWork,
-    })
-    capture, {
-    required String? cleanupOutcome,
-  }) {
-    final activeRun = capture.activeRun;
-    final activeWorkItems = capture.activeWorkItems;
+    Future<void>? stopFuture;
+    if (activeRun != null) {
+      _logger.info(
+        'Send now: interrupting active run for session $sessionId',
+      );
+      activeRun.agentRunner.removeBufferedPendingSteers(
+        bufferedSteerRequestIds,
+      );
+      stopFuture = activeRun.requestStop();
+      _releaseInFlightProjection(sessionId, activeRun: activeRun);
+      if (getIt.isRegistered<RuntimeRecoveryService>()) {
+        final recovery = getIt<RuntimeRecoveryService>();
+        recovery.abort(sessionId, runId: activeRun.runId);
+        recovery.clear(
+          sessionId,
+          reasonOverride: 'stopped',
+          runId: activeRun.runId,
+        );
+      }
+      persistedState?.deleteNotice(sessionId);
+      await _awaitRunStop(sessionId, stopFuture);
+    } else if (activeRun == null &&
+        (activeWorkItems.isNotEmpty || hadSuspendedRecovery)) {
+      _logger.info(
+        'Send now: clearing suspended recovery without a live run for session '
+        '$sessionId',
+      );
+      _releaseInFlightProjection(sessionId, activeRun: null);
+      _suspendedEvents.remove(sessionId);
+      if (getIt.isRegistered<RuntimeRecoveryService>()) {
+        final recovery = getIt<RuntimeRecoveryService>();
+        recovery.abort(sessionId);
+        recovery.clear(sessionId, reasonOverride: 'stopped');
+      }
+      store?.deleteNotice(sessionId);
+      store?.deleteSuspendedCheckpointsForSession(sessionId);
+    }
+
     String? toolWorkItemId;
     String? toolRunId;
     int? toolGeneration;
     String? toolModelStepId;
+    String? cleanupOutcome;
     if (activeRun != null && activeRun.workItemId != null) {
       toolWorkItemId = activeRun.workItemId;
       toolRunId = activeRun.runId;
       toolGeneration = activeRun.generation;
-      toolModelStepId = activeRun.agentRunner.currentModelStepId;
+      toolModelStepId = stoppedModelStepId;
+      final cleanupReport = activeRun.cancellationScope.report;
+      cleanupOutcome =
+          cleanupReport?.finalState.name ??
+          activeRun.cancellationScope.state.name;
     } else if (activeRun == null && activeWorkItems.isNotEmpty) {
       final candidate = activeWorkItems.firstWhere(
         (item) =>
@@ -284,7 +284,7 @@ class SessionStopCoordinator {
             toolRunId != null &&
             toolGeneration != null
         ? ToolTerminalizationService(
-            repository: persistedState,
+            repository: store,
           ).prepareExecutingTools(
             sessionId: sessionId,
             history: activeRun?.agentRunner.history ?? const [],
@@ -296,114 +296,58 @@ class SessionStopCoordinator {
             cleanupOutcome: cleanupOutcome,
           )
         : const PreparedToolTerminals();
-    return (
-      workItemId: toolWorkItemId,
-      runId: toolRunId,
-      generation: toolGeneration,
-      prepared: prepared,
-    );
-  }
 
-  ActiveTurnInterruption _interruptionResult(
-    ({
-      ActiveRun? activeRun,
-      List<SessionWorkItem> activeWorkItems,
-      List<String> activeWorkItemIds,
-      bool hadSuspendedRecovery,
-      bool hadWork,
-    })
-    capture,
-    ({
-      String? workItemId,
-      String? runId,
-      int? generation,
-      PreparedToolTerminals prepared,
-    })
-    tool,
-  ) {
-    final activeRun = capture.activeRun;
     return ActiveTurnInterruption(
       hadActiveTurn: activeRun != null,
-      hadWork: capture.hadWork,
-      runId: activeRun?.runId,
-      turnId: activeRun?.turnId,
-      modelStepId: activeRun?.agentRunner.currentModelStepId,
-      activeWorkItemIds: capture.activeWorkItemIds,
-      toolWorkItemId: tool.workItemId,
-      toolRunId: tool.runId,
-      toolGeneration: tool.generation,
-      preparedToolTerminals: tool.prepared,
-    );
-  }
-
-  Future<ActiveTurnInterruption> _executeInterruptActiveTurn(
-    String sessionId,
-    Iterable<String> bufferedSteerRequestIds,
-  ) async {
-    final capture = _captureInterruption(sessionId);
-    final activeRun = capture.activeRun;
-    final activeWorkItems = capture.activeWorkItems;
-    final hadSuspendedRecovery = capture.hadSuspendedRecovery;
-
-    Future<void>? stopFuture;
-    if (activeRun != null) {
-      _logger.info(
-        'Send now: interrupting active run for session $sessionId',
-      );
-      activeRun.agentRunner.removeBufferedPendingSteers(
-        bufferedSteerRequestIds,
-      );
-      stopFuture = activeRun.requestStop();
-      releaseInFlightProjection(sessionId, activeRun: activeRun);
-      if (getIt.isRegistered<RuntimeRecoveryService>()) {
-        final recovery = getIt<RuntimeRecoveryService>();
-        recovery.abort(sessionId, runId: activeRun.runId);
-        recovery.clear(
-          sessionId,
-          reasonOverride: 'stopped',
-          runId: activeRun.runId,
-        );
-      }
-      persistedState?.deleteNotice(sessionId);
-      await _awaitRunStop(sessionId, stopFuture);
-    } else if (activeRun == null &&
-        (activeWorkItems.isNotEmpty || hadSuspendedRecovery)) {
-      _logger.info(
-        'Send now: clearing suspended recovery without a live run for session '
-        '$sessionId',
-      );
-      releaseInFlightProjection(sessionId, activeRun: null);
-      _suspendedEvents.remove(sessionId);
-      if (getIt.isRegistered<RuntimeRecoveryService>()) {
-        final recovery = getIt<RuntimeRecoveryService>();
-        recovery.abort(sessionId);
-        recovery.clear(sessionId, reasonOverride: 'stopped');
-      }
-      persistedState?.deleteNotice(sessionId);
-      persistedState?.deleteSuspendedCheckpointsForSession(sessionId);
-    }
-
-    String? cleanupOutcome;
-    if (activeRun != null && activeRun.workItemId != null) {
-      final cleanupReport = activeRun.cancellationScope.report;
-      cleanupOutcome =
-          cleanupReport?.finalState.name ??
-          activeRun.cancellationScope.state.name;
-    }
-
-    return _interruptionResult(
-      capture,
-      _prepareToolTerminals(
-        sessionId,
-        capture,
-        cleanupOutcome: cleanupOutcome,
-      ),
+      hadWork: hadWork,
+      runId: stoppedRunId,
+      turnId: stoppedTurnId,
+      modelStepId: stoppedModelStepId,
+      activeWorkItemIds: activeWorkItemIds,
+      toolWorkItemId: toolWorkItemId,
+      toolRunId: toolRunId,
+      toolGeneration: toolGeneration,
+      preparedToolTerminals: prepared,
     );
   }
 
   List<Message> _durableHistory(String sessionId) {
     if (!getIt.isRegistered<SessionManager>()) return const [];
     return getIt<SessionManager>().getMessages(sessionId);
+  }
+
+  /// Prepares (does not commit) the cancelled tool terminals of one durable
+  /// owner. Pure: no memory or durable write.
+  ///
+  /// Shared by the interruption above and the parked-owner settlement so both
+  /// commit the same paired call/result rows.
+  PreparedToolTerminals prepareOwnerToolTerminals(
+    String sessionId,
+    SessionWorkItem owner, {
+    List<Message> history = const [],
+    String? modelStepId,
+    String? cleanupOutcome,
+  }) {
+    final metadata = owner.continuationMetadata;
+    final runId = metadata['owner_run_id']?.toString();
+    final generation = switch (metadata['owner_generation']) {
+      int() => metadata['owner_generation'] as int,
+      _ => int.tryParse('${metadata['owner_generation'] ?? ''}'),
+    };
+    if (runId == null || runId.isEmpty || generation == null) {
+      return const PreparedToolTerminals();
+    }
+    return ToolTerminalizationService(repository: persistedState)
+        .prepareExecutingTools(
+          sessionId: sessionId,
+          history: history,
+          durableHistory: _durableHistory(sessionId),
+          workItemId: owner.workItemId,
+          runId: runId,
+          generation: generation,
+          modelStepId: modelStepId,
+          cleanupOutcome: cleanupOutcome,
+        );
   }
 
   Future<void> _awaitRunStop(
@@ -508,7 +452,7 @@ class SessionStopCoordinator {
     // here (synchronously with the invalidation) keeps `get_session_history` /
     // `session show` from reporting a stopped session as `running` forever
     // (Task 134).
-    releaseInFlightProjection(sessionId, activeRun: activeRun);
+    _releaseInFlightProjection(sessionId, activeRun: activeRun);
     if (getIt.isRegistered<RuntimeRecoveryService>()) {
       getIt<RuntimeRecoveryService>().abort(sessionId, runId: activeRun?.runId);
     }
@@ -639,7 +583,7 @@ class SessionStopCoordinator {
   /// blocked recovery) previously left it behind, so an external `session stop`
   /// that had fully released durable work still observed `running` forever. A
   /// newer generation that already owns the session keeps its own projection.
-  void releaseInFlightProjection(
+  void _releaseInFlightProjection(
     String sessionId, {
     required ActiveRun? activeRun,
   }) {

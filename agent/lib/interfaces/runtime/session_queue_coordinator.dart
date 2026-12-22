@@ -74,16 +74,28 @@ class SessionQueueCoordinator {
 
   Iterable<String> get sessionIds => _pendingEvents.keys;
 
+  /// Inserts one durable work item and, for the ordinary path, installs its
+  /// in-memory FIFO entry.
+  ///
+  /// With [transaction] the caller owns the aggregate commit, so the FIFO
+  /// entry is deliberately not installed here: the caller appends it through
+  /// [rememberQueuedRun] only after that commit succeeds.
   SessionWorkItem? enqueue(
     String sessionId,
     GatewayEvent event,
     AgentTurnRequest request,
     SessionWorkState state, {
     TurnStageTrace? trace,
+    AgentStateTransaction? transaction,
   }) {
-    final item = _insertDurableWorkItem(event, request, state);
+    final item = _insertDurableWorkItem(
+      event,
+      request,
+      state,
+      transaction: transaction,
+    );
     final admittedState = item?.state ?? state;
-    if (admittedState == SessionWorkState.queued) {
+    if (transaction == null && admittedState == SessionWorkState.queued) {
       rememberQueuedRun(
         sessionId,
         event,
@@ -93,36 +105,6 @@ class SessionQueueCoordinator {
       );
     }
     return item;
-  }
-
-  /// Inserts the queued row for [event] inside an already-open transaction.
-  ///
-  /// The caller owns the surrounding aggregate commit, so the in-memory FIFO
-  /// is untouched here: it is appended only through [rememberQueuedRun] after
-  /// that commit succeeds.
-  SessionWorkItem enqueueInTransaction(
-    AgentStateTransaction transaction,
-    String sessionId,
-    GatewayEvent event,
-    AgentTurnRequest request,
-  ) {
-    final repo = _getPersistedState();
-    if (repo == null) {
-      throw StateError('Queued work requires persisted runtime state.');
-    }
-    final arguments = _workItemArguments(event, request);
-    return repo.workItems.enqueueWorkItem(
-      workItemId: arguments.workItemId,
-      sessionId: sessionId,
-      requestId: arguments.requestId,
-      providerInstanceId: arguments.providerInstanceId,
-      modelId: arguments.modelId,
-      workspaceId: arguments.workspaceId,
-      payload: arguments.payload,
-      attempt: arguments.attempt,
-      state: SessionWorkState.queued,
-      transaction: transaction,
-    );
   }
 
   /// Appends an already-committed queued row to the in-memory FIFO.
@@ -252,8 +234,9 @@ class SessionQueueCoordinator {
   SessionWorkItem? _insertDurableWorkItem(
     GatewayEvent event,
     AgentTurnRequest request,
-    SessionWorkState state,
-  ) {
+    SessionWorkState state, {
+    AgentStateTransaction? transaction,
+  }) {
     final repo = _getPersistedState();
     if (repo == null) return null;
 
@@ -270,7 +253,7 @@ class SessionQueueCoordinator {
         attempt: arguments.attempt,
       );
     }
-    return repo.enqueueWorkItem(
+    return repo.workItems.enqueueWorkItem(
       workItemId: arguments.workItemId,
       sessionId: event.sessionId,
       requestId: arguments.requestId,
@@ -280,6 +263,7 @@ class SessionQueueCoordinator {
       payload: arguments.payload,
       attempt: arguments.attempt,
       state: state,
+      transaction: transaction,
     );
   }
 

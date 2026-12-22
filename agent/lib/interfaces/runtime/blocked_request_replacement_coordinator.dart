@@ -1,8 +1,11 @@
+import 'package:logging/logging.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/engine/runtime/tool_terminalization_service.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
+import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 
@@ -16,13 +19,15 @@ import 'session_turn_executor.dart';
 /// message (O2).
 ///
 /// The caller owns the per-session chain and calls [canSettle] then [settle]
-/// without awaiting in between. One transaction writes the new message's
-/// queued row, cancels exactly the parked work item, commits the prepared tool
-/// terminals, deletes the notice and suspended checkpoints, and recomputes the
-/// execution snapshot. Memory and events are updated only after that commit,
-/// and the caller drains the new turn. Messages queued before the failure keep
-/// their FIFO order (O2a).
+/// without awaiting in between. One transaction fences the exact parked owner,
+/// commits its required tool call/result pairs, cancels it, deletes its notice
+/// and checkpoints, and inserts the new queued row through the ordinary queue
+/// writer. Memory and events follow only after that commit; a rolled-back
+/// settlement changes nothing. Messages queued before the failure keep their
+/// FIFO order (O2a).
 class BlockedRequestReplacementCoordinator {
+  static final Logger _logger = Logger('BlockedRequestReplacement');
+
   final SessionStopCoordinator _stopCoordinator;
   final SessionQueueCoordinator _queueCoordinator;
   final SessionTurnExecutor _turnExecutor;
@@ -58,7 +63,6 @@ class BlockedRequestReplacementCoordinator {
   bool canSettle({
     required String sessionId,
     SessionWorkItem? owner,
-    String? noticeRequestId,
     String? noticeStatus,
   }) {
     if (owner == null || noticeStatus == null) return false;
@@ -78,78 +82,107 @@ class BlockedRequestReplacementCoordinator {
   /// Durably replaces the parked owner with [event]'s queued row.
   ///
   /// Returns false, changing nothing, when the durable state no longer matches
-  /// the parked owner this Send read.
+  /// the parked owner this Send read or when a required tool terminal cannot
+  /// be committed.
   bool settle({
     required String sessionId,
     required GatewayEvent event,
     required AgentTurnRequest request,
     required SessionWorkItem owner,
-    String? noticeRequestId,
     TurnStageTrace? trace,
   }) {
     final store = _getPersistedState();
     if (store == null) return false;
-    if (noticeRequestId != null && owner.requestId != noticeRequestId) {
+    final prepared = _stopCoordinator.prepareOwnerToolTerminals(
+      sessionId,
+      owner,
+    );
+    _SettlementCommit? commit;
+    try {
+      commit = store.state.transaction<_SettlementCommit?>((tx) {
+        final ownerRow = store.workItems.findWorkItem(
+          owner.workItemId,
+          transaction: tx,
+        );
+        if (ownerRow == null || ownerRow.state != SessionWorkState.blocked) {
+          return null;
+        }
+        final metadata = ownerRow.continuationMetadata;
+        final ownerRunId = metadata['owner_run_id']?.toString();
+        final ownerGeneration = switch (metadata['owner_generation']) {
+          int() => metadata['owner_generation'] as int,
+          _ => int.tryParse('${metadata['owner_generation'] ?? ''}'),
+        };
+        final noticeRow = store.findNotice(sessionId, transaction: tx);
+        if (noticeRow == null ||
+            ownerRow.requestId == null ||
+            noticeRow.requestId != ownerRow.requestId ||
+            noticeRow.runId != ownerRunId) {
+          return null;
+        }
+        if (prepared.checkpointOutputs.isNotEmpty &&
+            (ownerRunId == null || ownerGeneration == null)) {
+          return null;
+        }
+        final terminal = prepared.checkpointOutputs.isEmpty
+            ? null
+            : store.executionState.commitToolTerminalsInTransaction(
+                tx,
+                sessionId: sessionId,
+                workItemId: ownerRow.workItemId,
+                runId: ownerRunId!,
+                generation: ownerGeneration!,
+                checkpointOutputs: prepared.checkpointOutputs,
+                historyMessages: prepared.historyMessages,
+                allowParkedOwner: true,
+              );
+        if (prepared.checkpointOutputs.isNotEmpty &&
+            (terminal == null ||
+                terminal.outcome == ToolTerminalCommitOutcome.staleOwner ||
+                terminal.committedToolCallIds.length !=
+                    prepared.checkpointOutputs.length)) {
+          // A stale or uncommitted required terminal aborts the aggregate.
+          return null;
+        }
+        store.workItems.cancelActiveWorkItems(sessionId, [
+          ownerRow.workItemId,
+        ], transaction: tx);
+        store.deleteNotice(sessionId);
+        store.deleteSuspendedCheckpointsForSession(sessionId);
+        final queued = _queueCoordinator.enqueue(
+          sessionId,
+          event,
+          request,
+          SessionWorkState.queued,
+          trace: trace,
+          transaction: tx,
+        );
+        return _SettlementCommit(
+          queued: queued!,
+          committedToolCallIds:
+              terminal?.committedToolCallIds ?? const <String>[],
+          executionChange: store.executionState.recomputeCommittedInTransaction(
+            sessionId,
+            tx,
+            preserveStopping: false,
+          ),
+        );
+      });
+    } catch (error, stackTrace) {
+      // One rollback path: nothing was written, so the Sender is refused.
+      _logger.warning('Replacement settlement rolled back', error, stackTrace);
       return false;
     }
+    if (commit == null) return false;
 
-    final interruption = _stopCoordinator.prepareInterruption(sessionId);
-    final prepared = interruption.preparedToolTerminals;
-    final commit = store.state.transaction((tx) {
-      final queued = _queueCoordinator.enqueueInTransaction(
-        tx,
-        sessionId,
-        event,
-        request,
-      );
-      store.workItems.cancelActiveWorkItems(
-        sessionId,
-        [owner.workItemId],
-        transaction: tx,
-      );
-      final toolWorkItemId = interruption.toolWorkItemId;
-      final toolRunId = interruption.toolRunId;
-      final toolGeneration = interruption.toolGeneration;
-      final committedToolCallIds =
-          toolWorkItemId != null &&
-              toolRunId != null &&
-              toolGeneration != null &&
-              (prepared.checkpointOutputs.isNotEmpty ||
-                  prepared.historyMessages.isNotEmpty)
-          ? store.executionState
-                .commitToolTerminalsInTransaction(
-                  tx,
-                  sessionId: sessionId,
-                  workItemId: toolWorkItemId,
-                  runId: toolRunId,
-                  generation: toolGeneration,
-                  checkpointOutputs: prepared.checkpointOutputs,
-                  historyMessages: prepared.historyMessages,
-                )
-                .committedToolCallIds
-          : const <String>[];
-      store.deleteNotice(sessionId);
-      store.deleteSuspendedCheckpointsForSession(sessionId);
-      return (
-        queued: queued,
-        committedToolCallIds: committedToolCallIds,
-        executionChange: store.executionState.recomputeCommittedInTransaction(
-          sessionId,
-          tx,
-          preserveStopping: false,
-        ),
-      );
-    });
-
-    // Only after the aggregate committed: in-memory projections, notice
-    // clearing, terminal events, and the FIFO entry for the queued row.
+    // Only after the aggregate committed: memory, events, and the FIFO entry.
     _suspendedEvents.remove(sessionId);
     _busySessions.remove(sessionId);
-    _turnExecutor.removeActiveRun(sessionId);
     final recovery = _getRecovery();
     if (recovery != null) {
       recovery.abort(sessionId);
-      recovery.clear(sessionId, reasonOverride: 'stopped');
+      // The clear is already durable: this publishes memory and the event.
+      recovery.clear(sessionId, reasonOverride: 'stopped', persist: false);
     }
     for (final record in ToolTerminalizationService.committedRecords(
       prepared,
@@ -158,18 +191,9 @@ class BlockedRequestReplacementCoordinator {
       _outcomePublisher.toolTerminalCancelled(
         sessionId: sessionId,
         record: record,
-        turnId: interruption.turnId,
-        modelStepId: interruption.modelStepId,
       );
     }
-    if (interruption.hadWork) {
-      _outcomePublisher.stopped(
-        sessionId: sessionId,
-        runId: interruption.runId,
-        turnId: interruption.turnId,
-        modelStepId: interruption.modelStepId,
-      );
-    }
+    _outcomePublisher.stopped(sessionId: sessionId);
     store.executionState.publishCommittedChange(commit.executionChange);
     _queueCoordinator.rememberQueuedRun(
       sessionId,
@@ -180,4 +204,16 @@ class BlockedRequestReplacementCoordinator {
     );
     return true;
   }
+}
+
+class _SettlementCommit {
+  final SessionWorkItem queued;
+  final List<String> committedToolCallIds;
+  final SessionExecutionSnapshotChange executionChange;
+
+  const _SettlementCommit({
+    required this.queued,
+    required this.committedToolCallIds,
+    required this.executionChange,
+  });
 }

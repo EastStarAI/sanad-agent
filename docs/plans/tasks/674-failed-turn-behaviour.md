@@ -271,28 +271,28 @@ to `gitlab`. Tick a gate only in the commit that closes it.
 
 #### G6-2 - One small parked-owner commit (critic order 2)
 
-- [ ] Red: `Parked unresolved tool writes one ordered durable call/result
+- [x] Red: `Parked unresolved tool writes one ordered durable call/result
       pair`.
-- [ ] Red: `replacement rollback retains Retry; same-ID resend carries once`
+- [x] Red: `replacement rollback retains Retry; same-ID resend carries once`
       (SQLite fault).
-- [ ] Red: `reopen before/after commit` (fresh DB and owners; exact IDs, no
+- [x] Red: `reopen before/after commit` (fresh DB and owners; exact IDs, no
       dispatch before Send in the pre-commit image, queue-only auto-drain in
       the post-commit image).
-- [ ] Replace `blocked_request_replacement_coordinator.dart` with the narrow
+- [x] Replace `blocked_request_replacement_coordinator.dart` with the narrow
       settlement body, not a second admission coordinator.
-- [ ] Restore `session_stop_coordinator.dart` to baseline except a small
+- [x] Restore `session_stop_coordinator.dart` to baseline except a small
       shared tool-preparation primitive; remove the duplicated capture
       records, the public projection release and the replacement's no-op live
       cleanup.
-- [ ] Transaction fences: exact suspended work ID, `blocked` state, notice
+- [x] Transaction fences: exact suspended work ID, `blocked` state, notice
       request/run and continuation generation. Commit required tool pairs
       before cancellation through `tool_terminal_commit_coordinator.dart` via
       `session_execution_state_coordinator.dart` with an explicit
       parked-owner fence. A stale or incomplete settlement rolls back.
-- [ ] Delete the matching recovery state, recompute, and insert through the
+- [x] Delete the matching recovery state, recompute, and insert through the
       same durable queue writer; delete the duplicated enqueue field
       plumbing.
-- [ ] After commit: install FIFO/memory and emit, with no second notice
+- [x] After commit: install FIFO/memory and emit, with no second notice
       delete. On rollback: request-correlated refusal and no queued/stopped
       event.
 
