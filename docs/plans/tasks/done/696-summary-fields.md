@@ -66,6 +66,10 @@ Coordinator decision, from 300 real completed compactions: the summary was 2374 
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 38.1 | 9.8 | rework round | 2 attempts; route terminal-only |
+| reviewer r1 [review-240-summary-fields] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 0.0 | 2.2 | provider limit or slowness | route terminal-only |
+| reviewer r2 [review-240-summary-fields] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 3.8 | 0.3 | rework round | route terminal-only |
+| reviewer r3 [review-240-summary-fields] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 1.0 | 31.4 | rework round | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 30m vs 49.2m wall; lines 40 vs 187; weight 2 vs -; review rounds 3
