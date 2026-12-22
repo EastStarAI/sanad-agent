@@ -1582,6 +1582,69 @@ void main() {
       );
 
       test(
+        'getSessionsPage surfaces a gateway error for an explicit cursor only',
+        () async {
+          final client = createClient();
+          await client.connect();
+
+          Map<String, dynamic> errorEnvelope(Object? requestId) => {
+            'type': 'event',
+            'event': 'error',
+            'request_id': requestId,
+            'payload': {
+              'request_id': requestId,
+              'message': 'Failed to query sessions: Invalid pagination cursor',
+              'code': 'INVALID_QUERY_PARAMETERS',
+            },
+          };
+
+          // An explicit cursor is user input: a rejected cursor must throw
+          // instead of masquerading as the terminal page.
+          final cursorFuture = client.getSessionsPage(cursor: 'expired');
+          await settle();
+          final cursorRequest = sentCommands().single;
+          expect(
+            (cursorRequest['payload'] as Map<String, dynamic>)['cursor'],
+            equals('expired'),
+          );
+          mockSocket.emitFromServer(
+            jsonEncode(errorEnvelope(cursorRequest['request_id'])),
+          );
+          await expectLater(
+            cursorFuture,
+            throwsA(
+              isA<CliClientException>()
+                  .having((e) => e.code, 'code', 'INVALID_QUERY_PARAMETERS')
+                  .having(
+                    (e) => e.message,
+                    'message',
+                    contains('Invalid pagination cursor'),
+                  ),
+            ),
+          );
+
+          // The default unpaged listing keeps its historical empty page.
+          final defaultFuture = client.getSessionsPage();
+          await settle();
+          final defaultRequest = sentCommands().last;
+          expect(
+            (defaultRequest['payload'] as Map<String, dynamic>).containsKey(
+              'cursor',
+            ),
+            isFalse,
+          );
+          mockSocket.emitFromServer(
+            jsonEncode(errorEnvelope(defaultRequest['request_id'])),
+          );
+          final page = await defaultFuture;
+          expect(page.sessions, isEmpty);
+          expect(page.nextCursor, isNull);
+          expect(page.hasMore, isFalse);
+          await client.dispose();
+        },
+      );
+
+      test(
         'usage-enriched status waits above the daemon usage deadline with headroom',
         () async {
           final client = createClient(

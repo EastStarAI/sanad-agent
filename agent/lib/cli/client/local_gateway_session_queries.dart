@@ -135,6 +135,12 @@ mixin LocalGatewaySessionQueries {
       payload: {'limit': ?limit, 'cursor': ?pageCursor},
       timeout: timeout,
     );
+    if (pageCursor != null) {
+      // An explicit cursor is user input: a rejected or expired cursor must
+      // exit non-zero instead of masquerading as the terminal page. The
+      // default unpaged listing keeps its historical empty-page behaviour.
+      LocalGatewayCliClient._throwIfError(result);
+    }
     final rawPayload = result['payload'];
     final payload = rawPayload is Map
         ? Map<String, dynamic>.from(rawPayload)

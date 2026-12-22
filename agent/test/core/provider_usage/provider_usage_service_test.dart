@@ -407,7 +407,12 @@ void main() {
           ),
         );
         final pending = Completer<ProviderUsageHttpResponse>();
-        final transport = _RecordingTransport((_, _, _) => pending.future);
+        var failNext = false;
+        final transport = _RecordingTransport(
+          (_, _, _) => failNext
+              ? Future.error(Exception('transport down'))
+              : pending.future,
+        );
         final service = serviceWith(
           registry: registryWith(OpenCodeGoUsageAdapter()),
           httpClientFactory: () => transport,
@@ -425,17 +430,21 @@ void main() {
         expect(transport.requested, hasLength(1));
         expect(stopwatch.elapsedMilliseconds, lessThan(1000));
 
-        // Late transport completion cannot publish.
-        pending.completeError(Exception('late'));
-        await _flush();
-        final later = await serviceWith(
-          registry: registryWith(
-            _ScriptedAdapter(
-              onFetch: (_) async => throw const ProviderUsageAuthException(),
-            ),
+        // A late transport completion cannot publish into the original
+        // service's cache: the next read of that same service, now with a
+        // failing transport, must report a typed failure instead of a cached
+        // available reading.
+        pending.complete(
+          const ProviderUsageHttpResponse(
+            200,
+            '{"usage":{"weekly":{"percent":42}}}',
           ),
-        ).readCliUsage('inst-hung');
+        );
+        await _flush();
+        failNext = true;
+        final later = await service.readCliUsage('inst-hung');
         expect(later['status'], 'not_fetched');
+        expect(later['attempt_failure'], 'unavailable');
       },
     );
 

@@ -143,27 +143,17 @@ class ProviderUsageService {
         publicationSequence: sequence,
       );
       return ProviderUsageResult.available(snapshot)..requestId = requestId;
-    } on ProviderUsageAuthException {
-      return ProviderUsageResult.authRequired(
-        instanceId,
-        ProviderUsageCliProjection.messageForFailure(
-          ProviderUsageCliProjection.failureAuthRequired,
-        ),
-      )..requestId = requestId;
-    } on ProviderUsageUnavailableException {
-      return ProviderUsageResult.unavailable(
-        instanceId,
-        ProviderUsageCliProjection.messageForFailure(
-          ProviderUsageCliProjection.failureUnavailable,
-        ),
-      )..requestId = requestId;
-    } on ProviderUsageException {
-      return ProviderUsageResult.failed(
-        instanceId,
-        ProviderUsageCliProjection.messageForFailure(
-          ProviderUsageCliProjection.failureFailed,
-        ),
-      )..requestId = requestId;
+    } on ProviderUsageAuthException catch (e) {
+      // Typed adapter messages are display-safe by construction; only the
+      // credential lookup and unexpected catches above stay generic.
+      return ProviderUsageResult.authRequired(instanceId, e.message)
+        ..requestId = requestId;
+    } on ProviderUsageUnavailableException catch (e) {
+      return ProviderUsageResult.unavailable(instanceId, e.message)
+        ..requestId = requestId;
+    } on ProviderUsageException catch (e) {
+      return ProviderUsageResult.failed(instanceId, e.message)
+        ..requestId = requestId;
     } catch (_) {
       _log.fine('Usage fetch failed for instance $instanceId');
       return ProviderUsageResult.failed(
