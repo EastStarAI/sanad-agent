@@ -5,7 +5,9 @@ import 'dart:developer' as developer;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RendererBinding, ScrollDirection;
+import 'package:flutter/services.dart';
 import 'package:sanad_client/driver/driver_widget_filters.dart';
+import 'package:sanad_client/driver/key_press_extension.dart';
 import 'package:sanad_client/driver/ui_bounds.dart';
 
 /// Press duration that keeps a dispatched tap a tap, in milliseconds.
@@ -944,11 +946,13 @@ void registerHoverExtension() {
 
 /// Convenience function that registers all interaction service extensions:
 /// `ext.sanad_client.enter_text`, `ext.sanad_client.scroll`, `ext.sanad_client.tap`,
-/// `ext.sanad_client.reveal`, and `ext.sanad_client.hover`.
+/// `ext.sanad_client.reveal`, `ext.sanad_client.hover`, and
+/// `ext.sanad_client.press_key`.
 void registerInteractionExtensions() {
   registerEnterTextExtension();
   registerScrollExtension();
   registerTapExtension();
   registerRevealExtension();
   registerHoverExtension();
+  registerPressKeyExtension();
 }

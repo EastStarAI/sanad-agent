@@ -87,6 +87,7 @@ description: "Static, managed-runtime, live interaction, and platform compatibil
 | Attach filename whitespace | A valid filename with leading/trailing spaces is accepted with its exact path un-trimmed; only an empty or whitespace-only path returns `invalid_path` |
 | Attach post-send timeout | An attach RPC that times out after the request was sent reports `data.dispatched: "unknown"` with `rpc_sent: true` and a do-not-retry warning; `dispatched: false` appears only when no request was sent |
 | Generic extension call | `ext --name ext.sanad_client.<name> --args <json>` runs on the isolate that advertises that extension and prints one `{status, extension, result}` document with its arguments flattened to strings |
+| Debug key seam | `ext --name ext.sanad_client.press_key --args '{"key":"enter","meta":true}'` holds Cmd and presses Enter through the engine key path, reaching the composer's queue shortcut while a turn runs; an unknown key or modifier is rejected before dispatch, and the result reports only the dispatched key and modifiers, so the tester verifies the queued message in the UI |
 | Extension allowlist | Any name outside `ext.sanad_client.` (`ext.flutter.reassemble`), a missing `--name`, and `--args` that is not a flat object of scalars are all refused before a connection is opened |
 | Extension failure | A Client rejection is printed as `{status: error, extension, error}` with exit status `1`, and the failed extension is named |
 | Extension focus | `ext` never activates the owning Client window, because it may be a read-only probe |

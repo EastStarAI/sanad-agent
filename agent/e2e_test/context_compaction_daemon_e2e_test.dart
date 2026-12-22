@@ -1048,6 +1048,65 @@ void main() {
       }
     },
   );
+
+  test(
+    'F.53.13 Stop against a held summary cancels the compaction',
+    () async {
+      final fixture = await ScriptedProviderFixture.start(holdSummary: true);
+      final h = await _CompactionHarness.create(
+        providerBaseUrl: fixture.baseUrl,
+      );
+      try {
+        final sessionId = 'plan53-stop-held-${_unique()}';
+        await h.seedSession(
+          sessionId: sessionId,
+          providerInstanceId: h.providerInstanceId,
+        );
+        final client = await h.startDaemon();
+        try {
+          final compact = client.executeCompact(
+            sessionId: sessionId,
+            requestId: 'compact-stop-${_unique()}',
+            timeout: const Duration(seconds: 90),
+          );
+          await fixture.waitForRequest(' summary ');
+          client._send(<String, dynamic>{
+            'type': 'execute_command',
+            'command': 'stop',
+            'payload': <String, dynamic>{
+              'request_id': 'stop-held-${_unique()}',
+              'session_id': sessionId,
+            },
+          });
+
+          final execution = await compact;
+          expect(execution.lifecycle, ['started', 'cancelled']);
+          final compactionId = execution.result['compaction_id'] as String;
+          final stateDb = AgentStateDatabase.atPath(h.sanadStateHome.path);
+          try {
+            expect(
+              CompactionBoundaryRepository(
+                stateDb,
+                SessionHistoryRevisionRepository(stateDb),
+              ).findById(compactionId)!.status,
+              CompactionStatus.cancelled,
+            );
+          } finally {
+            stateDb.dispose();
+          }
+          expect(
+            fixture.requests.where((line) => line.contains(' summary ')),
+            hasLength(1),
+          );
+        } finally {
+          await client.close();
+        }
+      } finally {
+        await h.dispose();
+        await fixture.stop();
+      }
+    },
+  );
 }
 
 List<Map<String, dynamic>> _compactionRows(Map<String, dynamic> history) {

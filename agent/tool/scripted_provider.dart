@@ -4,10 +4,12 @@
 /// `--count a,b` counts those markers over the whole request body, so a
 /// summary can be proven to exclude one without logging any text. The latest
 /// user text picks the behaviour: a summary pass is held until the release
-/// file exists when started with `--hold-summary`; [overflowMarker] forces an
-/// HTTP 400 overflow; [rateLimitMarker] forces an HTTP 429; anything else gets
+/// file exists when started with `--hold-summary`, and refused with an HTTP
+/// 429 while the rate-limit file exists (`--rate-limit-summary` creates it,
+/// deleting it lets summaries through); [overflowMarker] forces an HTTP 400
+/// overflow; [rateLimitMarker] forces an HTTP 429; anything else gets
 /// [ordinaryAnswer].
-/// A start truncates the log and clears the release file. SIGTERM, SIGINT and
+/// A start truncates the log and clears both control files. SIGTERM, SIGINT and
 /// [ScriptedProviderFixture.stop] end held requests at once; a two-hour life
 /// ends a forgotten one. Start: `cd agent && fvm dart run tool/scripted_provider.dart
 /// --port 58999 --log /tmp/compaction-fixture.jsonl --hold-summary --count STEER_,FIFO_`.
@@ -21,13 +23,25 @@ const String summaryMarker = 'The JSON schema version is 1';
 const String overflowMarker = '__SANAD_E2E_OVERFLOW__';
 const String rateLimitMarker = '__SANAD_E2E_RATE_LIMIT__';
 const String ordinaryAnswer = 'scripted-answer';
+const String summaryRateLimitSuffix = '.summary-rate-limit';
 
-const Map<String, dynamic> _summaryBody = {
+/// The scripted summary body: every key the strict parser allows.
+///
+/// [CompactionSummaryParser.parse] rejects a missing key as a schema mismatch,
+/// so a partial body is an invalid_response, never a usable checkpoint.
+const Map<String, dynamic> summaryBody = {
   'schemaVersion': 1,
   'currentGoal': 'Complete the scripted acceptance run',
   'latestUserRequest': 'scripted summary',
+  'successCriteria': 'Each acceptance row records its expected request',
+  'constraints': 'Local loopback provider only',
+  'completedWork': 'Scripted provider fixture serves the acceptance run',
   'activeState': 'Continue from the current checkpoint',
   'criticalContext': 'Scripted provider fixture',
+  'decisions': 'Hold summary passes until the release file exists',
+  'blockers': 'none',
+  'filesAndPaths': 'agent/tool/scripted_provider.dart',
+  'pendingAsks': 'none',
   'remainingWork': 'Finish the held summary',
 };
 
@@ -47,18 +61,24 @@ class ScriptedProviderFixture {
     String? logPath,
     int port = 0,
     bool holdSummary = false,
+    bool rateLimitSummary = false,
     List<String> countNeedles = const [],
   }) async {
     final path =
         logPath ??
         '${(await Directory.systemTemp.createTemp('sanad-scripted-provider-')).path}/requests.jsonl';
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
-    for (final file in [File(path), File('$path.summary-release')]) {
+    for (final file in [
+      File(path),
+      File('$path.summary-release'),
+      File('$path$summaryRateLimitSuffix'),
+    ]) {
       if (file.existsSync()) file.deleteSync();
     }
     final fixture = ScriptedProviderFixture._(server, path)
       .._hold = holdSummary
       .._counts = countNeedles;
+    if (rateLimitSummary) fixture.summaryRateLimitFile.createSync();
     fixture._maxLife = Timer(const Duration(hours: 2), fixture.stop);
     server.listen(fixture._handle);
     return fixture;
@@ -67,6 +87,9 @@ class ScriptedProviderFixture {
   String get baseUrl => 'http://127.0.0.1:${_server.port}/v1';
 
   String get summaryReleasePath => '$_log.summary-release';
+
+  /// While this file exists, every summary pass is refused with an HTTP 429.
+  File get summaryRateLimitFile => File('$_log$summaryRateLimitSuffix');
 
   List<String> get requests => File(_log).existsSync()
       ? File(_log).readAsLinesSync().where((line) => line.isNotEmpty).toList()
@@ -134,7 +157,10 @@ class ScriptedProviderFixture {
           ? ''
           : users.last['content']?.toString() ?? '';
       final summary = latest.contains(summaryMarker);
-      final kind = summary ? 'summary' : _failureKind(latest);
+      final summaryLimited = summary && summaryRateLimitFile.existsSync();
+      final kind = summary
+          ? (summaryLimited ? 'rate_limit' : 'summary')
+          : _failureKind(latest);
       _record(kind, body, messages);
       if (kind == 'overflow' || kind == 'rate_limit') {
         await _fail(request, kind);
@@ -156,7 +182,7 @@ class ScriptedProviderFixture {
       }
       await _answer(
         request,
-        summary ? jsonEncode(_summaryBody) : ordinaryAnswer,
+        summary ? jsonEncode(summaryBody) : ordinaryAnswer,
       );
       _record('answered', body, messages);
     } catch (_) {
@@ -227,6 +253,7 @@ Future<void> main(List<String> args) async {
     port: int.tryParse(argument('--port') ?? '') ?? 58999,
     logPath: argument('--log'),
     holdSummary: args.contains('--hold-summary'),
+    rateLimitSummary: args.contains('--rate-limit-summary'),
     countNeedles: argument('--count')?.split(',') ?? const [],
   );
   for (final signal in [ProcessSignal.sigterm, ProcessSignal.sigint]) {
