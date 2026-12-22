@@ -1,8 +1,8 @@
 ---
 title: "619b1: Session reservation-only admission chain, Stop, queue capture and snapshot authority"
 status: "planned"
-current_gate: "Not started"
-remaining_estimate: "100%"
+current_gate: "G2"
+remaining_estimate: "80%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
 depends_on: "619a; #63 failed-turn behaviour; #212 promote-after-wait (both in main before this starts)"
@@ -129,15 +129,18 @@ the expected reason before implementing.
 
 ### G1 — Dependency baseline
 
-- [ ] Merge the current `main` (with #63 and #212) into the task branch and
-      record their exact chain, lease, wait and CAS APIs.
-- [ ] Run their unchanged tests first and record the green baseline:
+- [x] Merge the current `main` (with #63 and #212) into the task branch and
+      record their exact chain, lease, wait and CAS APIs. Dropped as already
+      satisfied: the branch base is the plan branch merged with `main`
+      (`84308752`), and the APIs are recorded in the owner baseline above.
+- [x] Run their unchanged tests first and record the green baseline:
       `agent/test/interfaces/runtime/blocked_request_replacement_test.dart`,
       `agent/test/core/provider_runtime/runtime_recovery_service_test.dart`,
       `agent/test/engine/runtime/runner_admission_gate_test.dart`.
-- [ ] No 619-specific red cases in this commit; each belongs to its
+      Result: 62 tests passed, 7.7s.
+- [x] No 619-specific red cases in this commit; each belongs to its
       implementing gate below.
-- [ ] **Commit:** `chore(619b1): sync the #63 and #212 ownership baseline`.
+- [x] **Commit:** `chore(619b1): sync the #63 and #212 ownership baseline`.
 
 ### G2 — Reservation-only admission and single result
 
