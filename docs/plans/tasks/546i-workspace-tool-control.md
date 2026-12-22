@@ -101,7 +101,7 @@ inspected page owns, and no scope can widen another.
   global or connector config is off, bounded error state, master switch and
   `Open Connectors` retained; en/ar localization via ARB with no hardcoded
   strings.
-- [ ] **G5 Docs and contracts:** `docs/technical/tool_groups.md`,
+- [x] **G5 Docs and contracts:** `docs/technical/tool_groups.md`,
   `docs/agent_engine/capability_runtime.md`, relevant `AGENTS.md` files, and
   this task file updated; version 3 shape and connector tool semantics stated.
 - [ ] **G6 Focused verification:** agent and client analyzers + focused tests

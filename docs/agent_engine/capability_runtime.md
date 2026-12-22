@@ -180,9 +180,13 @@ workspace, so a workspace can only take capability away.
 neither the model-facing payload nor execution. Skill loading and connector
 execution are enforced at their own owners as well. Connectors keep their own
 per-server `enabled` and `disabledTools` state; the tool documents only add a
-narrowing and never rewrite connector configuration. [Workspace Tool
-Control](../technical/tool_groups.md) owns the design, protocol, and surface
-rules.
+narrowing and never rewrite connector configuration. That narrowing is
+two-level: a connector can be switched off whole, and one of its tools can be
+switched off inside it, in either scope. `McpRuntimeManager.executeTool` is the
+executor boundary for both, refusing a narrowed connector tool before it opens
+or reuses a connection and naming the tool and connector in the denial.
+[Workspace Tool Control](../technical/tool_groups.md) owns the design,
+protocol, and surface rules.
 
 The policy and the deferred path compose in one direction. A tool whose group is
 switched off is withheld from the payload *and* absent from the deferred set, so

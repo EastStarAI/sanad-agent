@@ -52,24 +52,35 @@ The block is versioned so a downgrade never widens access:
   `disabled` list is truncated, not empty, and fails closed the same way.
 - Version 1 documents remain readable. Version 1 stored only a group set;
   reading it keeps every existing decision valid, and the next write produces
-  version 2.
+  the current version. Version 2 documents are read the same way: its four sets
+  stay authoritative and the next write produces version 3.
 - A group, tool, skill, or connector id this build cannot name is kept verbatim
   and reported as unresolved, so a newer build's decision survives an older
   one's write.
 
-Version 2 stores four sets under the same block:
+Version 3 stores five sets under the same block:
 
 ```json
 {
   "tool_groups": {
-    "version": 2,
+    "version": 3,
     "disabled": ["shell"],
     "disabled_tools": ["view_image"],
     "disabled_skills": ["release-notes"],
-    "disabled_connectors": ["github"]
+    "disabled_connectors": ["github"],
+    "disabled_connector_tools": {"github": ["create_issue"]}
   }
 }
 ```
+
+`disabled_connector_tools` maps a connector id to the tool names narrowed off
+inside it, and is omitted when empty. A connector tool name is the spec's
+source `original_name` when the server reports one, falling back to
+`mcp__<server>__<tool>`. Reading is fail-closed like the other fields: a
+non-map, a non-list value, a non-string or empty name, or more than the bounded
+number of stored entries unreads the whole document instead of guessing. A
+connector key repeated with different whitespace is merged, and narrowing is
+additive (`narrowedBy` unions the sets).
 
 Mutations are serialized in the store: each toggle is a read-modify-write of one
 document, so two toggles that arrive together cannot lose one another. A group
@@ -103,7 +114,15 @@ Every group, including the `other` catch-all, starts enabled: the document store
 Connectors are not agent-owned groups. A connector's row is the MCP server
 namespace, and its own `enabled` flag and `disabledTools` list stay with the
 connector configuration. The tool-control documents only add a narrowing on top
-(`disabled_connectors`), never a second copy of the connector's own settings.
+(`disabled_connectors` for the whole connector, `disabled_connector_tools` for
+one of its tools), never a second copy of the connector's own settings.
+
+A connector tool entry is enabled only where all of these agree: the global
+master for that tool, the connector configuration's own selection of it, the
+workspace master, and no narrowing in either scope. Its `locked` flag is true
+when the connector configuration excludes it, or when a workspace sees it
+disabled by the global baseline; `editable` is false only for a tool the
+connector configuration does not offer.
 
 ## Enforcement
 
@@ -125,7 +144,8 @@ in an earlier turn is still reachable through the registry:
 Skills and connectors are enforced at their own owners too:
 `SkillRegistry`, `SkillLoadService`, and the workspace runtime service report
 and load only available skills; `McpRuntimeManager.executeTool` refuses a
-connector or connector tool narrowed off in either scope. A connector's
+connector or connector tool narrowed off in either scope, naming both the tool
+and its connector in the `permission_denied` reason. A connector's
 configuration, credentials, and OAuth are never touched by this policy.
 
 ## Deferred tools
@@ -151,16 +171,31 @@ second, independent gate on the same deferred set.
 | `tools.groups` | `tools_groups_result` | The group inventory with its effective, global, and workspace state in one scope |
 | `tools.set_group` | `tools_set_group_result` | One control switched on or off, answered with the authoritative projection |
 
-Both accept `scope` (`global` or `workspace`, defaulting to workspace), a
-`workspace_id` (or `workspace_path`), and the write accepts exactly one of
-`tool_id`, `skill_id`, or `connector_id` beside `group_id` and `enabled`.
+Both accept `scope` (`global` or `workspace`, defaulting to workspace) and a
+`workspace_id` (or `workspace_path`). The write accepts exactly one target:
+`tool_id`, `skill_id`, `connector_id`, or the pair `connector_id` and `tool_id`
+together (the only two-field target), beside `group_id` and `enabled`. A
+connector-tool write must name `group_id` as `connector:<connector_id>`, and the
+connector must be configured and offer that tool; otherwise it is refused with
+`invalid_request`. The entry it controls is validated against the same
+global-baseline lock as an agent group.
 
 The projection reports, per group: `kind`, `copy_key`, `title`, `description`,
 `tool_count`, `enabled`, `global_enabled`, `workspace_enabled`, `locked`, and its
 members. A group whose `tool_count` is zero is omitted from `groups`; clients
 apply the same rule so an empty row never reaches the surface. A member reports the same state fields, plus `editable`, which is false
 for an all-together group whose members mirror the group switch. Connector and
-skill entries follow the same shape.
+skill entries follow the same shape; a connector entry also reports `tools`
+(one member entry per tool, carrying `config_enabled` beside the usual state
+fields: a tool the connector configuration excludes is locked, and one it does
+not offer is not editable) and `tools_known`, which is true only when that list
+is the complete discovered inventory.
+
+The read stays side-effect free: connector tools come from the tool-specs
+cache only, so a connector never inspected in this workspace reports
+`tools_known: false` with what the Agent already knows. The Client opens the
+existing lazy `inspect_mcp_server` path when a connector detail is opened with
+unknown tools, then re-reads `tools.groups`.
 
 The projection is a settings read, so it never opens an MCP connection. Agent
 group membership comes from the declared built-in inventory plus installed
@@ -204,7 +239,9 @@ transport with no envelope at all, which is not a handler refusal.
   row model and localized labels.
 - Connector rows mirror the state their connector owns (read-only for the
   connector's own enablement, with a handoff to the Connectors tab). What this
-  surface adds is the workspace narrowing.
+  surface adds is the workspace narrowing. A connector detail lists each of its
+  tools with one switch, honoring the member's `editable`/`locked` state, and
+  says so when the list is not yet fully known.
 - The **switch for a group lives in that group's detail**, not in the list row,
   so a wide layout that renders both never mounts two writable controls for one
   setting.

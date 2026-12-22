@@ -13,7 +13,7 @@ This contract applies to `client/lib/features/mcp/`.
 - Device MCP views show device scope only.
 - Workspace detail views may show effective device and workspace entries but must label origins and communicate same-name workspace precedence. The workspace Connectors tab threads `workspaceId`/`workspaceName` into every read (catalog, server snapshot, inspection) and targets the owning scope on writes: a server already configured device-wide stays device-scoped, and a new or workspace-owned server is written to the workspace. Connector configuration, credentials, and OAuth behavior are unchanged by that scope choice.
 - Pending suspension and recovery state must come from daemon-owned conversation/history metadata, not MCP-local dialogs or caches.
-- A connector's own `enabled` flag and `disabledTools` list are the connector group state the Tools tab mirrors. That tab never writes them; its only action is the handoff to this tab, so a connector group has one writable control.
+- A connector's own `enabled` flag and `disabledTools` list are the connector group state the Tools tab mirrors. That tab never writes them; its only action for that state is the handoff to this tab, so a connector group has one writable control for its own enablement. The Tools tab separately writes the tool-control document that narrows individual connector tools.
 - User-facing copy calls reviewed catalog entries **connectors** and hand-configured entries **custom servers**; custom-server screens and their titles/actions never display the MCP acronym.
 
 ## Presentation Layout

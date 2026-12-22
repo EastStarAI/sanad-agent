@@ -57,5 +57,6 @@ This contract applies to `agent/lib/capabilities/mcp/`.
 ## Tool Selection
 - `capabilities/mcp/tool_selection.dart` owns glob-aware include/exclude matching and the precedence: user selection, then catalog default, then every tool. An exclude pattern always beats an include pattern, and patterns are globs with `*`/`?`, never regular expressions.
 - A connector exposes a tool only when the exact-name `disabledTools` list and the selection both allow it, in the model-facing catalog and in the executor alike.
+- The tool-control documents are a further, independent gate: `McpRuntimeManager.executeTool` refuses a connector or connector tool narrowed off in either scope before it opens or reuses a session, and the refusal names the tool and its connector. `McpToolSpecsListing` owns the cached spec listing that answers settings reads without connecting; a connector never inspected in a workspace reports only what that cache knows.
 - An absent selection means every tool; an explicit empty selection is stored as `exclude: ['*']` so it can never widen later; a stored selection this build cannot read fails closed to "no tool".
 - A failed probe writes nothing, so an unreachable server or a refused authorization start preserves the previous selection, and an existing configuration's selection is never replaced by a catalog default.
