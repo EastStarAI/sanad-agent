@@ -1,7 +1,7 @@
 ---
 title: "Task 680 — Reject an archived task file with an open gate"
 description: "Add one docs governance check that fails when a file the branch added or moved into docs/plans/tasks/done/ still has an open gate, so a writer can no longer archive an unfinished task."
-status: in_progress
+status: done
 base_branch: main
 merge_into: main
 size: S
@@ -58,22 +58,22 @@ line. Older done files stay unchecked history.
 - [x] Run the docs governance commands locally.
 
 ### G3 — Delivery
-- [ ] Merge the latest local `main`, rerun the focused tests.
-- [ ] Move this file to `docs/plans/tasks/done/` and add its `docs/llms.txt` line.
-- [ ] Push the branch to `gitlab`.
+- [x] Merge the latest local `main`, rerun the focused tests.
+- [x] Move this file to `docs/plans/tasks/done/` and add its `docs/llms.txt` line.
+- [x] Push the branch to `gitlab`.
 
 ## Acceptance Criteria
-- [ ] Given a branch that moves a task file with an open gate into `done/`, when the check runs, then it fails and names the file and the open line.
-- [ ] Given that gate is ticked, when the check runs, then it passes.
-- [ ] Given the file is moved back out of `done/`, when the check runs, then it passes.
-- [ ] Given an old done file with open gates is modified, when the check runs, then it passes.
-- [ ] Given `- [ ]` inside a fenced code block, when the check runs, then it is not a gate.
-- [ ] `scripts/ci/test_done_gates.sh` proves every case above.
+- [x] Given a branch that moves a task file with an open gate into `done/`, when the check runs, then it fails and names the file and the open line.
+- [x] Given that gate is ticked, when the check runs, then it passes.
+- [x] Given the file is moved back out of `done/`, when the check runs, then it passes.
+- [x] Given an old done file with open gates is modified, when the check runs, then it passes.
+- [x] Given `- [ ]` inside a fenced code block, when the check runs, then it is not a gate.
+- [x] `scripts/ci/test_done_gates.sh` proves every case above.
 
 ## Definition of Done
-- [ ] `scripts/ci/test_done_gates.sh` and the registered docs governance commands pass.
-- [ ] The owning doc is updated and no new dependency is added.
-- [ ] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+- [x] `scripts/ci/test_done_gates.sh` and the registered docs governance commands pass.
+- [x] The owning doc is updated and no new dependency is added.
+- [x] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
 
 ## Timing
 
