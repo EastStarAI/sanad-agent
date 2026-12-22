@@ -152,6 +152,18 @@ class GatewayConnectionCubit extends Cubit<GatewayConnectionStatus> {
     return AppRoutes.onboarding;
   }
 
+  /// Shares the auth, device, and cloud snapshot bootstrap sequence with
+  /// [resolveInitialRoute] for callers (such as cold push taps) that need the
+  /// authenticated inventory before acting.
+  Future<bool> waitForAuthenticatedBootstrap() async {
+    await _waitForAuthBootstrap();
+    if (_authCubit.state is! AuthAuthenticated) return false;
+    await _waitForDeviceBootstrap();
+    await _waitForCloudDeviceSnapshot();
+    await refresh(probeLocalService: AppPlatform.isDesktop);
+    return _authCubit.state is AuthAuthenticated;
+  }
+
   Future<void> _waitForAuthBootstrap() async {
     if (_authCubit.state is! AuthInitial && _authCubit.state is! AuthLoading) {
       return;

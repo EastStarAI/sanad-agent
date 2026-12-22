@@ -57,6 +57,12 @@ class _FakeTransport implements MobilePushTransport {
   Future<MobilePushMessage?> takeInitialMessage() async => null;
 
   @override
+  Future<List<MobilePushMessage>> takePendingInteractions() async => const <MobilePushMessage>[];
+
+  @override
+  Future<void> ackInteraction(String tapId) async {}
+
+  @override
   Future<MobilePushToken?> currentToken() async {
     final gate = _tokenGate;
     if (gate != null) {

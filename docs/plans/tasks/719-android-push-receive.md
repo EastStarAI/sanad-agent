@@ -42,9 +42,21 @@ Receive Firebase Cloud Messaging (FCM) push messages on Android through the exis
 - [x] Run `fvm flutter analyze` (no issues), notification tests (`267 passed`), `client/test/guards` (`27 passed`), `check_plan_numbers.rb`, and `check_done_gates.rb main`.
 - [x] Drop flat FCM fallback from `MobilePushMessage` (§7.11 requires `sanad_envelope`).
 - [x] Bind/unbind `SanadPushBridge` channels per `FlutterEngine` (`MainActivity.cleanUpFlutterEngine`) with JVM lifecycle tests covering cold, warm, recreated, overlapping, and forged-intent guards.
-- [x] Pair Android local notifications with `tag = "<session_id>:<kind>"` and `id = 0` to match FCM `CommonNotificationBuilder`.
-- [x] Gate launcher intents on configured Firebase, forward only `sanad_envelope` with `action_id = "open"`, require `AuthAuthenticated` in `MobilePushService.handleInteraction`, and refuse unknown sessions in `NotificationSessionOpener.openSession` (removing `activeDeviceId` fallback).
+- [~] Pair Android local notifications with `tag = "<session_id>:<kind>"` and `id = 0` to match FCM `CommonNotificationBuilder` (superseded by G3: critic restored numeric `request.id`).
+- [~] Gate launcher intents on configured Firebase, forward only `sanad_envelope` with `action_id = "open"`, require `AuthAuthenticated` in `MobilePushService.handleInteraction`, and refuse unknown sessions in `NotificationSessionOpener.openSession` (refining per G3: restore legacy opener; keep strict membership on Android push only).
 - [!] Live Android emulator check with real Firebase project (owner-run).
+
+### G3 — Critic binding decisions (round 4)
+- [x] **Intent boundary (new FCM path):** Keep `SanadPushBridge.kt` Firebase-configured and hard-wired to `open`; in `MainActivity.kt` keep FCM envelope intents out of the `flutter_local_notifications` callback (cold and warm) without changing local-only intents. Tests: `SanadPushBridgeCoreTest.mixedPushAndPluginActionIngressMatrix` and `mobile_push_service_test.dart` (`mixed push ingress matrix opens only a known signed-in session`).
+- [x] **Cold/stale tap + legacy opener restore:** Restore `NotificationSessionOpener` for legacy local/iOS/desktop/web paths; enforce strict membership only on Android push via `MobilePushService`/`NotificationBridge`, waiting on `GatewayConnectionCubit.waitForAuthenticatedBootstrap()`, reusing `ConversationRepository.refreshSessions` on cache miss, and rechecking account/session generation and expiry before navigation (never guessing active device for FCM). Test: `mobile_push_service_test.dart` (`cold tap waits for delayed auth and inventory, refreshes empty cache, and opens remote session once`).
+- [x] **Tray identity (numeric IDs):** Restore `request.id` for show and cancel in `FlutterLocalNotificationsAdapter` and remove tag/zero-ID plumbing (`androidTag`, `androidTaggedNotificationId`, `_androidTagsById`, `NotificationCollapseKey.androidTag`). Test: `notification_backend_native_test.dart` (`two concurrent Android local asks keep distinct numeric ids and cancel by numeric id`).
+- [x] **Withdrawal (local regression):** Keep the event-ID guard with numeric show/cancel IDs (no tag lookup). Tests: `notification_display_matrix_test.dart` (`a withdrawal for another ask never cancels the newer ask of the session`) and `notification_backend_native_test.dart` (`two concurrent Android local asks keep distinct numeric ids and cancel by numeric id`).
+- [x] **Engine handoff (bounded tap FIFO + ack by ID):** Replace the single destructive `pendingLaunch` slot in `SanadPushBridge.kt` with a bounded in-process tap FIFO; `MethodChannelMobilePushTransport` and `MobilePushService` drain it after subscription and acknowledge by `tap_id` after handling, ignoring stale-engine callbacks. Tests: `SanadPushBridgeCoreTest.boundedTapFifoPreservesUnackedTapsAcrossDetachAndIgnoresStaleAck` and `mobile_push_service_test.dart` (`drains queued taps in order, keeps unacked tap on detach, and skips acked replay`).
+
+## Follow-ups
+
+- Legacy plugin intent boundary: move local notification decisions onto a private app-owned `PendingIntent` target preserving real buttons (pre-Android-13 exported `MainActivity`).
+- Restart withdrawal reconciliation: reconcile active notifications by ask event identity across restart so a stale withdrawal never cancels a newer ask.
 
 ## Acceptance Criteria
 

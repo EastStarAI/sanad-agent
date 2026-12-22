@@ -1,10 +1,10 @@
 package com.eaststarai.sanad
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assert.assertFalse
 import org.junit.Test
 
 class SanadPushBridgeCoreTest {
@@ -16,33 +16,73 @@ class SanadPushBridgeCoreTest {
     }
 
     @Test
-    fun coldStartHoldsLaunchTapForTakeInitialMessageAndNeverQueuesIt() {
-        val core = SanadPushBridgeCore<Any, FakeSink>()
-        val engine = Any()
-        val binding = core.attach(engine) {}!!
+    fun boundedTapFifoPreservesUnackedTapsAcrossDetachAndIgnoresStaleAck() {
+        val core = SanadPushBridgeCore<Any, FakeSink>(maxPendingTaps = 2)
+        val engine1 = Any()
+        val binding1 = core.attach(engine1) {}!!
+        val sink1 = FakeSink()
+        core.onListen(binding1, sink1)
 
-        val interaction = core.buildInteraction(mapOf("sanad_envelope" to "{}"), actionId = "open")
-        assertNull(core.activeSinkOrHoldLaunch(interaction))
+        val (tap1, liveSink1) = core.enqueueInteraction(
+            mapOf("sanad_envelope" to """{"n":1}"""),
+            actionId = "open",
+        )
+        liveSink1?.success(tap1)
+        val (tap2, liveSink2) = core.enqueueInteraction(
+            mapOf("sanad_envelope" to """{"n":2}"""),
+            actionId = "open",
+        )
+        liveSink2?.success(tap2)
 
-        val sink = FakeSink()
-        val flushed = core.onListen(binding, sink)!!
-        assertTrue(flushed.isEmpty())
+        assertEquals(2, sink1.events.size)
+        val tap1Id = tap1[SanadPushBridgeCore.tapIdKey]!!
+        val tap2Id = tap2[SanadPushBridgeCore.tapIdKey]!!
 
-        val launch = core.takeInitialMessage()
-        assertEquals("interaction", launch?.get("type"))
-        assertEquals("open", launch?.get("action_id"))
-        assertNull(core.takeInitialMessage())
+        // Detach after first is delivered but before acknowledgement.
+        assertTrue(core.detach(engine1))
+        assertFalse(core.ackInteraction(binding1, tap1Id))
+
+        val engine2 = Any()
+        val binding2 = core.attach(engine2) {}!!
+        assertTrue(core.onListen(binding2, FakeSink())!!.isEmpty())
+
+        // Stale ack from old engine cannot remove an unhandled tap.
+        assertFalse(core.ackInteraction(binding1, tap1Id))
+        val drained = core.takePendingInteractions(binding2)!!
+        assertEquals(listOf("""{"n":1}""", """{"n":2}"""), drained.map { it["sanad_envelope"] })
+        assertEquals(listOf(tap1Id, tap2Id), drained.map { it[SanadPushBridgeCore.tapIdKey] })
+
+        assertTrue(core.ackInteraction(binding2, tap1Id))
+        assertTrue(core.ackInteraction(binding2, tap2Id))
+        assertTrue(core.takePendingInteractions(binding2)!!.isEmpty())
+
+        // Replacement engine sees no replay of acknowledged taps.
+        val engine3 = Any()
+        val binding3 = core.attach(engine3) {}!!
+        assertTrue(core.takePendingInteractions(binding3)!!.isEmpty())
+
+        // Bound drops oldest when capacity is exceeded.
+        core.enqueueInteraction(mapOf("sanad_envelope" to """{"n":3}"""), actionId = "open")
+        core.enqueueInteraction(mapOf("sanad_envelope" to """{"n":4}"""), actionId = "open")
+        core.enqueueInteraction(mapOf("sanad_envelope" to """{"n":5}"""), actionId = "open")
+        assertEquals(
+            listOf("""{"n":4}""", """{"n":5}"""),
+            core.takePendingInteractions(binding3)!!.map { it["sanad_envelope"] },
+        )
     }
 
     @Test
-    fun warmStartDeliversTapAndTokenDirectlyToActiveSink() {
+    fun warmStartDeliversTapAndTokenDirectlyToActiveSinkAndKeepsTapUntilAck() {
         val core = SanadPushBridgeCore<Any, FakeSink>()
         val binding = core.attach(Any()) {}!!
         val sink = FakeSink()
         core.onListen(binding, sink)
 
-        val interaction = core.buildInteraction(mapOf("sanad_envelope" to "{}"), actionId = "open")
-        core.activeSinkOrHoldLaunch(interaction)?.success(interaction)
+        val (interaction, tapSink) = core.enqueueInteraction(
+            mapOf("sanad_envelope" to "{}"),
+            actionId = "open",
+        )
+        tapSink?.success(interaction)
         val token = core.recordToken("tok-warm")
         core.activeSinkOrQueue(token)?.success(token)
 
@@ -52,11 +92,13 @@ class SanadPushBridgeCoreTest {
         assertEquals("token", sink.events[1]["type"])
         assertEquals("tok-warm", sink.events[1]["value"])
         assertEquals("tok-warm", core.currentToken())
-        assertNull(core.takeInitialMessage())
+        assertEquals(1, core.takePendingInteractions(binding)!!.size)
+        assertTrue(core.ackInteraction(binding, interaction[SanadPushBridgeCore.tapIdKey]!!))
+        assertTrue(core.takePendingInteractions(binding)!!.isEmpty())
     }
 
     @Test
-    fun recreatedActivityRebindsChannelsAndPreservesQueuedTokenAndLaunchTap() {
+    fun recreatedActivityRebindsChannelsAndPreservesQueuedTokenAndUnackedTap() {
         val core = SanadPushBridgeCore<Any, FakeSink>()
         val engine1 = Any()
         val engine2 = Any()
@@ -73,17 +115,23 @@ class SanadPushBridgeCoreTest {
 
         var engine2Unbound = false
         val binding2 = core.attach(engine2) { engine2Unbound = true }!!
-        val tapDuringCreate = core.buildInteraction(mapOf("sanad_envelope" to "{\"a\":1}"), actionId = "open")
-        assertNull(core.activeSinkOrHoldLaunch(tapDuringCreate))
+        val (_, tapDuringCreateSink) = core.enqueueInteraction(
+            mapOf("sanad_envelope" to "{\"a\":1}"),
+            actionId = "open",
+        )
+        assertNull(tapDuringCreateSink)
 
         val sink2 = FakeSink()
         val flushed = core.onListen(binding2, sink2)!!
         assertEquals(1, flushed.size)
         assertEquals("tok-during-recreate", flushed[0]["value"])
-        assertEquals("{\"a\":1}", core.takeInitialMessage()?.get("sanad_envelope"))
+        assertEquals("{\"a\":1}", core.takePendingInteractions(binding2)!!.single()["sanad_envelope"])
 
-        val liveTap = core.buildInteraction(mapOf("sanad_envelope" to "{\"a\":2}"), actionId = "open")
-        core.activeSinkOrHoldLaunch(liveTap)?.success(liveTap)
+        val (liveTap, liveSink) = core.enqueueInteraction(
+            mapOf("sanad_envelope" to "{\"a\":2}"),
+            actionId = "open",
+        )
+        liveSink?.success(liveTap)
         assertEquals(1, sink2.events.size)
         assertTrue(sink1.events.isEmpty())
         assertFalse(engine2Unbound)
@@ -105,10 +153,11 @@ class SanadPushBridgeCoreTest {
         val sink2 = FakeSink()
         assertNotNull(core.onListen(binding2, sink2))
 
-        // Late cleanup/cancel from old engine must be ignored.
+        // Late cleanup/cancel/drain from old engine must be ignored.
         assertFalse(core.detach(engine1))
         assertFalse(engine2Unbound)
         assertFalse(core.onCancel(binding1))
+        assertNull(core.takePendingInteractions(binding1))
 
         val token = core.recordToken("tok-engine2")
         core.activeSinkOrQueue(token)?.success(token)
@@ -117,7 +166,36 @@ class SanadPushBridgeCoreTest {
     }
 
     @Test
-    fun forgedIntentGuardsIgnoreUnconfiguredHandledAndEnvelopeLessIntents() {
+    fun mixedPushAndPluginActionIngressMatrix() {
+        // Mixed push + plugin notification action (cold & warm): action cleared and plugin extras removed.
+        for (action in listOf("SELECT_NOTIFICATION", "SELECT_FOREGROUND_NOTIFICATION")) {
+            assertNull(
+                SanadPushBridgeCore.sanitizeActionForPlugin(hasEnvelopeExtra = true, action = action),
+            )
+        }
+        assertEquals(
+            SanadPushBridgeCore.pluginNotificationExtras,
+            SanadPushBridgeCore.extrasToRemoveForPlugin(hasEnvelopeExtra = true),
+        )
+        // Non-plugin launcher action on push intent stays intact.
+        assertEquals(
+            "android.intent.action.MAIN",
+            SanadPushBridgeCore.sanitizeActionForPlugin(
+                hasEnvelopeExtra = true,
+                action = "android.intent.action.MAIN",
+            ),
+        )
+        // Local-only intents (no sanad_envelope) are untouched.
+        assertEquals(
+            "SELECT_FOREGROUND_NOTIFICATION",
+            SanadPushBridgeCore.sanitizeActionForPlugin(
+                hasEnvelopeExtra = false,
+                action = "SELECT_FOREGROUND_NOTIFICATION",
+            ),
+        )
+        assertTrue(SanadPushBridgeCore.extrasToRemoveForPlugin(hasEnvelopeExtra = false).isEmpty())
+
+        // Envelope extraction guards: unconfigured Firebase, already handled, and blank envelope drop.
         assertNull(
             SanadPushBridgeCore.extractPushEnvelope(
                 isFirebaseConfigured = false,
@@ -148,12 +226,19 @@ class SanadPushBridgeCoreTest {
             )
         )
 
+        // Forged extras cannot override action_id, type, or tap_id.
         val core = SanadPushBridgeCore<Any, FakeSink>()
-        val forged = core.buildInteraction(
-            mapOf("sanad_envelope" to "{}", "action_id" to "allow_once", "type" to "message"),
+        val (forged, _) = core.enqueueInteraction(
+            mapOf(
+                "sanad_envelope" to "{}",
+                "action_id" to "allow_once",
+                "type" to "message",
+                SanadPushBridgeCore.tapIdKey to "forged-id",
+            ),
             actionId = "open",
         )
         assertEquals("open", forged["action_id"])
         assertEquals("interaction", forged["type"])
+        assertEquals("tap-1", forged[SanadPushBridgeCore.tapIdKey])
     }
 }

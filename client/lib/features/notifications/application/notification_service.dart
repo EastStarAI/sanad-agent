@@ -309,10 +309,6 @@ class NotificationService {
       offersApprovalActions: payload.kind.supportsApprovalActions,
       threadId: payload.sessionId,
       androidChannelId: MobileNotificationCatalog.channelIdFor(payload),
-      androidTag: NotificationCollapseKey.androidTag(
-        sessionId: payload.sessionId,
-        kind: payload.kind,
-      ),
       iosCategoryId: MobileNotificationCatalog.categoryIdFor(payload),
     );
     try {

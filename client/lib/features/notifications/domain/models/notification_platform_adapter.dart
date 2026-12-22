@@ -33,7 +33,6 @@ class NotificationPresentationRequest extends Equatable {
     this.openActionLabel,
     this.threadId,
     this.androidChannelId,
-    this.androidTag,
     this.iosCategoryId,
   });
 
@@ -70,10 +69,6 @@ class NotificationPresentationRequest extends Equatable {
   /// The Android channel to post on, owned by the Client.
   final String? androidChannelId;
 
-  /// The Android tray tag (`<session_id>:<kind>`) shared with FCM so a socket
-  /// copy and an OS-painted FCM copy replace the same tray entry at id `0`.
-  final String? androidTag;
-
   /// The iOS category that fixes the buttons for this notification.
   final String? iosCategoryId;
 
@@ -89,7 +84,6 @@ class NotificationPresentationRequest extends Equatable {
         openActionLabel,
         threadId,
         androidChannelId,
-        androidTag,
         iosCategoryId,
       ];
 }

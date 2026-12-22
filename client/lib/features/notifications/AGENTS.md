@@ -73,10 +73,16 @@ This contract applies to `client/lib/features/notifications/`.
   `event_id` dedupe against the socket copy apply unchanged), and an interaction
   requires an authenticated session and goes through the existing action router.
   A terminated Client renders from the payload alone and answers nothing until
-  the replayed ask state arrives. On Android, launcher intents pass only
-  `sanad_envelope` with `action_id = "open"` (ignored when Firebase is
-  unconfigured), and `NotificationSessionOpener.openSession` refuses sessions
-  absent from the signed-in account's cached devices.
+  the replayed ask state arrives. On Android, launcher intents strip
+  `flutter_local_notifications` action/extras when `sanad_envelope` is present
+  (keeping local-only intents unchanged), pass only `sanad_envelope` with
+  `action_id = "open"` (ignored when Firebase is unconfigured), hold unhandled
+  taps in a bounded in-process FIFO until the active engine acknowledges each
+  `tap_id` after handling, wait on `GatewayConnectionCubit` bootstrap readiness,
+  and verify session membership strictly against the registered origin device
+  (refreshing via `ConversationRepository.refreshSessions` on a cache miss and
+  rechecking account/session generation and expiry). Legacy local, iOS, desktop,
+  and web paths keep `NotificationSessionOpener` unchanged.
 
 ## Presentation and Platform
 - `NotificationPlatformAdapter` is the only platform boundary. The native
@@ -86,9 +92,9 @@ This contract applies to `client/lib/features/notifications/`.
   transport.
 - Android channel importance is fixed at creation, so the adapter creates every
   channel at high importance at initialization and never recreates one lower.
-  Android posts and cancels tagged notifications with `id = 0` and
-  `tag = "<session_id>:<kind>"` so a socket copy and an FCM-painted copy with
-  the matching `android.notification.tag` replace one tray entry.
+  Android posts and cancels local notifications by their numeric `request.id`
+  without a tray tag or shared id `0`, because `flutter_local_notifications`
+  keys tap/action `PendingIntent`s by numeric id.
 - iOS fixes a notification's buttons in the registered category, so the categories
   are registered at initialization with the payload contract's action set.
 - The iOS foreground hook is a notification-center delegate that answers per

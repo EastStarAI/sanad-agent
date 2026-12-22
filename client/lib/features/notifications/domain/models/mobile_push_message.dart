@@ -55,11 +55,20 @@ class MobilePushMessage extends Equatable {
   /// The action the user pressed, when this message reports an interaction.
   static const String actionKey = 'action_id';
 
+  /// Monotonic id assigned by the Android push bridge for FIFO acknowledgement.
+  static const String tapIdKey = 'tap_id';
+
   final Map<String, String> data;
 
   /// The action the user pressed, or `null` for a display message.
   String? get actionId {
     final value = data[actionKey]?.trim();
+    return value == null || value.isEmpty ? null : value;
+  }
+
+  /// The bridge-assigned interaction id used for acknowledgement, or `null`.
+  String? get tapId {
+    final value = data[tapIdKey]?.trim();
     return value == null || value.isEmpty ? null : value;
   }
 

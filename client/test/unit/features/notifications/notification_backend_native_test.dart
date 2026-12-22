@@ -1,12 +1,17 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart' show TargetPlatform, debugDefaultTargetPlatformOverride;
-import 'package:flutter/services.dart' show MethodChannel;
+import 'package:flutter/services.dart' show MethodCall, MethodChannel;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/features/notifications/application/notification_action_router.dart';
+import 'package:sanad_client/features/notifications/application/notification_service.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_action.dart';
+import 'package:sanad_client/features/notifications/domain/models/notification_copy.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_permission_status.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_platform_adapter.dart';
+import 'package:sanad_client/features/notifications/domain/models/notification_preferences.dart';
+import 'package:sanad_client/features/notifications/domain/models/notification_presence.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_urgency.dart';
 import 'package:sanad_client/features/notifications/infrastructure/darwin_action_categories.dart';
 import 'package:sanad_client/features/notifications/infrastructure/notification_backend_native.dart';
@@ -226,21 +231,118 @@ void main() {
       );
     });
 
-    test('android details carry the shared tag paired with FCM notification id 0', () {
-      const tagged = NotificationPresentationRequest(
-        id: 42,
-        title: 'Approve?',
-        body: 'shell wants to run ls',
-        urgency: NotificationUrgency.high,
-        payload: '{}',
-        androidChannelId: 'sanad_permission_request_high',
-        androidTag: 's1:permission_request',
-      );
+    test('two concurrent Android local asks keep distinct numeric ids and cancel by numeric id', () async {
+      const pluginChannel = MethodChannel('dexterous.com/flutter/local_notifications');
+      final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <MethodCall>[];
+      final openedSessions = <String>[];
+      final now = DateTime.utc(2026, 1, 1, 12);
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      AndroidFlutterLocalNotificationsPlugin.registerWith();
+      messenger.setMockMethodCallHandler(pluginChannel, (call) async {
+        calls.add(call);
+        if (call.method == 'initialize') return true;
+        return null;
+      });
+      try {
+        final adapter = FlutterLocalNotificationsAdapter();
+        final router = NotificationActionRouter(
+          readPendingAsk: (_) => null,
+          openSession: (payload) async => openedSessions.add(payload.sessionId),
+          respondToAsk: (_, __, ___) async {},
+          clock: () => now,
+        );
+        final service = NotificationService(
+          adapter: adapter,
+          eventStreams: const <Stream<Map<String, dynamic>>>[],
+          copyResolver: (_) => const NotificationCopy(
+            title: 'Approve',
+            body: 'Body',
+            actionLabels: <NotificationActionIntent, String>{},
+          ),
+          readPreferences: () => const NotificationPreferences(),
+          readPermission: () => NotificationPermissionStatus.granted,
+          readPresence: () => NotificationPresence.none,
+          actionRouter: router,
+          clock: () => now,
+        );
+        await service.start();
 
-      final details = FlutterLocalNotificationsAdapter.androidDetailsFor(tagged);
+        Map<String, dynamic> askEvent(String eventId, String sessionId) => <String, dynamic>{
+              'event': 'notification.dispatch',
+              'event_id': eventId,
+              'session_id': sessionId,
+              'payload': <String, dynamic>{
+                'kind': 'permission_request',
+                'urgency': 'high',
+                'title': 'Approve $sessionId',
+                'body': 'shell wants to run ls',
+                'deep_link': <String, dynamic>{'session_id': sessionId, 'request_id': 'r-$sessionId'},
+                'expires_at': now.add(const Duration(minutes: 5)).toIso8601String(),
+              },
+            };
 
-      expect(details.tag, 's1:permission_request');
-      expect(FlutterLocalNotificationsAdapter.androidTaggedNotificationId, 0);
+        await service.handleEvent(askEvent('evt-old', 's-old'));
+        await service.handleEvent(askEvent('evt-new', 's-new'));
+
+        final shows = calls.where((call) => call.method == 'show').toList();
+        expect(shows, hasLength(2));
+        final first = Map<String, Object?>.from(shows[0].arguments as Map);
+        final second = Map<String, Object?>.from(shows[1].arguments as Map);
+        final olderId = first['id'] as int;
+        final newerId = second['id'] as int;
+        expect(olderId, isNot(equals(newerId)));
+        expect(olderId, isNot(0));
+        expect(newerId, isNot(0));
+        expect(
+          Map<String, Object?>.from(first['platformSpecifics'] as Map)['tag'],
+          isNull,
+        );
+        expect(
+          Map<String, Object?>.from(second['platformSpecifics'] as Map)['tag'],
+          isNull,
+        );
+
+        // Tapping older opens older; tapping newer opens newer.
+        for (final entry in <Map<String, Object?>>[first, second]) {
+          final encoded = pluginChannel.codec.encodeMethodCall(
+            MethodCall('didReceiveNotificationResponse', <String, Object?>{
+              'notificationResponseType': 0,
+              'id': entry['id'],
+              'payload': entry['payload'],
+            }),
+          );
+          await messenger.handlePlatformMessage(pluginChannel.name, encoded, (_) {});
+        }
+        await Future<void>.delayed(Duration.zero);
+        expect(openedSessions, <String>['s-old', 's-new']);
+
+        // Withdrawing the older ask cancels only its numeric id and leaves the newer banner.
+        await service.handleEvent(<String, dynamic>{
+          'event': 'notification.withdraw',
+          'event_id': 'evt-withdraw-old',
+          'session_id': 's-old',
+          'payload': <String, dynamic>{
+            'notification': <String, dynamic>{
+              'instruction': 'withdraw',
+              'event_id': 'evt-old',
+              'kind': 'permission_request',
+              'reason': 'resolved',
+            },
+          },
+        });
+        final cancels = calls.where((call) => call.method == 'cancel').toList();
+        expect(cancels, hasLength(1));
+        final cancelArgs = Map<String, Object?>.from(cancels.single.arguments as Map);
+        expect(cancelArgs['id'], olderId);
+        expect(cancelArgs['tag'], isNull);
+
+        await service.dispose();
+        await adapter.dispose();
+      } finally {
+        messenger.setMockMethodCallHandler(pluginChannel, null);
+        debugDefaultTargetPlatformOverride = null;
+      }
     });
   });
 

@@ -133,6 +133,46 @@ class MethodChannelMobilePushTransport implements MobilePushTransport {
   }
 
   @override
+  Future<List<MobilePushMessage>> takePendingInteractions() async {
+    if (!isSupported) return const <MobilePushMessage>[];
+    try {
+      final raw = await _methods.invokeMethod<Object?>('takePendingInteractions');
+      if (raw is! List) return const <MobilePushMessage>[];
+      final messages = <MobilePushMessage>[];
+      for (final entry in raw) {
+        final message = MobilePushMessage.decode(entry);
+        if (message == null || message.payload == null) {
+          _logger.fine('dropped an unreadable pending push interaction');
+          continue;
+        }
+        messages.add(message);
+      }
+      return messages;
+    } on MissingPluginException {
+      // iOS keeps its single-message launch contract without touching AppDelegate.
+      final initial = await takeInitialMessage();
+      return initial == null ? const <MobilePushMessage>[] : <MobilePushMessage>[initial];
+    } on PlatformException catch (error) {
+      _logger.info('pending mobile push interactions unavailable: ${error.code}');
+      return const <MobilePushMessage>[];
+    }
+  }
+
+  @override
+  Future<void> ackInteraction(String tapId) async {
+    if (!isSupported || tapId.trim().isEmpty) return;
+    try {
+      await _methods.invokeMethod<void>('ackInteraction', <String, Object?>{
+        MobilePushMessage.tapIdKey: tapId,
+      });
+    } on MissingPluginException {
+      // Platforms without FIFO acknowledgement keep the single-shot launch path.
+    } on PlatformException catch (error) {
+      _logger.fine('could not acknowledge push interaction: ${error.code}');
+    }
+  }
+
+  @override
   Future<MobilePushToken?> currentToken() => _tokenFrom('currentToken');
 
   @override

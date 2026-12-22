@@ -16,9 +16,12 @@ import io.flutter.plugin.common.MethodChannel
  * Pure-Kotlin state and engine-binding rules for [SanadPushBridge].
  *
  * Kept free of Android framework types so cold, warm, recreated (normal and
- * overlapping), and forged-intent guards are covered directly by JVM tests.
+ * overlapping), FIFO acknowledgement, and mixed-intent guards are covered
+ * directly by JVM tests.
  */
-internal class SanadPushBridgeCore<Engine : Any, Sink : Any> {
+internal class SanadPushBridgeCore<Engine : Any, Sink : Any>(
+    private val maxPendingTaps: Int = defaultMaxPendingTaps,
+) {
     class Binding<Engine : Any, Sink : Any>(
         val engine: Engine,
         val unbind: () -> Unit,
@@ -28,7 +31,8 @@ internal class SanadPushBridgeCore<Engine : Any, Sink : Any> {
 
     private var activeBinding: Binding<Engine, Sink>? = null
     private var deviceToken: String? = null
-    private var pendingLaunch: Map<String, String>? = null
+    private var nextTapId: Long = 1L
+    private val pendingTaps = ArrayDeque<Map<String, String>>()
     private val pendingMessages = mutableListOf<Map<String, String>>()
 
     fun attach(engine: Engine, unbind: () -> Unit): Binding<Engine, Sink>? {
@@ -70,10 +74,22 @@ internal class SanadPushBridgeCore<Engine : Any, Sink : Any> {
 
     fun currentToken(): String = deviceToken ?: ""
 
-    fun takeInitialMessage(): Map<String, String>? {
-        val launch = pendingLaunch
-        pendingLaunch = null
-        return launch
+    /** Non-destructive peek for callers that only query the first pending tap. */
+    fun peekInitialMessage(binding: Binding<Engine, Sink>): Map<String, String>? {
+        if (binding !== activeBinding) return null
+        return pendingTaps.firstOrNull()
+    }
+
+    /** Returns unhandled taps in FIFO order without removing them until acknowledged. */
+    fun takePendingInteractions(binding: Binding<Engine, Sink>): List<Map<String, String>>? {
+        if (binding !== activeBinding) return null
+        return pendingTaps.toList()
+    }
+
+    /** Acknowledges [tapId] only when called by the active engine binding. */
+    fun ackInteraction(binding: Binding<Engine, Sink>, tapId: String): Boolean {
+        if (binding !== activeBinding || tapId.isBlank()) return false
+        return pendingTaps.removeAll { it[tapIdKey] == tapId }
     }
 
     fun recordToken(token: String, provider: String = "fcm"): Map<String, String> {
@@ -102,22 +118,52 @@ internal class SanadPushBridgeCore<Engine : Any, Sink : Any> {
     }
 
     /**
-     * Builds an interaction message, holding it for `takeInitialMessage` when no
-     * listener is attached so a launch tap is delivered once and never queued.
+     * Records an interaction in the bounded FIFO and returns the active sink
+     * for immediate delivery when one is listening. The tap stays queued until
+     * the active engine acknowledges its generated [tapIdKey].
      */
-    fun buildInteraction(data: Map<String, String>, actionId: String): Map<String, String> =
-        data + mapOf("type" to "interaction", "action_id" to actionId)
-
-    fun activeSinkOrHoldLaunch(message: Map<String, String>): Sink? {
-        val sink = activeBinding?.sink
-        if (sink == null) {
-            pendingLaunch = message
-            return null
+    fun enqueueInteraction(
+        data: Map<String, String>,
+        actionId: String,
+    ): Pair<Map<String, String>, Sink?> {
+        val tapId = "tap-${nextTapId++}"
+        val message = data + mapOf(
+            "type" to "interaction",
+            "action_id" to actionId,
+            tapIdKey to tapId,
+        )
+        while (pendingTaps.size >= maxPendingTaps && pendingTaps.isNotEmpty()) {
+            pendingTaps.removeFirst()
         }
-        return sink
+        pendingTaps.addLast(message)
+        return message to activeBinding?.sink
     }
 
     companion object {
+        const val tapIdKey = "tap_id"
+        private const val defaultMaxPendingTaps = 16
+
+        val pluginNotificationActions = setOf(
+            "SELECT_NOTIFICATION",
+            "SELECT_FOREGROUND_NOTIFICATION",
+        )
+
+        val pluginNotificationExtras = setOf(
+            "payload",
+            "actionId",
+            "notificationId",
+            "notificationTag",
+            "cancelNotification",
+            "input",
+            "notificationResponseType",
+        )
+
+        fun sanitizeActionForPlugin(hasEnvelopeExtra: Boolean, action: String?): String? =
+            if (hasEnvelopeExtra && action in pluginNotificationActions) null else action
+
+        fun extrasToRemoveForPlugin(hasEnvelopeExtra: Boolean): Set<String> =
+            if (hasEnvelopeExtra) pluginNotificationExtras else emptySet()
+
         /**
          * Accepts a launcher tap intent only when Firebase is configured, the
          * intent has not been handled, and it carries a non-blank `sanad_envelope`.
@@ -140,7 +186,7 @@ internal class SanadPushBridgeCore<Engine : Any, Sink : Any> {
  * The Dart side owns every notification rule; this class only moves bytes between
  * Firebase Cloud Messaging and the current Flutter engine, and holds the two
  * facts the engine needs before Dart can be involved: the device token and the
- * message that launched the process.
+ * unacknowledged notification taps queued in process.
  *
  * `client/android/app/google-services.json` is supplied outside Git. When it is
  * absent, Firebase never initializes a default [FirebaseApp], this bridge answers
@@ -169,6 +215,21 @@ class SanadPushBridge private constructor(private val appContext: Context) {
         /** Unbinds [engine] when it is still the active engine, preserving process state. */
         fun detach(engine: FlutterEngine) {
             instance?.unbindEngine(engine)
+        }
+
+        /**
+         * Strips `flutter_local_notifications` action and extras from any intent
+         * carrying [envelopeExtraKey] before Android dispatches it to plugins.
+         * Local-only intents without [envelopeExtraKey] are returned untouched.
+         */
+        fun sanitizeForPlugin(intent: Intent): Intent {
+            val hasEnvelope = intent.hasExtra(envelopeExtraKey)
+            if (!hasEnvelope) return intent
+            intent.action = SanadPushBridgeCore.sanitizeActionForPlugin(true, intent.action)
+            for (key in SanadPushBridgeCore.extrasToRemoveForPlugin(true)) {
+                intent.removeExtra(key)
+            }
+            return intent
         }
 
         /**
@@ -210,17 +271,16 @@ class SanadPushBridge private constructor(private val appContext: Context) {
         }
 
         /**
-         * Publishes an interaction with a notification the system presented,
-         * including one that started the process.
-         *
-         * A launch interaction is held for `takeInitialMessage` and never also
-         * queued on the event stream: delivering it twice would authorize the
-         * same decision twice.
+         * Enqueues an interaction in the bounded FIFO and delivers it to the
+         * active listener when attached. The entry stays queued until the active
+         * engine acknowledges its `tap_id`.
          */
         fun onInteraction(data: Map<String, String>, actionId: String) {
             val bridge = instance ?: return
-            val message = bridge.locked { core.buildInteraction(data, actionId) }
-            bridge.emitInteraction(message)
+            val (message, sink) = bridge.locked { core.enqueueInteraction(data, actionId) }
+            if (sink != null) {
+                bridge.mainHandler.post { sink.success(message) }
+            }
         }
     }
 
@@ -243,7 +303,7 @@ class SanadPushBridge private constructor(private val appContext: Context) {
             }
         } ?: return
 
-        methodChannel.setMethodCallHandler { call, result -> handleMethodCall(call, result) }
+        methodChannel.setMethodCallHandler { call, result -> handleMethodCall(binding, call, result) }
         eventChannel.setStreamHandler(object : EventChannel.StreamHandler {
             override fun onListen(arguments: Any?, eventSink: EventChannel.EventSink?) {
                 val pending = locked { core.onListen(binding, eventSink) } ?: return
@@ -262,7 +322,11 @@ class SanadPushBridge private constructor(private val appContext: Context) {
         locked { core.detach(engine) }
     }
 
-    private fun handleMethodCall(call: MethodCall, result: MethodChannel.Result) {
+    private fun handleMethodCall(
+        binding: SanadPushBridgeCore.Binding<FlutterEngine, EventChannel.EventSink>,
+        call: MethodCall,
+        result: MethodChannel.Result,
+    ) {
         when (call.method) {
             "currentToken" -> result.success(
                 mapOf(
@@ -290,7 +354,16 @@ class SanadPushBridge private constructor(private val appContext: Context) {
                 result.success(null)
             }
 
-            "takeInitialMessage" -> result.success(locked { core.takeInitialMessage() })
+            "takeInitialMessage" -> result.success(locked { core.peekInitialMessage(binding) })
+
+            "takePendingInteractions" -> result.success(
+                locked { core.takePendingInteractions(binding) } ?: emptyList<Map<String, String>>()
+            )
+
+            "ackInteraction" -> {
+                val tapId = call.argument<String>(SanadPushBridgeCore.tapIdKey) ?: ""
+                result.success(locked { core.ackInteraction(binding, tapId) })
+            }
 
             "setVisibleSession" -> {
                 // Android decides foreground presentation in Dart; the mirror is
@@ -305,13 +378,6 @@ class SanadPushBridge private constructor(private val appContext: Context) {
     private fun emitMessage(message: Map<String, String>) {
         mainHandler.post {
             val sink = locked { core.activeSinkOrQueue(message) } ?: return@post
-            sink.success(message)
-        }
-    }
-
-    private fun emitInteraction(message: Map<String, String>) {
-        mainHandler.post {
-            val sink = locked { core.activeSinkOrHoldLaunch(message) } ?: return@post
             sink.success(message)
         }
     }

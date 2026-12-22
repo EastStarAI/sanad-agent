@@ -232,38 +232,47 @@ command; no new authorization path exists for mobile.
 
 - The Android bridge (`SanadPushBridge`) binds and unbinds its channels with
   each Flutter engine (`attach` in `configureFlutterEngine`, `detach` in
-  `cleanUpFlutterEngine`), preserving process-level token and pending launch
-  state across activity recreation while ignoring stale detach/cancel calls from
-  superseded engines. `SanadFirebaseMessagingService` forwards `onNewToken` and
-  `onMessageReceived` (copying `notification.title` and `notification.body` into
-  `data` for foreground parsing). Background and terminated notification taps
-  arrive as `MainActivity` intent extras and are forwarded through
+  `cleanUpFlutterEngine`), preserving process-level token state and a bounded
+  in-process FIFO of unacknowledged taps across activity recreation while
+  ignoring stale detach, cancel, drain, and `ackInteraction` calls from
+  superseded engines. `MobilePushService.start()` subscribes to the event
+  streams before draining `takePendingInteractions()` and acknowledges each
+  `tap_id` only after handling completes while active.
+  `SanadFirebaseMessagingService` forwards `onNewToken` and `onMessageReceived`
+  (copying `notification.title` and `notification.body` into `data` for
+  foreground parsing). Background and terminated notification taps arrive as
+  `MainActivity` intent extras and are forwarded through
   `SanadPushBridge.handleIntent` (`onNewIntent` and `configureFlutterEngine`)
   with `action_id = "open"`. When `client/android/app/google-services.json` is
   absent, `FirebaseApp.getApps` stays empty, `ensureRegistration` does nothing,
   `handleIntent` ignores push intents, and `currentToken` answers empty so the
   Client reports no registered device instead of pretending.
-- **Android tray deduplication:** On Android, socket/local presentations pass
-  `tag = "<session_id>:<kind>"` (matching the §7.7 wire `collapse_key` format)
-  and notification `id = 0` (matching FCM `CommonNotificationBuilder`'s fixed id
-  `0`), so an FCM OS-painted copy with the same `android.notification.tag`
-  replaces the same tray entry instead of stacking a second one. When the relay
-  omits `android.notification.tag`, FCM generates
-  `"FCM-Notification:<uptimeMillis>"` and two entries can still appear; if the
-  app was terminated and receives `notification.withdraw` after restart before
-  any local `show()` in that process, `cancel(int)` does not know the tag yet.
-- **Forged Android intent limit:** There is no private tap activity;
+- **Android local notification identity:** Local notifications on Android use
+  their numeric `request.id` for both `show` and `cancel` (no tray tag or id
+  `0`), because `flutter_local_notifications` keys tap and action
+  `PendingIntent`s by numeric id rather than tray tag; `(tag, 0)` can retarget
+  a different session. Local withdrawal keeps the existing event-ID guard.
+  Reconciling active notifications across restart and provider-only tray
+  removal remain tracked follow-ups; keeping the socket path may show an
+  occasional second tray entry.
+- **Forged Android intent limit:** There is no private tap activity for FCM;
   `MainActivity` is exported as the launcher, so another app can send a forged
-  intent carrying `sanad_envelope`. The bridge ignores intents when Firebase is
-  unconfigured, forwards only `sanad_envelope` (dropping `title`, `body`, and
-  other extras), and hardcodes `action_id = "open"`. On the Dart side,
-  `MobilePushService` drops interactions while signed out,
-  `NotificationActionRouter` only navigates on `"open"` (never answering a
-  permission/question and never displaying intent text), and
-  `NotificationSessionOpener.openSession` refuses any `session_id` not present
-  in the signed-in account's cached device sessions. A forged intent can
-  therefore only open an existing session of the signed-in account — the same
-  action a user can perform by hand.
+  intent carrying `sanad_envelope`. Before dispatching to plugins (cold in
+  `onCreate`/`configureFlutterEngine` and warm in `onNewIntent`),
+  `MainActivity` strips `flutter_local_notifications` action names and extras
+  from any intent carrying `sanad_envelope`, leaving local-only intents
+  untouched. The bridge ignores intents when Firebase is unconfigured, forwards
+  only `sanad_envelope` (dropping `title`, `body`, and other extras), and
+  hardcodes `action_id = "open"`. On Android push, `MobilePushService` waits on
+  `GatewayConnectionCubit.waitForAuthenticatedBootstrap()`, drops taps while
+  signed out or after an account switch, checks session membership strictly
+  against the registered origin device (reusing
+  `ConversationRepository.refreshSessions` on a cache miss and never guessing
+  the active device), and rechecks account/session generation and expiry before
+  navigation. Legacy local, iOS, desktop, and web paths continue using
+  `NotificationSessionOpener` unchanged. Moving legacy local notification
+  decisions onto a private app-owned `PendingIntent` target is tracked as a
+  security follow-up.
 - **Early token & sign-out status:** An `onNewToken` callback fired before the
   first bridge attach is dropped (`SanadPushBridge.kt`) and recovered by the
   SDK token fetch inside `ensureRegistration` at sign-in. Sign-out and terminal
@@ -276,13 +285,10 @@ command; no new authorization path exists for mobile.
 
 Neither FCM nor APNs currently carries the required unmodified `sanad_envelope`
 JSON string. The relay puts flat routing keys in FCM `data` but nests them under
-`sanad` for APNs, so APNs also lacks the required top-level `session_id`. FCM's
-native `notification.channel_id` is sourced from `android_channel`, not the
-canonical instruction's `platform_hints.android_channel_id`, and the relay must
-also set `android.notification.tag` to `<session_id>:<kind>` so FCM and local
-presentations share `(tag, 0)`. Provider TTL and flat `action_<name>` labels are
-not substitutes for preserving the canonical `expires_at` and `actions` in the
-envelope. §7.11 does not require a separate `device_id` provider key; preserve
+`sanad` for APNs, so APNs also lacks the required top-level `session_id`. FCM's native `notification.channel_id` is sourced from `android_channel`, not the
+canonical instruction's `platform_hints.android_channel_id`. Provider TTL and flat
+`action_<name>` labels are not substitutes for preserving the canonical
+`expires_at` and `actions` in the envelope. §7.11 does not require a separate `device_id` provider key; preserve
 it when the event contains it. If routing cannot resolve a session without it,
 require the originating canonical `device_id` in the envelope for
 session-targeted pushes. The Client no longer falls back to flat FCM routing
