@@ -34,8 +34,9 @@ Owner decisions (closed, 2026-12-22):
 
 1. Write boundaries in `SqliteTransaction` (`run`, `runVoid`, `joinOrRun` in
    autocommit) take the lock at `BEGIN IMMEDIATE` and retry a busy/locked
-   `BEGIN` with the existing policy (3 retries, 50/100/200 ms, one warning per
-   retry). Only the `BEGIN` is retried: a caller's action never runs twice.
+   `BEGIN` with the existing policy, one warning per retry (retry count
+   superseded: one retry here, see the rework section; three retries stay the
+   outer `AgentStateDatabase` policy). Only the `BEGIN` is retried: a caller's action never runs twice.
    `readSnapshot` stays deferred and is never retried.
 2. The policy exists once: `AgentStateDatabase` uses the same implementation.
    Its present behaviour (retrying the whole transaction closure) is kept so
@@ -55,9 +56,10 @@ failed-turn files and their contracts (card 63,
 
 ### Rework after review round 1
 
-Decision 3 is superseded by the owner's rework decision (2026-12-22):
+The retry count in decision 1 and all of decision 3 are superseded by the owner's rework decision (2026-12-22):
 
-- Rework 2 (supersedes the 8 s attempt cap): **no timeout is ever changed**.
+- Rework 2 (supersedes the 8 s attempt cap): **the write boundary never
+  changes a timeout** (connection initialization still sets it).
   The raw write boundary bounds itself by retrying the `BEGIN` once through
   the existing policy object with a smaller retry count: two native waits at
   the connection's 5 s timeout plus one 50 ms delay, a measured 10.6 s, below
@@ -188,5 +190,10 @@ Decision 3 is superseded by the owner's rework decision (2026-12-22):
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---|---|---|---|
+| study | subq-savant-1.4-free | 32.9 | 0 | - | cause and layers |
+| writer | subq-savant-1.4-free | 60.3 | 12.5 | rework round | 3 attempts |
+| reviewer r1 | gpt-6.2-sol | 5.8 | 0 | - | REQUEST-CHANGES |
+| reviewer r2 | gpt-6.2-sol | 5.1 | 11.7 | rework round | REQUEST-CHANGES with a `review:` repair |
+| reviewer r3 | gpt-6.2-sol | 2.0 | 13.9 | rework round | APPROVE |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 180m vs 108.6m wall; lines 480 vs 930; weight 5 vs -; review rounds 3
