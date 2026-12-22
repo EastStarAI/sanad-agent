@@ -213,12 +213,13 @@ void main() {
         'find-skills',
         'agent-browser',
         'sanad-orchestrator',
+        'sanad-planner',
         'sanad-delegate',
         'delegate-task-supervisor',
         'sanad-setup',
       ]),
     );
-    expect(bundledSkills, hasLength(7));
+    expect(bundledSkills, hasLength(8));
     for (final skill in bundledSkills) {
       expect(skill.files.any((file) => file.path == 'SKILL.md'), isTrue);
       expect(

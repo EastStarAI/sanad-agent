@@ -356,11 +356,16 @@ class RuntimeRecoveryService {
 
   /// Begins (or replaces) a cancellation token for [sessionId]. The previous
   /// one, if any, is left untouched — only the latest is tracked.
+  ///
+  /// Once a waiter observes an aborted token, the retired completer must not
+  /// satisfy a later retry wait for the same run; replacing completed tokens
+  /// gives the next failure wait its own live cancellation signal.
   void _ensureCancelToken(String sessionId, {String? runId}) {
-    _cancelTokens.putIfAbsent(
-      _runKey(sessionId, runId),
-      () => Completer<void>(),
-    );
+    final key = _runKey(sessionId, runId);
+    final existing = _cancelTokens[key];
+    if (existing == null || existing.isCompleted) {
+      _cancelTokens[key] = Completer<void>();
+    }
   }
 
   /// Called by [RateLimitedLLMAdapter] right before blocking on a rate-limit
@@ -542,17 +547,14 @@ class RuntimeRecoveryService {
         forceBlocked && baseStatus == RuntimeNoticeStatus.waiting;
     final effectiveStatus = waitingForAutomaticRetry
         ? RuntimeNoticeStatus.waiting
-        : (forceBlockedWaiting
-              ? RuntimeNoticeStatus.blocked
-              : baseStatus);
+        : (forceBlockedWaiting ? RuntimeNoticeStatus.blocked : baseStatus);
     final effectiveSeverity = waitingForAutomaticRetry
         ? RuntimeNoticeSeverity.warning
         : (forceBlockedWaiting
               ? RuntimeNoticeSeverity.error
               : effectiveDecision.severity);
     final List<RuntimeNoticeAction> baseActions;
-    if (waitingForAutomaticRetry &&
-        baseStatus == RuntimeNoticeStatus.blocked) {
+    if (waitingForAutomaticRetry && baseStatus == RuntimeNoticeStatus.blocked) {
       // The next attempt is already scheduled, so the actionable choices are
       // Stop and Change Provider: a manual Retry would target a request that is
       // about to run again on its own.

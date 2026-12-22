@@ -42,6 +42,7 @@ import {
   writeJsonAtomic,
 } from './supervisor-core.mjs';
 import { identityCommand } from './supervisor-registry.mjs';
+import { assertSupervisorSeatFree, recordSupervisorSeat } from './supervisor-seat.mjs';
 import { codeIdentity } from './supervisor-provenance.mjs';
 import { validateSpec } from './supervisor-spec.mjs';
 import {
@@ -101,7 +102,7 @@ Usage:
   supervisor.mjs set-concurrency --run <dir> --max <n> [--json]
   supervisor.mjs close --run <dir> [--abort-queued] [--wait] [--json]
   supervisor.mjs status (--run <dir> [--run <dir> ...]) [--brief] [--json] [--task <id>]
-  supervisor.mjs watch --run <dir> [--run <dir> ...] --cursor <file> [--once] [--linger-sec <n>] [--timeout-sec <n>] [--all] [--json] [--summary-command <command>] [--size-cap <path>:<bytes> ...]
+  supervisor.mjs watch [--run <dir> ...] --cursor <file> [--once] [--linger-sec <n>] [--timeout-sec <n>] [--all] [--json] [--summary-command <command>] [--size-cap <path>:<bytes> ...] [--external <command|file:path>] [--running-cards <file>]
   supervisor.mjs inspect --run <dir> --task <id>
   supervisor.mjs timeline --run <dir> --task <id> [--follow]
   supervisor.mjs logs --run <dir> --task <id> [--stream stdout|stderr|both] [--tail <n>] [--follow]
@@ -134,6 +135,17 @@ active/max and queued, the condensed output of the optional read-only
 the delegation CLI, the running daemon source checkout, and the supervisor
 code, disk free from one statfs call, and each repeatable
 --size-cap <path>:<bytes> entry.
+
+--external adds one generic external event source: a command that prints one
+event per physical line, or file:<path> for an appended file. The lines are
+merged with the local agent events by the D49 priority order: level 1 at once
+(local action-needed events first, then external lines whose first #<number>
+card is listed in --running-cards), level 2 the other local events (with
+--all), level 3 the remaining external lines, batched until a seat is free or
+local events are quiet and never held past 10 minutes. A source that fails or
+exits is restarted with bounded exponential backoff and one clear notice;
+when it stops, local events keep flowing. A file source resumes from the offset
+recorded in the cursor. In local mode no external source is configured (D42).
 
 \`steer\` relays a mid-turn message to a running task's daemon session without
 stopping it; \`continue\` re-dispatches a finished task as a numbered new attempt
@@ -238,6 +250,7 @@ async function startCommand(options) {
   if (!options.spec || !options['run-dir']) fail('start requires --spec and --run-dir');
   if (!isAbsolute(options['run-dir'])) fail('--run-dir must be absolute');
   const runDir = resolve(options['run-dir']);
+  assertSupervisorSeatFree();
   const paths = runPaths(runDir);
   mkdirSync(runDir, { recursive: true });
   mkdirSync(paths.requests, { recursive: true });
@@ -332,6 +345,7 @@ async function startCommand(options) {
       const brokerPath = writeWindowsWorkerBroker(runDir, paths, maxConcurrency, queuedStallMs, progressStallMs, autoRetry, follow, closeWhenIdle, cancelForceKillMs);
       launchThroughWindowsExplorer(brokerPath);
       const running = waitForWindowsWorkerHandshake(paths);
+      recordSupervisorSeat(running.supervisorPid, runDir);
       const verification = await observeLaunch(runDir, tasks.map((task) => task.id), { verifyMs });
       process.stdout.write(`${JSON.stringify({
         runDir,
@@ -374,6 +388,7 @@ async function startCommand(options) {
   });
   closeSync(logFd);
   child.unref();
+  recordSupervisorSeat(child.pid, runDir);
   // A launch is only reported after it is observed: every submitted task must
   // be running, honestly queued behind busy slots, or visibly failed.
   const verification = await observeLaunch(runDir, tasks.map((task) => task.id), { verifyMs });

@@ -962,6 +962,82 @@ void main() {
     );
   });
 
+  testWidgets('manual scroll persistence stays scoped to the presented session', (tester) async {
+    final sessionOne = [
+      for (var i = 0; i < 40; i += 1)
+        _event(
+          'session-one-$i',
+          EventKind.finalAnswer,
+          _lines(4),
+          eventId: 'history:session-one:${i + 1}:final_answer:0',
+        ),
+    ];
+    final sessionTwo = [
+      for (var i = 0; i < 40; i += 1)
+        _event(
+          'session-two-$i',
+          EventKind.finalAnswer,
+          _lines(4),
+          eventId: 'history:session-two:${i + 1}:final_answer:0',
+        ),
+    ];
+    final anchors = <String, String>{
+      'session-one': 'history:session-one:21:final_answer:0',
+      'session-two': 'history:session-two:11:final_answer:0',
+    };
+    final persisted = <String>[];
+    final selected = ValueNotifier<(String, List<CanonicalEvent>)>(
+      ('session-one', sessionOne),
+    );
+
+    await pumpTestApp(
+      tester,
+      agentCubit: agentCubit,
+      sessionCubit: sessionCubit,
+      sessionMessagesCubit: sessionMessagesCubit,
+      capabilities: capabilities,
+      child: SizedBox(
+        width: 800,
+        height: 600,
+        child: ValueListenableBuilder<(String, List<CanonicalEvent>)>(
+          valueListenable: selected,
+          builder: (_, fixture, _) => BrainActivityView(
+            messagesStream: null,
+            initialMessages: fixture.$2,
+            onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {},
+            sessionId: fixture.$1,
+            initialViewportAnchorEventId: anchors[fixture.$1],
+            onViewportAnchorChanged: (eventId) {
+              persisted.add('${fixture.$1}:$eventId');
+              anchors[fixture.$1] = eventId;
+            },
+            visualState: ConversationVisualState.activeSession,
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    await tester.pump();
+
+    final listFinder = find.byKey(const Key('chat_messages_list'));
+    final gesture = await tester.startGesture(tester.getCenter(listFinder));
+    await gesture.moveBy(const Offset(0, 80));
+    await tester.pump();
+    await gesture.moveBy(const Offset(0, 80));
+    await tester.pump();
+    await gesture.up();
+
+    // A session swap lands before the queued post-frame persistence callback.
+    selected.value = ('session-two', sessionTwo);
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(persisted.where((entry) => entry.startsWith('session-two:')), isEmpty);
+    expect(anchors['session-two'], 'history:session-two:11:final_answer:0');
+    selected.dispose();
+  });
+
   testWidgets('switching idle sessions restores each saved visible event independently', (tester) async {
     final sessionOne = [
       for (var i = 0; i < 40; i += 1)

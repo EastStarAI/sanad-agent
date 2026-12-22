@@ -9,6 +9,7 @@ This contract applies to `agent/lib/engine/`.
 - Keep capability catalog construction, interface admission, and durable table ownership outside the engine.
 - Every provider request transmits `ToolsRegistry.payloadTools`, the model-facing projection; deferrable connector and plugin tools are reached through the discovery bridges and never become direct payload schemas.
 - `ToolExecutionCoordinator` resolves each model-emitted call through `ToolsRegistry.resolveCall` and executes the resolution's tool and arguments, so a deferred tool name the model emitted on its own crosses the call bridge.
+- Test-only runtime failure probes return `false` for both `RuntimeRecoveryRequired` and `RuntimeTurnFailed`; production execution still lets `RuntimeTurnFailed` propagate to the turn executor so terminal failures close their owned turn.
 
 ## Prompt Assembly
 - `AgentContextAssembler` is the single owner of system-prompt construction.

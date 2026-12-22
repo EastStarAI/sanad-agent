@@ -275,6 +275,7 @@ export function publicTask(task, runDir, initialStatus = 'queued') {
     signal: null,
     resultPath: derived.resultPath,
     timelinePath: derived.timelinePath,
+    briefPath: task.briefPath ?? null,
     timelineFormat: task.timelineFormat,
     stdoutPath: derived.stdoutPath,
     stderrPath: derived.stderrPath,
@@ -339,6 +340,12 @@ export function readResultDigest(resultPath) {
     headSha: pick('head_sha', 'headSha', 'sha'),
     prUrl: pick('pr_url', 'prUrl', 'pull_request_url'),
     summary,
+    // The route the turn actually ran on: the adapter label, the precise
+    // provider instance, and the model. A continued session keeps its stored
+    // route, so a differing result here is the only local evidence of a switch.
+    provider: pick('provider', 'provider_name'),
+    providerInstanceId: pick('provider_instance_id', 'providerInstanceId'),
+    model: pick('model', 'model_name'),
     // The attempt window is what tells a result of *this* task from a later
     // attempt that reused the same `--out-dir`.
     startedAt: pick('started_at', 'startedAt'),
@@ -351,6 +358,44 @@ export function readResultDigest(resultPath) {
     cause: pick('cause', 'error_cause', 'block_cause'),
     error: pick('error', 'error_message'),
   };
+}
+
+// The route a result, manifest state, or daemon projection names, normalized to
+// the fields that identify it. The provider instance id is the precise
+// identity; the adapter label is display only. Unknown dimensions are omitted,
+// never present as null, so merging an end into a digest cannot erase a known
+// field.
+export function routeEnd(source) {
+  if (!source || typeof source !== 'object') return null;
+  const text = (...values) => {
+    for (const value of values) {
+      if (typeof value === 'string' && value.trim()) return value.trim();
+    }
+    return null;
+  };
+  const route = {};
+  const provider = text(source.provider, source.providerName, source.provider_name);
+  const providerInstanceId = text(source.providerInstanceId, source.provider_instance_id);
+  const model = text(source.model, source.modelName, source.model_name);
+  if (provider) route.provider = provider;
+  if (providerInstanceId) route.providerInstanceId = providerInstanceId;
+  if (model) route.model = model;
+  return Object.keys(route).length ? route : null;
+}
+
+// Two route ends differ when a dimension both ends name disagrees. The provider
+// is compared by instance id only: an adapter label and an instance id can name
+// the same provider, so a label is never evidence of a switch.
+export function routeChange(fromSource, toSource) {
+  const fromRoute = routeEnd(fromSource);
+  const toRoute = routeEnd(toSource);
+  if (!fromRoute || !toRoute) return null;
+  const changed = [];
+  if (fromRoute.providerInstanceId && toRoute.providerInstanceId
+    && fromRoute.providerInstanceId !== toRoute.providerInstanceId) changed.push('provider');
+  if (fromRoute.model && toRoute.model
+    && fromRoute.model.toLowerCase() !== toRoute.model.toLowerCase()) changed.push('model');
+  return changed.length ? { fromRoute, toRoute, changed } : null;
 }
 
 export function sha256(value) {

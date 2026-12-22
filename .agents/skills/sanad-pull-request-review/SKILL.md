@@ -5,14 +5,16 @@ description: Review a Sanad pull request against its owning Issue, plan, contrac
 
 # Sanad Pull Request Review
 
-Use this skill for evidence-first review. In the delegated Plan97 three-role workflow you are the **independent reviewer**: you run exclusively on the operator's configured reviewer identity — the provider and exact model held in the operator's delegation configuration — and you must never run on the implementer's model for the same change. If that configured identity is unavailable you fail closed, with no substitute provider or model; when the operator has configured no reviewer identity, you run on the implementer identity and state the model-gate gap explicitly in the report. You review the change inside the isolation boundary and never claim an approval you cannot verify.
+Use this skill for evidence-first review. It serves the **reviewer** and **critic** roles (D35) and is not loaded for writer or landing work. As the independent reviewer you run in a separate session with fresh context from the implementer (D51); a different model from the implementer is only a preference, never a requirement, and this skill names no model. If no separate reviewer session can be used, you fail closed with no substitute and state the gap explicitly in the report. The critic role is read-only: it reviews the study or design and reports findings without editing files. You review the change inside the isolation boundary and never claim an approval you cannot verify.
+
+The reviewer role loads every skill whose manifest `roles` record in `agent/external_skills.json` names it — including the least-effort skill `ponytail` and the tracked `graphify` wrapper with its Home upstream guide (recipe in `docs/agent_engine/capability_runtime.md`); the shared load directive and guardrails are in `sanad-orchestrator` §4 "Brief boilerplate".
 
 ## Review Procedure
 
 1. Read the linked Issue, accepted Discussion, or owning task plan and extract acceptance criteria.
 2. Inspect the complete diff against the target branch, including renamed and generated files. Confirm the branch has a common ancestor with `main`.
 3. Read the nearest `AGENTS.md` for every changed area and verify that owning `docs/` pages changed when behavior or design changed.
-4. Review correctness, regressions, error handling, security/privacy, secret exposure, cross-platform behavior, agent/client protocol parity, dependencies, release impact, and rollback.
+4. Review correctness, regressions, error handling, security/privacy, secret exposure, cross-platform behavior, agent/client protocol parity, dependencies, release impact, and rollback; flag a new competing path (asking the user, notifications, storage, and similar) that lacks the task file's written reason.
 5. Verify focused tests and analyzers, then inspect the stable `All required checks pass` result. A skipped affected lane, fork secret access, or hidden failure is blocking. Use the bounded `pr-checks` monitor (`scripts/workflow_guards`) instead of fragile shell parsing for long check waits.
 6. Map paths to protected labels:
    - `.github/`, governance, and the label manifest: `maintainer-reviewed`;
@@ -21,6 +23,7 @@ Use this skill for evidence-first review. In the delegated Plan97 three-role wor
 7. Confirm a user with triage/write authority supplied each required positive-review label, and that `protected-labels.yml` re-verified it for the current head SHA. Never add one merely to make CI green; a label applied or removed without that dispatch leaves the aggregate result stale.
 8. Confirm the pull request also carries its mandatory non-protected labels: exactly one `type/*` and at least one `comp/*`, plus `platform/*` only when the change is platform-specific and a `size/*` entry when the size is material. Apply or request the missing labels, and report an unlabeled or misclassified pull request as a finding instead of reviewing around it. A green `All required checks pass` never proves these labels exist, because the protected-label job checks protected labels only.
 9. Review dependency and lockfile diffs explicitly.
+10. Treat the task file's size estimate as a signal: report a large deviation and review over-building, never fail a change on size alone, and never conflate the estimate with the `size/*` label.
 
 ## Changed Tests Axis
 
@@ -36,14 +39,16 @@ Order findings by severity:
 
 Each finding includes a precise path/location, impact, evidence, and actionable correction. If no finding remains, state the residual risks and exact verification reviewed. Do not claim approval for a security-sensitive change solely because this skill produced no findings.
 
+The findings go to one destination: the review report file `<out-dir>/review.md` in the brief's out-dir. The writer reads it for rework and the Coordinator reads it for dispatch; the critic writes its study review there too. Post them as a pull request review only when a decision in force asks for it. Your own `workspace`, `spawnCwd` and `--execution-root` are your out-dir, never the writer's worktree; the brief names the writer worktree by absolute path to read and test, and only a D56 `review:` repair commits there.
+
 ## Repair Authority (Delegated Workflow)
 
-Inside the delegated Plan97 workflow, the reviewer is authorized to repair confirmed findings within the reviewed change itself, then commit, push, and update the Draft PR so CI re-validates. Keep repairs scoped to the reviewed change and re-run the affected focused verification before pushing. Ready conversion, merge, protected labels, and cleanups remain authorization boundaries.
+Inside the delegated workflow, the reviewer may repair a finding itself only when the fix weighs 1 or 2 on the D44 scale (the Fibonacci scale 1, 2, 3, 5, 8, 13 of effort, complexity, uncertainty and risk; 1–2 means a small, clear, low-risk fix), needs no design or owner decision, and comes with a failing-then-passing test where code changes (D56); it commits, pushes, and updates the Draft PR so CI re-validates. Anything larger returns to the writer. Keep repairs scoped to the reviewed change and re-run the affected focused verification before pushing. Report larger findings to the writer (or to the coordinator for dispatch); the critic never edits. Ready conversion, merge, protected labels, and cleanups remain authorization boundaries.
 
-## Maintainability Blockers
+## Maintainability Findings
 
-The reviewer may propose maintainability/SRP/large-file blockers to the owning 97x plan when they directly reduce active-plan execution time, complexity, or risk. Each proposal states the measured effect; the orchestrator performs a quick triage before it enters the 97x backlog. Do not file cosmetic or architectural cleanup without an operational effect.
+Route measurable maintainability, SRP, or large-file findings to the coordinator, who decides whether they enter the backlog when they directly reduce active execution time, complexity, or risk. Each finding states the measured effect. Do not file cosmetic or architectural cleanup without an operational effect.
 
 ## Mutation Boundary
 
-Do not merge, close linked work, dismiss reviews, approve your own sensitive change, or apply protected labels without explicit authorization from the responsible maintainer.
+Do not merge, close linked work, dismiss reviews, approve your own sensitive change, or apply protected labels without explicit authorization from the responsible maintainer. Delivery and landing are owned by `sanad-pull-request-lifecycle`; this skill is not the landing entry point.

@@ -17,7 +17,12 @@ class TestQueueContext {
   final String commonDir;
 
   String get stateDir => p.join(commonDir, 'sanad-test-queue');
-  String get jobsDir => p.join(stateDir, 'jobs');
+
+  /// Current protocol namespace; legacy workers scan only [legacyJobsDir].
+  String get jobsDir => p.join(stateDir, 'v2', 'jobs');
+
+  /// Pre-v2 job directory written by legacy workers.
+  String get legacyJobsDir => p.join(stateDir, 'jobs');
   String get logsDir => p.join(stateDir, 'logs');
   String get tempDir => p.join(stateDir, 'tmp');
   String get runLockFile => p.join(stateDir, 'run.lock');
@@ -26,12 +31,19 @@ class TestQueueContext {
   String get configFile => p.join(stateDir, 'config.json');
   String get nextIdFile => p.join(stateDir, 'next_id');
 
+  /// Process-group record for an in-flight post-landing graph refresh.
+  String get graphRebuildPgidFile => p.join(stateDir, 'graph-rebuild.pgid');
+
+  /// Isolated writable Home/cache root used only by the graph refresh child.
+  String get graphRebuildRunDir => p.join(stateDir, 'graph-run');
+
   /// Dedicated candidate merge worktree shared by every queue job.
   String get candidateWorktreePath =>
       p.join(primaryRoot, '.agent', 'worktrees', 'test-queue');
 
   String logPathFor(int id) => p.join(logsDir, '$id.log');
   String jobPathFor(int id) => p.join(jobsDir, '$id.json');
+  String legacyJobPathFor(int id) => p.join(legacyJobsDir, '$id.json');
 
   /// Shortest user-facing form of [path] (relative when under the checkout).
   String shortPath(String path) {
@@ -152,6 +164,8 @@ Future<TestQueueJob> enqueueTestQueueJob(
   TestQueueContext context, {
   required String branch,
   required List<String>? requestedLanes,
+  String targetBranch = testQueueDefaultTargetBranch,
+  bool noAdvance = false,
   DateTime Function()? now,
   bool startWorker = false,
   TestQueueWorkerStarter? startChild,
@@ -168,14 +182,21 @@ Future<TestQueueJob> enqueueTestQueueJob(
       if (await nextIdFile.exists()) {
         nextId = int.tryParse((await nextIdFile.readAsString()).trim()) ?? 1;
       }
-      for (final entity in Directory(context.jobsDir).listSync()) {
-        if (entity is! File || !entity.path.endsWith('.json')) continue;
-        final id = int.tryParse(p.basenameWithoutExtension(entity.path));
-        if (id != null && id >= nextId) nextId = id + 1;
+      for (final directory in [context.jobsDir, context.legacyJobsDir]) {
+        final dir = Directory(directory);
+        if (!await dir.exists()) continue;
+        for (final entity in dir.listSync()) {
+          if (entity is! File || !entity.path.endsWith('.json')) continue;
+          final id = int.tryParse(p.basenameWithoutExtension(entity.path));
+          if (id != null && id >= nextId) nextId = id + 1;
+        }
       }
+      final target = targetBranch.trim();
       final job = TestQueueJob(
         id: nextId,
         branch: branch,
+        targetBranch: target.isEmpty ? testQueueDefaultTargetBranch : target,
+        noAdvance: noAdvance,
         requestedLanes: requestedLanes,
         status: 'queued',
         enqueuedAt: clock().toUtc().toIso8601String(),
@@ -207,6 +228,39 @@ Future<void> writeTestQueueJob(
     File(context.jobPathFor(job.id)),
     const JsonEncoder.withIndent('  ').convert(job.toJson()),
   );
+}
+
+/// Blocks pending records from the pre-v2 namespace without retargeting them.
+///
+/// A legacy worker only claims `status == 'queued'` records under
+/// [TestQueueContext.legacyJobsDir], so marking each pending record terminal
+/// while preserving its original fields prevents both a legacy promotion and a
+/// silent retarget by the new worker.
+Future<int> rejectLegacyPendingTestQueueJobs(TestQueueContext context) async {
+  final directory = Directory(context.legacyJobsDir);
+  if (!await directory.exists()) return 0;
+  var rejected = 0;
+  await for (final entity in directory.list()) {
+    if (entity is! File || !entity.path.endsWith('.json')) continue;
+    try {
+      final decoded = jsonDecode(await entity.readAsString());
+      if (decoded is! Map) continue;
+      final raw = Map<String, dynamic>.from(decoded);
+      if (raw['status'] != 'queued') continue;
+      raw
+        ..['status'] = 'done'
+        ..['verdict'] = 'rejected'
+        ..['reason'] = 'legacy-protocol';
+      await writeAtomicFile(
+        File(entity.path),
+        const JsonEncoder.withIndent('  ').convert(raw),
+      );
+      rejected++;
+    } on FormatException {
+      // A torn legacy record is left for inspection; it is never claimable.
+    }
+  }
+  return rejected;
 }
 
 Future<List<TestQueueJob>> readTestQueueJobs(TestQueueContext context) async {

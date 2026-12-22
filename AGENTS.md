@@ -82,7 +82,7 @@ These rules apply strictly across the entire codebase and must be obeyed without
 * **Sequential Test Execution:** Use `--concurrency=1` or `concurrency: 1` only for E2E or integration tests that bind to system ports in `client` or `agent`, to prevent address collisions. Do not apply sequential execution to normal unit, widget, or fast test suites unless those specific tests bind shared ports or other exclusive system resources.
 * **Test Value Over Volume:** A test exists to protect a named defect or contract that no other test protects; extend existing coverage before adding tests, and deleting or consolidating a test with recorded evidence is a valid outcome.
 * **Clean & Focused Logging:** Keep server, local daemon, and UI client logs exceptionally clean. Log only key lifecycle transitions and critical events. Do not pollute standard output to save context tokens and prevent diagnostic noise.
-* **Bounded Verification Output:** Analyzer and test commands must preserve their exit status while showing only the final 5 output lines by default (for example, `set -o pipefail; fvm dart test 2>&1 | tail -5`). Rerun only a failing command without the filter when full output is needed for diagnosis.
+* **Bounded Verification Output:** Analyzer and test commands must preserve their exit status while showing only the final 5 output lines by default (for example, `set -o pipefail; fvm dart analyze 2>&1 | tail -5`). Focused tests run through the shared runner (`sanad-dev test [--] <test args...>` from the owning package directory), which itself prints the last five lines plus a summary line naming the log path and preserves the test exit code; the runner never changes or overrides machine-local settings, and execution procedure lives in `.agents/skills/sanad-agentic-developer/SKILL.md` §4.1. Rerun only a failing command without the filter when full output is needed for diagnosis.
 * **Performance Preservation:** Performance changes require comparable before/after evidence and regression coverage at the owning boundary. Existing-suite duration, newly added test cost, and SDK/bootstrap overhead must be measured separately; unexplained regressions cannot be hidden by broad timeout increases. High-complexity optimizations with negligible measured benefit are deferred explicitly, never by weakening correctness, security, event delivery, or UI freshness.
 * **File Size Ratchet:** A non-generated `lib/` source file must not exceed 1000 lines; a file allowlisted at its current size by that package's size-ratchet guard may only shrink, and its recorded number is never raised. Reaching the limit signals that a file carries more than one responsibility: fix it by separating responsibilities into cohesive owners, each extracted unit with one clear responsibility and a name that states it, so callers depend on the owner rather than on private helpers moved out just for size. Reducing line count by compression, formatting tricks, or arbitrary extraction does not satisfy this rule. A pull request that splits a file states which responsibility moved where.
 * **Pragmatic Implementations:** Keep implementations lean. Avoid boilerplate or overengineering unless strictly required for safety.
@@ -183,17 +183,3 @@ Agent tool calls must always use bounded log reads that terminate naturally. Age
 
 * **Never** store secrets or API keys in code. Use environment variables.
 * **No Hardcoded Magic Values**. Centrally manage constant values in configuration systems.
-
-## graphify
-
-This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.
-
-When the user types `/graphify`, use the installed graphify skill or instructions before doing anything else.
-
-Rules:
-- For codebase questions, use one bounded Graphify operation first when graphify-out/graph.json exists. Prefer `path` or `explain` for known symbols and a small-budget `query` only to discover an unknown entry point. If traversal is broad, truncated, or dominated by generic symbols, stop expanding it and verify the surfaced files with direct source search.
-- Treat Graphify as a navigation index, not the authority for runtime behavior. Source code and focused tests decide the final conclusion, and relevant node paths must belong to the intended repository corpus.
-- Dirty graphify-out/ files are expected after hooks or incremental updates; dirty graph files are not a reason to skip graphify. Only skip graphify if the task is about stale or incorrect graph output, or the user explicitly says not to use it.
-- If graphify-out/wiki/index.md exists, use it for broad navigation instead of raw source browsing.
-- Read graphify-out/GRAPH_REPORT.md only for broad architecture review or when query/path/explain do not surface enough context.
-- After modifying code, run `graphify update .` to keep the graph current (AST-only, no API cost).

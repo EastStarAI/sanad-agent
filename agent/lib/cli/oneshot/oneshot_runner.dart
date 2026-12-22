@@ -16,6 +16,8 @@ import '../client/standalone_cli_turn_client.dart';
 import '../discovery/local_gateway_discovery.dart';
 import '../fallback/standalone_fallback_strategy.dart';
 import '../models/cli_events.dart';
+import '../models/cli_failure_reason.dart';
+import '../models/cli_history_payload.dart';
 import 'forced_standalone_ownership_guard.dart';
 import '../models/durable_turn.dart';
 import '../models/model_provider_resolver.dart';
@@ -83,6 +85,10 @@ class OneshotResult {
   final Map<String, dynamic>? usage;
   final String? model;
   final String? provider;
+
+  /// Configured provider instance that dispatched the turn, beside the
+  /// adapter label in [provider].
+  final String? providerInstanceId;
   final String sessionId;
   final String? error;
 
@@ -102,6 +108,7 @@ class OneshotResult {
     this.usage,
     this.model,
     this.provider,
+    this.providerInstanceId,
     required this.sessionId,
     this.error,
     this.errorCode,
@@ -117,6 +124,7 @@ class OneshotResult {
     if (usage != null) 'usage': usage,
     if (model != null) 'model': model,
     if (provider != null) 'provider': provider,
+    if (providerInstanceId != null) 'provider_instance_id': providerInstanceId,
     if (error != null) 'error': error,
     if (errorCode != null) 'error_code': errorCode,
   };
@@ -704,7 +712,7 @@ class OneshotRunner {
             hasError = true;
             wasBlocked = true;
             terminalCause = 'blocked';
-            final reason = _reasonSentence(durableTurn.noticeMessage);
+            final reason = formatCliReasonSentence(durableTurn.noticeMessage);
             errorMessage = reason.isEmpty
                 ? 'blocked. Intervene with sanad session stop '
                       '$effectiveSessionId or retry from a client.'
@@ -728,7 +736,7 @@ class OneshotRunner {
             if (!completer.isCompleted) completer.complete(1);
             return;
           case DurableFollow.finished:
-            final recordedResult = _lastAssistantText(historyPayload);
+            final recordedResult = lastAssistantMessageText(historyPayload);
             if (recordedResult.isNotEmpty) {
               if (assistantBuffer.isEmpty) {
                 assistantBuffer.write(recordedResult);
@@ -963,7 +971,7 @@ class OneshotRunner {
               final rejectionCode = event.errorCode;
               if (rejectionCode != null && rejectionCode.isNotEmpty) {
                 hasError = true;
-                final reason = _reasonSentence(event.finalMessage);
+                final reason = formatCliReasonSentence(event.finalMessage);
                 errorMessage = reason.isEmpty
                     ? rejectionCode
                     : '$rejectionCode: $reason';
@@ -1002,6 +1010,28 @@ class OneshotRunner {
               }
             }
           }),
+        );
+
+        clientSubscriptions.add(
+          targetClient.eventStream
+              .where(
+                (event) =>
+                    event is CliFailedTurnEvent &&
+                    (event.sessionId == null ||
+                        event.sessionId == effectiveSessionId),
+              )
+              .cast<CliFailedTurnEvent>()
+              .listen((event) {
+                if (completer.isCompleted) return;
+                hasError = true;
+                terminalCause = event.reason.isEmpty
+                    ? 'failed_turn'
+                    : event.reason;
+                final reason = event.reasonLine;
+                errorMessage = reason.isEmpty ? 'Turn failed.' : reason;
+                if (!json) err.writeln('Error: $errorMessage');
+                completer.complete(1);
+              }),
         );
 
         clientSubscriptions.add(
@@ -1081,7 +1111,7 @@ class OneshotRunner {
                     hasError = true;
                     wasBlocked = true;
                     terminalCause = 'blocked';
-                    final reason = _reasonSentence(event.message);
+                    final reason = formatCliReasonSentence(event.message);
                     errorMessage = reason.isEmpty
                         ? 'blocked. Intervene with sanad session stop '
                               '$effectiveSessionId or retry from a client.'
@@ -1192,12 +1222,12 @@ class OneshotRunner {
 
       // 4. Resolve Model and Provider via ModelProviderResolver
       final resolver = ModelProviderResolver(
-        sanadHomeOverride: sanadHome,
         allowFallback:
             client != null ||
             Platform.environment['SANAD_E2E_TEST_MODE'] == 'true',
       );
-      final resolution = resolver.resolve(
+      final resolution = resolver.resolveForSession(
+        sessionId: session,
         requestedModel: model,
         requestedProvider: provider,
       );
@@ -1389,6 +1419,7 @@ class OneshotRunner {
         usage: usageInfo,
         model: finalModel,
         provider: finalProvider,
+        providerInstanceId: resolvedProviderId,
         sessionId: effectiveSessionId,
         error: hasError ? errorMessage : null,
         errorCode: terminalCause,
@@ -1406,6 +1437,7 @@ class OneshotRunner {
                 : (wasBlocked ? 'blocked' : null)),
         finalModel: finalModel,
         finalProvider: finalProvider,
+        finalProviderInstanceId: resolvedProviderId,
         usage: usageInfo,
       );
 
@@ -1448,39 +1480,5 @@ class OneshotRunner {
         } catch (_) {}
       }
     }
-  }
-
-  /// Last assistant message recorded in a session-history payload.
-  ///
-  /// Used only when the durable turn already reached `idle` while the gateway
-  /// was down: the turn's own completion event is unrecoverable then, so the
-  /// recorded message is the only proof the turn produced a result.
-  static String _lastAssistantText(Map<String, dynamic>? payload) {
-    final messages = payload?['messages'];
-    if (messages is! List || messages.isEmpty) return '';
-    final lastAssistant = messages.reversed.whereType<Map>().firstWhere(
-      (m) => m['sender'] == 'assistant' || m['type'] == 'assistant_message',
-      orElse: () => const {},
-    );
-    final content = lastAssistant['content']?.toString();
-    if (content != null && content.isNotEmpty) return content;
-    return lastAssistant['text']?.toString() ?? '';
-  }
-
-  /// One clean reason for stderr and `--json` output.
-  ///
-  /// The CLI owns the single leading `Error:` prefix and the terminal
-  /// punctuation of a run's reason line. A daemon answer that already reads as
-  /// an error line (`'Error: <cause>'`) or a notice that already ends with a
-  /// period is not echoed twice, so a refusal reads
-  /// `turn_failed: <cause>.` and a blocked notice reads
-  /// `blocked: <reason>. Intervene with …` instead of
-  /// `turn_failed: Error: <cause>` or `<reason>.. Intervene with …`.
-  static String _reasonSentence(String value) {
-    final withoutPrefix = value
-        .trim()
-        .replaceFirst(RegExp(r'^(?:error\s*:\s*)+', caseSensitive: false), '')
-        .replaceFirst(RegExp(r'[\s.]+$'), '');
-    return withoutPrefix.isEmpty ? '' : '$withoutPrefix.';
   }
 }

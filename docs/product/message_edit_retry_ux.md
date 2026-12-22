@@ -62,6 +62,26 @@ Retry reuses the selected root user turn text. Edit Send uses the edited text.
 Both use the provider instance, model, and thinking selection currently
 displayed when the final replay request is submitted.
 
+## Failed turns
+
+A terminal provider or deterministic local failure closes the turn as a durable
+`failed_turn` card, not a blocked recovery notice. The daemon's message is the
+primary card text; an optional provider message appears as secondary labeled
+text and is never translated. Retry appears on the latest active root for
+every failure class and is never gated by the descriptor's retryable flag; it
+replays the prompt as a new turn through `session.turn_replay` instead of
+resuming a suspended run. Change model/provider appears only when the
+descriptor actions include `change_provider`, preserving each failure class's
+existing `uiActions` behavior; it updates the session route and then
+replays with the selected provider instance and model, while cancelling
+changes nothing. Older failed cards stay read-only with the localized
+unavailable label/tooltip. Retry carries the daemon-enforced latest-root
+precondition through the history-revision retry: if another client commits a
+newer turn while the card or picker is open, the daemon rejects the stale card
+as `not_latest_turn` without rewinding the newer history; ordinary
+earlier-message edit/retry remains unchanged. Accepted replay soft-rewinds the
+failed card with the replaced tail.
+
 ## Tool side-effect confirmation
 
 The daemon classifies the target root turn as `safe`, `unsafe`, or `unknown`
@@ -99,6 +119,7 @@ shows the same active history; the original attempt does not reappear.
 Sanad keeps the original timeline unchanged when the turn boundary is missing,
 the target is a steer, the target is no longer active, confirmation is declined,
 history revision is stale, or the daemon cannot reach idle. Legacy messages
-without durable identity are not guessed or replayed. Older daemons may reject
-with the legacy `not_latest_turn` or `target_precedes_compaction` outcomes;
-clients show their existing compatible failure copy without mutating history.
+without durable identity are not guessed or replayed. A stale failed-card
+Retry rejected as `not_latest_turn` (or an older daemon's general
+`not_latest_turn` / `target_precedes_compaction` outcome) leaves newer history
+untouched; clients show the compatible failure copy without mutating history.

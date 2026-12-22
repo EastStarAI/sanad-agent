@@ -6,14 +6,23 @@ class TestQueueLaneOutcome {
     this.flakes = const [],
     this.failingFiles = const [],
     this.unverified = const [],
+    this.laneDurationsMs = const {},
     this.summary,
+    this.blocked = false,
   });
 
   final bool passed;
   final List<TestQueueFlake> flakes;
   final List<String> failingFiles;
   final List<String> unverified;
+  final Map<String, int> laneDurationsMs;
   final String? summary;
+
+  /// True when admission stayed denied up to its documented maximum.
+  ///
+  /// The job records `blocked`, never `failed`: capacity pressure is transient
+  /// and not a test result.
+  final bool blocked;
 }
 
 typedef TestQueueLaneExecutor = Future<TestQueueLaneOutcome> Function({
@@ -69,24 +78,6 @@ Future<String?> resolveTestQueueRef(
   return sha.isEmpty ? null : sha;
 }
 
-Future<bool> _testQueueWorktreeRegistered(
-  TestQueueContext context,
-  String path,
-) async {
-  final result = await runTestQueueGit(context.workspaceRoot, [
-    'worktree',
-    'list',
-    '--porcelain',
-  ]);
-  if (result.exitCode != 0) return false;
-  for (final line in result.stdout.toString().split('\n')) {
-    if (!line.startsWith('worktree ')) continue;
-    final listed = p.normalize(line.substring('worktree '.length).trim());
-    if (p.equals(listed, p.normalize(path))) return true;
-  }
-  return false;
-}
-
 class _CandidatePreparation {
   const _CandidatePreparation({this.candidateSha, this.rejection});
 
@@ -94,47 +85,11 @@ class _CandidatePreparation {
   final String? rejection;
 }
 
-/// Parses `git worktree list --porcelain` for worktrees where
-/// `local/integration` is checked out as a branch.
-List<String> parseTestQueueIntegrationCheckouts(String porcelain) {
-  final paths = <String>[];
-  String? current;
-  for (final line in porcelain.split('\n')) {
-    if (line.startsWith('worktree ')) {
-      current = p.normalize(line.substring('worktree '.length).trim());
-    } else if (line.trim() == 'branch refs/heads/local/integration' &&
-        current != null) {
-      paths.add(current);
-    }
-  }
-  return paths;
-}
-
-Future<List<String>> testQueueIntegrationCheckoutPaths(
-  TestQueueContext context,
-) async {
-  final result = await runTestQueueGit(context.workspaceRoot, [
-    'worktree',
-    'list',
-    '--porcelain',
-  ]);
-  if (result.exitCode != 0) return const [];
-  return parseTestQueueIntegrationCheckouts(result.stdout.toString());
-}
-
-String testQueueIntegrationCheckoutWarning(List<String> paths) {
-  final where = paths.join(', ');
-  return 'Warning: local/integration is checked out in $where; '
-      'advancing it will leave that worktree stale.';
-}
-
-String testQueueIntegrationCheckoutFailure(List<String> paths) =>
-    'update-error: integration branch checked out in ${paths.join(', ')}';
-
 Future<_CandidatePreparation> _prepareTestQueueCandidate({
   required TestQueueContext context,
   required String baseSha,
   required String branch,
+  required String targetBranch,
   required int jobId,
   required void Function(String message) log,
 }) async {
@@ -149,10 +104,16 @@ Future<_CandidatePreparation> _prepareTestQueueCandidate({
     log('Candidate worktree is outside the primary checkout.');
     return const _CandidatePreparation(rejection: 'invalid-worktree');
   }
-  var registered = await _testQueueWorktreeRegistered(context, worktreePath);
+  var registered = await testQueueWorktreeRegistered(
+    context: context,
+    path: worktreePath,
+  );
   if (!registered && await Directory(worktreePath).exists()) {
     await runTestQueueGit(context.workspaceRoot, ['worktree', 'prune']);
-    registered = await _testQueueWorktreeRegistered(context, worktreePath);
+    registered = await testQueueWorktreeRegistered(
+      context: context,
+      path: worktreePath,
+    );
     if (!registered && await Directory(worktreePath).exists()) {
       log('Candidate path exists but is not a registered queue worktree.');
       return const _CandidatePreparation(rejection: 'invalid-worktree');
@@ -209,7 +170,7 @@ Future<_CandidatePreparation> _prepareTestQueueCandidate({
     return const _CandidatePreparation(rejection: 'cleanup-failed');
   }
   final mergeMessage =
-      'Merge $branch into local/integration (test-queue job $jobId)';
+      'Merge $branch into $targetBranch (test-queue job $jobId)';
   final merge = await runTestQueueGit(worktreePath, [
     'merge',
     '--no-ff',
@@ -255,7 +216,12 @@ Future<_CandidatePreparation> _prepareTestQueueCandidate({
 Future<bool> _cleanupTestQueueCandidate(TestQueueContext context) async {
   final worktreePath = p.normalize(context.candidateWorktreePath);
   if (!p.isWithin(p.normalize(context.primaryRoot), worktreePath)) return false;
-  if (!await _testQueueWorktreeRegistered(context, worktreePath)) return true;
+  if (!await testQueueWorktreeRegistered(
+    context: context,
+    path: worktreePath,
+  )) {
+    return true;
+  }
   final reset = await runTestQueueGit(worktreePath, ['reset', '--hard', 'HEAD']);
   final clean = await runTestQueueGit(worktreePath, ['clean', '-fdx']);
   return reset.exitCode == 0 && clean.exitCode == 0;
@@ -301,6 +267,7 @@ Future<TestQueueJob?> claimNextQueuedTestQueueJob(
 }) async {
   final clock = now ?? DateTime.now;
   return withTestQueueQueueLock(context, () async {
+    await rejectLegacyPendingTestQueueJobs(context);
     final jobs = await readTestQueueJobs(context);
     TestQueueJob? next;
     for (final job in jobs) {
@@ -326,6 +293,7 @@ Future<TestQueueJob> executeTestQueueJob(
   TestQueueFreeSpaceReader? freeSpaceReader,
   int? minFreeDiskBytes,
   String? systemTempPath,
+  Duration graphRebuildTimeout = testQueueGraphRebuildTimeout,
   void Function(String message) log = _noopTestQueueLog,
 }) async {
   final clock = now ?? DateTime.now;
@@ -352,8 +320,14 @@ Future<TestQueueJob> executeTestQueueJob(
   }
 
   try {
+    final unsupported = job.unsupportedReason;
+    if (unsupported != null) {
+      fileLog('Refusing job: $unsupported.');
+      return await fail('failed', unsupported);
+    }
     fileLog(
-      '== job ${job.id} branch=${job.branch} lanes=${job.requestedLanesText} ==',
+      '== job ${job.id} branch=${job.branch} target=${job.targetBranch} '
+      'lanes=${job.requestedLanesText} ==',
     );
     final String tmpRoot;
     try {
@@ -378,21 +352,27 @@ Future<TestQueueJob> executeTestQueueJob(
     await prepareTestQueueJobTempDir(tmpRoot, job.id, reset: true);
     final baseSha = await resolveTestQueueRef(
       context,
-      'refs/heads/local/integration',
+      'refs/heads/${job.targetBranch}',
     );
     if (baseSha == null) {
-      fileLog('local/integration does not exist.');
-      return await fail('failed', 'missing-integration');
+      fileLog('Target branch ${job.targetBranch} does not exist.');
+      return await fail('failed', 'missing-target');
     }
     job.base = baseSha;
-    final initialCheckouts = await testQueueIntegrationCheckoutPaths(context);
+    final initialCheckouts = await testQueueTargetCheckoutPaths(
+      context,
+      job.targetBranch,
+    );
     if (initialCheckouts.isNotEmpty) {
-      fileLog(testQueueIntegrationCheckoutWarning(initialCheckouts));
+      fileLog(
+        testQueueTargetCheckoutWarning(initialCheckouts, job.targetBranch),
+      );
     }
     final preparation = await _prepareTestQueueCandidate(
       context: context,
       baseSha: baseSha,
       branch: job.branch,
+      targetBranch: job.targetBranch,
       jobId: job.id,
       log: fileLog,
     );
@@ -452,7 +432,17 @@ Future<TestQueueJob> executeTestQueueJob(
     }
     job.flakes = [...outcome.flakes];
     job.unverified = [...outcome.unverified];
+    job.laneDurationsMs = {...outcome.laneDurationsMs};
 
+    // Capacity pressure is transient, not a test result: the job records
+    // `blocked` (like a low disk) and keeps the integration branch untouched.
+    if (outcome.blocked) {
+      fileLog(
+        'Test admission stayed denied up to the documented maximum; '
+        'job blocked, not failed.',
+      );
+      return await fail('blocked', outcome.summary ?? 'capacity-unavailable');
+    }
     if (!outcome.passed) {
       job.failingFiles = [...outcome.failingFiles];
       return await fail('failed', outcome.summary ?? 'tests-failed');
@@ -479,71 +469,52 @@ Future<TestQueueJob> executeTestQueueJob(
       return await fail('unverified', blocker);
     }
 
-    final advanceCheckouts = await testQueueIntegrationCheckoutPaths(context);
-    if (advanceCheckouts.isNotEmpty) {
-      final reason = testQueueIntegrationCheckoutFailure(advanceCheckouts);
-      fileLog(testQueueIntegrationCheckoutWarning(advanceCheckouts));
-      fileLog('Refusing advance: $reason');
-      return await fail('failed', reason);
-    }
-    if (!await _cleanupTestQueueCandidate(context)) {
-      fileLog('Candidate worktree cleanup failed before promotion.');
-      return await fail('failed', 'cleanup-failed');
+    if (job.noAdvance) {
+      job
+        ..status = 'done'
+        ..verdict = 'green'
+        ..advanced = false;
+      fileLog(
+        'Diagnostic no-advance job: target ${job.targetBranch} unchanged '
+        'and no backup push.',
+      );
+      return await _finalizeJob(context, job, clock, log);
     }
 
-    final advance = await runTestQueueGit(context.primaryRoot, [
-      'update-ref',
-      'refs/heads/local/integration',
-      candidateSha,
-      baseSha,
-    ]);
-    if (advance.exitCode == 0) {
+    final advance = await advanceTestQueueTarget(
+      context: context,
+      job: job,
+      initialCheckouts: initialCheckouts,
+      baseSha: baseSha,
+      candidateSha: candidateSha,
+      clock: clock,
+      log: fileLog,
+    );
+    if (advance.advanced) {
       job
         ..status = 'done'
         ..verdict = 'green'
         ..advanced = true;
-      fileLog('Advanced local/integration to $candidateSha.');
-      await _backupTestQueueIntegration(context, job, fileLog);
-      return await _finalizeJob(context, job, clock, log);
-    }
-    final currentResult = await runTestQueueGit(context.primaryRoot, [
-      'rev-parse',
-      '--verify',
-      '--quiet',
-      'refs/heads/local/integration',
-    ]);
-    final current = currentResult.exitCode == 0
-        ? currentResult.stdout.toString().trim()
-        : null;
-    if (current == candidateSha) {
-      job
-        ..status = 'done'
-        ..verdict = 'green'
-        ..advanced = true;
-      fileLog('local/integration already points at $candidateSha.');
-      await _backupTestQueueIntegration(context, job, fileLog);
-      return await _finalizeJob(context, job, clock, log);
-    }
-    if (current != null && current != baseSha) {
-      fileLog(
-        'local/integration moved before advance; re-queueing ${job.branch}.',
+      await _backupTestQueueTarget(context, job, fileLog);
+      await _finalizeJob(context, job, clock, log);
+      await rebuildTestQueueGraphAfterAdvance(
+        context: context,
+        job: job,
+        log: fileLog,
+        timeout: graphRebuildTimeout,
       );
-      final requeued = await enqueueTestQueueJob(
-        context,
-        branch: job.branch,
-        requestedLanes: job.requestedLanes,
-        now: clock,
-      );
+      return job;
+    }
+    if (advance.requeuedId != null) {
       job
         ..status = 'done'
         ..verdict = 'requeued'
-        ..reason = 'integration-moved'
+        ..reason = 'target-moved'
         ..advanced = false
-        ..requeuedId = requeued.id;
+        ..requeuedId = advance.requeuedId;
       return await _finalizeJob(context, job, clock, log);
     }
-    fileLog('Could not update local/integration: ${advance.stderr}');
-    return await fail('failed', 'update-error');
+    return await fail('failed', advance.failureReason ?? 'update-error');
   } finally {
     if (candidateValid) {
       final cleaned = await _cleanupTestQueueCandidate(context);
@@ -571,18 +542,19 @@ Map<String, String> testQueueBackupPushEnvironment([
   };
 }
 
-/// Pushes `local/integration` best-effort with no prompts and a bounded wait.
+/// Pushes [targetBranch] best-effort with no prompts and a bounded wait.
 ///
 /// Returns null on success, or a warning message on any failure or timeout.
 Future<String?> pushTestQueueBackup({
   required String root,
   required String remote,
+  String targetBranch = testQueueDefaultTargetBranch,
   Duration timeout = const Duration(seconds: 30),
 }) async {
   try {
     final process = await Process.start(
       'git',
-      ['-C', root, 'push', remote, 'local/integration'],
+      ['-C', root, 'push', remote, 'refs/heads/$targetBranch'],
       environment: testQueueBackupPushEnvironment(),
     );
     final stdoutBuffer = StringBuffer();
@@ -619,7 +591,7 @@ Future<String?> pushTestQueueBackup({
 }
 
 /// Best-effort backup push after a green advance; failure is a warning only.
-Future<void> _backupTestQueueIntegration(
+Future<void> _backupTestQueueTarget(
   TestQueueContext context,
   TestQueueJob job,
   void Function(String message) log,
@@ -630,9 +602,10 @@ Future<void> _backupTestQueueIntegration(
   final warning = await pushTestQueueBackup(
     root: context.primaryRoot,
     remote: remote,
+    targetBranch: job.targetBranch,
   );
   if (warning == null) {
-    log('Backed up local/integration to $remote.');
+    log('Backed up ${job.targetBranch} to $remote.');
     return;
   }
   job.backupWarning = warning;

@@ -34,13 +34,7 @@ If the authenticated role cannot perform an operation, stop. Do not seek a bypas
 2. Map changed paths to `maintainer-reviewed`, `security-reviewed`, and `release-reviewed` using `.github/GOVERNANCE.md` and `.github/workflows/ci.yml`.
 3. Apply a protected review label only after an authorized maintainer confirms the corresponding review. A label is review evidence, not a mechanism for hiding a failure. A coordinator applies one only when a decision in force covers it, after its own review of the diff, with an evidence comment. Label changes start no run of their own, so after applying or removing one, dispatch `protected-labels.yml` with the pull request number and confirm the re-verification run and the resulting aggregate check; rerun an orphaned aggregate job.
 4. Preserve read-only, secret-free execution for fork pull requests.
-5. Merge only through the repository's enabled squash flow and only after the responsible maintainer authorizes the merge. The merge precondition includes the completed task plan or plan being moved to its `done/` folder with `docs/llms.txt` updated, and the merge order checks `BEHIND` first, before any CI wait — never wait for CI on a behind head. `main` requires the pull-request head to contain the current `main` tip, and there is no merge queue, so the sequence is fixed:
-   1. Update the branch with `gh pr update-branch <number>` when it is behind, and resolve conflicts with the repository's fail-closed merge procedure.
-   2. Verify the head commit, the complete diff, resolved conversations, and the mandatory non-protected label set.
-   3. Re-check the protected labels against the current head: read the `completed_at` of the latest Public CI run's `Verify protected review labels` job, read `GET /issues/N/events` for `labeled` and `unlabeled` events on a protected label after that time, and dispatch `protected-labels.yml` when any exist or the data is ambiguous; require a green `All required checks pass` on the same head before continuing.
-   4. Merge with `gh pr merge <number> --squash --match-head-commit <sha>`. A rejection because the branch is behind restarts step 1, at most three times, then stop and report the blocker instead of retrying again.
-
-   After each merge, update the next queued pull requests at once so their CI runs in parallel. The merge agent owns branch freshness, conflicts, and the label re-check; a coordinator only reviews and dispatches.
+5. Merge only through the repository's enabled squash flow and only after the responsible maintainer authorizes the merge, and only once the completed task plan or plan has been moved to its `done/` folder with `docs/llms.txt` updated. `sanad-pull-request-lifecycle` owns the complete landing sequence and the backup push; follow it instead of restating it here. Before the merge, a green `All required checks pass` on the same head, protected labels re-verified against that head, resolved conversations, and the mandatory non-protected label set are required. The delegated landing agent runs the sequence; the coordinator verifies the result.
 6. Verify the resulting default-branch commit, CI result, branch cleanup, and any bounded downstream notification.
 
 Use short status queries. Do not leave indefinite watch or follow commands running.
@@ -48,6 +42,7 @@ Use short status queries. Do not leave indefinite watch or follow commands runni
 ## Managed Repository Surfaces
 
 - Treat `.github/labels.yml`, `.github/discussion-categories.yml`, and `.github/branch-protection.yml` as desired-state manifests.
+- When creating or correcting ordinary Issue labels, keep them consistent with the tracker field mapping in the project's label-mapping table (in this repository the D47 table, `docs/plans/142-agentic-workflow.md`), which stays the only copy.
 - Dry-run or compare first, apply only the intended drift correction, then verify idempotency.
 - Preserve the stable aggregate check, current protected-review model, resolved-conversation requirement, force-push and deletion blocks, and documented merge policy unless an approved governance change explicitly replaces them.
 - Keep Issue Forms, Discussion categories, support routes, CODEOWNERS, and public documentation consistent with their tracked sources.

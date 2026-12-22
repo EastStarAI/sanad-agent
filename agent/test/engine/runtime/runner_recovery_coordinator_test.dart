@@ -49,6 +49,47 @@ class _Host extends Fake implements RunnerRecoveryHost {
 
   @override
   String? get authoritativeRunId => 'run-1';
+
+  @override
+  String? get authoritativeWorkItemId => 'work-1';
+
+  @override
+  int? get authoritativeGeneration => 1;
+}
+
+class _FailoverRoute extends Fake implements TurnRouteState {
+  @override
+  String? get turnRequestId => 'turn-1';
+
+  String? rewrittenProvider;
+
+  @override
+  void rewriteQueuedProvider(String newProviderId) {
+    rewrittenProvider = newProviderId;
+  }
+}
+
+class _FailoverHost extends _Host {
+  final _FailoverRoute _route = _FailoverRoute();
+
+  @override
+  _FailoverRoute get turnRoute => _route;
+
+  String? updatedProvider;
+  String? resolvedProvider;
+
+  @override
+  void updateSessionProviderId(String candidateId) {
+    updatedProvider = candidateId;
+  }
+
+  @override
+  void resolveTurnCapabilityProfile({
+    required String providerInstanceId,
+    required String modelId,
+  }) {
+    resolvedProvider = providerInstanceId;
+  }
 }
 
 /// A host that behaves like the runner on the automatic-retry path: the retry
@@ -155,12 +196,12 @@ void main() {
     state.dispose();
   });
 
-  test('projection rejection is blocked with no failover or retry', () async {
+  test('projection rejection is blocked with no failover or automatic retry', () async {
     final coordinator = RunnerRecoveryCoordinator(_Host());
     final failed = <String>{};
 
-    await expectLater(
-      coordinator.handleRuntimeFailure(
+    try {
+      await coordinator.handleRuntimeFailure(
         ProviderHistoryProjectionException(
           route: 'provider-1/gpt-4o',
           reasonCode: ProviderHistoryProjectionException.unpairedToolCall,
@@ -171,21 +212,45 @@ void main() {
         attempt: 0,
         streamStarted: false,
         failedProviderInstanceIds: failed,
-      ),
-      throwsA(
-        isA<RuntimeRecoveryRequired>().having(
-          (error) => error.reason,
-          'reason',
-          RuntimeFailureReason.invalidRequest,
-        ),
-      ),
-    );
+      );
+      fail('expected RuntimeTurnFailed');
+    } on RuntimeTurnFailed catch (error) {
+      final record = error.record;
+      expect(record.reason, RuntimeFailureReason.invalidRequest);
+      expect(record.title, 'Conversation history not supported by this model');
+      expect(record.retryable, isFalse);
+      expect(record.providerMessage, isNull);
+      expect(record.actions, ['change_provider', 'retry']);
+      expect(record.message, contains('provider-1'));
+    }
 
     expect(failed, isEmpty, reason: 'no failover candidate was considered');
-    final notice = recovery.activeNotice('session-1');
-    expect(notice, isNotNull);
-    expect(notice!.status, RuntimeNoticeStatus.blocked);
-    expect(notice.title, 'Conversation history not supported by this model');
+    expect(
+      recovery.activeNotice('session-1'),
+      isNull,
+      reason: 'a closed turn leaves no blocked notice behind',
+    );
+  });
+
+  test('overflow probe follows auto-failover for a model-not-found failure', () async {
+    final host = _FailoverHost();
+    final coordinator = RunnerRecoveryCoordinator(host);
+
+    final handled = await coordinator.debugTryOverflowCompactionRecovery(
+      error: const LlmHttpException(
+        statusCode: 404,
+        body: '{"error":{"code":"model_not_found","message":"model not found"}}',
+        headers: {},
+        operation: 'chat.completions',
+      ),
+      providerInstanceId: 'provider-1',
+      modelId: 'gpt-4o',
+    );
+
+    expect(handled, isTrue, reason: 'failover continues on provider-2');
+    expect(host.updatedProvider, 'provider-2');
+    expect(host.turnRoute.rewrittenProvider, 'provider-2');
+    expect(host.resolvedProvider, 'provider-2');
   });
 
   group('automatic retry classification', () {
@@ -273,31 +338,78 @@ void main() {
       },
     );
 
-    test('an exhausted retry budget is blocked with no budget left', () async {
+    test(
+      'an exhausted retry budget closes the turn with RuntimeTurnFailed',
+      () async {
+        final coordinator = RunnerRecoveryCoordinator(_RetryHost());
+
+        try {
+          await coordinator.handleRuntimeFailure(
+            httpFailure(504, 'gateway timeout'),
+            providerInstanceId: 'provider-1',
+            modelId: 'gpt-4o',
+            // The timeout budget is 1, so this call is the second failure.
+            attempt: 1,
+            streamStarted: false,
+            failedProviderInstanceIds: <String>{},
+          );
+          fail('expected RuntimeTurnFailed');
+        } on RuntimeTurnFailed catch (error) {
+          final record = error.record;
+          expect(record.reason, RuntimeFailureReason.timeout);
+          expect(record.retryable, isTrue);
+          expect(record.providerMessage, 'gateway timeout');
+          expect(record.message, contains('gave up after 1 attempt'));
+          expect(record.title, isNotEmpty);
+          expect(
+            record.actions,
+            containsAll(<String>['retry', 'change_provider']),
+          );
+          expect(record.actions, isNot(contains('stop')));
+          expect(record.actions, isNot(contains('continue_with_provider')));
+        }
+
+        expect(
+          recovery.activeNotice('session-1'),
+          isNull,
+          reason: 'a closed turn leaves no blocked notice behind',
+        );
+      },
+    );
+
+    test('a non-retryable failure closes the turn immediately', () async {
       final coordinator = RunnerRecoveryCoordinator(_RetryHost());
 
-      await expectLater(
-        coordinator.handleRuntimeFailure(
-          httpFailure(504, 'gateway timeout'),
+      try {
+        await coordinator.handleRuntimeFailure(
+          httpFailure(401, 'Invalid API key'),
           providerInstanceId: 'provider-1',
           modelId: 'gpt-4o',
-          // The timeout budget is 1, so this call is the second failure.
-          attempt: 1,
+          attempt: 0,
           streamStarted: false,
           failedProviderInstanceIds: <String>{},
-        ),
-        throwsA(isA<RuntimeRecoveryRequired>()),
-      );
+        );
+        fail('expected RuntimeTurnFailed');
+      } on RuntimeTurnFailed catch (error) {
+        final record = error.record;
+        expect(record.reason, RuntimeFailureReason.auth);
+        expect(record.retryable, isFalse);
+        expect(record.title, isNotEmpty);
+        expect(record.providerMessage, 'Invalid API key');
+        expect(record.message, contains('Invalid API key'));
+        expect(
+          record.actions,
+          ['change_provider', 'open_provider_settings', 'retry'],
+        );
+        expect(record.actions, isNot(contains('stop')));
+        expect(record.actions, isNot(contains('continue_with_provider')));
+      }
 
-      final notice = recovery.activeNotice('session-1');
-      expect(notice, isNotNull);
-      expect(notice!.status, RuntimeNoticeStatus.blocked);
-      expect(notice.isAutomaticRetryPending, isFalse);
-      expect(notice.awaitsIntervention, isTrue);
-      expect(notice.retryAttempt, 1);
-      expect(notice.retryBudget, 1);
-      expect(notice.hasRetryBudgetLeft, isFalse);
-      expect(notice.message, contains('gave up after 1 attempt'));
+      expect(
+        recovery.activeNotice('session-1'),
+        isNull,
+        reason: 'a closed turn leaves no blocked notice behind',
+      );
     });
 
     test('a usage-window wall with no trusted reset is blocked honestly',
@@ -412,34 +524,6 @@ void main() {
         expect(notice.isAutomaticRetryPending, isFalse);
       },
     );
-
-    test('a non-retryable failure is blocked immediately', () async {
-      final coordinator = RunnerRecoveryCoordinator(_RetryHost());
-
-      await expectLater(
-        coordinator.handleRuntimeFailure(
-          httpFailure(401, 'Invalid API key'),
-          providerInstanceId: 'provider-1',
-          modelId: 'gpt-4o',
-          attempt: 0,
-          streamStarted: false,
-          failedProviderInstanceIds: <String>{},
-        ),
-        throwsA(isA<RuntimeRecoveryRequired>()),
-      );
-
-      final notice = recovery.activeNotice('session-1');
-      expect(notice, isNotNull);
-      expect(notice!.status, RuntimeNoticeStatus.blocked);
-      expect(notice.reason, RuntimeFailureReason.auth);
-      expect(notice.isAutomaticRetryPending, isFalse);
-      expect(notice.awaitsIntervention, isTrue);
-      expect(
-        notice.retryBudget,
-        isNull,
-        reason: 'a failure that is never retried publishes no budget',
-      );
-    });
 
     test('a trusted usage window waits exactly for its reset deadline', () async {
       final isolatedState = AgentStateDatabase.inMemory();
@@ -622,7 +706,9 @@ void main() {
       // The 429 OpenCodeGo returned for the reported turn: a capacity rejection
       // the classifier reads as an upstream rate limit, whose automatic budget
       // is 3.
-      await RunnerRecoveryCoordinator(_ChainHost(sessionId)).handleRuntimeFailure(
+      await RunnerRecoveryCoordinator(
+        _ChainHost(sessionId),
+      ).handleRuntimeFailure(
         httpFailure(
           429,
           'Too many requests to the upstream provider. Rate limit reached.',
@@ -723,27 +809,29 @@ void main() {
       );
     });
 
-    test('stays silent for a retry that is still available or never eligible',
-        () {
-      expect(
-        coordinator.automaticRetryNote(
-          attempt: 0,
-          budget: 1,
-          streamStarted: false,
-        ),
-        isEmpty,
-        reason: 'a retry is still scheduled, so nothing is exhausted yet',
-      );
-      expect(
-        coordinator.automaticRetryNote(
-          attempt: 0,
-          budget: 0,
-          streamStarted: false,
-        ),
-        isEmpty,
-        reason: 'a failure that is never retried needs no explanation',
-      );
-    });
+    test(
+      'stays silent for a retry that is still available or never eligible',
+      () {
+        expect(
+          coordinator.automaticRetryNote(
+            attempt: 0,
+            budget: 1,
+            streamStarted: false,
+          ),
+          isEmpty,
+          reason: 'a retry is still scheduled, so nothing is exhausted yet',
+        );
+        expect(
+          coordinator.automaticRetryNote(
+            attempt: 0,
+            budget: 0,
+            streamStarted: false,
+          ),
+          isEmpty,
+          reason: 'a failure that is never retried needs no explanation',
+        );
+      },
+    );
   });
 
   group('G4 canonical provider reset deadline', () {

@@ -149,6 +149,12 @@ class SessionShowCommand extends SessionSubcommandBase {
         final summary = rawSummary is Map
             ? Map<String, dynamic>.from(rawSummary)
             : _summarizeMessages(messages);
+        if (!summary.containsKey('failed_turns')) {
+          final failedTurnCount = payload['failed_turns'];
+          if (failedTurnCount is num) {
+            summary['failed_turns'] = failedTurnCount.toInt();
+          }
+        }
         final summaryMessageCount = summary['message_count'];
         final messageCount = summaryMessageCount is num
             ? summaryMessageCount.toInt()
@@ -164,6 +170,10 @@ class SessionShowCommand extends SessionSubcommandBase {
         } else {
           compaction = _latestCompaction(messages);
         }
+        final rawLatestFailedTurn = payload['latest_failed_turn'];
+        final latestFailedTurn = rawLatestFailedTurn is Map
+            ? Map<String, dynamic>.from(rawLatestFailedTurn)
+            : _latestFailedTurn(messages);
         final identities = <String, dynamic>{
           'session_id': id,
           if (hasRunningExecution && inFlight['run_id'] != null)
@@ -209,6 +219,7 @@ class SessionShowCommand extends SessionSubcommandBase {
           'in_flight': inFlight,
           'pending_permission_request': pending,
           'runtime_notice': ?notice,
+          'latest_failed_turn': ?latestFailedTurn,
           'retry': ?retryFacts,
           'execution_snapshot': ?executionSnapshot,
           if (payload['model'] != null) 'model': payload['model'],
@@ -277,6 +288,37 @@ class SessionShowCommand extends SessionSubcommandBase {
         }
         for (final line in providerUsageLines(providerUsage)) {
           stdoutSink.writeln(line);
+        }
+
+        if (latestFailedTurn != null) {
+          stdoutSink.writeln(
+            'Latest failed turn: ${latestFailedTurn['title'] ?? 'Turn failed'}',
+          );
+          final failedMessage = _singleLine(latestFailedTurn['message']);
+          if (failedMessage.isNotEmpty) {
+            stdoutSink.writeln('  Message: $failedMessage');
+          }
+          final providerMessage = _singleLine(
+            latestFailedTurn['provider_message'],
+          );
+          if (providerMessage.isNotEmpty) {
+            stdoutSink.writeln('  Provider message: $providerMessage');
+          }
+          final failedReason = _singleLine(latestFailedTurn['reason']);
+          if (failedReason.isNotEmpty) {
+            stdoutSink.writeln('  Reason: $failedReason');
+          }
+          if (latestFailedTurn['retryable'] is bool) {
+            stdoutSink.writeln(
+              '  Retryable: ${latestFailedTurn['retryable']}',
+            );
+          }
+          final failedActions = latestFailedTurn['actions'];
+          if (failedActions is List && failedActions.isNotEmpty) {
+            stdoutSink.writeln(
+              '  Actions: ${failedActions.join(', ')}',
+            );
+          }
         }
 
         stdoutSink.writeln(
@@ -365,6 +407,46 @@ class SessionShowCommand extends SessionSubcommandBase {
     return null;
   }
 
+  /// Latest durable failed-turn descriptor in hydrated history, if any.
+  static Map<String, dynamic>? _latestFailedTurn(
+    List<Map<String, dynamic>> messages,
+  ) {
+    for (final message in messages.reversed) {
+      if (message['type']?.toString() != 'failed_turn') continue;
+      final metadata = message['metadata'] is Map
+          ? Map<String, dynamic>.from(message['metadata'] as Map)
+          : const <String, dynamic>{};
+      Object? pick(String key) => message[key] ?? metadata[key];
+      final actions = pick('actions');
+      final retryable = pick('retryable');
+      return <String, dynamic>{
+        for (final key in const [
+          'message_id',
+          'turn_id',
+          'request_id',
+          'replies_to_message_id',
+          'provider_instance_id',
+          'provider_display_name',
+          'model',
+          'reason',
+          'title',
+          'message',
+          'provider_message',
+          'created_at',
+        ])
+          if (pick(key) != null) key: pick(key),
+        if (retryable is bool) 'retryable': retryable,
+        'actions': actions is List
+            ? actions.map((value) => value.toString()).toList(growable: false)
+            : const <String>[],
+      };
+    }
+    return null;
+  }
+
+  static String _singleLine(Object? value) =>
+      (value?.toString() ?? '').replaceAll(RegExp(r'\s+'), ' ').trim();
+
   /// Builds a bounded, reviewer-focused message/tool count summary without
   /// copying any message/history content into the output.
   static Map<String, dynamic> _summarizeMessages(
@@ -372,6 +454,7 @@ class SessionShowCommand extends SessionSubcommandBase {
   ) {
     var userMessages = 0;
     var finalAnswers = 0;
+    var failedTurns = 0;
     var toolCalls = 0;
     var toolResults = 0;
     var reasoningRows = 0;
@@ -383,6 +466,9 @@ class SessionShowCommand extends SessionSubcommandBase {
           break;
         case 'final_answer':
           finalAnswers++;
+          break;
+        case 'failed_turn':
+          failedTurns++;
           break;
         case 'tool_use':
           toolCalls++;
@@ -402,6 +488,7 @@ class SessionShowCommand extends SessionSubcommandBase {
       'message_count': messages.length,
       'user_messages': userMessages,
       'final_answers': finalAnswers,
+      'failed_turns': failedTurns,
       'tool_calls': toolCalls,
       'tool_results': toolResults,
       'reasoning_rows': reasoningRows,
@@ -415,6 +502,9 @@ class SessionShowCommand extends SessionSubcommandBase {
       '${summary['user_messages']} user',
       '${summary['final_answers']} replies',
     ];
+    if ((summary['failed_turns'] ?? 0) != 0) {
+      parts.add('${summary['failed_turns']} failed');
+    }
     if (summary['tool_calls'] != 0 || summary['tool_results'] != 0) {
       parts.add(
         '${summary['tool_calls']} tools / ${summary['tool_results']} results',

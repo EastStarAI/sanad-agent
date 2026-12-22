@@ -3,11 +3,13 @@ import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
+import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 
 import 'session_command_outcome_publisher.dart';
 import 'session_queue_coordinator.dart';
 import 'session_turn_executor.dart';
+import 'session_turn_request_helpers.dart';
 
 /// Owns the non-interrupting steer admission path: pending-row persistence,
 /// queue-to-steer promotion, runner lifecycle wiring, and the ordered
@@ -30,6 +32,30 @@ class SessionSteerAdmissionCoordinator {
        _queueCoordinator = queueCoordinator,
        _turnExecutor = turnExecutor,
        _outcomePublisher = outcomePublisher;
+
+  /// Resolves the ordered attachment ids a steer carries for admission.
+  ///
+  /// Queue promotions retain the original event metadata on their queued work
+  /// item; direct steers read attachment ids from the turn request metadata.
+  List<String> attachmentIdsFor(
+    GatewayEvent event,
+    AgentTurnRequest turnRequest,
+  ) {
+    final commandRequestId =
+        (event.metadata['payload'] as Map?)?['command_request_id']
+            ?.toString()
+            .trim();
+    final isQueuePromotion =
+        commandRequestId != null && commandRequestId.isNotEmpty;
+    final requestId = turnRequest.requestId ?? requestIdForEvent(event);
+    final work = isQueuePromotion && requestId != null
+        ? _persistedState()?.workItems.findByRequestId(
+            event.sessionId,
+            requestId,
+          )
+        : null;
+    return steerFiles(work, turnRequest);
+  }
 
   void admit({
     required GatewayEvent event,

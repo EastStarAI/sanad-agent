@@ -121,6 +121,7 @@ abstract class ConversationClient {
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) async => const TurnReplayResult(
     outcome: 'unsupported',
     safety: TurnReplaySafety.unknown,
@@ -244,6 +245,19 @@ abstract interface class ConversationResynchronizationSource {
 abstract interface class ConversationOpenHistoryRefreshClient {
   Future<void> awaitOpenHistoryRefresh(String sessionId);
   Future<void> retryOpenConversationHistoryRefresh(String sessionId);
+}
+
+/// Optional read-only capability exposed by a registry to inspect an existing
+/// managed conversation client without creating one or mutating its config or
+/// socket.
+abstract interface class ConversationClientLookupSource {
+  ConversationClient? existingConversationClientForAgentId(String agentId);
+}
+
+/// Optional capability exposed by a repository that can prove a device is
+/// ready to answer a scoped section refresh right now.
+abstract interface class ConversationDeviceReadinessSource {
+  bool isDeviceReadyForRefresh(DeviceConfig agent);
 }
 
 /// Optional capability exposed by a repository that forwards the open

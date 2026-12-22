@@ -16,13 +16,14 @@ import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import '../../sanad_protocol_bridge.dart';
 import '../support/session_provider_usage_projection.dart';
 import '../support/session_runtime_projection.dart';
+import '../../protocol/failed_turn_event_projection.dart';
 
 /// Bounded, whole-session status projection for `get_session_status`.
 ///
 /// This owner deliberately never reads a history page, invokes the history
 /// projector, or serializes messages. It composes the session record, runtime
-/// projection, whole-session summary counts, and latest visible compaction so
-/// polling observers pay only for bounded state.
+/// projection, whole-session summary counts, latest visible compaction, and
+/// the optional latest display-only failed-turn descriptor.
 class SessionStatusHandler {
   final SessionManager _sessionManager;
   final SanadProtocolBridge _bridge;
@@ -110,6 +111,16 @@ class SessionStatusHandler {
                 _visibleAutoFailoverNoticeCount(sessionId),
     );
     final compaction = historyProjection.latestCompaction;
+    final latestFailedTurn = historyProjection.latestFailedTurn;
+    final latestFailedTurnPayload = latestFailedTurn == null
+        ? null
+        : FailedTurnEventProjection.payload(
+            message: latestFailedTurn,
+            id:
+                latestFailedTurn.metadata?['message_id']?.toString() ??
+                'latest_failed_turn',
+            sessionId: sessionId,
+          );
 
     return _bridge.buildAgentEventEnvelope(
       CanonicalEvent(
@@ -136,6 +147,8 @@ class SessionStatusHandler {
           'pending_permission_request': pending,
           'summary': summary.toPayload(),
           'message_count': summary.messageCount,
+          'failed_turns': historyProjection.failedTurnCount,
+          'latest_failed_turn': ?latestFailedTurnPayload,
           if (compaction != null)
             'compaction': {
               'compaction_id': compaction.compactionId,

@@ -68,6 +68,7 @@ abstract interface class AttachmentReplayClient {
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   });
 }
 
@@ -87,6 +88,7 @@ abstract interface class AttachmentReplayRepository {
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   });
 }
 
@@ -204,6 +206,7 @@ abstract class ConversationRepository {
     String? thinkingMode,
     bool confirmedReplayUnsafe = false,
     bool confirmedDropSteers = false,
+    bool requireLatestRoot = false,
   }) async => const TurnReplayResult(
     outcome: 'unsupported',
     safety: TurnReplaySafety.unknown,

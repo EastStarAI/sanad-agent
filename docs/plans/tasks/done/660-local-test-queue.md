@@ -1,5 +1,8 @@
 # Task 660 — Local Test Queue
 
+> Superseded target-branch rule (task 660c): this historical 660 plan records the
+> original fixed integration ref only as history; the current queue targets a
+> per-job branch (default `main`), and these fixed-target literals are superseded.
 Issue to be filed when GitHub access returns.
 
 ## Goal
@@ -109,3 +112,22 @@ Provide a local test queue in `sanad-dev` so full component test suites run one 
 
 - Current gate: Complete (including Review 660 re-check decisions G6 and first-run locale fix)
 - Remaining: none (local commit plus backup push to `gitlab` only; no GitHub access)
+
+## 660b — Queue Usability, Storage, and Throughput Follow-Up
+
+### Locked Decisions and Outcomes
+- [x] POSIX wrapper runs `test-queue enqueue|status|log` from package source through FVM without requiring the prepared runtime; `test-queue run` still requires it.
+- [x] Candidate merge commit is `Merge <branch> into local/integration (test-queue job N)`.
+- [x] Integration checkout detection warns on enqueue and job logs; advance refuses with `update-error: integration branch checked out in <path>`.
+- [x] Machine capacity is sampled once per job; idle admission runs independent lanes concurrently (agent and native-stt stay in one group), concurrent groups split the admitted worker budget with each secondary group taking one worker, moderate load serializes lanes at full concurrency, and high load or memory pressure keeps concurrency 1 under nice 10.
+- [x] Each package lane merges shard listings into one `dart test` invocation at the admitted concurrency; isolated files remain separate at concurrency 1.
+- [x] Supervisor lane runs one `node --test --test-concurrency=<n>` process and retries only failed files as flakes.
+- [x] Every job gets an inherited `TMPDIR` at `<tmp-root>/job-<id>`. `--tmp-root` persists as `tmp_root` in queue config, defaults to a sibling `.sanad-test-queue-tmp/<repo-name>` directory, is refused when it resolves inside the repository or its worktrees, is removed in `finally`, and stale `job-*` directories are swept at worker start.
+- [x] Before candidate preparation, one free-space probe per volume checks the queue state volume, job temp-root volume, and system temp volume. The floor defaults to 10 GiB, is configurable by config `min_free_disk_bytes` / `min_free_disk_gb` or `SANAD_DEV_TEST_QUEUE_MIN_FREE_DISK_BYTES`, and blocks the job as `done`/`blocked` with reason `low-disk` without starting lanes. No memory cap was added.
+- [x] Touched test files pass one file per process with external `TMPDIR`; `fvm dart analyze` clean; size guard clean (production files <=700 lines, `cli.dart` <=250, tests <=700).
+
+### Verification and Wall-Time Evidence
+- Before: main queue job 2 (`chore/660-local-test-queue`, lanes `agent,supervisor,sanad-dev,docs`) was green in `304428 ms` (5m04s).
+- After: main queue job 11 (`chore/660b-queue-usability`, same four lanes, external tmp root `/Volumes/Storage/development/.tmp-tests`, sequential lanes at concurrency 10) was green in `415387 ms` (6m55s). Agent single-invocation coverage took ~281s versus ~133s across the old four shard invocations on the faster internal temp volume; supervisor `--test-concurrency=10` took 88.7s versus ~136s sequential files. The wall-time regression is attributable to moving all test temp/kernel work to the external temp root and single-invocation agent compile/execution overhead on this host.
+- Diagnostic attempts: job 8 failed from the job-temp reset race (fixed by `7da688c9`); job 9 failed a load-sensitive supervisor poll test under concurrent lanes (addressed by `fa262578` moderate-load serialization); job 11 is the final green diagnostic.
+- Commits: `93762b25`, `7da688c9`, `fa262578`, `9886db87` (branch `chore/660b-queue-usability`). Backup pushed to `gitlab` branch `chore/660b-queue-usability`.

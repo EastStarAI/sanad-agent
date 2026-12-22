@@ -12,90 +12,6 @@ Future<bool> dispatchSanadDevTestQueueCommand(
   return true;
 }
 
-class TestQueueCliArguments {
-  const TestQueueCliArguments({
-    this.branch,
-    this.lanes,
-    this.json = false,
-    this.brief = false,
-    this.id,
-    this.backupRemote,
-    this.tmpRoot,
-    this.help = false,
-  });
-
-  final String? branch;
-  final String? lanes;
-  final bool json;
-  final bool brief;
-  final int? id;
-  final String? backupRemote;
-  final String? tmpRoot;
-  final bool help;
-}
-
-TestQueueCliArguments parseTestQueueCliArguments(
-  String subcommand,
-  List<String> args,
-) {
-  String? branch;
-  String? lanes;
-  String? backupRemote;
-  String? tmpRoot;
-  var json = false;
-  var brief = false;
-  int? id;
-  var help = false;
-  for (var i = 0; i < args.length; i++) {
-    final arg = args[i];
-    if (arg == '-h' || arg == '--help') {
-      help = true;
-    } else if (arg == '--json') {
-      json = true;
-    } else if (arg == '--brief') {
-      brief = true;
-    } else if (arg == '--branch' && i + 1 < args.length) {
-      branch = args[++i];
-    } else if (arg.startsWith('--branch=')) {
-      branch = arg.substring('--branch='.length);
-    } else if (arg == '--lanes' && i + 1 < args.length) {
-      lanes = args[++i];
-    } else if (arg.startsWith('--lanes=')) {
-      lanes = arg.substring('--lanes='.length);
-    } else if (arg == '--backup-remote' && i + 1 < args.length) {
-      backupRemote = args[++i];
-    } else if (arg.startsWith('--backup-remote=')) {
-      backupRemote = arg.substring('--backup-remote='.length);
-    } else if (arg == '--tmp-root' && i + 1 < args.length) {
-      tmpRoot = args[++i];
-    } else if (arg.startsWith('--tmp-root=')) {
-      tmpRoot = arg.substring('--tmp-root='.length);
-    } else if (arg.startsWith('-')) {
-      throw TestQueueException('Unknown option: $arg', exitStatus: 64);
-    } else if (subcommand == 'log' && id == null) {
-      id = int.tryParse(arg);
-      if (id == null) {
-        throw const TestQueueException(
-          'log requires a numeric job id.',
-          exitStatus: 64,
-        );
-      }
-    } else {
-      throw TestQueueException('Unexpected argument: $arg', exitStatus: 64);
-    }
-  }
-  return TestQueueCliArguments(
-    branch: branch,
-    lanes: lanes,
-    json: json,
-    brief: brief,
-    id: id,
-    backupRemote: backupRemote,
-    tmpRoot: tmpRoot,
-    help: help,
-  );
-}
-
 Future<void> handleSanadDevTestQueueCommand(List<String> args) async {
   if (args.isEmpty) {
     stderr.write(printTestQueueUsage());
@@ -158,9 +74,28 @@ Future<void> _handleTestQueueEnqueue(
       exitStatus: 64,
     );
   }
-  final integrationCheckouts = await testQueueIntegrationCheckoutPaths(context);
-  if (integrationCheckouts.isNotEmpty) {
-    stderr.writeln(testQueueIntegrationCheckoutWarning(integrationCheckouts));
+  final target = parsed.targetBranch?.trim();
+  final targetBranch = target == null || target.isEmpty
+      ? testQueueDefaultTargetBranch
+      : target;
+  final resolvedTarget = await resolveTestQueueRef(
+    context,
+    'refs/heads/$targetBranch',
+  );
+  if (resolvedTarget == null) {
+    throw TestQueueException(
+      'Target branch "$targetBranch" could not be resolved.',
+      exitStatus: 64,
+    );
+  }
+  final targetCheckouts = await testQueueTargetCheckoutPaths(
+    context,
+    targetBranch,
+  );
+  if (targetCheckouts.isNotEmpty) {
+    stderr.writeln(
+      testQueueTargetCheckoutWarning(targetCheckouts, targetBranch),
+    );
   }
   if (parsed.backupRemote != null) {
     await setTestQueueBackupRemote(context, parsed.backupRemote!);
@@ -174,13 +109,15 @@ Future<void> _handleTestQueueEnqueue(
     context,
     branch: branch,
     requestedLanes: requestedLanes,
+    targetBranch: targetBranch,
+    noAdvance: parsed.noAdvance,
     startWorker: true,
   );
   final logPath = context.shortPath(context.logPathFor(job.id));
   print(
-    'queued ${job.id} ${job.branch} '
+    'queued ${job.id} ${job.branch} target=${job.targetBranch} '
     'lanes=${job.lanes.isNotEmpty ? job.lanes.join(',') : job.requestedLanesText} '
-    'log=$logPath',
+    '${job.noAdvance ? 'no-advance=true ' : ''}log=$logPath',
   );
 }
 
@@ -215,6 +152,19 @@ Future<void> _handleTestQueueRun(
   TestQueueContext context,
   TestQueueCliArguments parsed,
 ) async {
+  if (parsed.noAdvance) {
+    throw const TestQueueException(
+      '--no-advance is only valid with enqueue.',
+      exitStatus: 64,
+    );
+  }
+  if (parsed.targetBranch != null && parsed.targetBranch!.trim().isNotEmpty) {
+    throw const TestQueueException(
+      '--target-branch is only valid with enqueue; run drains persisted '
+      'per-job targets.',
+      exitStatus: 64,
+    );
+  }
   if (parsed.backupRemote != null) {
     await setTestQueueBackupRemote(context, parsed.backupRemote!);
   }
@@ -224,7 +174,27 @@ Future<void> _handleTestQueueRun(
   await readTestQueueTmpRoot(context);
   final status = await runTestQueueWorker(
     context,
-    laneExecutor: executeTestQueueLanes,
+    // The queue owns a disposable candidate checkout, so file shards may run
+    // in parallel behind per-shard scratch isolation.
+    laneExecutor:
+        ({
+          required context,
+          required job,
+          required candidateWorktree,
+          required baseSha,
+          required candidateSha,
+          required lanes,
+          required log,
+        }) => executeTestQueueLanes(
+          context: context,
+          job: job,
+          candidateWorktree: candidateWorktree,
+          baseSha: baseSha,
+          candidateSha: candidateSha,
+          lanes: lanes,
+          log: log,
+          isolateShards: true,
+        ),
     log: print,
     logError: stderr.writeln,
   );

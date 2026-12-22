@@ -7,6 +7,8 @@ description: Standard operating procedures for live and isolated Sanad developme
 
 Use this protocol to choose the correct development boundary, modify Sanad, verify the result, control the active runtime, and deliver reviewable changes.
 
+The writer role loads every skill whose manifest `roles` record in `agent/external_skills.json` names it — including the least-effort skill `ponytail` and the tracked `graphify` wrapper with its Home upstream guide (recipe in `docs/agent_engine/capability_runtime.md`); the shared load directive and guardrails are in `sanad-orchestrator` §4 "Brief boilerplate".
+
 ## Progressive References
 
 Load only the detailed procedure needed for the current task:
@@ -87,6 +89,10 @@ Use an isolated Git worktree for parallel work, broad or risky changes, PR-bound
   git worktree remove .agent/worktrees/<plan_id>-<branch_name>
   ```
 
+### C. Derived Data Comes Only From the Exact Source
+
+A derived artifact — a code graph, a cache, a copied checkout or output folder — is reused only when it was built from the exact current source (the same checkout at the same commit); otherwise rebuild it. Never fall back to a nearest, older, or another branch's copy.
+
 ## 2. Task Plan Contract
 
 Before implementation, align the task in `docs/plans/tasks/` when the repository contract or task scope requires a tracked plan. Keep the plan machine-checkable and useful during execution rather than writing a narrative progress log.
@@ -95,16 +101,32 @@ Every task file must include:
 
 1. **Goal:** one bounded statement of the user-visible or system outcome.
 2. **Locked decisions and scope:** confirmed behavior, boundaries, and exclusions needed to prevent ambiguity.
-3. **Execution gates:** ordered Markdown sections containing `- [ ]` checklist items. Each gate groups work that can be completed and reviewed together.
-4. **Acceptance criteria:** explicit `- [ ]` checks describing observable, testable outcomes. Criteria may be global or attached to a gate, but they must be more precise than implementation activities.
-5. **Definition of Done:** analyzer/tests, documentation, graph maintenance, live verification when requested, and delivery constraints relevant to the task.
-6. **Current status:** frontmatter or a compact status section with the current gate and remaining-work estimate when the user requests progress tracking.
-7. **Last delivery item:** the final gate must end with moving the completed plan and recording it: `git mv` the task file from `docs/plans/tasks/<name>.md` to `docs/plans/tasks/done/<name>.md` (or a roadmap/major plan from `docs/plans/<name>.md` to `docs/plans/done/<name>.md`) and update `docs/llms.txt`. A completed task plan left in the active folder is not delivered.
-8. **Scope discipline:** never add compatibility or migration work for a feature that has never shipped.
+3. **Split tasks that share a contract (D57):** when one piece of work is split into tasks that share an interface (a wire protocol, a file format, an API), the task files name one contract owner, and one joint contract test runs one side against the real other side before either task is accepted.
+4. **Execution gates:** ordered Markdown sections containing `- [ ]` checklist items. Each gate groups work that can be completed and reviewed together.
+5. **Acceptance criteria:** explicit `- [ ]` checks describing observable, testable outcomes. Criteria may be global or attached to a gate, but they must be more precise than implementation activities.
+6. **Definition of Done:** analyzer/tests, documentation, graph maintenance, live verification when requested, and delivery constraints relevant to the task.
+7. **Current status:** frontmatter or a compact status section with the current gate and remaining-work estimate when the user requests progress tracking.
+8. **Last delivery item:** the final gate must end with moving the completed plan and recording it: `git mv` the task file from `docs/plans/tasks/<name>.md` to `docs/plans/tasks/done/<name>.md` (or a roadmap/major plan from `docs/plans/<name>.md` to `docs/plans/done/<name>.md`) and update `docs/llms.txt`. A completed task plan left in the active folder is not delivered.
+9. **Scope discipline:** never add compatibility or migration work for a feature that has never shipped.
+10. **Frontmatter keys:** required `base_branch` (the branch the work starts from) and `merge_into` (where the work lands: usually `main`, or a plan branch for plan tasks). Optional `sync_to` names a plan branch that pulls the change after it lands on `main` — the case of a task found inside a plan but owned by `main`.
+11. **Size, weight and estimate (D44):** `size` (`S`, `M`, `L`), `weight` (1, 2, 3, 5, 8, 13), `estimate_time`, `estimate_lines`, and a short `estimate_rationale`. The first estimate is frozen; a later change is a separate `reestimate_time` and `reestimate_weight` with `reestimate_reason`, never an edit of the first values. A weight of 8 or more splits the task or makes it a plan, and weight is never priority or rank. `sanad-planner` owns how to estimate with the rubric and the anchors; every estimate is a signal, never a cap (D22): the writer continues past it and reports a large deviation.
+12. **OS testing flag:** optional `needs_testing_on` (an OS name) requests the full CI run for that OS.
+13. **UI screenshot:** a task that affects the UI attaches a screenshot to the tracker card before owner review.
+14. **Timing table (D43):** every task file ends with an empty `## Timing` section holding the table `Role | Model | Active min | Waiting min | Wait reason | Note` and one `Estimate vs actual:` line. The coordinator fills it at landing, in tracker mode also as a card comment; executors never type these values. They come from the supervisor run records and the test-queue job records through the timing command in `delegate-task-supervisor` (`scripts/timing-report.mjs`). One row per role that takes a seat (planner, coordinator, study, critic, writer, each review round, tester, merge, browser, issue writer) and the test queue, with the model, active and waiting minutes, and a wait reason only from the fixed list: provider limit or slowness, seat wait, test-queue wait, owner decision, resources or environment, rework round; an unmapped gap is `unclassified`, never guessed. A role with no seat in the task is stated out of scope, never silently omitted. The line compares estimate and actual for time, lines and weight, and gives the review-round count.
 
 Use this minimal shape:
 
 ```markdown
+---
+base_branch: main
+merge_into: main
+size: M
+weight: 3
+estimate_lines: 80
+estimate_time: 45m
+estimate_rationale: "M by files touched and one unknown; weight 3 by tests and one role."
+---
+
 ## Goal
 ...
 
@@ -123,6 +145,13 @@ Use this minimal shape:
 ## Definition of Done
 - [ ] ...
 - [ ] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---|---|---|---|
+
+Estimate vs actual: time -; lines -; weight -; review rounds -
 ```
 
 Update the current gate, completed checkboxes, and remaining estimate whenever a gate closes. A gate closes only when its acceptance evidence exists; writing code alone is not completion.
@@ -231,14 +260,28 @@ Use this procedure when a disconnect, reconnect, restart, race, or device switch
 
 ## 4.1 Local Test Queue (Local Mode)
 
-In local mode, agents run only the focused tests for their task; full component
-suites run one at a time through the queue before a branch advances
-`local/integration`.
+In local mode, every agent test run goes through the shared runner: focused
+tests run as `sanad-dev test [--] <test args...>` from the package directory
+(for example `client/` or `agent/`). The runner runs the test in the caller's
+worktree through FVM and prints the last five lines plus a summary line with the
+log path; it reads the machine-local queue switch (`sanad-dev test --queue on|off
+[--limit N]`, unset resolves to queue off) and never changes or overrides the
+stored settings. With the switch on, at most the stored limit of runner-managed
+test workloads run at once; the whole-branch `test-queue` worker does not
+participate in that cap. Machine-local settings change only with owner
+authorization and only while the runner is idle.
+
+Full component suites run one at a time through the queue before a branch
+advances the target branch (`main` by default).
 
 - Enqueue a branch: `./scripts/sanad-dev test-queue enqueue --branch <ref>`
-  (optional `--lanes auto|<lane,...>` and optional persistent
-  `--backup-remote <name>`). `enqueue` starts a detached worker only when no
-  worker holds the run lock. The queue is POSIX-only (macOS/Linux).
+  (optional `--target-branch <name>` default `main`, `--no-advance`,
+  `--lanes auto|<lane,...>`, and optional persistent
+  `--backup-remote <name>`). `enqueue` stores the target branch per job and
+  starts a detached worker only when no worker holds the run lock. The queue is
+  POSIX-only (macOS/Linux).
+- `--no-advance` is diagnostic: it runs the full candidate and lanes, records
+  the verdict and timings, and never moves the target or pushes a backup.
 - Inspect results: `./scripts/sanad-dev test-queue status` (one result line per
   job), `--brief` for one compact watcher line, or `--json` for tools; read a
   job log with `./scripts/sanad-dev test-queue log <id>`.
@@ -248,15 +291,32 @@ suites run one at a time through the queue before a branch advances
   honest non-promoting outcomes, never silent passes.
 - After a green advance, a configured `--backup-remote` is pushed best-effort;
   push failure is a warning in the result and never fails the job.
-- The queue merges `local/integration` and the branch in
-  `.agent/worktrees/test-queue`. A conflict rejects the job with reason
-  `conflict`: merge `local/integration` into your branch, resolve it, and
-  re-enqueue.
-- A green job advances `local/integration` with a compare-and-swap; when the
-  ref moved meanwhile the branch is re-queued automatically.
+- The queue merges the target branch and the branch in
+  `.agent/worktrees/test-queue` with subject
+  `Merge <branch> into <target> (test-queue job N)`. A conflict rejects the job
+  with reason `conflict`: merge the target branch into your branch, resolve it,
+  and re-enqueue.
+- A green job advances the target branch with a compare-and-swap; when the ref
+  moved meanwhile the branch is re-queued automatically. `run` drains persisted
+  per-job targets and rejects `--target-branch`. New jobs live under
+  `sanad-test-queue/v2/jobs/` so legacy workers cannot claim them; pending
+  legacy records are blocked without retargeting, and incomplete or unknown
+  current records are rejected before candidate work while preserving protocol
+  markers. If the target is checked out in a clean worktree (untracked files
+  allowed), one guarded promotion (`git merge --ff-only
+  --no-overwrite-ignore` under a `reference-transaction` guard) verifies branch
+  identity, exact base-to-candidate movement, and a clean index/worktree
+  through the mutation; checkout switches, moved ancestors, late edits,
+  collisions, locks, and dirty targets refuse with `failed`/`update-error`
+  without touching the worktree or falling through to ref-only advance.
 - State and logs live under `<git-common-dir>/sanad-test-queue/`, shared by all
   worktrees. Do not run full component suites directly from an agent turn when
   the queue can run them.
+- A non-green job comes back to the branch owner: read the failing lane and
+  `test-queue log <id>`, fix, and hand the branch to the Coordinator, who
+  re-enqueues it after the fix. A `conflict` rejection is resolved by merging
+  the target branch into the branch; a `diagnostic` result never advances the
+  target.
 
 ## 4.2 Test-Writing Rules
 
@@ -268,24 +328,6 @@ suites run one at a time through the queue before a branch advances
 
 ## 5. Pull Request Delivery
 
-For review-bound work:
+`sanad-pull-request-lifecycle` is the single owner of the delivery procedure: commit, push, Draft PR, labels, verification, handoff, the landing sequence, CI following, and the backup push after a merge. Follow it instead of duplicating delivery steps here.
 
-1. Commit inside the owning checkout/worktree with a descriptive, plan-referenced message.
-2. Push the branch to origin.
-3. Create the PR with a problem/goal, technical changes, and exact verification results:
-
-   ```bash
-   gh pr create --title "<plan_id>: <short_description>" --body-file - <<EOF
-   ## Problem / Goal
-   Describe the issue or requested feature.
-
-   ## Technical Changes
-   List files modified and rationale.
-
-   ## Verification
-   Detail the tests run and results.
-   EOF
-   ```
-
-   A change to agent CLI grammar or contract fixtures must also run the Client lane; confirm the client job ran.
-4. Move the completed task plan to `docs/plans/tasks/done/` (or the plan to `docs/plans/done/`) and update `docs/llms.txt` in the same pull request.
+A change to agent CLI grammar or contract fixtures must also run the Client lane; confirm the client job ran. When the change completes a task plan, move the task to `docs/plans/tasks/done/` (or the plan to `docs/plans/done/`) and update `docs/llms.txt` in the same pull request.

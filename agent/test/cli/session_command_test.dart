@@ -489,6 +489,110 @@ void main() {
       );
 
       test(
+        'surfaces the latest failed_turn descriptor in bounded JSON and text',
+        () async {
+          const failedRow = <String, dynamic>{
+            'id': 'event-failed',
+            'sender': 'ai',
+            'type': 'failed_turn',
+            'content': 'Provider request failed.',
+            'message_id': 'failed-1',
+            'turn_id': 'turn-1',
+            'request_id': 'req-1',
+            'replies_to_message_id': 'root-1',
+            'provider_instance_id': 'inst-1',
+            'provider_display_name': 'Provider One',
+            'model': 'model-1',
+            'reason': 'invalid_request',
+            'retryable': true,
+            'title': 'Provider request failed',
+            'message': 'Provider request failed.',
+            'provider_message':
+                'Invalid request: the request envelope was rejected.\n\n'
+                'Provider details unavailable.',
+            'actions': ['retry', 'change_provider'],
+            'created_at': '2026-12-17T10:00:00.000Z',
+            'metadata': {
+              'display_kind': 'failed_turn',
+              'title': 'Provider request failed',
+              'message': 'Provider request failed.',
+            },
+          };
+          client.historyToReturn = {
+            'payload': {
+              'session_id': 'sess-failed',
+              'title': 'Failed session',
+              'created_at': '2026-12-17T09:00:00.000Z',
+              'execution_snapshot': {
+                'session_id': 'sess-failed',
+                'state': 'idle',
+                'revision': 12,
+              },
+              'messages': [
+                {'type': 'user_message', 'content': 'Run the task'},
+                failedRow,
+              ],
+            },
+          };
+
+          final jsonRunner = buildRunner();
+          final jsonExit = await jsonRunner.run([
+            'session',
+            'show',
+            'sess-failed',
+            '--json',
+          ]);
+          expect(jsonExit, equals(0));
+          final decoded =
+              jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+          expect(decoded['status'], equals('idle'));
+          expect(decoded.containsKey('messages'), isFalse);
+          final summary = decoded['summary'] as Map<String, dynamic>;
+          expect(summary['failed_turns'], equals(1));
+          final failed =
+              decoded['latest_failed_turn'] as Map<String, dynamic>;
+          expect(failed['message_id'], equals('failed-1'));
+          expect(failed['turn_id'], equals('turn-1'));
+          expect(failed['request_id'], equals('req-1'));
+          expect(failed['replies_to_message_id'], equals('root-1'));
+          expect(failed['provider_instance_id'], equals('inst-1'));
+          expect(failed['provider_display_name'], equals('Provider One'));
+          expect(failed['model'], equals('model-1'));
+          expect(failed['reason'], equals('invalid_request'));
+          expect(failed['retryable'], isTrue);
+          expect(failed['title'], equals('Provider request failed'));
+          expect(failed['message'], equals('Provider request failed.'));
+          expect(
+            failed['provider_message'],
+            contains('the request envelope was rejected'),
+          );
+          expect(failed['actions'], ['retry', 'change_provider']);
+
+          stdoutBuf.clear();
+          final textRunner = buildRunner();
+          final textExit = await textRunner.run([
+            'session',
+            'show',
+            'sess-failed',
+          ]);
+          expect(textExit, equals(0));
+          final out = stdoutBuf.toString();
+          expect(out, contains('Latest failed turn: Provider request failed'));
+          expect(out, contains('Message: Provider request failed.'));
+          expect(
+            out,
+            contains(
+              'Provider message: Invalid request: the request envelope was '
+              'rejected. Provider details unavailable.',
+            ),
+          );
+          expect(out, contains('Reason: invalid_request'));
+          expect(out, contains('Retryable: true'));
+          expect(out, contains('Actions: retry, change_provider'));
+        },
+      );
+
+      test(
         'is bounded by default and omits the full messages payload',
         () async {
           client.historyToReturn = {
@@ -3180,6 +3284,50 @@ void main() {
             jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
         expect(decoded['error_code'], equals('not_blocked'));
         expect(decoded['request_id'], isNotNull);
+      });
+
+      test('refuses a closed failed_turn session and sends nothing', () async {
+        client.historyToReturn = {
+          'payload': {
+            'session_id': 'sess-closed',
+            'execution_snapshot': {
+              'session_id': 'sess-closed',
+              'state': 'idle',
+              'revision': 3,
+            },
+            'messages': [
+              {'type': 'user_message', 'content': 'Run the task'},
+              {
+                'type': 'failed_turn',
+                'title': 'Provider request failed',
+                'message': 'Provider request failed.',
+                'reason': 'invalid_request',
+                'retryable': true,
+                'actions': ['retry', 'change_provider'],
+                'metadata': {'display_kind': 'failed_turn'},
+              },
+            ],
+          },
+        };
+
+        final runner = buildRunner();
+        final exitCode = await runner.run([
+          'session',
+          'retry',
+          'sess-closed',
+          '--json',
+        ]);
+
+        expect(exitCode, equals(SessionRetryCommand.exitNotBlocked));
+        expect(
+          client.retryCallCount,
+          isZero,
+          reason: 'closed failed turns retry via session.turn_replay, not '
+              'session.runtime_retry',
+        );
+        final decoded =
+            jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+        expect(decoded['error_code'], equals('not_blocked'));
       });
 
       test('treats a waiting notice as retryable', () async {

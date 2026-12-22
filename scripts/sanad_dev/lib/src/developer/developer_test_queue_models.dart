@@ -300,40 +300,100 @@ class TestQueueShardExecution {
     required this.concurrency,
     required this.nice,
     this.runLanesSequentially = false,
+    this.waitReason,
+    this.shardConcurrency = 1,
   });
 
   final int concurrency;
   final int nice;
   final bool runLanesSequentially;
 
+  /// Set when admission denied the work: [concurrency] is zero and no test may
+  /// start until a later sample admits.
+  final String? waitReason;
+
+  /// Concurrent shard processes allowed inside one lane.
+  ///
+  /// More than one is legal only because every shard runs in its own disposable
+  /// scratch copy (T22a isolation); the per-shard tester concurrency is
+  /// [concurrency] divided by this cap, so the lane never exceeds its budget.
+  final int shardConcurrency;
+
   bool get useNice => nice > 0;
+
+  bool get denied => waitReason != null;
 }
 
-/// Samples machine capacity once for a job so a queue's own shards cannot make
-/// later admission decisions look loaded.
+/// Maps an admission decision to the queue's lane execution budget.
+///
+/// [TestQueueShardExecution.concurrency] is the admitted worker count; lanes
+/// run concurrently only when more than one run was admitted, and a denial
+/// carries the wait reason with zero concurrency instead of a forced minimum.
+TestQueueShardExecution testQueueShardExecutionFromAdmission(
+  TestAdmissionDecision decision,
+) {
+  if (!decision.admitted) {
+    return TestQueueShardExecution(
+      concurrency: 0,
+      nice: 0,
+      runLanesSequentially: true,
+      waitReason: decision.waitReason ?? 'no-capacity',
+    );
+  }
+  return TestQueueShardExecution(
+    concurrency: decision.workers,
+    nice: 0,
+    runLanesSequentially: decision.runs < 2,
+    shardConcurrency: decision.runs < 1 ? 1 : decision.runs,
+  );
+}
+
+/// Samples machine capacity for one job and freezes its admission grant.
+///
+/// Each resolve before a grant samples again, so a waiting request may react
+/// to changed capacity; once admitted, the decision is immutable.
 class TestQueueExecutionAdmission {
   TestQueueExecutionAdmission({
     required TestQueueSystemCapacity Function() readCapacity,
-  }) : _readCapacity = readCapacity;
+    TestAdmissionCostTable costTable = testAdmissionDefaultCostTable,
+    List<TestAdmissionProposal> proposals = const [
+      TestAdmissionProposal(kind: 'client'),
+    ],
+    TestAdmissionReservation reservations = const TestAdmissionReservation(),
+    int? ceiling,
+    void Function(String message)? log,
+  }) : _readCapacity = readCapacity,
+       _costTable = costTable,
+       _proposals = proposals,
+       _reservations = reservations,
+       _ceiling = ceiling,
+       _log = log;
 
   final TestQueueSystemCapacity Function() _readCapacity;
-  TestQueueShardExecution? _decision;
+  final TestAdmissionCostTable _costTable;
+  final List<TestAdmissionProposal> _proposals;
+  final TestAdmissionReservation _reservations;
+  final int? _ceiling;
+  final void Function(String message)? _log;
+  TestAdmissionDecision? _grant;
   int _reads = 0;
 
   int get reads => _reads;
 
-  TestQueueShardExecution resolve() {
-    final existing = _decision;
+  TestAdmissionDecision resolve() {
+    final existing = _grant;
     if (existing != null) return existing;
     _reads++;
     final capacity = _readCapacity();
-    final decision = chooseTestQueueShardExecution(
-      cpuCores: capacity.cpuCores,
-      loadAverage: capacity.loadAverage,
-      freeMemoryBytes: capacity.freeMemoryBytes,
-      totalMemoryBytes: capacity.totalMemoryBytes,
+    final decision = decideTestAdmission(
+      capacity: capacity,
+      costTable: _costTable,
+      reservations: _reservations,
+      proposals: _proposals,
+      ceiling: _ceiling,
     );
-    _decision = decision;
+    _log?.call(decision.describe());
+    if (decision.admitted) _grant = decision;
     return decision;
   }
 }
@@ -369,7 +429,9 @@ List<List<String>> testQueueLaneConcurrencyGroups(List<String> lanes) {
 ///
 /// The first group (normally the heavy agent/client lane) keeps every worker
 /// left after each secondary group gets one, so total active test processes
-/// never exceed the admission budget.
+/// never exceed the admission budget. Shard fan-out stays 1 for every group
+/// here: with lanes running side by side the budget is already shared, so a
+/// lane only parallelizes its shards when it owns the whole budget alone.
 List<TestQueueShardExecution> testQueueLaneGroupExecutions(
   List<List<String>> groups,
   TestQueueShardExecution execution,
@@ -451,33 +513,29 @@ List<String> parseTestQueueNodeTestFailures(
   return failed.toList()..sort();
 }
 
-/// Chooses shard concurrency from current machine capacity.
+/// Chooses the queue's lane execution budget from one capacity reading.
 ///
-/// An idle machine runs at full concurrency; a loaded or memory-constrained
-/// machine runs one test worker under `nice 10`.
+/// The admission decision replaces the old load/free-memory thresholds: it
+/// applies the locked reserve formula and the cost table, admits no minimum of
+/// one, and reports a wait reason instead of forcing a worker when nothing
+/// fits.
 TestQueueShardExecution chooseTestQueueShardExecution({
   required int cpuCores,
   required double loadAverage,
   required int freeMemoryBytes,
   required int totalMemoryBytes,
 }) {
-  final cores = cpuCores < 1 ? 1 : cpuCores;
-  final idleLoadThreshold = (cores * 0.5) < 1.0 ? 1.0 : cores * 0.5;
-  final memoryConstrained =
-      totalMemoryBytes > 0 &&
-      (freeMemoryBytes / totalMemoryBytes) < 0.15;
-  final busy = loadAverage >= idleLoadThreshold || memoryConstrained;
-  if (busy) {
-    return const TestQueueShardExecution(concurrency: 1, nice: 10);
-  }
-  if (loadAverage >= 1.0) {
-    return TestQueueShardExecution(
-      concurrency: cores,
-      nice: 0,
-      runLanesSequentially: true,
-    );
-  }
-  return TestQueueShardExecution(concurrency: cores, nice: 0);
+  final decision = decideTestAdmission(
+    capacity: TestQueueSystemCapacity(
+      cpuCores: cpuCores,
+      loadAverage: loadAverage,
+      freeMemoryBytes: freeMemoryBytes,
+      totalMemoryBytes: totalMemoryBytes,
+    ),
+    costTable: testAdmissionDefaultCostTable,
+    proposals: const [TestAdmissionProposal(kind: 'client')],
+  );
+  return testQueueShardExecutionFromAdmission(decision);
 }
 
 class TestQueueFlake {
@@ -492,200 +550,4 @@ class TestQueueFlake {
     lane: json['lane']?.toString() ?? '',
     file: json['file']?.toString() ?? '',
   );
-}
-
-class TestQueueJob {
-  TestQueueJob({
-    required this.id,
-    required this.branch,
-    required this.requestedLanes,
-    required this.status,
-    required this.enqueuedAt,
-    this.verdict,
-    this.reason,
-    this.lanes = const [],
-    this.affectedLanes = const [],
-    this.startedAt,
-    this.finishedAt,
-    this.durationMs,
-    this.base,
-    this.candidate,
-    this.activePgid,
-    this.flakes = const [],
-    this.failingFiles = const [],
-    this.unverified = const [],
-    this.advanced,
-    this.requeuedId,
-    this.backupRemote,
-    this.backupWarning,
-  });
-
-  final int id;
-  final String branch;
-
-  /// `null` means `auto`.
-  final List<String>? requestedLanes;
-
-  /// `queued`, `running`, or `done`.
-  String status;
-
-  /// `green`, `failed`, `rejected`, or `requeued` once [status] is `done`.
-  String? verdict;
-  String? reason;
-  List<String> lanes;
-
-  /// Lanes recomputed for this candidate from the CI classifier.
-  List<String> affectedLanes;
-  String enqueuedAt;
-  String? startedAt;
-  String? finishedAt;
-  int? durationMs;
-  String? base;
-  String? candidate;
-
-  /// Process group id of the currently executing command, if any.
-  int? activePgid;
-  List<TestQueueFlake> flakes;
-  List<String> failingFiles;
-
-  /// Checks the lane could not run locally (for example missing Chrome).
-  List<String> unverified;
-  bool? advanced;
-  int? requeuedId;
-
-  /// Configured backup remote used after a green advance, if any.
-  String? backupRemote;
-
-  /// Best-effort backup push failure; never changes the job verdict.
-  String? backupWarning;
-
-  String get requestedLanesText =>
-      requestedLanes == null ? 'auto' : requestedLanes!.join(',');
-
-  Map<String, dynamic> toJson() => {
-    'id': id,
-    'branch': branch,
-    'requested_lanes': requestedLanes,
-    'status': status,
-    'verdict': verdict,
-    'reason': reason,
-    'lanes': lanes,
-    'affected_lanes': affectedLanes,
-    'enqueued_at': enqueuedAt,
-    'started_at': startedAt,
-    'finished_at': finishedAt,
-    'duration_ms': durationMs,
-    'base': base,
-    'candidate': candidate,
-    'active_pgid': activePgid,
-    'flakes': flakes.map((flake) => flake.toJson()).toList(),
-    'failing_files': failingFiles,
-    'unverified': unverified,
-    'advanced': advanced,
-    'requeued_id': requeuedId,
-    'backup_remote': backupRemote,
-    'backup_warning': backupWarning,
-  };
-
-  static TestQueueJob fromJson(Map<String, dynamic> json) {
-    final rawRequested = json['requested_lanes'];
-    return TestQueueJob(
-      id: (json['id'] as num?)?.toInt() ?? 0,
-      branch: json['branch']?.toString() ?? '',
-      requestedLanes: rawRequested == null
-          ? null
-          : (rawRequested as List).map((lane) => lane.toString()).toList(),
-      status: json['status']?.toString() ?? 'queued',
-      verdict: json['verdict']?.toString(),
-      reason: json['reason']?.toString(),
-      lanes: ((json['lanes'] as List?) ?? const [])
-          .map((lane) => lane.toString())
-          .toList(),
-      affectedLanes: ((json['affected_lanes'] as List?) ?? const [])
-          .map((lane) => lane.toString())
-          .toList(),
-      enqueuedAt: json['enqueued_at']?.toString() ?? '',
-      startedAt: json['started_at']?.toString(),
-      finishedAt: json['finished_at']?.toString(),
-      durationMs: (json['duration_ms'] as num?)?.toInt(),
-      base: json['base']?.toString(),
-      candidate: json['candidate']?.toString(),
-      activePgid: (json['active_pgid'] as num?)?.toInt(),
-      flakes: ((json['flakes'] as List?) ?? const [])
-          .whereType<Map>()
-          .map(
-            (flake) => TestQueueFlake.fromJson(
-              Map<String, dynamic>.from(flake),
-            ),
-          )
-          .toList(),
-      failingFiles: ((json['failing_files'] as List?) ?? const [])
-          .map((file) => file.toString())
-          .toList(),
-      unverified: ((json['unverified'] as List?) ?? const [])
-          .map((item) => item.toString())
-          .toList(),
-      advanced: json['advanced'] as bool?,
-      requeuedId: (json['requeued_id'] as num?)?.toInt(),
-      backupRemote: json['backup_remote']?.toString(),
-      backupWarning: json['backup_warning']?.toString(),
-    );
-  }
-}
-
-String formatTestQueueDuration(int? durationMs) {
-  if (durationMs == null) return '-';
-  final seconds = durationMs / 1000;
-  if (seconds < 60) return '${seconds.toStringAsFixed(0)}s';
-  final minutes = seconds ~/ 60;
-  final remaining = (seconds % 60).toStringAsFixed(0).padLeft(2, '0');
-  return '${minutes}m${remaining}s';
-}
-
-/// One short result line per job for humans and `status`.
-String formatTestQueueResultLine(TestQueueJob job, {required String logPath}) {
-  final lanes = job.lanes.isNotEmpty
-      ? job.lanes.join(',')
-      : job.requestedLanesText;
-  final verdict = job.verdict ?? job.status;
-  final flakes = job.flakes.isEmpty
-      ? '0'
-      : job.flakes
-            .map((flake) => '${flake.lane}:${flake.file}')
-            .join(',');
-  final reason = job.reason == null ? '' : ' reason=${job.reason}';
-  final failing = job.failingFiles.isEmpty
-      ? ''
-      : ' failing=${job.failingFiles.join(',')}';
-  final unverified = job.unverified.isEmpty
-      ? ''
-      : ' unverified=${job.unverified.join(',')}';
-  final backup = job.backupRemote == null
-      ? ''
-      : job.backupWarning == null
-      ? ' backup=ok:${job.backupRemote}'
-      : ' backup=failed:${job.backupRemote}';
-  return '${job.id} ${job.branch} lanes=$lanes verdict=$verdict$reason '
-      'duration=${formatTestQueueDuration(job.durationMs)} '
-      'flakes=$flakes$unverified$backup$failing log=$logPath';
-}
-
-/// One compact status line for coordinator watchers.
-String formatTestQueueBriefLine(List<TestQueueJob> jobs) {
-  TestQueueJob? running;
-  TestQueueJob? last;
-  var queued = 0;
-  for (final job in jobs) {
-    if (job.status == 'running' && running == null) running = job;
-    if (job.status == 'queued') queued++;
-    if (job.status == 'done' && job.verdict != null) last = job;
-  }
-  final runningText = running == null
-      ? 'running=none'
-      : 'running=${running.id}:${running.branch}:'
-            '${running.lanes.isNotEmpty ? running.lanes.join(',') : running.requestedLanesText}';
-  final lastText = last == null
-      ? 'last=none'
-      : 'last=${last.id}:${last.verdict}';
-  return '$runningText queued=$queued $lastText';
 }

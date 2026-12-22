@@ -41,6 +41,7 @@ class ConversationCacheRepository {
   final Map<String, StreamSubscription<List<Session>>> _sessionPublications = {};
   final Map<String, DeviceConfig> _latestDevices = {};
   final Set<String> _unscopedAdmissionSeen = {};
+  final Set<String> _pendingUnknownSessionRevalidations = {};
   StreamSubscription<DeviceConfig>? _resynchronizationsSubscription;
 
   ConversationCacheRepository({
@@ -77,6 +78,7 @@ class ConversationCacheRepository {
   /// caller may follow with [refreshWorkspaces] / [refreshUnscopedConversations].
   void selectDevice(String? deviceId) {
     _cache.setActiveDevice(deviceId);
+    _retirePendingUnknownSessionRevalidationsForOtherDevices(deviceId);
   }
 
   DeviceSidebarSnapshot? sidebarSnapshotFor(String deviceId) => _cache.sidebarSnapshotFor(deviceId);
@@ -214,8 +216,30 @@ class ConversationCacheRepository {
   /// unscoped request; an in-flight refresh coalesces a later event.
   void _onDeviceResynchronized(DeviceConfig device) {
     _latestDevices[device.id] = device;
-    if (!_unscopedAdmissionSeen.contains(device.id)) return;
-    unawaited(_refreshSection(device, workspaceId: null, force: true));
+    final admitted = _unscopedAdmissionSeen.contains(device.id);
+    var deferUnscopedReadForPendingLoadMore = false;
+    if (admitted) {
+      final unscopedKey = _sectionKey(device.id, null);
+      final unscopedRefreshInFlight = _sectionRefreshInFlight.containsKey(unscopedKey);
+      final unscopedLoadMoreInFlight = _loadMoreInFlight.containsKey(unscopedKey);
+      final unscopedIdle = !unscopedRefreshInFlight && !unscopedLoadMoreInFlight;
+      final hasPendingUnscoped = _pendingUnknownSessionRevalidations.contains(unscopedKey);
+      if (hasPendingUnscoped && unscopedIdle) {
+        // The reconnect's own qualifying unscoped read satisfies a pending
+        // unscoped intent; never add a duplicate follow-up for the same read.
+        _pendingUnknownSessionRevalidations.remove(unscopedKey);
+      } else if (hasPendingUnscoped && unscopedLoadMoreInFlight && !unscopedRefreshInFlight) {
+        // A first page started now would run in parallel with the held cursor
+        // read and advance its generation. Let the pending drain admit one
+        // trailing first page when the Load more slot releases.
+        deferUnscopedReadForPendingLoadMore = true;
+      }
+    }
+    _drainPendingUnknownSessionRevalidationsForDevice(device);
+    if (!admitted) return;
+    if (!deferUnscopedReadForPendingLoadMore) {
+      unawaited(_refreshSection(device, workspaceId: null, force: true));
+    }
     // Keep stale workspace resources recovering on the same resynchronization
     // trigger instead of waiting for a later section success.
     final context = _cache.snapshot.contexts[device.id];
@@ -242,6 +266,7 @@ class ConversationCacheRepository {
     }
     _sessionPublications.clear();
     _unscopedAdmissionSeen.clear();
+    _pendingUnknownSessionRevalidations.clear();
     _latestDevices.clear();
   }
 
@@ -265,7 +290,9 @@ class ConversationCacheRepository {
     DeviceConfig device, {
     required String? workspaceId,
     bool force = false,
+    bool recoverStaleOnSuccess = true,
   }) {
+    _latestDevices[device.id] = device;
     final key = _sectionKey(device.id, workspaceId);
     final existing = _sectionRefreshInFlight[key];
     if (existing != null) return existing;
@@ -281,19 +308,28 @@ class ConversationCacheRepository {
       _unscopedAdmissionSeen.add(device.id);
     }
     _lastSectionRefreshStartedAt[key] = DateTime.now();
-    final future = _runRefreshSection(device, workspaceId: workspaceId, key: key);
-    _sectionRefreshInFlight[key] = future;
-    return future.whenComplete(() {
-      if (identical(_sectionRefreshInFlight[key], future)) {
+    late final Future<void> tracked;
+    final run = _runRefreshSection(
+      device,
+      workspaceId: workspaceId,
+      key: key,
+      recoverStaleOnSuccess: recoverStaleOnSuccess,
+    );
+    tracked = run.whenComplete(() {
+      if (identical(_sectionRefreshInFlight[key], tracked)) {
         unawaited(_sectionRefreshInFlight.remove(key));
+        _drainPendingUnknownSessionRevalidation(device.id, workspaceId);
       }
     });
+    _sectionRefreshInFlight[key] = tracked;
+    return tracked;
   }
 
   Future<void> _runRefreshSection(
     DeviceConfig device, {
     required String? workspaceId,
     required String key,
+    required bool recoverStaleOnSuccess,
   }) async {
     final generation = _cache.advanceGeneration(device.id, workspaceId);
     _cache.setSectionLoading(device.id, workspaceId);
@@ -314,7 +350,9 @@ class ConversationCacheRepository {
         hasMore: result.hasMore,
         generation: generation,
       );
-      _recoverStaleAfterSuccess(device);
+      if (recoverStaleOnSuccess) {
+        _recoverStaleAfterSuccess(device);
+      }
     } catch (e) {
       _cache.applySectionError(device.id, workspaceId, e.toString(), generation: generation);
     }
@@ -346,12 +384,15 @@ class ConversationCacheRepository {
       key: key,
       cursor: section.nextCursor!,
     );
-    _loadMoreInFlight[key] = future;
-    return future.whenComplete(() {
-      if (identical(_loadMoreInFlight[key], future)) {
+    late final Future<void> tracked;
+    tracked = future.whenComplete(() {
+      if (identical(_loadMoreInFlight[key], tracked)) {
         unawaited(_loadMoreInFlight.remove(key));
+        _drainPendingUnknownSessionRevalidation(device.id, workspaceId);
       }
     });
+    _loadMoreInFlight[key] = tracked;
+    return tracked;
   }
 
   Future<void> _runLoadMore(
@@ -771,13 +812,129 @@ class ConversationCacheRepository {
     String sessionId, {
     DateTime? timestamp,
     String? requestId,
+    bool liveUserMessage = false,
   }) {
-    _cache.applyUserMessageAccepted(
+    final locallyOwnedAcceptance =
+        requestId != null &&
+        (sessionDraft(deviceId, sessionId)?.pendingRequestId == requestId ||
+            newConversationDraft(deviceId).pendingRequestId == requestId);
+    final found = _cache.applyUserMessageAccepted(
       deviceId,
       sessionId,
       timestamp: timestamp,
       requestId: requestId,
     );
+    if (found || !liveUserMessage || locallyOwnedAcceptance) return;
+    _scheduleUnknownSessionRevalidation(deviceId);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Resumed-session visibility trigger (bounded, scoped, per section)
+  // ---------------------------------------------------------------------------
+
+  /// A live `user_message` arrived for a session no loaded section holds.
+  /// Arm one bounded trailing first-page revalidation for each loaded,
+  /// expanded, visible section of the active device. Collapsed or never-loaded
+  /// sections stay untouched.
+  void _scheduleUnknownSessionRevalidation(String deviceId) {
+    final snapshot = _cache.snapshot;
+    if (snapshot.activeDeviceId != deviceId) return;
+    final context = snapshot.contexts[deviceId];
+    if (context == null) return;
+    final targets = <String?>[
+      if (_isLoadedExpandedSection(deviceId, null)) null,
+      for (final workspaceId in context.workspaceConversationPages.keys)
+        if (_isLoadedExpandedSection(deviceId, workspaceId)) workspaceId,
+    ];
+    if (targets.isEmpty) return;
+    for (final workspaceId in targets) {
+      _pendingUnknownSessionRevalidations.add(_sectionKey(deviceId, workspaceId));
+    }
+    for (final workspaceId in targets) {
+      _drainPendingUnknownSessionRevalidation(deviceId, workspaceId);
+    }
+  }
+
+  /// Whether [workspaceId] is a loaded, expanded, visible section right now.
+  /// A section still on its first load (no usable snapshot yet) is ineligible.
+  bool _isLoadedExpandedSection(String deviceId, String? workspaceId) {
+    final context = _cache.snapshot.contexts[deviceId];
+    if (context == null) return false;
+    if (workspaceId == null) {
+      return context.unscopedConversations.state.hasUsableSnapshot;
+    }
+    final page = context.workspaceConversationPages[workspaceId];
+    if (page == null || !page.state.hasUsableSnapshot) return false;
+    if (context.workspaceExpansion[workspaceId] == false) return false;
+    final workspaces = context.workspaces;
+    if (workspaces.state.hasUsableSnapshot &&
+        workspaces.workspaces.every((workspace) => workspace.id != workspaceId)) {
+      return false;
+    }
+    return true;
+  }
+
+  bool _isDeviceReadyForRefresh(DeviceConfig device) {
+    final transport = _transport;
+    if (transport is ConversationDeviceReadinessSource) {
+      return (transport as ConversationDeviceReadinessSource).isDeviceReadyForRefresh(device);
+    }
+    return true;
+  }
+
+  /// Consume one pending resumed-session intent for a single section: clear it
+  /// at admission of the trailing read, never at event time, and retain it
+  /// while the section is busy, collapsed, hidden, or the device is not ready.
+  void _drainPendingUnknownSessionRevalidation(String deviceId, String? workspaceId) {
+    final key = _sectionKey(deviceId, workspaceId);
+    if (!_pendingUnknownSessionRevalidations.contains(key)) return;
+    if (_cache.snapshot.activeDeviceId != deviceId) {
+      _pendingUnknownSessionRevalidations.remove(key);
+      return;
+    }
+    if (!_isLoadedExpandedSection(deviceId, workspaceId)) {
+      _pendingUnknownSessionRevalidations.remove(key);
+      return;
+    }
+    final device = _latestDevices[deviceId];
+    if (device == null) return;
+    if (!_isDeviceReadyForRefresh(device)) return;
+    if (_sectionRefreshInFlight.containsKey(key) ||
+        _loadMoreInFlight.containsKey(key) ||
+        _cache.isSectionLoadingMore(deviceId, workspaceId)) {
+      return;
+    }
+    _pendingUnknownSessionRevalidations.remove(key);
+    unawaited(
+      _refreshSection(
+        device,
+        workspaceId: workspaceId,
+        force: true,
+        recoverStaleOnSuccess: false,
+      ),
+    );
+  }
+
+  void _drainPendingUnknownSessionRevalidationsForDevice(DeviceConfig device) {
+    final prefix = '${device.id}:';
+    final pendingWorkspaceIds = <String?>[];
+    for (final key in _pendingUnknownSessionRevalidations) {
+      if (!key.startsWith(prefix)) continue;
+      final suffix = key.substring(prefix.length);
+      pendingWorkspaceIds.add(suffix.isEmpty ? null : suffix);
+    }
+    for (final workspaceId in pendingWorkspaceIds) {
+      _drainPendingUnknownSessionRevalidation(device.id, workspaceId);
+    }
+  }
+
+  void _retirePendingUnknownSessionRevalidationsForOtherDevices(String? activeDeviceId) {
+    if (activeDeviceId == null) {
+      _pendingUnknownSessionRevalidations.clear();
+      return;
+    }
+    final prefix = '$activeDeviceId:';
+    _pendingUnknownSessionRevalidations.removeWhere((key) => !key.startsWith(prefix));
   }
 
   // ---------------------------------------------------------------------------
@@ -792,6 +949,7 @@ class ConversationCacheRepository {
     _sectionRefreshInFlight.removeWhere((k, _) => k.startsWith(prefix));
     _loadMoreInFlight.removeWhere((k, _) => k.startsWith(prefix));
     _lastSectionRefreshStartedAt.removeWhere((k, _) => k.startsWith(prefix));
+    _pendingUnknownSessionRevalidations.removeWhere((k) => k.startsWith(prefix));
     _unscopedAdmissionSeen.remove(deviceId);
     _cache.clearDevice(deviceId);
   }

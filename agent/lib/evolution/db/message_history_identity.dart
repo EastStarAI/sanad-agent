@@ -16,6 +16,8 @@ class MessageHistoryIdentity {
   static const String superseded = 'superseded';
   static const String rootTurn = 'root_turn';
   static const String steer = 'steer';
+  static const String displayKindKey = 'display_kind';
+  static const String failedTurnDisplayKind = 'failed_turn';
 
   static const _uuid = Uuid();
 
@@ -51,6 +53,16 @@ class MessageHistoryIdentity {
   static bool isRootUser(Message message) {
     return message.role == MessageRole.user && !isSteer(message);
   }
+
+  /// True for a display-only failed-turn history row.
+  ///
+  /// The one predicate every provider projection, compaction timeline,
+  /// terminal-assistant classifier, fork terminality, search surface, and
+  /// replay-root check uses to exclude the row. It is never a provider
+  /// message and never a terminal final answer.
+  static bool isDisplayOnlyFailedTurn(Message message) =>
+      message.role == MessageRole.assistant &&
+      message.metadata?[displayKindKey]?.toString() == failedTurnDisplayKind;
 
   /// True when this record is a delivered steer or carries embedded
   /// `steer_messages` reconstructed from tool-result metadata.

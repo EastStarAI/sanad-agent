@@ -5,6 +5,7 @@ import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/db/session_repository.dart';
 
 /// Resolved provider and model identities ready for gateway transmission.
 class ResolvedModelProvider {
@@ -49,15 +50,12 @@ class ModelProviderResolutionResult {
 /// 4. If model belongs to a different provider, fails cleanly with an actionable hint instead of guessing.
 class ModelProviderResolver {
   final ProviderInstanceRepository? _repositoryOverride;
-  final String? _sanadHomeOverride;
   final bool allowFallback;
 
   const ModelProviderResolver({
     ProviderInstanceRepository? repositoryOverride,
-    String? sanadHomeOverride,
     this.allowFallback = false,
-  }) : _repositoryOverride = repositoryOverride,
-       _sanadHomeOverride = sanadHomeOverride;
+  }) : _repositoryOverride = repositoryOverride;
 
   /// Resolves the provider and model according to explicit user flags and system defaults.
   ModelProviderResolutionResult resolve({
@@ -66,7 +64,7 @@ class ModelProviderResolver {
     String? activeSessionProviderId,
     String? activeSessionModel,
   }) {
-    final stateHome = _sanadHomeOverride ?? getSanadStateHome();
+    final stateHome = getSanadStateHome();
     final dbFile = File(p.join(stateHome, 'state.db'));
 
     AgentStateDatabase? db;
@@ -103,10 +101,14 @@ class ModelProviderResolver {
         if (allowFallback) {
           final fallbackProvider = requestedProvider?.trim().isNotEmpty == true
               ? requestedProvider!.trim()
-              : 'default';
+              : (activeSessionProviderId?.trim().isNotEmpty == true
+                    ? activeSessionProviderId!.trim()
+                    : 'default');
           final fallbackModel = requestedModel?.trim().isNotEmpty == true
               ? requestedModel!.trim()
-              : 'default';
+              : (activeSessionModel?.trim().isNotEmpty == true
+                    ? activeSessionModel!.trim()
+                    : 'default');
           return ModelProviderResolutionResult.success(
             ResolvedModelProvider(
               providerId: fallbackProvider,
@@ -252,6 +254,90 @@ class ModelProviderResolver {
     } finally {
       db?.dispose();
     }
+  }
+
+  /// Resolves the route for a turn, honoring the stored route of a pinned
+  /// session.
+  ///
+  /// A pinned [sessionId] already owns its route: for every dimension the
+  /// caller did not pass explicitly, the stored session route seeds the
+  /// resolver. A stored route that cannot be honored is a failure naming it,
+  /// never a silent switch to the Home default; thinking mode is not resolved
+  /// here, so the daemon keeps the session's mode. Without a pinned session
+  /// this is [resolve].
+  ModelProviderResolutionResult resolveForSession({
+    String? sessionId,
+    String? requestedModel,
+    String? requestedProvider,
+  }) {
+    final pinnedSessionId = sessionId?.trim() ?? '';
+    final hasProvider = requestedProvider?.trim().isNotEmpty == true;
+    final hasModel = requestedModel?.trim().isNotEmpty == true;
+    if (pinnedSessionId.isEmpty || (hasProvider && hasModel)) {
+      return resolve(
+        requestedModel: requestedModel,
+        requestedProvider: requestedProvider,
+      );
+    }
+
+    final stateHome = getSanadStateHome();
+    String? sessionProviderId;
+    String? sessionModel;
+    AgentStateDatabase? db;
+    try {
+      if (File(p.join(stateHome, 'state.db')).existsSync()) {
+        db = AgentStateDatabase.atPath(stateHome);
+        final record = SessionRepository(db).getSessionRecord(pinnedSessionId);
+        sessionProviderId = record?.providerId;
+        sessionModel = record?.model;
+      }
+    } catch (e) {
+      return ModelProviderResolutionResult.failure(
+        errorMessage:
+            'Failed to read the stored route of session "$pinnedSessionId": $e',
+        hintMessage: 'Pass --provider/--model to choose a route explicitly.',
+      );
+    } finally {
+      db?.dispose();
+    }
+
+    final resolution = resolve(
+      requestedModel: requestedModel,
+      requestedProvider: requestedProvider,
+      activeSessionProviderId: hasProvider ? null : sessionProviderId,
+      activeSessionModel: hasModel ? null : sessionModel,
+    );
+    if (!resolution.isSuccess) return resolution;
+
+    final resolved = resolution.resolved!;
+    final storedProvider = sessionProviderId?.trim();
+    if (!hasProvider &&
+        storedProvider != null &&
+        storedProvider.isNotEmpty &&
+        resolved.providerId != storedProvider) {
+      return ModelProviderResolutionResult.failure(
+        errorMessage:
+            'The stored route of session "$pinnedSessionId" names provider '
+            '"$storedProvider", which is no longer configured.',
+        hintMessage:
+            'Pass --provider/--model to switch this session explicitly, or '
+            'restore the provider.',
+      );
+    }
+    final storedModel = sessionModel?.trim();
+    if (!hasModel &&
+        storedModel != null &&
+        storedModel.isNotEmpty &&
+        resolved.modelName.toLowerCase() != storedModel.toLowerCase()) {
+      return ModelProviderResolutionResult.failure(
+        errorMessage:
+            'The stored route of session "$pinnedSessionId" names model '
+            '"$storedModel", which is not available on provider '
+            '"${resolved.providerName}".',
+        hintMessage: 'Pass --model to switch this session explicitly.',
+      );
+    }
+    return resolution;
   }
 
   /// Checks if [modelName] is available in [instance], either as default or in model cache.

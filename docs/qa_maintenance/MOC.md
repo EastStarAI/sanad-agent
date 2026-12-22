@@ -16,10 +16,11 @@ This directory owns the specifications of test cases, manual validation flows, t
 ## Active Specifications
 
 - [Test Suite Performance and Ownership QA](test_suite_performance_qa.md): Package boundaries, deterministic timer/event testing, hotspot thresholds, and subprocess/port integration classification for Agent, Client, and `sanad-dev` suites.
+- [Client Incremental Assistant Markdown Rendering QA](client_incremental_markdown_rendering_qa.md): Block-rendered live Markdown contracts, symmetric probe, red-before evidence, focused verification, fallback/work accounting, and the open measurement merge gate.
 - [Local Test Queue QA](local_test_queue_qa.md): Local merge-gate verification for FIFO state, lock reclaim, lane selection, candidate merge conflicts, CAS advance, flakes, and capacity-based concurrency.
 - [Agent Turn Startup Performance QA](agent_turn_startup_performance_qa.md): Metadata-only admission, atomic root-message append, revision-validated history reuse, and Windows long-session latency coverage.
 - [Flutter VM Driver CLI QA](flutter_vm_driver_cli_qa.md): Static, managed-runtime, live interaction, and platform compatibility coverage for agent-driven Flutter control.
-- [Jev Sanad UI Automation](jev_sanad_ui_automation.md): Safety boundary and verification matrix for the Client Tester-owned conversation runner with narrow Jev verification.
+- [Jev Sanad UI Automation](jev_sanad_ui_automation.md): Safety boundary and verification matrix for the Sanad Tester-owned conversation runner with narrow Jev verification.
 - [Bundled Product Skills QA](bundled_product_skills_qa.md): Deterministic one-file embedding, SANAD_HOME install/update/remove, customization safety, fast startup, and release-artifact coverage.
 - [Third-Party Skills Install QA](third_party_skills_install_qa.md): `sanad skills add/remove/update` source parsing, archive safety, provenance, bundled/hand-copied collisions, and scope precedence for user-installed skills.
 - [Local Gateway and Sanad Home Security QA](local_gateway_and_sanad_home_security_qa.md): Authentication, Host/Origin rejection, secure writes, legacy migration, restart, Windows ACL, and worktree isolation coverage.

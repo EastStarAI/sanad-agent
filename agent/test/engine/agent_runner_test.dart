@@ -1008,6 +1008,15 @@ class _PreviewTool extends MockTool {
   );
 }
 
+Future<RuntimeTurnFailed> _expectClosedTurn(Future<Object?> action) async {
+  try {
+    await action;
+    fail('expected RuntimeTurnFailed');
+  } on RuntimeTurnFailed catch (failure) {
+    return failure;
+  }
+}
+
 void main() {
   group('AgentRunner', () {
     late ToolsRegistry registry;
@@ -3113,7 +3122,7 @@ void main() {
       );
 
       test(
-        'auth (401) does not consume retry budget — suspends on first failure',
+        'auth (401) does not consume retry budget — closes the turn on first failure',
         () async {
           final adapter = _AlwaysFailingAdapter(
             statusCode: 401,
@@ -3130,24 +3139,22 @@ void main() {
             existingSessionId: session.sessionId,
           );
 
-          await expectLater(
-            runner.sendMessage('hi'),
-            throwsA(isA<RuntimeRecoveryRequired>()),
-          );
+          final failure = await _expectClosedTurn(runner.sendMessage('hi'));
           // Auth must not auto-retry: only one adapter call happened.
           expect(adapter.callCount, equals(1));
-          // The notice keeps the original auth reason, not unknown.
-          final notice = GetIt.I<RuntimeRecoveryService>().activeNotice(
-            session.sessionId,
+          // The terminal record keeps the original auth reason, not unknown.
+          expect(failure.record.reason, equals(RuntimeFailureReason.auth));
+          expect(failure.record.retryable, isFalse);
+          expect(failure.record.title, isNotEmpty);
+          expect(
+            GetIt.I<RuntimeRecoveryService>().activeNotice(session.sessionId),
+            isNull,
           );
-          expect(notice, isNotNull);
-          expect(notice!.reason, equals(RuntimeFailureReason.auth));
-          expect(notice.status, equals(RuntimeNoticeStatus.blocked));
         },
       );
 
       test(
-        'billing (402) does not consume retry budget — suspends immediately',
+        'billing (402) does not consume retry budget — closes immediately',
         () async {
           final adapter = _AlwaysFailingAdapter(
             statusCode: 402,
@@ -3164,15 +3171,14 @@ void main() {
             existingSessionId: session.sessionId,
           );
 
-          await expectLater(
-            runner.sendMessage('hi'),
-            throwsA(isA<RuntimeRecoveryRequired>()),
-          );
+          final failure = await _expectClosedTurn(runner.sendMessage('hi'));
           expect(adapter.callCount, equals(1));
-          final notice = GetIt.I<RuntimeRecoveryService>().activeNotice(
-            session.sessionId,
+          expect(failure.record.reason, equals(RuntimeFailureReason.billing));
+          expect(failure.record.retryable, isFalse);
+          expect(
+            GetIt.I<RuntimeRecoveryService>().activeNotice(session.sessionId),
+            isNull,
           );
-          expect(notice!.reason, equals(RuntimeFailureReason.billing));
         },
       );
 
@@ -3194,17 +3200,22 @@ void main() {
             existingSessionId: session.sessionId,
           );
 
-          await expectLater(
-            runner.sendMessage('hi'),
-            throwsA(isA<RuntimeRecoveryRequired>()),
-          );
+          final failure = await _expectClosedTurn(runner.sendMessage('hi'));
           expect(adapter.callCount, equals(1));
-          final notice = GetIt.I<RuntimeRecoveryService>().activeNotice(
-            session.sessionId,
+          expect(
+            failure.record.reason,
+            equals(RuntimeFailureReason.modelNotFound),
           );
-          expect(notice!.reason, equals(RuntimeFailureReason.modelNotFound));
+          expect(failure.record.retryable, isFalse);
           // Must NOT be replaced with unknown or "Recovery needs your input".
-          expect(notice.title, isNot(equals('Recovery needs your input')));
+          expect(
+            failure.record.title,
+            isNot(equals('Recovery needs your input')),
+          );
+          expect(
+            GetIt.I<RuntimeRecoveryService>().activeNotice(session.sessionId),
+            isNull,
+          );
         },
       );
 
@@ -3224,19 +3235,17 @@ void main() {
           existingSessionId: session.sessionId,
         );
 
-        await expectLater(
-          runner.sendMessage('hi'),
-          throwsA(isA<RuntimeRecoveryRequired>()),
-        );
+        final failure = await _expectClosedTurn(runner.sendMessage('hi'));
         expect(adapter.callCount, equals(1));
-        final notice = GetIt.I<RuntimeRecoveryService>().activeNotice(
-          session.sessionId,
-        );
         expect(
-          notice!.reason,
+          failure.record.reason,
           equals(RuntimeFailureReason.contentPolicyBlocked),
         );
-        expect(notice.status, equals(RuntimeNoticeStatus.fatal));
+        expect(failure.record.retryable, isFalse);
+        expect(
+          GetIt.I<RuntimeRecoveryService>().activeNotice(session.sessionId),
+          isNull,
+        );
       });
 
       test(
@@ -3266,23 +3275,22 @@ void main() {
             existingSessionId: session.sessionId,
           );
 
-          await expectLater(
-            runner.sendMessage('hi'),
-            throwsA(isA<RuntimeRecoveryRequired>()),
-          );
-          final notice = GetIt.I<RuntimeRecoveryService>().activeNotice(
-            session.sessionId,
-          );
-          expect(notice, isNotNull);
+          final failure = await _expectClosedTurn(runner.sendMessage('hi'));
           // The original reason must survive.
-          expect(notice!.reason, equals(RuntimeFailureReason.networkError));
-          expect(notice.reason, isNot(equals(RuntimeFailureReason.unknown)));
-          expect(notice.title, isNot(equals('Recovery needs your input')));
+          expect(failure.record.reason, equals(RuntimeFailureReason.networkError));
+          expect(
+            failure.record.reason,
+            isNot(equals(RuntimeFailureReason.unknown)),
+          );
+          expect(
+            failure.record.title,
+            isNot(equals('Recovery needs your input')),
+          );
         },
       );
 
       test(
-        '503 upstream reset gets three total attempts before suspension',
+        '503 upstream reset gets three total attempts before closing',
         () async {
           final adapter = _CallCountAdapter(
             onCall: () => throw LlmHttpException(
@@ -3312,17 +3320,15 @@ void main() {
             if (adapter.callCount < 3) recovery.abort(session.sessionId);
           });
 
+          late final RuntimeTurnFailed failure;
           try {
-            await expectLater(future, throwsA(isA<RuntimeRecoveryRequired>()));
+            failure = await _expectClosedTurn(future);
           } finally {
             abortTimer.cancel();
           }
 
           expect(adapter.callCount, equals(3));
-          expect(
-            recovery.activeNotice(session.sessionId)?.reason,
-            RuntimeFailureReason.networkError,
-          );
+          expect(failure.record.reason, RuntimeFailureReason.networkError);
         },
       );
 
@@ -3447,19 +3453,19 @@ void main() {
           );
           final reasoning = <String>[];
 
-          await expectLater(
+          final failure = await _expectClosedTurn(
             runner
                 .streamMessage('hi', onReasoningDelta: reasoning.add)
                 .toList(),
-            throwsA(isA<RuntimeRecoveryRequired>()),
           );
 
           expect(adapter.callCount, equals(1));
           expect(reasoning, ['Inspecting the request']);
+          expect(failure.record.reason, equals(RuntimeFailureReason.networkError));
         },
       );
 
-      test('redaction scrubs secrets from the notice message', () async {
+      test('redaction scrubs secrets from the failed-turn message', () async {
         final adapter = _AlwaysFailingAdapter(
           statusCode: 401,
           body:
@@ -3476,22 +3482,26 @@ void main() {
           existingSessionId: session.sessionId,
         );
 
-        await expectLater(
-          runner.sendMessage('hi'),
-          throwsA(isA<RuntimeRecoveryRequired>()),
-        );
-        final notice = GetIt.I<RuntimeRecoveryService>().activeNotice(
-          session.sessionId,
-        );
-        expect(notice, isNotNull);
-        // The leaked key must not appear anywhere in the message.
+        final failure = await _expectClosedTurn(runner.sendMessage('hi'));
+        // The leaked key must not appear anywhere in the terminal record.
         expect(
-          notice!.message.contains('sk-proj-AbCdEf1234567890XYZ'),
+          failure.record.message.contains('sk-proj-AbCdEf1234567890XYZ'),
           isFalse,
         );
+        expect(
+          failure.record.providerMessage,
+          isNot(contains('sk-proj-AbCdEf1234567890XYZ')),
+        );
         // But the provider context (non-secret text) may survive.
-        expect(notice.message.contains('Unauthorized'), isTrue);
-        expect(notice.message, contains('Provider response: Unauthorized'));
+        expect(failure.record.message.contains('Unauthorized'), isTrue);
+        expect(
+          failure.record.message,
+          contains('Provider response: Unauthorized'),
+        );
+        expect(
+          GetIt.I<RuntimeRecoveryService>().activeNotice(session.sessionId),
+          isNull,
+        );
       });
 
       test(
@@ -3568,16 +3578,12 @@ void main() {
             existingSessionId: session.sessionId,
           );
 
-          await expectLater(
-            runner.sendMessage('hi'),
-            throwsA(isA<RuntimeRecoveryRequired>()),
-          );
+          final failure = await _expectClosedTurn(runner.sendMessage('hi'));
 
           expect(adapter.callCount, equals(1));
-          final notice = recovery.activeNotice(session.sessionId);
-          expect(notice, isNotNull);
-          expect(notice!.reason, equals(RuntimeFailureReason.billing));
-          expect(notice.status, equals(RuntimeNoticeStatus.blocked));
+          expect(failure.record.reason, equals(RuntimeFailureReason.billing));
+          expect(failure.record.retryable, isFalse);
+          expect(recovery.activeNotice(session.sessionId), isNull);
         },
       );
 
@@ -3756,7 +3762,7 @@ void main() {
       tearDown(() => state.dispose());
 
       test(
-        'exhausted rateLimit budget emits blocked notice (not waiting with no timer)',
+        'exhausted rateLimit budget closes with the original reason and a retry action',
         () async {
           // rateLimit budget = 3. After attempt >= 3, status must be blocked.
           // Each intermediate attempt waits before retrying; we abort waiting
@@ -3802,42 +3808,35 @@ void main() {
             }
           });
 
+          late final RuntimeTurnFailed failure;
           try {
-            await expectLater(
-              runner.sendMessage('hi'),
-              throwsA(isA<RuntimeRecoveryRequired>()),
-            );
+            failure = await _expectClosedTurn(runner.sendMessage('hi'));
           } finally {
             abortTimer.cancel();
           }
 
-          final notice = recovery.activeNotice(session.sessionId);
-          expect(notice, isNotNull);
-          // Must be blocked, not waiting.
+          // Must preserve the original reason and close instead of waiting.
+          expect(failure.record.reason, equals(RuntimeFailureReason.rateLimit));
           expect(
-            notice!.status,
-            equals(RuntimeNoticeStatus.blocked),
-            reason:
-                'Exhausted rateLimit budget must convert waiting to blocked',
+            failure.record.message,
+            contains('Automatic retry gave up after 3 attempts'),
           );
-          // Must preserve the original reason.
-          expect(notice.reason, equals(RuntimeFailureReason.rateLimit));
-          // Must have stop/retry/changeProvider actions.
+          // The closed-turn descriptor keeps retry and Change provider,
+          // without control actions that belong to recovery notices.
           expect(
-            notice.actions,
-            containsAll([
-              RuntimeNoticeAction.stop,
-              RuntimeNoticeAction.retry,
-              RuntimeNoticeAction.changeProvider,
-            ]),
+            failure.record.actions,
+            containsAll(['retry', 'change_provider']),
           );
-          // Must have no resume_at timer.
-          expect(notice.resumeAt, isNull);
+          expect(failure.record.actions, isNot(contains('stop')));
+          expect(
+            failure.record.actions,
+            isNot(contains('continue_with_provider')),
+          );
         },
       );
 
       test(
-        'auth (401) suspends with budget=0 immediately on first attempt',
+        'auth (401) closes immediately with budget=0 on the first attempt',
         () async {
           // 401 has budget 0. Must not auto-retry: first attempt → blocked.
           final adapter = _AlwaysFailingAdapter(
@@ -3859,18 +3858,20 @@ void main() {
             existingSessionId: session.sessionId,
           );
 
-          await expectLater(
-            runner.sendMessage('hi'),
-            throwsA(isA<RuntimeRecoveryRequired>()),
-          );
+          final failure = await _expectClosedTurn(runner.sendMessage('hi'));
 
           // Only one adapter call — no auto-retry for auth failures.
           expect(adapter.callCount, equals(1));
+          expect(failure.record.reason, equals(RuntimeFailureReason.auth));
+          expect(
+            GetIt.I<RuntimeRecoveryService>().activeNotice(session.sessionId),
+            isNull,
+          );
         },
       );
 
       test(
-        'non-HTTP error (network) message appears redacted in notice',
+        'non-HTTP error (network) message appears redacted in failed-turn record',
         () async {
           // Simulate a non-HTTP socket error containing a fake token without
           // sleeping through the production network retry backoff.
@@ -3898,23 +3899,17 @@ void main() {
             existingSessionId: session.sessionId,
           );
 
-          await expectLater(
-            runner.sendMessage('hi'),
-            throwsA(isA<RuntimeRecoveryRequired>()),
-          );
+          final failure = await _expectClosedTurn(runner.sendMessage('hi'));
 
-          final notice = GetIt.I<RuntimeRecoveryService>().activeNotice(
-            session.sessionId,
-          );
-          expect(notice, isNotNull);
-          // Token must NOT appear in the notice message.
+          // Token must NOT appear in the terminal record message.
           expect(
-            notice!.message.contains('sk-test-abcdefghij12345678'),
+            failure.record.message.contains('sk-test-abcdefghij12345678'),
             isFalse,
-            reason: 'Bearer token must be redacted from notice message',
+            reason: 'Bearer token must be redacted from failed-turn message',
           );
           // But non-secret parts of the message may survive.
-          expect(notice.message.contains('Connection refused'), isTrue);
+          expect(failure.record.message.contains('Connection refused'), isTrue);
+          expect(failure.record.reason, equals(RuntimeFailureReason.networkError));
         },
       );
 

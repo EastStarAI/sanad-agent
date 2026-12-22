@@ -31,7 +31,7 @@ import { execFileSync, spawn } from 'node:child_process';
 import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import test from 'node:test';
+import test, { beforeEach } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 // The only sanctioned way for a test to signal a process. Selected by a fixture
@@ -41,6 +41,15 @@ import { sweepOrphanedFixtures } from './process_guard.mjs';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SKILL = resolve(HERE, '..');
 const SUPERVISOR = join(SKILL, 'scripts', 'supervisor.mjs');
+// Supervisor seat state lives under the user config directory; this file owns a
+// throwaway one so parallel test files and a real local supervisor never share a
+// seat record.
+process.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), 'delegate-config-incident-test-'));
+// A fresh config root per scenario keeps a supervisor one scenario left alive
+// from holding the single-instance seat against the next.
+beforeEach(() => {
+  process.env.XDG_CONFIG_HOME = mkdtempSync(join(tmpdir(), 'delegate-config-incident-test-'));
+});
 
 const { isActionableEvent, TERMINAL_STATUSES } = await import(join(SKILL, 'scripts', 'supervisor-events.mjs'));
 
@@ -194,6 +203,21 @@ function writeFixtureImplementer(root) {
       } catch { return 0; }
     })();
     const briefText = briefFile ? readFileSync(briefFile, 'utf8').trim() : '';
+    // Each attempt can report a different provider/model in its result artifact.
+    // The sequence is per attempt so a test can prove the supervisor names a
+    // route switch that happened between two same-session turns.
+    const routeSequence = (process.env.MOCK_ROUTE_SEQUENCE || '')
+      .split(',').map((entry) => entry.trim()).filter(Boolean)
+      .map((entry) => {
+        const parts = entry.split('|').map((part) => part.trim());
+        return {model: parts[0], adapter: parts[1], instance: parts[2]};
+      });
+    const mockRoute = routeSequence.length
+      ? routeSequence[Math.min(priorRuns, routeSequence.length - 1)]
+      : null;
+    const routeFields = mockRoute
+      ? {provider: mockRoute.adapter, provider_instance_id: mockRoute.instance, model: mockRoute.model}
+      : {};
     const exit78Prefix = 'exit78x';
     const exit78Count = briefText.startsWith(exit78Prefix)
       && /^[0-9]+$/.test(briefText.slice(exit78Prefix.length))
@@ -230,6 +254,7 @@ function writeFixtureImplementer(root) {
         status: 'completed',
         exit_code: 0,
         session_id: sessionId,
+        ...routeFields,
         started_at: startedAt,
         ended_at: new Date().toISOString(),
         text: 'done',
@@ -1133,7 +1158,11 @@ async function waitForRunCount(env, count, label) {
 test('2026-12-18/continue-keeps-session-route: a pinned continue omits route flags unless --new-session', async () => {
   const root = incidentRoot('delegate-incident-route-');
   const runDir = join(root, 'run');
-  const env = { ...fixtureEnv(root), MOCK_RUN_RESULT: 'completed' };
+  const env = {
+    ...fixtureEnv(root),
+    MOCK_RUN_RESULT: 'completed',
+    MOCK_ROUTE_SEQUENCE: 'model-orig|Adapter Orig|prov-orig,model-failover|Adapter Failover|prov-failover',
+  };
   const command = writeFixtureImplementer(root);
   const task = outageTask(root, 'routed', command);
   task.args.push(
@@ -1174,6 +1203,24 @@ test('2026-12-18/continue-keeps-session-route: a pinned continue omits route fla
   assert.ok(plainContinue, 'the plain continue is journaled');
   assert.equal(plainContinue.routeKept, true);
   assert.deepEqual(plainContinue.routeFlags, { provider: null, model: null, thinkingMode: null });
+
+  // The route-kept attempt resent no flags, so the supervisor can only learn a
+  // route switch from the result: it must name both ends instead of trusting
+  // the previous attempt's route.
+  const routeChanged = readJournal(runDir).find((event) => event.taskId === 'routed'
+    && event.kind === 'route_changed' && event.attempt === 2);
+  assert.ok(routeChanged, 'a differing result on a route-kept attempt is journaled');
+  assert.equal(routeChanged.routeKept, true);
+  assert.deepEqual(routeChanged.fromRoute, {
+    provider: 'Adapter Orig', providerInstanceId: 'prov-orig', model: 'model-orig',
+  });
+  assert.deepEqual(routeChanged.toRoute, {
+    provider: 'Adapter Failover', providerInstanceId: 'prov-failover', model: 'model-failover',
+  });
+  assert.deepEqual(routeChanged.changed, ['provider', 'model']);
+  const routeStatus = runNode(SUPERVISOR, ['status', '--run', runDir, '--task', 'routed'], env);
+  assert.match(routeStatus, /route changed at attempt 2/);
+  assert.match(routeStatus, /prov-failover/);
 
   // An explicit route switch on continue is passed through for that attempt.
   const explicit = JSON.parse(runNode(SUPERVISOR, [
@@ -1414,7 +1461,20 @@ test('2026-12-18/route-changes-reach-the-watcher: a followed session failing ove
   const routeEvent = jsonEvents.find((entry) => entry.kind === 'route_changed');
   assert.equal(routeEvent.route.revision, 2);
   assert.equal(routeEvent.fromRoute.revision, 1);
+  assert.equal(routeEvent.attempt, 1);
+  assert.equal(routeEvent.routeKept, false);
   assert.match(routeEvent.summary, /seats \d+\/\d+/);
+
+  // The same change is readable from the task state and from status, so a
+  // coordinator does not need the journal to see it.
+  const routeChangeState = readJsonFile(manifestPath).tasks.routed.routeChange;
+  assert.equal(routeChangeState.attempt, 1);
+  assert.equal(routeChangeState.toRoute.providerInstanceId, 'provider-2');
+  const routeStatus = runNode(SUPERVISOR, ['status', '--run', runDir, '--task', 'routed'], env);
+  assert.match(
+    routeStatus,
+    /route changed at attempt 1: provider=provider-1 model=model-1 -> provider=provider-2 model=model-2/,
+  );
 
   runNode(SUPERVISOR, ['cancel', '--run', runDir, '--task', 'routed', '--json'], env);
   await waitForCondition(

@@ -59,7 +59,7 @@ Explore the complete capability set and its current boundaries in
 ## Quick start
 
 Using an AI agent? Share the
-[Install Sanad skill](.agents/skills/install-sanad/SKILL.md) with it so it can
+[Sanad setup skill](.agents/skills/sanad-setup/SKILL.md) with it so it can
 inspect your machine, explain the release-user and source-developer paths, and
 safely carry out the path you choose. Then let Sanad handle the rest.
 
