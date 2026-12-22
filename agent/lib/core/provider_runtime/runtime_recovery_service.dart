@@ -429,6 +429,52 @@ class RuntimeRecoveryService {
     );
   }
 
+  /// Returns the durable owner to `resuming` once the admission wait this
+  /// service announced has ended in-process.
+  ///
+  /// [reportRateLimitWait] parks the work item in `waiting` so a crash during
+  /// the wait restores truthfully, but the turn keeps running in memory after
+  /// the wait. Leaving the item `waiting` makes promotion of a tool result
+  /// (which only accepts `running`/`resuming`) refuse a tool that already ran.
+  /// The exact owner compare-and-set is the one a retry wake uses, so a stop,
+  /// a newer generation, or another request still wins.
+  void completeRateLimitWait({
+    required String sessionId,
+    String? runId,
+    String? requestId,
+  }) {
+    final store = _persistedState;
+    if (store == null) return;
+    final active = store.findActiveWorkItem(sessionId);
+    if (active == null || active.state != SessionWorkState.waiting) return;
+    final ownerRunId = active.continuationMetadata['owner_run_id']?.toString();
+    final generationRaw = active.continuationMetadata['owner_generation'];
+    final generation = generationRaw is int
+        ? generationRaw
+        : int.tryParse('$generationRaw');
+    if (ownerRunId == null || ownerRunId.isEmpty || generation == null) {
+      return;
+    }
+    if (runId != null && ownerRunId != runId) return;
+    // A stop that landed between the permit and this callback still wins.
+    if (isStopped(sessionId, runId: runId ?? ownerRunId)) return;
+    final claimed = store.claimOwnedAutomaticRetry(
+      sessionId: sessionId,
+      workItemId: active.workItemId,
+      runId: ownerRunId,
+      generation: generation,
+      requestId: requestId,
+    );
+    if (!claimed) return;
+    emitResuming(
+      sessionId: sessionId,
+      reason: 'resumed',
+      requestId: requestId,
+      providerInstanceId: active.providerInstanceId,
+      runId: ownerRunId,
+    );
+  }
+
   /// Promotes the active durable work item for [sessionId] from `running`
   /// to `waiting` when a rate-limit or other waiting-class notice is
   /// reported. Idempotent: a no-op when the work item is already in

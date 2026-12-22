@@ -252,6 +252,13 @@ class AgentRuntimeService {
               runId: runId,
             );
           },
+      // The wait ended in-process: the recovery owner returns the durable
+      // work item from `waiting` to `resuming` under the exact owner CAS.
+      onWaitCompleted: () => recovery.completeRateLimitWait(
+        sessionId: sessionId,
+        runId: runId,
+        requestId: requestId,
+      ),
     );
   }
 

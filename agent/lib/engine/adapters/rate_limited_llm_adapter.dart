@@ -55,6 +55,11 @@ class RateLimitedLLMAdapter
   /// The runtime wires this to its notice broadcaster.
   final RuntimeNoticeEmitter? onRateLimited;
 
+  /// Optional callback fired once a wait is over and the request may proceed.
+  /// The runtime wires this to the recovery owner so the durable work item it
+  /// parked in `waiting` for crash safety returns to `resuming`.
+  final void Function()? onWaitCompleted;
+
   /// Optional cancellation token (e.g. a Completer that completes on stop or
   /// provider change). When it fires during a wait, the wrapper throws
   /// [RateLimitCancelled] without invoking the inner adapter.
@@ -66,6 +71,7 @@ class RateLimitedLLMAdapter
     required this.requestsPerMinute,
     required this.limiter,
     this.onRateLimited,
+    this.onWaitCompleted,
     this.cancelToken,
   });
 
@@ -163,6 +169,9 @@ class RateLimitedLLMAdapter
     if (scope != null && !scope.isPublicationOpen) {
       throw ProviderRequestCancelledException(operation: 'rate_limit_wait');
     }
+    // The wait is over in-process: restore the durable owner it parked in
+    // `waiting`, under the same owner compare-and-set a retry wake uses.
+    onWaitCompleted?.call();
   }
 
   static Future<void>? _mergeCancelTokens(
