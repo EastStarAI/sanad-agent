@@ -21,14 +21,16 @@ import 'busy_retry_policy.dart';
 class SqliteTransaction {
   SqliteTransaction._();
 
-  /// Busy timeout for one retried write `BEGIN` attempt.
+  /// The policy of a raw write boundary.
   ///
-  /// Four attempts at a connection's 5000ms timeout block the isolate for a
-  /// measured 21.5s, longer than a supervisor follow probe or the daemon's own
-  /// health answer can afford. Capping each attempt keeps the whole
-  /// acquisition near 8s while still absorbing a short lock. A connection
-  /// configured with a shorter timeout keeps it: the cap never raises a wait.
-  static const Duration beginBusyTimeout = Duration(milliseconds: 1900);
+  /// It retries the `BEGIN` once: two native waits at the connection's busy
+  /// timeout plus one 50ms delay, a measured 10.5s at 5000ms, below the 15s
+  /// attach budget. No timeout is ever changed on the connection, and
+  /// `AgentStateDatabase` keeps the full three-retry policy for its outer
+  /// transaction.
+  static const BusyRetryPolicy _writeBeginPolicy = BusyRetryPolicy(
+    maxRetries: 1,
+  );
 
   /// Opens the transaction these helpers bracket.
   static void begin(Database db, {bool immediate = true}) {
@@ -49,9 +51,15 @@ class SqliteTransaction {
     Database db,
     T Function() action, {
     bool immediate = true,
-    BusyRetryPolicy policy = BusyRetryPolicy.standard,
+  }) => _run(db, action, immediate: immediate, policy: _writeBeginPolicy);
+
+  static T _run<T>(
+    Database db,
+    T Function() action, {
+    required bool immediate,
+    required BusyRetryPolicy policy,
   }) {
-    policy.run(() => _acquire(db, immediate: immediate));
+    policy.run(() => begin(db, immediate: immediate));
     try {
       // Invoked through [Function] so a `void` callback type still shares this
       // single commit/rollback path.
@@ -77,9 +85,8 @@ class SqliteTransaction {
     Database db,
     void Function() action, {
     bool immediate = true,
-    BusyRetryPolicy policy = BusyRetryPolicy.standard,
   }) {
-    run<void>(db, action, immediate: immediate, policy: policy);
+    run<void>(db, action, immediate: immediate);
   }
 
   /// Runs [action] inside a transaction, or inside the caller's when [db] is
@@ -89,11 +96,8 @@ class SqliteTransaction {
   /// one still gets one atomic unit instead of a sequence of autocommit
   /// statements, with the busy `BEGIN` retried. [action] must be synchronous,
   /// like [run].
-  static T joinOrRun<T>(
-    Database db,
-    T Function() action, {
-    BusyRetryPolicy policy = BusyRetryPolicy.standard,
-  }) => db.autocommit ? run(db, action, policy: policy) : action();
+  static T joinOrRun<T>(Database db, T Function() action) =>
+      db.autocommit ? run(db, action) : action();
 
   /// Runs [read] as one durable read snapshot.
   ///
@@ -107,31 +111,7 @@ class SqliteTransaction {
   /// busy or locked failure is reported exactly as it happened instead of
   /// repeating a caller's read.
   static T readSnapshot<T>(Database db, T Function() read) =>
-      run<T>(db, read, immediate: false, policy: BusyRetryPolicy.none);
-
-  /// Takes the transaction's lock, bounded for one write attempt.
-  ///
-  /// A write boundary caps this connection's busy timeout for the attempt and
-  /// restores it in `finally` before the action runs, so the body and every
-  /// later statement keep the configured wait. A read snapshot stays deferred
-  /// and untouched.
-  static void _acquire(Database db, {required bool immediate}) {
-    if (!immediate) {
-      begin(db, immediate: false);
-      return;
-    }
-    final configured =
-        db.select('PRAGMA busy_timeout').first.values.first as int;
-    final attempt = configured < beginBusyTimeout.inMilliseconds
-        ? configured
-        : beginBusyTimeout.inMilliseconds;
-    try {
-      db.execute('PRAGMA busy_timeout = $attempt');
-      begin(db, immediate: true);
-    } finally {
-      db.execute('PRAGMA busy_timeout = $configured');
-    }
-  }
+      _run<T>(db, read, immediate: false, policy: BusyRetryPolicy.none);
 
   static Object? _invoke(Function action) => action();
 

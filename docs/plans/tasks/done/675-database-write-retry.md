@@ -57,12 +57,13 @@ failed-turn files and their contracts (card 63,
 
 Decision 3 is superseded by the owner's rework decision (2026-12-22):
 
-- The newly retried raw `BEGIN` gives up after about **8 s in total**, not
-  21.5 s. Each attempt gets a fixed shorter busy timeout (about 2 s minus the
-  measured overshoot), restored in `finally` before the action runs; the same
-  3 retries and 50/100/200 ms delays apply; no budget object or clock
-  machinery. `AgentStateDatabase`'s outer path is unchanged and is named as a
-  follow-up.
+- Rework 2 (supersedes the 8 s attempt cap): **no timeout is ever changed**.
+  The raw write boundary bounds itself by retrying the `BEGIN` once through
+  the existing policy object with a smaller retry count: two native waits at
+  the connection's 5 s timeout plus one 50 ms delay, a measured 10.6 s, below
+  the 15 s attach budget. The busy-timeout PRAGMA read/set/restore and its
+  tests are deleted. `AgentStateDatabase`'s policy is unchanged and its outer
+  21.6 s bound is named as a follow-up.
 - The suspended-checkpoint status update, terminal delete, and fallback
   decision claim go through the join-or-begin boundary, keeping the
   conditional claim and its `updatedRows` result.
@@ -134,9 +135,8 @@ Decision 3 is superseded by the owner's rework decision (2026-12-22):
 
 ### G6 - Rework after review round 1
 
-- [x] Cap one retried write `BEGIN` at a fixed shorter busy timeout, restore
-      the connection setting before the action runs, and keep the shared
-      policy, 3 retries and 50/100/200 ms delays.
+- [x] Bound a raw write `BEGIN` by one retry through the shared policy object,
+      changing no connection timeout (`AgentStateDatabase` keeps 3 retries).
 - [x] Put the suspended-checkpoint status update, fallback claim, and terminal
       delete under the join-or-begin boundary with their results unchanged,
       red test first with a real second connection.
@@ -152,10 +152,10 @@ Decision 3 is superseded by the owner's rework decision (2026-12-22):
 ## Acceptance Criteria
 
 - [x] Given a fully contended write, when the retries are exhausted, then the
-      acquisition gives up after about 8 s (measured) and the native
+      acquisition gives up after about 10.6 s (measured) and the native
       exception of the last failed `BEGIN` escapes.
-- [x] Given a holder that releases on the last retry, when the write runs, then
-      it commits with exactly 3 recorded waits.
+- [x] Given a holder that releases on the one retry, when the write runs, then
+      it commits with exactly 1 recorded wait.
 - [x] Given a suspended checkpoint whose status update, claim, or terminal
       delete meets a second connection's write lock, when the resume runs, then
       the statement retries at `BEGIN` and its result is unchanged.

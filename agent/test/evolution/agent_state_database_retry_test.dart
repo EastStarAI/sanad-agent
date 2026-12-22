@@ -266,7 +266,10 @@ void main() {
       );
 
       expect(fixture.waits, [const Duration(milliseconds: 50)]);
-      expect(warnings.single, contains('AgentStateDatabase busy (attempt 1/3'));
+      expect(
+        warnings.single,
+        contains('AgentStateDatabase busy (attempt 1/1, retrying in 50ms)'),
+      );
       final rows = fixture.state.db.select(
         'SELECT COUNT(*) AS total FROM messages WHERE session_id = ?',
         [sessionId],

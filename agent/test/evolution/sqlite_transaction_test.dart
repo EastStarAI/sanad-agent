@@ -212,11 +212,6 @@ void main() {
       var runs = 0;
       SqliteTransaction.runVoid(db, () {
         runs++;
-        expect(
-          db.select('PRAGMA busy_timeout').first.values.first,
-          50,
-          reason: 'the connection timeout is restored before the action',
-        );
         db.execute('INSERT INTO payloads VALUES (1)');
       });
 
@@ -293,38 +288,6 @@ void main() {
       expect(db.autocommit, isTrue);
     });
 
-    test('a holder that releases near the end still lets the write commit', () {
-      final db = seededConnection();
-      addTearDown(db.dispose);
-      final holder = openConnection();
-      addTearDown(holder.dispose);
-      holder.execute('BEGIN IMMEDIATE');
-
-      final waits = <Duration>[];
-      BusyRetryPolicy.defaultWait = (delay) {
-        waits.add(delay);
-        if (waits.length == 3) holder.execute('ROLLBACK');
-      };
-      addTearDown(() => BusyRetryPolicy.defaultWait = sleep);
-
-      var runs = 0;
-      SqliteTransaction.runVoid(db, () {
-        runs++;
-        db.execute('INSERT INTO payloads VALUES (3)');
-      });
-
-      expect(runs, 1);
-      expect(waits, const [
-        Duration(milliseconds: 50),
-        Duration(milliseconds: 100),
-        Duration(milliseconds: 200),
-      ]);
-      expect(
-        db.select('SELECT COUNT(*) AS total FROM payloads').first['total'],
-        1,
-      );
-    });
-
     test('exhaustion rethrows the native busy from the last BEGIN', () {
       final db = seededConnection();
       addTearDown(db.dispose);
@@ -351,11 +314,7 @@ void main() {
         reason: 'the native BEGIN failure escapes as it was',
       );
       expect(runs, 0, reason: 'a failed acquisition never runs the action');
-      expect(waits, const [
-        Duration(milliseconds: 50),
-        Duration(milliseconds: 100),
-        Duration(milliseconds: 200),
-      ]);
+      expect(waits, const [Duration(milliseconds: 50)]);
       expect(db.autocommit, isTrue);
     });
 

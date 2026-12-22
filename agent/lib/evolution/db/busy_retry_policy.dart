@@ -15,15 +15,12 @@ import 'schema/schema_migration_support.dart';
 class BusyRetryPolicy {
   const BusyRetryPolicy({this.wait, this.maxRetries = 3});
 
-  /// The policy every write boundary uses by default.
-  static const BusyRetryPolicy standard = BusyRetryPolicy();
-
   /// A policy that never retries: a deferred read snapshot reports a busy or
   /// locked failure exactly as it happened.
   static const BusyRetryPolicy none = BusyRetryPolicy(maxRetries: 0);
 
   /// Progressive backoff between attempts.
-  static const List<Duration> backoff = [
+  static const List<Duration> _backoff = [
     Duration(milliseconds: 50),
     Duration(milliseconds: 100),
     Duration(milliseconds: 200),
@@ -59,7 +56,7 @@ class BusyRetryPolicy {
         return action();
       } on SqliteException catch (error) {
         if (!isBusyOrLocked(error) || attempt >= maxRetries) rethrow;
-        final delay = backoff[attempt.clamp(0, backoff.length - 1)];
+        final delay = _backoff[attempt.clamp(0, _backoff.length - 1)];
         attempt++;
         _logger.warning(
           'AgentStateDatabase busy (attempt $attempt/$maxRetries, '
