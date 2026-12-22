@@ -157,5 +157,15 @@ during the wait and a stale owner are still refused.
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 171.8 | 55.6 | rework round, unclassified | 4 attempts; route terminal-only; rework round 55.4m; unclassified 0.3m |
+| reviewer r1 [review-212-promote-after-wait] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 5.8 | 0.0 | - | route terminal-only |
+| reviewer r2 [review-212-promote-after-wait] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 2.0 | 65.4 | rework round, unclassified | route terminal-only; rework round 65.1m; unclassified 0.3m |
+| reviewer r3 [review-212-promote-after-wait] | a51b285d-c36d-403f-b7f1-9b8acdbd420f (terminal) | 0.3 | 78.6 | provider limit or slowness, rework round | route terminal-only; provider limit or slowness 4m; rework round 74.7m |
+| reviewer r4 [review-212-promote-after-wait] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 6.3 | 0.1 | rework round | route changed from a51b285d-c36d-403f-b7f1-9b8acdbd420f to 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash; route terminal-only |
+| reviewer r5 [review-212-promote-after-wait] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 1.7 | 25.5 | rework round | route terminal-only |
+| agy | gemini-helium-medium (terminal) | 1.2 | 0.0 | - | route terminal-only |
+| critic | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 4.0 | 0.0 | - | route terminal-only |
+| agy | gemini-helium-medium (terminal) | 1.3 | 0.0 | - | route terminal-only |
+| live | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 86.9 | 250.5 | rework round | 3 attempts; route terminal-only; rework round 250.5m |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 90m vs 337.3m wall; lines 140 vs 1385; weight 3 vs -; review rounds 5
