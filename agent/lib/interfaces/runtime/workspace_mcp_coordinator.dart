@@ -23,13 +23,13 @@ class WorkspaceMcpCoordinator {
     resolveWorkspacePath,
     required McpRuntimeManager mcpRuntimeManager,
     required McpOAuthService mcpOAuthService,
-  }) : _getSanadHome = getSanadHome,
-       _getCurrentWorkspacePath = getCurrentWorkspacePath,
-       _getWorkspaceRecordById = getWorkspaceRecordById,
-       _resolveWorkspacePathById = resolveWorkspacePathById,
-       _resolveWorkspacePath = resolveWorkspacePath,
-       _mcpRuntimeManager = mcpRuntimeManager,
-       _mcpOAuthService = mcpOAuthService;
+  })  : _getSanadHome = getSanadHome,
+        _getCurrentWorkspacePath = getCurrentWorkspacePath,
+        _getWorkspaceRecordById = getWorkspaceRecordById,
+        _resolveWorkspacePathById = resolveWorkspacePathById,
+        _resolveWorkspacePath = resolveWorkspacePath,
+        _mcpRuntimeManager = mcpRuntimeManager,
+        _mcpOAuthService = mcpOAuthService;
 
   final String Function() _getSanadHome;
   final String? Function() _getCurrentWorkspacePath;
@@ -114,24 +114,24 @@ class WorkspaceMcpCoordinator {
   }
 
   Future<Map<String, dynamic>> readMcpSnapshot({String? workspaceId}) async {
-    final workspace = workspaceId == null
-        ? null
-        : _getWorkspaceRecordById(workspaceId);
+    final workspace =
+        workspaceId == null ? null : _getWorkspaceRecordById(workspaceId);
     final resolvedWorkspaceId = workspace?['id'] as String?;
-    final resolvedWorkspacePath = workspaceId == null
-        ? null
-        : await _resolveWorkspacePathById(workspaceId);
+    final resolvedWorkspacePath =
+        workspaceId == null ? null : await _resolveWorkspacePathById(workspaceId);
     final settingsStore = SanadSettingsStore(homeDirectoryPath: _sanadHome);
     final globalDocument = await settingsStore.readUserMcpConfigDocument();
     final globalServers = settingsStore.parseMcpServersDocument(globalDocument);
-    final workspaceDocument = resolvedWorkspacePath == null
-        ? const <String, dynamic>{}
-        : await settingsStore.readWorkspaceMcpConfigDocument(
-            resolvedWorkspacePath,
-          );
-    final workspaceServers = resolvedWorkspacePath == null
-        ? const <McpServerConfig>[]
-        : settingsStore.parseMcpServersDocument(workspaceDocument);
+    final workspaceDocument =
+        resolvedWorkspacePath == null
+            ? const <String, dynamic>{}
+            : await settingsStore.readWorkspaceMcpConfigDocument(
+                resolvedWorkspacePath,
+              );
+    final workspaceServers =
+        resolvedWorkspacePath == null
+            ? const <McpServerConfig>[]
+            : settingsStore.parseMcpServersDocument(workspaceDocument);
     final effectiveServers = await settingsStore.readEffectiveMcpServers(
       workspacePath: resolvedWorkspacePath,
     );
@@ -181,10 +181,10 @@ class WorkspaceMcpCoordinator {
                 server: server,
                 source:
                     workspaceOverrides.contains(
-                      server.name.trim().toLowerCase(),
-                    )
-                    ? 'workspace'
-                    : 'global',
+                          server.name.trim().toLowerCase(),
+                        )
+                        ? 'workspace'
+                        : 'global',
                 workspaceId: resolvedWorkspaceId,
               ),
             )
@@ -256,8 +256,7 @@ class WorkspaceMcpCoordinator {
         // Daemon-owned OAuth metadata follows the same rule: a save that does
         // not mention it keeps what the daemon recorded, so toggling a tool
         // never erases the grant's scopes or its expiry.
-        oauthGrantedScopes:
-            _mentionsOAuthField(normalizedConfig, 'grantedScopes')
+        oauthGrantedScopes: _mentionsOAuthField(normalizedConfig, 'grantedScopes')
             ? null
             : existing.oauthGrantedScopes,
         oauthTokenEndpointAuthMethod:

@@ -81,9 +81,13 @@ source `original_name` when the server reports one; otherwise the
 raw tool segment, or the whole spec name when that prefix does not match.
 Reading is fail-closed like the other fields: a non-map, a non-list value, a
 non-string or empty name, or more than the bounded number of stored entries
-unreads the whole document instead of guessing. A connector key repeated with
-different whitespace is merged, and narrowing is additive (`narrowedBy` unions
-the sets).
+unreads the whole document instead of guessing. Connector names are compared
+trimmed and lower-cased, exactly as the effective server merge keys them, so a
+decision stored for `GitHub` applies to a server named `github`; stored names
+stay verbatim, and a write for a connector already decided under another
+spelling replaces that key instead of adding a second one. A connector key
+repeated with different whitespace is merged, and narrowing is additive
+(`narrowedBy` unions the sets).
 
 Mutations are serialized in the store: each toggle is a read-modify-write of one
 document, so two toggles that arrive together cannot lose one another. A group

@@ -188,6 +188,9 @@ suffix inserted at the host, and from the resource host root when the protected-
 no server. A protected-resource document whose `resource` names another identifier is refused rather than
 used, so an impersonating document cannot redirect a sign-in. Nothing in that order is keyed on a
 hostname; a provider is reachable when it publishes a document, not because it was named in code.
+A discovered authorization or token endpoint is used only when it is HTTPS, or plaintext HTTP on the
+loopback interface (`127.0.0.1` or `localhost`); a plaintext endpoint on any other host is refused in
+the bounded `metadata_unavailable` state before a credential is sent.
 
 **Registration method and confidential clients.** An `oauth_dynamic_registration` entry registers
 with a token endpoint authentication method taken from the authorization server's
@@ -247,7 +250,9 @@ URI is composed from the declared host literal verbatim (so Asana's
 `http://localhost:27890/callback`), so the surface shows the exact value a user registers with the
 provider **before** signing in, and states that the browser must run on the same machine as the
 daemon. A port this machine cannot open is reported as `connector_redirect_mismatch`, whose message
-names the exact expected address; the flow writes nothing.
+names the exact expected address; the flow writes nothing. Only an `http` or `https` authorization
+address is handed to the platform browser: any other scheme stays on screen for the user to read and
+copy instead of being opened.
 
 **Scopes.** The non-secret `scope` parameter of an authorization request is selected in one fixed
 order:
@@ -278,7 +283,9 @@ to localized copy instead of rendering daemon text: `registration_unavailable`, 
 `invalid_client`, `callback_invalid`, `token_exchange_failed`, and `metadata_unavailable`. The connect
 command answers the matching `connector_*` code. A flow snapshot carries `flow_id`, `status`,
 `redirect_uri`, `client_path` (`configured`, `dynamic_registration`, or `user_supplied`), the requested
-and granted scopes, and the bounded error — never a token, a verifier, or a client secret.
+and granted scopes, and the bounded error — never a token, a verifier, or a client secret. The
+callback's `state` is checked before its `error` parameter is interpreted: an answer carrying a
+foreign state is `callback_invalid`, never this flow's `scope_denied`.
 
 **Revocation.** `revoke_connector_authorization` answers `connector_authorization_revoked`. It deletes
 every OAuth credential the connector held from the Agent vault, detaches the references from the
@@ -303,7 +310,8 @@ accepts `global` or `workspace` scope like `connect_connector`, passes the same 
 admission, and answers `connector_authorization_missing` when there is nothing stored to clear.
 
 A save that does not mention daemon-owned OAuth metadata keeps what the daemon recorded, so toggling a
-tool never erases `grantedScopes` or `tokenExpiry`; an explicit reset (revocation) clears them.
+tool never erases `grantedScopes`, `tokenExpiry`, or `resourceIndicatorsSupported`; an explicit reset
+(revocation) clears them.
 
 **Unreferenced secret cleanup.** After an OAuth revocation save or a connector delete, the daemon
 collects every `mcp-secret://` reference from the user connector document and each Agent Home

@@ -167,11 +167,10 @@ class ToolGroupPolicy {
   /// Every stored tool decision for [serverName], across spellings of its key.
   Set<String> _storedConnectorTools(String serverName) {
     final key = _compareName(serverName);
-    final tools = <String>{};
-    for (final entry in disabledConnectorTools.entries) {
-      if (_compareName(entry.key) == key) tools.addAll(entry.value);
-    }
-    return tools;
+    return {
+      for (final entry in disabledConnectorTools.entries)
+        if (_compareName(entry.key) == key) ...entry.value,
+    };
   }
 
   /// Whether a tool with [spec] may run.
