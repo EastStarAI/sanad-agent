@@ -7,6 +7,11 @@ class RuntimeNotice extends Equatable {
   final String reason;
   final String title;
   final String? message;
+
+  /// [message] without the Agent's English retry sentence: the body the card
+  /// renders while it writes that sentence in the interface language. Null on
+  /// an older payload, where [message] is all there is.
+  final String? providerMessage;
   final String? providerInstanceId;
   final String? providerDisplayName;
   final DateTime? resumeAt;
@@ -37,6 +42,7 @@ class RuntimeNotice extends Equatable {
     required this.reason,
     required this.title,
     this.message,
+    this.providerMessage,
     this.providerInstanceId,
     this.providerDisplayName,
     this.resumeAt,
@@ -64,6 +70,7 @@ class RuntimeNotice extends Equatable {
       reason: (json['reason'] ?? '').toString(),
       title: (json['title'] ?? '').toString(),
       message: json['message']?.toString(),
+      providerMessage: json['provider_message']?.toString(),
       providerInstanceId: json['provider_instance_id']?.toString(),
       providerDisplayName: json['provider_display_name']?.toString(),
       resumeAt: _parseDateTime(json['resume_at']),
@@ -93,6 +100,7 @@ class RuntimeNotice extends Equatable {
     reason,
     title,
     message,
+    providerMessage,
     providerInstanceId,
     providerDisplayName,
     resumeAt,
