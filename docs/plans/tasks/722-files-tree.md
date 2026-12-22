@@ -85,3 +85,10 @@ existing workspace-tree command, and opens a file tab when a file is tapped.
 - [ ] The tree uses the existing command and the registered workspace id only.
 - [ ] Truncation and errors are visible states.
 - [ ] Phone-width test at 390x844 passes in Arabic RTL.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---|---|---|---|
+
+Estimate vs actual: time -; lines -; weight -; review rounds -

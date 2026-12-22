@@ -216,8 +216,8 @@ adds a doc, and records timing and UI evidence.
   position; truncation is shown; a file tap opens exactly one tab and a second
   activates it; the 390x844 RTL test passes with 48 px rows.
 
-### 723 - Agent: the bounded read-file-content command
-- **Size:** M · **Weight:** 5 (split in two if the G0 estimate reaches 8) ·
+### 723 - Agent: the bounded workspace file reader
+- **Size:** M · **Weight:** 5 ·
   **Order:** 2 · **Depends on:** none · **Parallel with:** 722.
 - **Goal:** A Client-addressable `read_workspace_file` (workspace id,
   workspace-relative path, offset, limit) that authorizes the authenticated
@@ -237,28 +237,46 @@ adds a doc, and records timing and UI evidence.
   offsets, page truncation distinguished from clipped lines, a revision token
   that refuses mixed revisions, negotiated support (or a proven old-Agent
   response) and never a fallback to a model turn or a local file.
-- **Extends:** `workspace_command_handler.dart:174`,
-  `local_workspace_runtime_service.dart:300-310`,
-  `workspace_file_system_coordinator.dart:51,130`,
-  `file_read_handler.dart:11-14,34-55,69-75,143-162`,
-  `project_env_redactor.dart:13-33`, `canonical_events.dart:214-215,338-344`,
-  `canonical_command_translator.dart:26`, `sanad_protocol_bridge.dart:572`,
-  `server_sanad_gateway_platform.dart:47`, `workspace_commands.dart:87-108`,
-  `conversation_commands.dart:698-701`, `socket_conversation_client.dart:606`,
-  `socket_conversation_repository.dart:525`,
-  `conversation_cache_repository.dart:498`.
+- **Extends:** `file_read_handler.dart:11-14,34-55,69-75,143-162`,
+  `project_env_redactor.dart:13-33`, `workspace_path_resolver.dart`,
+  `workspace_tools_utils.dart`, `workspace_policy.dart:81-89`,
+  `session_workspace_scope.dart`.
 - **New:** `agent/lib/interfaces/runtime/workspace_file_content_reader.dart`,
-  `client/lib/features/conversations/domain/models/workspace_file_content.dart`.
+  `agent/lib/capabilities/runtime/workspace_tools/workspace_file_content_policy.dart`.
 - **Done when:** tests cover caller refusals with no content or metadata
   (absent, untrusted, wrong device/session, ambiguous), symlink swaps, file
   growth, secret fixtures, slow I/O, binary, paging, and the caps; the model
-  tool's output and directory listing behavior are unchanged; a real Agent
-  handler feeds a real Client decoder; the threat model and protocol are
-  documented and security review is required; the 390x844 panel smoke test
-  still passes (no UI here).
+  tool's output and directory listing behavior are unchanged; the remaining
+  swap risk is documented.
+
+### 727 - read_workspace_file command and Client transport
+- **Size:** M · **Weight:** 5 · **Order:** 3 · **Depends on:** 723 ·
+  **Parallel with:** 724.
+- **Goal:** Expose the reader as one negotiated gateway command and one Client
+  model/transport/repository method, with one clear state per outcome and no
+  model turn or local file fallback.
+- **Required policy:** the handler builds the caller from the authenticated
+  transport (stamped authority, bound device, envelope session); managed/remote
+  admission stays the existing owner; additive capability negotiation; typed
+  errors only on refusal; content never logged, persisted or in history; a
+  wire-byte cap in addition to the reader's output cap.
+- **Extends:** `workspace_command_handler.dart:174`,
+  `canonical_events.dart:214-215,338-344`,
+  `canonical_command_translator.dart:26`, `sanad_protocol_bridge.dart:572`,
+  `server_sanad_gateway_platform.dart:47`, `capabilities.dart`,
+  `workspace_commands.dart:87-108`, `conversation_commands.dart:698-701`,
+  `socket_conversation_client.dart:606`,
+  `socket_conversation_repository.dart:525`,
+  `conversation_cache_repository.dart:498`.
+- **New:** `client/lib/features/conversations/domain/models/workspace_file_content.dart`.
+- **Done when:** the command round-trips through the real handler; a real
+  Agent handler response feeds the real Client decoder; each error maps to a
+  state; an old Agent shows one unsupported state; the threat model and
+  protocol are documented and security review is required; the 390x844 panel
+  smoke test still passes (no UI here).
 
 ### 724 - File tabs and the file viewer
-- **Size:** M · **Weight:** 5 · **Order:** 3 · **Depends on:** 722, 723.
+- **Size:** M · **Weight:** 5 · **Order:** 3 · **Depends on:** 722, 723, 727.
 - **Goal:** The real viewer behind the placeholder: Markdown in the existing
   renderer's safe mode (no automatic images, network or local resource loads),
   highlighted code only for small known-language inputs, lazy plain rows for
@@ -268,7 +286,7 @@ adds a doc, and records timing and UI evidence.
   unsupported and retry. Refresh re-reads from zero.
 - **Extends:** `file_tool_tile.dart:261,333-350,367,369,421,485-493`,
   `app_markdown_renderer.dart:21,77-89`, `code_highlighting.dart:18,38-65,73-108`,
-  `workspace_file_content.dart` (723), `right_panel_controller.dart` (721).
+  `workspace_file_content.dart` (727), `right_panel_controller.dart` (721).
 - **New:** `right_panel/tabs/file_viewer_tab.dart`,
   `right_panel/widgets/file_content_view.dart`,
   `client/lib/shared/widgets/code_content_view.dart`.
@@ -313,7 +331,9 @@ adds a doc, and records timing and UI evidence.
 ## 7. Parallel groups and release gate
 
 - **Group 1:** 721.
-- **Group 2:** 722 and 723 (different trees: Client panel vs Agent/protocol).
+- **Group 2:** 722 and 723 (different trees: Client panel vs Agent reader).
+- **Group 3:** 724 and 727 (Client viewer vs the gateway command and Client
+  transport).
 - **Group 3:** 724.
 - **Group 4:** 725 and 726 (tiles/controller vs host/handle).
 - **Release gate (not a task):** the live matrix against a real daemon:

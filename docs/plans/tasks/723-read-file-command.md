@@ -1,8 +1,8 @@
 ---
-title: "723: Agent - the bounded read-file-content command"
+title: "723: Agent - the bounded workspace file reader"
 status: "in_progress"
 current_gate: "G1"
-remaining_estimate: "G1-G2 remain in 723 (split at G0)"
+remaining_estimate: "G1-G2 plus docs and archive remain"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
 depends_on: "none"
@@ -13,13 +13,13 @@ weight: 5
 estimate_time: "6h"
 estimate_lines: 420
 estimate_rationale: "M by files; weight 5 because it is a new content-readable boundary. If the G0 re-estimate reaches 8, split into a reader task and a command/transport task before writing."
-reestimate_weight: 8
-reestimate_time: "14h"
-reestimate_lines: 900
-reestimate_reason: "G0 evidence: two packages, the cited file chain, five red/green gates and a security, secrets, concurrency and protocol surface; the first estimate covered roughly half. Split into 723 (reader and policy) and 723b (command and transport)."
+reestimate_weight: 5
+reestimate_time: "5h"
+reestimate_lines: 480
+reestimate_reason: "Accepted split: this file owns the reader and content policy (G1-G2 plus docs and archive); the command, Client transport and threat model moved to 727."
 ---
 
-# 723 - Agent: the bounded read-file-content command
+# 723 - Agent: the bounded workspace file reader
 
 ## Goal
 
@@ -126,8 +126,8 @@ Split:
 - **723 - reader and policy:** G1 caller authorization with root-bound open, G2 bounded reader.
 - **723b - command and transport:** G3 gateway command, protocol entries and negotiation, G4
   Client model, transport, repository method and joint test, G5 threat model, security review and
-  archive. The coordinator allocates the 723b task file; G3-G5 stay listed here until it exists,
-  then move out so 723 can archive with every gate closed.
+  archive. Filed as **727** (card 328, depends on 723); G3-G5 stay listed here until it is
+  accepted, then move out so 723 can archive with every gate closed.
 
 Safe open on the three targets: Dart exposes no no-follow open (`O_NOFOLLOW`) on macOS, Linux or
 Windows. The reader resolves the path, compares it with the canonical workspace root immediately
@@ -155,27 +155,21 @@ the threat model.
 - [ ] **Green:** reader tests with secret fixtures.
 - [ ] **Commit:** `feat(723): bound workspace file reads`.
 
-### G3 - Gateway command and protocol
-- [ ] **Red:** the command round-trips through the real handler; a refusal carries a typed error only; an old peer gets a proven unsupported response.
-- [ ] **Implement:** handler branch, protocol entries, negotiation.
-- [ ] **Green:** handler tests.
-- [ ] **Commit:** `feat(723): add the read_workspace_file command`.
-
-### G4 - Client transport and joint test
-- [ ] **Red:** the real Client decoder parses a real Agent handler response; each error maps to a state; no local fallback exists.
-- [ ] **Implement:** transport, model, repository method.
-- [ ] **Green:** joint test.
-- [ ] **Commit:** `feat(723): read workspace files from the client`.
-
-### G5 - Threat model, review and archive
-- [ ] Write the threat model and protocol section; document the disabled-target behavior.
-- [ ] Security review is required before merge; address findings.
-- [ ] `fvm flutter analyze` on the Client, agent analyze and tests; archive with timing; update `docs/llms.txt` for the threat model section.
+### G3 - Docs, verification and archive
+- [ ] Document the reader policy, limits, refusal codes and the remaining swap risk; update `docs/llms.txt`.
+- [ ] `fvm dart analyze`; focused reader and model-read tests; archive with timing.
 - [ ] **Commit:** `docs(723): archive the task`.
 
 ## Acceptance criteria
 
 - [ ] The model's authority is never consulted or inherited.
 - [ ] No content or metadata leaves the Agent on any refusal.
-- [ ] Limits, redaction and revision rules are tested.
-- [ ] Phone-width check: the 390x844 panel smoke test from 721 still passes (no UI here).
+- [ ] Limits, redaction, revision and credential refusals are tested.
+- [ ] The model tool's output is unchanged by the shared policy extraction.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---|---|---|---|
+
+Estimate vs actual: time -; lines -; weight -; review rounds -

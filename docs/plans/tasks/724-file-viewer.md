@@ -87,3 +87,10 @@ without reprocessing, and explicit about everything that is not simple text.
 - [ ] One renderer per format, shared with the tool row.
 - [ ] Paging is measured, not assumed smooth.
 - [ ] Phone-width test at 390x844 passes.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---|---|---|---|
+
+Estimate vs actual: time -; lines -; weight -; review rounds -
