@@ -13,31 +13,44 @@ class _SharedTestRunnerAdmission {
 /// the stored limit keeps capping how many holders exist at once (slots). The
 /// lease is the holder's: it is not released while the workload tree lives, and
 /// a dead holder leaves it to reclaim instead of freeing it early.
+/// [singleFileRun] marks one bare test file, the only shape that may use the
+/// focused memory exception. [onWait] fires once per distinct wait reason, so
+/// the caller can surface what the run waits for.
 Future<TestAdmissionLedgerLease?> admitSharedTestRunnerWorkload({
   required TestAdmissionLedger ledger,
   required String runId,
   required String packageKind,
-  TestAdmissionWaitPolicy policy = const TestAdmissionWaitPolicy(),
+  required bool singleFileRun,
+  TestAdmissionWaitPolicy policy = _focusedAdmissionWaitPolicy,
   void Function(String message)? log,
-  Future<void> Function(String reason)? onFirstWait,
+  Future<void> Function(String reason)? onWait,
 }) async {
   final kind = sharedTestRunnerAdmissionKind(packageKind);
-  var announced = false;
+  String? announcedReason;
   final lease = await waitForTestQueueAdmission<TestAdmissionLedgerLease>(
     attempt: () async {
       final outcome = await ledger.admit(
         runId: runId,
         kind: kind,
-        proposals: [TestAdmissionProposal(kind: kind, ceiling: 1)],
+        proposals: [
+          TestAdmissionProposal(
+            kind: kind,
+            ceiling: 1,
+            // One file schedules one suite; no --concurrency flag is forwarded.
+            testerConcurrency: singleFileRun && kind == 'client' ? 1 : null,
+          ),
+        ],
         // Keep the pending ticket across samples so the common pending order
         // gives this run its turn instead of letting peers jump it.
         retainPending: true,
+        singleFileRun: singleFileRun,
       );
-      if (outcome.lease == null && !announced && onFirstWait != null) {
-        announced = true;
-        await onFirstWait(outcome.waitReason ?? 'no-capacity');
+      final reason = outcome.waitReason;
+      if (outcome.lease == null && reason != null && reason != announcedReason) {
+        announcedReason = reason;
+        await onWait?.call(reason);
       }
-      return (value: outcome.lease, waitReason: outcome.waitReason);
+      return (value: outcome.lease, waitReason: reason);
     },
     log: log ?? (_) {},
     policy: policy,
@@ -50,6 +63,20 @@ Future<TestAdmissionLedgerLease?> admitSharedTestRunnerWorkload({
     }
   }
   return lease;
+}
+
+// Only a bare existing path proves Flutter will schedule one test suite.
+Future<bool> _sharedTestRunnerSingleFile(
+  String packageDirectory,
+  List<String> arguments,
+) async {
+  if (arguments.length != 1) return false;
+  final argument = arguments.single;
+  if (argument.startsWith('-') || !argument.endsWith('_test.dart')) return false;
+  final path = p.isAbsolute(argument)
+      ? argument
+      : p.join(packageDirectory, argument);
+  return File(path).exists();
 }
 
 /// Runs the detached slot holder for one run request.
@@ -68,7 +95,7 @@ Future<TestAdmissionLedgerLease?> admitSharedTestRunnerWorkload({
 Future<int> runSharedTestRunnerHolderCommand(
   List<String> args, {
   TestAdmissionLedger? admissionLedger,
-  TestAdmissionWaitPolicy admissionWait = const TestAdmissionWaitPolicy(),
+  TestAdmissionWaitPolicy admissionWait = _focusedAdmissionWaitPolicy,
 }) async {
   if (args.isEmpty) return sharedTestRunnerStateErrorExit;
   final requestPath = args.first;
@@ -142,6 +169,10 @@ Future<int> runSharedTestRunnerHolderCommand(
     );
 
     if (settings.queueOn) {
+      final singleFile = await _sharedTestRunnerSingleFile(
+        request.packageDirectory,
+        request.testArguments,
+      );
       final ledger =
           admissionLedger ??
           TestAdmissionLedger(
@@ -152,10 +183,11 @@ Future<int> runSharedTestRunnerHolderCommand(
           );
       lease = await admitSharedTestRunnerWorkload(
         ledger: ledger,
-        runId: 'shared-test-runner-${request.runId}',
+        runId: '$testAdmissionFocusedRunIdPrefix${request.runId}',
         packageKind: request.packageKind,
+        singleFileRun: singleFile,
         policy: admissionWait,
-        onFirstWait: (_) => writeSharedTestRunnerStatus(
+        onWait: (reason) => writeSharedTestRunnerStatus(
           root,
           request.statusPath,
           SharedTestRunnerStatus(
@@ -163,6 +195,7 @@ Future<int> runSharedTestRunnerHolderCommand(
             busy: settings.limit,
             limit: settings.limit,
             queueOn: true,
+            message: reason,
             logPath: request.logPath,
           ),
         ),
@@ -316,6 +349,7 @@ Future<TestQueueOsLock> _acquireSharedTestRunnerPathLock({
           busy: settings.limit,
           limit: settings.limit,
           queueOn: settings.queueOn,
+          message: _sharedTestRunnerPackageLockWait,
           logPath: request.logPath,
         ),
       );

@@ -175,18 +175,16 @@ Future<void> _handleSharedTestRunnerRun(
     );
   }
 
-  var announcedWait = false;
+  String? announcedWait;
   SharedTestRunnerStatus? last;
   while (true) {
     final status = readSharedTestRunnerStatusSync(statusPath);
     if (status != null) {
       last = status;
-      if (status.state == 'waiting' && !announcedWait) {
-        announcedWait = true;
-        stdout.writeln(
-          'test queue: waiting for a slot (busy ${status.busy}/${status.limit}, '
-          'limit ${status.limit})',
-        );
+      final waitReason = status.message ?? '';
+      if (status.state == 'waiting' && waitReason != announcedWait) {
+        announcedWait = waitReason;
+        stdout.writeln(_sharedTestRunnerWaitLine(status));
       }
       if (status.state == 'done') {
         await _reportSharedTestRunnerDone(status, logPath, runId);

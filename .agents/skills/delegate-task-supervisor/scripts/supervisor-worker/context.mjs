@@ -149,6 +149,9 @@ export function createWorkerContext(options) {
   // The hook command stays opaque here: the supervisor forwards it and knows
   // nothing about what it does or which platform it talks to.
   const cardHook = options['card-hook'] ?? previousManifest?.cardHook ?? null;
+  // The roles file is run-level state like the hook: a restarted worker keeps
+  // it so a later add/enqueue still checks role skills against the same table.
+  const rolesFile = previousManifest?.rolesFile ?? null;
   const manifest = {
     version: 'delegate-supervisor.v1',
     runDir,
@@ -160,6 +163,7 @@ export function createWorkerContext(options) {
     finishedAt: null,
     code: startedCode,
     cardHook,
+    ...(rolesFile ? { rolesFile } : {}),
     maxConcurrency: ctx.maxConcurrency,
     active: ctx.active,
     queuedStallMs: ctx.queuedStallMs,

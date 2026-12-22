@@ -757,7 +757,7 @@ Future<TestQueueLaneOutcome> executeTestQueueLanes({
       );
   final kind = lanes.contains('client') ? 'client' : 'agent';
   final runId =
-      'test-queue-${job.id}-$pid-'
+      '$testAdmissionLandingRunIdPrefix${job.id}-$pid-'
       '${(now ?? DateTime.now)().microsecondsSinceEpoch}';
   // Pressure, load and outstanding reservations are transient: keep the
   // request's place and wait with a periodic notice up to the documented

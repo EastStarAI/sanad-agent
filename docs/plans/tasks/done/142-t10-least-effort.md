@@ -7,6 +7,8 @@ estimate_time: 2h25m
 
 # Task 142 T10 — Least effort and references
 
+> Superseded by D59: a role's skills now come from the agreed roles table copied into its brief; the manifests only check agreement where a project tracks them. The evidence in this record is unchanged.
+
 ## Goal
 
 Every role loads one external least-effort skill (`ponytail`) installed from a

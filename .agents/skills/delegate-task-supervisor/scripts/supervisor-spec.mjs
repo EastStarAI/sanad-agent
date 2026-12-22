@@ -9,12 +9,13 @@
 // root inside the workspace, source checkout only for the FVM form) and about
 // the argument surface each implementer owns.
 
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
 
 import { effectiveTaskArgs, fail, getArgValue } from './supervisor-core.mjs';
 import { normalizeCards, normalizeRole } from './supervisor-cards.mjs';
 import { canonicalWorkspace, identityFor } from './supervisor-registry.mjs';
+import { missingRoleSkillsBlock, parseRolesTable, resolveRoleSkills } from './supervisor-role-skills.mjs';
 
 const SUPPORTED_IMPLEMENTERS = new Set(['opencode', 'agy', 'antigravity', 'sanad', 'claude']);
 export const SANAD_CLIENT_COMMAND = /^sanad-client(\.(exe|cmd|bat))?$/;
@@ -395,13 +396,23 @@ function validateTask(item, existingIds = new Set()) {
   };
 }
 
-export function validateSpec(raw, existingTasks = null) {
+export function validateSpec(raw, existingTasks = null, runContext = {}) {
   if (!raw || !Array.isArray(raw.tasks)) {
     fail('spec must contain a tasks array');
   }
+  // The table is read and parsed once per submission, and only when a task
+  // names a role: a role-less submission reads nothing.
+  let roleRows = null;
+  if (runContext.rolesFile && raw.tasks.some((item) => item?.role != null)) {
+    try {
+      roleRows = parseRolesTable(readFileSync(runContext.rolesFile, 'utf8'));
+    } catch (error) {
+      fail(`cannot read the roles file ${runContext.rolesFile}: ${error.message}`);
+    }
+  }
   const owners = new Map(Object.entries(existingTasks ?? {}));
   const ids = new Set(owners.keys());
-  return raw.tasks.map((item) => {
+  const tasks = raw.tasks.map((item) => {
     const task = validateTask(item, ids);
     // A delta added to a run is where a copied spec bites: every task-specific
     // path must be reset. A whole `start` spec is composed deliberately (and
@@ -414,6 +425,33 @@ export function validateSpec(raw, existingTasks = null) {
     ids.add(task.id);
     return task;
   });
+  // Admission is complete and this stays read-only: the caller's brief must
+  // already carry its role's load-first block, and the supervisor never writes
+  // one. A refusal leaves every brief byte for byte unchanged.
+  if (roleRows) {
+    for (const task of tasks) {
+      if (!task.role) continue;
+      if (task.remote) {
+        fail(`task ${task.id} is remote: role skills are resolved on the caller's machine and are not supported for a sanad-client task; drop the role or the run's --roles-file`);
+      }
+      if (!task.briefPath) {
+        fail(`task ${task.id} ${task.implementer} task has no readable brief: role skills cannot be checked; drop the role or the run's --roles-file`);
+      }
+      const resolved = resolveRoleSkills({ role: task.role, workspace: task.workspace, home: task.home, rows: roleRows });
+      if (resolved.error) fail(`task ${task.id} ${resolved.error}`);
+      let brief;
+      try {
+        brief = readFileSync(task.briefPath, 'utf8');
+      } catch (error) {
+        fail(`task ${task.id} cannot read its brief ${task.briefPath}: ${error.message}`);
+      }
+      const missing = missingRoleSkillsBlock(brief, task.role, resolved.skills);
+      if (missing) {
+        fail(`task ${task.id} brief is missing the load-first block for role ${task.role}; add exactly ${JSON.stringify(missing)}`);
+      }
+    }
+  }
+  return tasks;
 }
 
 // A task owns its workspace/execution root and its artifact folder. The guard

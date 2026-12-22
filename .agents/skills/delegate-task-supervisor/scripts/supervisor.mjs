@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { spawn } from 'node:child_process';
-import { closeSync, existsSync, mkdirSync, openSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, statSync } from 'node:fs';
 import { isAbsolute, resolve } from 'node:path';
 
 // Retry decisions (blocked-session retry and exit-78 launch relaunch) are pure
@@ -94,7 +94,7 @@ import { createRequestHandler } from './supervisor-worker/requests.mjs';
 const HELP = `delegate-task-supervisor
 
 Usage:
-  supervisor.mjs start --spec <tasks.json> --run-dir <absolute-dir> [--max-concurrency <n>] [--queued-stall-ms <n>] [--progress-stall-sec <n>] [--verify-sec <n>] [--card-hook <command>] [--auto-retry] [--auto-retry-grace-ms <n>] [--auto-retry-backoff-ms <n>] [--auto-retry-max-attempts <n>] [--follow-poll-ms <n>] [--follow-poll-max-ms <n>] [--follow-deadline-ms <n>] [--follow-lost-polls <n>] [--follow-unreadable-grace-ms <n>] [--cancel-force-kill-ms <n>] [--close-when-idle]
+  supervisor.mjs start --spec <tasks.json> --run-dir <absolute-dir> [--max-concurrency <n>] [--queued-stall-ms <n>] [--progress-stall-sec <n>] [--verify-sec <n>] [--card-hook <command>] [--roles-file <path>] [--auto-retry] [--auto-retry-grace-ms <n>] [--auto-retry-backoff-ms <n>] [--auto-retry-max-attempts <n>] [--follow-poll-ms <n>] [--follow-poll-max-ms <n>] [--follow-deadline-ms <n>] [--follow-lost-polls <n>] [--follow-unreadable-grace-ms <n>] [--cancel-force-kill-ms <n>] [--close-when-idle]
   supervisor.mjs add --run <dir> --spec <tasks.json> [--json]
   supervisor.mjs enqueue --run <dir> (--task <id> | --tasks <id1,id2> | --spec <tasks.json>) [--verify-sec <n>] [--json]
   supervisor.mjs cancel --run <dir> --task <id> [--json]
@@ -127,6 +127,13 @@ journal event, quiet in \`watch\` unless a card failed. The worker also keeps
 <run>/running-cards.txt (one card number per line, atomic) as the union of the
 cards of tasks that are running or queued to run, which \`watch --running-cards\`
 reads to prioritize external events. Without --card-hook nothing runs.
+
+The optional run-level --roles-file <path> names the coordinator's checklist
+file. Every task that names a \`role\` is checked against its \`### Roles\` row
+before it enters the run, and its brief must already carry the role's
+load-first block: the supervisor never writes it and refuses a brief without
+it. The full contract is in references/task-specs.md (\`Role skills\`).
+Without --roles-file nothing changes.
 
 Concurrency is always reported. When --max-concurrency is omitted, start uses
 one slot per spec task (no artificial queueing) and prints the effective value as
@@ -277,7 +284,17 @@ async function startCommand(options) {
     fail(`run directory already contains supervisor state: ${runDir}`);
   }
   const spec = readJson(resolve(options.spec), 'task spec');
-  const tasks = validateSpec(spec);
+  // The roles file is run-level state like the card hook: read once here, kept
+  // in the manifest, and used by every later add/enqueue against this run.
+  let rolesFile = null;
+  if (options['roles-file'] != null) {
+    if (!isAbsolute(String(options['roles-file']))) fail('--roles-file must be an absolute path');
+    rolesFile = resolve(String(options['roles-file']));
+    if (!existsSync(rolesFile) || !statSync(rolesFile).isFile()) {
+      fail(`--roles-file must be an existing file: ${rolesFile}`);
+    }
+  }
+  const tasks = validateSpec(spec, null, { rolesFile });
   // Concurrency is never a hidden default: the effective value is validated,
   // persisted, and printed by `start`. Omitting the flag means one slot per spec
   // task, so a fresh run never silently queues behind a single slot.
@@ -354,6 +371,7 @@ async function startCommand(options) {
     startedAt,
     finishedAt: null,
     code,
+    ...(rolesFile ? { rolesFile } : {}),
     maxConcurrency,
     active: 0,
     queuedStallMs,

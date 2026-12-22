@@ -582,3 +582,43 @@ the defect and the evidence for the bounded admission wait.
   `testQueueAdmissionInitialDelay`, `testQueueAdmissionMaxDelay`).
   `TestAdmissionWaitPolicy` injects the clock and sleep, so no test sleeps
   through the production backoff.
+
+## Focused Wait Behind a Landing Job QA (card 188)
+
+`scripts/sanad_dev/AGENTS.md` §12 owns the durable laws. Recorded defect:
+focused runs waited 90-571 s for 4-55 s tests while a landing job held its
+lease, because the lease's memory was charged in full while available memory
+already reflected what its shards used.
+
+- Conditional and bounded: one focused run at a time, only for one bare
+  existing test file, and only with no other focused reservation, may set aside
+  the largest landing lease's memory. Cores, the reserve, the pressure veto,
+  every other reservation and the landing grant stay charged. A second focused
+  run, a multi-file run and the queue get no exception. It bounds the amount,
+  not the lifetime: there is no starvation or timing guarantee.
+- A one-file Client run is priced at one tester worker (2 cores / 2 GiB) by the
+  existing cost model; argv is forwarded unchanged and no `--concurrency=1` is
+  injected. A directory, suite or ambiguous argument keeps the measured
+  two-worker charge (4 cores / 4 GiB).
+- Head protection: a non-head grant is refused when the pending head fits now
+  under its own charge (a landing head in full, a one-file focused head with
+  the exception only while no focused grant holds it) and would no longer fit
+  after it. A head that cannot fit never blocks.
+- Measured evidence at the recorded sample (10 cores, 16 GiB, load 2.52,
+  6.53 GiB available, one 4 cores/4 GiB landing lease) from injected fixtures,
+  never the live queue: one Agent file (1 core / 1.5 GiB) and one Client file
+  (2 cores / 2 GiB at one worker) are each admitted on the first capacity
+  sample, so both wait zero backoff. Startup, package-lock and ledger time are
+  outside that evidence.
+- Wait lines: the holder's status names a slot, package-lock or admission wait,
+  and the CLI prints one line per changed reason. Only admission names the
+  ten-minute limit, and it bounds the wait between samples.
+- Deferred: preparing generated Client localizations before the wait is card
+  194 (`fvm flutter gen-l10n` in `client/` is the standard bootstrap). A removed
+  ARB can leave a stale locale active until then.
+- Verification: 7 focused admission tests, 30 admission and ledger tests, 79
+  queue tests and 27 runner tests; `fvm dart analyze` clean. The package size
+  guard keeps its pre-existing failures (admission ledger 1079 lines, queue
+  performance test 1207) and gains no new one (runner CLI 243 of 250). One
+  runner test (`limit 1: killing the invoking CLI...`) is a pre-existing flake
+  that also fails on the previous head; it passed on the recorded full run.

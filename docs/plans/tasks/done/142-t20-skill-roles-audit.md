@@ -7,6 +7,8 @@ estimate_time: 90m
 
 # Task 142 T20 — Skill roles audit
 
+> Superseded by D59: a role's skills now come from the agreed roles table copied into its brief; the manifests only check agreement where a project tracks them. The evidence in this record is unchanged.
+
 ## Goal
 
 Every skill in the repository records, once and agreed with the owner, which roles load it; that record is the

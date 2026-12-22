@@ -132,7 +132,9 @@ export async function addCommand(options) {
   const runDir = singleRun(options, 'add');
   if (!options.spec) fail('add requires --spec');
   const manifest = loadManifest(runDir);
-  const tasks = validateSpec(readJson(resolve(options.spec), 'task spec'), manifest.tasks ?? {});
+  const tasks = validateSpec(readJson(resolve(options.spec), 'task spec'), manifest.tasks ?? {}, {
+    rolesFile: manifest.rolesFile ?? null,
+  });
   try {
     const ack = await sendControlRequest(runDir, {
       type: 'add',
@@ -164,7 +166,9 @@ export async function enqueueCommand(options) {
   let request;
   if (options.spec) {
     const manifest = loadManifest(runDir);
-    const tasks = validateSpec(readJson(resolve(options.spec), 'task spec'), manifest.tasks ?? {});
+    const tasks = validateSpec(readJson(resolve(options.spec), 'task spec'), manifest.tasks ?? {}, {
+      rolesFile: manifest.rolesFile ?? null,
+    });
     request = { type: 'enqueue', spec: true, tasks };
   } else {
     let taskIds = [];
