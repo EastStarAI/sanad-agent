@@ -41,7 +41,9 @@ is retained.
 - Reuse restart reconciliation for pending rows: an unpromoted manual pending
   row recovers as a draft, never injected into a new generation; a committed
   promoted batch restores as ordinary queued work once; no orphan active tile.
-- No wire, Client, schema or admission change.
+- No wire, Client or schema change. The only admission change is that a
+  controlled restart drain answers a new compaction with the existing
+  `session_busy`.
 
 ## Reference map at head (repository-relative)
 
@@ -132,6 +134,8 @@ the expected reason before implementing.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 23.5 | 13.0 | seat wait | route terminal-only |
+| reviewer r1 [review-223-crash-sweep] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 10.5 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 120m vs 47.5m wall; lines 360 vs 803; weight 3 vs -; review rounds 1

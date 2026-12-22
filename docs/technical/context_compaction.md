@@ -1016,7 +1016,7 @@ its ordinary turn restoration, a session with no work items returns to idle, and
 a snapshot still owned by a work item is left to normal recovery. A committed
 cancellation stays cancelled and a completed boundary is never rolled back; an
 unpromoted pending row recovers as a draft and a committed promoted batch
-restores once as ordinary queued work. A controlled restart drain rejects a new
+restores once as queued work, whose claim keeps its single compaction bypass. A controlled restart drain rejects a new
 manual `/compact`, stops a live manual owner through the same Stop decision
 (cancelling its claimed row and settling the exact reservation), and
 `requestStopAll` includes reservations, so a session whose only owner is a
