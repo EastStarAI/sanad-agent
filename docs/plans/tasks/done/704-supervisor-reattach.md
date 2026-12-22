@@ -70,135 +70,135 @@ timing is journaled exactly once, under the same task id and attempt.
 
 ### G0 - Discovery and failing tests
 
-- [ ] Record what a stop does today: `shutdown` sends SIGTERM to every live task
+- [x] Record what a stop does today: `shutdown` sends SIGTERM to every live task
   group (`scripts/supervisor-worker/scheduler.mjs:121-153`), and SIGTERM makes
   `sanad run` request a daemon stop (`oneshot_runner.dart:469-483` ->
   `local_gateway_cli_client.dart:525-555`), so the turn dies. A Sanad transport
   dies while its daemon turn would survive; a relay child *is* the turn. The exit
   handler already follows signal exits (`interrupted`) - it just dies with the
   supervisor (`launcher.mjs:331-347`).
-- [ ] Prove from the code that SIGKILL leaves the daemon turn running: SIGKILL is
+- [x] Prove from the code that SIGKILL leaves the daemon turn running: SIGKILL is
   uncatchable and the only stop path is the SIGINT/SIGTERM subscription
   (`oneshot_runner.dart:486-497`). The live proof is a tester step, not this
   task (see Follow-ups).
-- [ ] Add a failing fixture test: a followed Sanad task, supervisor handed over,
+- [x] Add a failing fixture test: a followed Sanad task, supervisor handed over,
   a new supervisor started on the same run directory, mock session finishes, and
   assert one terminal event, one attempt entry, and the original `startedAt`.
-- [ ] Add a failing fixture test: a relay child alive, handover requested, and
+- [x] Add a failing fixture test: a relay child alive, handover requested, and
   assert a refusal that names the task and pid with no signal sent.
-- [ ] Add a failing test: `createWorkerContext` on a handed-over run re-queues a
+- [x] Add a failing test: `createWorkerContext` on a handed-over run re-queues a
   terminal task (`context.mjs:176-180`) and restarts `seq` (`context.mjs:115`).
 
 ### G1 - Handover request and stop path
 
-- [ ] Add one `handover` control request beside `close` in the dispatcher
+- [x] Add one `handover` control request beside `close` in the dispatcher
   (`requests.mjs:858-889`) and `supervisor.mjs handover --run <dir> [--json]` in
   `scripts/supervisor-control.mjs`. No `--wait`.
-- [ ] On receipt, refuse at once (no bounded wait) when any relay child is alive
+- [x] On receipt, refuse at once (no bounded wait) when any relay child is alive
   or any Sanad task has a live transport without a recorded `sessionId`; the
   refusal names the task and the reason.
-- [ ] Set `ctx.handingOver` and check it in `launchAvailable()`
+- [x] Set `ctx.handingOver` and check it in `launchAvailable()`
   (`launcher.mjs:529-543`) and in every other request type, so a settlement in
   flight cannot spawn a queued task twice.
-- [ ] Persist the follow record for every non-terminal Sanad task with a
+- [x] Persist the follow record for every non-terminal Sanad task with a
   `sessionId`: `beginFollow(..., { probe: false })` when it was not following
   (so no async probe races the exit); an existing record is kept and its timer
   cleared, never reset.
-- [ ] Write `handover: { at, fromPid }` into the manifest, acknowledge the
+- [x] Write `handover: { at, fromPid }` into the manifest, acknowledge the
   request, then SIGKILL the Sanad groups (never SIGTERM) and exit. The exit
   handler ignores the resulting child exits.
-- [ ] The command waits (bounded) for the old supervisor pid to exit before
+- [x] The command waits (bounded) for the old supervisor pid to exit before
   returning, so the next `start` finds the seat stale instead of live
   (`scripts/supervisor-seat.mjs:30-35`).
 
 ### G2 - Take over on start
 
-- [ ] `start --run-dir <same> --take-over` (with `--spec` optional): skip the
+- [x] `start --run-dir <same> --take-over` (with `--spec` optional): skip the
   existing-state refusal only when the seat pid is dead and the manifest carries
   `handover`; record the new seat and replay the recorded run configuration to
   the worker.
-- [ ] In `createWorkerContext` (`context.mjs:141-181`), restore instead of
+- [x] In `createWorkerContext` (`context.mjs:141-181`), restore instead of
   rebuilding: copy the previous manifest and override `supervisorPid`,
   `status: 'running'`, `handover: null` (and clear the reconcile fields) rather
   than hand-listing fields. Restore every task status - terminal, `queued`,
   `held`, `blocked`, `waiting`, `retrying`, `needs_input`, `needs_permission`,
   `resuming`, and `running` (as `following`) - and keep `ctx.active = 0`.
-- [ ] Export `resumeFollow` from `scripts/supervisor-worker/follower.mjs` and
+- [x] Export `resumeFollow` from `scripts/supervisor-worker/follower.mjs` and
   re-arm each restored follow at the end of `runWorker` before `launchAvailable`
   (`scheduler.mjs:155-180`), keeping `confirmed` and `turnBaseline`;
   `confirmFollow` confirms a restored follow in place instead of bouncing it
   through `following` into `needs_input`/`blocked`.
-- [ ] `reconcileRun` returns before its stale rewrite while `handover` is
+- [x] `reconcileRun` returns before its stale rewrite while `handover` is
   pending (`supervisor-watch.mjs:140-160, 229`), and `status` shows the pending
   handover.
 
 ### G3 - Exactly-once settlement
 
-- [ ] On startup set `ctx.seq = Math.max(previousManifest.seq, max journal seq)`
+- [x] On startup set `ctx.seq = Math.max(previousManifest.seq, max journal seq)`
   so a reused sequence can never be skipped by the watcher cursor.
-- [ ] Scan `events.jsonl` once for terminal task events; mark each
+- [x] Scan `events.jsonl` once for terminal task events; mark each
   `(taskId, attempt)` settled and adopt its status/result when the manifest
   write was lost, so a crash between the journal append and the manifest write
   cannot settle twice.
-- [ ] `settleFollow` keeps its `ctx.settled` guard (`follower.mjs:101-103`) and
+- [x] `settleFollow` keeps its `ctx.settled` guard (`follower.mjs:101-103`) and
   writes the attempt entry keyed by attempt number (`follower.mjs:148-167`); a
   second settlement for the same attempt is refused, not merged.
-- [ ] Keep `startedAt` of the restored attempt and write `finishedAt` once, so
+- [x] Keep `startedAt` of the restored attempt and write `finishedAt` once, so
   the timing of one attempt spans both supervisors.
-- [ ] A session that ended while no supervisor ran: a restored *confirmed*
+- [x] A session that ended while no supervisor ran: a restored *confirmed*
   follow applies the snapshot and settles from `followOutcome`
   (`scripts/supervisor-follow.mjs:213-268`); a restored *unconfirmed* follow
   reports the worker verdict through `settleWorkerVerdict`
   (`follower.mjs:565-575,629-652`) and never invents `completed`.
-- [ ] A `queued` task at handover is launched exactly once by the new supervisor
+- [x] A `queued` task at handover is launched exactly once by the new supervisor
   (assert the mock implementer invocation count).
 
 ### G4 - Relay boundary, docs, delivery
 
-- [ ] The relay refusal message says why: the turn is the child process, there is
+- [x] The relay refusal message says why: the turn is the child process, there is
   no durable session to read, and an orphaned child cannot be observed (no exit
   code, no stream). The caller cancels it or waits for it first; there is no
   `--wait`.
-- [ ] Update `references/follow-and-observability.md`, the handover section of
+- [x] Update `references/follow-and-observability.md`, the handover section of
   `SKILL.md`, and `references/scripts.md` if a module is added. Regenerate
   `agent/bundled_skills.json` and run its `--check` if the skill is listed there.
-- [ ] Run the skill's own test files once with the duration.
-- [ ] Merge the latest local `main`, move this plan to `docs/plans/tasks/done/`,
+- [x] Run the skill's own test files once with the duration.
+- [x] Merge the latest local `main`, move this plan to `docs/plans/tasks/done/`,
   and update `docs/llms.txt`.
 
 ## Acceptance Criteria
 
-- [ ] Given a followed Sanad task, when the supervisor hands the run over and a
+- [x] Given a followed Sanad task, when the supervisor hands the run over and a
   new one starts on the same run directory, then the new supervisor polls the
   same session, settles the task once, and the attempt keeps its original
   `startedAt`.
-- [ ] Given a relay task in flight, when handover is requested, then it is
+- [x] Given a relay task in flight, when handover is requested, then it is
   refused with the task id and pid, and the child is not signalled.
-- [ ] Given a Sanad task with a live transport and no session id, when handover
+- [x] Given a Sanad task with a live transport and no session id, when handover
   is requested, then it is refused at once naming the task.
-- [ ] Given a Sanad transport, when the handover signals it, then the signal is
+- [x] Given a Sanad transport, when the handover signals it, then the signal is
   SIGKILL and no `session stop` is sent (the mock records none).
-- [ ] Given a crash after the terminal journal record and before the manifest
+- [x] Given a crash after the terminal journal record and before the manifest
   write, when the new supervisor starts, then it adopts the recorded outcome and
   writes no second terminal event.
-- [ ] Given a queued task at handover, when the new supervisor starts, then the
+- [x] Given a queued task at handover, when the new supervisor starts, then the
   implementer is invoked exactly once.
-- [ ] Given a session that finished while no supervisor ran, when a confirmed
+- [x] Given a session that finished while no supervisor ran, when a confirmed
   follow is restored, then the durable outcome is reported (completed only with
   a final reply); an unconfirmed follow reports the worker verdict.
-- [ ] Given a run with a handover record, when `status` or `watch` reads it
+- [x] Given a run with a handover record, when `status` or `watch` reads it
   before the new supervisor starts, then the follow is not rewritten to
   `follow_abandoned`.
-- [ ] Automated coverage: the named incident-regression scenario fails on the
+- [x] Automated coverage: the named incident-regression scenario fails on the
   old code and passes with the change.
 
 ## Definition of Done
 
-- [ ] The skill's own tests pass (`node --test test/*_test.mjs` from the skill
+- [x] The skill's own tests pass (`node --test test/*_test.mjs` from the skill
   directory); the new incident-regression scenario is named in
   `test/incident_regression_test.mjs`.
-- [ ] Only the supervisor skill, its tests, and its references change.
-- [ ] This plan is moved to `docs/plans/tasks/done/` and `docs/llms.txt` is
+- [x] Only the supervisor skill, its tests, and its references change.
+- [x] This plan is moved to `docs/plans/tasks/done/` and `docs/llms.txt` is
   updated.
 
 ## Follow-ups (not this task)
