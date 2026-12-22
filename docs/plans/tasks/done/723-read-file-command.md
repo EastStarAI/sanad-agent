@@ -156,16 +156,16 @@ the threat model.
 - [x] **Commit:** `feat(723): bound workspace file reads`.
 
 ### G3 - Docs, verification and archive
-- [ ] Document the reader policy, limits, refusal codes and the remaining swap risk; update `docs/llms.txt`.
-- [ ] `fvm dart analyze`; focused reader and model-read tests; archive with timing.
-- [ ] **Commit:** `docs(723): archive the task`.
+- [x] Document the reader policy, limits, refusal codes and the remaining swap risk; update `docs/llms.txt`.
+- [x] `fvm dart analyze`; focused reader and model-read tests (29 tests, 1211 ms); archive with timing.
+- [x] **Commit:** `docs(723): archive the task`.
 
 ## Acceptance criteria
 
-- [ ] The model's authority is never consulted or inherited.
-- [ ] No content or metadata leaves the Agent on any refusal.
-- [ ] Limits, redaction, revision and credential refusals are tested.
-- [ ] The model tool's output is unchanged by the shared policy extraction.
+- [x] The model's authority is never consulted or inherited.
+- [x] No content or metadata leaves the Agent on any refusal.
+- [x] Limits, redaction, revision and credential refusals are tested.
+- [x] The model tool's output is unchanged by the shared policy extraction.
 
 ## Timing
 
