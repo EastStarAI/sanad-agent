@@ -158,6 +158,7 @@
   "capabilitiesCoreGroupWebSearch": "البحث في الويب",
   "capabilitiesCoreGroupComputerUse": "استخدام الحاسوب",
   "capabilitiesToolGroupToolCount": "{count, plural, one{أداة واحدة} two{أداتان} few{{count} أدوات} other{{count} أداة}}",
+  "capabilitiesToolGroupToolCountOneSwitch": "{count, plural, one{أداة واحدة · مفتاح واحد} two{أداتان · مفتاح واحد} few{{count} أدوات · مفتاح واحد} other{{count} أداة · مفتاح واحد}}",
   "capabilitiesToolGroupSwitchTitle": "السماح لهذه المجموعة",
   "capabilitiesToolGroupsWorkspace": "تنطبق على {workspace}.",
   "capabilitiesToolGroupsNoWorkspace": "افتح مساحة عمل لتغيير مجموعات أدواتها. كل مساحة عمل تحتفظ بمجموعتها الخاصة.",

@@ -245,12 +245,15 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
     if (snapshot == null) return const <CapabilityToolRow>[];
     return <CapabilityToolRow>[
       for (final entry in snapshot.groups)
-        CapabilityToolRow.fromGroup(
-          entry,
-          l10n: l10n,
-          canWrite: snapshot.canWrite && !_bulkRunning,
-          workspaceScope: _workspaceScope,
-        ),
+        // An empty group has no tool to control, so it is not a row. `other`
+        // appears only when an unclassified tool gives it a member.
+        if (entry.toolCount > 0)
+          CapabilityToolRow.fromGroup(
+            entry,
+            l10n: l10n,
+            canWrite: snapshot.canWrite && !_bulkRunning,
+            workspaceScope: _workspaceScope,
+          ),
     ];
   }
 
@@ -702,7 +705,7 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
         row.isConnector
             ? l10n.capabilitiesToolGroupConnector
             : row.isAllTogether
-            ? l10n.capabilitiesToolGroupOneSwitch
+            ? l10n.capabilitiesToolGroupToolCountOneSwitch(row.toolCount ?? 0)
             : l10n.capabilitiesToolGroupToolCount(row.toolCount ?? 0),
       ),
       trailing: Row(

@@ -200,6 +200,14 @@
       }
     }
   },
+  "capabilitiesToolGroupToolCountOneSwitch": "{count, plural, one{1 tool · one switch} other{{count} tools · one switch}}",
+  "@capabilitiesToolGroupToolCountOneSwitch": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
   "capabilitiesToolGroupSwitchTitle": "Allow this group",
   "capabilitiesToolGroupsWorkspace": "Applies to {workspace}.",
   "@capabilitiesToolGroupsWorkspace": {

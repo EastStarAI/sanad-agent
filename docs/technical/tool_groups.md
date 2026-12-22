@@ -98,7 +98,7 @@ tool is ever invisible to the surface.
 | `discovery` | all together | `tool_search`, `tool_describe`, `tool_call` |
 | `other` | per tool | tools no named group placed |
 
-Every group, including the `other` catch-all, starts enabled: the document stores only what was switched off, so an empty policy is the default-on posture and a group appears disabled only because a scope recorded it.
+Every group, including the `other` catch-all, starts enabled: the document stores only what was switched off, so an empty policy is the default-on posture and a group appears disabled only because a scope recorded it. A group with no members is omitted from the projection and from the Tools list instead of rendering a zero-tool row, so `other` appears only when an unclassified live agent tool gives it a member; its default-on policy is unchanged whenever it is shown. An all-together group still reports its member count, and its Tools row states both the count and the one-switch note.
 
 Connectors are not agent-owned groups. A connector's row is the MCP server
 namespace, and its own `enabled` flag and `disabledTools` list stay with the
@@ -157,7 +157,8 @@ Both accept `scope` (`global` or `workspace`, defaulting to workspace), a
 
 The projection reports, per group: `kind`, `copy_key`, `title`, `description`,
 `tool_count`, `enabled`, `global_enabled`, `workspace_enabled`, `locked`, and its
-members. A member reports the same state fields, plus `editable`, which is false
+members. A group whose `tool_count` is zero is omitted from `groups`; clients
+apply the same rule so an empty row never reaches the surface. A member reports the same state fields, plus `editable`, which is false
 for an all-together group whose members mirror the group switch. Connector and
 skill entries follow the same shape.
 

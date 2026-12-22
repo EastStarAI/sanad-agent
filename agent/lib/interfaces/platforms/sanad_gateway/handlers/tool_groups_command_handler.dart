@@ -232,7 +232,7 @@ class ToolGroupsCommandHandler {
       'can_write': canWrite,
       'groups': [
         for (final group in ToolGroups.catalog)
-          _projectGroup(
+          ?_projectGroup(
             group: group,
             global: global,
             local: local,
@@ -263,7 +263,13 @@ class ToolGroupsCommandHandler {
     };
   }
 
-  Map<String, dynamic> _projectGroup({
+  /// Projects one group, or `null` when it has no members in this scope.
+  ///
+  /// An empty group has no tool to control, so the surface omits it instead of
+  /// drawing a "0 tools" row. `other` therefore appears only when a live
+  /// unclassified agent tool gives it a member; its default-on policy is
+  /// unchanged whenever it is shown.
+  Map<String, dynamic>? _projectGroup({
     required ToolGroupDefinition group,
     required ToolGroupPolicy global,
     required ToolGroupPolicy local,
@@ -285,6 +291,7 @@ class ToolGroupsCommandHandler {
     if (group.id == ToolGroups.hostPlatform && !hostDiscoveryAvailable) {
       memberIds.remove('host_capability_discovery');
     }
+    if (memberIds.isEmpty) return null;
     final skillMembers = group.id == ToolGroups.skills
         ? skills.map((skill) => skill.name).toSet()
         : const <String>{};

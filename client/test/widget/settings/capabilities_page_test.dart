@@ -442,6 +442,92 @@ void main() {
       expect(find.byType(Switch), findsNothing);
     });
 
+    testWidgets('an all-together row shows its count beside the one-switch note', (
+      tester,
+    ) async {
+      groupsClient.extraGroups = const [
+        ToolGroupEntry(
+          id: 'discovery',
+          toolCount: 3,
+          enabled: true,
+          kind: ToolGroupControlKind.allTogether,
+          tools: [
+            ToolGroupMemberEntry(
+              id: 'tool_search',
+              enabled: true,
+              globalEnabled: true,
+              workspaceEnabled: true,
+              locked: false,
+              editable: false,
+            ),
+          ],
+        ),
+      ];
+      await _pumpToolsTab(tester, device);
+
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      expect(
+        find.byKey(const Key('capabilities_tool_group_core:discovery')),
+        findsOneWidget,
+      );
+      // The row carries both facts: the family size and that it is one switch.
+      expect(
+        find.text(l10n.capabilitiesToolGroupToolCountOneSwitch(3)),
+        findsOneWidget,
+      );
+      expect(find.text(l10n.capabilitiesToolGroupOneSwitch), findsNothing);
+
+      await tester.tap(
+        find.byKey(const Key('capabilities_tool_group_core:discovery')),
+      );
+      await _pumpFrames(tester);
+      // The detail still explains the all-together control plainly.
+      expect(
+        find.text(l10n.capabilitiesToolGroupAllTogetherNote),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('an empty group is not a row', (tester) async {
+      groupsClient.extraGroups = const [
+        ToolGroupEntry(id: 'other', toolCount: 0, enabled: true),
+      ];
+      await _pumpToolsTab(tester, device);
+
+      expect(
+        find.byKey(const Key('capabilities_tool_group_core:other')),
+        findsNothing,
+      );
+    });
+
+    testWidgets('an other group with a member is a row', (tester) async {
+      groupsClient.extraGroups = const [
+        ToolGroupEntry(
+          id: 'other',
+          toolCount: 1,
+          enabled: true,
+          tools: [
+            ToolGroupMemberEntry(
+              id: 'unplaced_tool',
+              enabled: true,
+              globalEnabled: true,
+              workspaceEnabled: true,
+              locked: false,
+              editable: true,
+            ),
+          ],
+        ),
+      ];
+      await _pumpToolsTab(tester, device);
+
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+      expect(
+        find.byKey(const Key('capabilities_tool_group_core:other')),
+        findsOneWidget,
+      );
+      expect(find.text(l10n.capabilitiesToolGroupToolCount(1)), findsWidgets);
+    });
+
     testWidgets('read the workspace they are opened for', (tester) async {
       await _pumpToolsTab(tester, device, workspaceId: 'ws-1');
       expect(groupsClient.lastWorkspaceId, 'ws-1');
@@ -1113,6 +1199,9 @@ class _StubToolGroupsClient extends ToolGroupsClient {
   /// Members of the skills group, so a skill write can be exercised.
   List<ToolGroupMemberEntry> skillMembers = const [];
 
+  /// Extra agent groups a test needs beyond the four core fixtures.
+  List<ToolGroupEntry> extraGroups = const [];
+
   /// Connector controls reported beside the groups.
   List<ToolGroupConnectorEntry> connectorControls = const [];
 
@@ -1165,6 +1254,7 @@ class _StubToolGroupsClient extends ToolGroupsClient {
           enabled: true,
           tools: skillMembers,
         ),
+      ...extraGroups,
     ],
     connectors: connectorControls,
     skills: skillControls,

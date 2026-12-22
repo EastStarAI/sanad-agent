@@ -77,6 +77,12 @@ void main() {
           .cast<Map<String, dynamic>>()
           .firstWhere((group) => group['id'] == id);
 
+  Set<String> groupIdsOf(Map<String, dynamic> payload) =>
+      (payload['groups'] as List)
+          .cast<Map<String, dynamic>>()
+          .map((group) => group['id'] as String)
+          .toSet();
+
   Future<Map<String, dynamic>> read({
     String? workspacePath,
     String? scope,
@@ -139,12 +145,25 @@ void main() {
       expect(payload['can_write'], isFalse);
 
       final groups = (payload['groups'] as List).cast<Map<String, dynamic>>();
-      expect(groups.map((group) => group['id']), containsAll(ToolGroups.groupIds));
+      // A group with no members is omitted, so `host_platform` (host
+      // discovery is workspace-only) and `other` (no unclassified live tool)
+      // are absent from a read that names no workspace.
+      expect(
+        groupIdsOf(payload),
+        containsAll(
+          ToolGroups.groupIds.where(
+            (id) => id != ToolGroups.hostPlatform && id != ToolGroups.other,
+          ),
+        ),
+      );
+      expect(groupIdsOf(payload), isNot(contains(ToolGroups.hostPlatform)));
+      expect(groupIdsOf(payload), isNot(contains(ToolGroups.other)));
       for (final group in groups) {
         expect(group['copy_key'], isNotEmpty);
         expect(group['title'], isNotEmpty);
         expect(group['description'], isNotEmpty);
         expect(group['kind'], anyOf('per_tool', 'all_together'));
+        expect(group['tools'], isNotEmpty);
       }
       expect(groupOf(payload, ToolGroups.discovery)['kind'], 'all_together');
       expect(groupOf(payload, ToolGroups.files)['kind'], 'per_tool');
@@ -160,8 +179,8 @@ void main() {
         containsAll(<String>['system_ask_user', 'system_request_secret']),
       );
       // Host discovery is offered only on a workspace turn by a device
-      // owner, so a read that names no workspace does not count it.
-      expect(groupOf(payload, ToolGroups.hostPlatform)['tools'], isEmpty);
+      // owner, so a read that names no workspace omits its empty group.
+      expect(groupIdsOf(payload), isNot(contains(ToolGroups.hostPlatform)));
     });
 
     test('counts host discovery only where the catalog offers it', () async {
@@ -179,7 +198,7 @@ void main() {
         policy: WorkspacePolicy(executionMode: ExecutionMode.direct),
       );
       final direct = await read(workspacePath: tempDir.path);
-      expect(groupOf(direct, ToolGroups.hostPlatform)['tools'], isEmpty);
+      expect(groupIdsOf(direct), isNot(contains(ToolGroups.hostPlatform)));
 
       // The owner policy can switch discovery off entirely.
       policyAnswer = const EffectiveWorkspacePolicy(
@@ -190,13 +209,24 @@ void main() {
         ),
       );
       final disabled = await read(workspacePath: tempDir.path);
-      expect(groupOf(disabled, ToolGroups.hostPlatform)['tools'], isEmpty);
+      expect(groupIdsOf(disabled), isNot(contains(ToolGroups.hostPlatform)));
 
       final unverified = await read(
         workspacePath: tempDir.path,
         owner: false,
       );
-      expect(groupOf(unverified, ToolGroups.hostPlatform)['tools'], isEmpty);
+      expect(groupIdsOf(unverified), isNot(contains(ToolGroups.hostPlatform)));
+    });
+
+    test('omits an empty group instead of drawing a zero-tool row', () async {
+      final unowned = await read();
+      expect(groupIdsOf(unowned), isNot(contains(ToolGroups.other)));
+      expect(groupIdsOf(unowned), isNot(contains(ToolGroups.hostPlatform)));
+
+      final owned = await read(workspacePath: tempDir.path);
+      expect(groupIdsOf(owned), contains(ToolGroups.hostPlatform));
+      // `other` has no unclassified live agent tool in this projection.
+      expect(groupIdsOf(owned), isNot(contains(ToolGroups.other)));
     });
 
     test('reports connectors without connecting them', () async {

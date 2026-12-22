@@ -303,6 +303,8 @@ void main() {
       // group: an empty document disables nothing.
       const policy = ToolGroupPolicy.empty;
       final unplaced = _spec(name: 'unplaced_tool', category: 'not_a_category');
+      // An unclassified live tool is what can give the catch-all a member.
+      expect(ToolGroups.groupIdForSpec(unplaced), ToolGroups.other);
       expect(policy.isGroupEnabled(ToolGroups.other), isTrue);
       expect(policy.allowsSpec(unplaced), isTrue);
       expect(
