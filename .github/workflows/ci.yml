@@ -1315,6 +1315,14 @@ jobs:
           grep -F 'name: client-android' .github/workflows/play-upload.yml
           grep -F 'bash client/release/android/verify_android_release.sh' .github/workflows/play-upload.yml
           grep -F 'verify_android_release.sh' client/release/android/build_signed_aab.sh
+          # The release Android job uses the same identity proof and carries no
+          # direct apksigner invocation of its own.
+          android_job="$(awk '/^  client-android:/{f=1;next} /^  [a-z]/{f=0} f' .github/workflows/release.yml)"
+          if grep -Fq 'apksigner' <<<"$android_job"; then
+            echo "::error::client-android in release.yml must not invoke apksigner directly."
+            exit 1
+          fi
+          grep -F 'bash client/release/android/verify_android_release.sh' <<<"$android_job"
           # A dispatch has no release run to reuse, so it always builds.
           if sed -n '/^  workflow_dispatch:/,/^  workflow_call:/p' .github/workflows/play-upload.yml |
             grep -Fq 'prebuilt_run_id:'; then

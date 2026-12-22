@@ -30,9 +30,9 @@ estimate_rationale: "S by files touched (two workflows, one operations page, tas
 - [x] Commit locally.
 
 ### G2 — Red ownership guard
-- [ ] Extend the existing workflow-ownership guard in `.github/workflows/ci.yml` so `client-android` in `.github/workflows/release.yml` must call `bash client/release/android/verify_android_release.sh` and must contain no `apksigner` call.
-- [ ] Run the guard against unchanged `.github/workflows/release.yml` and record the failing output.
-- [ ] Commit locally.
+- [x] Extend the existing workflow-ownership guard in `.github/workflows/ci.yml` so `client-android` in `.github/workflows/release.yml` must call `bash client/release/android/verify_android_release.sh` and must contain no `apksigner` call.
+- [x] Run the guard against unchanged `.github/workflows/release.yml` and record the failing output: exit 1, `::error::client-android in release.yml must not invoke apksigner directly.`
+- [x] Commit locally.
 
 ### G3 — Shared proof in release workflow
 - [ ] Remove the inline `apksigner` command from `.github/workflows/release.yml`'s `client-android` job and add a `Verify signed Android artifacts` step calling `bash client/release/android/verify_android_release.sh` in the shape `.github/workflows/play-upload.yml` uses.
