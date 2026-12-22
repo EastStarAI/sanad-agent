@@ -236,6 +236,12 @@ class _Host extends Fake implements RunnerRecoveryHost {
   String get authoritativeRunId => runId;
 
   @override
+  String? get authoritativeWorkItemId => 'work-a';
+
+  @override
+  int? get authoritativeGeneration => 7;
+
+  @override
   bool claimOwnedAutomaticRetry() {
     claims++;
     return claimOwned?.call() ?? true;

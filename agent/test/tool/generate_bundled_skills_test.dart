@@ -97,6 +97,27 @@ void main() {
     });
   });
 
+  group('generation', () {
+    test('unchanged content keeps the number and a merge lands above both', () {
+      const current =
+          "const bundledSkillsGeneration = 5;\n"
+          "const bundledSkillsRevision = 'a';\n";
+      expect(nextGeneration(current, 'a'), 5);
+      expect(nextGeneration(current, 'b'), 6);
+      expect(nextGeneration('', 'a'), 1);
+      expect(nextGeneration("const bundledSkillsRevision = 'a';", 'a'), 1);
+      const conflicted =
+          '<<<<<<< HEAD\n'
+          "const bundledSkillsGeneration = 2;\n"
+          "const bundledSkillsRevision = 'b';\n"
+          '=======\n'
+          "const bundledSkillsGeneration = 5;\n"
+          "const bundledSkillsRevision = 'a';\n"
+          '>>>>>>> other\n';
+      expect(nextGeneration(conflicted, 'c'), 6);
+    });
+  });
+
   group('manifest exclusions', () {
     test('an excluded path covers the entry and its subtree only', () {
       const excludes = {'test', 'evals'};

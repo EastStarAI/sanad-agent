@@ -15,9 +15,20 @@ cubits depend on this abstraction and do not branch on packaging mode.
 
 `StandaloneDaemonController` manages the installed Sanad executable and the
 operating-system background service. The executable normally lives under the
-Sanad home binary directory, while launchd, systemd, or the Windows service
-adapter owns process persistence. Lifecycle actions target the registered
-service rather than an arbitrary process discovered by the UI.
+Sanad home binary directory. The registered service runs the Agent supervisor
+(`hot_restart_manager.dart`), and that supervisor owns the daemon child's
+restarts: a controlled restart exits `0` and is replaced, a permanent stop
+exits `123` and ends the supervisor. launchd, systemd, or the Windows scheduled
+task only restarts the supervisor after an unsuccessful exit, so a normal stop
+stays stopped. Lifecycle actions target the registered service rather than an
+arbitrary process discovered by the UI.
+
+A restart request (`POST /restart`) is accepted by the running daemon, which
+drains to a checkpoint and exits. `restartDaemon` then waits for `/health` with
+a bounded probe schedule; when the Agent does not come back it starts the
+registered service once and waits again. The final outcome is returned to the
+cubit, and the restart action shows one localized message when it is false. The
+Client never force-kills the daemon and never retries the start in a loop.
 
 When the daemon is running, update requests are delegated to its local
 `/update` endpoint so `AgentUpdateService` remains the replacement owner.

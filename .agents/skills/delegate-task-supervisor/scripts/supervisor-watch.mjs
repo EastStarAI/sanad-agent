@@ -141,6 +141,8 @@ export function reconcileRun(runDir) {
   const paths = runPaths(runDir);
   const manifest = readManifestQuiet(runDir);
   if (!manifest) return { runDir, manifest: null, changed: false, lost: [], recovered: [], orphaned: [] };
+  // A handed-over run waits for its new supervisor: nothing here may rewrite it.
+  if (manifest.handover) return { runDir, manifest, changed: false, lost: [], recovered: [], orphaned: [] };
   let changed = false;
   let supervisorDied = false;
   if (manifest.status === 'running' && !processIsAlive(manifest.supervisorPid)) {

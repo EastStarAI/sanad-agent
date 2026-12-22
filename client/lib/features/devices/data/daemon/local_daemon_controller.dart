@@ -90,6 +90,22 @@ abstract class LocalDaemonController {
   Future<bool> stopDaemon();
   Future<bool> restartDaemon();
 
+  /// Delays between health probes while a restarted Agent comes back.
+  ///
+  /// The first probe waits past the old process's exit, because it answers
+  /// `/health` for a moment after accepting the restart. The rest give the
+  /// replacement time to open its gateway. The schedule is bounded so a failed
+  /// start is reported instead of waited on forever.
+  static const List<Duration> defaultRestartProbeDelays = [
+    Duration(milliseconds: 1500),
+    Duration(seconds: 1),
+    Duration(seconds: 2),
+    Duration(seconds: 3),
+    Duration(seconds: 3),
+    Duration(seconds: 3),
+    Duration(seconds: 3),
+  ];
+
   Future<AgentLifecycleResult> updateDaemon({
     required String targetVersion,
     void Function(double progress)? onProgress,
@@ -109,4 +125,22 @@ abstract class LocalDaemonController {
   /// When false, callers start the registered service before asking for an
   /// update, which keeps source-managed agents under developer control.
   bool get ownsStoppedAgentLifecycle => false;
+}
+
+/// Bounded recovery wait shared by the daemon controllers.
+extension LocalDaemonRecovery on LocalDaemonController {
+  /// Waits for a restarted Agent to answer health again.
+  ///
+  /// [delays] bounds the wait: one health probe per entry. The default first
+  /// probe waits past the old process's exit, because it answers `/health` for
+  /// a moment after accepting the restart.
+  Future<bool> waitForDaemonRecovery({
+    List<Duration> delays = LocalDaemonController.defaultRestartProbeDelays,
+  }) async {
+    for (final delay in delays) {
+      await Future<void>.delayed(delay);
+      if (await isDaemonRunning()) return true;
+    }
+    return false;
+  }
 }
