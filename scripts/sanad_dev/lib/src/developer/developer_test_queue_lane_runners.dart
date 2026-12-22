@@ -197,6 +197,7 @@ Future<bool> _runShardedPackageLane({
     // Keep the pre-existing serial short circuit: a terminal shard failure
     // starts no further shard, and started shards still drain.
     stopStartingAfterFailure: true,
+    beforeStart: shard.shardStartGate,
     runShard: (plan) async {
       if (!parallelShards) {
         return _runShardPlan(
@@ -630,6 +631,7 @@ Future<_LaneRunResult> _runTestQueueLane({
   required Set<String> excludeFromAgent,
   required void Function(String message) log,
   required bool isolateShards,
+  Future<void> Function()? shardStartGate,
 }) async {
   final recorder = _LaneRecorder();
   final laneStarted = DateTime.now();
@@ -642,6 +644,7 @@ Future<_LaneRunResult> _runTestQueueLane({
     execution: execution,
     tmpRoot: tmpRoot,
     log: log,
+    shardStartGate: shardStartGate,
   );
   var passed = true;
   switch (lane) {
@@ -703,6 +706,7 @@ Future<List<_LaneRunResult>> _runTestQueueLaneGroup({
   required Set<String> excludeFromAgent,
   required void Function(String message) log,
   required bool isolateShards,
+  Future<void> Function()? shardStartGate,
 }) async {
   final results = <_LaneRunResult>[];
   for (final lane in group) {
@@ -714,6 +718,7 @@ Future<List<_LaneRunResult>> _runTestQueueLaneGroup({
       excludeFromAgent: excludeFromAgent,
       log: log,
       isolateShards: isolateShards,
+      shardStartGate: shardStartGate,
     );
     results.add(result);
     if (!result.passed) break;
@@ -797,6 +802,13 @@ Future<TestQueueLaneOutcome> executeTestQueueLanes({
       summary: 'capacity-unavailable',
     );
   }
+  final focusedYield = TestQueueFocusedYield(
+    ledger: ledger,
+    ownRunId: runId,
+    now: now,
+    sleep: admissionWait.sleep,
+    log: log,
+  );
   final outcome = await _runAdmittedTestQueueLanes(
     context: context,
     job: job,
@@ -805,6 +817,7 @@ Future<TestQueueLaneOutcome> executeTestQueueLanes({
     excludeFromAgent: excludeFromAgent,
     log: log,
     isolateShards: isolateShards,
+    shardStartGate: focusedYield.beforeShardStart,
   );
   // The lane executor drained every owned child before returning, so the
   // durable charge is released only on that verified completion. A thrown or
@@ -821,6 +834,7 @@ Future<TestQueueLaneOutcome> _runAdmittedTestQueueLanes({
   required Set<String> excludeFromAgent,
   required void Function(String message) log,
   required bool isolateShards,
+  Future<void> Function()? shardStartGate,
 }) async {
   final results = <String, _LaneRunResult>{};
   if (testQueueLanesRunConcurrently(execution)) {
@@ -836,6 +850,7 @@ Future<TestQueueLaneOutcome> _runAdmittedTestQueueLanes({
           excludeFromAgent: excludeFromAgent,
           log: log,
           isolateShards: isolateShards,
+          shardStartGate: shardStartGate,
         ),
     ]);
     for (final group in groupResults) {
@@ -853,6 +868,7 @@ Future<TestQueueLaneOutcome> _runAdmittedTestQueueLanes({
         excludeFromAgent: excludeFromAgent,
         log: log,
         isolateShards: isolateShards,
+        shardStartGate: shardStartGate,
       );
       results[lane] = result;
       if (!result.passed) break;

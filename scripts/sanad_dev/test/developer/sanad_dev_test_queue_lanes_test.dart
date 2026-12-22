@@ -896,4 +896,46 @@ Pages inactive:                                 0.
       expect(logs.join('\n'), contains('en_US.UTF-8|en_US.UTF-8'));
     });
   });
+
+  group('focused admission retry', () {
+    test('a denied focused wait samples on the short ladder and reports the '
+        'reason with elapsed and limit', () async {
+      final start = DateTime.utc(2026, 12, 22);
+      var clock = start;
+      final sampleAt = <Duration>[];
+      final notices = <String>[];
+      var attempts = 0;
+      final value = await waitForTestQueueAdmission<int>(
+        attempt: () async {
+          attempts++;
+          sampleAt.add(clock.difference(start));
+          if (attempts == 6) return (value: 7, waitReason: null);
+          return (
+            value: null,
+            waitReason: 'memory-exhausted: no memory left after reserve',
+          );
+        },
+        log: notices.add,
+        policy: TestAdmissionWaitPolicy(
+          initialDelay: testAdmissionFocusedInitialDelay,
+          maxDelay: testAdmissionFocusedMaxDelay,
+          sleep: (duration) async => clock = clock.add(duration),
+          now: () => clock,
+        ),
+      );
+      expect(value, 7);
+      // 1 s doubling to the 3 s cap, not the queue's 2 s to 30 s ladder.
+      expect(sampleAt, const [
+        Duration.zero,
+        Duration(seconds: 1),
+        Duration(seconds: 3),
+        Duration(seconds: 6),
+        Duration(seconds: 9),
+        Duration(seconds: 12),
+      ]);
+      expect(notices, hasLength(1));
+      expect(notices.single, contains('0m00s of 10m00s'));
+      expect(notices.single, contains('memory-exhausted'));
+    });
+  });
 }

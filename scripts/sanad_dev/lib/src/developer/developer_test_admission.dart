@@ -611,6 +611,26 @@ const Duration testQueueAdmissionInitialDelay = Duration(seconds: 2);
 /// Cap of the exponential admission backoff.
 const Duration testQueueAdmissionMaxDelay = Duration(seconds: 30);
 
+/// First backoff between samples of a waiting focused test run.
+///
+/// A focused run is short and a landing job's free-capacity window can be
+/// brief, so it samples on a short ladder instead of the queue's 2 s to 30 s
+/// one while keeping its pending ticket for fairness.
+const Duration testAdmissionFocusedInitialDelay = Duration(seconds: 1);
+
+/// Cap of the focused run admission backoff.
+const Duration testAdmissionFocusedMaxDelay = Duration(seconds: 3);
+
+/// Wait policy of one focused test run.
+///
+/// The queue keeps its own 2 s to 30 s ladder; a focused run uses the short
+/// one so it samples a brief capacity window several times per queue step.
+const TestAdmissionWaitPolicy testAdmissionFocusedWaitPolicy =
+    TestAdmissionWaitPolicy(
+      initialDelay: testAdmissionFocusedInitialDelay,
+      maxDelay: testAdmissionFocusedMaxDelay,
+    );
+
 /// Injectable seams and bounds for one waiting admission.
 ///
 /// Tests pass a fake [now] and a [sleep] that advances it, so no test sleeps

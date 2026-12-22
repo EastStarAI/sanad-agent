@@ -16,6 +16,7 @@ class _ShardContext {
     required this.execution,
     required this.tmpRoot,
     required this.log,
+    this.shardStartGate,
   });
 
   final TestQueueContext context;
@@ -24,6 +25,9 @@ class _ShardContext {
   final TestQueueShardExecution execution;
   final String tmpRoot;
   final void Function(String) log;
+
+  /// Awaited before a new shard starts; the focused yield gate supplies it.
+  final Future<void> Function()? shardStartGate;
   int _jsonCounter = 0;
 
   String nextJsonPath() {
