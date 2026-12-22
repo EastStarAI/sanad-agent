@@ -8,6 +8,7 @@ This contract applies to `agent/lib/interfaces/runtime/`.
 - Only the current non-invalidated owner may broadcast callbacks, clear busy state, drain queues, persist execution state, or deliver a terminal result.
 - Each `ActiveRun` owns one `RunCancellationScope`; Stop invalidates that scope synchronously before awaiting bounded cleanup.
 - Stop invalidates ownership synchronously before awaiting cancellation; input received during that wait belongs to the next generation.
+- A manual compaction owner is admission-owned work for Stop: `SessionStopCoordinator` counts a live owner as work, invalidates it synchronously beside the active run, releases only the identical owner, and settles it before the durable cleanup. Nothing drains inside that interruption chain; a Send after the invalidation stays queued for the single FIFO drain at the end, and a settled owner is never settled again.
 - Visible recovery is session-addressable, but cancellation, retry, stopped reason, and late-notice authority remain run-scoped.
 
 ## Admission and FIFO

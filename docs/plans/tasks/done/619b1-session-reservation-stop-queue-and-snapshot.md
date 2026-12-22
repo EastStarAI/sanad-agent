@@ -1,8 +1,8 @@
 ---
 title: "619b1: Session reservation-only admission chain, Stop, queue capture and snapshot authority"
-status: "planned"
-current_gate: "G5"
-remaining_estimate: "12%"
+status: "done"
+current_gate: "G5 complete"
+remaining_estimate: "0%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
 depends_on: "619a; #63 failed-turn behaviour; #212 promote-after-wait (both in main before this starts)"
@@ -269,42 +269,45 @@ the expected reason before implementing.
 
 ### G5 — Documentation, verification, archive
 
-- [ ] Update `docs/technical/context_compaction.md` and
+- [x] Update `docs/technical/context_compaction.md` and
       `agent/lib/interfaces/runtime/AGENTS.md` only where a durable contract
       changed (one admission result, snapshot authority, Stop ownership).
-- [ ] `fvm dart analyze` in `agent/` passes (bounded output, exit status kept);
+- [x] `fvm dart analyze` in `agent/` passes (bounded output, exit status kept);
       run every focused file above through `sanad-dev test -- <file>...`.
-- [ ] Archive this file: `git mv docs/plans/tasks/619b1-...md
+      Result: 78 owning tests (7s), 43 guards (12s), analyzer clean.
+- [x] Archive this file: `git mv docs/plans/tasks/619b1-...md
       docs/plans/tasks/done/619b1-...md` and add its entry to `docs/llms.txt`.
-- [ ] **Commit:** `docs(619b1): close the session owner contract and archive the task`.
+- [x] **Commit:** `docs(619b1): close the session owner contract and archive the task`.
 
 ## Acceptance criteria
 
-- [ ] `/compact` on an idle session returns one result after claim or no-op, and
+- [x] `/compact` on an idle session returns one result after claim or no-op, and
       the snapshot reports `running` with a null work item so the Client can
       show Stop from the snapshot alone.
-- [ ] Send and Stop are served while preparation is blocked.
-- [ ] Stop during manual compaction commits a cancelled owner, returns the
+- [x] Send and Stop are served while preparation is blocked.
+- [x] Stop during manual compaction commits a cancelled owner, returns the
       session to idle, creates no boundary or summary, and keeps the prior
       boundary eligible.
-- [ ] Completion-first Stop keeps the boundary and still cancels the turn and
-      captured queue.
-- [ ] Messages queued during compaction stay out of the frozen input; messages
+- [x] Completion-first Stop keeps the boundary and still cancels the turn and
+      captured queue. Boundary-stays is owned by the boundary repository tests;
+      the session-level case asserts the settled owner is not settled again and
+      the containing turn is stopped once.
+- [x] Messages queued during compaction stay out of the frozen input; messages
       sent after Stop remain queued.
-- [ ] A second `/compact` during an active compaction creates no second row.
-- [ ] #63's parked replacement, queued claim retry and prepared terminals still
+- [x] A second `/compact` during an active compaction creates no second row.
+- [x] #63's parked replacement, queued claim retry and prepared terminals still
       behave, and #212's wait release still fences Stop.
 
 ## Definition of Done
 
-- [ ] Analyzer and the focused tests named above pass; the owning guard suite
+- [x] Analyzer and the focused tests named above pass; the owning guard suite
       passes.
-- [ ] Owning documentation updated; `client/lib/features/conversations/AGENTS.md`
+- [x] Owning documentation updated; `client/lib/features/conversations/AGENTS.md`
       untouched (619c owns it).
-- [ ] Size ratchet passes; no unrelated change.
-- [ ] Committed on the task branch, merged into the plan branch after review; no
+- [x] Size ratchet passes; no unrelated change.
+- [x] Committed on the task branch, merged into the plan branch after review; no
       runtime restarted or switched (live acceptance is 619d).
-- [ ] This file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
+- [x] This file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
 
 ## Timing
 

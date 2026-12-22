@@ -950,7 +950,16 @@ loser is a stale no-op that emits nothing (§8.3 rule 1). The cancelled row keep
 no summary, metrics or failure reason, so the prior boundary stays active.
 
 The manual scope is allocated by the admission owner, which closes it on every
-exit; a borrowed turn scope is never closed by compaction. The prompt-only
+exit; a borrowed turn scope is never closed by compaction.
+
+The manual owner is also part of the Stop decision (619b1). `SessionStopCoordinator`
+reads the orchestrator's one owner map, counts a live owner as work,
+invalidates it synchronously beside the active run, releases only the identical
+owner, and settles it before the durable cleanup. Nothing drains inside that
+interruption chain: a Send after the invalidation stays queued and the single
+FIFO drain at the end runs it once. A settled owner is never settled again, so a
+completion-first Stop stops only the containing turn and leaves the owner's
+terminal untouched. The prompt-only
 `CompactionSummarizer.summarize({prompt})` interface carries no request options,
 so the engine's checks between those passes and the coordinator's check before
 activation cover that path.
