@@ -149,13 +149,12 @@ void main() {
     Future<NotificationSettingsCubit> make(
       WidgetTester tester,
       _FakeAdapter adapter, {
-      bool refusalMayMeanNotAsked = false,
+      Map<String, Object> stored = const <String, Object>{},
     }) async {
-      SharedPreferences.setMockInitialValues(<String, Object>{});
+      SharedPreferences.setMockInitialValues(stored);
       final cubit = NotificationSettingsCubit(
         store: NotificationPreferencesStore(await SharedPreferences.getInstance()),
         adapter: adapter,
-        refusalMayMeanNotAsked: refusalMayMeanNotAsked,
       );
       addTearDown(cubit.close);
       return cubit;
@@ -171,33 +170,43 @@ void main() {
       expect(cubit.state.platformSupported, isTrue);
       expect(cubit.state.loading, isFalse);
       expect(adapter.requests, 0, reason: 'reading permission must never prompt');
+      expect(cubit.state.permissionDenied, isTrue);
+      expect(cubit.state.needsPermissionRequest, isFalse,
+          reason: 'a refusal with empty preferences is still a refusal');
     });
 
-    testWidgets('a system refusal before the first ask is reported as not asked',
+    testWidgets('a refusal reads the same in a Home that already recorded the ask',
         (tester) async {
-      final adapter = _FakeAdapter(
-        permission: NotificationPermissionStatus.denied,
-        requestResult: NotificationPermissionStatus.denied,
+      final adapter = _FakeAdapter(permission: NotificationPermissionStatus.denied);
+      final cubit = await make(
+        tester,
+        adapter,
+        stored: <String, Object>{NotificationPreferencesStore.permissionRequestedKey: true},
       );
-      final cubit = await make(tester, adapter, refusalMayMeanNotAsked: true);
 
       await cubit.load();
 
-      expect(
-        cubit.state.permission,
-        NotificationPermissionStatus.unknown,
-        reason: 'macOS reports notDetermined as denied; no stored ask means never asked',
-      );
+      expect(cubit.state.permission, NotificationPermissionStatus.denied);
+      expect(cubit.state.permissionDenied, isTrue);
+      expect(cubit.state.needsPermissionRequest, isFalse);
+    });
+
+    testWidgets('a failed question stays askable while the OS is undecided', (tester) async {
+      final adapter = _FakeAdapter(requestResult: NotificationPermissionStatus.unavailable);
+      final cubit = await make(tester, adapter);
+      await cubit.load();
       expect(cubit.state.needsPermissionRequest, isTrue);
-      expect(cubit.state.permissionDenied, isFalse);
 
       await cubit.requestPermission();
+      expect(cubit.state.permission, NotificationPermissionStatus.unavailable);
 
-      expect(adapter.requests, 1);
+      // The prompt was interrupted or the request failed: the OS is still
+      // undecided on the next read, so Enable must remain.
+      adapter.permission = NotificationPermissionStatus.unknown;
+      await cubit.refreshPermission();
+
       expect(cubit.state.permissionRequested, isTrue);
-      expect(cubit.state.permission, NotificationPermissionStatus.denied);
-      expect(cubit.state.needsPermissionRequest, isFalse);
-      expect(cubit.state.permissionDenied, isTrue);
+      expect(cubit.state.needsPermissionRequest, isTrue);
     });
 
     testWidgets('requestPermission asks once and records the answer', (tester) async {

@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/services.dart' show MethodChannel, MissingPluginException;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:logging/logging.dart';
 import 'package:sanad_client/features/notifications/domain/models/mobile_notification_catalog.dart';
@@ -67,6 +68,10 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
 
   /// The launcher icon Android uses for a notification this Client raises.
   static const String androidIconName = '@mipmap/ic_launcher';
+
+  /// The runner's channel; accessibility already answers on it.
+  static const MethodChannel _permissionsChannel =
+      MethodChannel('com.eaststarai.sanad/permissions');
 
   NotificationPlatformResponseCallback? _onResponse;
   String? _lastFailure;
@@ -333,6 +338,10 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
       }
     }
     if (AppPlatform.isMacOS) {
+      // The native status tells "not asked" apart from a refusal; the plugin
+      // cannot. A missing answer falls through to the plugin below.
+      final authorization = await _readMacAuthorization();
+      if (authorization != null) return authorization;
       final implementation =
           _plugin.resolvePlatformSpecificImplementation<MacOSFlutterLocalNotificationsPlugin>();
       if (implementation == null) return NotificationPermissionStatus.unsupported;
@@ -364,6 +373,27 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
     // Windows exposes no notification permission; the toast either renders or
     // the user's Focus Assist policy suppresses it.
     return NotificationPermissionStatus.granted;
+  }
+
+  /// The macOS authorization, or `null` when the native answer is missing so
+  /// the plugin's answer stays in charge, exactly as before this read existed.
+  Future<NotificationPermissionStatus?> _readMacAuthorization() async {
+    try {
+      final answer = await _permissionsChannel.invokeMethod<String>(
+        'checkNotificationAuthorization',
+      );
+      return switch (answer) {
+        'notDetermined' => NotificationPermissionStatus.unknown,
+        'denied' => NotificationPermissionStatus.denied,
+        'granted' => NotificationPermissionStatus.granted,
+        _ => null,
+      };
+    } on MissingPluginException {
+      return null;
+    } catch (error) {
+      _lastFailure = error.toString();
+      return null;
+    }
   }
 
   @override

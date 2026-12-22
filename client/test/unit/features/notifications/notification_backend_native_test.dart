@@ -1,6 +1,9 @@
+import 'package:flutter/foundation.dart' show TargetPlatform, debugDefaultTargetPlatformOverride;
+import 'package:flutter/services.dart' show MethodChannel;
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_action.dart';
+import 'package:sanad_client/features/notifications/domain/models/notification_permission_status.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_platform_adapter.dart';
 import 'package:sanad_client/features/notifications/domain/models/notification_urgency.dart';
 import 'package:sanad_client/features/notifications/infrastructure/darwin_action_categories.dart';
@@ -32,6 +35,65 @@ NotificationPresentationAction _action(NotificationAction action) =>
     NotificationPresentationAction(id: action.id, label: action.intent.name);
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  group('macOS authorization', () {
+    const channel = MethodChannel('com.eaststarai.sanad/permissions');
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    late FlutterLocalNotificationsAdapter adapter;
+
+    setUp(() {
+      debugDefaultTargetPlatformOverride = TargetPlatform.macOS;
+      adapter = FlutterLocalNotificationsAdapter();
+    });
+
+    tearDown(() {
+      debugDefaultTargetPlatformOverride = null;
+      messenger.setMockMethodCallHandler(channel, null);
+      messenger.setMockMethodCallHandler(
+        const MethodChannel('dexterous.com/flutter/local_notifications'),
+        null,
+      );
+    });
+
+    void answer(String? value) {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'checkNotificationAuthorization');
+        return value;
+      });
+    }
+
+    test('notDetermined is not asked, denied is a refusal', () async {
+      answer('notDetermined');
+      expect(await adapter.checkPermission(), NotificationPermissionStatus.unknown);
+
+      answer('denied');
+      expect(await adapter.checkPermission(), NotificationPermissionStatus.denied);
+    });
+
+    test('follows a grant and a later removal in System Settings', () async {
+      answer('granted');
+      expect(await adapter.checkPermission(), NotificationPermissionStatus.granted);
+
+      answer('denied');
+      expect(await adapter.checkPermission(), NotificationPermissionStatus.denied);
+    });
+
+    test('a missing native answer keeps the plugin answer in charge', () async {
+      // No handler: this runner does not implement the method. The plugin is
+      // then the only answer, exactly as before the native read existed.
+      MacOSFlutterLocalNotificationsPlugin.registerWith();
+      messenger.setMockMethodCallHandler(
+        const MethodChannel('dexterous.com/flutter/local_notifications'),
+        (call) async =>
+            call.method == 'checkPermissions' ? <String, dynamic>{'isEnabled': false} : null,
+      );
+
+      expect(await adapter.checkPermission(), NotificationPermissionStatus.denied);
+      expect(adapter.lastFailure, isNull);
+    });
+  });
+
   group('native adapter registration', () {
     test('registers the localized action copy with the platform', () {
       final settings = FlutterLocalNotificationsAdapter.buildSettings(

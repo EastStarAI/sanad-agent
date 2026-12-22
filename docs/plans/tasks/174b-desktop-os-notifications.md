@@ -414,10 +414,11 @@ New tests: `test/widget/notifications/notification_window_presence_test.dart` (3
 Live finding: on a Mac that was never asked, the service starts with
 `permission=denied`, so Settings offered "Open system settings" instead of
 Enable and the permission could never be granted (macOS lists the app only
-after the first question). `NotificationSettingsCubit` now reports a refusal
-read before any recorded ask (`notifications_permission_requested`) as "not
-asked"; after the ask the system answer counts, and a later revocation in
-System Settings still shows the block. The plugin cannot tell the two apart
-itself (macOS maps only `.authorized` to enabled), so the stored ask is the
-discriminator. Scoped to macOS in `app_providers.dart`; other platforms are
-unchanged. Test: `notification_settings_cubit_test.dart`.
+after the first question). The macOS adapter now reads `UNAuthorizationStatus`
+through the runner's existing permissions channel (`MainFlutterWindow.swift`):
+`.notDetermined` is "not asked" with Enable, `.denied` is a refusal, and a
+missing native answer keeps the pinned plugin's answer. The Home-local stored
+ask no longer decides Enable, so a lost preference file or a second Home cannot
+flip the answer, and an interrupted or failed question stays askable. Round 1's
+stored-key heuristic (`refusalMayMeanNotAsked`) was removed. Tests:
+`notification_backend_native_test.dart`, `notification_settings_cubit_test.dart`.

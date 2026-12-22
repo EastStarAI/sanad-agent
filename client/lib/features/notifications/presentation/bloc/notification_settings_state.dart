@@ -87,9 +87,10 @@ class NotificationSettingsState extends Equatable {
   final NotificationTestOutcome? testOutcome;
 
   /// The OS has not been asked yet, so Settings offers the ask instead of
-  /// claiming a refusal.
+  /// claiming a refusal. The OS answer alone decides: a Home-local record of an
+  /// earlier ask must not hide Enable while the system is undecided.
   bool get needsPermissionRequest =>
-      platformSupported && !permissionRequested && permission == NotificationPermissionStatus.unknown;
+      platformSupported && permission == NotificationPermissionStatus.unknown;
 
   /// The ask was made and the OS refused; Settings explains it and offers the
   /// system pane instead of prompting again.
