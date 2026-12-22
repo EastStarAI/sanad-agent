@@ -164,6 +164,13 @@ class ConversationInputSlice {
     Object.hashAllUnordered(queuedMutationRequestIds),
   );
 
+  /// Steer needs a live owner: a parked failure notice or a blocked execution
+  /// cannot accept it.
+  bool get canSteer =>
+      !(runtimeNotice?.isBlocked ?? false) &&
+      !(runtimeNotice?.isFatal ?? false) &&
+      executionSnapshot?.state != SessionExecutionState.blocked;
+
   static bool _sameWorkspaces(List<DeviceWorkspace> a, List<DeviceWorkspace> b) {
     if (a.length != b.length) return false;
     for (var i = 0; i < a.length; i += 1) {

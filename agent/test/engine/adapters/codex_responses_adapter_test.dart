@@ -11,6 +11,7 @@ import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/core/models/llm_provider_state.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
+import 'package:sanad_agent/core/provider_runtime/runtime_failure_reason.dart';
 import 'package:sanad_agent/engine/adapters/base_anthropic_adapter.dart';
 import 'package:sanad_agent/engine/adapters/base_openai_adapter.dart';
 import 'package:sanad_agent/engine/adapters/codex_responses_adapter.dart';
@@ -1356,7 +1357,8 @@ void main() {
       },
     );
 
-    test('stream propagates typed stream-level errors', () async {
+    test('stream error events carry their structured body to the classifier',
+        () async {
       final adapter = CodexResponsesAdapter(
         config,
         profile,
@@ -1364,7 +1366,8 @@ void main() {
           (_, _) async => http.StreamedResponse(
             Stream.value(
               utf8.encode(
-                'data: {"type":"error","error":{"code":"rate_limit_exceeded","message":"Slow down"}}\n\n',
+                'data: {"type":"error","error":{"type":"server_error",'
+                '"code":"server_error","message":"Upstream request failed"}}\n\n',
               ),
             ),
             200,
@@ -1375,12 +1378,20 @@ void main() {
       expect(
         () => adapter.generateStream([]).toList(),
         throwsA(
-          isA<CodexResponsesException>()
-              .having((error) => error.code, 'code', 'rate_limit_exceeded')
+          isA<LlmHttpException>()
+              .having((error) => error.statusCode, 'statusCode', 200)
               .having(
-                (error) => error.message,
-                'message',
-                'Failed to generate stream: Slow down',
+                (error) => error.body,
+                'body',
+                contains('Upstream request failed'),
+              )
+              .having(
+                (error) => RuntimeFailureReason.classify(
+                  statusCode: 200,
+                  body: error.body,
+                ),
+                'reason',
+                RuntimeFailureReason.providerUnavailable,
               ),
         ),
       );
