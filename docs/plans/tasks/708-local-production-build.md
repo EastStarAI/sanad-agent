@@ -42,8 +42,9 @@ The owner's daily Sanad is the ordinary installed pair - a Developer ID-signed m
 - [x] The identity comes from `--identity` or `SANAD_SIGNING_IDENTITY`; a missing identity stops with one clear sentence.
 - [x] Agent: `fvm dart compile exe -DSANAD_AGENT_VERSION=<version> -DSANAD_AGENT_COMMIT=<sha> bin/sanad_agent.dart`, then `codesign --force --options runtime --timestamp --identifier com.eaststarai.sanad.agent --entitlements .github/release/macos_agent.entitlements`.
 - [ ] Client: `client/release/macos/build_macos_dmg.sh` unchanged, then the Sparkle keys are set to false and the outer app is re-signed with `Release.entitlements`; `codesign --verify --deep --strict` passes and the signed team equals the team named in the identity. Code is written; the real build needs the owner's identity because the reused script verifies team `UC2824B99G`.
-- [x] Artifacts land under `~/.sanad/local-build/<sha>/` with the previous pair kept as `.previous`.
-- [x] `install` refuses while a source pair serves the port and names `sanad-dev stop`; every failure after the copy restores the previous pair.
+- [x] Artifacts land under `~/.sanad/local-build/<sha>/`; only that build and `.previous` are kept.
+- [x] The port is `--port`, default `58085`; the Home `.env` is never read.
+- [x] `install` refuses while a source pair serves the port and names `sanad-dev stop`, never stopping it; it asks a running `Sanad.app` to quit and stops when it does not, checkpoint-exits the Agent, swaps the pair by rename from the same volume, installs the service and waits until `/health` reports the new version and commit (an old Agent answering is a failure). A failure restores the previous pair; a failed first install removes the service, binary and app and names `sanad-dev run`.
 
 ### G2 - First switch from the source pair (owner present)
 
@@ -59,7 +60,7 @@ The owner's daily Sanad is the ordinary installed pair - a Developer ID-signed m
 
 ### G4 - Rollback and way back
 
-- [x] `rollback` restores the `.previous` Agent and app, reinstalls the service, and a broken new binary never stays installed.
+- [x] `rollback` checkpoint-exits a running Agent, restores the `.previous` Agent and app by rename, reinstalls the service, proves the previous version, and a broken new binary never stays installed.
 - [ ] `sanad service uninstall` (`service_command.dart:129-146`) then the source pair via `sanad-dev` restores today's setup; the same Home keeps sessions and state.
 
 ### G5 - Documentation

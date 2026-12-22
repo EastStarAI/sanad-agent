@@ -1043,7 +1043,7 @@ checks add only `actions: read` to the existing `contents: read` and
 
 ## Local production build on the owner's Mac
 
-`scripts/local_primary/build_and_install_macos.sh` builds the ordinary installed pair from one commit: the AOT Agent at `~/.sanad/bin/sanad` under launchd and a Developer ID-signed `Sanad.app` in `/Applications`. It is the owner's daily-runtime tool, not a release path: nothing is published, notarized or uploaded, and no product code changes.
+`scripts/local_primary/build_and_install_macos.sh` builds the ordinary installed pair from one commit: the AOT Agent at `~/.sanad/bin/sanad` under launchd and a Developer ID-signed `Sanad.app` in `/Applications`. It is the owner's daily-runtime tool, not a release path: nothing is published, notarized or uploaded, and no product code changes. The Local Gateway port comes from `--port` (default `58085`); the Home `.env` is never read.
 
 ### One-time owner setup
 
@@ -1051,26 +1051,22 @@ checks add only `actions: read` to the existing `contents: read` and
 2. Answer the first `codesign` prompt with Always Allow.
 3. Check that `security find-identity -v -p codesigning` lists `Developer ID Application: NanoSoft LY LLC (UC2824B99G)`.
 
-### Commands
+### Session order
 
-The identity is an input, never a literal: pass `--identity` or set `SANAD_SIGNING_IDENTITY`; the script stops with one sentence when it is missing.
+The certificate import and the system prompts are the owner's; the build, install, restart and rollback commands are the coordinator's.
 
-- `build --commit <sha>` exports the commit into a detached worktree, compiles and signs the Agent, runs `client/release/macos/build_macos_dmg.sh`, disables the Client's Sparkle self-update in the built `Info.plist`, re-signs the app with `Release.entitlements`, and stages both under `~/.sanad/local-build/<sha>/`.
-- `install` refuses to start while another runtime serves the port (it names `sanad-dev stop` and never stops it), keeps the current pair as `.previous`, copies the new pair, installs and starts the service, and waits for `/health`. Any failure after the copy restores the previous pair.
-- `restart` asks the running daemon for the checkpoint restart with the local token, waits for its exit, and then runs `sanad service start`. It never falls back to a hard stop: a refusal leaves the daemon running.
-- `logs` follows `daemon.log` and `daemon.error.log`.
-- `rollback` restores `.previous`, reinstalls the service and waits for health.
-- `--dry-run` prints every step without changing anything.
+1. owner: import the certificate above; leave Sanad.app running if it is.
+2. coordinator: `build --commit <sha> --identity "<identity>"`. The identity is an input, never a literal, and a missing one stops the script with one sentence. It exports the commit into a detached worktree, compiles and signs the Agent, runs `client/release/macos/build_macos_dmg.sh`, disables the Client's Sparkle self-update, re-signs the app with `Release.entitlements`, and stages both under `~/.sanad/local-build/<sha>/`.
+3. coordinator: `install`. It refuses while another runtime serves the port (it names `sanad-dev stop` and never stops it), asks a running Sanad.app to quit and stops if it does not, checkpoint-exits the Agent, moves the old pair to `.previous` and the new pair into place by rename, installs the service, and waits until `/health` reports the new version and commit. A failure restores the previous pair, or removes the first install and points back to `sanad-dev run`.
+4. coordinator: `restart` for a running task: the checkpoint request, then `sanad service start`, because launchd does not relaunch after a clean exit. It never falls back to a hard stop.
+5. coordinator: `logs` follows `daemon.log` and `daemon.error.log`; `rollback` checkpoint-exits the Agent, restores `.previous` and proves its version.
+6. owner: answer the Keychain prompt once per vault item (Always Allow); dictation asks for the microphone, and device control for accessibility and screen recording.
 
-### Prompts and lost features
+### Lost features and the way back
 
-The Keychain asks once per Agent vault item (Always Allow); dictation asks for the microphone, and device control or the driver asks for accessibility and screen recording. Compared with `sanad-dev`, this pair has no `sanad-dev ui`, no hot reload or restart and no VM service; `TURN_STAGE_TRACE=true` in the Home `.env` still writes turn stages to `daemon.log`.
+No `sanad-dev ui`, hot reload or restart, and no VM service; `TURN_STAGE_TRACE=true` in the Home `.env` still writes turn stages to `daemon.log`. To go back: quit the Client, run `~/.sanad/bin/sanad service uninstall`, and start the source pair with `sanad-dev`. The same Home keeps sessions and state.
 
-### The way back
-
-Quit the Client, run `~/.sanad/bin/sanad service uninstall`, restore the previous app if needed, and start the source pair with `sanad-dev`. The same Home keeps sessions and state.
-
-> The Client's own restart action currently leaves an installed Agent stopped after a successful checkpoint exit, because launchd keeps `KeepAlive { SuccessfulExit = false }` and the Client does not start it again. Use `restart` from the script until that is fixed.
+> The Client's own restart action leaves an installed Agent stopped after a successful checkpoint exit, because launchd keeps `KeepAlive { SuccessfulExit = false }` and the Client does not start it again. Use the script's `restart` until that is fixed.
 
 ## Readiness and live handoff
 

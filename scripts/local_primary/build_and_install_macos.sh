@@ -11,7 +11,12 @@ TIMESTAMP="${SANAD_CODESIGN_TIMESTAMP:---timestamp}"
 DRY_RUN="${DRY_RUN:-0}"
 COMMIT=""
 CMD=""
-TIMEOUT=90
+PORT=58085
+# How long one checkpoint or health wait may take; a test lowers it.
+TIMEOUT="${SANAD_WAIT_TIMEOUT:-90}"
+CLIENT_RUNNING=0
+CLIENT_REOPENED=0
+WORK=""
 
 die() { echo "$*" >&2; exit 1; }
 run() {
@@ -24,24 +29,22 @@ run_in() {
   printf '+ (cd %s && %s)\n' "$dir" "$*"
   [ "$DRY_RUN" = 1 ] || (cd "$dir" && "$@")
 }
-
-WORK=""
+reopen_client() {
+  [ "$CLIENT_RUNNING" = 1 ] && [ "$CLIENT_REOPENED" = 0 ] || return 0
+  CLIENT_REOPENED=1
+  run open "$APP" || true
+}
 cleanup() {
-  [ -n "$WORK" ] || return 0
-  git -C "$ROOT" worktree remove --force "$WORK/src" 2>/dev/null
-  rm -rf "$WORK"
+  local status=$?
+  reopen_client
+  [ -z "$WORK" ] || { git -C "$ROOT" worktree remove --force "$WORK/src" 2>/dev/null; rm -rf "$WORK"; }
+  return "$status"
 }
 trap cleanup EXIT
-
 usage() {
   cat <<'EOF'
 usage: build_and_install_macos.sh <build|install|restart|logs|rollback> [options]
-
-  --commit <sha>    commit to build (default: this checkout's HEAD)
-  --identity <id>   codesign identity (or SANAD_SIGNING_IDENTITY)
-  --home <dir>      Home to manage (default: ~/.sanad)
-  --dry-run         print every step without changing anything
-
+  --commit <sha>   --identity <id>   --port <n>   --home <dir>   --dry-run
 install refuses while another runtime serves the port; restart uses the
 checkpoint and never a hard stop.
 EOF
@@ -51,6 +54,7 @@ while [ $# -gt 0 ]; do
   case "$1" in
     --commit) COMMIT="$2"; shift 2 ;;
     --identity) IDENTITY="$2"; shift 2 ;;
+    --port) PORT="$2"; shift 2 ;;
     --home) HOME_DIR="$2"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
     -h | --help) usage; exit 0 ;;
@@ -63,9 +67,6 @@ done
 BUILDS="$HOME_DIR/local-build"
 SANAD_BIN="$HOME_DIR/bin/sanad"
 APP="$APP_DIR/Sanad.app"
-PORT="$(sed -n 's/^LOCAL_GATEWAY_PORT=//p' "$HOME_DIR/.env" 2>/dev/null | tail -1)"
-# The Agent's documented default when the Home does not set LOCAL_GATEWAY_PORT.
-PORT="${PORT:-58085}"
 BASE="http://127.0.0.1:$PORT"
 SHA="${COMMIT:-$(git -C "$ROOT" rev-parse HEAD)}"
 VERSION="$(git -C "$ROOT" show "$SHA:agent/pubspec.yaml" 2>/dev/null |
@@ -73,12 +74,12 @@ VERSION="$(git -C "$ROOT" show "$SHA:agent/pubspec.yaml" 2>/dev/null |
 [ -n "$VERSION" ] || die "No Agent version at $SHA; check --commit."
 OUT="$BUILDS/$SHA"
 PREVIOUS="$BUILDS/.previous"
+FAILED="$BUILDS/failed"
 
 need_identity() {
   [ -n "$IDENTITY" ] ||
     die "No signing identity: pass --identity or set SANAD_SIGNING_IDENTITY."
 }
-
 check_team() {
   local team
   [ "$DRY_RUN" = 1 ] && return 0
@@ -87,36 +88,44 @@ check_team() {
   [ "$(codesign -dv --verbose=2 "$1" 2>&1 | sed -n 's/^TeamIdentifier=//p')" = "$team" ] ||
     die "The signed team of $1 is not $team."
 }
-
+# The token goes to curl on stdin so it never appears in a process argument.
+token_header() { printf 'header = "x-sanad-local-token: %s"\n' "$(cat "$HOME_DIR/.local_token")"; }
 health() {
   [ -f "$HOME_DIR/.local_token" ] || return 1
-  printf 'header = "x-sanad-local-token: %s"\n' "$(cat "$HOME_DIR/.local_token")" |
-    curl -fsS --max-time 2 --config - "$BASE/health"
+  token_header | curl -fsS --max-time 2 --config - "$BASE/health"
 }
-
-wait_health() {
-  local i
-  if [ "$DRY_RUN" = 1 ]; then echo "+ wait for $BASE/health"; return 0; fi
+served_version() { health 2>/dev/null | sed -n 's/.*"version":"\([^"]*\)".*/\1/p'; }
+installed_field() { "$SANAD_BIN" version 2>/dev/null | sed -n "s/^$1: //p" || true; }
+# /health names the served version; it has no commit field, so the commit is
+# read from the installed binary. An Agent of another version fails the wait.
+wait_served() {
+  local want="$1" commit="${2:-}" i
+  if [ "$DRY_RUN" = 1 ]; then
+    echo "+ wait until /health reports $want and $SANAD_BIN reports ${commit:-any commit}"
+    return 0
+  fi
   for ((i = 0; i < TIMEOUT; i++)); do
-    health >/dev/null 2>&1 && return 0
+    if [ "$(served_version)" = "$want" ] &&
+      { [ -z "$commit" ] || installed_field Commit | grep -q "^$commit"; }; then
+      return 0
+    fi
     sleep 1
   done
   return 1
 }
-
-daemon_pid() { pgrep -f "^$SANAD_BIN daemon$" || true; }
-
+daemon_pid() { pgrep -f "$SANAD_BIN daemon" || true; }
 preflight() {
   local pid owner
   pid="$(lsof -nP -iTCP:"$PORT" -sTCP:LISTEN -t 2>/dev/null | head -1 || true)"
   [ -z "$pid" ] && return 0
   owner="$(ps -o command= -p "$pid")"
-  case "$owner" in
-    "$SANAD_BIN daemon"*) ;;
-    *) die "Port $PORT is served by another runtime ($owner); run 'sanad-dev stop' first." ;;
-  esac
+  # The Agent may be wrapped (interpreter first in the command line), so the
+  # installed invocation is matched anywhere in it; another runtime never has it.
+  [[ "$owner" == *"$SANAD_BIN daemon"* ]] ||
+    die "Port $PORT is served by another runtime ($owner); run 'sanad-dev stop' first."
 }
-
+# Asks the daemon for the checkpoint restart and waits for its exit. A refusal
+# or a timeout leaves the daemon running: it never falls back to a hard stop.
 checkpoint_exit() {
   local pid body i
   [ -f "$HOME_DIR/.local_token" ] || die "No local token in $HOME_DIR."
@@ -125,16 +134,13 @@ checkpoint_exit() {
     return 0
   fi
   pid="$(daemon_pid)"
-  body="$(printf 'header = "x-sanad-local-token: %s"\n' "$(cat "$HOME_DIR/.local_token")" |
-    curl -sS --config - -X POST "$BASE/restart?timeout_seconds=$TIMEOUT")" ||
+  body="$(token_header | curl -sS --config - -X POST "$BASE/restart?timeout_seconds=$TIMEOUT")" ||
     die "The restart request failed; the daemon keeps running."
-  case "$body" in
-    *'"success":true'*) ;;
-    *) die "The daemon refused the restart ($body); it keeps running, nothing was stopped." ;;
-  esac
+  [[ "$body" == *'"success":true'* ]] ||
+    die "The daemon refused the restart ($body); it keeps running, nothing was stopped."
   for ((i = 0; i < TIMEOUT; i++)); do
     if [ -n "$pid" ]; then
-      kill -0 "$pid" 2>/dev/null || return 0
+      ps -p "$pid" >/dev/null 2>&1 || return 0
     elif ! health >/dev/null 2>&1; then
       return 0
     fi
@@ -142,20 +148,89 @@ checkpoint_exit() {
   done
   die "The daemon did not exit after the checkpoint; it was not force-stopped."
 }
-
-backup_previous() {
+client_pid() { pgrep -f "$APP/Contents/MacOS/Sanad" || true; }
+# A running app bundle is never replaced: it is asked to quit and, if it does
+# not, the script stops before changing anything.
+quiet_client() {
+  local pid i
+  pid="$(client_pid)"
+  [ -z "$pid" ] && return 0
+  run osascript -e "tell application id \"com.eaststarai.sanad\" to quit"
+  if [ "$DRY_RUN" = 1 ]; then CLIENT_RUNNING=1; echo "+ wait for Sanad.app to quit"; return 0; fi
+  for ((i = 0; i < TIMEOUT; i++)); do
+    if ! ps -p "$pid" >/dev/null 2>&1; then CLIENT_RUNNING=1; return 0; fi
+    sleep 1
+  done
+  die "Sanad.app did not quit; quit it yourself and rerun. Nothing was changed."
+}
+swap_in() {
   run rm -rf "$PREVIOUS"
   run mkdir -p "$PREVIOUS"
-  [ -f "$SANAD_BIN" ] && run cp -a "$SANAD_BIN" "$PREVIOUS/sanad"
-  [ -d "$APP" ] && run cp -a "$APP" "$PREVIOUS/Sanad.app"
+  if [ -f "$SANAD_BIN" ]; then
+    [ "$DRY_RUN" = 1 ] && echo "+ record the running pair's version in $PREVIOUS/identity"
+    [ "$DRY_RUN" = 1 ] || "$SANAD_BIN" version >"$PREVIOUS/identity" 2>/dev/null || true
+    run mv "$SANAD_BIN" "$PREVIOUS/sanad"
+  fi
+  run mv "$OUT/sanad" "$SANAD_BIN"
+  [ -d "$APP" ] && run mv "$APP" "$PREVIOUS/Sanad.app"
+  run mv "$OUT/Sanad.app" "$APP"
   return 0
 }
+# Puts the previous pair back and proves its own version is the one served.
+restore_pair() {
+  local version commit
+  [ -f "$PREVIOUS/sanad" ] || return 1
+  version="$(sed -n 's/^Version: //p' "$PREVIOUS/identity" 2>/dev/null || true)"
+  commit="$(sed -n 's/^Commit: //p' "$PREVIOUS/identity" 2>/dev/null || true)"
+  if [ -n "$(daemon_pid)" ]; then checkpoint_exit; fi
+  run rm -rf "$FAILED"
+  run mkdir -p "$FAILED"
+  [ -f "$SANAD_BIN" ] && run mv "$SANAD_BIN" "$FAILED/sanad"
+  [ -d "$APP" ] && run mv "$APP" "$FAILED/Sanad.app"
+  run mv "$PREVIOUS/sanad" "$SANAD_BIN"
+  [ -d "$PREVIOUS/Sanad.app" ] && run mv "$PREVIOUS/Sanad.app" "$APP"
+  if [ -n "$version" ]; then
+    run "$SANAD_BIN" service install --expected-version "$version" --health-timeout 60
+  else
+    run "$SANAD_BIN" service install
+  fi
+  [ -z "$version" ] || wait_served "$version" "$commit"
+}
+prune_builds() {
+  run find "$BUILDS" -mindepth 1 -maxdepth 1 ! -name "$SHA" ! -name .previous -exec rm -rf {} +
+}
 
-restore_previous() {
-  [ -f "$PREVIOUS/sanad" ] && run cp -a "$PREVIOUS/sanad" "$SANAD_BIN"
-  [ -d "$PREVIOUS/Sanad.app" ] && { run rm -rf "$APP"; run cp -a "$PREVIOUS/Sanad.app" "$APP_DIR/"; }
-  [ -f "$SANAD_BIN" ] && run "$SANAD_BIN" service install
-  return 0
+install_pair() {
+  [ -x "$OUT/sanad" ] && [ -d "$OUT/Sanad.app" ] ||
+    die "No build for $SHA under $OUT; run 'build --commit $SHA' first."
+  preflight
+  quiet_client
+  if [ -n "$(daemon_pid)" ]; then checkpoint_exit; fi
+  swap_in
+  if ! run "$SANAD_BIN" service install --expected-version "$VERSION" --health-timeout 60 ||
+    ! wait_served "$VERSION" "$SHA"; then
+    if [ -f "$PREVIOUS/sanad" ]; then
+      restore_pair || die "The new pair failed and the previous pair was not restored; it is kept under $PREVIOUS."
+      die "The new pair failed; the previous pair was restored."
+    fi
+    run "$SANAD_BIN" service uninstall || true
+    [ -f "$SANAD_BIN" ] && run mv "$SANAD_BIN" "$OUT/sanad"
+    [ -d "$APP" ] && run mv "$APP" "$OUT/Sanad.app"
+    die "The first install failed and was removed. Start the source pair again with: sanad-dev run"
+  fi
+  reopen_client
+  prune_builds
+}
+restart_agent() {
+  if [ "$DRY_RUN" = 1 ] || [ -n "$(daemon_pid)" ]; then checkpoint_exit; fi
+  run "$SANAD_BIN" service start
+  wait_served "$(installed_field Version)" "$(installed_field Commit)" ||
+    die "The Agent did not come back with its own version on $BASE/health."
+}
+logs() { run tail -n 50 -F "$HOME_DIR/logs/daemon.log" "$HOME_DIR/logs/daemon.error.log"; }
+rollback() {
+  [ -f "$PREVIOUS/sanad" ] || die "No previous pair under $PREVIOUS."
+  restore_pair || die "The previous pair was restored but did not become healthy."
 }
 
 build() {
@@ -163,6 +238,7 @@ build() {
   need_identity
   WORK="$(mktemp -d "${TMPDIR:-/tmp}/sanad-local-build.XXXXXX")"
   run git -C "$ROOT" worktree add --detach "$WORK/src" "$SHA"
+  run rm -rf "$OUT"
   run mkdir -p "$OUT"
   run_in "$WORK/src/agent" fvm dart pub get
   run_in "$WORK/src/agent" fvm dart compile exe -DSANAD_AGENT_VERSION="$VERSION" \
@@ -179,36 +255,6 @@ build() {
   run codesign --verify --deep --strict "$app_path"
   check_team "$app_path"
   run cp -a "$app_path" "$OUT/Sanad.app"
-}
-
-install_pair() {
-  [ -x "$OUT/sanad" ] && [ -d "$OUT/Sanad.app" ] ||
-    die "No build for $SHA under $OUT; run 'build --commit $SHA' first."
-  preflight
-  backup_previous
-  run cp "$OUT/sanad" "$SANAD_BIN"
-  run rm -rf "$APP"
-  run cp -a "$OUT/Sanad.app" "$APP_DIR/"
-  if ! run "$SANAD_BIN" service install --expected-version "$VERSION" --health-timeout 60 ||
-    ! wait_health; then
-    echo "Install failed; restoring the previous pair." >&2
-    restore_previous
-    exit 1
-  fi
-}
-
-restart_agent() {
-  if [ "$DRY_RUN" = 1 ] || [ -n "$(daemon_pid)" ]; then checkpoint_exit; fi
-  run "$SANAD_BIN" service start
-  wait_health || die "The Agent did not become healthy on $BASE/health."
-}
-
-logs() { run tail -n 50 -F "$HOME_DIR/logs/daemon.log" "$HOME_DIR/logs/daemon.error.log"; }
-
-rollback() {
-  [ -d "$PREVIOUS" ] || die "No previous pair under $PREVIOUS."
-  restore_previous
-  wait_health || die "The previous pair was restored but did not become healthy."
 }
 
 case "$CMD" in
