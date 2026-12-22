@@ -78,5 +78,10 @@ Windows and Linux, the release pipeline, product code, installer or transaction 
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| reviewer r1 [review-257-build-only] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 7.3 | 2.3 | seat wait | route terminal-only |
+| reviewer r2 [review-257-build-only] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 2.8 | 4.8 | rework round, unclassified | route terminal-only; rework round 1.9m; unclassified 2.9m |
+| reviewer r1 [review-257-local-build-r4] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 6.7 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-257-local-production-build] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 16.7 | 0.0 | - | route terminal-only |
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 77.1 | 42.0 | seat wait, rework round | 5 attempts; route terminal-only; seat wait 4.4m; rework round 37.6m |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 180m vs 136.8m wall; lines 220 vs 213; weight 3 vs -; review rounds 4
