@@ -273,6 +273,62 @@ void main() {
 
     completer.complete('done');
   });
+
+  test('drains two queued messages FIFO after compaction barrier clears', () async {
+    final first = Completer<String>();
+    final second = Completer<String>();
+    var calls = 0;
+    when(
+      mockAgentRunner.streamMessage(
+        any,
+        runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
+        providerId: anyNamed('providerId'),
+        model: anyNamed('model'),
+        thinkingMode: anyNamed('thinkingMode'),
+        receivedAt: anyNamed('receivedAt'),
+        onToolEvent: anyNamed('onToolEvent'),
+        onSteerContinuation: anyNamed('onSteerContinuation'),
+        onThoughtDelta: anyNamed('onThoughtDelta'),
+        onReasoningDelta: anyNamed('onReasoningDelta'),
+      ),
+    ).thenAnswer((_) {
+      calls += 1;
+      return Stream.fromFuture(calls == 1 ? first.future : second.future);
+    });
+
+    orchestrator.debugEnterCompactionBarrier('session-compact-queue');
+    for (final (index, content) in ['Queued one', 'Queued two'].indexed) {
+      await orchestrator.handleEvent(
+        GatewayEvent(
+          sessionId: 'session-compact-queue',
+          platformId: 'test-platform',
+          message: Message(role: MessageRole.user, content: content),
+          turnRequest: AgentTurnRequest(
+            sessionId: 'session-compact-queue',
+            message: content,
+            requestId: 'queued-${index + 1}',
+          ),
+        ),
+      );
+    }
+    expect(orchestrator.getQueuedEvents('session-compact-queue').length, 2);
+
+    orchestrator.debugExitCompactionBarrier('session-compact-queue');
+    await pump();
+
+    // The first message owns the session; the second keeps its FIFO place
+    // until that turn closes.
+    expect(orchestrator.getQueuedEvents('session-compact-queue').length, 1);
+    expect(calls, 1);
+
+    first.complete('done');
+    await pump();
+
+    expect(orchestrator.getQueuedEvents('session-compact-queue'), isEmpty);
+    expect(calls, 2, reason: 'the second message runs after the first closes');
+
+    second.complete('done');
+  });
 }
 
 class _NoopMcpRuntimeManager extends McpRuntimeManager {

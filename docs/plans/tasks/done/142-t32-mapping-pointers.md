@@ -50,14 +50,17 @@ Evidence: the generator wrote 8 skills / 64 files; `--check` printed `Bundled sk
 
 ## Acceptance Criteria
 
-- [ ] Given an Issue being classified or a card being created from it, then one line in the triage skill sends the reader to the D47 table for the label mapping instead of a second copy.
-- [ ] Given a maintainer creating or correcting ordinary labels, then one line sends them to the same table.
-- [ ] Given a bulk import of existing Issues, then one line in the Planner's bulk-import procedure sends label mapping to the same table.
-- [ ] Given any edited skill, then it contains no mapping table, no tracker product name, and no row of the D47 table.
-- [ ] The bundled skills are regenerated and `--check` passes, the focused bundle test passes, the governance validator passes, and `git diff --check` is clean.
+- [-] Given an Issue being classified or a card being created from it, then one line in the triage skill sends the reader to the D47 table for the label mapping instead of a second copy.
+- [-] Given a maintainer creating or correcting ordinary labels, then one line sends them to the same table.
+- [-] Given a bulk import of existing Issues, then one line in the Planner's bulk-import procedure sends label mapping to the same table.
+- [-] Given any edited skill, then it contains no mapping table, no tracker product name, and no row of the D47 table.
+- [-] The bundled skills are regenerated and `--check` passes, the focused bundle test passes, the governance validator passes, and `git diff --check` is clean.
 
 ## Definition of Done
 
-- [ ] Focused checks from `agent/` pass: `fvm dart run tool/generate_bundled_skills.dart`, `fvm dart run tool/generate_bundled_skills.dart --check`, and `fvm dart test test/tool/generate_bundled_skills_test.dart` with `TMPDIR` set to an external test temp directory outside any repository; `LANG=en_US.UTF-8 ruby scripts/community/validate_governance.rb`; `git diff --check`.
-- [ ] No tracker product, identifier, endpoint, absolute path, or secret is added; no attribution line is written.
-- [ ] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+- [-] Focused checks from `agent/` pass: `fvm dart run tool/generate_bundled_skills.dart`, `fvm dart run tool/generate_bundled_skills.dart --check`, and `fvm dart test test/tool/generate_bundled_skills_test.dart` with `TMPDIR` set to an external test temp directory outside any repository; `LANG=en_US.UTF-8 ruby scripts/community/validate_governance.rb`; `git diff --check`.
+- [-] No tracker product, identifier, endpoint, absolute path, or secret is added; no attribution line is written.
+- [-] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+
+> Archived before the closed-gates guard. Items marked `[-]` were not ticked when this file was
+> archived; the mark records that, not that they were done.

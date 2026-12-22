@@ -788,14 +788,16 @@ void main() {
         throwsA(isA<RuntimeRecoveryRequired>()),
       );
 
-      final due = base.add(const Duration(seconds: 30));
       final active = recovery.activeNotice('s-a')!;
       final row = persisted.findNotice('s-a')!;
       expect(active.status, RuntimeNoticeStatus.blocked);
       expect(row.status, 'blocked');
-      expect(active.resumeAt!.toUtc(), due);
-      expect(DateTime.parse(row.resumeAt!).toUtc(), due);
-      expect(active.waitKind, RuntimeNotice.waitKindUsageWindowReset);
+      // D2: a terminal failure is parked with no deadline and no wait metadata.
+      // The reset time is not a promise of another attempt, so it is not
+      // persisted as one.
+      expect(active.resumeAt, isNull);
+      expect(row.resumeAt, isNull);
+      expect(active.waitKind, isNull);
       expect(active.message, isNot(contains('Retrying automatically')));
       expect(active.isAutomaticRetryPending, isFalse);
       expect(timers, isEmpty, reason: 'a terminal notice schedules no retry');

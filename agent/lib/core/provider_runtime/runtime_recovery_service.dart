@@ -222,7 +222,13 @@ class RuntimeRecoveryService {
             )
             .toList();
 
-        final effectiveActions = actionsList;
+        // The same Retry rule as a live notice: a restored wait that owns an
+        // automatic attempt never offers a manual Retry, while a parked row
+        // keeps it.
+        final effectiveActions = RecoveryNoticeCopy.withRetryRule(
+          actionsList,
+          status: statusVal,
+        );
 
         // A restored notice keeps the attempt counters it was persisted with, so
         // a turn recovered after a restart still reports `retrying (n/N)` and
@@ -750,6 +756,7 @@ class RuntimeRecoveryService {
     bool emit = true,
     String? reasonOverride,
     String? runId,
+    bool persist = true,
   }) {
     if (!_acceptsRun(sessionId, runId)) return;
     final current = _active[sessionId];
@@ -775,7 +782,7 @@ class RuntimeRecoveryService {
       updatedAt: DateTime.now(),
     );
     if (emit) {
-      _emit(cleared, reasonOverride: reasonOverride);
+      _emit(cleared, reasonOverride: reasonOverride, persist: persist);
     }
   }
 
@@ -879,7 +886,11 @@ class RuntimeRecoveryService {
   /// The daemon-UTC instant every deadline calculation shares.
   DateTime nowUtc() => _now().toUtc();
 
-  void _emit(RuntimeNotice notice, {String? reasonOverride}) {
+  void _emit(
+    RuntimeNotice notice, {
+    String? reasonOverride,
+    bool persist = true,
+  }) {
     // Always log the lifecycle transition so recovery states are visible in
     // daemon logs without noisy per-tick output (Plan 30 §3.19).
     _logger.info(
@@ -897,7 +908,7 @@ class RuntimeRecoveryService {
     if (reasonOverride != null && reasonOverride.isNotEmpty) {
       payload['reason'] = reasonOverride;
     }
-    _persistNotice(notice);
+    if (persist) _persistNotice(notice);
     final sink = _noticeSink;
     if (sink == null) return;
     try {

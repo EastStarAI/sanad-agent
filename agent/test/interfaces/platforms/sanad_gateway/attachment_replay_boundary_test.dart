@@ -19,6 +19,7 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.d
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
 import 'package:sanad_agent/core/provider_runtime/route_capability_resolver.dart';
+import 'package:sanad_agent/core/provider_runtime/runtime_failure_reason.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/core/sanad_home/sanad_home_bootstrap.dart';
 import 'package:sanad_agent/engine/adapters/base_openai_adapter.dart';
@@ -150,7 +151,9 @@ void main() {
     GetIt.I.registerSingleton<RuntimeRecoveryService>(recoveryService);
 
     final workspaceRuntimeService = LocalWorkspaceRuntimeService();
-    GetIt.I.registerSingleton<LocalWorkspaceRuntimeService>(workspaceRuntimeService);
+    GetIt.I.registerSingleton<LocalWorkspaceRuntimeService>(
+      workspaceRuntimeService,
+    );
 
     runtimeCatalog = LocalRuntimeCatalog(
       workspaceRuntimeService: workspaceRuntimeService,
@@ -158,10 +161,7 @@ void main() {
     GetIt.I.registerSingleton<LocalRuntimeCatalog>(runtimeCatalog);
 
     GetIt.I.registerSingleton<LocalRuntimeOrchestrator>(
-      LocalRuntimeOrchestrator(
-        workspaceRuntimeService,
-        runtimeCatalog,
-      ),
+      LocalRuntimeOrchestrator(workspaceRuntimeService, runtimeCatalog),
     );
 
     orchestrator = _TestOrchestrator();
@@ -177,7 +177,9 @@ void main() {
       idlePollInterval: const Duration(milliseconds: 10),
     );
 
-    sessionId = sessions.createSession('claude-haiku-4.5', providerId: 'prov-haiku-relay-1').sessionId;
+    sessionId = sessions
+        .createSession('claude-haiku-4.5', providerId: 'prov-haiku-relay-1')
+        .sessionId;
   });
 
   tearDown(() async {
@@ -287,11 +289,10 @@ void main() {
               'history_status': 'active',
             },
           );
-          return sessions.saveSessionHistoryInTransaction(
-            sessionId,
-            [userMsg, assistantMsg],
-            transaction,
-          );
+          return sessions.saveSessionHistoryInTransaction(sessionId, [
+            userMsg,
+            assistantMsg,
+          ], transaction);
         },
       );
 
@@ -327,7 +328,10 @@ void main() {
       expect(currentActive, hasLength(1));
       final replacementMsg = currentActive.single;
       expect(replacementMsg.role, MessageRole.user);
-      expect(replacementMsg.content, 'Updated edit prompt retaining both photos');
+      expect(
+        replacementMsg.content,
+        'Updated edit prompt retaining both photos',
+      );
       expect(replacementMsg.metadata?['request_id'], 'cmd-edit-1');
       expect(replacementMsg.metadata?['message_id'], replacementMsgId);
       expect(replacementMsg.attachments, hasLength(2));
@@ -373,8 +377,12 @@ void main() {
       }
 
       // 6. Verify AgentRunner attachment verification & exact pixels
-      final verifiedPngBytes = await attachmentStore.readVerifiedAttachment(replayedPng);
-      final verifiedJpegBytes = await attachmentStore.readVerifiedAttachment(replayedJpeg);
+      final verifiedPngBytes = await attachmentStore.readVerifiedAttachment(
+        replayedPng,
+      );
+      final verifiedJpegBytes = await attachmentStore.readVerifiedAttachment(
+        replayedJpeg,
+      );
       expect(verifiedPngBytes, equals(validPngBytes));
       expect(verifiedJpegBytes, equals(validJpegBytes));
       expect(replayedPng.mimeType, 'image/png');
@@ -450,9 +458,17 @@ void main() {
       );
 
       // 9. Assert exact wire serialization and single dispatch
-      expect(outgoingRequests, hasLength(1), reason: 'Exactly one outgoing HTTP request dispatched');
+      expect(
+        outgoingRequests,
+        hasLength(1),
+        reason: 'Exactly one outgoing HTTP request dispatched',
+      );
       final requestBody = outgoingRequests.single;
-      expect(requestBody['model'], 'claude-haiku-4.5', reason: 'Wire request preserves exact model identity');
+      expect(
+        requestBody['model'],
+        'claude-haiku-4.5',
+        reason: 'Wire request preserves exact model identity',
+      );
 
       final wireMessages = requestBody['messages'] as List<dynamic>;
       final emittedUserMsg = wireMessages.firstWhere(
@@ -460,7 +476,9 @@ void main() {
             m['role'] == 'user' &&
             m['content'] is List &&
             (m['content'] as List).any(
-              (p) => p['type'] == 'text' && p['text'] == 'Updated edit prompt retaining both photos',
+              (p) =>
+                  p['type'] == 'text' &&
+                  p['text'] == 'Updated edit prompt retaining both photos',
             ),
       );
       final userParts = emittedUserMsg['content'] as List<dynamic>;
@@ -470,7 +488,9 @@ void main() {
         (p) =>
             p['type'] == 'image_url' &&
             p['image_url']?['url'] != null &&
-            (p['image_url']['url'] as String).startsWith('data:image/png;base64,'),
+            (p['image_url']['url'] as String).startsWith(
+              'data:image/png;base64,',
+            ),
       );
       final pngDataUrl = pngPart['image_url']['url'] as String;
       final pngBase64 = pngDataUrl.substring('data:image/png;base64,'.length);
@@ -481,10 +501,14 @@ void main() {
         (p) =>
             p['type'] == 'image_url' &&
             p['image_url']?['url'] != null &&
-            (p['image_url']['url'] as String).startsWith('data:image/jpeg;base64,'),
+            (p['image_url']['url'] as String).startsWith(
+              'data:image/jpeg;base64,',
+            ),
       );
       final jpegDataUrl = jpegPart['image_url']['url'] as String;
-      final jpegBase64 = jpegDataUrl.substring('data:image/jpeg;base64,'.length);
+      final jpegBase64 = jpegDataUrl.substring(
+        'data:image/jpeg;base64,'.length,
+      );
       expect(base64Decode(jpegBase64), equals(validJpegBytes));
 
       // 10. Assert work item completed cleanly in persisted state
@@ -527,11 +551,9 @@ void main() {
               'history_status': 'active',
             },
           );
-          return sessions.saveSessionHistoryInTransaction(
-            sessionId,
-            [userMsg],
-            transaction,
-          );
+          return sessions.saveSessionHistoryInTransaction(sessionId, [
+            userMsg,
+          ], transaction);
         },
       );
 
@@ -620,24 +642,38 @@ void main() {
       );
 
       // Assert single dispatch and wire serialization
-      expect(retryOutgoing, hasLength(1), reason: 'Exactly one retry HTTP request dispatched');
+      expect(
+        retryOutgoing,
+        hasLength(1),
+        reason: 'Exactly one retry HTTP request dispatched',
+      );
       final retryBody = retryOutgoing.single;
       expect(retryBody['model'], 'claude-haiku-4.5');
       final retryWireMessages = retryBody['messages'] as List<dynamic>;
-      final retryUserMsg = retryWireMessages.firstWhere((m) => m['role'] == 'user');
+      final retryUserMsg = retryWireMessages.firstWhere(
+        (m) => m['role'] == 'user',
+      );
       final retryParts = retryUserMsg['content'] as List<dynamic>;
       final retryImg = retryParts.firstWhere((p) => p['type'] == 'image_url');
       final retryUrl = retryImg['image_url']['url'] as String;
       expect(retryUrl.startsWith('data:image/png;base64,'), isTrue);
-      expect(base64Decode(retryUrl.substring('data:image/png;base64,'.length)), equals(validPngBytes));
+      expect(
+        base64Decode(retryUrl.substring('data:image/png;base64,'.length)),
+        equals(validPngBytes),
+      );
 
-      expect(runtime.findWorkItem('work-retry-2')?.state, SessionWorkState.completed);
+      expect(
+        runtime.findWorkItem('work-retry-2')?.state,
+        SessionWorkState.completed,
+      );
       expect(File(paths.single).existsSync(), isTrue);
       expect(File(paths.single).readAsBytesSync(), equals(validPngBytes));
     },
   );
 
-  test('early known failure retains editing/draft/source and does not autosubmit', () async {
+  test(
+    'early known failure retains editing/draft/source and does not autosubmit',
+    () async {
     final orig = await stageAndCommitAttachment(
       sessionId: sessionId,
       admissionId: 'req-orig-3',
@@ -662,11 +698,9 @@ void main() {
             'history_status': 'active',
           },
         );
-        return sessions.saveSessionHistoryInTransaction(
-          sessionId,
-          [userMsg],
-          transaction,
-        );
+          return sessions.saveSessionHistoryInTransaction(sessionId, [
+            userMsg,
+          ], transaction);
       },
     );
 
@@ -683,7 +717,8 @@ void main() {
           {
             'name': 'corrupted.png',
             'size_bytes': 100,
-            'sha256': '0000000000000000000000000000000000000000000000000000000000000000',
+              'sha256':
+                  '0000000000000000000000000000000000000000000000000000000000000000',
             'data_base64': base64Encode([1, 2, 3]), // size mismatch
           },
         ],
@@ -691,7 +726,10 @@ void main() {
       (envelope) async => envelopes.add(envelope),
     );
 
-    expect(envelopes.single['payload']['outcome'], 'attachment_admission_failed');
+      expect(
+        envelopes.single['payload']['outcome'],
+        'attachment_admission_failed',
+      );
     // Original message and attachments completely preserved
     final active = sessions.getMessages(sessionId);
     expect(active, hasLength(1));
@@ -699,9 +737,12 @@ void main() {
     expect(active.single.metadata?['request_id'], 'req-orig-3');
     expect(active.single.attachments, hasLength(1));
     expect(active.single.attachments.single.id, orig.id);
-  });
+    },
+  );
 
-  test('early turn failure commits a failed_turn row, cancels work, and records no notice', () async {
+  test(
+    'early turn failure parks the request with a notice and no failed_turn row',
+    () async {
     // Register active work item in running state
     runtime.workItems.enqueueWorkItem(
       workItemId: 'work-fail-4',
@@ -739,38 +780,46 @@ void main() {
       existingSessionId: sessionId,
     );
 
+      String? parkedWorkItemId;
     await executor.runTurn(
       event: event,
       turnRequest: turnRequest,
       agentRunner: failingRunner,
       workItemId: 'work-fail-4',
-      onRecoveryRequired: (evt, req, runner, wid) {},
+        onRecoveryRequired: (evt, req, runner, wid) {
+          parkedWorkItemId = wid;
+        },
       onTurnComplete: () async {},
     );
 
-    // The work item closes as cancelled instead of parking blocked.
+      // The parked request keeps its work item instead of cancelling it.
+      expect(parkedWorkItemId, 'work-fail-4');
     final item = runtime.findWorkItem('work-fail-4');
     expect(item, isNotNull);
-    expect(item!.state, SessionWorkState.cancelled);
-    expect(runtime.findActiveWorkItem(sessionId), isNull);
+      expect(item!.state, isNot(SessionWorkState.cancelled));
 
-    // No recovery notice is left in memory or persisted to SQLite.
-    expect(recoveryService.hasActiveNotice(sessionId), isFalse);
-    expect(recoveryService.activeNotice(sessionId), isNull);
-    expect(runtime.findNotice(sessionId), isNull);
+      // One recovery notice is active in memory and persisted to SQLite.
+      expect(recoveryService.hasActiveNotice(sessionId), isTrue);
+      expect(
+        recoveryService.activeNotice(sessionId)?.reason,
+        RuntimeFailureReason.unknown,
+      );
+      expect(runtime.findNotice(sessionId), isNotNull);
     final dbRows = state.db.select(
       'SELECT * FROM session_runtime_notices WHERE session_id = ?',
       [sessionId],
     );
-    expect(dbRows, isEmpty);
+      expect(dbRows, hasLength(1));
 
-    // One durable display-only failed_turn row is committed and emitted.
+      // No display-only failed_turn row is committed, and no terminal assistant
+      // answer is emitted for the parked request.
     final failedRows = runtime
         .findActiveMessages(sessionId)
-        .where((message) => message.metadata?['display_kind'] == 'failed_turn')
+          .where(
+            (message) => message.metadata?['display_kind'] == 'failed_turn',
+          )
         .toList();
-    expect(failedRows, hasLength(1));
-    expect(failedRows.single.metadata?['request_id'], 'req-fail-4');
+      expect(failedRows, isEmpty);
     final terminal = emittedResponses
         .where(
           (response) =>
@@ -779,12 +828,13 @@ void main() {
               !response.isSessionCreated,
         )
         .toList();
-    expect(terminal, hasLength(1));
-    expect(terminal.single.message.metadata?['display_kind'], 'failed_turn');
-    expect(terminal.single.message.metadata?['request_id'], 'req-fail-4');
-  });
+      expect(terminal, isEmpty);
+    },
+  );
 
-  test('negative: cross-request, cross-session, superseded status, and wrong hash fail closed', () async {
+  test(
+    'negative: cross-request, cross-session, superseded status, and wrong hash fail closed',
+    () async {
     final att = await stageAndCommitAttachment(
       sessionId: sessionId,
       admissionId: 'req-valid',
@@ -886,7 +936,9 @@ void main() {
       sessionId: sessionId,
       requestId: 'req-valid',
       message: 'test',
-      metadata: {'attachment_ids': [att.id]}, // att is attached to superseded message!
+        metadata: {
+          'attachment_ids': [att.id],
+        }, // att is attached to superseded message!
     );
 
     await negativeExecutor.runTurn(
@@ -903,7 +955,11 @@ void main() {
       onTurnComplete: () async {},
     );
 
-    expect(httpDispatchedCount, 0, reason: 'Zero HTTP requests dispatched on invalid attachment admission');
+      expect(
+        httpDispatchedCount,
+        0,
+        reason: 'Zero HTTP requests dispatched on invalid attachment admission',
+      );
     // A failed admission is a typed terminal outcome, not a blocked owner
     // that would hold the session queue with no resumable checkpoint
     // (Task 125).
@@ -911,7 +967,8 @@ void main() {
       runtime.findWorkItem('work-fail-5')?.state,
       SessionWorkState.cancelled,
     );
-  });
+    },
+  );
 }
 
 class _TestEnvelopeBridge extends SanadProtocolBridge {
@@ -950,7 +1007,11 @@ class _ThrowingLLMAdapter implements LLMAdapter {
 
   @override
   Future<List<ModelOption>> getAvailableModels() async => [
-    ModelOption(value: 'claude-haiku-4.5', label: 'Claude Haiku 4.5', provider: 'test'),
+    ModelOption(
+      value: 'claude-haiku-4.5',
+      label: 'Claude Haiku 4.5',
+      provider: 'test',
+    ),
   ];
 
   @override
