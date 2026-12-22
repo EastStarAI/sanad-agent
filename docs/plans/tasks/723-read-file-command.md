@@ -38,9 +38,12 @@ authorizing the caller (not the model) and enforcing one file-content policy.
   is mutated, and no external-root grant or full-access mode is inherited. No
   new policy engine.
 - **Path identity.** Workspace-relative on the wire. Before bytes or metadata,
-  a race-safe root-bound open of a regular file: refuse symlinks/reparse points,
-  traversal, out-of-workspace paths, special files and protected Agent state.
-  Where safe open or policy enforcement is unavailable, disable content reads.
+  static confinement of a regular file: refuse symlinks/reparse points,
+  traversal, out-of-workspace paths, special files and protected Agent state,
+  then one best-effort change check. The reader serves the owner on his own
+  Agent: no operating-system-bound open, no snapshot guarantee, and hard links
+  or swaps by a program with the owner's own rights are a written limit. Refuse
+  where static policy cannot be enforced.
 - **Secrets.** Apply the shared `.env` redaction before paging; refuse known
   private-key and credential files. Filename rules alone are not a guarantee:
   content is never logged, persisted or published to history; replies are
@@ -144,28 +147,28 @@ the threat model.
 - [x] **Commit:** `docs(723): record the evidence and estimate`.
 
 ### G1 - Caller authorization and safe open
-- [x] **Red:** absent, untrusted, wrong-device, wrong-session and ambiguous callers are refused with no content and no metadata; a symlink swapped after the check, a traversal path, a special file and a protected path are refused; an authorized caller on a registered trusted workspace passes.
-- [x] **Implement:** authorization + root-bound open.
-- [x] **Green:** policy tests (`test/interfaces/runtime/workspace_file_content_reader_test.dart`, 13 tests, 1011 ms).
-- [x] **Commit:** `feat(723): authorize and safely open workspace files`.
+- [ ] **Red:** absent, untrusted, wrong-device, wrong-session and ambiguous callers are refused with no content and no metadata; a symlink swapped after the check, a traversal path, a special file and a protected path are refused; an authorized caller on a registered trusted workspace passes.
+- [ ] **Implement:** authorization + static confinement.
+- [ ] **Green:** policy tests.
+- [ ] **Commit:** `feat(723): authorize and confine workspace file reads`.
 
 ### G2 - Bounded reader
-- [x] **Red:** a text file pages by logical lines with strictly advancing offsets; a revision change is refused; growth is re-checked; a file over each cap is clipped; binary is reported without content; `.env` is redacted; a known key file is refused; slow I/O hits the deadline and leaves no abandoned read; concurrent reads stay bounded.
-- [x] **Implement:** reader + limits.
-- [x] **Green:** reader tests with secret fixtures (`test/interfaces/runtime/workspace_file_content_reader_test.dart`, 24 tests, 2148 ms).
-- [x] **Commit:** `feat(723): bound workspace file reads`.
+- [ ] **Red:** a text file pages by logical lines with strictly advancing offsets; a revision change is refused; growth is re-checked; a file over each cap is clipped; binary is reported without content; `.env` is redacted across pages; a known key file is refused; slow I/O hits the deadline and leaves no early slot reuse; concurrent jobs stay bounded.
+- [ ] **Implement:** reader + limits.
+- [ ] **Green:** reader tests with secret fixtures.
+- [ ] **Commit:** `feat(723): bound workspace file reads`.
 
 ### G3 - Docs, verification and archive
-- [x] Document the reader policy, limits, refusal codes and the remaining swap risk; update `docs/llms.txt`.
-- [x] `fvm dart analyze`; focused reader and model-read tests (29 tests, 1211 ms); archive with timing.
-- [x] **Commit:** `docs(723): archive the task`.
+- [ ] Document the reader policy, limits, refusal codes and the remaining risk; update `docs/llms.txt`.
+- [ ] `fvm dart analyze`; focused reader and model-read tests; archive with timing.
+- [ ] **Commit:** `docs(723): archive the task`.
 
 ## Acceptance criteria
 
-- [x] The model's authority is never consulted or inherited.
-- [x] No content or metadata leaves the Agent on any refusal.
-- [x] Limits, redaction, revision and credential refusals are tested.
-- [x] The model tool's output is unchanged by the shared policy extraction.
+- [ ] The model's authority is never consulted or inherited.
+- [ ] No content or metadata leaves the Agent on any refusal.
+- [ ] Limits, redaction, revision and credential refusals are tested.
+- [ ] The model tool's output is unchanged by the shared policy extraction.
 
 ## Timing
 

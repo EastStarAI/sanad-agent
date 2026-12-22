@@ -224,12 +224,15 @@ adds a doc, and records timing and UI evidence.
   caller for the target device and the active session's registered, trusted
   workspace, then returns bounded text. No model permission check, no new policy
   engine.
-- **Required policy:** race-safe root-bound open of a regular file before bytes
-  or metadata; refuse symlinks/reparse points, traversal, out-of-workspace paths,
-  special files and protected Agent state; `.env` redaction before paging; refuse
-  known private-key/credential files; no logging, persistence or history of
-  content; private, request-correlated replies; disable content reads on targets
-  where safe open or policy enforcement is unavailable.
+- **Required policy:** static confinement of a regular file before bytes or
+  metadata (workspace-relative path, no symlink/reparse component, traversal,
+  out-of-workspace path, special file or protected Agent state) plus one
+  best-effort change check; the reader serves the owner on his own Agent, so
+  hard links and swaps by a program with the owner's own rights are a written
+  limit, with no operating-system-bound open and no snapshot guarantee; `.env`
+  redaction before paging; refuse known private-key/credential files; no
+  logging, persistence or history of content; private, request-correlated
+  replies; refuse where static policy cannot be enforced.
 - **Limits:** 10 MiB actual read ceiling, 2000 lines, 2000 chars/line, 50k output
   chars, a wire-byte cap, an Agent-side deadline and bounded concurrency; a
   timeout must not accumulate abandoned I/O.
@@ -259,7 +262,10 @@ adds a doc, and records timing and UI evidence.
   transport (stamped authority, bound device, envelope session); managed/remote
   admission stays the existing owner; additive capability negotiation; typed
   errors only on refusal; content never logged, persisted or in history; a
-  wire-byte cap in addition to the reader's output cap.
+  wire-byte cap in addition to the reader's output cap. The threat model states
+  the owner-only stance: static confinement plus best-effort change checks, no
+  operating-system-bound open, no snapshot guarantee, and hard links or swaps
+  by a program with the owner's own rights are a written limit.
 - **Extends:** `workspace_command_handler.dart:174`,
   `canonical_events.dart:214-215,338-344`,
   `canonical_command_translator.dart:26`, `sanad_protocol_bridge.dart:572`,

@@ -93,20 +93,25 @@ is refused `stale_revision` when the file moved on.
 
 ## Remaining risk
 
-Dart exposes no no-follow open (`O_NOFOLLOW`/`openat`) on macOS, Linux or
-Windows, and this feature adds no FFI and no package. Therefore:
+The reader serves the owner on his own Agent. Its protection is static
+confinement - workspace-relative path, no symlink or reparse component, special
+files and protected Agent roots refused, canonical containment - plus one
+best-effort change check before a page is returned. There is no
+operating-system-bound open (`O_NOFOLLOW`/`openat` is not exposed by Dart on
+macOS, Linux or Windows, and this feature adds no FFI and no package) and no
+snapshot guarantee. Hard links, and swaps made by a program with the owner's
+own rights, are a written limit rather than a defended boundary:
 
-- A writer who can change the workspace can swap a path between the last check
-  and the read. The before/after root compares and the size/mtime/ctime identity
-  narrow that window but cannot prove it empty. A swap that happens and is
-  reverted inside the window is undetectable.
+- A program running as the owner can swap a path between the last check and the
+  read; the best-effort path/stat recheck sees only visible changes, so a swap
+  that happens and is reverted inside the window is undetected.
 - A hard link inside the workspace to content outside it is served: its path is
   inside the workspace even though the data is shared.
-- An in-place overwrite that keeps size and timestamps can slip past the growth
-  check; the revision token narrows, but does not eliminate, mixed content.
+- An in-place overwrite that keeps size and timestamps can slip past the
+  revision and growth checks; a page is never claimed to be a snapshot.
 
-These are recorded in the reader's class documentation and must be revisited if
-Dart ever exposes a no-follow open.
+Revisit if less-trusted local writers become in scope, or if Dart exposes a
+no-follow open.
 
 ## Verification
 

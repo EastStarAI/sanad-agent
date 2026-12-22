@@ -84,7 +84,7 @@ fallback.
 
 ### G3 - Threat model, review and archive
 
-- [ ] Write the threat model and protocol section; document the disabled-target behavior.
+- [ ] Write the threat model and protocol section; record the owner-only stance (static confinement plus best-effort change checks, no operating-system-bound open, no snapshot guarantee, hard links and same-rights swaps as a written limit) and the disabled-target behavior.
 - [ ] Security review is required before merge; address findings.
 - [ ] `fvm flutter analyze` on the Client, agent analyze and tests; the 390x844 panel smoke test from 721 still passes (no UI here); archive with timing; update `docs/llms.txt`.
 - [ ] **Commit:** `docs(727): archive the task`.
