@@ -277,6 +277,168 @@ void main() {
         {'shell', 'retired_group', 'files'},
       );
     });
+
+    test('round-trips connector tool narrowing sorted and bounded', () {
+      final policy = ToolGroupPolicy.empty
+          .withConnectorTool('github', 'list_issues', enabled: false)
+          .withConnectorTool('github', 'create_issue', enabled: false)
+          .withConnectorTool('demo', 'hello', enabled: false);
+      final document = policy.toDocument();
+      expect(document['version'], ToolGroupPolicy.schemaVersion);
+      expect(document['disabled_connector_tools'], {
+        'demo': ['hello'],
+        'github': ['create_issue', 'list_issues'],
+      });
+
+      final reread = ToolGroupPolicy.fromDocument({'tool_groups': document});
+      expect(reread.failClosed, isFalse);
+      expect(reread.isConnectorToolEnabled('github', 'list_issues'), isFalse);
+      expect(reread.isConnectorToolEnabled('github', 'other_issue_tool'), isTrue);
+      // Turning the last tool back on drops the connector entry entirely, so
+      // the stored map only ever holds real decisions.
+      final cleared = reread
+          .withConnectorTool('github', 'list_issues', enabled: true)
+          .withConnectorTool('github', 'create_issue', enabled: true);
+      expect(cleared.toDocument().containsKey('disabled_connector_tools'), isTrue);
+      expect(
+        (cleared.toDocument()['disabled_connector_tools'] as Map).keys,
+        ['demo'],
+      );
+    });
+
+    test('a version-2 document stays readable and is rewritten as version 3', () {
+      final policy = ToolGroupPolicy.fromDocument(const {
+        'tool_groups': {
+          'version': 2,
+          'disabled': ['shell'],
+          'disabled_tools': ['view_image'],
+          'disabled_connectors': ['github'],
+        },
+      });
+      expect(policy.failClosed, isFalse);
+      expect(policy.isGroupEnabled(ToolGroups.shell), isFalse);
+      expect(policy.isToolKeyEnabled('view_image'), isFalse);
+      expect(policy.isConnectorEnabled('github'), isFalse);
+      expect(policy.disabledConnectorTools, isEmpty);
+      expect(policy.toDocument()['version'], ToolGroupPolicy.schemaVersion);
+    });
+
+    test('a malformed connector tool map fails closed and refuses writes', () {
+      for (final block in <Object>[
+        {
+          'version': ToolGroupPolicy.schemaVersion,
+          'disabled': <String>[],
+          'disabled_connector_tools': 'github',
+        },
+        {
+          'version': ToolGroupPolicy.schemaVersion,
+          'disabled': <String>[],
+          'disabled_connector_tools': {'github': 'list_issues'},
+        },
+        {
+          'version': ToolGroupPolicy.schemaVersion,
+          'disabled': <String>[],
+          'disabled_connector_tools': {
+            'github': [1],
+          },
+        },
+        {
+          'version': ToolGroupPolicy.schemaVersion,
+          'disabled': <String>[],
+          'disabled_connector_tools': {
+            '': ['list_issues'],
+          },
+        },
+        {
+          'version': ToolGroupPolicy.schemaVersion,
+          'disabled': <String>[],
+          'disabled_connector_tools': {
+            'github': [''],
+          },
+        },
+        {
+          'version': ToolGroupPolicy.schemaVersion,
+          'disabled': <String>[],
+          'disabled_connector_tools': {
+            'github': List<String>.filled(
+              ToolGroupPolicy.maxStoredEntries + 1,
+              'tool',
+            ),
+          },
+        },
+      ]) {
+        final policy = ToolGroupPolicy.fromDocument({'tool_groups': block});
+        expect(policy.failClosed, isTrue, reason: 'block: $block');
+        expect(policy.isConnectorToolEnabled('github', 'list_issues'), isFalse);
+        expect(
+          () => policy.writeInto(const {}),
+          throwsA(isA<ToolGroupDocumentException>()),
+        );
+      }
+    });
+
+    test('an unknown connector tool name survives another write', () {
+      final policy = ToolGroupPolicy.fromDocument(const {
+        'tool_groups': {
+          'version': ToolGroupPolicy.schemaVersion,
+          'disabled': <String>[],
+          'disabled_connector_tools': {
+            'github': ['future_tool'],
+          },
+        },
+      });
+      final rewritten = policy.withConnectorTool(
+        'demo',
+        'hello',
+        enabled: false,
+      );
+      expect(
+        rewritten.connectorToolKeys('github'),
+        contains('future_tool'),
+      );
+      expect(rewritten.connectorToolKeys('demo'), {'hello'});
+    });
+
+    test('the connector master switch keeps remembered tool state', () {
+      var policy = ToolGroupPolicy.empty.withConnectorTool(
+        'github',
+        'list_issues',
+        enabled: false,
+      );
+      policy = policy.withConnector('github', enabled: false);
+      // The master switch is not a bulk member edit.
+      expect(policy.isConnectorToolKeyEnabled('github', 'list_issues'), isFalse);
+      expect(policy.isConnectorToolEnabled('github', 'list_issues'), isFalse);
+      policy = policy.withConnector('github', enabled: true);
+      expect(policy.isConnectorToolKeyEnabled('github', 'list_issues'), isFalse);
+      expect(policy.isConnectorToolKeyEnabled('github', 'create_issue'), isTrue);
+    });
+
+    test('a workspace narrows connector tool keys and never widens them', () {
+      final global = ToolGroupPolicy.empty.withConnectorTool(
+        'github',
+        'list_issues',
+        enabled: false,
+      );
+      final local = ToolGroupPolicy.empty.withConnectorTool(
+        'github',
+        'create_issue',
+        enabled: false,
+      );
+      final effective = global.narrowedBy(local);
+      expect(effective.connectorToolKeys('github'), {
+        'list_issues',
+        'create_issue',
+      });
+      // The local document alone leaves the global decision intact.
+      expect(local.connectorToolKeys('github'), {'create_issue'});
+      // A workspace cannot re-enable what the baseline turned off.
+      expect(
+        local.withConnectorTool('github', 'list_issues', enabled: true)
+            .connectorToolKeys('github'),
+        {'create_issue'},
+      );
+    });
   });
 
   group('policy enforcement over a tool spec', () {
@@ -402,6 +564,44 @@ void main() {
             .withGroup(ToolGroups.files, enabled: false)
             .allowsSpec(connector),
         isTrue,
+      );
+      // The connector's own per-tool key is a second gate under the master.
+      expect(
+        ToolGroupPolicy.empty
+            .withConnectorTool('demo', 'read', enabled: false)
+            .allowsSpec(connector),
+        isFalse,
+      );
+      expect(
+        ToolGroupPolicy.empty
+            .withConnectorTool('demo', 'read', enabled: false)
+            .withConnector('demo', enabled: false)
+            .allowsSpec(connector),
+        isFalse,
+      );
+      // Remembered state is not the master: turning the connector back on
+      // restores exactly the tools that were on.
+      expect(
+        ToolGroupPolicy.empty
+            .withConnectorTool('demo', 'read', enabled: false)
+            .withConnector('demo', enabled: false)
+            .withConnector('demo', enabled: true)
+            .allowsSpec(connector),
+        isFalse,
+      );
+      expect(
+        ToolGroupPolicy.empty
+            .withConnectorTool('demo', 'read', enabled: false)
+            .withConnector('demo', enabled: false)
+            .allowsSpec(
+              _spec(
+                name: 'mcp__demo__write',
+                category: 'mcp',
+                serverName: 'demo',
+                source: const {'type': 'mcp_server', 'id': 'demo'},
+              ),
+            ),
+        isFalse,
       );
       // A document this build cannot read closes connectors too: an
       // unreadable policy must not leave a connector switched on by default.

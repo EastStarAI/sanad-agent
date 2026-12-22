@@ -146,6 +146,15 @@ class McpRuntimeManager {
   Future<List<LocalToolSpec>> listToolSpecs({String? workspacePath}) =>
       _toolSpecsListing.list(workspacePath: workspacePath);
 
+  /// The tools already discovered for [serverName] here, or `null` when unknown.
+  ///
+  /// A settings read uses this instead of [listToolSpecs] so it never opens a
+  /// connection; an unknown connector is completed by the lazy inspection path.
+  List<LocalToolSpec>? cachedToolSpecsFor(
+    String serverName, {
+    String? workspacePath,
+  }) => _toolSpecsListing.cachedFor(serverName, workspacePath: workspacePath);
+
   Future<List<Tool>> _listServerTools(McpServerConfig server) async {
     var client = await _getOrConnectClient(server);
     try {
@@ -188,6 +197,15 @@ class McpRuntimeManager {
     if (!toolPolicy.allowsConnector(serverName)) {
       throw StateError(
         "MCP server '$serverName' is disabled in this workspace.",
+      );
+    }
+    // The connector's own configuration is a separate gate from the tool
+    // control document: this narrowing never writes `enabled`, `disabledTools`,
+    // `toolSelection`, credentials, or OAuth.
+    if (!toolPolicy.isConnectorToolKeyEnabled(serverName, toolName)) {
+      throw StateError(
+        "Tool '$toolName' of MCP server '$serverName' is disabled in this "
+        'workspace.',
       );
     }
     if (!server.isToolSelected(toolName)) {
@@ -434,6 +452,7 @@ class McpRuntimeManager {
     McpServerConfig serverConfig, {
     Map<String, String>? resolvedHeaders,
     Map<String, String>? resolvedEnvironment,
+    String? workspacePath,
   }) async {
     // Inspection always uses a fresh connection and may receive ephemeral
     // credentials that must never be persisted merely to test a draft.
@@ -458,6 +477,14 @@ class McpRuntimeManager {
         final toolsDynamic = await (client as dynamic).listTools();
         final tools = (toolsDynamic as List).cast<Tool>().toList(
           growable: false,
+        );
+        // An explicit inspection already paid for the connection, so its
+        // listing is recorded for the next settings read: `tools.groups` then
+        // serves these tools from the cache instead of connecting again.
+        _toolSpecsListing.record(
+          serverConfig,
+          tools,
+          workspacePath: workspacePath,
         );
         return (
           success: true,

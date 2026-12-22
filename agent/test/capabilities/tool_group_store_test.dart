@@ -366,5 +366,112 @@ void main() {
         ToolGroups.files,
       });
     });
+
+    test('connector tools narrow globally and per workspace', () async {
+      final store = storeAt(homeDir.path);
+      await store.setControl(
+        target: ToolControlTarget.connectorTool,
+        id: 'list_issues',
+        connectorId: 'github',
+        enabled: false,
+        scope: ToolControlScope.global,
+      );
+      expect(
+        (await store.readGlobalPolicy()).isConnectorToolEnabled(
+          'github',
+          'list_issues',
+        ),
+        isFalse,
+      );
+      // Turning a tool on in a workspace is refused while the baseline has it
+      // off: a workspace only narrows.
+      await expectLater(
+        store.setControl(
+          target: ToolControlTarget.connectorTool,
+          id: 'list_issues',
+          connectorId: 'github',
+          enabled: true,
+          scope: ToolControlScope.workspace,
+          workspacePath: workspaceA.path,
+        ),
+        throwsA(isA<ToolGroupLockedException>()),
+      );
+
+      await store.setControl(
+        target: ToolControlTarget.connectorTool,
+        id: 'create_issue',
+        connectorId: 'github',
+        enabled: false,
+        scope: ToolControlScope.workspace,
+        workspacePath: workspaceA.path,
+      );
+      final effective = await store.read(workspaceA.path);
+      expect(effective.connectorToolKeys('github'), {
+        'list_issues',
+        'create_issue',
+      });
+      // Another workspace keeps only the baseline decision.
+      expect(
+        (await store.read(workspaceB.path)).connectorToolKeys('github'),
+        {'list_issues'},
+      );
+
+      final document = Map<String, dynamic>.from(
+        jsonDecode(await (await documentFor(workspaceA.path)).readAsString())
+            as Map,
+      );
+      final block = Map<String, dynamic>.from(
+        document[ToolGroupPolicy.documentKey] as Map,
+      );
+      expect(block['version'], ToolGroupPolicy.schemaVersion);
+      expect(block['disabled_connector_tools'], {
+        'github': ['create_issue'],
+      });
+    });
+
+    test('the connector master switch keeps each remembered tool key', () async {
+      final store = storeAt(homeDir.path);
+      await store.setControl(
+        target: ToolControlTarget.connectorTool,
+        id: 'list_issues',
+        connectorId: 'github',
+        enabled: false,
+        scope: ToolControlScope.global,
+      );
+      await store.setControl(
+        target: ToolControlTarget.connector,
+        id: 'github',
+        enabled: false,
+        scope: ToolControlScope.global,
+      );
+      final off = await store.readGlobalPolicy();
+      expect(off.isConnectorEnabled('github'), isFalse);
+      expect(off.isConnectorToolKeyEnabled('github', 'list_issues'), isFalse);
+      expect(off.isConnectorToolKeyEnabled('github', 'create_issue'), isTrue);
+
+      await store.setControl(
+        target: ToolControlTarget.connector,
+        id: 'github',
+        enabled: true,
+        scope: ToolControlScope.global,
+      );
+      final on = await store.readGlobalPolicy();
+      expect(on.isConnectorEnabled('github'), isTrue);
+      expect(on.isConnectorToolKeyEnabled('github', 'list_issues'), isFalse);
+    });
+
+    test('a connector tool write needs its connector', () {
+      // The pair is validated before any document is read, so the refusal is
+      // immediate rather than a pending write.
+      expect(
+        () => storeAt(homeDir.path).setControl(
+          target: ToolControlTarget.connectorTool,
+          id: 'list_issues',
+          enabled: false,
+          scope: ToolControlScope.global,
+        ),
+        throwsA(isA<ArgumentError>()),
+      );
+    });
   });
 }

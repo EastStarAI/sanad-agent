@@ -5,7 +5,7 @@ import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
 import 'tool_groups.dart';
 
 /// Which control a write changes.
-enum ToolControlTarget { group, tool, skill, connector }
+enum ToolControlTarget { group, tool, skill, connector, connectorTool }
 
 /// Which document a read or write addresses.
 enum ToolControlScope {
@@ -115,10 +115,15 @@ class ToolGroupStore {
     required ToolControlScope scope,
     String? workspacePath,
     String? groupId,
+    String? connectorId,
   }) {
     final trimmed = id.trim();
     if (trimmed.isEmpty) {
       throw ArgumentError.value(id, 'id', 'required');
+    }
+    final connector = connectorId?.trim() ?? '';
+    if (target == ToolControlTarget.connectorTool && connector.isEmpty) {
+      throw ArgumentError.value(connectorId, 'connectorId', 'required');
     }
     if (target == ToolControlTarget.group && !ToolGroups.isKnownGroup(trimmed)) {
       throw UnknownToolGroupException(trimmed);
@@ -142,12 +147,24 @@ class ToolGroupStore {
       }
       if (scope == ToolControlScope.workspace &&
           enabled &&
-          !_globallyEnabled(global, target, trimmed, groupId: groupId)) {
+          !_globallyEnabled(
+            global,
+            target,
+            trimmed,
+            groupId: groupId,
+            connectorId: connector,
+          )) {
         throw ToolGroupLockedException(target, trimmed);
       }
 
       if (scope == ToolControlScope.global) {
-        final next = _apply(global, target, trimmed, enabled: enabled);
+        final next = _apply(
+          global,
+          target,
+          trimmed,
+          enabled: enabled,
+          connectorId: connector,
+        );
         await _settings.saveAgentSettingsDocument(next.writeInto(globalDocument));
         return next;
       }
@@ -161,7 +178,13 @@ class ToolGroupStore {
           'The stored tool settings were written by a newer Agent.',
         );
       }
-      final next = _apply(local, target, trimmed, enabled: enabled);
+      final next = _apply(
+        local,
+        target,
+        trimmed,
+        enabled: enabled,
+        connectorId: connector,
+      );
       await _settings.saveWorkspaceSettingsDocument(
         path,
         next.writeInto(workspaceDocument),
@@ -199,6 +222,7 @@ class ToolGroupStore {
     ToolControlTarget target,
     String id, {
     String? groupId,
+    String? connectorId,
   }) => switch (target) {
     ToolControlTarget.group => global.isGroupEnabled(id),
     ToolControlTarget.tool =>
@@ -207,6 +231,12 @@ class ToolGroupStore {
     ToolControlTarget.skill =>
       global.isGroupEnabled(ToolGroups.skills) && global.isSkillKeyEnabled(id),
     ToolControlTarget.connector => global.isConnectorEnabled(id),
+    // Both connector gates decide: a workspace may not turn a tool on while
+    // the master switch or the tool's own remembered key is off.
+    ToolControlTarget.connectorTool => global.isConnectorToolEnabled(
+      connectorId ?? '',
+      id,
+    ),
   };
 
   ToolGroupPolicy _apply(
@@ -214,11 +244,17 @@ class ToolGroupStore {
     ToolControlTarget target,
     String id, {
     required bool enabled,
+    String? connectorId,
   }) => switch (target) {
     ToolControlTarget.group => policy.withGroup(id, enabled: enabled),
     ToolControlTarget.tool => policy.withTool(id, enabled: enabled),
     ToolControlTarget.skill => policy.withSkill(id, enabled: enabled),
     ToolControlTarget.connector => policy.withConnector(id, enabled: enabled),
+    ToolControlTarget.connectorTool => policy.withConnectorTool(
+      connectorId ?? '',
+      id,
+      enabled: enabled,
+    ),
   };
 
   /// Runs [action] after every previously queued mutation has settled.

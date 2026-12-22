@@ -165,8 +165,12 @@ class ToolsRegistry {
     if (_toolGroupPolicy.allowsSpec(spec)) return null;
     final connector = ToolGroups.connectorName(spec);
     if (connector != null) {
-      return 'Tool $name belongs to the $connector connector, which is turned '
-          'off for this workspace.';
+      if (!_toolGroupPolicy.isConnectorEnabled(connector)) {
+        return 'Tool $name belongs to the $connector connector, which is '
+            'turned off for this workspace.';
+      }
+      return 'Tool ${ToolGroups.connectorToolName(spec) ?? name} of the '
+          '$connector connector is turned off for this workspace.';
     }
     final group =
         ToolGroups.groupForSpec(spec)?.id ?? ToolGroups.other;

@@ -240,6 +240,71 @@ void main() {
       },
     );
 
+    test(
+      'a narrowed connector tool leaves search, describe, call, and routing',
+      () async {
+        final fixture = _Fixture(
+          policy: ToolGroupPolicy.empty.withConnectorTool(
+            'github',
+            'create_issue',
+            enabled: false,
+          ),
+        );
+
+        expect(
+          fixture.registry.deferredSpecs.map((spec) => spec.name),
+          isNot(contains(_connectorSpec.name)),
+        );
+        // The plugin is untouched: one connector tool is not a connector-wide
+        // switch.
+        expect(
+          fixture.registry.deferredSpecs.map((spec) => spec.name),
+          contains(_auditPluginSpec.name),
+        );
+
+        final search = await fixture.search('issue');
+        expect(
+          fixture.searchResultNames(search.displayText),
+          isNot(contains(_connectorSpec.name)),
+        );
+        expect(fixture.searchDescription, isNot(contains('create_issue')));
+
+        final describe = await fixture.describe(_connectorSpec.name);
+        expect(describe.isError, isTrue);
+        expect(describe.errorCode, ToolResultErrorCode.permissionDenied);
+        expect(describe.displayText, contains('create_issue'));
+
+        final call = await fixture.call(_connectorSpec.name, {
+          'title': 'Never created',
+        });
+        expect(call.isError, isTrue);
+        expect(call.errorCode, ToolResultErrorCode.permissionDenied);
+        expect(fixture.connector.calls, 0);
+        expect(
+          fixture.registry.resolveCall(
+            ToolCall(
+              id: 'call-connector',
+              name: _connectorSpec.name,
+              arguments: {'title': 'Never created'},
+            ),
+          ),
+          isNull,
+        );
+
+        // The next turn: the narrowing is gone and the path is restored.
+        fixture.startTurn(ToolGroupPolicy.empty);
+        expect(
+          fixture.registry.deferredSpecs.map((spec) => spec.name),
+          contains(_connectorSpec.name),
+        );
+        final restored = await fixture.call(_connectorSpec.name, {
+          'title': 'Created',
+        });
+        expect(restored.isError, isFalse);
+        expect(fixture.connector.calls, 1);
+      },
+    );
+
     test('switching the group back on restores the deferred path', () async {
       final fixture = _Fixture(
         policy: ToolGroupPolicy.empty.withGroup(

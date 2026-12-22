@@ -84,15 +84,15 @@ inspected page owns, and no scope can widen another.
 
 ## Gates — connector per-tool control follow-up (owner-approved 2026-12-22)
 
-- [ ] **G1 Policy and store:** version 3 document with
+- [x] **G1 Policy and store:** version 3 document with
   `disabled_connector_tools`; v1/v2 migration; fail-closed parsing and bounded
   entries; global baseline + workspace narrowing; connector-tool toggle,
   remembered state on master off, owner-config gate, serialized writes.
-- [ ] **G2 Enforcement:** catalog/registry/executor (`McpRuntimeManager.executeTool`)
+- [x] **G2 Enforcement:** catalog/registry/executor (`McpRuntimeManager.executeTool`)
   and deferred discovery (search/describe/call/routing) withhold disabled
   connector tools with named `permission_denied`; config/credentials/OAuth are
   never mutated; fail-closed holds.
-- [ ] **G3 Protocol:** `tools.groups` projection and `tools.set_group`
+- [x] **G3 Protocol:** `tools.groups` projection and `tools.set_group`
   connector-tool write/refusals; no MCP connection during settings reads;
   lazy discovery/cache path supports scope/workspace; canonical admission and
   result events updated; no workspace paths/secrets leaked.

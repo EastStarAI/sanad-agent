@@ -23,6 +23,7 @@ import 'package:sanad_agent/core/provider_runtime/route_capability_resolver.dart
 import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/deferred_tool_result.dart';
 import 'package:sanad_agent/engine/runtime/tool_execution_coordinator.dart';
+import 'package:sanad_agent/engine/runtime/tool_rejection.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
@@ -536,6 +537,51 @@ void main() {
       expect((document['mcpServers'] as Map)['demo']['enabled'], isTrue);
     });
 
+    test('a narrowed connector tool is refused by name and permission', () async {
+      mcpManager.specs = [
+        LocalToolSpec(
+          name: 'mcp__demo__read',
+          displayName: 'demo read',
+          description: 'Read from demo.',
+          inputSchema: const {'type': 'object'},
+          source: const {
+            'type': 'mcp_server',
+            'id': 'demo',
+            'original_name': 'read',
+          },
+          category: 'mcp',
+          workspaceRequired: false,
+          approval: const {'mode': 'default', 'sensitive': false},
+          execution: const {'target': 'mcp'},
+          serverName: 'demo',
+        ),
+      ];
+      await runTurn(workspaceA.path);
+      expect(registry.getSpec('mcp__demo__read'), isNotNull);
+
+      await store.setControl(
+        target: ToolControlTarget.connectorTool,
+        id: 'read',
+        connectorId: 'demo',
+        enabled: false,
+        scope: ToolControlScope.workspace,
+        workspacePath: workspaceA.path,
+      );
+      await runTurn(workspaceA.path);
+
+      // The connector master is still on; only this tool is withdrawn.
+      expect(
+        registry.blockedReason('mcp__demo__read'),
+        contains('read of the demo connector'),
+      );
+      expect(registry.getSpec('mcp__demo__read'), isNull);
+      expect(registry.getTool('mcp__demo__read'), isNull);
+      expect(payloadNames(), isNot(contains('mcp__demo__read')));
+      final rejection = ToolRejection.forCall(registry, 'mcp__demo__read');
+      expect(rejection.isError, isTrue);
+      expect(rejection.errorCode, ToolResultErrorCode.permissionDenied);
+    });
+
     test('connector enforcement honours a fail-closed document', () async {
       mcpManager.specs = [
         LocalToolSpec(
@@ -553,7 +599,6 @@ void main() {
       ];
       await runTurn(workspaceA.path);
       expect(registry.getSpec('mcp__demo__read'), isNotNull);
-
       // A document this build cannot read closes every group and connector:
       // the connector tool is withdrawn instead of staying offered.
       final settings = SanadSettingsStore(homeDirectoryPath: homeDir.path);

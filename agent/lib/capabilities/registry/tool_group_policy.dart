@@ -25,13 +25,21 @@ class ToolGroupPolicy {
     required this.disabledTools,
     required this.disabledSkills,
     required this.disabledConnectors,
+    required this.disabledConnectorTools,
     required this.failClosed,
   });
 
   /// Version of the persisted document this build writes and honours.
-  static const int schemaVersion = 2;
+  ///
+  /// Version 3 adds the per-connector-tool narrowing. An older build reading
+  /// it fails closed instead of widening access, which is why the version is
+  /// raised by every additive decision.
+  static const int schemaVersion = 3;
 
-  /// The older document this build still reads.
+  /// The previous document this build still reads (per-tool sets).
+  static const int previousSchemaVersion = 2;
+
+  /// The oldest document this build still reads.
   ///
   /// Version 1 stored only a group set. Reading it keeps every existing local
   /// decision valid; writing always produces [schemaVersion], so an older
@@ -52,6 +60,7 @@ class ToolGroupPolicy {
     disabledTools: <String>{},
     disabledSkills: <String>{},
     disabledConnectors: <String>{},
+    disabledConnectorTools: <String, Set<String>>{},
     failClosed: false,
   );
 
@@ -75,6 +84,15 @@ class ToolGroupPolicy {
   /// this set only narrows whether its tools are offered and executable.
   final Set<String> disabledConnectors;
 
+  /// Individual connector tools this document switched off, keyed by the
+  /// connector's exact name and holding the server's exact raw tool names.
+  ///
+  /// A connector tool has two independent gates: its connector's own
+  /// configuration (`enabled`, `disabledTools`, `toolSelection`, credentials,
+  /// OAuth) and this narrowing. Switching the connector off leaves this map
+  /// untouched, so switching it back on restores exactly the tools that were on.
+  final Map<String, Set<String>> disabledConnectorTools;
+
   /// True when the stored document cannot be honoured: an unversioned block, a
   /// newer version, or a shape this build does not understand.
   final bool failClosed;
@@ -84,6 +102,7 @@ class ToolGroupPolicy {
       disabledTools.isEmpty &&
       disabledSkills.isEmpty &&
       disabledConnectors.isEmpty &&
+      disabledConnectorTools.isEmpty &&
       !failClosed;
 
   /// Whether [groupId] may run in this scope.
@@ -121,6 +140,28 @@ class ToolGroupPolicy {
   bool isConnectorEnabled(String serverName) =>
       !failClosed && !disabledConnectors.contains(serverName.trim());
 
+  /// Whether [toolName]'s own remembered key is on for [serverName].
+  ///
+  /// This is the stored member state, not the effective one: a connector that
+  /// is switched off does not rewrite it, exactly as a group switch leaves its
+  /// members alone. Use [isConnectorToolEnabled] for execution.
+  bool isConnectorToolKeyEnabled(String serverName, String toolName) {
+    if (failClosed) return false;
+    final tool = toolName.trim();
+    if (tool.isEmpty) return false;
+    return !(disabledConnectorTools[serverName.trim()]?.contains(tool) ??
+        false);
+  }
+
+  /// Whether [toolName] of [serverName] may run in this scope.
+  bool isConnectorToolEnabled(String serverName, String toolName) =>
+      isConnectorEnabled(serverName) &&
+      isConnectorToolKeyEnabled(serverName, toolName);
+
+  /// The stored names switched off for [serverName], verbatim.
+  Set<String> connectorToolKeys(String serverName) =>
+      disabledConnectorTools[serverName.trim()] ?? const <String>{};
+
   /// Whether a tool with [spec] may run.
   ///
   /// A connector tool belongs to the connector that owns it, so it is decided
@@ -130,7 +171,9 @@ class ToolGroupPolicy {
   bool allowsSpec(LocalToolSpec spec) {
     if (failClosed) return false;
     final connector = ToolGroups.connectorName(spec);
-    if (connector != null) return isConnectorEnabled(connector);
+    if (connector != null) {
+      return isConnectorToolEnabled(connector, ToolGroups.connectorToolName(spec) ?? '');
+    }
     final group = ToolGroups.groupForSpec(spec);
     if (group == null) return true;
     if (!isGroupEnabled(group.id)) return false;
@@ -158,6 +201,10 @@ class ToolGroupPolicy {
       ...disabledConnectors,
       ...local.disabledConnectors,
     },
+    disabledConnectorTools: _unionConnectorTools(
+      disabledConnectorTools,
+      local.disabledConnectorTools,
+    ),
     failClosed: failClosed || local.failClosed,
   );
 
@@ -180,6 +227,9 @@ class ToolGroupPolicy {
       );
 
   /// The same policy with one connector switched on or off.
+  ///
+  /// The per-tool map is left exactly as it was: a master switch is not a bulk
+  /// member edit, so remembered member state survives it.
   ToolGroupPolicy withConnector(String serverName, {required bool enabled}) =>
       _copyWith(
         disabledConnectors: _toggled(
@@ -188,6 +238,35 @@ class ToolGroupPolicy {
           enabled: enabled,
         ),
       );
+
+  /// The same policy with one connector tool switched on or off.
+  ToolGroupPolicy withConnectorTool(
+    String serverName,
+    String toolName, {
+    required bool enabled,
+  }) {
+    final connector = serverName.trim();
+    final tool = toolName.trim();
+    if (connector.isEmpty || tool.isEmpty) {
+      throw ArgumentError('A connector tool needs both names.');
+    }
+    final next = <String, Set<String>>{
+      for (final entry in disabledConnectorTools.entries)
+        entry.key: <String>{...entry.value},
+    };
+    final tools = next[connector] ?? <String>{};
+    if (enabled) {
+      tools.remove(tool);
+    } else {
+      tools.add(tool);
+    }
+    if (tools.isEmpty) {
+      next.remove(connector);
+    } else {
+      next[connector] = tools;
+    }
+    return _copyWith(disabledConnectorTools: next);
+  }
 
   /// Stored group ids that name no group this build knows.
   Set<String> get unresolvedGroupIds =>
@@ -199,12 +278,18 @@ class ToolGroupPolicy {
     final tools = disabledTools.toList()..sort();
     final skills = disabledSkills.toList()..sort();
     final connectors = disabledConnectors.toList()..sort();
+    final connectorTools = <String, dynamic>{
+      for (final connector in (disabledConnectorTools.keys.toList()..sort()))
+        connector: (disabledConnectorTools[connector]!.toList()..sort()),
+    };
     return <String, dynamic>{
       'version': schemaVersion,
       'disabled': groups,
       if (tools.isNotEmpty) 'disabled_tools': tools,
       if (skills.isNotEmpty) 'disabled_skills': skills,
       if (connectors.isNotEmpty) 'disabled_connectors': connectors,
+      if (connectorTools.isNotEmpty)
+        'disabled_connector_tools': connectorTools,
     };
   }
 
@@ -229,7 +314,9 @@ class ToolGroupPolicy {
     if (raw is! Map) return _unreadable;
     final version = raw['version'];
     if (version is! int) return _unreadable;
-    if (version != schemaVersion && version != legacySchemaVersion) {
+    if (version != schemaVersion &&
+        version != previousSchemaVersion &&
+        version != legacySchemaVersion) {
       return _unreadable;
     }
     // Every version this build writes stores `disabled`, even when empty. A
@@ -244,6 +331,7 @@ class ToolGroupPolicy {
         disabledTools: const <String>{},
         disabledSkills: const <String>{},
         disabledConnectors: const <String>{},
+        disabledConnectorTools: const <String, Set<String>>{},
         failClosed: false,
       );
     }
@@ -253,13 +341,59 @@ class ToolGroupPolicy {
     if (tools == null || skills == null || connectors == null) {
       return _unreadable;
     }
+    final connectorTools = version >= schemaVersion
+        ? _readConnectorTools(raw['disabled_connector_tools'])
+        : const <String, Set<String>>{};
+    if (connectorTools == null) return _unreadable;
     return ToolGroupPolicy._(
       disabledGroups: groups,
       disabledTools: tools,
       disabledSkills: skills,
       disabledConnectors: connectors,
+      disabledConnectorTools: connectorTools,
       failClosed: false,
     );
+  }
+
+  /// One optional stored map: absent is empty, malformed is unreadable.
+  ///
+  /// Bounded twice, once per connector tool list and once in total, so a
+  /// malformed document cannot turn into unbounded work. An entry with an empty
+  /// list carries no decision and is dropped; duplicate connector keys that
+  /// differ only in surrounding whitespace are merged instead of losing one.
+  static Map<String, Set<String>>? _readConnectorTools(Object? value) {
+    if (value == null) return const <String, Set<String>>{};
+    if (value is! Map || value.length > maxStoredEntries) return null;
+    final result = <String, Set<String>>{};
+    var total = 0;
+    for (final entry in value.entries) {
+      final connector = entry.key;
+      if (connector is! String || connector.trim().isEmpty) return null;
+      final raw = entry.value;
+      if (raw is! List) return null;
+      final tools = _readSet(raw);
+      if (tools == null) return null;
+      total += tools.length;
+      if (total > maxStoredEntries) return null;
+      if (tools.isEmpty) continue;
+      (result[connector.trim()] ??= <String>{}).addAll(tools);
+    }
+    return result;
+  }
+
+  /// One stored map unioned key by key, never dropping a decision.
+  static Map<String, Set<String>> _unionConnectorTools(
+    Map<String, Set<String>> left,
+    Map<String, Set<String>> right,
+  ) {
+    if (right.isEmpty) return left;
+    final merged = <String, Set<String>>{
+      for (final entry in left.entries) entry.key: <String>{...entry.value},
+    };
+    for (final entry in right.entries) {
+      (merged[entry.key] ??= <String>{}).addAll(entry.value);
+    }
+    return merged;
   }
 
   /// One optional stored list: absent is empty, malformed is unreadable.
@@ -296,11 +430,14 @@ class ToolGroupPolicy {
     Set<String>? disabledTools,
     Set<String>? disabledSkills,
     Set<String>? disabledConnectors,
+    Map<String, Set<String>>? disabledConnectorTools,
   }) => ToolGroupPolicy._(
     disabledGroups: disabledGroups ?? this.disabledGroups,
     disabledTools: disabledTools ?? this.disabledTools,
     disabledSkills: disabledSkills ?? this.disabledSkills,
     disabledConnectors: disabledConnectors ?? this.disabledConnectors,
+    disabledConnectorTools:
+        disabledConnectorTools ?? this.disabledConnectorTools,
     failClosed: failClosed,
   );
 
@@ -309,6 +446,7 @@ class ToolGroupPolicy {
     disabledTools: <String>{},
     disabledSkills: <String>{},
     disabledConnectors: <String>{},
+    disabledConnectorTools: <String, Set<String>>{},
     failClosed: true,
   );
 
@@ -318,6 +456,7 @@ class ToolGroupPolicy {
       'tools: ${disabledTools.toList()..sort()}, '
       'skills: ${disabledSkills.toList()..sort()}, '
       'connectors: ${disabledConnectors.toList()..sort()}, '
+      'connectorTools: ${disabledConnectorTools.keys.toList()..sort()}, '
       'failClosed: $failClosed)';
 }
 

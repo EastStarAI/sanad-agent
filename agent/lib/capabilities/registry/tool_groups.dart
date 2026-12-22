@@ -243,6 +243,25 @@ class ToolGroups {
     return name;
   }
 
+  /// The server's own tool name for a connector [spec], or `null` for an agent
+  /// tool.
+  ///
+  /// The stored per-tool narrowing keys the raw server name (`hello`), not the
+  /// namespaced registry name (`mcp__server__hello`), because a connector's
+  /// configuration and its own tool list use the raw name too. The live spec
+  /// carries it as `original_name`; the namespace is only a fallback for a spec
+  /// built without that metadata.
+  static String? connectorToolName(LocalToolSpec spec) {
+    final connector = connectorName(spec);
+    if (connector == null) return null;
+    final original = spec.source['original_name']?.toString().trim() ?? '';
+    if (original.isNotEmpty) return original;
+    final name = spec.name.trim();
+    final prefix = 'mcp__${spec.serverName?.trim() ?? connector}__';
+    if (name.startsWith(prefix)) return name.substring(prefix.length);
+    return name;
+  }
+
   /// The agent-owned group [spec] belongs to, or `null` for a connector tool.
   ///
   /// A name the Agent recognizes wins over its broad category; otherwise the

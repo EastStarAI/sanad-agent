@@ -233,15 +233,43 @@ void main() {
       mcpManager.servers = [
         McpServerConfig(name: 'demo', serverUrl: 'https://demo.test/mcp'),
       ];
+      mcpManager.cachedTools = {
+        'demo': [
+          LocalToolSpec(
+            name: 'mcp__demo__hello',
+            displayName: 'hello',
+            description: 'Say hello.',
+            inputSchema: const {'type': 'object'},
+            source: const {
+              'type': 'mcp_server',
+              'id': 'demo',
+              'original_name': 'hello',
+            },
+            category: 'mcp',
+            workspaceRequired: false,
+            approval: const {'mode': 'default', 'sensitive': false},
+            execution: const {'target': 'mcp'},
+            serverName: 'demo',
+          ),
+        ],
+      };
 
       final payload = await read(workspacePath: tempDir.path);
 
       // A settings read is side-effect free: the connector is reported from
-      // its configuration, and no MCP connection is opened to list tools.
+      // its configuration and the tool-specs cache, and no MCP connection is
+      // opened to list tools.
       expect(mcpManager.listToolSpecsCalls, 0);
       final connectors = (payload['connectors'] as List)
           .cast<Map<String, dynamic>>();
       expect(connectors.map((entry) => entry['name']), ['demo']);
+      final connector = connectors.single;
+      expect(connector['tools_known'], isTrue);
+      expect(connector['tool_count'], 1);
+      final tool = (connector['tools'] as List).cast<Map<String, dynamic>>().single;
+      expect(tool['id'], 'hello');
+      expect(tool['enabled'], isTrue);
+      expect(tool['editable'], isTrue);
       // A connector tool belongs to its connector entry, never to an agent
       // group's member list.
       for (final group in (payload['groups'] as List)
@@ -252,6 +280,30 @@ void main() {
           reason: 'group ${group['id']}',
         );
       }
+    });
+
+    test('a connector-excluded tool is listed locked, never toggled', () async {
+      mcpManager.servers = [
+        McpServerConfig(
+          name: 'demo',
+          serverUrl: 'https://demo.test/mcp',
+          disabledTools: const ['hello'],
+        ),
+      ];
+
+      final payload = await read(workspacePath: tempDir.path);
+      final connector = (payload['connectors'] as List)
+          .cast<Map<String, dynamic>>()
+          .single;
+      // Nothing is cached, so the only name the Agent can state is the one the
+      // connector configuration excludes.
+      expect(connector['tools_known'], isFalse);
+      final tool = (connector['tools'] as List).cast<Map<String, dynamic>>().single;
+      expect(tool['id'], 'hello');
+      expect(tool['enabled'], isFalse);
+      expect(tool['locked'], isTrue);
+      expect(tool['editable'], isFalse);
+      expect(tool['config_enabled'], isFalse);
     });
 
     test('a connector snapshot failure degrades one section only', () async {
@@ -512,6 +564,139 @@ void main() {
       expect((document['mcpServers'] as Map)['demo']['enabled'], isTrue);
     });
 
+    test('a connector tool write narrows one tool and keeps the master', () async {
+      final workspaceDir = Directory('${tempDir.path}/ws-ct')
+        ..createSync(recursive: true);
+      final settings = SanadSettingsStore(homeDirectoryPath: homeDir.path);
+      await settings.saveWorkspaceMcpConfigDocument(workspaceDir.path, {
+        'mcpServers': {
+          'demo': {'command': 'demo-server', 'enabled': true},
+        },
+      });
+      mcpManager.servers = [McpServerConfig(name: 'demo', enabled: true)];
+
+      Map<String, dynamic> connectorOf(Map<String, dynamic> payload) =>
+          (payload['connectors'] as List)
+              .cast<Map<String, dynamic>>()
+              .firstWhere((entry) => entry['name'] == 'demo');
+      Map<String, dynamic> toolOf(Map<String, dynamic> payload, String id) =>
+          (connectorOf(payload)['tools'] as List)
+              .cast<Map<String, dynamic>>()
+              .firstWhere((entry) => entry['id'] == id);
+
+      final narrowed = await write(
+        groupId: 'connector:demo',
+        connectorId: 'demo',
+        toolId: 'hello',
+        enabled: false,
+        workspacePath: workspaceDir.path,
+      );
+      expect(narrowed['target'], 'connectorTool');
+      expect(narrowed['connector_id'], 'demo');
+      expect(narrowed['tool_id'], 'hello');
+      expect(toolOf(narrowed, 'hello')['global_enabled'], isTrue);
+      expect(toolOf(narrowed, 'hello')['workspace_enabled'], isFalse);
+      expect(toolOf(narrowed, 'hello')['enabled'], isFalse);
+
+      // The master switch is a separate control and does not rewrite the
+      // member's remembered key.
+      final masterOff = await write(
+        groupId: 'connector:demo',
+        connectorId: 'demo',
+        enabled: false,
+        scope: 'global',
+        workspacePath: workspaceDir.path,
+      );
+      expect(connectorOf(masterOff)['global_enabled'], isFalse);
+      final afterMaster = await read(workspacePath: workspaceDir.path);
+      expect(toolOf(afterMaster, 'hello')['global_enabled'], isFalse);
+      expect(toolOf(afterMaster, 'hello')['workspace_enabled'], isFalse);
+
+      // A workspace cannot turn a tool on while the baseline has it off.
+      final locked = await write(
+        groupId: 'connector:demo',
+        connectorId: 'demo',
+        toolId: 'hello',
+        enabled: true,
+        workspacePath: workspaceDir.path,
+      );
+      expect(locked['code'], 'locked_by_global');
+
+      // Connector configuration is a different owner and stays as it was.
+      final document = await settings.readWorkspaceMcpConfigDocument(
+        workspaceDir.path,
+      );
+      expect((document['mcpServers'] as Map)['demo']['enabled'], isTrue);
+    });
+
+    test('a connector tool write outside the connector is refused', () async {
+      final workspaceDir = Directory('${tempDir.path}/ws-cr')
+        ..createSync(recursive: true);
+      final settings = SanadSettingsStore(homeDirectoryPath: homeDir.path);
+      await settings.saveWorkspaceMcpConfigDocument(workspaceDir.path, {
+        'mcpServers': {
+          'demo': {
+            'command': 'demo-server',
+            'enabled': true,
+            'disabledTools': ['blocked'],
+          },
+        },
+      });
+      mcpManager.servers = [
+        McpServerConfig(
+          name: 'demo',
+          enabled: true,
+          disabledTools: const ['blocked'],
+        ),
+      ];
+
+      // A tool name is only unambiguous together with its connector.
+      expect(
+        (await write(
+          groupId: 'connector:demo',
+          toolId: 'hello',
+          skillId: 'graphify',
+          workspacePath: workspaceDir.path,
+        ))['code'],
+        'invalid_request',
+      );
+      // The group must be the connector's own.
+      expect(
+        (await write(
+          groupId: 'connector:other',
+          connectorId: 'demo',
+          toolId: 'hello',
+          workspacePath: workspaceDir.path,
+        ))['code'],
+        'invalid_request',
+      );
+      // The connector must be configured on this device.
+      expect(
+        (await write(
+          groupId: 'connector:missing',
+          connectorId: 'missing',
+          toolId: 'hello',
+          workspacePath: workspaceDir.path,
+        ))['code'],
+        'invalid_request',
+      );
+      // A tool the connector configuration excludes is never toggled here.
+      expect(
+        (await write(
+          groupId: 'connector:demo',
+          connectorId: 'demo',
+          toolId: 'blocked',
+          workspacePath: workspaceDir.path,
+        ))['code'],
+        'invalid_request',
+      );
+      // None of the refused writes touched the document.
+      final document = await settings.readWorkspaceSettingsDocument(
+        workspaceDir.path,
+      );
+      expect(document.containsKey(ToolGroupPolicy.documentKey), isFalse);
+    });
+
     test('a connector group id is not an agent group', () async {
       final workspaceDir = Directory('${tempDir.path}/ws-g')
         ..createSync(recursive: true);
@@ -587,12 +772,19 @@ class _RecordingMcpManager extends McpRuntimeManager {
   int listToolSpecsCalls = 0;
   bool failListServers = false;
   List<McpServerConfig> servers = const [];
+  Map<String, List<LocalToolSpec>> cachedTools = const {};
 
   @override
   Future<List<LocalToolSpec>> listToolSpecs({String? workspacePath}) async {
     listToolSpecsCalls++;
     return const [];
   }
+
+  @override
+  List<LocalToolSpec>? cachedToolSpecsFor(
+    String serverName, {
+    String? workspacePath,
+  }) => cachedTools[serverName];
 
   @override
   Future<List<McpServerConfig>> listServers({String? workspacePath}) async {

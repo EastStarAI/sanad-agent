@@ -5,11 +5,15 @@ import 'package:mcp_client/mcp_client.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
 import 'package:sanad_agent/capabilities/mcp/mcp_server_config.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
+import 'package:sanad_agent/capabilities/registry/tool_group_store.dart';
+import 'package:sanad_agent/capabilities/registry/tool_groups.dart';
 import 'package:sanad_windows_path/windows_path.dart';
 
 class TestableMcpRuntimeManager extends McpRuntimeManager {
-  TestableMcpRuntimeManager({required SanadSettingsStore settingsStore})
-    : super(settingsStore: settingsStore);
+  TestableMcpRuntimeManager({
+    required super.settingsStore,
+    super.toolGroupStore,
+  });
 
   int connectCallCount = 0;
   int disconnectCallCount = 0;
@@ -327,5 +331,92 @@ void main() {
         );
       },
     );
+
+    test('a connector tool narrowed off by tool control never executes', () async {
+      await settingsStore.saveUserMcpConfigDocument({
+        'mcpServers': {
+          'demo-server': {
+            'name': 'demo-server',
+            'command': 'node',
+            'transport': 'stdio',
+            'enabled': true,
+          },
+        },
+      });
+      await settingsStore.saveAgentSettingsDocument({
+        ToolGroupPolicy.documentKey: {
+          'version': ToolGroupPolicy.schemaVersion,
+          'disabled': <String>[],
+          'disabled_connector_tools': {
+            'demo-server': ['hello'],
+          },
+        },
+      });
+      final controlled = TestableMcpRuntimeManager(
+        settingsStore: settingsStore,
+        toolGroupStore: ToolGroupStore(settings: settingsStore),
+      );
+      controlled.mockServers = await settingsStore.readUserMcpServers();
+
+      await expectLater(
+        controlled.executeTool('mcp__demo-server__hello', const {}),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            allOf(contains("'hello'"), contains('demo-server')),
+          ),
+        ),
+      );
+      // The refusal happens before any connection is opened.
+      expect(controlled.connectCallCount, 0);
+      // Connector configuration is a separate owner and was not rewritten.
+      final config = (await settingsStore.readUserMcpServers()).single;
+      expect(config.enabled, isTrue);
+      expect(config.disabledTools, isEmpty);
+
+      // Removing the narrowing restores exactly this tool.
+      await settingsStore.saveAgentSettingsDocument({
+        ToolGroupPolicy.documentKey: {
+          'version': ToolGroupPolicy.schemaVersion,
+          'disabled': <String>[],
+        },
+      });
+      final specs = await controlled.listToolSpecs(workspacePath: null);
+      expect(
+        specs.map((spec) => spec.name),
+        contains('mcp__demo-server__hello'),
+      );
+    });
+
+    test('an inspection records its tools for a cache-only settings read', () async {
+      final server = McpServerConfig(
+        name: 'demo-server',
+        enabled: true,
+        command: 'node',
+        authType: McpAuthType.none,
+        transport: McpTransportType.stdio,
+      );
+      manager.mockServers = [server];
+      // Nothing connects just because a settings read asks.
+      expect(manager.cachedToolSpecsFor('demo-server'), isNull);
+
+      final result = await manager.verifyMcpConnection(
+        server,
+        workspacePath: 'workspace-w',
+      );
+      expect(result.success, isTrue);
+      expect(
+        manager
+            .cachedToolSpecsFor('demo-server', workspacePath: 'workspace-w')
+            ?.map((spec) => spec.name),
+        contains('mcp__demo-server__hello'),
+      );
+      // The cache is per workspace: another one learns nothing from it.
+      expect(
+        manager.cachedToolSpecsFor('demo-server', workspacePath: 'workspace-x'),
+        isNull,
+      );
+    });
   });
 }

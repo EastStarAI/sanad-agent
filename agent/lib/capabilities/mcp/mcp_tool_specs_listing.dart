@@ -112,6 +112,7 @@ final class McpToolSpecsListing {
         cache[cacheKey] = McpServerToolSpecsCacheEntry(
           fingerprint: fingerprint,
           specs: const [],
+          failed: true,
         );
         trace?.stage(
           'mcp_server',
@@ -139,6 +140,41 @@ final class McpToolSpecsListing {
       },
     );
     return List<LocalToolSpec>.unmodifiable(specs);
+  }
+
+  /// The tool specs already discovered for [serverName] in [workspacePath].
+  ///
+  /// Returns `null` when this connector has no usable cached answer (never
+  /// discovered here, or its last discovery failed). Reading the cache never
+  /// connects: a settings read must stay side-effect free, so an unknown
+  /// connector is reported as unknown and the caller asks the lazy inspection
+  /// path instead.
+  List<LocalToolSpec>? cachedFor(String serverName, {String? workspacePath}) {
+    final cache = _specsCache[workspacePath ?? 'global'];
+    final entry = cache?[serverName.trim().toLowerCase()];
+    if (entry == null || entry.failed) return null;
+    return entry.specs;
+  }
+
+  /// Records the tools one successful inspection listed, so the next settings
+  /// read serves them from the cache without opening a connection.
+  ///
+  /// The entry uses the same configuration fingerprint as a discovery pass, so
+  /// a later configuration change invalidates it exactly as before. A draft
+  /// inspection is harmless: its fingerprint differs from the stored config
+  /// and is never hit.
+  void record(
+    McpServerConfig server,
+    List<Tool> tools, {
+    String? workspacePath,
+  }) {
+    final cache = _specsCache.putIfAbsent(workspacePath ?? 'global', () => {});
+    cache[server.name.trim().toLowerCase()] = McpServerToolSpecsCacheEntry(
+      fingerprint: _fingerprint(server),
+      specs: List<LocalToolSpec>.unmodifiable(
+        mcpToolSpecsForServer(server, tools),
+      ),
+    );
   }
 
   /// Drops the cached specs of one connector in every workspace.
