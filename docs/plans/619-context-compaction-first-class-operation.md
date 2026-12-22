@@ -1,10 +1,10 @@
 ---
 title: "Plan 619: Make Context Compaction a First-Class, Controllable Engine Operation"
-description: "Introduce one shared engine-level operation lifecycle for tools and compaction, add a cancelled terminal state and cancellation path, and remove compaction-specific client special-casing."
+description: "Give compaction the same active state, Stop and terminal outcomes as tools across the existing owners, add a cancelled outcome, and remove compaction-specific client handling without a second lifecycle."
 status: "pending"
 current_gate: "Ready for 619a"
 priority: "high"
-depends_on: "Plan 53 durable context compaction (completed); Task 119 manual compaction timeout feedback (completed)"
+depends_on: "Plan 53 durable context compaction (completed); Task 119 manual compaction timeout feedback (completed); #63 failed-turn behaviour and #212 promote-after-wait (land before 619b1)"
 related_to: "docs/technical/context_compaction.md; docs/technical/communication_protocols.md; client/lib/features/conversations/AGENTS.md; docs/qa_maintenance/context_compaction_qa.md"
 issue: "https://github.com/EastStarAI/sanad-agent/issues/619"
 ---
@@ -13,42 +13,32 @@ issue: "https://github.com/EastStarAI/sanad-agent/issues/619"
 
 ## 1. Goal and scope boundaries
 
-Context compaction is first-class in persistence (its own table, id, events, and
-state machine) but not in execution: it runs outside the `session_work_items` /
-`ActiveRun` pipeline. An idle manual `/compact` therefore leaves the session
-execution snapshot `idle`, the client offers no Stop, and there is no compaction
-cancellation path at all. Tools, by contrast, share one execution lifecycle and
-the client projects their active state and Stop generically.
+Compaction is first-class in persistence (its own table, id, events and state
+machine) but not in execution: it runs outside the `session_work_items` /
+`ActiveRun` pipeline, so an idle manual `/compact` leaves the snapshot `idle`,
+the Client offers no Stop, and there is no cancellation path. Tools share one
+execution lifecycle and the Client projects their active state generically.
 
-This plan defines one shared engine-level **operation** lifecycle that tools and
-compaction both realise: identity, active state, cancellation, terminal outcomes
-including a **cancelled** state, durable record, and client projection. Compaction
-does **not** become a model-invocable tool.
+This plan gives compaction the **same lifecycle rule** as tools across the
+owners that already exist: one active-state authority, one Stop entry point,
+common terminal outcomes including **cancelled**, and one Client reducer. It
+adds no parallel operation architecture, and compaction does **not** become a
+model-invocable tool.
 
-### Evidence from the design study (relative paths)
+### Evidence at the current head (repository-relative)
 
-- Manual admission sets only an in-memory barrier and awaits `runCompaction`; it
-  creates no work item or `ActiveRun` (`agent/lib/interfaces/runtime/session_compact_admission.dart:140-183`,
-  `agent/lib/interfaces/runtime/session_run_orchestrator.dart:600-612`).
-- The execution snapshot is computed from active/queued work items; with none it
-  is `idle` (`agent/lib/evolution/db/runtime/session_execution_state_coordinator.dart:1106-1161`).
-- The client derives active state and Stop from `SessionExecutionSnapshot`
-  (`client/lib/features/conversations/domain/models/session_execution_snapshot.dart:139-153`,
-  `client/lib/features/conversations/presentation/widgets/conversation_input/composer_send_stop_button.dart:96-107`).
-- Compaction has no cancellation command, no coordinator flag, and no cancelled
-  status or failure reason; only `started → completed | failed`
-  (`agent/lib/engine/compaction/compaction_enums.dart:11-56`,
-  `agent/lib/engine/runtime/compaction_coordinator.dart:218-230`).
-- Tools use `tool_use`/`tool_result` with run/turn/model-step/tool-call identity;
-  compaction uses separate `context_compaction.*` system events
-  (`agent/lib/interfaces/runtime/turn_event_publisher.dart:42-119`,
-  `agent/lib/interfaces/runtime/compaction_lifecycle_broadcaster.dart:15-72`).
-- Compaction-specific client handling today includes delayed/pending notices,
-  failure toasts, late-result settlement, a separate lifecycle enum and merge
-  rank, dedicated failure formatting, and toasts
-  (`client/lib/features/conversations/data/transport/conversation_commands.dart:399-437,813-866`,
-  `client/lib/features/conversations/presentation/widgets/conversation_input_panel.dart:370-427`,
-  `client/lib/features/conversations/domain/models/compaction_event_snapshot.dart:3-13,195-279`).
+- Manual admission checks an in-memory barrier, then awaits preparation and
+  `runCompaction`, creating no work item or `ActiveRun`
+  (`agent/lib/interfaces/runtime/session_compact_admission.dart:44-114,140-183`).
+- The snapshot is computed from work items only, and the Client derives Stop
+  from it (`agent/lib/evolution/db/runtime/session_execution_state_coordinator.dart:927-968`,
+  `client/lib/features/conversations/domain/models/session_execution_snapshot.dart:141-153`).
+- Compaction has no cancelled status, and its terminal writes are not Stop-aware
+  (`agent/lib/engine/compaction/compaction_enums.dart:11-19`,
+  `agent/lib/evolution/db/compaction_boundary_repository.dart:123-179,584-684`).
+- The Client still special-cases compaction: pending/late settlement and toasts
+  (`client/lib/features/conversations/data/transport/conversation_commands.dart:452-490,885-938`),
+  a separate lifecycle rank (`client/lib/features/conversations/domain/stores/conversation_state.dart:586-606`).
 
 ## 2. Locked decisions
 
@@ -73,82 +63,111 @@ The owner decided and locked the following; do not re-litigate them.
 5. **Queued messages are cancelled on Stop**, as they are today for a turn —
    compaction must not change that behaviour.
 
-## 3. Out of scope
+## 3. Closed by the coordinator 2026-12-22
+
+1. CRITIC.md findings **B1–B6** and **W1–W4** are accepted with their replacement
+   text; the Antigravity report is folded in where it agrees (its CHECK-rebuild
+   finding is B6, its old-Client parser finding is B4). Every cited line was
+   re-verified at head; corrected references live in the owning task file, and
+   real disagreements are recorded in the writer report.
+2. **Smaller design (W1).** One lifecycle rule across the existing owners,
+   without the operation envelope, identity DTO, repository adapters, owner
+   columns or a second enum. The owner's "one shared lifecycle" is met by
+   behaviour: the same active state, Stop, terminal outcomes and Client reducer
+   for tools and compaction.
+3. **Wire (B4 wins over the Antigravity finding 2).** A cancelled compaction
+   travels as the legacy `context_compaction.failed` event with the additive
+   `operation_status: cancelled`, so an old Client never shows an endless
+   spinner. No `context_compaction.cancelled` event type is added.
+4. **`sanad` CLI.** The compact command keeps telling its caller the final
+   outcome, read from the lifecycle event of the same compaction id. It stays
+   small because the CLI client already owns a broadcast event stream and a
+   bounded correlated settlement precedent (`_steerAckFor`): one helper and its
+   tests, not a new protocol.
+5. Decision 5 of the brief (fold the four task files into one) is **withdrawn**
+   by the owner. Plan 619 stays a plan with separate tasks, each branched from
+   and merged into the plan branch; `main` receives only the finished plan
+   branch. A second owner correction requires every task to weigh below 8, so
+   619b (admission, Stop, queue, snapshot, restart, wire form, CLI) is split
+   into 619b1 and 619b2.
+6. Every gate names its tests. The delivery gate (619d) runs every agent test
+   file and the Client suites once, in parallel groups.
+
+## 4. Shared lifecycle rule (summary)
+
+No new table, DTO, enum or event envelope; the lifecycle is a rule over existing
+owners. Tools keep their canonical messages/checkpoints and turn/run ownership;
+compaction keeps its row and gains one live in-memory owner reservation.
+`SessionExecutionSnapshot` stays the only active-state authority (active work
+item → active manual owner → queued → idle, `stopping` preserved until Stop
+settles). `SessionStopCoordinator.requestStop` stays the only Stop entry and
+invalidates the owning `RunCancellationScope` synchronously: a turn-owned
+compaction cancels the turn, a standalone one cancels itself, captured queued
+work is cancelled, later Sends survive and one FIFO drain follows.
+
+Terminal outcomes are `completed | failed | cancelled` on the existing
+`CompactionStatus` (tools keep `done | error | cancelled`); a cancelled
+compaction writes no summary, metrics, failure reason or projection bump and
+keeps the prior boundary. Existing event names stay: cancelled is
+`context_compaction.failed` with legacy `status: failed` plus
+`operation_status: cancelled`, the same `compaction_id`, in live events and
+history. The new Client normalizes it to cancelled before decoding, an old
+Client renders a terminal failed tile, and tool and compaction rows share one
+`CanonicalEvent`/`EventStatus` reducer while the compaction tile and the
+completed-only usage checkpoint stay.
+
+## 5. Out of scope
 
 - Model-invocable compaction or any change to the model tool catalog.
 - Compaction threshold, target-ratio, summary prompt, summarisation, or token
   estimation changes.
 - Unrelated tool behaviour, permission policy, or MCP/skill catalogs.
 - Redesigning compaction metrics, history projection, or atomic boundary
-  semantics beyond adding the cancelled terminal outcome.
+  semantics beyond the cancelled terminal.
+- In-place downgrade of an Agent binary after the schema accepts `cancelled`.
 
-## 4. Shared operation contract (summary)
+## 6. Task map
 
-- **Kind/origin:** `OperationKind { tool, compaction }`,
-  `OperationOrigin { modelToolCall, uiCommand, engineThreshold }`.
-- **State:** `running → completed | failed | cancelled`; no terminal regression;
-  same-status enrichment keeps identity.
-- **Identity:** stable `operationId`, `sessionId`, `kind`, `origin`, optional
-  run/turn/model-step/generation/work-item owner fields, optional tool-specific
-  (`toolCallId`, `toolName`) or compaction-specific (`compactionId`,
-  `compactionTrigger`) fields.
-- **Events:** engine-internal `OperationLifecycleEvent`; wire keeps existing names
-  (`tool_use`/`tool_result`, `context_compaction.started|completed|failed`) and adds
-  `context_compaction.cancelled`, plus an additive `operation` envelope.
-- **Durable record:** tool adapter over existing messages/checkpoints; compaction
-  extends `session_compaction_operations` with `cancelled` and owner columns.
-- **Active state:** `SessionExecutionSnapshot` gains optional operation identity;
-  precedence is active work item → active operation → queued → idle, recomputed
-  in the same transaction as operation claim/terminal transitions.
-- **Cancellation:** one engine runtime entry point invoked by
-  `SessionStopCoordinator.requestStop`; a live run's operation cancels the whole
-  turn, a standalone operation cancels itself with a terminal `cancelled` outcome.
+Each task is one write and review cycle on its own branch cut from the plan
+branch and merged back into it; its frontmatter carries size, weight, time,
+lines and rationale. Order: **619a → 619b1 → 619b2 → 619c → 619d**. 619b1 starts
+only after #63 and #212 have landed in the plan branch.
 
-## 5. Task map
+| Task | Scope |
+|---|---|
+| [619a](tasks/619a-engine-cancelled-terminal-scope-and-migration.md) | Engine and database: cancelled terminal, Stop fence, scope through every compaction path, CHECK-rebuild migration |
+| [619b1](tasks/619b1-session-admission-stop-queue-and-restart.md) | Session: admission reservation, Stop, queue capture, snapshot authority, restart sweep, controlled drain |
+| [619b2](tasks/619b2-wire-form-and-cli-settlement.md) | Wire form (contract owner): legacy failed projection + `operation_status`, history parity, CLI settlement |
+| [619c](tasks/619c-client-reducer-and-de-specialization.md) | Client (contract consumer): normalization, one reducer, remove toasts/notices/late settlement, kept tile |
+| [619d](tasks/619d-documentation-qa-and-live-acceptance.md) | Docs, QA runbook, full delivery gate, live acceptance on a Test Home before landing |
 
-| Task | Depends on | Role |
-|---|---|---|
-| [619a — engine operation contract, cancellation, schema](docs/plans/tasks/619a-engine-operation-contract-and-cancellation.md) | none | shared types, cancelled state, cancellation entry point, migration |
-| [619b — session active state, Stop, queue, protocol](docs/plans/tasks/619b-session-state-stop-queue-and-protocol.md) | 619a | **integration gate**: daemon active state/Stop/queue and wire cancelled event |
-| [619c — client de-specialization](docs/plans/tasks/619c-client-de-specialization.md) | 619b | delete compaction-specific client behaviour; shared lifecycle, Stop, kept tile |
-| [619d — documentation and live verification](docs/plans/tasks/619d-documentation-and-live-verification.md) | 619b, 619c | docs, QA runbook, daemon-backed E2E |
+**Contract ownership (D57):** 619b2 owns the wire form and publishes
+`agent/test/fixtures/compaction_wire_contract.json` from the real Agent
+producer; 619c decodes that fixture with the real Client mapper. Neither side
+hand-writes it.
 
-### Phase order and integration gate
+## 7. Verification approach
 
-- Order: **619a → 619b → 619c → 619d**.
-- **619b is the integration gate.** It must not merge before the protocol changes
-  (`context_compaction.cancelled` and the additive operation envelope with
-  backwards compatibility) are in place in the same task, and it must not leave
-  the client dependent on removed compaction-only responses. 619c must land with
-  or after 619b; a daemon-only cancellation that the client reports through old
-  toasts is not an acceptable merged state.
-- 619a introduces the shared contract additively so existing paths keep working
-  until 619b switches them.
+Per task: the owning analyzer plus the focused tests named in its gates, run
+through `sanad-dev test`. 619d runs the full delivery gate and then real-daemon
+live acceptance on a Test Home of the merged plan branch before it lands.
+Migration, protocol skew and the terminal race are tested at the owning
+boundary; the model tool list is asserted unchanged.
 
-## 6. Verification approach
-
-- Static analysis with FVM for `agent/` and `client/`; focused unit/widget tests
-  per task; full fast suite for the shared engine and protocol surfaces.
-- Real daemon-backed E2E in 619d for manual compaction active state and Stop,
-  automatic compaction Stop cancelling the turn, queued-message cancellation,
-  cancelled terminal tile, restart recovery, and schema migration.
-- Migration compatibility and old/new protocol skew are tested at the owning
-  boundary; the model tool list is asserted unchanged by the tool-schema surface.
-- No guarantee is claimed from code inspection alone; every acceptance item names
-  an observable, testable outcome.
-
-## 7. Acceptance criteria (global)
+## 8. Acceptance criteria (global)
 
 - [ ] During a manual compaction on an idle conversation the conversation shows
       active state and a Stop control.
-- [ ] A cancelled compaction is a distinct terminal outcome, leaving the previous
-      context intact.
+- [ ] A cancelled compaction is a distinct terminal outcome, leaves the previous
+      context intact, and never emits a second terminal.
 - [ ] Stop during an automatic compaction cancels the whole turn.
-- [ ] Queued messages are cancelled on Stop.
+- [ ] Queued messages captured by Stop are cancelled; later Sends survive.
 - [ ] No compaction-specific toasts or pending notices exist in the client.
 - [ ] The compaction tile keeps its current shape.
 - [ ] The model's tool list is unchanged.
+- [ ] An old Client renders a cancelled compaction as a terminal failed tile.
 
-## 8. Status
+## 9. Status
 
-Planning delivered by PR linked to issue #619. Implementation has not started.
+Planning delivered by PR linked to issue #619. Implementation has not started;
+619a is the first task.
