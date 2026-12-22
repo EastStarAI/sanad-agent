@@ -175,6 +175,28 @@ void main() {
     },
   };
 
+  /// The correlated refusal the daemon publishes when the replacement
+  /// settlement rolls back (a storage failure): a canonical `error` whose
+  /// payload names the refused send.
+  Map<String, dynamic> replacementRefusalEnvelope({String? requestId}) => {
+    'device_id': agent.id,
+    'hardware_id': agent.id,
+    'type': 'event',
+    'event': 'error',
+    'session_id': 'session-1',
+    if (requestId != null) 'request_id': requestId,
+    'event_id': 'evt-replacement-refusal-1',
+    'payload': {
+      'session_id': 'session-1',
+      if (requestId != null) 'request_id': requestId,
+      'code': 'replacement_refused',
+      'message':
+          'The parked request changed before the new message could be '
+          'accepted. Nothing was queued; resend the message.',
+      'is_fatal': false,
+    },
+  };
+
   test('a refusal the daemon attributes to this request releases the wait', () async {
     final pendingRequestId = await sendFirstMessage();
 
@@ -264,6 +286,44 @@ void main() {
       reason:
           'a turn that was already accepted can block while a newer send '
           'waits, so an unattributed notice proves nothing about this wait',
+    );
+  });
+
+  test('a canonical replacement refusal releases the wait it names', () async {
+    final pendingRequestId = await sendFirstMessage();
+
+    sessionCubit.handleGlobalSessionEventForTesting(
+      replacementRefusalEnvelope(requestId: pendingRequestId),
+    );
+    await settle();
+
+    final released = conversationCacheRepository.sessionDraft(
+      agent.id,
+      'session-1',
+    );
+    expect(
+      released?.pendingRequestId,
+      isNull,
+      reason:
+          'the replacement was refused, so no acceptance will ever arrive',
+    );
+    expect(released?.text, text);
+  });
+
+  test('a replacement refusal for another request never releases this wait', () async {
+    await sendFirstMessage();
+
+    sessionCubit.handleGlobalSessionEventForTesting(
+      replacementRefusalEnvelope(requestId: 'req-someone-else'),
+    );
+    await settle();
+
+    expect(
+      conversationCacheRepository
+          .sessionDraft(agent.id, 'session-1')
+          ?.pendingRequestId,
+      'fake-request-1',
+      reason: 'only the refused request may end its own acceptance wait',
     );
   });
 

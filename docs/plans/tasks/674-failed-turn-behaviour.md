@@ -368,6 +368,109 @@ to `gitlab`. Tick a gate only in the commit that closes it.
       analyzers in independent lanes, durations beside 238 in 17 s and 89 in
       61 s (recorded in G5 above).
 
+## Live-run defects (card 63 writer round)
+
+The live run on `fix/63-failed-turn-behaviour` found three defects. Each is
+recorded below with its cause and origin; A and C are fixed here, B is
+reported as a separate baseline Client defect.
+
+### A - a storage refusal leaves the composer waiting for acceptance forever
+
+- Cause: when the replacement settlement rolls back (for example a SQLite
+  storage failure), the daemon refuses the send with a canonical `error`
+  event, payload `code: replacement_refused` plus the send's `request_id`
+  (`agent/lib/interfaces/runtime/session_command_outcome_publisher.dart:116`
+  `steerRejected`, published from
+  `agent/lib/interfaces/runtime/session_send_admission_coordinator.dart:119`).
+  The Client routes only `final_answer` and `session.runtime_notice` to
+  `_releaseRefusedAcceptanceWait`
+  (`client/lib/features/conversations/presentation/bloc/session_cubit.dart:217`),
+  and that method only recognizes a refused `final_answer` or a `blocked`
+  notice (`:235-261`), so the canonical error is ignored. The wait itself is
+  `ConversationDraft.pendingRequestId`
+  (`client/lib/features/conversations/domain/models/conversation_draft.dart:23`),
+  restored into `isAwaitingMessageAcceptance` by
+  `_loadDraft` (`client/lib/features/conversations/presentation/widgets/conversation_input_panel.dart:570`),
+  which is why it survived the Client restart, the agent restart and the
+  session switch.
+- Origin: branch. The refusal is emitted by this branch's replacement path;
+  `main` has no replacement settlement and no refusal.
+- Fix: release the wait from the canonical error refusal, matched by request
+  id, and reconcile a restored pending acceptance against the daemon's runtime
+  state instead of trusting the persisted draft.
+
+### B - composer provider/model switch does not reach the next message while a notice is active
+
+- Cause: with a runtime notice active, `ConversationInputCubit.selectModel`
+  calls `setNextMessagePreferences`
+  (`client/lib/features/conversations/presentation/bloc/conversation_input_cubit.dart:829`),
+  which stages the route for display and returns without writing
+  `_nextMessageProviderByAgentId`/`_nextMessageModelByAgentId`
+  (`client/lib/features/conversations/presentation/bloc/session_messages_cubit.dart:1122`).
+  The send reads those maps through `_effectiveProviderFor` (`:1282`), so the
+  picked route never reaches the next work item.
+- Origin: baseline Client. The same code exists on `main`; the Agent's
+  replacement never reuses the failed owner's route - it builds the queued row
+  from the incoming request (`agent/lib/interfaces/runtime/session_queue_coordinator.dart:283`
+  `_workItemArguments` uses `request.effectiveProviderInstanceId`/`request.model`,
+  and `agent/lib/interfaces/runtime/session_turn_request_helpers.dart:18` builds
+  that request from the event payload). The named cause "the replacement takes
+  the failed request's route" is not present, so per the brief this is
+  reported, not fixed here.
+
+### C - notice card painted but absent from the driver tree
+
+- Cause: `Key('composer_focus_surface')` wraps the whole composer card
+  (`client/lib/features/conversations/presentation/widgets/conversation_input/composer_container.dart:239`),
+  including the runtime notice card
+  (`client/lib/features/conversations/presentation/widgets/conversation_input/conversation_input_composer.dart:101`).
+  The inspect_ui walker consolidates any keyed container and afterwards walks
+  only keyed descendants (`client/lib/driver/inspect_ui_extension.dart:225`,
+  `:292-308`). `RuntimeNoticeCard` and its `_ActionChip`/`OutlinedButton` rows
+  carry no keys, so neither the card nor Retry/Stop/Change Provider can appear
+  in the tree.
+- Origin: baseline. The walker rule and the unkeyed card both exist on `main`.
+- Fix: give the notice card and each action stable keys so the existing walker
+  surfaces them; no walker change.
+
+### Origin evidence (same test on branch and main)
+
+Each test was run in a temporary detached `main` worktree (`15ab09f4`) with the
+branch test file copied in, never a stash.
+
+- A `a canonical replacement refusal releases the wait it names`: fails on the
+  branch (red before the fix) and fails on `main`. The wait is never released
+  for this refusal on either side.
+- B `a model picked while a runtime notice is active reaches the next message`:
+  fails on the branch and fails on `main` (the origin test ran from a copy of
+  main's own test file plus only this case). The cause is therefore baseline
+  Client code, not the replacement route. The proof test was removed from the
+  branch afterwards because B is report-only and the suite must stay green.
+- C `every notice action is tappable through its stable key`: fails on `main`
+  (no stable keys) and passes on the branch.
+
+### Implementation and verification (writer round)
+
+- A live: the refusal release moved to
+  `client/lib/features/conversations/presentation/bloc/refused_acceptance_release.dart`
+  (`releaseRefusedAcceptanceWait`) and now also ends the wait for a canonical
+  `error` refusal that names the pending request.
+- A restart: `client/lib/features/conversations/presentation/bloc/restored_acceptance_reconciliation.dart`
+  owns `reconcileRestoredAcceptance`: after a restart a restored wait is
+  cleared by an accepted row, kept when the daemon still owns, queues, or holds
+  it as a pending steer, and released otherwise. `ConversationInputPanel`
+  subscribes to its own settled composer state, the only place that holds both
+  the persisted draft and the daemon projection.
+- C: stable keys on the notice card and each action; no walker change.
+- Both allowlisted cubits stayed inside the size ratchet without raising a
+  number: `session_cubit.dart` shrank from 1216 to 1169 lines and
+  `session_messages_cubit.dart` is unchanged at 1355; the panel is 987 lines
+  under the 1000 limit.
+- Verification durations: focused Client suites (refused release, restored
+  reconciliation, notice card, session cubit) 87 tests in 6.5 s; composer
+  widget suites 35 tests in 14.6 s; Client guards 24 tests in 4.3 s; Agent
+  guards 43 tests in 17.6 s; Client analyzer 4.5 s; Agent analyzer 10.6 s.
+
 ## Acceptance Criteria
 
 - [x] Given a terminal provider failure, when the turn ends, then the work item

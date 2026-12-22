@@ -167,6 +167,45 @@ void main() {
     },
   );
 
+  testWidgets('every notice action is tappable through its stable key', (
+    tester,
+  ) async {
+    var stops = 0;
+    var retries = 0;
+    var providerChanges = 0;
+    await tester.pumpWidget(
+      host(
+        const RuntimeNotice(
+          sessionId: 'session-1',
+          requestId: 'req-1',
+          status: 'blocked',
+          reason: 'auth',
+          title: 'Authentication failed',
+          actions: ['stop', 'change_provider', 'retry'],
+        ),
+        onStop: () => stops++,
+        onRetry: () => retries++,
+        onChangeProvider: () => providerChanges++,
+      ),
+    );
+    await tester.pump();
+
+    expect(find.byKey(const Key('runtime_notice_retry')), findsOneWidget);
+    expect(find.byKey(const Key('runtime_notice_stop')), findsOneWidget);
+    expect(
+      find.byKey(const Key('runtime_notice_change_provider')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.byKey(const Key('runtime_notice_retry')));
+    await tester.tap(find.byKey(const Key('runtime_notice_stop')));
+    await tester.tap(find.byKey(const Key('runtime_notice_change_provider')));
+
+    expect(retries, 1);
+    expect(stops, 1);
+    expect(providerChanges, 1);
+  });
+
   testWidgets('an ordinary retry wait keeps its continuing countdown', (
     tester,
   ) async {

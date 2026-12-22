@@ -14,6 +14,7 @@ import 'package:sanad_client/features/conversations/domain/models/device_convers
 import 'package:sanad_client/features/conversations/presentation/bloc/composer_slash_commands_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_state.dart';
+import 'package:sanad_client/features/conversations/presentation/bloc/restored_acceptance_reconciliation.dart';
 import 'package:sanad_client/features/conversations/presentation/controllers/slash_command_text_controller.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/compaction_failure_formatter.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/composer_input_router.dart';
@@ -89,6 +90,7 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
   /// second press cannot dispatch the same text twice.
   bool _awaitingDictation = false;
   StreamSubscription? _draftCleanupSubscription;
+  StreamSubscription<ConversationInputState>? _acceptanceReconciliationSubscription;
   bool _isSettingDraftText = false;
   bool _hasUnsavedDraftChanges = false;
   bool _isRestoringDraftContext = false;
@@ -147,6 +149,15 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
     if (_draftRepository == null) return;
     _loadDraft();
     _subscribeDraftCleanup();
+    unawaited(_acceptanceReconciliationSubscription?.cancel());
+    _acceptanceReconciliationSubscription =
+        subscribeToRestoredAcceptanceReconciliation(
+          states: _inputCubit.stream,
+          draftRepository: _draftRepository,
+          deviceId: () => _boundDeviceId,
+          sessionId: () => widget.sessionId,
+          messages: () => _inputCubit.messagesCubit.state.messages,
+        );
   }
 
   @override
@@ -157,6 +168,7 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
     }
     _chatController.removeListener(_handleComposerChanged);
     unawaited(_draftCleanupSubscription?.cancel());
+    unawaited(_acceptanceReconciliationSubscription?.cancel());
     _chatFocusNode.dispose();
     _chatController.dispose();
     unawaited(_slashCommandsCubit.close());
