@@ -87,3 +87,13 @@ A coordinator managing agent resources from the CLI can:
 ## Current status
 
 All gates complete (G0–G5); reviewed, repaired, and merged with `main` on `feat/session-show-resources`. Final focused run after the review repair: `session_command_test.dart` 137 passed, `local_gateway_cli_client_test.dart` + relay contract 70 passed, `provider_usage_service_test.dart` 21 passed, `sanad_bridge_provider_usage_test.dart` 11 passed; `fvm dart analyze` clean. File budget: 38 changed paths vs `file_budget: 30` (+8), recorded as a deviation rather than raising the budget.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---|---|---|---|
+| writer (G3-G5) | subq-savant-1.4-free | 21.4 | 0.6 | resources or environment | one turn lost its end to a database lock |
+| reviewer | deepseek-v4.1-flash | 10.0 | 0 | - | APPROVE with a `review:` repair |
+| writer (rework) | subq-savant-1.4-free | 11.1 | 0 | - | four review suggestions |
+
+Estimate vs actual: time - vs 42.5m for G3-G5 (G0-G2 of 12-19 not measured here); lines - vs 4970; weight - vs 5; review rounds 1
