@@ -912,8 +912,7 @@ Use the review skill.''');
       }
       watch.stop();
       final perTurnUs = watch.elapsedMicroseconds / turns;
-      // Helper-only microbenchmark (no turn, sink, or off baseline). Production
-      // turn overhead is measured by turn_stage_trace_overhead_test.dart.
+      // Helper-only microbenchmark (no turn, sink, or off baseline).
       expect(perTurnUs, lessThan(10000));
       print(
         'trace_helper_microbenchmark_us_per_long_list='
