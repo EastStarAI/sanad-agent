@@ -1,7 +1,7 @@
 ---
 title: "619b1: Session reservation-only admission chain, Stop, queue capture and snapshot authority"
 status: "planned"
-current_gate: "G3"
+current_gate: "G2b"
 remaining_estimate: "60%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
@@ -76,20 +76,25 @@ by the same Stop decision that captures queued work.
   transitions (never substitute the summary request id); a standalone summary
   wait must not park or wake a turn. Preserve its callback and Stop fence; add no
   second waiting/resuming transition.
-- **Standalone `/compact` wait banner (owner decision 7, 2026-12-22, card
-  226).** #212 removes this banner for now; this task restores it as
-  compaction-owned. While the reservation waits for the provider, publish the
-  existing `RuntimeNotice` (status `waiting`, actions `stop` and
-  `changeProvider`) attributed to the exact reservation: its compaction id is
-  the owner identity, never the summary attempt id and never a turn's request
-  id or run id. Stop goes through G4's Stop decision and cancels that
-  compaction. Change provider is accepted only when the arriving `request_id`
-  matches that notice: it rewrites the route and cancels only that compaction,
-  never resuming a turn and never touching another owner's notice. A
-  mismatched or stale request is refused with the notice, reservation and
-  route unchanged. An automatic compaction inside a turn keeps #212's parent
-  owner, so its wait is the turn's and the turn banner's Stop and Change
-  provider stay correct.
+- **Coordinator decisions after the G2 critic (2026-12-22).** G2 alone added 312
+  production lines against about 200 for the whole task. The guarantees stay;
+  the code shrinks in G2b before G3 starts:
+  1. Delete `manual_compaction_engine.dart`; its lookups return to
+     `session_compact_admission.dart`, where they were.
+  2. `ManualCompactionReservation` keeps the identity, the scope, `stopping`,
+     `settled`, `requestStop()` and `settle()`. The phase enum, `beginPreparing`,
+     the `settled` future nobody awaits and the test-only constructor go.
+  3. No `pinInput`/`isInputCurrent`: the prepared request already carries the
+     history revision and the activation transaction refuses a stale one
+     (`compaction_request_factory.dart:42,107`,
+     `compaction_boundary_repository.dart:164-172`). The claim rechecks the exact
+     owner only.
+  4. No `_ManualClaim` enum and no `_settle` wrapper.
+  5. Keep the second chain entry at claim, the early reply after the durable
+     claim (619b2 needs it) and the one release seam.
+  6. The provider-wait banner moved to 619b1w (its own write-and-review cycle).
+  Ceiling: G2 with G2b at most 90 net production lines, G3 and G4 together at
+  most 130. Going over is a stop-and-report, not a reason to continue.
 - Keep and regression-test existing tool terminalization and captured-queue
   policy; do not rebuild them.
 - Crash sweep and controlled drain are **619b1r**, not this task. No wire change
@@ -166,12 +171,15 @@ the expected reason before implementing.
       137 CLI tests (3.1s).
 - [x] **Commit:** `feat(619b1): reserve the manual owner without holding the chain`.
 
-### G3 — Snapshot authority and the transaction seam
+### G2b - Shrink the reservation
 
-> Stopped after G2: the remaining gates (G3 snapshot/provider-wait/Change
-> provider, G4 Stop capture and completion-first, G5 docs) clearly exceed the
-> task's 600-line/4h estimate, so the change is not grown further in this
-> session. The G3/G4 items below remain open.
+- [ ] Apply coordinator decisions 1 to 5. Behaviour and the five reservation
+      cases stay; tests that only covered a deleted seam go with it.
+- [ ] **Green:** the G2 files, the owning guards and the analyzer; record the net
+      production lines against the plan branch.
+- [ ] **Commit:** `refactor(619b1): shrink the manual reservation`.
+
+### G3 — Snapshot authority and the transaction seam
 
 - [ ] **Red:** extend
       `agent/test/evolution/session_execution_state_coordinator_test.dart`:
@@ -181,12 +189,7 @@ the expected reason before implementing.
       reservation is released without a second running projection; `stopping` is
       preserved until capture/cancellation settles; terminalization precedes the
       cancellation acknowledgement; a newer owner is neither cleared nor
-      drained; idle only when no later work exists. In
-      `agent/test/interfaces/compaction_queue_integration_test.dart`, add the
-      provider wait: a manual compaction during its provider wait publishes one
-      waiting notice owned by the reservation, the snapshot stays `running`
-      with `canStop`, no work item is parked or promoted, and the terminal
-      clears that notice. It fails because only work items are consulted.
+      drained; idle only when no later work exists. It fails because only work items are consulted.
 - [ ] **Implement:** one active-manual-owner lookup in the execution state
       coordinator (active work item → active manual owner → queued → idle),
       with the transaction seam above.
@@ -206,20 +209,13 @@ the expected reason before implementing.
       exists. Add a **completion-first** Stop through the real session path
       (not only the repository): the committed boundary stays, the containing
       turn and captured queue are still cancelled, and no second terminal is
-      emitted. Extend it with the wait: Stop settles that reservation cancelled
-      once and clears the notice; Change provider with the notice's request id
-      rewrites the route and cancels only that compaction; a mismatched or
-      stale request id is refused with notice, reservation and route unchanged;
-      in `agent/test/interfaces/sanad_bridge_provider_test.dart`, a turn-owned
-      notice still resumes the turn while the compaction-owned path never calls
-      that resume. They fail because the manual owner is not part of the
-      decision.
+      emitted. It fails because the manual owner is not part
+      of the decision.
 - [ ] **Implement:** route the manual owner through
       `SessionStopCoordinator.requestStop` (invalidate, capture and cancel,
       release the matching owner, drain once), with no second cancel API.
 - [ ] **Green:** both files pass, plus
-      `agent/test/interfaces/runtime/session_restart_checkpoint_test.dart` and
-      `agent/test/interfaces/sanad_bridge_provider_test.dart`.
+      `agent/test/interfaces/runtime/session_restart_checkpoint_test.dart`.
 - [ ] **Commit:** `feat(619b1): cancel the manual owner inside the Stop decision`.
 
 ### G5 — Documentation, verification, archive
@@ -246,9 +242,6 @@ the expected reason before implementing.
       captured queue.
 - [ ] Messages queued during compaction stay out of the frozen input; messages
       sent after Stop remain queued.
-- [ ] While a manual compaction waits for the provider, the existing banner is
-      live; Stop cancels it; Change provider with its owner cancels only it, and
-      a stale action is a no-op that touches no turn.
 - [ ] A second `/compact` during an active compaction creates no second row.
 - [ ] #63's parked replacement, queued claim retry and prepared terminals still
       behave, and #212's wait release still fences Stop.
