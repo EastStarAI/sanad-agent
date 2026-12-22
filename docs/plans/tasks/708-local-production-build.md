@@ -17,9 +17,9 @@ The owner's daily Sanad comes from a Developer ID-signed local production pair b
 
 ## Locked Decisions
 
-- **Decision D (card 282) is binding: build only.** `scripts/local_primary/build_macos.sh` (64 lines) builds; the coordinator performs the switch and the updates from the runbook in `docs/operations/release_and_signing.md` (18 lines). A maintenance window is accepted: an interruption may leave Sanad down or the files mixed, so verified backups and the recovery steps are the safety, not an atomic switch.
-- **The build is immutable and never replaced.** One directory per full SHA under `~/.sanad/local-build/<sha>/`; an existing complete SHA is refused, publishers are serialized by a lock directory, and the manifest (version, commit, sha256) is written last in a unique same-volume staging directory that is renamed into place.
-- **Full SHA, detached checkout, intended publisher.** `--commit` is a full 40-character SHA that resolves to itself, the checkout is detached at it, the identity must name a team, and the signed team is read from both the staged Agent and the copied app.
+- **Decision D (card 285) is binding: build only.** `scripts/local_primary/build_macos.sh` builds; the coordinator performs the switch and the updates from the runbook in `docs/operations/release_and_signing.md`. A maintenance window is accepted: an interruption may leave Sanad down or the files mixed, so verified backups and the recovery steps are the safety, not an atomic switch.
+- **The build is immutable and never replaced.** One directory per full SHA under `~/.sanad/local-build/<sha>/`; an existing SHA is refused, publishers are serialized by a lock directory, and the manifest (Agent version, commit, digest and Client version) is written last in a unique same-volume staging directory that is renamed into place. The detached checkout and intermediate outputs use `TMPDIR`; attended rollback backups live separately under `~/.sanad/local-build-backups/`.
+- **Full SHA, detached checkout, intended publisher.** `--commit` is a full 40-character SHA that resolves to itself, the checkout is detached at it, the expected Developer ID Application identity is required, and the expected team is verified on both staged artifacts.
 - **The build reuses the production Client build** (`client/release/macos/build_macos_dmg.sh`) with no skip or config override, sets the three Sparkle automatic keys false, re-signs with `Release.entitlements`, deep-strict verifies the copied app, and checks the embedded Agent version, commit and digest.
 - **Failures leave only disposable staging.** A failed build touches neither an existing build nor the running pair.
 - **There is no install path in code.** No Home/port/app overrides, PID/HTTP/client helpers, swap, recovery, activation or pruning, and no automated cleanup of backups or builds.
@@ -39,7 +39,7 @@ The owner's daily Sanad comes from a Developer ID-signed local production pair b
 - [x] `scripts/local_primary/build_macos.sh` takes a full SHA and an identity, refuses a branch or short name, and stops on a missing or team-less identity.
 - [x] It builds the Agent and the Client in a detached worktree, signs both, verifies the team, and writes the manifest last.
 - [x] It refuses an existing complete SHA and publishes from a locked staging directory; the stub check proves a bad signature publishes nothing and an existing build is preserved.
-- [ ] The real Client build needs the owner's identity: the reused script verifies team `UC2824B99G`, which an ad-hoc identity cannot pass.
+- [ ] The real Client build needs the owner's identity and a decision on stock Bash compatibility: `client/release/macos/build_macos_dmg.sh` expands an empty `KEYCHAIN_FLAGS` array under `set -u` on Bash 3.2.
 
 ### G2 - Runbook (coordinator)
 
