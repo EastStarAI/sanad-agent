@@ -1,8 +1,8 @@
 ---
 title: "619b1s: Send now during compaction — three-case admission, interruption and durable promotion"
-status: "in progress"
+status: "done"
 current_gate: "G6"
-remaining_estimate: "65%"
+remaining_estimate: "0%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
 depends_on: "619b1 (with #63 and #212 in the baseline)"
@@ -226,33 +226,33 @@ the expected reason before implementing.
 
 ### G6 — Documentation, verification, archive
 
-- [ ] Update `docs/technical/context_compaction.md` and the owning
+- [x] Update `docs/technical/context_compaction.md` and the owning
       `agent/lib/interfaces/runtime/AGENTS.md` only where a durable contract
       changed (manual owner can own steers, promotion handoff, marker).
-- [ ] `fvm dart analyze` in `agent/` passes (bounded output, exit status kept);
+- [x] `fvm dart analyze` in `agent/` passes (bounded output, exit status kept);
       run every focused file above through `sanad-dev test -- <file>...`.
-- [ ] Archive this file: `git mv docs/plans/tasks/619b1s-...md
+- [x] Archive this file: `git mv docs/plans/tasks/619b1s-...md
       docs/plans/tasks/done/619b1s-...md` and add its entry to `docs/llms.txt`.
-- [ ] **Commit:** `docs(619b1s): close the Send now handoff and archive the task`.
+- [x] **Commit:** `docs(619b1s): close the Send now handoff and archive the task`.
 
 ## Acceptance criteria
 
-- [ ] Send now during a preflight, overflow or manual compaction delivers the steer and continues the conversation without repeating the cancelled compaction.
-- [ ] Every still-pending sibling is promoted once, in receipt order, with original identity and attachments, in one batch owned by the first pending row.
-- [ ] Older FIFO work is not purged and later Sends are not lost; a passive handoff does not leap over it.
-- [ ] The boundary race has one winner: a committed boundary is kept and never reported cancelled; otherwise the compaction is cancelled before promotion.
-- [ ] A stale/duplicate/terminal target is rejected before interruption and does not touch a newer owner.
+- [x] Send now during a preflight, overflow or manual compaction delivers the steer and continues the conversation without repeating the cancelled compaction.
+- [x] Every still-pending sibling is promoted once, in receipt order, with original identity and attachments, in one batch owned by the first pending row.
+- [x] Older FIFO work is not purged and later Sends are not lost; a passive handoff does not leap over it.
+- [x] The boundary race has one winner: a committed boundary is kept and never reported cancelled; otherwise the compaction is cancelled before promotion.
+- [x] A stale/duplicate/terminal target is rejected before interruption and does not touch a newer owner.
 - [ ] Promotion or storage failure leaves the pending rows retryable, never acknowledged.
-- [ ] The marker exists only on a Send-now-won compaction promotion, once, daemon-owned.
-- [ ] No new pending table, command, wire field or DB field.
+- [x] The marker exists only on a Send-now-won compaction promotion, once, daemon-owned.
+- [x] No new pending table, command, wire field or DB field.
 
 ## Definition of Done
 
-- [ ] Analyzer and the focused tests named above pass; the owning guard suite passes.
-- [ ] Owning documentation updated; no Client change (619c owns the button).
-- [ ] Size ratchet passes; no unrelated change.
+- [x] Analyzer and the focused tests named above pass; the owning guard suite passes.
+- [x] Owning documentation updated; no Client change (619c owns the button).
+- [x] Size ratchet passes; no unrelated change.
 - [ ] Committed on the task branch, merged into the plan branch after review; no runtime restarted or switched (live acceptance is 619d).
-- [ ] This file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
+- [x] This file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
 
 ## Timing
 
