@@ -90,6 +90,7 @@ Evidence: agent 76 files 1156 passed (72.1 s); client 9 files 390 passed
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---:|---:|---|---|
+|---|---|---:|---:|---|---|
+| writer | unknown | 0.0 | 1.8 | seat wait | route unknown |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 60m vs - wall; lines 60 vs 202; weight 2 vs -; review rounds 0
