@@ -30,6 +30,7 @@ void main() {
   late Directory tempDir;
   late List<LogRecord> records;
   late Map<String, String> tokenBody;
+  late bool issueRefreshToken;
 
   setUp(() async {
     getIt.allowReassignment = true;
@@ -39,6 +40,7 @@ void main() {
     getIt.registerSingleton<AuthManager>(AuthManager());
     getIt.registerSingleton<SessionManager>(SessionManager());
     tokenBody = <String, String>{};
+    issueRefreshToken = true;
     records = <LogRecord>[];
     Logger.root.level = Level.ALL;
     Logger.root.onRecord.listen(records.add);
@@ -80,7 +82,8 @@ void main() {
           return http.Response(
             jsonEncode({
               'access_token': 'access-token-value',
-              'refresh_token': 'refresh-token-value',
+              if (issueRefreshToken)
+                'refresh_token': 'refresh-token-value',
               'expires_in': 3600,
               'scope': 'https://www.googleapis.com/auth/drive.file',
             }),
@@ -342,6 +345,75 @@ void main() {
         store.resolveOAuthRefreshToken(saved),
         'refresh-token-value',
       );
+    },
+  );
+
+  test(
+    'a completion is bound to the approved flow resource and replaces the '
+    'token set',
+    () async {
+      registerRuntime();
+      final store = SanadSettingsStore(homeDirectoryPath: tempDir.path);
+      Future<McpServerConfig> stored() async =>
+          (await store.readUserMcpServers()).single;
+
+      Future<({String flowId, Map<String, dynamic> config})> signIn() async {
+        final connected = await send(CanonicalEventTypes.connectConnector, {
+          'entry_id': 'googledrive',
+          'scope': 'global',
+          'client_id': 'client-1',
+          'client_secret': secret,
+        });
+        final started = oauthOf(connected);
+        await approve(started);
+        return (
+          flowId: started['flow_id'] as String,
+          config: connected['payload']['config'] as Map<String, dynamic>,
+        );
+      }
+
+      Future<Map<String, dynamic>> complete(
+        String flowId,
+        Map<String, dynamic> config,
+      ) => send(CanonicalEventTypes.completeMcpOAuth, {
+        'flow_id': flowId,
+        'scope': 'global',
+        'config': {...config, 'name': 'googledrive'},
+      });
+
+      final first = await signIn();
+      final approvedUrl = McpServerConfig.fromJson(first.config).serverUrl;
+      expect(approvedUrl, 'https://drivemcp.googleapis.com/mcp/v1');
+
+      // The parsed address wins over the raw alias: `serverUrl` names another
+      // server, so the approved grant is refused and nothing is written.
+      final refused = await complete(first.flowId, {
+        ...first.config,
+        'serverUrl': 'https://other.example/mcp',
+        'url': approvedUrl,
+      });
+      expect(refused['event'], 'error');
+      expect(File('${tempDir.path}/mcp_config.json').existsSync(), isFalse);
+
+      // The flow's own address is what the saved binding records.
+      final second = await signIn();
+      final completed = await complete(second.flowId, second.config);
+      expect(completed['event'], CanonicalEventTypes.mcpOAuthCompleted);
+      var saved = await stored();
+      expect(saved.oauthResourceUrl, approvedUrl);
+      expect(saved.oauthRefreshTokenRef, isNotNull);
+      expect(saved.tokenExpiry, isNotNull);
+
+      // A fresh completion that returns no refresh token clears the old one
+      // instead of inheriting it.
+      issueRefreshToken = false;
+      final third = await signIn();
+      final replaced = await complete(third.flowId, third.config);
+      expect(replaced['event'], CanonicalEventTypes.mcpOAuthCompleted);
+      saved = await stored();
+      expect(saved.oauthResourceUrl, approvedUrl);
+      expect(saved.oauthAccessTokenRef, isNotNull);
+      expect(saved.oauthRefreshTokenRef, isNull);
     },
   );
 

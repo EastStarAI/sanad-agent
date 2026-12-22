@@ -147,32 +147,39 @@ class McpServerConfig {
 
   McpTransportType get detectedTransport => transport;
   bool get hasConfiguredBearer => bearerTokenRef != null;
-  bool get hasConfiguredOAuth =>
-      oauthAccessTokenRef != null || oauthRefreshTokenRef != null;
 
-  /// Whether the saved sign-in was given for this connector's current address.
+  /// Whether a usable OAuth sign-in is stored: credentials bound to this
+  /// connector's current address.
+  bool get hasConfiguredOAuth =>
+      (oauthAccessTokenRef != null || oauthRefreshTokenRef != null) &&
+      oauthSignInMatchesServer;
+
+  /// Whether the saved sign-in was given for this connector's exact address.
   ///
-  /// A completed sign-in records its resource address; when that record is
-  /// missing (an older document) the saved authorization endpoints are the
-  /// evidence: an endpoint on the server's own host is the server's, so a
-  /// different scheme, host, or port is a different server. An endpoint on
-  /// another host is an external authorization server and does not tie the
-  /// token to this address.
-  bool get oauthSignInMatchesServer {
-    final server = Uri.tryParse(serverUrl);
-    if (server == null || !server.hasAuthority) return true;
-    final recorded = Uri.tryParse(oauthResourceUrl ?? '');
-    if (recorded != null && recorded.hasAuthority) {
-      return _sameOrigin(recorded, server);
+  /// The grant records the resource URI it was approved for, and the whole URI
+  /// is the identity: MCP Authorization 2025-11-25 and RFC 8707 name the
+  /// resource, not the issuer, so scheme, host, port, path, and query all
+  /// count. A missing, invalid, or different binding means not signed in: no
+  /// token is attached, no refresh is attempted, and no address is backfilled
+  /// or purged - the user signs in again.
+  bool get oauthSignInMatchesServer =>
+      oauthResourceUrl != null && sameOAuthResource(oauthResourceUrl!, serverUrl);
+
+  /// Whether [a] and [b] name the same exact OAuth resource address.
+  static bool sameOAuthResource(String a, String b) {
+    final first = Uri.tryParse(a);
+    final second = Uri.tryParse(b);
+    if (first == null || second == null) return false;
+    if (!_isResourceAddress(first) || !_isResourceAddress(second)) {
+      return false;
     }
-    final endpoint = Uri.tryParse(oauthTokenUrl ?? oauthAuthUrl ?? '');
-    if (endpoint == null || !endpoint.hasAuthority) return true;
-    if (endpoint.host != server.host) return true;
-    return _sameOrigin(endpoint, server);
+    return first.toString() == second.toString();
   }
 
-  static bool _sameOrigin(Uri a, Uri b) =>
-      a.scheme == b.scheme && a.host == b.host && a.port == b.port;
+  static bool _isResourceAddress(Uri value) =>
+      (value.scheme == 'http' || value.scheme == 'https') &&
+      value.host.isNotEmpty &&
+      !value.hasFragment;
 
   Map<String, dynamic> toConfigJson() {
     final json = <String, dynamic>{
@@ -350,6 +357,8 @@ class McpServerConfig {
     bool? oauthResourceIndicatorsSupported,
     DateTime? tokenExpiry,
     bool clearOAuthCredentials = false,
+    bool clearOAuthRefreshToken = false,
+    bool clearOAuthClientSecret = false,
   }) => McpServerConfig(
     id: id,
     name: name ?? this.name,
@@ -375,7 +384,7 @@ class McpServerConfig {
         ? null
         : bearerTokenRef ?? this.bearerTokenRef,
     oauthClientId: oauthClientId ?? this.oauthClientId,
-    oauthClientSecretRef: clearOAuthCredentials
+    oauthClientSecretRef: clearOAuthCredentials || clearOAuthClientSecret
         ? null
         : oauthClientSecretRef ?? this.oauthClientSecretRef,
     oauthAuthUrl: oauthAuthUrl ?? this.oauthAuthUrl,
@@ -387,7 +396,7 @@ class McpServerConfig {
     oauthAccessTokenRef: clearOAuthCredentials
         ? null
         : oauthAccessTokenRef ?? this.oauthAccessTokenRef,
-    oauthRefreshTokenRef: clearOAuthCredentials
+    oauthRefreshTokenRef: clearOAuthCredentials || clearOAuthRefreshToken
         ? null
         : oauthRefreshTokenRef ?? this.oauthRefreshTokenRef,
     oauthGrantedScopes: clearOAuthCredentials

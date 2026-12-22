@@ -259,6 +259,30 @@ mask. Neither a shared pattern set nor another pass order is acceptable.
       short localized message (English and Arabic), never the raw error chain.
 - [ ] Focused tests, both analyzers, durations; merge main only if it moved;
       local commits, no push, no runtime.
+- [x] Final critic, redactor: the quoted arm stops at a quote only when it opens
+      the next JSON member (`(?!\s*,\s*"(?:[^"\\]|\\.)*"\s*:)[^"]*`); the bare arm
+      is unchanged, and the accepted compact-spelling limit is recorded as a
+      shortcut comment rather than pretending to be a general JSON lexer.
+- [x] Final critic, OAuth resource: the parsed absolute HTTP(S) URI with a host
+      and no fragment, serialized as `Uri.toString()`; no origin, slash, or query
+      fallback.
+- [x] Final critic, completion: the flow's resource is carried on the grant and
+      compared with the parsed server address (`serverUrl`/`url` precedence); a
+      mismatch or non-OAuth config is rejected before any save or vault write,
+      and only the approved value is persisted as `oauth.resourceUrl` with the
+      fresh token set - no inherited references or expiry.
+- [x] Final critic, Save and Test: both draft spellings (`oauthResourceUrl` and
+      `oauth.resourceUrl`) are stripped before parsing; same-identity saves and
+      probes keep the stored binding with its references, a changed identity
+      keeps neither, and a draft cannot inject the binding.
+- [x] Final critic, use: one exact-URI predicate gates configured status, token
+      attach, and refresh; `_sameOrigin` and the issuer/token heuristic are
+      deleted. A missing, invalid, or mismatched binding is
+      `authorization_required` with no attach, refresh, backfill, or purge, and
+      refresh repeats the stored URI when indicators are enabled.
+- [x] Final critic, evidence: five named red tests (redactor table, connector
+      completion, save inheritance, attach predicate, refresh); focused suites
+      and both analyzers green with durations; local commit only.
 
 ## Timing
 

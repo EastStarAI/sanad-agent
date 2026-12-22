@@ -35,6 +35,7 @@ class McpOAuthGrant {
     this.clientSecret,
     required this.authorizationUrl,
     required this.tokenUrl,
+    this.resource,
     this.authMethod = McpOAuthTokenEndpointAuthMethod.none,
     this.resourceIndicatorsSupported = false,
     this.scopes = const <String>[],
@@ -47,6 +48,13 @@ class McpOAuthGrant {
   final String? clientSecret;
   final String authorizationUrl;
   final String tokenUrl;
+
+  /// The exact resource address this grant was approved for, as a URI string.
+  ///
+  /// MCP Authorization and RFC 8707 name the resource, not the issuer, so the
+  /// whole URI (scheme, host, port, path, query) is the identity of the grant.
+  /// Null only when an older flow carried none.
+  final String? resource;
 
   /// How this client authenticates to the token endpoint.
   ///
@@ -118,7 +126,9 @@ class McpOAuthService {
     }
     final resource = Uri.tryParse(config.serverUrl);
     if (resource == null ||
-        (resource.scheme != 'http' && resource.scheme != 'https')) {
+        (resource.scheme != 'http' && resource.scheme != 'https') ||
+        resource.host.isEmpty ||
+        resource.hasFragment) {
       throw const FormatException(
         'OAuth requires a valid HTTP or HTTPS server URL.',
       );
@@ -304,8 +314,11 @@ class McpOAuthService {
           'refresh_token': refreshToken,
           // The stored decision from the flow that obtained this grant: a
           // provider that never accepted the indicator keeps not seeing it.
-          if (config.oauthResourceIndicatorsSupported)
-            'resource': config.serverUrl,
+          // The exact approved resource is repeated, not the current server
+          // address, so a moved connector never renews against a new one.
+          if (config.oauthResourceIndicatorsSupported &&
+              config.oauthResourceUrl != null)
+            'resource': config.oauthResourceUrl!,
         },
     ).timeout(const Duration(seconds: 20));
     if (response.statusCode < 200 || response.statusCode >= 300) {
@@ -334,6 +347,7 @@ class McpOAuthService {
       clientSecret: clientSecret,
       authorizationUrl: config.oauthAuthUrl ?? '',
       tokenUrl: tokenEndpoint.toString(),
+      resource: config.oauthResourceUrl,
       authMethod: authMethod,
       resourceIndicatorsSupported: config.oauthResourceIndicatorsSupported,
       scopes: McpOAuthScopes.normalize(
@@ -458,6 +472,7 @@ class McpOAuthService {
       authMethod: flow.authMethod,
       authorizationUrl: flow.authorizationEndpoint.toString(),
       tokenUrl: flow.tokenEndpoint.toString(),
+      resource: flow.resource.toString(),
       resourceIndicatorsSupported: flow.resourceIndicatorsSupported,
       scopes: McpOAuthScopes.normalize(
         json['scope']?.toString().split(' ') ?? const <String>[],

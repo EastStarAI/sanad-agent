@@ -228,50 +228,135 @@ void main() {
         oauthAccessTokenRef: ref,
       );
 
-      // The sign-in's own address: the token is attached.
+      // The recorded resource is the whole identity: the exact address
+      // attaches, even beside an external authorization server.
       expect(
         settings.resolveHeaders(
           signedIn(
             'http://127.0.0.1:59080/mcp',
             tokenUrl: 'http://127.0.0.1:59080/token',
+            resourceUrl: 'http://127.0.0.1:59080/mcp',
           ),
         )['Authorization'],
         'Bearer oauth-access',
       );
-      // The server moved to another port; the saved sign-in was given for the
-      // old address, so the token is not sent to the new one.
-      expect(
-        settings.resolveHeaders(
-          signedIn(
-            'http://127.0.0.1:59082/mcp',
-            tokenUrl: 'http://127.0.0.1:59080/token',
-          ),
-        )['Authorization'],
-        isNull,
-      );
-      // An external authorization server does not tie the token to this host.
       expect(
         settings.resolveHeaders(
           signedIn(
             'https://drivemcp.googleapis.com/mcp/v1',
             tokenUrl: 'https://oauth2.googleapis.com/token',
+            resourceUrl: 'https://drivemcp.googleapis.com/mcp/v1',
           ),
         )['Authorization'],
         'Bearer oauth-access',
       );
-      // A recorded resource address is authoritative over the endpoints.
-      expect(
-        settings.resolveHeaders(
-          signedIn(
-            'https://one.test/mcp',
-            tokenUrl: 'https://auth.test/token',
-            resourceUrl: 'https://two.test/mcp',
-          ),
-        )['Authorization'],
-        isNull,
-      );
+      // Another port, or the same origin with another path or query: the saved
+      // sign-in was given for the old address.
+      for (final moved in [
+        'http://127.0.0.1:59082/mcp',
+        'http://127.0.0.1:59080/mcp-v2',
+        'http://127.0.0.1:59080/mcp?x=1',
+      ]) {
+        expect(
+          settings.resolveHeaders(
+            signedIn(
+              moved,
+              tokenUrl: 'http://127.0.0.1:59080/token',
+              resourceUrl: 'http://127.0.0.1:59080/mcp',
+            ),
+          )['Authorization'],
+          isNull,
+          reason: moved,
+        );
+      }
+      // Unbound entries - including one whose issuer is external - are not
+      // signed in, and nothing is backfilled from the endpoints.
+      for (final legacy in [
+        signedIn(
+          'http://127.0.0.1:59082/mcp',
+          tokenUrl: 'http://127.0.0.1:59080/token',
+        ),
+        signedIn(
+          'https://drivemcp.googleapis.com/mcp/v1',
+          tokenUrl: 'https://oauth2.googleapis.com/token',
+        ),
+      ]) {
+        expect(settings.resolveHeaders(legacy)['Authorization'], isNull);
+        expect(legacy.oauthResourceUrl, isNull);
+      }
     },
   );
+
+  test('a save keeps the stored sign-in binding only across one identity', () async {
+    final runtime = LocalWorkspaceRuntimeService(
+      sanadHomePath: home.path,
+      mcpRuntimeManager: _CapturingMcpRuntimeManager(),
+    );
+    final secrets = McpSecretStore(homeDirectoryPath: home.path);
+    final accessRef = await secrets.put('access');
+    final refreshRef = await secrets.put('refresh');
+    const address = 'https://one.test/mcp';
+    // A document edited by hand or by an older build: the binding is stored
+    // beside its references.
+    await File('${home.path}/mcp_config.json').writeAsString(
+      jsonEncode({
+        'mcpServers': {
+          'bound': {
+            'url': address,
+            'authType': 'oauth',
+            'oauth': {
+              'clientId': 'client-1',
+              'tokenUrl': 'https://auth.test/token',
+              'resourceUrl': address,
+              'accessTokenRef': accessRef,
+              'refreshTokenRef': refreshRef,
+            },
+          },
+        },
+      }),
+    );
+    McpServerConfig stored() => McpServerConfig.fromJson(
+      ((jsonDecode(File('${home.path}/mcp_config.json').readAsStringSync())
+                  as Map)['mcpServers']
+              as Map)['bound']
+          as Map<String, dynamic>,
+    );
+
+    // The draft omits the binding: the stored one and its references stay.
+    await runtime.saveMcpServer(
+      scope: 'global',
+      config: {'name': 'bound', 'url': address, 'authType': 'oauth'},
+    );
+    expect(stored().oauthResourceUrl, address);
+    expect(stored().oauthAccessTokenRef, accessRef);
+    expect(stored().oauthRefreshTokenRef, refreshRef);
+
+    // The draft submits another binding: it is daemon-owned and ignored.
+    await runtime.saveMcpServer(
+      scope: 'global',
+      config: {
+        'name': 'bound',
+        'url': address,
+        'authType': 'oauth',
+        'oauth': {'resourceUrl': 'https://other.test/mcp'},
+      },
+    );
+    expect(stored().oauthResourceUrl, address);
+    expect(stored().oauthAccessTokenRef, accessRef);
+
+    // Another address is another connector: neither is inherited.
+    await runtime.saveMcpServer(
+      scope: 'global',
+      config: {
+        'name': 'bound',
+        'url': 'https://two.test/mcp',
+        'authType': 'oauth',
+      },
+    );
+    expect(stored().oauthResourceUrl, isNull);
+    expect(stored().oauthAccessTokenRef, isNull);
+    expect(stored().oauthRefreshTokenRef, isNull);
+  });
 
   test('draft inspection keeps entered credentials transient', () async {
     final manager = _CapturingMcpRuntimeManager();
@@ -321,6 +406,7 @@ void main() {
             'oauth': {
               'clientId': 'client-74',
               'tokenUrl': 'https://auth.example/token',
+              'resourceUrl': 'https://example.test/mcp',
               'accessTokenRef': accessRef,
             },
           },
@@ -349,6 +435,18 @@ void main() {
       },
     );
     expect(manager.headers?['Authorization'], 'Bearer stored-access');
+
+    // Same origin is not the same connector: the stored address is exact.
+    await runtime.inspectMcpDraft(
+      serverName: 'oauth74',
+      scope: 'global',
+      draftConfig: {
+        'url': 'https://example.test/other',
+        'transport': 'streamableHttp',
+        'authType': 'oauth',
+      },
+    );
+    expect(manager.headers?['Authorization'], isNull);
   });
 
   test('Test Connection refuses a pasted vault reference on an existing and '

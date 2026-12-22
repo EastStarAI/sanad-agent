@@ -228,11 +228,13 @@ class WorkspaceMcpCoordinator {
     required String scope,
     String? workspaceId,
     required Map<String, dynamic> config,
+    String? approvedOAuthResourceUrl,
   }) => _serializeMcpMutation(
     () => _saveMcpServerUnlocked(
       scope: scope,
       workspaceId: workspaceId,
       config: config,
+      approvedOAuthResourceUrl: approvedOAuthResourceUrl,
     ),
   );
 
@@ -240,6 +242,7 @@ class WorkspaceMcpCoordinator {
     required String scope,
     String? workspaceId,
     required Map<String, dynamic> config,
+    String? approvedOAuthResourceUrl,
   }) async {
     final settingsStore = SanadSettingsStore(homeDirectoryPath: _sanadHome);
     final normalizedScope = _normalizeMcpScope(scope);
@@ -256,6 +259,7 @@ class WorkspaceMcpCoordinator {
         .parseMcpServersDocument(currentDocument)
         .toList(growable: true);
     final normalizedConfig = Map<String, dynamic>.from(config);
+    _stripOAuthResourceBinding(normalizedConfig);
     final secretMutations = Map<String, dynamic>.from(
       normalizedConfig.remove('_secretMutations') as Map? ?? const {},
     );
@@ -269,6 +273,11 @@ class WorkspaceMcpCoordinator {
     final existing = existingIndex >= 0 ? servers[existingIndex] : null;
     if (existing != null) {
       server = _boundToStored(existing, server, normalizedConfig);
+    }
+    // Only a completed flow names a binding, and it is applied after the
+    // identity binding so a fresh grant always belongs to the new address.
+    if (approvedOAuthResourceUrl != null) {
+      server = server.copyWith(oauthResourceUrl: approvedOAuthResourceUrl);
     }
     final replacedRefs = existing == null
         ? const <String>{}
@@ -541,17 +550,22 @@ class WorkspaceMcpCoordinator {
   }) async {
     final grant = _mcpOAuthService.consumeApproved(flowId);
     final normalized = Map<String, dynamic>.from(config);
-    // The resource this sign-in is for travels with the grant: the token is
-    // attached later only while the server still has that address.
-    final resourceUrl =
-        normalized['url']?.toString() ?? normalized['serverUrl']?.toString();
+    final draft = McpServerConfig.fromJson(normalized);
+    // The approved flow names the exact resource it signed in for; a draft for
+    // another address (or another kind of sign-in) never receives its grant,
+    // before any save or vault write.
+    if (draft.authType != McpAuthType.oauth ||
+        grant.resource == null ||
+        !McpServerConfig.sameOAuthResource(grant.resource!, draft.serverUrl)) {
+      throw const FormatException(
+        'The approved sign-in does not belong to this server address.',
+      );
+    }
     normalized['oauth'] = {
       ...Map<String, dynamic>.from(normalized['oauth'] as Map? ?? const {}),
       'clientId': grant.clientId,
       'authorizationUrl': grant.authorizationUrl,
       'tokenUrl': grant.tokenUrl,
-      if (resourceUrl != null && resourceUrl.trim().isNotEmpty)
-        'resourceUrl': resourceUrl.trim(),
       // The scopes the provider reported granting travel as non-secret
       // metadata, so the surface can show what was actually approved. The key
       // is always written, because an empty list means the provider reported
@@ -565,11 +579,14 @@ class WorkspaceMcpCoordinator {
       // The authentication method the grant used travels as non-secret flow
       // metadata so a refresh sends a confidential secret the same way.
       'tokenEndpointAuthMethod': grant.authMethod.wireName,
-      if (grant.expiresIn != null)
-        'tokenExpiry': DateTime.now()
-            .add(Duration(seconds: grant.expiresIn!))
-            .toUtc()
-            .toIso8601String(),
+      // Always stated: a grant that returned no expiry must not inherit the
+      // previous one.
+      'tokenExpiry': grant.expiresIn == null
+          ? null
+          : DateTime.now()
+                .add(Duration(seconds: grant.expiresIn!))
+                .toUtc()
+                .toIso8601String(),
     };
     normalized['_secretMutations'] = {
       'oauth': {
@@ -577,11 +594,15 @@ class WorkspaceMcpCoordinator {
         if (grant.refreshToken != null) 'refresh_token': grant.refreshToken,
         if (grant.clientSecret != null) 'client_secret': grant.clientSecret,
       },
+      // A fresh grant replaces the old token set; whatever it omits is gone.
+      if (grant.refreshToken == null) 'reset_refresh_token': true,
+      if (grant.clientSecret == null) 'reset_client_secret': true,
     };
     return saveMcpServer(
       scope: scope,
       workspaceId: workspaceId,
       config: normalized,
+      approvedOAuthResourceUrl: grant.resource,
     );
   }
 
@@ -666,12 +687,14 @@ class WorkspaceMcpCoordinator {
     Map<String, String>? transientEnvironment;
     if (draftConfig != null) {
       _validateProtocolEra(draftConfig);
-      server = McpServerConfig.fromJson({'name': serverName, ...draftConfig});
+      final draft = Map<String, dynamic>.from(draftConfig);
+      _stripOAuthResourceBinding(draft);
+      server = McpServerConfig.fromJson({'name': serverName, ...draft});
       _requireNoSecretRefs(server);
       if (existing != null) {
         server = _boundToStored(existing, server, {
           'name': serverName,
-          ...draftConfig,
+          ...draft,
         });
       }
       final transientBearer = secretMutations['bearer_token'];
@@ -756,8 +779,20 @@ class WorkspaceMcpCoordinator {
     return server;
   }
 
-  /// Whether [draft] still names the connector stored as [stored].
+  /// Removes both draft spellings of the sign-in's resource binding.
   ///
+  /// The binding is daemon-owned: only a completed flow writes it (as
+  /// `approvedOAuthResourceUrl`), so a save or a probe never accepts one from
+  /// the draft, and the stored value survives an ordinary same-identity save.
+  static void _stripOAuthResourceBinding(Map<String, dynamic> json) {
+    json.remove('oauthResourceUrl');
+    final oauth = json['oauth'];
+    if (oauth is Map) {
+      json['oauth'] = Map<String, dynamic>.from(oauth)..remove('resourceUrl');
+    }
+  }
+
+  /// Whether [draft] still names the connector stored as [stored].  ///
   /// Identity is the resource address, a stated token address, the transport,
   /// and the kind of sign-in. Credentials and daemon-owned OAuth state belong
   /// to that identity, so any difference means a different connector. An
@@ -808,6 +843,7 @@ class WorkspaceMcpCoordinator {
             oauthClientSecretRef: stored.oauthClientSecretRef,
             oauthAccessTokenRef: stored.oauthAccessTokenRef,
             oauthRefreshTokenRef: stored.oauthRefreshTokenRef,
+            oauthResourceUrl: inherit('resourceUrl', stored.oauthResourceUrl),
             oauthClientId: inherit('clientId', stored.oauthClientId),
             oauthAuthUrl: inherit('authUrl', stored.oauthAuthUrl),
             oauthTokenUrl: inherit('tokenUrl', stored.oauthTokenUrl),

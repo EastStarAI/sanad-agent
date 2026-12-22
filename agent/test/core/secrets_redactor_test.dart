@@ -290,6 +290,13 @@ void main() {
         // Review r3: a rule restarts inside its own hit.
         ('pre x-api-key: x-api-key: sample post', 'pre x-api-key: *** post'),
         ('token=token= sample', 'token: ***'),
+        // Final scope: an empty flag before a next JSON member keeps the
+        // boundary - the quote opens that member, not a quoted operand.
+        ('{"token":"--token=","ok":true}', '{"token": "***","ok":true}'),
+        (
+          '{"message":"--token=","ok":true}',
+          '{"message":"--token=","ok":true}',
+        ),
       ];
       for (final (input, expected) in cases) {
         expect(redactor.redact(input), expected, reason: input);

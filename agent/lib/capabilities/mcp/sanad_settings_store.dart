@@ -184,6 +184,14 @@ class SanadSettingsStore {
       // another document still names is kept.
       next = next.copyWith(clearOAuthCredentials: true);
     }
+    // A fresh grant replaces the old token set; a credential it omits is
+    // cleared instead of inherited.
+    if (mutations['reset_refresh_token'] == true) {
+      next = next.copyWith(clearOAuthRefreshToken: true);
+    }
+    if (mutations['reset_client_secret'] == true) {
+      next = next.copyWith(clearOAuthClientSecret: true);
+    }
     if (oauth['client_secret'] case final value?) {
       next = next.copyWith(
         oauthClientSecretRef: await _secrets.put(

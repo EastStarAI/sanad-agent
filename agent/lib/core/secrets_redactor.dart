@@ -73,8 +73,12 @@ class SecretsRedactor {
   /// that opens with a quote is a quoted value and is masked whole
   /// (`--token="sample"`); otherwise a quote ends it, because there it can
   /// only be the closing quote of an enclosing JSON string.
+  ///
+  /// The quoted arm refuses a false opener: a quote whose content is followed
+  /// by `,"next":` opens the next JSON member, not a quoted operand
+  /// (`--token=","ok":true`). This is a boundary check, not a JSON lexer.
   static final RegExp _flagSecret = RegExp(
-    r'(?<![\w-])(--?(?:api[_-]?key|apikey|secret|client[_-]?secret|token|password|passwd|access[_-]?token|refresh[_-]?token|auth[_-]?token|private[_-]?key))(?:\s*=\s*|\s+)(?:"[^"]*"|[^\s"]+)',
+    r'(?<![\w-])(--?(?:api[_-]?key|apikey|secret|client[_-]?secret|token|password|passwd|access[_-]?token|refresh[_-]?token|auth[_-]?token|private[_-]?key))(?:\s*=\s*|\s+)(?:"(?!\s*,\s*"(?:[^"\\]|\\.)*"\s*:)[^"]*"|[^\s"]+)',
     caseSensitive: false,
   );
 
@@ -289,6 +293,11 @@ class _RuleStream {
         final nested = _pattern.allMatches(_input, from).iterator;
         if (!nested.moveNext()) break;
         final inner = nested.current;
+        // shortcut: a nested hit that starts at or after the run end, or ends
+        // inside it, cannot extend the union, so the run ends here. The fully
+        // spaced repeated header is handled; the compact
+        // `x-api-key: x-api-key:x-api-key:` spelling is constructed diagnostic
+        // text, not a header serialization, and is accepted as a limit.
         if (inner.start >= end || inner.end <= end) break;
         end = inner.end;
         from = inner.start + 1;

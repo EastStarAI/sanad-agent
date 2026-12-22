@@ -338,14 +338,17 @@ survive an ordinary partial save and do not follow a different connector. A
 stored HTTPS connector is refused when the draft says HTTP.
 
 A saved sign-in is attached only to the address it was given for. The OAuth
-completion records the connector's resource address with the grant
+completion records the exact resource URI approved by the flow with the grant
 (`oauth.resourceUrl`), and the runtime compares it with the configured server
-address before it attaches the access token or renews it: a different scheme,
-host, or port is treated as not signed in, for a document edited by hand, the
-CLI, and the form alike. A document written before the record existed falls
-back to the saved authorization endpoints: an endpoint on the server's own
-host must share its origin, while an endpoint on another host is an external
-authorization server and stays valid.
+address before it attaches the access token or renews it: scheme, host, port,
+path, and query all count, because MCP Authorization 2025-11-25 and RFC 8707
+identify the resource rather than the issuer. A missing, invalid, or different
+record is treated as not signed in - for a document edited by hand, the CLI, and
+the form alike - and the daemon neither backfills an address from other fields
+nor purges the stored grant; the user signs in again. A save inherits the record
+and its references only across an unchanged identity, and a draft cannot submit
+it: the value is daemon-owned, stripped from every draft, and written by the
+completion alone.
 
 **Unreferenced secret cleanup.** A save that replaces, removes, or resets a connector credential
 deletes only the stored entry's own old references. The entry is the one whose trimmed name
