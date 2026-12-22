@@ -47,7 +47,7 @@ OAuth or connector decision.
 ## Gates
 
 ### G0 — Task record
-- [ ] This task file is written and committed.
+- [x] This task file is written and committed.
 
 ### G1 — Credential cleanup keeps what a pending migration may import
 - [x] Red test first, on an existing Home and an unopened workspace whose
@@ -71,10 +71,10 @@ OAuth or connector decision.
 - [x] The command itself is unchanged.
 
 ### G4 — Connector name identity
-- [ ] Red test first: a connector the global document disables stays disabled
+- [x] Red test first: a connector the global document disables stays disabled
       when a workspace names it with another letter case, for offering and for
       execution.
-- [ ] The name is normalized in one place in `tool_group_policy.dart`, the same
+- [x] The name is normalized in one place in `tool_group_policy.dart`, the same
       way `readEffectiveMcpServers` merges names.
 
 ### G5 — OAuth endpoint trust and callback state

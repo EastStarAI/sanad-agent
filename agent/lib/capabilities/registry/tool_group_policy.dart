@@ -138,7 +138,10 @@ class ToolGroupPolicy {
   /// member off. Connector configuration is untouched; only offering and
   /// execution are narrowed.
   bool isConnectorEnabled(String serverName) =>
-      !failClosed && !disabledConnectors.contains(serverName.trim());
+      !failClosed &&
+      !disabledConnectors.any(
+        (stored) => _compareName(stored) == _compareName(serverName),
+      );
 
   /// Whether [toolName]'s own remembered key is on for [serverName].
   ///
@@ -149,8 +152,7 @@ class ToolGroupPolicy {
     if (failClosed) return false;
     final tool = toolName.trim();
     if (tool.isEmpty) return false;
-    return !(disabledConnectorTools[serverName.trim()]?.contains(tool) ??
-        false);
+    return !_storedConnectorTools(serverName).contains(tool);
   }
 
   /// Whether [toolName] of [serverName] may run in this scope.
@@ -160,7 +162,17 @@ class ToolGroupPolicy {
 
   /// The stored names switched off for [serverName], verbatim.
   Set<String> connectorToolKeys(String serverName) =>
-      disabledConnectorTools[serverName.trim()] ?? const <String>{};
+      _storedConnectorTools(serverName);
+
+  /// Every stored tool decision for [serverName], across spellings of its key.
+  Set<String> _storedConnectorTools(String serverName) {
+    final key = _compareName(serverName);
+    final tools = <String>{};
+    for (final entry in disabledConnectorTools.entries) {
+      if (_compareName(entry.key) == key) tools.addAll(entry.value);
+    }
+    return tools;
+  }
 
   /// Whether a tool with [spec] may run.
   ///
@@ -230,14 +242,16 @@ class ToolGroupPolicy {
   ///
   /// The per-tool map is left exactly as it was: a master switch is not a bulk
   /// member edit, so remembered member state survives it.
-  ToolGroupPolicy withConnector(String serverName, {required bool enabled}) =>
-      _copyWith(
-        disabledConnectors: _toggled(
-          disabledConnectors,
-          serverName,
-          enabled: enabled,
-        ),
-      );
+  ToolGroupPolicy withConnector(String serverName, {required bool enabled}) {
+    final name = serverName.trim();
+    final key = _compareName(name);
+    final next = <String>{
+      for (final stored in disabledConnectors)
+        if (_compareName(stored) != key) stored,
+    };
+    if (!enabled) next.add(name);
+    return _copyWith(disabledConnectors: next);
+  }
 
   /// The same policy with one connector tool switched on or off.
   ToolGroupPolicy withConnectorTool(
@@ -250,21 +264,18 @@ class ToolGroupPolicy {
     if (connector.isEmpty || tool.isEmpty) {
       throw ArgumentError('A connector tool needs both names.');
     }
-    final next = <String, Set<String>>{
-      for (final entry in disabledConnectorTools.entries)
-        entry.key: <String>{...entry.value},
-    };
-    final tools = next[connector] ?? <String>{};
+    final key = _compareName(connector);
+    final tools = _storedConnectorTools(connector);
     if (enabled) {
       tools.remove(tool);
     } else {
       tools.add(tool);
     }
-    if (tools.isEmpty) {
-      next.remove(connector);
-    } else {
-      next[connector] = tools;
-    }
+    final next = <String, Set<String>>{
+      for (final entry in disabledConnectorTools.entries)
+        if (_compareName(entry.key) != key) entry.key: <String>{...entry.value},
+    };
+    if (tools.isNotEmpty) next[connector] = tools;
     return _copyWith(disabledConnectorTools: next);
   }
 
@@ -409,6 +420,13 @@ class ToolGroupPolicy {
     }
     return ids;
   }
+
+  /// One connector name in the form every comparison uses: trimmed and
+  /// lower-cased, exactly as the effective server merge keys connectors.
+  ///
+  /// Stored names stay verbatim so a decision this build cannot name is never
+  /// dropped; only the comparison is normalized.
+  static String _compareName(String name) => name.trim().toLowerCase();
 
   static Set<String> _toggled(
     Set<String> current,

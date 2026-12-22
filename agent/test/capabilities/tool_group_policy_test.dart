@@ -323,6 +323,61 @@ void main() {
       expect(policy.toDocument()['version'], ToolGroupPolicy.schemaVersion);
     });
 
+    test('a connector name matches regardless of letter case', () {
+      // The effective server merge keys connectors by their trimmed,
+      // lower-cased name, so a document that switched off `GitHub` must still
+      // hide a workspace server spelled `github`.
+      final global = ToolGroupPolicy.fromDocument(const {
+        'tool_groups': {
+          'version': ToolGroupPolicy.schemaVersion,
+          'disabled': <String>[],
+          'disabled_connectors': ['GitHub'],
+          'disabled_connector_tools': {
+            'GitHub': ['list_issues'],
+          },
+        },
+      });
+      final local = ToolGroupPolicy.fromDocument(const {
+        'tool_groups': {
+          'version': ToolGroupPolicy.schemaVersion,
+          'disabled': <String>[],
+          'disabled_connectors': ['github'],
+        },
+      });
+      final policy = global.narrowedBy(local);
+
+      for (final name in ['github', 'GitHub', ' gitHub ']) {
+        expect(policy.isConnectorEnabled(name), isFalse, reason: name);
+        expect(policy.allowsConnector(name), isFalse, reason: name);
+        expect(
+          policy.isConnectorToolEnabled(name, 'list_issues'),
+          isFalse,
+          reason: name,
+        );
+        expect(
+          policy.connectorToolKeys(name),
+          contains('list_issues'),
+          reason: name,
+        );
+      }
+      expect(
+        policy.allowsSpec(
+          _spec(
+            name: 'mcp__github__list_issues',
+            category: 'mcp',
+            serverName: 'github',
+            source: const {'type': 'mcp_server', 'id': 'github'},
+          ),
+        ),
+        isFalse,
+      );
+      // Switching the connector back on under another spelling clears every
+      // stored decision instead of leaving a second entry behind.
+      final cleared = policy.withConnector('github', enabled: true);
+      expect(cleared.isConnectorEnabled('GitHub'), isTrue);
+      expect(cleared.disabledConnectors, isEmpty);
+    });
+
     test('a malformed connector tool map fails closed and refuses writes', () {
       for (final block in <Object>[
         {
