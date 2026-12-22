@@ -29,7 +29,7 @@
     {
       "id": "sanad-agentic-developer",
       "source": ".agents/skills/sanad-agentic-developer",
-      "roles": ["writer", "coordinator", "planner"]
+      "roles": ["writer", "critic", "coordinator", "planner"]
     },
     {
       "id": "sanad-contribution-triage",
