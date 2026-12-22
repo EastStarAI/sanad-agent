@@ -87,30 +87,30 @@ the existing replacement coordinator.
 - [x] Update `docs/technical/agent_runtime.md` and `docs/llms.txt`.
 - [x] Focused test files, `agent/test/guards` and `fvm dart analyze` with
       durations.
-- [ ] Merge the latest local `main`, rerun the focused files, move this file
+- [x] Merge the latest local `main`, rerun the focused files, move this file
       to `docs/plans/tasks/done/` and commit.
 
 ## Acceptance criteria
 
-- [ ] A temporary failure retries at 15/30/60/60/60 and stops after the fifth
+- [x] A temporary failure retries at 15/30/60/60/60 and stops after the fifth
       retry; a permanent failure schedules nothing.
-- [ ] A model-unavailable failure retries once and then parks with the
+- [x] A model-unavailable failure retries once and then parks with the
       existing Change provider buttons.
-- [ ] The published `retry_attempt`/`retry_budget` count retries received,
+- [x] The published `retry_attempt`/`retry_budget` count retries received,
       never the initial request.
-- [ ] A restart during a countdown keeps the deadline and the spent retries.
-- [ ] A normal new message during the countdown starts immediately; explicit
+- [x] A restart during a countdown keeps the deadline and the spent retries.
+- [x] A normal new message during the countdown starts immediately; explicit
       queue and usage-window waits keep waiting; a late timer never admits a
       second turn.
 
 ## Definition of Done
 
-- [ ] `fvm dart analyze` clean in `agent/`.
-- [ ] Focused suites and guards green; no allowlist increase.
-- [ ] Documentation updated; no secrets, absolute paths or attribution lines.
-- [ ] Commit author `Sanad Agent <sanad-agent@eaststarai.com>`; local commits
+- [x] `fvm dart analyze` clean in `agent/`.
+- [x] Focused suites and guards green; no allowlist increase.
+- [x] Documentation updated; no secrets, absolute paths or attribution lines.
+- [x] Commit author `Sanad Agent <sanad-agent@eaststarai.com>`; local commits
       only, no remote push.
-- [ ] Task file moved to `docs/plans/tasks/done/`.
+- [x] Task file moved to `docs/plans/tasks/done/`.
 
 ## Timing
 
