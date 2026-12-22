@@ -151,7 +151,11 @@ channel or an unknown category.
 
 The approval actions are registered with the category, not with the individual
 notification, because iOS needs the button set before a notification arrives,
-including one that arrives while the app is terminated.
+including one that arrives while the app is terminated. On iOS each approval
+action also requires the phone to be unlocked
+(`DarwinNotificationActionOption.authenticationRequired`), so a decision is
+never taken from the lock screen; the plain tap carries no such option because
+it only opens the app.
 
 Importance is a product default, not a guarantee. The system settings win: a user
 who lowers a channel, enables Do Not Disturb, or silences Focus is never
@@ -248,6 +252,34 @@ command; no new authorization path exists for mobile.
   absent, `FirebaseApp.getApps` stays empty, `ensureRegistration` does nothing,
   `handleIntent` ignores push intents, and `currentToken` answers empty so the
   Client reports no registered device instead of pretending.
+- The iOS bridge (`client/ios/Runner/AppDelegate.swift`) installs its
+  notification delegate at launch, before the engine exists, and keeps the
+  chain it found: the previous delegate is held strongly and still receives
+  every callback it owns. A push response enters the same bounded FIFO contract
+  as Android (16 taps, oldest first, generated `tap_id`, delivered live but
+  removed only by `ackInteraction`), so a tap that arrives before the plugin
+  exists or during engine replacement is drained by the next engine through
+   `takePendingInteractions`; `takeInitialMessage` is a non-destructive peek of
+   the first queued tap. Every system completion handler is completed exactly
+once: the forwarded delegate owns the payloads it recognizes, and the bridge
+  completes the handler itself when that delegate returns without doing so
+  (`flutter_local_notifications` ignores payloads it does not own). Registration
+  callbacks still reach the plugin chain after the bridge records the token,
+  and a reconnect re-announces an unchanged acknowledged token because the
+  relay resolves the account from the authenticated socket.
+- **Phone push tap path:** On both Android and iOS, `MobilePushService` waits on
+  `GatewayConnectionCubit.waitForAuthenticatedBootstrap()` and uses its fresh
+  device snapshot, drops taps while signed out or after an account switch,
+  matches the payload's explicit `device_id` against exactly one inventory row
+  (`DeviceConfig.canonicalDeviceKey`; hardware identifiers are not evidence),
+  opens only the app when no row matches, checks session membership strictly
+  against that origin device (reusing `ConversationRepository.refreshSessions`
+  on a cache miss and never guessing the active device), and rechecks
+  account/session generation and expiry before navigation. Drained and live taps
+  share one serial lane, so acknowledgement order equals tap order. Legacy
+  local, desktop, and web paths continue using `NotificationSessionOpener`
+  unchanged. Moving legacy local notification decisions onto a private
+  app-owned `PendingIntent` target is tracked as a security follow-up.
 - **Android local notification identity:** Local notifications on Android use
   their numeric `request.id` for both `show` and `cancel` (no tray tag or id
   `0`), because `flutter_local_notifications` keys tap and action
@@ -264,16 +296,7 @@ command; no new authorization path exists for mobile.
   from any intent carrying `sanad_envelope`, leaving local-only intents
   untouched. The bridge ignores intents when Firebase is unconfigured, forwards
   only `sanad_envelope` (dropping `title`, `body`, and other extras), and
-  hardcodes `action_id = "open"`. On Android push, `MobilePushService` waits on
-  `GatewayConnectionCubit.waitForAuthenticatedBootstrap()`, drops taps while
-  signed out or after an account switch, checks session membership strictly
-  against the registered origin device (reusing
-  `ConversationRepository.refreshSessions` on a cache miss and never guessing
-  the active device), and rechecks account/session generation and expiry before
-  navigation. Legacy local, iOS, desktop, and web paths continue using
-  `NotificationSessionOpener` unchanged. Moving legacy local notification
-  decisions onto a private app-owned `PendingIntent` target is tracked as a
-  security follow-up.
+  hardcodes `action_id = "open"`.
 - **Early token & sign-out status:** An `onNewToken` callback fired before the
   first bridge attach is dropped (`SanadPushBridge.kt`) and recovered by the
   SDK token fetch inside `ensureRegistration` at sign-in. Sign-out and terminal

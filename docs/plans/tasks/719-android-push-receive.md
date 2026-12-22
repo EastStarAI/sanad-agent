@@ -53,6 +53,15 @@ Receive Firebase Cloud Messaging (FCM) push messages on Android through the exis
 - [x] **Withdrawal (local regression):** Keep the event-ID guard with numeric show/cancel IDs (no tag lookup). Tests: `notification_display_matrix_test.dart` (`a withdrawal for another ask never cancels the newer ask of the session`) and `notification_backend_native_test.dart` (`two concurrent Android local asks keep distinct numeric ids and cancel by numeric id`).
 - [x] **Engine handoff (bounded tap FIFO + ack by ID):** Replace the single destructive `pendingLaunch` slot in `SanadPushBridge.kt` with a bounded in-process tap FIFO; `MethodChannelMobilePushTransport` and `MobilePushService` drain it after subscription and acknowledge by `tap_id` after handling, ignoring stale-engine callbacks. Tests: `SanadPushBridgeCoreTest.boundedTapFifoPreservesUnackedTapsAcrossDetachAndIgnoresStaleAck` and `mobile_push_service_test.dart` (`drains queued taps in order, keeps unacked tap on detach, and skips acked replay`).
 
+### G4 - Shared phone tap path (review rounds)
+
+- [x] One serial lane orders drained and live taps, and acknowledges each `tap_id` only after handling completes: `mobile_push_service_test.dart` (`a live tap waits for the drained tap and is acknowledged after it`) passes.
+- [x] Origin is exactly one explicitly registered device id from the fresh bootstrap snapshot; hardware identifiers never match, and no match opens only the app: `mobile_push_service_test.dart` (`opening a push session accepts only one explicit registered origin`) passes.
+- [x] An interaction resolves against the bootstrap snapshot instead of cached device state: `mobile_push_service_test.dart` (`an interaction resolves against the bootstrap snapshot, not cached state`) and `gateway_connection_cubit_auto_pairing_test.dart` (`the authenticated bootstrap returns the fresh cloud inventory snapshot`) pass.
+- [x] Readiness waits for the authenticated bootstrap on Android and iPhone through the same Dart path (the platform branch was removed from `NotificationBridge`); local notification paths are unchanged from `main`.
+- [x] A reconnect re-announces an unchanged acknowledged token: `mobile_push_token_registrar_test.dart` (`a reconnect announces an unchanged acknowledged token again`) passes; the stale-withdrawal expectation now counts the re-announcement.
+- [x] `SanadPushBridgeCoreTest` passes unchanged (`./gradlew :app:testDebugUnitTest --tests com.eaststarai.sanad.SanadPushBridgeCoreTest`, `BUILD SUCCESSFUL in 3m 50s`): no Kotlin contract change was needed.
+
 ## Follow-ups
 
 - Legacy plugin intent boundary: move local notification decisions onto a private app-owned `PendingIntent` target preserving real buttons (pre-Android-13 exported `MainActivity`).

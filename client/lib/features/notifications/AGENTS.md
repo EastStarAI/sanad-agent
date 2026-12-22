@@ -55,7 +55,9 @@ This contract applies to `client/lib/features/notifications/`.
   interactions, and the device token, and it decides nothing. A build with no
   provider resolves a total no-op.
 - `MobilePushTokenRegistrar` owns the token lifecycle: register after
-  authentication, refresh on rotation, re-register on reconnect, and withdraw on
+  authentication, refresh on rotation, re-register on reconnect (an unchanged
+  acknowledged token is announced again, because the relay resolves the account
+  from the authenticated socket), and withdraw on
   logout, session revocation, and account deletion. A withdrawal is durable: it
   is recorded before it is sent and flushed on the next authenticated connection
   ahead of any registration, because the account lifecycle tears the cloud socket
@@ -73,16 +75,21 @@ This contract applies to `client/lib/features/notifications/`.
   `event_id` dedupe against the socket copy apply unchanged), and an interaction
   requires an authenticated session and goes through the existing action router.
   A terminated Client renders from the payload alone and answers nothing until
-  the replayed ask state arrives. On Android, launcher intents strip
-  `flutter_local_notifications` action/extras when `sanad_envelope` is present
-  (keeping local-only intents unchanged), pass only `sanad_envelope` with
-  `action_id = "open"` (ignored when Firebase is unconfigured), hold unhandled
-  taps in a bounded in-process FIFO until the active engine acknowledges each
-  `tap_id` after handling, wait on `GatewayConnectionCubit` bootstrap readiness,
-  and verify session membership strictly against the registered origin device
-  (refreshing via `ConversationRepository.refreshSessions` on a cache miss and
-  rechecking account/session generation and expiry). Legacy local, iOS, desktop,
-  and web paths keep `NotificationSessionOpener` unchanged.
+  the replayed ask state arrives. On both phones, the interaction path waits on
+  `GatewayConnectionCubit` bootstrap readiness and uses its fresh device
+  snapshot, matches the payload's explicit `device_id` against exactly one
+  inventory row (no hardware-identifier fallback; no match opens only the app),
+  verifies session membership strictly against that origin device (refreshing
+  via `ConversationRepository.refreshSessions` on a cache miss), rechecks
+  account/session generation and expiry, and runs drained and live taps through
+  one serial lane so acknowledgement order equals tap order. Android launcher
+  intents strip `flutter_local_notifications` action/extras when `sanad_envelope`
+  is present (keeping local-only intents unchanged), pass only `sanad_envelope`
+  with `action_id = "open"` (ignored when Firebase is unconfigured), and hold
+  unhandled taps in a bounded in-process FIFO until the active engine
+  acknowledges each `tap_id` after handling. iOS holds the same FIFO in its
+  launch-time delegate. Legacy local, desktop, and web paths keep
+  `NotificationSessionOpener` unchanged.
 
 ## Presentation and Platform
 - `NotificationPlatformAdapter` is the only platform boundary. The native
@@ -96,10 +103,15 @@ This contract applies to `client/lib/features/notifications/`.
   without a tray tag or shared id `0`, because `flutter_local_notifications`
   keys tap/action `PendingIntent`s by numeric id.
 - iOS fixes a notification's buttons in the registered category, so the categories
-  are registered at initialization with the payload contract's action set.
-- The iOS foreground hook is a notification-center delegate that answers per
-  event from the mirrored visible session and preserves the previously installed
-  chain. A globally silent foreground is rejected.
+  are registered at initialization with the payload contract's action set. Every
+  iOS approval action requires the phone to be unlocked
+  (`DarwinNotificationActionOption.authenticationRequired`); the plain tap does
+  not, because it only opens the app.
+- The iOS foreground hook is a notification-center delegate installed at launch,
+  before the engine exists, that answers per event from the mirrored visible
+  session, preserves the previously installed chain, and completes each system
+  handler exactly once even when a forwarded plugin ignores the payload. A
+  globally silent foreground is rejected.
 - A permission read is ordered after platform initialization, and the first one
   is published before any display path decides. Every adapter builds the objects
   it answers a read with inside `initialize`, so `NotificationService.start()`

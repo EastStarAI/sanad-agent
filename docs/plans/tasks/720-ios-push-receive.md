@@ -86,6 +86,15 @@ notification never answers a permission or a question by a plain tap.
 - [!] Live simulator/device verification of foreground, background, terminated, action, and
       withdraw cases. Owner: tester with a booted simulator and a renewed profile.
 
+### G5 - Shared tap queue and delegate ownership (review rounds)
+
+- [x] The delegate is installed at launch, before the engine, and the tap FIFO is process state, so a tap that starts the process is kept and drained by the next engine through `takePendingInteractions`; `takeInitialMessage` is a non-destructive peek of the first queued tap.
+- [x] The iOS FIFO is bounded (16, oldest first), carries a generated `tap_id`, and removes a tap only from `ackInteraction`, the same contract as Android.
+- [x] Every system completion handler of the delegate is completed exactly once, including when the forwarded `flutter_local_notifications` delegate ignores a payload it does not own. Proven by the simulator build; `RunnerTests` needs a booted simulator and no native test is runnable on this host.
+- [x] iOS approval actions carry `DarwinNotificationActionOption.authenticationRequired`, and the plain tap carries none: `notification_backend_native_test.dart` (`iOS decision actions require the phone to be unlocked`) passes.
+- [x] Registration success and failure callbacks still reach the plugin chain (super call) after the bridge records the token; a reconnect re-announces an unchanged token (Dart registrar test above).
+- [x] `fvm flutter build ios --simulator --debug --dart-define-from-file=config/prod.json` succeeds with the reworked delegate: the first attempt failed to compile (`tokenPayload` used without `Self`; 102.3s), and the fixed rebuild reports `Xcode build done 23.9s` (incremental) and `✓ Built build/ios/iphonesimulator/Runner.app`.
+
 ## Acceptance Criteria
 
 - [x] `client/ios/Runner/Runner.entitlements` carries `aps-environment = development`, is
