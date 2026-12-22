@@ -132,13 +132,42 @@ exit 0
         File(root.pathLockFile(canonical)),
       );
       expect(lock, isNotNull);
-      final run = cli(['test/a_test.dart']);
-      final status = await _waitForRunnerStatus(fixture.stateRoot, 'waiting');
-      expect(status['message'], contains('package-lock'));
-      await lock!.release();
-      final result = await run;
-      expect(result.exitCode, 0, reason: '${result.stdout}\n${result.stderr}');
-      expect(result.stdout, contains('waiting for the package lock'));
+      final process = await Process.start(
+        fixture.dartExecutable,
+        [fixture.cliPath, 'test', 'test/a_test.dart'],
+        workingDirectory: agentDir,
+        environment: {
+          ...fixture.environment(),
+          'SANAD_DEV_CALLER_DIR': agentDir,
+        },
+      );
+      final output = StringBuffer();
+      final printed = Completer<void>();
+      final stdoutLines = process.stdout.transform(utf8.decoder).listen((text) {
+        output.write(text);
+        if (!printed.isCompleted &&
+            output.toString().contains('waiting for the package lock')) {
+          printed.complete();
+        }
+      });
+      final stderrLines = process.stderr.transform(utf8.decoder).listen((_) {});
+      try {
+        // Hold the lock until the CLI itself reports the wait.
+        await printed.future.timeout(
+          const Duration(seconds: 30),
+          onTimeout: () {
+            process.kill();
+            fail('the CLI did not print the wait line:\n$output');
+          },
+        );
+      } finally {
+        await lock!.release();
+      }
+      final exitCode = await process.exitCode;
+      await stdoutLines.cancel();
+      await stderrLines.cancel();
+      expect(exitCode, 0, reason: output.toString());
+      expect(output.toString(), contains('waiting for the package lock'));
     });
 
     test('a queue reservation makes the runner wait until it is released', () async {

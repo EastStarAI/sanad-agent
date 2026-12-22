@@ -180,6 +180,47 @@ void main() {
       expect((gone.stdout as String).trim(), 'gone');
     });
 
+    test('a same-stamp rewrite is only late, and a forced read recovers it',
+        () async {
+      final statusPath = p.join(root.activeDirectory, 'stamp.status.json');
+      await Directory(root.activeDirectory).create(recursive: true);
+      final file = File(statusPath);
+      String document(String state) =>
+          '${jsonEncode(SharedTestRunnerStatus(state: state, limit: 1).toJson())}\n';
+      await file.writeAsString(document('waiting'));
+      final first = readChangedSharedTestRunnerStatus(statusPath, '');
+      expect(first.status?.state, 'waiting');
+      final stamp = first.stamp;
+      final modified = file.lastModifiedSync();
+      // Same size and same mtime: the stamp cannot see this rewrite.
+      await file.writeAsString(document('running'));
+      file.setLastModifiedSync(modified);
+      expect(
+        readChangedSharedTestRunnerStatus(statusPath, stamp).status,
+        isNull,
+      );
+      expect(
+        readChangedSharedTestRunnerStatus(
+          statusPath,
+          stamp,
+          force: true,
+        ).status?.state,
+        'running',
+      );
+      // A failed read keeps the stamp so the next poll retries it.
+      await file.writeAsString('{broken');
+      final failed = readChangedSharedTestRunnerStatus(statusPath, stamp);
+      expect(failed.status, isNull);
+      expect(failed.stamp, stamp);
+      await file.writeAsString(document('done'));
+      expect(
+        readChangedSharedTestRunnerStatus(statusPath, failed.stamp)
+            .status
+            ?.state,
+        'done',
+      );
+    });
+
     test('environ token match is exact and portable across NUL entries', () {
       final environ = utf8.encode(
         'PATH=/bin\u0000$sharedTestRunnerRunMarkerVariable=run-1\u0000',
