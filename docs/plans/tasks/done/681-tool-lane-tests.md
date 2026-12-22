@@ -116,6 +116,8 @@ skipped. GitHub CI is unchanged.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 17.8 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-200-tool-lane] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 5.4 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 180m vs 23.6m wall; lines 260 vs 572; weight 5 vs -; review rounds 1
