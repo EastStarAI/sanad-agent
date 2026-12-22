@@ -326,5 +326,4 @@ No task exceeds weight 5. The critical path is 721 -> 722 -> 724 -> 725.
 
 ## 8. Owner decisions
 
-The owner sees the proposed look of the panel before any Client UI code (721,
-722, 724, 725, 726). 723 has no UI and may start earlier.
+2026-12-22: the owner approved the proposed look (desktop dock, phone sheet, tabs) as shown.
