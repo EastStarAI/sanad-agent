@@ -10,7 +10,17 @@ import 'package:sanad_agent/capabilities/runtime/local_runtime_catalog.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
+import 'package:sanad_agent/engine/context/compaction_summarizer.dart';
+import 'package:sanad_agent/engine/context/context_compaction_engine.dart';
+import 'package:sanad_agent/engine/runtime/compaction_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
+import 'package:sanad_agent/evolution/compaction/compaction_activation_service.dart';
+import 'package:sanad_agent/evolution/compaction/model_projection_builder.dart';
+import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
+import 'package:sanad_agent/evolution/db/session_db.dart';
+import 'package:sanad_agent/evolution/db/session_history_revision_repository.dart';
+import 'package:sanad_agent/evolution/db/session_projection_revision_repository.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/evolution/title_service.dart';
@@ -336,6 +346,259 @@ void main() {
       second.complete('done');
     },
   );
+
+  group('manual owner and Stop', () {
+    late AgentStateDatabase state;
+    late CompactionBoundaryRepository boundaries;
+    late _GatedRuntimeOrchestrator gated;
+
+    setUp(() {
+      state = AgentStateDatabase.inMemory();
+      addTearDown(state.dispose);
+      boundaries = CompactionBoundaryRepository(
+        state,
+        SessionHistoryRevisionRepository(state),
+      );
+      getIt.registerSingleton<CompactionBoundaryRepository>(boundaries);
+      getIt.registerSingleton<CompactionCoordinator>(
+        CompactionCoordinator(
+          engine: ContextCompactionEngine(summarizer: _ThrowingSummarizer()),
+          boundaries: boundaries,
+          activation: CompactionActivationService(
+            boundaries: boundaries,
+            projectionRevisions: SessionProjectionRevisionRepository(state),
+          ),
+          projectionBuilder: ModelProjectionBuilder(
+            sessions: SessionDB.fromState(state),
+            boundaries: boundaries,
+          ),
+        ),
+      );
+      gated = _GatedRuntimeOrchestrator(
+        getIt<LocalWorkspaceRuntimeService>(),
+        getIt<LocalRuntimeCatalog>(),
+      );
+      getIt.registerSingleton<LocalRuntimeOrchestrator>(gated);
+    });
+
+    test(
+      'Stop before the claim releases the manual owner without a started boundary',
+      () async {
+        when(
+          mockAgentRunner.streamMessage(
+            any,
+            runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
+            providerId: anyNamed('providerId'),
+            model: anyNamed('model'),
+            thinkingMode: anyNamed('thinkingMode'),
+            receivedAt: anyNamed('receivedAt'),
+            onToolEvent: anyNamed('onToolEvent'),
+            onSteerContinuation: anyNamed('onSteerContinuation'),
+            onThoughtDelta: anyNamed('onThoughtDelta'),
+            onReasoningDelta: anyNamed('onReasoningDelta'),
+          ),
+        ).thenAnswer((_) => Stream.value('done'));
+
+        final pending = orchestrator.handleCompactCommand(
+          sessionId: 'session-compact-queue',
+          requestId: 'compact-stop-before-claim',
+        );
+        await gated.entered.future;
+        expect(
+          orchestrator.isSessionCompacting('session-compact-queue'),
+          isTrue,
+        );
+
+        await orchestrator.requestStop('session-compact-queue');
+
+        expect(
+          orchestrator.isSessionCompacting('session-compact-queue'),
+          isFalse,
+          reason: 'Stop cancels the manual owner synchronously',
+        );
+        expect(
+          boundaries.findStartedForSession('session-compact-queue'),
+          isNull,
+        );
+
+        // A Send after the Stop is not swallowed: it runs exactly once.
+        await orchestrator.handleEvent(
+          GatewayEvent(
+            sessionId: 'session-compact-queue',
+            platformId: 'test-platform',
+            message: Message(role: MessageRole.user, content: 'After stop'),
+            turnRequest: AgentTurnRequest(
+              sessionId: 'session-compact-queue',
+              message: 'After stop',
+              requestId: 'send-after-stop',
+            ),
+          ),
+        );
+        await pump();
+        expect(
+          orchestrator.getQueuedEvents('session-compact-queue'),
+          isEmpty,
+        );
+
+        gated.release.complete();
+        final reply = await pending;
+        expect(reply.containsKey('compaction_id'), isFalse, reason: '$reply');
+      },
+    );
+
+    test(
+      'a Send before the claim stays queued behind the manual owner and runs once',
+      () async {
+        final turn = Completer<String>();
+        var calls = 0;
+        when(
+          mockAgentRunner.streamMessage(
+            any,
+            runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
+            providerId: anyNamed('providerId'),
+            model: anyNamed('model'),
+            thinkingMode: anyNamed('thinkingMode'),
+            receivedAt: anyNamed('receivedAt'),
+            onToolEvent: anyNamed('onToolEvent'),
+            onSteerContinuation: anyNamed('onSteerContinuation'),
+            onThoughtDelta: anyNamed('onThoughtDelta'),
+            onReasoningDelta: anyNamed('onReasoningDelta'),
+          ),
+        ).thenAnswer((_) {
+          calls += 1;
+          return Stream.fromFuture(turn.future);
+        });
+
+        final pending = orchestrator.handleCompactCommand(
+          sessionId: 'session-compact-queue',
+          requestId: 'compact-send-before-claim',
+        );
+        await gated.entered.future;
+
+        await orchestrator.handleEvent(
+          GatewayEvent(
+            sessionId: 'session-compact-queue',
+            platformId: 'test-platform',
+            message: Message(role: MessageRole.user, content: 'Before claim'),
+            turnRequest: AgentTurnRequest(
+              sessionId: 'session-compact-queue',
+              message: 'Before claim',
+              requestId: 'send-before-claim',
+            ),
+          ),
+        );
+
+        expect(orchestrator.getQueuedEvents('session-compact-queue').length, 1);
+        expect(calls, 0, reason: 'the owner keeps the session');
+
+        gated.release.complete();
+        await pending;
+        await pump();
+
+        expect(orchestrator.getQueuedEvents('session-compact-queue'), isEmpty);
+        expect(
+          calls,
+          1,
+          reason: 'the queued Send runs once after the owner releases',
+        );
+
+        turn.complete('done');
+      },
+    );
+
+    test(
+      'Stop after the owner completed leaves the settled owner untouched',
+      () async {
+        final turn = Completer<String>();
+        when(
+          mockAgentRunner.streamMessage(
+            any,
+            runtimeSystemPrompt: anyNamed('runtimeSystemPrompt'),
+            providerId: anyNamed('providerId'),
+            model: anyNamed('model'),
+            thinkingMode: anyNamed('thinkingMode'),
+            receivedAt: anyNamed('receivedAt'),
+            onToolEvent: anyNamed('onToolEvent'),
+            onSteerContinuation: anyNamed('onSteerContinuation'),
+            onThoughtDelta: anyNamed('onThoughtDelta'),
+            onReasoningDelta: anyNamed('onReasoningDelta'),
+          ),
+        ).thenAnswer((_) => Stream.fromFuture(turn.future));
+
+        final pending = orchestrator.handleCompactCommand(
+          sessionId: 'session-compact-queue',
+          requestId: 'compact-completion-first',
+        );
+        await gated.entered.future;
+        gated.release.complete();
+        final reply = await pending;
+        expect(reply.containsKey('compaction_id'), isFalse, reason: '$reply');
+        expect(
+          orchestrator.isSessionCompacting('session-compact-queue'),
+          isFalse,
+        );
+
+        // A Send runs after the owner's terminal; Stop now targets only that
+        // turn and must not settle the already settled owner again.
+        unawaited(
+          orchestrator.handleEvent(
+            GatewayEvent(
+              sessionId: 'session-compact-queue',
+              platformId: 'test-platform',
+              message: Message(role: MessageRole.user, content: 'After owner'),
+              turnRequest: AgentTurnRequest(
+                sessionId: 'session-compact-queue',
+                message: 'After owner',
+                requestId: 'send-after-owner',
+              ),
+            ),
+          ),
+        );
+        await pump();
+
+        await orchestrator.requestStop('session-compact-queue');
+
+        expect(
+          orchestrator.isSessionCompacting('session-compact-queue'),
+          isFalse,
+        );
+        expect(
+          boundaries.findStartedForSession('session-compact-queue'),
+          isNull,
+        );
+        expect(
+          orchestrator.getQueuedEvents('session-compact-queue'),
+          isEmpty,
+        );
+        verify(mockAgentRunner.requestStop()).called(1);
+
+        turn.complete('done');
+      },
+    );
+  });
+}
+
+class _GatedRuntimeOrchestrator extends LocalRuntimeOrchestrator {
+  _GatedRuntimeOrchestrator(super.workspaceRuntimeService, super.catalog);
+
+  final entered = Completer<void>();
+  final release = Completer<void>();
+
+  @override
+  Future<String?> prepareIdleRequest({
+    required AgentRunner agentRunner,
+    required String sessionId,
+  }) async {
+    entered.complete();
+    await release.future;
+    return null;
+  }
+}
+
+class _ThrowingSummarizer implements CompactionSummarizer {
+  @override
+  Future<String> summarize({required String prompt}) =>
+      throw StateError('synthetic summarizer failure');
 }
 
 class _NoopMcpRuntimeManager extends McpRuntimeManager {

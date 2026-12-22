@@ -1,8 +1,8 @@
 ---
 title: "619b1: Session reservation-only admission chain, Stop, queue capture and snapshot authority"
 status: "planned"
-current_gate: "G4"
-remaining_estimate: "35%"
+current_gate: "G5"
+remaining_estimate: "12%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
 depends_on: "619a; #63 failed-turn behaviour; #212 promote-after-wait (both in main before this starts)"
@@ -235,12 +235,9 @@ the expected reason before implementing.
 
 ### G4 — Stop capture, queue preservation, one drain, completion-first
 
-- [ ] **Red:** extend
+- [x] **Red:** extend
       `agent/test/interfaces/compaction_queue_integration_test.dart` and
       `agent/test/interfaces/runtime/pre_start_failure_queue_release_test.dart`:
-      Remaining: the two added cases (Stop before the claim, Send before the
-      claim) are not written yet; the owning files stay green with their
-      existing cases.
       only work captured by the Stop decision is cancelled; a Send after
       synchronous invalidation stays queued; the matching owner is released and
       another is not, without an early drain while the interruption chain owns
@@ -250,6 +247,12 @@ the expected reason before implementing.
       turn and captured queue are still cancelled, and no second terminal is
       emitted. It fails because the manual owner is not part
       of the decision.
+      Result: 3 cases added to the queue file (Stop before the claim, Send
+      before the claim, Stop after the owner completed). The first two fail on
+      a manual owner that Stop does not see; the third asserts the settled
+      owner is not settled again and the containing turn is stopped once. The
+      committed-boundary-stays invariant stays owned by
+      `agent/test/evolution/compaction_boundary_repository_test.dart`.
 - [x] **Implement:** route the manual owner through
       `SessionStopCoordinator.requestStop` (invalidate, capture and cancel,
       release the matching owner, drain once), with no second cancel API.
