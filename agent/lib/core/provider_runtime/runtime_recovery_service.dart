@@ -348,7 +348,7 @@ class RuntimeRecoveryService {
       updatedAt: _now().toUtc(),
     );
     _active[sessionId] = updated;
-    _emit(updated);
+    _emit(updated, persist: existing.runId == _currentRunIds[sessionId]);
     return updated;
   }
 

@@ -1208,6 +1208,76 @@ void main() {
         expect(upstream.generateCalls, 0);
       },
     );
+
+    test(
+      'a late Change provider after the compaction settled changes nothing',
+      () async {
+        final (compactionId, _) = await startWaitingCompaction();
+        final other = provider(
+          'inst-compact-wait-late',
+          isDefault: false,
+          model: 'gpt-4o-mini',
+        );
+        instances.createInstance(other);
+        await orchestrator.requestStop(sessionId);
+        await waitUntil(
+          () => !orchestrator.isSessionCompacting(sessionId),
+          'the reservation was never released',
+        );
+        final before = notices.length;
+
+        await bridge.handleProtocolEvent(
+          CanonicalEvent(
+            type: CanonicalEventTypes.sessionRuntimeContinueWithProvider,
+            sessionId: sessionId,
+            payload: {
+              'request_id': compactionId,
+              'provider_instance_id': other.id,
+              'model_id': 'gpt-4o-mini',
+            },
+          ),
+          (_) async {},
+        );
+
+        expect(sessionManager.getSession(sessionId)?.providerId, isNull);
+        expect(recovery.activeNotice(sessionId), isNull);
+        expect(notices.length, before);
+      },
+    );
+
+    test(
+      'a model-less provider on a live compaction wait changes nothing',
+      () async {
+        final (compactionId, _) = await startWaitingCompaction();
+        final other = provider(
+          'inst-compact-wait-empty',
+          isDefault: false,
+          model: '',
+        );
+        instances.createInstance(other);
+
+        await bridge.handleProtocolEvent(
+          CanonicalEvent(
+            type: CanonicalEventTypes.sessionRuntimeContinueWithProvider,
+            sessionId: sessionId,
+            payload: {
+              'request_id': compactionId,
+              'provider_instance_id': other.id,
+            },
+          ),
+          (_) async {},
+        );
+
+        expect(sessionManager.getSession(sessionId)?.providerId, isNull);
+        expect(recovery.activeNotice(sessionId)?.requestId, compactionId);
+        expect(
+          recovery.activeNotice(sessionId)?.status,
+          RuntimeNoticeStatus.waiting,
+        );
+        expect(persisted.findNotice(sessionId), isNull);
+        expect(orchestrator.isSessionCompacting(sessionId), isTrue);
+      },
+    );
   });
 }
 
