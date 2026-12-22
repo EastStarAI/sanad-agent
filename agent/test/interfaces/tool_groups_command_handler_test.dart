@@ -1,7 +1,12 @@
 import 'dart:io';
 
+import 'package:sanad_agent/capabilities/mcp/mcp_runtime_manager.dart';
+import 'package:sanad_agent/capabilities/mcp/mcp_server_config.dart';
 import 'package:sanad_agent/capabilities/mcp/sanad_settings_store.dart';
+import 'package:sanad_agent/capabilities/models/local_tool_spec.dart';
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
+import 'package:sanad_agent/capabilities/permissions/workspace_policy.dart';
+import 'package:sanad_agent/capabilities/permissions/workspace_policy_store.dart';
 import 'package:sanad_agent/capabilities/registry/tool_group_store.dart';
 import 'package:sanad_agent/capabilities/registry/tool_groups.dart';
 import 'package:sanad_agent/capabilities/skills/skill_load_service.dart';
@@ -24,6 +29,9 @@ void main() {
 
   late Directory tempDir;
   late Directory homeDir;
+  late LocalWorkspaceRuntimeService runtimeService;
+  late _RecordingMcpManager mcpManager;
+  late EffectiveWorkspacePolicy policyAnswer;
   late ToolGroupsCommandHandler handler;
 
   setUp(() async {
@@ -32,19 +40,28 @@ void main() {
     tempDir = Directory(raw.resolveSymbolicLinksSync());
     // The envelope builder stamps the device identity.
     getIt.registerSingleton<AuthManager>(AuthManager());
+    final settings = SanadSettingsStore(homeDirectoryPath: homeDir.path);
+    mcpManager = _RecordingMcpManager(settingsStore: settings);
     final skillRegistry = SkillRegistry(
       environment: {'SANAD_HOME': homeDir.path, 'HOME': homeDir.path},
     );
+    runtimeService = LocalWorkspaceRuntimeService(
+      sanadHomePath: homeDir.path,
+      currentWorkingDirectory: tempDir.path,
+      skillRegistry: skillRegistry,
+      skillLoadService: SkillLoadService(registry: skillRegistry),
+      mcpRuntimeManager: mcpManager,
+    );
+    // The catalog offers host discovery only when the workspace policy leaves
+    // it present and no direct shell already reaches the host PATH.
+    policyAnswer = const EffectiveWorkspacePolicy(
+      key: 'test-workspace',
+      policy: WorkspacePolicy(executionMode: ExecutionMode.protected),
+    );
     handler = ToolGroupsCommandHandler(
-      runtimeService: LocalWorkspaceRuntimeService(
-        sanadHomePath: homeDir.path,
-        currentWorkingDirectory: tempDir.path,
-        skillRegistry: skillRegistry,
-        skillLoadService: SkillLoadService(registry: skillRegistry),
-      ),
-      store: ToolGroupStore(
-        settings: SanadSettingsStore(homeDirectoryPath: homeDir.path),
-      ),
+      runtimeService: runtimeService,
+      store: ToolGroupStore(settings: settings),
+      resolveWorkspacePolicy: (_) async => policyAnswer,
     );
   });
 
@@ -147,18 +164,106 @@ void main() {
       expect(groupOf(payload, ToolGroups.hostPlatform)['tools'], isEmpty);
     });
 
-    test('counts host discovery only for an owner workspace turn', () async {
+    test('counts host discovery only where the catalog offers it', () async {
       final owned = await read(workspacePath: tempDir.path);
       expect(
         groupOf(owned, ToolGroups.hostPlatform)['tools']
             .map((tool) => tool['id']),
         contains('host_capability_discovery'),
       );
+
+      // A direct shell already reaches the host PATH, so the catalog omits
+      // discovery even for an owner turn.
+      policyAnswer = const EffectiveWorkspacePolicy(
+        key: 'test-workspace',
+        policy: WorkspacePolicy(executionMode: ExecutionMode.direct),
+      );
+      final direct = await read(workspacePath: tempDir.path);
+      expect(groupOf(direct, ToolGroups.hostPlatform)['tools'], isEmpty);
+
+      // The owner policy can switch discovery off entirely.
+      policyAnswer = const EffectiveWorkspacePolicy(
+        key: 'test-workspace',
+        policy: WorkspacePolicy(
+          executionMode: ExecutionMode.protected,
+          hostDiscoveryPolicy: HostDiscoveryPolicy.disabled,
+        ),
+      );
+      final disabled = await read(workspacePath: tempDir.path);
+      expect(groupOf(disabled, ToolGroups.hostPlatform)['tools'], isEmpty);
+
       final unverified = await read(
         workspacePath: tempDir.path,
         owner: false,
       );
       expect(groupOf(unverified, ToolGroups.hostPlatform)['tools'], isEmpty);
+    });
+
+    test('reports connectors without connecting them', () async {
+      mcpManager.servers = [
+        McpServerConfig(name: 'demo', serverUrl: 'https://demo.test/mcp'),
+      ];
+
+      final payload = await read(workspacePath: tempDir.path);
+
+      // A settings read is side-effect free: the connector is reported from
+      // its configuration, and no MCP connection is opened to list tools.
+      expect(mcpManager.listToolSpecsCalls, 0);
+      final connectors = (payload['connectors'] as List)
+          .cast<Map<String, dynamic>>();
+      expect(connectors.map((entry) => entry['name']), ['demo']);
+      // A connector tool belongs to its connector entry, never to an agent
+      // group's member list.
+      for (final group in (payload['groups'] as List)
+          .cast<Map<String, dynamic>>()) {
+        expect(
+          (group['tools'] as List).map((tool) => (tool as Map)['id']),
+          isNot(contains(startsWith('mcp__'))),
+          reason: 'group ${group['id']}',
+        );
+      }
+    });
+
+    test('a connector snapshot failure degrades one section only', () async {
+      mcpManager.failListServers = true;
+
+      final payload = await read(workspacePath: tempDir.path);
+
+      expect(payload['connectors'], isEmpty);
+      expect(payload['groups'], isNotEmpty);
+      expect(groupOf(payload, ToolGroups.files)['tools'], isNotEmpty);
+    });
+
+    test('a stored skill alias is reported off, matching enforcement', () async {
+      final skillDir = Directory('${homeDir.path}/skills/graphify')
+        ..createSync(recursive: true);
+      File('${skillDir.path}/SKILL.md').writeAsStringSync('# Graphify\n');
+      final workspaceDir = Directory('${tempDir.path}/ws-alias')
+        ..createSync(recursive: true);
+      final home = SanadSettingsStore(homeDirectoryPath: homeDir.path);
+      await home.saveWorkspaceSettingsDocument(workspaceDir.path, {
+        ToolGroupPolicy.documentKey: {
+          'version': ToolGroupPolicy.schemaVersion,
+          'disabled': <String>[],
+          'disabled_skills': ['graphify/'],
+        },
+      });
+
+      final payload = await read(workspacePath: workspaceDir.path);
+      final skill = (payload['skills'] as List)
+          .cast<Map<String, dynamic>>()
+          .firstWhere((entry) => entry['id'] == 'graphify');
+      expect(skill['workspace_enabled'], isFalse);
+      expect(skill['enabled'], isFalse);
+
+      // Enforcement resolves the same identity: the alias does not widen it.
+      await expectLater(
+        runtimeService.loadSkill(
+          skill: 'graphify',
+          workspacePath: workspaceDir.path,
+        ),
+        throwsA(anything),
+      );
     });
 
     test('an unverified caller sees state it cannot widen', () async {
@@ -323,6 +428,7 @@ void main() {
           'demo': {'command': 'demo-server', 'enabled': true},
         },
       });
+      mcpManager.servers = [McpServerConfig(name: 'demo', enabled: true)];
 
       Map<String, dynamic> connectorOf(Map<String, dynamic> payload) =>
           (payload['connectors'] as List)
@@ -441,4 +547,26 @@ void main() {
       });
     });
   });
+}
+
+/// A runtime manager that answers from memory and records a connection attempt.
+class _RecordingMcpManager extends McpRuntimeManager {
+  _RecordingMcpManager({required SanadSettingsStore settingsStore})
+    : super(settingsStore: settingsStore);
+
+  int listToolSpecsCalls = 0;
+  bool failListServers = false;
+  List<McpServerConfig> servers = const [];
+
+  @override
+  Future<List<LocalToolSpec>> listToolSpecs({String? workspacePath}) async {
+    listToolSpecsCalls++;
+    return const [];
+  }
+
+  @override
+  Future<List<McpServerConfig>> listServers({String? workspacePath}) async {
+    if (failListServers) throw StateError('connector snapshot unavailable');
+    return servers;
+  }
 }

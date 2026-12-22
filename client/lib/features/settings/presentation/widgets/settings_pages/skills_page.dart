@@ -175,12 +175,14 @@ class _SkillsPageState extends State<SkillsPage>
 
   Widget _scopeNote(AppLocalizations l10n) {
     final text = switch (null) {
-      _ when !_workspaceScope => l10n.capabilitiesToolGroupsGlobalScope,
-      _ when widget.workspaceId == null =>
-        l10n.capabilitiesToolGroupsNoWorkspace,
+      // An unreadable document disables the switches in either scope, so the
+      // device page gets the same explanation as a workspace page.
       _ when _controls?.failClosed == true => l10n.capabilitiesToolGroupNewerAgent,
       _ when _controls?.globalFailClosed == true =>
         l10n.capabilitiesToolGroupNewerAgent,
+      _ when !_workspaceScope => l10n.capabilitiesToolGroupsGlobalScope,
+      _ when widget.workspaceId == null =>
+        l10n.capabilitiesToolGroupsNoWorkspace,
       _ => l10n.capabilitiesToolGroupsWorkspace(widget.workspaceName ?? ''),
     };
     return Text(

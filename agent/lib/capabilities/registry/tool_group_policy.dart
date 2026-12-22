@@ -1,4 +1,5 @@
 import '../models/local_tool_spec.dart';
+import '../skills/skill_identity.dart';
 import 'tool_groups.dart';
 
 /// One agent-level or workspace-level tool-control document.
@@ -97,8 +98,19 @@ class ToolGroupPolicy {
       !failClosed && !disabledTools.contains(toolName.trim());
 
   /// Whether [skillName]'s own remembered key is on.
-  bool isSkillKeyEnabled(String skillName) =>
-      !failClosed && !disabledSkills.contains(skillName.trim());
+  ///
+  /// Skills are stored and addressed as paths, so the stored keys and the
+  /// requested name are compared by their canonical identity: `graphify/`
+  /// switches off `graphify`, exactly as the loader resolves them.
+  bool isSkillKeyEnabled(String skillName) {
+    if (failClosed) return false;
+    final key = SkillIdentity.canonical(skillName);
+    if (key.isEmpty) return false;
+    for (final disabled in disabledSkills) {
+      if (SkillIdentity.canonical(disabled) == key) return false;
+    }
+    return true;
+  }
 
   /// Whether [serverName]'s connector is enabled in this scope.
   ///
@@ -220,6 +232,10 @@ class ToolGroupPolicy {
     if (version != schemaVersion && version != legacySchemaVersion) {
       return _unreadable;
     }
+    // Every version this build writes stores `disabled`, even when empty. A
+    // document without it is truncated, not a document that disables nothing,
+    // so it fails closed instead of re-enabling every group.
+    if (!raw.containsKey('disabled')) return _unreadable;
     final groups = _readSet(raw['disabled']);
     if (groups == null) return _unreadable;
     if (version == legacySchemaVersion) {

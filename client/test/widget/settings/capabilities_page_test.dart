@@ -731,6 +731,103 @@ void main() {
       );
     });
   });
+
+  group('tools tab scope-aware writes', () {
+    testWidgets('a skill member writes the skill key, not a tool key', (
+      tester,
+    ) async {
+      groupsClient.skillMembers = const [
+        ToolGroupMemberEntry(
+          id: 'graphify',
+          kind: ToolGroupMemberKind.skill,
+          enabled: true,
+          globalEnabled: true,
+          workspaceEnabled: true,
+          locked: false,
+          editable: true,
+        ),
+      ];
+      await _pumpToolsTab(tester, device);
+
+      await tester.tap(
+        find.byKey(const Key('capabilities_tool_group_core:skills')),
+      );
+      await _pumpFrames(tester);
+      await tester.tap(
+        find.byKey(
+          const Key('capabilities_tool_member_switch_core:skills_graphify'),
+        ),
+      );
+      await _pumpFrames(tester);
+
+      expect(groupsClient.lastWrittenGroupId, 'skills');
+      expect(groupsClient.lastWrittenSkillId, 'graphify');
+      expect(groupsClient.lastWrittenToolId, isNull);
+    });
+
+    testWidgets('a global connector switch moves before the write lands', (
+      tester,
+    ) async {
+      groupsClient.connectorControls = const [
+        ToolGroupConnectorEntry(
+          id: 'connector:demo-server',
+          name: 'demo-server',
+          enabled: true,
+          globalEnabled: true,
+          workspaceEnabled: true,
+          locked: false,
+        ),
+      ];
+      groupsClient.writeDelay = const Duration(milliseconds: 200);
+      await _pumpPage(
+        tester,
+        initialTab: CapabilityTab.tools,
+        size: const Size(1200, 1200),
+        scope: ToolControlScope.global,
+      );
+
+      await tester.tap(
+        find.byKey(const Key('capabilities_tool_group_connector:demo-server')),
+      );
+      await _pumpFrames(tester);
+      final switchKey = const Key(
+        'capabilities_tool_group_switch_connector:demo-server',
+      );
+      expect(tester.widget<SwitchListTile>(find.byKey(switchKey)).value, isTrue);
+
+      await tester.tap(find.byKey(switchKey));
+      await tester.pump();
+      // The baseline switch moved optimistically: the Agent has not answered.
+      expect(
+        tester.widget<SwitchListTile>(find.byKey(switchKey)).value,
+        isFalse,
+      );
+
+      await tester.pump(const Duration(milliseconds: 300));
+      await _pumpFrames(tester);
+      expect(groupsClient.lastWriteScope, ToolControlScope.global);
+      expect(groupsClient.lastWrittenConnectorId, 'demo-server');
+    });
+
+    testWidgets('an unreadable device document explains its switches', (
+      tester,
+    ) async {
+      groupsClient.failClosed = true;
+      final l10n = await AppLocalizations.delegate.load(const Locale('en'));
+
+      await _pumpToolsTab(
+        tester,
+        device,
+        workspaceId: null,
+        scope: ToolControlScope.global,
+      );
+      expect(find.text(l10n.capabilitiesToolGroupNewerAgent), findsOneWidget);
+
+      await tester.pumpWidget(_localized(SkillsPage(device: device)));
+      await _pumpFrames(tester);
+      expect(find.text(l10n.capabilitiesToolGroupNewerAgent), findsOneWidget);
+    });
+  });
 }
 
 Widget _localized(Widget child) => MaterialApp(
@@ -1003,9 +1100,21 @@ class _StubToolGroupsClient extends ToolGroupsClient {
   String? lastWrittenGroupId;
   ToolControlScope? lastWriteScope;
   String? lastWrittenSkillId;
+  String? lastWrittenToolId;
+  String? lastWrittenConnectorId;
   final List<String> writtenGroupIds = [];
   final List<bool> writtenValues = [];
   bool failWrites = false;
+
+  /// The document state the projection reports.
+  bool failClosed = false;
+  bool globalFailClosed = false;
+
+  /// Members of the skills group, so a skill write can be exercised.
+  List<ToolGroupMemberEntry> skillMembers = const [];
+
+  /// Connector controls reported beside the groups.
+  List<ToolGroupConnectorEntry> connectorControls = const [];
 
   /// Groups the baseline switched off, so a workspace reports them locked.
   final Set<String> lockedGroups = {};
@@ -1049,12 +1158,21 @@ class _StubToolGroupsClient extends ToolGroupsClient {
           workspaceEnabled: entry.value,
           locked: lockedGroups.contains(entry.key),
         ),
+      if (skillMembers.isNotEmpty)
+        ToolGroupEntry(
+          id: 'skills',
+          toolCount: skillMembers.length,
+          enabled: true,
+          tools: skillMembers,
+        ),
     ],
+    connectors: connectorControls,
     skills: skillControls,
     workspaceId: lastWorkspaceId,
     scope: lastScope ?? ToolControlScope.workspace,
     canWrite: true,
-    failClosed: false,
+    failClosed: failClosed,
+    globalFailClosed: globalFailClosed,
     unresolvedGroupIds: const {},
   );
 
@@ -1095,6 +1213,8 @@ class _StubToolGroupsClient extends ToolGroupsClient {
     lastWorkspaceId = workspaceId;
     lastWriteScope = scope;
     lastWrittenSkillId = skillId;
+    lastWrittenToolId = toolId;
+    lastWrittenConnectorId = connectorId;
     writtenGroupIds.add(groupId);
     writtenValues.add(enabled);
     try {

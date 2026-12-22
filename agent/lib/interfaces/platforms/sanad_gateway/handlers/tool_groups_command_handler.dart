@@ -1,10 +1,20 @@
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
+import 'package:sanad_agent/capabilities/permissions/workspace_policy.dart';
+import 'package:sanad_agent/capabilities/permissions/workspace_policy_store.dart';
 import 'package:sanad_agent/capabilities/registry/tool_group_store.dart';
 import 'package:sanad_agent/capabilities/registry/tool_groups.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/runtime/local_workspace_runtime_service.dart';
 
 import 'support/agent_event_envelope.dart';
+
+/// Resolves the workspace security policy that governs a tool root.
+///
+/// Narrower than [WorkspacePolicyStore] so the daemon composition can supply
+/// its store and a test can answer without constructing the database-backed
+/// one.
+typedef WorkspaceToolPolicyResolver =
+    Future<EffectiveWorkspacePolicy?> Function(String root);
 
 /// Handles the tool-control surface: the group inventory with its effective
 /// state in one scope, and the scoped writes the Capabilities pages send.
@@ -18,11 +28,14 @@ class ToolGroupsCommandHandler {
   ToolGroupsCommandHandler({
     required LocalWorkspaceRuntimeService runtimeService,
     ToolGroupStore? store,
+    WorkspaceToolPolicyResolver? resolveWorkspacePolicy,
   }) : _runtimeService = runtimeService,
-       _store = store ?? ToolGroupStore();
+       _store = store ?? ToolGroupStore(),
+       _resolveWorkspacePolicy = resolveWorkspacePolicy;
 
   final LocalWorkspaceRuntimeService _runtimeService;
   final ToolGroupStore _store;
+  final WorkspaceToolPolicyResolver? _resolveWorkspacePolicy;
 
   Future<Map<String, dynamic>> buildGroupsEnvelope(CanonicalEvent event) async {
     final requestId = event.payload['request_id'] as String?;
@@ -181,13 +194,16 @@ class ToolGroupsCommandHandler {
   /// The readable projection of one scope.
   ///
   /// Membership starts from the declared built-in inventory and then follows
-  /// the live sources this gateway holds without a turn: installed skills, MCP
-  /// tool specifications, and the connector configurations. `other` is a
-  /// catch-all, so a live specification this build cannot place is counted
-  /// there instead of disappearing. `host_capability_discovery` is counted only
-  /// where the catalog can actually offer it: a resolved workspace turn by a
-  /// device owner. The remaining policy gate stays in the catalog, which owns
-  /// the turn request.
+  /// the live sources this gateway holds without a turn: installed skills. A
+  /// connector tool is not an agent-group member; [_connectorEntries] reports
+  /// its connector and the connector group carries that connector's own state.
+  /// Platform tools are turn-scoped (the connected client sends them with a
+  /// turn), so a settings read neither invents them nor folds them into
+  /// `other`; `other` stays the catch-all for a live agent specification this
+  /// build cannot place. `host_capability_discovery` is counted only where the
+  /// catalog can actually offer it: a resolved workspace turn by a device owner
+  /// whose workspace policy leaves discovery present and whose shell does not
+  /// already reach the host `PATH`.
   Future<Map<String, dynamic>> _project({
     required ToolControlScope scope,
     required _WorkspaceTarget workspace,
@@ -200,18 +216,11 @@ class ToolGroupsCommandHandler {
     final skills = await _skillEntries(workspace.id);
     final servers = await _connectorEntries(workspace.path);
     final isWorkspace = scope == ToolControlScope.workspace;
-    final liveNamesByGroup = <String, Set<String>>{};
-    if (workspace.path != null) {
-      final specs = await _runtimeService.mcpRuntimeManager.listToolSpecs(
-        workspacePath: workspace.path,
-      );
-      for (final spec in specs) {
-        final groupId = ToolGroups.groupIdForSpec(spec);
-        if (groupId == null) continue;
-        (liveNamesByGroup[groupId] ??= <String>{}).add(spec.name);
-      }
-    }
-    final hostDiscoveryAvailable = workspace.path != null && owner;
+    final hostDiscoveryAvailable = await _hostDiscoveryAvailable(
+      workspacePath: workspace.path,
+      owner: owner,
+      policy: effective,
+    );
 
     return {
       'scope': scope.name,
@@ -230,7 +239,6 @@ class ToolGroupsCommandHandler {
             effective: effective,
             workspaceScope: isWorkspace,
             skills: skills,
-            liveNames: liveNamesByGroup[group.id] ?? const <String>{},
             hostDiscoveryAvailable: hostDiscoveryAvailable,
           ),
       ],
@@ -262,7 +270,6 @@ class ToolGroupsCommandHandler {
     required ToolGroupPolicy effective,
     required bool workspaceScope,
     required List<_SkillEntry> skills,
-    required Set<String> liveNames,
     required bool hostDiscoveryAvailable,
   }) {
     final memberIds = <String>{
@@ -274,7 +281,6 @@ class ToolGroupsCommandHandler {
           entry.key,
       if (group.id == ToolGroups.skills)
         for (final skill in skills) skill.name,
-      ...liveNames,
     };
     if (group.id == ToolGroups.hostPlatform && !hostDiscoveryAvailable) {
       memberIds.remove('host_capability_discovery');
@@ -383,6 +389,34 @@ class ToolGroupsCommandHandler {
       'workspace_enabled': localEnabled,
       'locked': workspaceScope && !globalEnabled,
     };
+  }
+
+  Future<bool> _hostDiscoveryAvailable({
+    required String? workspacePath,
+    required bool owner,
+    required ToolGroupPolicy policy,
+  }) async {
+    if (workspacePath == null || !owner) return false;
+    final resolve = _resolveWorkspacePolicy;
+    if (resolve == null) return false;
+    final EffectiveWorkspacePolicy? security;
+    try {
+      security = await resolve(workspacePath);
+    } catch (_) {
+      // A policy that cannot be read cannot prove the tool is offered.
+      return false;
+    }
+    if (security == null) return false;
+    final hasHostShell = policy.allowsSpec(
+      ToolGroups.declaredSpec('shell_execute', 'shell_execution'),
+    );
+    return HostDiscoveryPolicy.isToolPresent(
+      policy: security.policy.hostDiscoveryPolicy,
+      isOwner: owner,
+      hasHostPathAccess:
+          hasHostShell &&
+          security.policy.executionMode == ExecutionMode.direct,
+    );
   }
 
   Future<List<_SkillEntry>> _skillEntries(String workspaceId) async {

@@ -40,10 +40,11 @@ class McpServerManagementScreen extends StatefulWidget {
   final String? workspaceName;
   final bool embedded;
 
-  /// An authoritative device snapshot the host already holds.
+  /// An authoritative snapshot the host already holds.
   ///
-  /// The Connectors tab passes its device projection so opening management
-  /// without an active workspace shows the same daemon truth without a second
+  /// The Connectors tab passes its current projection (device-scoped or
+  /// workspace-scoped), read for the same scope this screen opens for, so
+  /// opening management shows the same daemon truth without a second
   /// `list_mcp_servers` round trip.
   final McpRuntimeSnapshot? initialSnapshot;
 

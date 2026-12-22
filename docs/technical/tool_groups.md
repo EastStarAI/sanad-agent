@@ -48,7 +48,8 @@ The block is versioned so a downgrade never widens access:
 - A block without a `version`, with a version this build does not implement, or
   with a shape it cannot parse is **not guessed at**. Every control it describes
   is treated as switched off, and a write over it is refused instead of
-  replacing the newer decision with an empty set.
+  replacing the newer decision with an empty set. A versioned block without its
+  `disabled` list is truncated, not empty, and fails closed the same way.
 - Version 1 documents remain readable. Version 1 stored only a group set;
   reading it keeps every existing decision valid, and the next write produces
   version 2.
@@ -160,6 +161,16 @@ members. A member reports the same state fields, plus `editable`, which is false
 for an all-together group whose members mirror the group switch. Connector and
 skill entries follow the same shape.
 
+The projection is a settings read, so it never opens an MCP connection. Agent
+group membership comes from the declared built-in inventory plus installed
+skills; connector tools are reported by their connector entry, never copied into
+an agent group. Platform tools are turn-scoped (the connected client sends them
+with a turn), so the durable inventory neither invents them nor folds them into
+`other`, which stays the catch-all for an agent specification this build cannot
+place. `host_capability_discovery` is projected only where the catalog can offer
+it: a resolved workspace, owner authority, a workspace policy that leaves
+host discovery present, and no direct shell already reaching the host `PATH`.
+
 The write requires `CommandAuthority.owner`. In workspace scope it also
 requires a resolvable workspace. It is refused with:
 
@@ -236,7 +247,8 @@ in the Client.
 - `agent/test/capabilities/mcp_runtime_manager_test.dart` — a disabled connector tool
   stays disabled after the server reconnects.
 - `agent/test/interfaces/tool_groups_command_handler_test.dart` — the protocol
-  projection, scope handling, and its refusals.
+  projection, its host-discovery and connector boundaries, scope handling, and
+  its refusals.
 - `agent/test/interfaces/platforms/sanad_gateway/tool_groups_local_daemon_dispatch_test.dart` —
   both commands sent over the local daemon's own WebSocket answer with their result
   envelopes, end to end.

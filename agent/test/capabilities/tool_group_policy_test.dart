@@ -226,6 +226,9 @@ void main() {
         {'version': 'two', 'disabled': <String>[]},
         {'version': ToolGroupPolicy.schemaVersion, 'disabled': 'shell'},
         {'version': ToolGroupPolicy.schemaVersion, 'disabled': [1]},
+        // A version-2 document always stores `disabled`; a truncated block is
+        // unreadable, not a document that switches nothing off.
+        {'version': ToolGroupPolicy.schemaVersion},
         {
           'version': ToolGroupPolicy.schemaVersion,
           'disabled': <String>[],
@@ -420,6 +423,22 @@ void main() {
       );
       expect(keyOff.allowsSkill('graphify'), isFalse);
       expect(keyOff.allowsSkill('other_skill'), isTrue);
+    });
+
+    test('a stored skill alias names the same skill as the loader', () {
+      final policy = ToolGroupPolicy.empty.withSkill(
+        'graphify/',
+        enabled: false,
+      );
+      // The loader resolves `graphify`, `graphify/`, and `graphify/.` to one
+      // identity; the policy key must agree or the switch would display on
+      // while enforcement refused the skill.
+      for (final alias in ['graphify', 'graphify/', 'graphify/.']) {
+        expect(policy.isSkillKeyEnabled(alias), isFalse, reason: alias);
+        expect(policy.allowsSkill(alias), isFalse, reason: alias);
+      }
+      expect(policy.isSkillKeyEnabled('other_skill'), isTrue);
+      expect(policy.isSkillKeyEnabled(''), isFalse);
     });
   });
 

@@ -171,6 +171,7 @@ class ToolGroupEntry {
             else
               ToolGroupMemberEntry(
                 id: tool.id,
+                kind: tool.kind,
                 enabled: isAllTogether ? enabled : tool.enabled,
                 globalEnabled: tool.globalEnabled,
                 workspaceEnabled: tool.workspaceEnabled,
@@ -214,16 +215,22 @@ class ToolGroupConnectorEntry {
     );
   }
 
-  ToolGroupConnectorEntry copyWith({bool? workspaceEnabled}) =>
-      ToolGroupConnectorEntry(
-        id: id,
-        name: name,
-        enabled: workspaceEnabled ?? this.workspaceEnabled,
-        globalEnabled: globalEnabled,
-        workspaceEnabled: workspaceEnabled ?? this.workspaceEnabled,
-        locked: locked,
-        ownerEnabled: ownerEnabled,
-      );
+  ToolGroupConnectorEntry copyWith({
+    bool? globalEnabled,
+    bool? workspaceEnabled,
+  }) {
+    final nextGlobal = globalEnabled ?? this.globalEnabled;
+    final nextWorkspace = workspaceEnabled ?? this.workspaceEnabled;
+    return ToolGroupConnectorEntry(
+      id: id,
+      name: name,
+      enabled: nextGlobal && nextWorkspace,
+      globalEnabled: nextGlobal,
+      workspaceEnabled: nextWorkspace,
+      locked: locked,
+      ownerEnabled: ownerEnabled,
+    );
+  }
 }
 
 /// One installed skill and its two scope answers.
@@ -381,25 +388,37 @@ class ToolGroupSnapshot {
         unresolvedGroupIds: unresolvedGroupIds,
       );
 
-  /// The same snapshot with one connector's narrowing projected optimistically.
-  ToolGroupSnapshot withConnectorEnabled(String name, bool enabled) =>
-      ToolGroupSnapshot(
-        groups: groups,
-        connectors: [
-          for (final connector in connectors)
-            if (connector.name == name)
-              connector.copyWith(workspaceEnabled: enabled)
-            else
-              connector,
-        ],
-        skills: skills,
-        workspaceId: workspaceId,
-        scope: scope,
-        canWrite: canWrite,
-        failClosed: failClosed,
-        globalFailClosed: globalFailClosed,
-        unresolvedGroupIds: unresolvedGroupIds,
-      );
+  /// The same snapshot with one connector projected optimistically.
+  ///
+  /// [scope] decides which switch moved: a global write changes the baseline,
+  /// a workspace write changes the narrowing. The effective value is always
+  /// their conjunction, exactly as the Agent projects it.
+  ToolGroupSnapshot withConnectorEnabled(
+    String name,
+    bool enabled, {
+    required ToolControlScope scope,
+  }) => ToolGroupSnapshot(
+    groups: groups,
+    connectors: [
+      for (final connector in connectors)
+        if (connector.name == name)
+          connector.copyWith(
+            globalEnabled: scope == ToolControlScope.global ? enabled : null,
+            workspaceEnabled: scope == ToolControlScope.workspace
+                ? enabled
+                : null,
+          )
+        else
+          connector,
+    ],
+    skills: skills,
+    workspaceId: workspaceId,
+    scope: scope,
+    canWrite: canWrite,
+    failClosed: failClosed,
+    globalFailClosed: globalFailClosed,
+    unresolvedGroupIds: unresolvedGroupIds,
+  );
 
   /// The same snapshot with one skill key projected optimistically.
   ToolGroupSnapshot withSkillEnabled(String name, bool enabled) =>

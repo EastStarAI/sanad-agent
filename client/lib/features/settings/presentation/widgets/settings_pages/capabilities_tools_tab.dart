@@ -325,8 +325,11 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
     row: row,
     enabled: enabled,
     connectorId: row.daemonId,
-    optimistic: (current) =>
-        current.withConnectorEnabled(row.daemonId, enabled),
+    optimistic: (current) => current.withConnectorEnabled(
+      row.daemonId,
+      enabled,
+      scope: widget.scope,
+    ),
   );
 
   /// Serializes one write behind every write already queued.
@@ -461,11 +464,13 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
   }
 
   _ToolGroupScopeHint get _scopeHint {
+    // A document this build cannot honour disables the switches in either
+    // scope, so the device surface needs the same explanation as a workspace.
+    if (_groups?.failClosed == true) return _ToolGroupScopeHint.failClosed;
     if (!_workspaceScope) return _ToolGroupScopeHint.none;
     if (widget.workspaceId == null || widget.workspaceId!.trim().isEmpty) {
       return _ToolGroupScopeHint.noWorkspace;
     }
-    if (_groups?.failClosed == true) return _ToolGroupScopeHint.failClosed;
     if (_groups?.globalFailClosed == true) {
       return _ToolGroupScopeHint.globalFailClosed;
     }

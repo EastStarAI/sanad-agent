@@ -535,5 +535,39 @@ void main() {
       );
       expect((document['mcpServers'] as Map)['demo']['enabled'], isTrue);
     });
+
+    test('connector enforcement honours a fail-closed document', () async {
+      mcpManager.specs = [
+        LocalToolSpec(
+          name: 'mcp__demo__read',
+          displayName: 'demo read',
+          description: 'Read from demo.',
+          inputSchema: const {'type': 'object'},
+          source: const {'type': 'mcp_server', 'id': 'demo'},
+          category: 'mcp',
+          workspaceRequired: false,
+          approval: const {'mode': 'default', 'sensitive': false},
+          execution: const {'target': 'mcp'},
+          serverName: 'demo',
+        ),
+      ];
+      await runTurn(workspaceA.path);
+      expect(registry.getSpec('mcp__demo__read'), isNotNull);
+
+      // A document this build cannot read closes every group and connector:
+      // the connector tool is withdrawn instead of staying offered.
+      final settings = SanadSettingsStore(homeDirectoryPath: homeDir.path);
+      await settings.saveWorkspaceSettingsDocument(workspaceA.path, {
+        ToolGroupPolicy.documentKey: {
+          'version': ToolGroupPolicy.schemaVersion + 1,
+          'disabled': <String>[],
+        },
+      });
+      await runTurn(workspaceA.path);
+
+      expect(registry.getSpec('mcp__demo__read'), isNull);
+      expect(registry.resolveExecution('mcp__demo__read', const {}), isNull);
+      expect(payloadNames(), isNot(contains('mcp__demo__read')));
+    });
   });
 }

@@ -231,6 +231,9 @@ class SanadProtocolBridge {
         mcpHandler: () => _mcpHandler,
         toolGroupsHandler: () => ToolGroupsCommandHandler(
           runtimeService: getIt<LocalWorkspaceRuntimeService>(),
+          resolveWorkspacePolicy: getIt.isRegistered<WorkspacePolicyStore>()
+              ? getIt<WorkspacePolicyStore>().resolveForRoot
+              : null,
         ),
       );
 
