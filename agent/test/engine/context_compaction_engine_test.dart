@@ -64,6 +64,7 @@ CompactionEngineRequest _request({
   CompactionMessageRange? previousSourceRange,
   List<Message>? providerProjection,
   int targetRequestTokens = 500,
+  int contextWindowTokens = 3_000,
 }) {
   return CompactionEngineRequest(
     compactionId: 'cmp-engine',
@@ -71,7 +72,7 @@ CompactionEngineRequest _request({
     trigger: CompactionTrigger.auto,
     sourceRevision: const CompactionHistoryRevision(1),
     routeSignature: _route(),
-    contextWindowTokens: 3_000,
+    contextWindowTokens: contextWindowTokens,
     timeline: timeline,
     systemPrompt: 'system prompt',
     runtimeContext: 'runtime',
@@ -136,7 +137,11 @@ List<String> _removed({
   ),
 ).loadedSkillNames;
 
-List<IndexedConversationMessage> _skillTimeline({int rows = 40}) => [
+List<IndexedConversationMessage> _skillTimeline({
+  int rows = 40,
+  bool loaded = true,
+  bool retainedReload = false,
+}) => [
   IndexedConversationMessage(
     rowId: 1,
     message: Message(
@@ -145,8 +150,14 @@ List<IndexedConversationMessage> _skillTimeline({int rows = 40}) => [
     ),
   ),
   _toolCall(2, 's1', 'skill_load', const {'skill': 'alpha'}),
-  _toolResult(3, 's1'),
-  for (var i = 4; i <= rows; i++)
+  _toolResult(3, 's1', isError: !loaded),
+  _toolCall(4, 's2', 'skill_load', const {'skill': 'alpha'}),
+  _toolResult(5, 's2', isError: !loaded),
+  _toolCall(6, 's3', 'skill_load', const {'skill': 'beta'}),
+  _toolResult(7, 's3', isError: !loaded),
+  _toolCall(8, 's4', 'skill_load', const {'skill': 'failed'}),
+  _toolResult(9, 's4', isError: true),
+  for (var i = 10; i <= rows; i++)
     IndexedConversationMessage(
       rowId: i,
       message: Message(
@@ -154,6 +165,10 @@ List<IndexedConversationMessage> _skillTimeline({int rows = 40}) => [
         content: 'filler message $i ${'x' * 120}',
       ),
     ),
+  if (retainedReload) ...[
+    _toolCall(rows + 1, 's5', 'skill_load', const {'skill': 'beta'}),
+    _toolResult(rows + 2, 's5'),
+  ],
 ];
 
 void main() {
@@ -871,49 +886,70 @@ void main() {
   });
 
   group('Compaction skill reminder', () {
-    test('one skill keeps one key across a load and a SKILL.md read', () {
-      final load = [
-        _toolCall(1, 'a', 'skill_load', const {'skill': 'alpha'}),
-        _toolResult(2, 'a'),
-      ];
-      final read = [
-        _toolCall(3, 'b', 'file_read', const {
-          'path': 'skills/alpha/SKILL.md',
-        }),
-        _toolResult(4, 'b'),
-      ];
-
-      // Either form in the retained tail keeps the skill: both directions.
-      expect(_removed(source: load, tail: read), isEmpty);
-      expect(_removed(source: read, tail: load), isEmpty);
-      expect(_removed(source: [...load, ...read]), ['alpha']);
-      expect(_removed(source: [...read, ...load]), ['skills/alpha/SKILL.md']);
-    });
-
-    test('accepts backslash paths and only successful loads with a result', () {
+    test('names loads and SKILL.md paths from any tool, deduplicated', () {
       expect(
         _removed(
           source: [
-            _toolCall(1, 'w', 'file_read', const {
-              'path': r'skills\beta\SKILL.md',
+            _toolCall(1, 't', 'terminal', const {
+              'command': 'cat /skills/alpha/SKILL.md',
             }),
-            _toolResult(2, 'w'),
-            _toolCall(3, 'missing', 'skill_load', const {'skill': 'gamma'}),
-            _toolCall(4, 'failed', 'skill_load', const {'skill': 'delta'}),
-            _toolResult(5, 'failed', isError: true),
+            _toolResult(2, 't'),
+            _toolCall(3, 'r', 'file_read', const {
+              'path': '/skills/beta/SKILL.md',
+            }),
+            _toolResult(4, 'r'),
+            _toolCall(5, 'l', 'skill_load', const {'skill': 'gamma'}),
+            _toolResult(6, 'l'),
+            _toolCall(7, 'again', 'terminal', const {
+              'command': 'cat /skills/alpha/SKILL.md',
+            }),
+            _toolResult(8, 'again'),
+            _toolCall(9, 'n', 'file_read', const {
+              'path': '/skills/delta/not-a-skill.md',
+            }),
+            _toolResult(10, 'n'),
           ],
         ),
-        [r'skills\beta\SKILL.md'],
+        ['/skills/alpha/SKILL.md', '/skills/beta/SKILL.md', 'gamma'],
       );
     });
 
-    test('reminder is the last line, absent without names, and measured', () {
+    test('skips variable paths and failed loads and subtracts the tail', () {
+      expect(
+        _removed(
+          source: [
+            _toolCall(1, 'v', 'terminal', const {
+              'command': r'cat $HOME/skills/alpha/SKILL.md',
+            }),
+            _toolResult(2, 'v'),
+            _toolCall(3, 'f', 'skill_load', const {'skill': 'failed'}),
+            _toolResult(4, 'f', isError: true),
+            _toolCall(5, 'k', 'skill_load', const {'skill': 'kept'}),
+            _toolResult(6, 'k'),
+            _toolCall(7, 'a', 'file_read', const {
+              'path': '/skills/alpha/SKILL.md',
+            }),
+            _toolResult(8, 'a'),
+          ],
+          tail: [
+            _toolCall(9, 't', 'skill_load', const {'skill': 'kept'}),
+            _toolResult(10, 't'),
+          ],
+        ),
+        ['/skills/alpha/SKILL.md'],
+      );
+    });
+
+    test('reminder is the last line, absent without names, and single-line', () {
       const withSkills = CompactionInternalSummary(
         currentGoal: 'goal',
         loadedSkillNames: ['A', 'multi\nline', 'B'],
       );
       const withoutSkills = CompactionInternalSummary(currentGoal: 'goal');
-      final formatted = CompactionSummaryProjection.format(withSkills);
+      final formatted = CompactionSummaryProjection.format(
+        withSkills,
+        names: true,
+      );
 
       expect(
         formatted.split('\n').last,
@@ -923,34 +959,18 @@ void main() {
         'served finished side work.',
       );
       expect(
-        CompactionSummaryProjection.format(withoutSkills),
+        CompactionSummaryProjection.format(withoutSkills, names: true),
         isNot(contains('Skills loaded earlier')),
+      );
+      expect(
+        CompactionSummaryProjection.format(withSkills),
+        isNot(contains('Skills loaded earlier')),
+        reason: 'plain rendering takes no names',
       );
       expect(
         formatted,
         isNot(contains('multi')),
         reason: 'a multiline name is skipped, never split across lines',
-      );
-      expect(
-        CompactionSummaryProjection.withoutSkillReminder(formatted),
-        CompactionSummaryProjection.format(withoutSkills),
-      );
-      const middleMention =
-          'Summary line\n'
-          'Skills loaded earlier in this conversation; compaction removed '
-          'their text: `old`.\nRemaining work: keep this';
-      expect(
-        CompactionSummaryProjection.withoutSkillReminder(middleMention),
-        middleMention,
-        reason: 'only a LAST reminder line is stripped',
-      );
-      expect(
-        CompactionTokenEstimator.estimateText(formatted),
-        greaterThan(
-          CompactionTokenEstimator.estimateText(
-            CompactionSummaryProjection.format(withoutSkills),
-          ),
-        ),
       );
     });
 
@@ -1352,40 +1372,83 @@ void main() {
         },
       );
 
-      test('candidate reminder names this source range and is measured', () async {
+      test('candidate reminder names this source range', () async {
         final candidate = await ContextCompactionEngine().buildCandidate(
-          _request(timeline: _skillTimeline(), targetRequestTokens: 2_600),
+          _request(
+            timeline: _skillTimeline(retainedReload: true),
+            targetRequestTokens: 2_600,
+          ),
         );
 
         expect(candidate, isNotNull);
         expect(candidate!.internalSummary.loadedSkillNames, ['alpha']);
-        final projected = CompactionSummaryProjection.format(
-          candidate.internalSummary,
-        );
+      });
+
+      test('candidate measurement counts the reminder line exactly', () async {
+        Future<CompactionCandidate?> build({required bool loaded}) =>
+            ContextCompactionEngine().buildCandidate(
+              _request(
+                timeline: _skillTimeline(loaded: loaded),
+                targetRequestTokens: 2_600,
+              ),
+            );
+        final withLine = await build(loaded: true);
+        final withoutLine = await build(loaded: false);
+
+        expect(withLine, isNotNull);
+        expect(withoutLine, isNotNull);
+        expect(withLine!.internalSummary.loadedSkillNames, ['alpha', 'beta']);
+        expect(withoutLine!.internalSummary.loadedSkillNames, isEmpty);
+        // The two requests differ only in the tool results of the source
+        // range, so their measured size differs exactly by the reminder line.
         expect(
-          projected.split('\n').last,
-          startsWith('Skills loaded earlier in this conversation'),
-        );
-        // Fixed overhead is a few tokens, so the measured request can only
-        // exceed tail + projected summary when the reminder line is counted.
-        expect(
-          candidate.metrics.estimatedRequestTokensAfter,
-          greaterThan(
-            candidate.metrics.retainedTailTokens +
-                CompactionTokenEstimator.estimateText(projected),
-          ),
+          withLine.metrics.estimatedRequestTokensAfter -
+              withoutLine.metrics.estimatedRequestTokensAfter,
+          CompactionTokenEstimator.estimateText(
+            CompactionSummaryProjection.format(
+              withLine.internalSummary,
+              names: true,
+            ),
+          ) -
+              CompactionTokenEstimator.estimateText(
+                CompactionSummaryProjection.format(withoutLine.internalSummary),
+              ),
         );
       });
 
       test(
-        'a later compaction neither carries names nor shows them to the '
-        'summarizing model',
+        'a later compaction keeps the prior prose and hides the reminder '
+        'from fit and send',
         () async {
-          final first = await ContextCompactionEngine().buildCandidate(
-            _request(timeline: _skillTimeline(), targetRequestTokens: 2_600),
+          const previous = CompactionInternalSummary(
+            currentGoal: 'ship compaction safely',
+            latestUserRequest: 'continue',
+            activeState: 'running',
+            criticalContext: 'context',
+            remainingWork:
+                'keep this. Skills loaded earlier in this conversation; '
+                'compaction removed their text:',
+            loadedSkillNames: ['alpha'],
           );
-          expect(first, isNotNull);
-          expect(first!.internalSummary.loadedSkillNames, ['alpha']);
+          final history = [
+            Message(role: MessageRole.system, content: 'system prompt'),
+            Message(
+              role: MessageRole.user,
+              content: CompactionSummaryProjection.format(previous, names: true),
+              metadata: const {
+                CompactionSummaryProjection.projectionMetadataKey: true,
+              },
+            ),
+          ];
+          final instruction = CompactionSummaryPrompt.buildJsonInstruction();
+          final plainBase = summaryPassBase(history, previous);
+          final passTokens = CompactionTokenEstimator.estimateMessages([
+            ...plainBase,
+            Message(role: MessageRole.user, content: instruction),
+          ]);
+          // The plain base fits and the rendered line does not: a fit check on
+          // the rendered history would skip the full pass.
+          final window = (passTokens / 0.75).ceil() + 1;
 
           final summarizer = _TestProviderSummarizer([
             (request) => CompactionProviderResult(
@@ -1408,36 +1471,33 @@ void main() {
             summarizer: summarizer,
           ).buildCandidate(
             _request(
-              timeline: _skillTimeline(rows: 70),
-              previousSummary: first.internalSummary,
-              previousSourceRange: first.sourceRange,
-              providerProjection: [
-                Message(role: MessageRole.system, content: 'system prompt'),
-                Message(
-                  role: MessageRole.user,
-                  content: CompactionSummaryProjection.format(
-                    first.internalSummary,
-                  ),
-                  metadata: const {
-                    CompactionSummaryProjection.projectionMetadataKey: true,
-                  },
-                ),
-              ],
-              targetRequestTokens: 2_600,
+              timeline: _timeline(),
+              previousSummary: previous,
+              previousSourceRange: CompactionMessageRange(
+                start: const CompactionMessageIdentity(1),
+                end: const CompactionMessageIdentity(10),
+              ),
+              providerProjection: history,
+              contextWindowTokens: window,
+              targetRequestTokens: 300,
             ),
             force: true,
           );
 
           expect(second, isNotNull);
           expect(second!.internalSummary.loadedSkillNames, isEmpty);
-          final sent = summarizer.recordedRequests.single.appendedProjection;
           expect(
-            sent.any(
-              (message) =>
-                  message.content?.contains('Skills loaded earlier') ?? false,
+            second.diagnostics?.decisionSnapshot.containsKey(
+              'full_pass_skipped',
             ),
             isFalse,
+            reason: 'fit must price the same base that is sent',
           );
+          final sentText = summarizer.recordedRequests.single.appendedProjection
+              .map((message) => message.content ?? '')
+              .join('\n');
+          expect(sentText, contains('keep this.'));
+          expect(sentText, isNot(contains('`alpha`')));
         },
       );
 

@@ -244,7 +244,7 @@ void main() {
     const summary = CompactionInternalSummary(
       currentGoal: 'Finish feature',
       remainingWork: 'Run tests',
-      loadedSkillNames: ['alpha', 'skills/beta/SKILL.md'],
+      loadedSkillNames: ['alpha', 'beta'],
     );
     boundaries.completeStarted(
       candidate: CompactionCandidate(
@@ -285,7 +285,7 @@ void main() {
     expect(
       content.split('\n').last,
       'Skills loaded earlier in this conversation; compaction removed their '
-      'text: `alpha`, `skills/beta/SKILL.md`. Before you continue, reload the '
+      'text: `alpha`, `beta`. Before you continue, reload the '
       'ones that define your current role or that your current task needs. '
       'Skip those that only served finished side work.',
     );
