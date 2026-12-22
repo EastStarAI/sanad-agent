@@ -601,7 +601,7 @@ Dart helper: `CompactionBoundaryValidity` in `agent/lib/evolution/models/compact
 | Component | Role |
 |---|---|
 | `ModelProjectionBuilder` | Reads canonical history + newest **eligible** completed boundary; emits ephemeral provider conversation list |
-| `CompactionSummaryProjection` | Formats internal summary as one projected **user** message (`sanad_compaction_summary: true` metadata) |
+| `CompactionSummaryProjection` | Formats internal summary as one projected **user** message (`sanad_compaction_summary: true` metadata); every section in `CompactionInternalSummary.requiredSectionKeys` is transmitted, and the `Not recorded.` placeholder adds no line |
 | `CanonicalConversationTimeline` | Full `messages.id` ordering for UI/audit; independent of projection |
 | `CompactionBoundaryValidity` | Eligibility checks; missing source endpoints or missing retained-tail start mark the boundary ineligible (falling back to older boundaries or full history) while numeric gaps between present endpoints remain valid |
 
