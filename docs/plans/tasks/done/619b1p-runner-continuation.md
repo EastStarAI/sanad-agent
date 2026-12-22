@@ -123,7 +123,11 @@ the expected reason before implementing.
       context-overflow surface and route action, keeps the boundary and the
       promoted message/attachments, and never fabricates an answer or loops
       back into a summary. It fails because the promoted step re-enters
-      compaction.
+      compaction. (Round 2: the same stop is covered through the real request
+      path in
+      `agent/test/interfaces/runtime/pending_steer_send_now_test.dart`, from
+      Send now promotion to the overflowing promoted first step, instead of
+      arming the orchestrator.)
 - [x] **Implement:** the hard-overflow stop using the existing policy, distinct
       from the soft threshold.
 - [x] **Green:** the file passes, plus
@@ -141,7 +145,12 @@ the expected reason before implementing.
       before that request; the projection is rebuilt after overflow before the
       retry; no extra request or fake tool row; a failed attempt retains the
       pending state; a late cancelled response never dispatches for the old run.
-      It fails because the steer can wait through the next response.
+      It fails because the steer can wait through the next response. (Round 2:
+      the steer-once, summary-absence and no-extra-request behavior is covered
+      through the real request path in
+      `agent/test/interfaces/runtime/pending_steer_send_now_test.dart`; the
+      restore and resume bypass in
+      `agent/test/interfaces/runtime/promoted_batch_resume_test.dart`.)
 - [x] **Implement:** the post-compaction safe-point commit with
       `appendPendingSteersAsUserRows`.
 - [x] **Green:** both files pass.

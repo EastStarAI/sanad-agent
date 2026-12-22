@@ -979,14 +979,18 @@ The runner consumes that marker for exactly one logical model step (619b1p).
 The queued claim arms the continuation only when the claimed durable work item
 carries the marker together with the Send now promotion that wrote it (the
 anchor pending steer is delivered with a `send_now_request_id`); client-supplied
-metadata alone never arms it. The first ordinary step of the batch bypasses
-preflight and overflow compaction, including its retries and reprojection, and
-the next logical step expires the bypass so ordinary later turns compact again.
-At that boundary a buffered steer is committed through the ordinary
-steer-delivery transaction (the plain user-row variant, so a completed answer
-stays terminal) before the batch's single request, and after a settled overflow
-compaction before the retry projection is rebuilt; it never enters the summary
-payload, adds no request, and creates no tool row. If the provider still rejects
+metadata alone never arms it. A resumed claimed row re-derives the same
+validated marker in the restorer, so a restart mid-step, or during its retry
+wait, keeps the bypass instead of preflight-compacting the promoted batch. The
+first ordinary step of the batch bypasses preflight and overflow compaction,
+including its retries and reprojection, and the next logical step expires the
+bypass so ordinary later turns compact again. Any settled compaction boundary
+delivers a steer sent while it ran through the same ordinary steer-delivery
+transaction (the plain user-row variant, so a completed answer stays terminal)
+before the next request: after a preflight compaction before the batch's single
+request, and after an overflow compaction before the retry projection is
+rebuilt. It never enters the summary payload, adds no request, and creates no
+tool row. If the provider still rejects
 the un-compacted projection as context overflow, the promoted attempt stops on
 the existing fatal context-overflow notice and its Change provider action: no
 second summary is attempted and no answer is claimed, and the active boundary
