@@ -178,16 +178,20 @@ void main() {
   /// The correlated refusal the daemon publishes when the replacement
   /// settlement rolls back (a storage failure): a canonical `error` whose
   /// payload names the refused send.
-  Map<String, dynamic> replacementRefusalEnvelope({String? requestId}) => {
-    'device_id': agent.id,
-    'hardware_id': agent.id,
+  Map<String, dynamic> replacementRefusalEnvelope({
+    String? requestId,
+    String sessionId = 'session-1',
+    String? deviceId,
+  }) => {
+    'device_id': deviceId ?? agent.id,
+    'hardware_id': deviceId ?? agent.id,
     'type': 'event',
     'event': 'error',
-    'session_id': 'session-1',
+    'session_id': sessionId,
     if (requestId != null) 'request_id': requestId,
     'event_id': 'evt-replacement-refusal-1',
     'payload': {
-      'session_id': 'session-1',
+      'session_id': sessionId,
       if (requestId != null) 'request_id': requestId,
       'code': 'replacement_refused',
       'message':
@@ -324,6 +328,68 @@ void main() {
           ?.pendingRequestId,
       'fake-request-1',
       reason: 'only the refused request may end its own acceptance wait',
+    );
+  });
+
+  test('an unattributed error releases no wait', () async {
+    await sendFirstMessage();
+
+    sessionCubit.handleGlobalSessionEventForTesting(
+      replacementRefusalEnvelope(),
+    );
+    await settle();
+    expect(
+      conversationCacheRepository
+          .sessionDraft(agent.id, 'session-1')
+          ?.pendingRequestId,
+      'fake-request-1',
+      reason: 'an error without a request id names no wait',
+    );
+
+    sessionCubit.handleGlobalSessionEventForTesting(
+      replacementRefusalEnvelope(requestId: ''),
+    );
+    await settle();
+    expect(
+      conversationCacheRepository
+          .sessionDraft(agent.id, 'session-1')
+          ?.pendingRequestId,
+      'fake-request-1',
+      reason: 'an empty request id names no wait',
+    );
+  });
+
+  test('the same request id on another session or device releases nothing', () async {
+    final pendingRequestId = await sendFirstMessage();
+
+    sessionCubit.handleGlobalSessionEventForTesting(
+      replacementRefusalEnvelope(
+        requestId: pendingRequestId,
+        sessionId: 'session-other',
+      ),
+    );
+    await settle();
+    expect(
+      conversationCacheRepository
+          .sessionDraft(agent.id, 'session-1')
+          ?.pendingRequestId,
+      pendingRequestId,
+      reason: 'the refusal must name the wait\'s own session',
+    );
+
+    sessionCubit.handleGlobalSessionEventForTesting(
+      replacementRefusalEnvelope(
+        requestId: pendingRequestId,
+        deviceId: 'agent-2',
+      ),
+    );
+    await settle();
+    expect(
+      conversationCacheRepository
+          .sessionDraft(agent.id, 'session-1')
+          ?.pendingRequestId,
+      pendingRequestId,
+      reason: 'the refusal must come from the wait\'s own device',
     );
   });
 

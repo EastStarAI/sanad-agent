@@ -396,8 +396,8 @@ reported as a separate baseline Client defect.
 - Origin: branch. The refusal is emitted by this branch's replacement path;
   `main` has no replacement settlement and no refusal.
 - Fix: release the wait from the canonical error refusal, matched by request
-  id, and reconcile a restored pending acceptance against the daemon's runtime
-  state instead of trusting the persisted draft.
+  id. The wait is not guessed after a restart; the live refusal clears the
+  persisted draft before any restart.
 
 ### B - composer provider/model switch does not reach the next message while a notice is active
 
@@ -451,25 +451,21 @@ branch test file copied in, never a stash.
 
 ### Implementation and verification (writer round)
 
-- A live: the refusal release moved to
+- [x] Restart reconciliation removed after REVIEW-5 finding 1: it could release an in-flight wait from a stale or partial snapshot; the canonical `error` release and the notice keys stay.
+- A: the refusal release moved to
   `client/lib/features/conversations/presentation/bloc/refused_acceptance_release.dart`
   (`releaseRefusedAcceptanceWait`) and now also ends the wait for a canonical
-  `error` refusal that names the pending request.
-- A restart: `client/lib/features/conversations/presentation/bloc/restored_acceptance_reconciliation.dart`
-  owns `reconcileRestoredAcceptance`: after a restart a restored wait is
-  cleared by an accepted row, kept when the daemon still owns, queues, or holds
-  it as a pending steer, and released otherwise. `ConversationInputPanel`
-  subscribes to its own settled composer state, the only place that holds both
-  the persisted draft and the daemon projection.
+  `error` refusal that names the pending request. An unattributed error
+  (missing or empty request id) releases nothing, and the release stays
+  device/session scoped.
 - C: stable keys on the notice card and each action; no walker change.
 - Both allowlisted cubits stayed inside the size ratchet without raising a
   number: `session_cubit.dart` shrank from 1216 to 1169 lines and
-  `session_messages_cubit.dart` is unchanged at 1355; the panel is 987 lines
-  under the 1000 limit.
-- Verification durations: focused Client suites (refused release, restored
-  reconciliation, notice card, session cubit) 87 tests in 6.5 s; composer
-  widget suites 35 tests in 14.6 s; Client guards 24 tests in 4.3 s; Agent
-  guards 43 tests in 17.6 s; Client analyzer 4.5 s; Agent analyzer 10.6 s.
+  `session_messages_cubit.dart` is unchanged at 1355; the panel is back under
+  the 1000 limit.
+- Verification durations (concurrent, after merging main `1df5a774`):
+  focused Client suites 119 tests in 56 s; Client guards 24 tests in 73 s
+  (62 s queue wait behind the focused suite); Client analyzer 8 s.
 
 ## Acceptance Criteria
 
