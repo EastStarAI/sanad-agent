@@ -23,6 +23,7 @@ class SessionStartupRecoveryCoordinator {
   final Set<String> _busySessions;
   final PersistedSuspendedDecisionResumer? _resumePersistedSuspendedDecision;
   final void Function(GatewayResponse response) _emitResponse;
+  final bool Function(String sessionId) _canDrainQueue;
   final Logger _logger;
   final Future<void> Function({
     required GatewayEvent event,
@@ -40,6 +41,7 @@ class SessionStartupRecoveryCoordinator {
     required Set<String> busySessions,
     required PersistedSuspendedDecisionResumer? resumePersistedSuspendedDecision,
     required void Function(GatewayResponse response) emitResponse,
+    required bool Function(String sessionId) canDrainQueue,
     required Logger logger,
     required Future<void> Function({
       required GatewayEvent event,
@@ -56,6 +58,7 @@ class SessionStartupRecoveryCoordinator {
        _busySessions = busySessions,
        _resumePersistedSuspendedDecision = resumePersistedSuspendedDecision,
        _emitResponse = emitResponse,
+       _canDrainQueue = canDrainQueue,
        _logger = logger,
        _runRestoredTurnCallback = runRestoredTurnCallback,
        _resumeRestoredSuspendedCallback = resumeRestoredSuspendedCallback;
@@ -125,6 +128,7 @@ class SessionStartupRecoveryCoordinator {
   SessionRecoveryRestorer _createRecoveryRestorer() => SessionRecoveryRestorer(
     getPersistedState: _getPersistedState,
     queueCoordinator: _queueCoordinator,
+    canDrainQueue: _canDrainQueue,
     suspendedEvents: _suspendedEvents,
     busySessions: _busySessions,
     listAwaitingSuspensions: _resumePersistedSuspendedDecision == null
