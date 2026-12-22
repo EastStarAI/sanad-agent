@@ -224,6 +224,23 @@ fix and the Client refused-start panel/retry reset. Binding decision
 Not in scope: STDIO argument edits retaining stored secret env, custom-server
 sign-out discoverability, rename semantics, URL normalization.
 
+## Round 6 gate - span-union redaction (critic-74-redactor/CRITIC.md)
+
+Binding design: detect every rule on the original text, union intersecting spans
+transitively, render each union once with the leftmost hit's safe label and legacy
+mask. Neither a shared pattern set nor another pass order is acceptable.
+
+- [ ] Recognize both parents' shapes (main's 12-character GitHub rule with its
+      boundary, the branch's longer source-host rule including GitLab, AWS, and
+      the expanded assignment/flag rules); no hybrid threshold.
+- [ ] Table cases red first with exact input -> output: header vs GitHub/AWS
+      prefix, flag vs assignment, JSON string boundary, isolated mask formats;
+      every existing sample of both parents retained.
+- [ ] Linear-time check: long no-hit/near-miss and dense overlapping input,
+      trailing context preserved, one pass and one buffer.
+- [ ] Redactor tests, the suites that pin a masked form (runner, request dump,
+      provider, recovery, schedule, notification), analyzer; local commit.
+
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |

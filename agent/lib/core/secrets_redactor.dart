@@ -23,12 +23,11 @@ class SecretsRedactor {
 
   // Pre-compiled patterns. Built once.
   static final RegExp _urlCredentials = RegExp(r'(://)[^/\s:@]+:[^/\s@]+@');
-  static final RegExp _accountId = RegExp(
-    r'\b(acct|org)_[A-Za-z0-9]{6,}\b',
-  );
+  static final RegExp _accountId = RegExp(r'\b(acct|org)_[A-Za-z0-9]{6,}\b');
   static final RegExp _keyPrefix = RegExp(
     r'\b(sk|nvapi|pk|rk|cr)-[A-Za-z0-9_\-]{12,}\b',
   );
+
   /// AWS access key ids are self-identifying: a documented four-letter key-id
   /// prefix followed by upper-case alphanumerics (`AKIA…`, `ASIA…`, and the
   /// same shape for IAM roles, groups, and STS sessions).
@@ -38,10 +37,16 @@ class SecretsRedactor {
 
   /// Source-host tokens keep a readable prefix and a long opaque body:
   /// GitHub's `ghp_`/`gho_`/`ghu_`/`ghs_`/`ghr_` families, its fine-grained
-  /// `github_pat_` form, and GitLab's `glpat-`. The body length covers the
-  /// shortest form either side redacted.
+  /// `github_pat_` form, and GitLab's `glpat-`.
   static final RegExp _sourceHostToken = RegExp(
-    r'\b(gh[pousr]_|github_pat_|glpat-)[A-Za-z0-9_\-]{12,}',
+    r'\b(gh[pousr]_|github_pat_|glpat-)[A-Za-z0-9_\-]{16,}',
+  );
+
+  /// The shorter GitHub form main recognized, boundary included: a token in
+  /// prose keeps its trailing word boundary, so a dotted suffix stays visible
+  /// to the header rule instead of being half-masked.
+  static final RegExp _githubToken = RegExp(
+    r'\b(gh[pousr]|github_pat)_[A-Za-z0-9_]{12,}\b',
   );
   static final RegExp _authHeader = RegExp(
     r'(authorization|x-api-key|x-amz-security-token)\s*[:=]\s*[A-Za-z0-9_\-\.=:]+',
@@ -64,9 +69,11 @@ class SecretsRedactor {
   );
 
   /// A named CLI flag whose value is the next word: `--token abc123`,
-  /// `-password hunt4`. The flag name is diagnostic, the value is not.
+  /// `-password hunt4`. The flag name is diagnostic, the value is not. The
+  /// value stops at a quote so a flag inside a JSON string never eats the
+  /// string's closing quote or the punctuation after it.
   static final RegExp _flagSecret = RegExp(
-    r'(?<![\w-])(--?(?:api[_-]?key|apikey|secret|client[_-]?secret|token|password|passwd|access[_-]?token|refresh[_-]?token|auth[_-]?token|private[_-]?key))(?:\s*=\s*|\s+)\S+',
+    r'(?<![\w-])(--?(?:api[_-]?key|apikey|secret|client[_-]?secret|token|password|passwd|access[_-]?token|refresh[_-]?token|auth[_-]?token|private[_-]?key))(?:\s*=\s*|\s+)[^\s"]+',
     caseSensitive: false,
   );
   static final RegExp _jsonField = RegExp(
@@ -93,24 +100,80 @@ class SecretsRedactor {
   /// - JSON credential fields (`"api_key":"…"`).
   String redact(String input) {
     if (input.isEmpty) return input;
-    var out = input;
-    out = out.replaceAll(_bearer, 'Bearer ***');
-    out = out.replaceAllMapped(
-      _urlCredentials,
-      (m) => '${m[1]}***:***@',
-    );
-    // The wider rules run before the bare prefix rules: masking a value first
-    // would leave its suffix outside the wider rule's character class.
-    out = out.replaceAllMapped(_authHeader, (m) => '${m[1]}: ***');
-    out = out.replaceAllMapped(_assignment, (m) => '${m[1]}: ***');
-    out = out.replaceAllMapped(_flagSecret, (m) => '${m[1]} ***');
-    out = out.replaceAllMapped(_jsonField, (m) => '"${m[1]}": "***"');
-    out = out.replaceAllMapped(_accountId, (m) => '${m[1]}-***');
-    out = out.replaceAllMapped(_keyPrefix, (m) => '${m[1]}-***');
-    out = out.replaceAllMapped(_awsKeyId, (m) => '${m[1]}***');
-    out = out.replaceAllMapped(_sourceHostToken, (m) => '${m[1]}***');
-    return out;
+    final streams = [
+      for (final rule in _rules)
+        _RuleStream(rule.$1.allMatches(input), rule.$2),
+    ];
+    for (final stream in streams) {
+      stream.advance();
+    }
+    final buffer = StringBuffer();
+    var cursor = 0;
+    var hit = false;
+    while (true) {
+      _RuleStream? first;
+      for (final stream in streams) {
+        final pending = stream.pending;
+        if (pending == null) continue;
+        if (first == null || _precedes(pending, first.pending!)) first = stream;
+      }
+      if (first == null) break;
+      hit = true;
+      final lead = first.pending!;
+      var end = lead.end;
+      // Union every pending span that intersects the union, transitively: a
+      // nested rule can extend its end, and a longer run of them can extend it
+      // again. Each stream advances once per consumed span, so no suffix is
+      // retried.
+      while (true) {
+        _RuleStream? next;
+        for (final stream in streams) {
+          final pending = stream.pending;
+          if (pending == null || pending.start >= end) continue;
+          if (next == null || pending.start < next.pending!.start) {
+            next = stream;
+          }
+        }
+        if (next == null) break;
+        final pending = next.pending!;
+        if (pending.end > end) end = pending.end;
+        next.advance();
+      }
+      buffer
+        ..write(input.substring(cursor, lead.start))
+        ..write(lead.label)
+        ..write(lead.mask);
+      cursor = end;
+    }
+    if (!hit) return input;
+    buffer.write(input.substring(cursor));
+    return buffer.toString();
   }
+
+  /// Whether [a] is rendered before [b]: leftmost start, then the longer span,
+  /// then the structured form.
+  static bool _precedes(_RedactionHit a, _RedactionHit b) =>
+      a.start < b.start ||
+      (a.start == b.start &&
+          (a.end > b.end || (a.end == b.end && a.structured && !b.structured)));
+
+  /// Every rule with the legacy spelling it renders for an isolated match.
+  static final List<(RegExp, _RedactionHit Function(RegExpMatch))> _rules = [
+    (_bearer, (m) => _RedactionHit.of(m, 'Bearer', ' ***')),
+    (_urlCredentials, (m) => _RedactionHit.of(m, m[1]!, '***:***@')),
+    (_authHeader, (m) => _RedactionHit.of(m, m[1]!, ': ***')),
+    (_assignment, (m) => _RedactionHit.of(m, m[1]!, ': ***')),
+    (_flagSecret, (m) => _RedactionHit.of(m, m[1]!, ' ***')),
+    (
+      _jsonField,
+      (m) => _RedactionHit.of(m, '"${m[1]}"', ': "***"', structured: true),
+    ),
+    (_accountId, (m) => _RedactionHit.of(m, m[1]!, '-***')),
+    (_keyPrefix, (m) => _RedactionHit.of(m, m[1]!, '-***')),
+    (_awsKeyId, (m) => _RedactionHit.of(m, m[1]!, '***')),
+    (_githubToken, (m) => _RedactionHit.of(m, '${m[1]}_', '***')),
+    (_sourceHostToken, (m) => _RedactionHit.of(m, m[1]!, '***')),
+  ];
 
   /// Whether [key] names a credential-bearing field or header (for example
   /// `Authorization`, `x-api-key`, `api-key`, `api_key`, `token`).
@@ -147,5 +210,58 @@ class SecretsRedactor {
   String redactForLog(Object? value) {
     final redacted = redactValue(value);
     return redacted == null ? 'null' : redacted.toString();
+  }
+}
+
+/// One redaction span: [start]..[end] of the original text, rendered as
+/// [label] followed by [mask].
+class _RedactionHit {
+  const _RedactionHit({
+    required this.start,
+    required this.end,
+    required this.label,
+    required this.mask,
+    this.structured = false,
+  });
+
+  factory _RedactionHit.of(
+    RegExpMatch match,
+    String label,
+    String mask, {
+    bool structured = false,
+  }) => _RedactionHit(
+    start: match.start,
+    end: match.end,
+    label: label,
+    mask: mask,
+    structured: structured,
+  );
+
+  final int start;
+  final int end;
+  final String label;
+  final String mask;
+
+  /// Whether the span owns a JSON field, which wins an equal-span tie.
+  final bool structured;
+}
+
+/// One rule's forward stream with at most one pending span.
+class _RuleStream {
+  _RuleStream(Iterable<RegExpMatch> matches, this._build)
+    : _matches = matches.iterator;
+
+  final Iterator<RegExpMatch> _matches;
+  final _RedactionHit Function(RegExpMatch) _build;
+  _RedactionHit? pending;
+
+  void advance() {
+    while (_matches.moveNext()) {
+      final match = _matches.current;
+      if (match.start == match.end) continue;
+      pending = _build(match);
+      return;
+    }
+    pending = null;
   }
 }

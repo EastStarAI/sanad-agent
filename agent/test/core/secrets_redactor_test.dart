@@ -195,89 +195,147 @@ void main() {
   });
 
   group('SecretsRedactor.redact — overlapping rules', () {
-    test('no part of a secret survives, whatever rule matches first', () {
-      // Every sample of both parents' tests, plus the reviewer's synthetic
-      // overlaps: a short GitHub form and an AWS form inside a header, and a
-      // flag next to an assignment. Each entry lists the parts that must never
-      // reach the output, in any rule order.
-      final samples = <(String, List<String>)>[
+    test('each union renders once with the leftmost label', () {
+      // Every sample of both parents' tests, plus the critic's overlaps, with
+      // the exact output: detect on the original text, union intersecting
+      // spans, render once. A leftover suffix or a nested label fails here.
+      final cases = <(String, String)>[
         (
           'Request failed: invalid key sk-proj-AbCdEf1234567890',
-          ['AbCdEf1234567890'],
+          'Request failed: invalid key sk-***',
         ),
-        (
-          'nvapi-1234567890abcdefghijklmnopqrstuvwxyz',
-          ['1234567890abcdefghijklmnopqrstuvwxyz'],
-        ),
+        ('nvapi-1234567890abcdefghijklmnopqrstuvwxyz', 'nvapi-***'),
         (
           'token ghp_AbCdEf123456789012345678901234567890 rejected',
-          ['AbCdEf123456789012345678901234567890'],
+          'token ghp_*** rejected',
         ),
         (
           'Authorization: Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.payload.sig',
-          ['eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9', 'payload'],
+          'Authorization: ***',
         ),
+        ('x-api-key: my-super-secret-key-value-here1234', 'x-api-key: ***'),
+        ('Authorization: some-opaque-token-1234567890', 'Authorization: ***'),
+        ('api_key=ABCDEFGHIJKLMNOP123456', 'api_key: ***'),
         (
-          'x-api-key: my-super-secret-key-value-here1234',
-          ['super-secret-key-value-here1234'],
+          '{"token": "abc123def456ghi789", "ok": true}',
+          '{"token": "***", "ok": true}',
         ),
-        (
-          'Authorization: some-opaque-token-1234567890',
-          ['some-opaque-token-1234567890'],
-        ),
-        ('api_key=ABCDEFGHIJKLMNOP123456', ['ABCDEFGHIJKLMNOP123456']),
-        ('{"token": "abc123def456ghi789", "ok": true}', ['abc123def456ghi789']),
         (
           '{"api_key":"sk-secretvalue1234", "model":"gpt-4o"}',
-          ['secretvalue1234'],
+          '{"api_key": "***", "model":"gpt-4o"}',
         ),
-        ('aws s3 sync failed with AKIAIOSFODNN7EXAMPLE', ['IOSFODNN7EXAMPLE']),
-        ('ASIAY34FZKBOKMUTVV7A', ['Y34FZKBOKMUTVV7A']),
+        (
+          'aws s3 sync failed with AKIAIOSFODNN7EXAMPLE',
+          'aws s3 sync failed with AKIA***',
+        ),
+        ('ASIAY34FZKBOKMUTVV7A', 'ASIA***'),
         (
           'push rejected: ghp_16C7e42F292c6912E7710c838347Ae178B4a',
-          ['16C7e42F292c6912E7710c838347Ae178B4a'],
+          'push rejected: ghp_***',
         ),
         (
           'github_pat_11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz',
-          ['11ABCDEFG0123456789_abcdefghijklmnopqrstuvwxyz'],
+          'github_pat_***',
         ),
-        ('glpat-ABCDEFGHIJKLMNOPQRST', ['ABCDEFGHIJKLMNOPQRST']),
+        ('glpat-ABCDEFGHIJKLMNOPQRST', 'glpat-***'),
         (
           'Running: mysql --user=root --password=hunt4 -e "select 1"',
-          ['hunt4'],
+          'Running: mysql --user=root --password *** -e "select 1"',
         ),
-        ('curl --token abc123 https://api.example.test/v1', ['abc123']),
-        ('tool --api-key sk-live-9f8e7d6c5b', ['9f8e7d6c5b']),
+        (
+          'curl --token abc123 https://api.example.test/v1',
+          'curl --token *** https://api.example.test/v1',
+        ),
+        ('tool --api-key sk-live-9f8e7d6c5b', 'tool --api-key ***'),
         (
           '401 Unauthorized. Provided key sk-live-AbCdEfGhIjKlMnOpQrStUv was '
-          'rejected.',
-          ['AbCdEfGhIjKlMnOpQrStUv'],
+              'rejected.',
+          '401 Unauthorized. Provided key sk-*** was rejected.',
         ),
         (
           'request failed for https://user:pass@host.example/v1/chat: 502',
-          ['user:pass', 'pass@'],
+          'request failed for https://***:***@host.example/v1/chat: 502',
         ),
         (
           'billing failure for acct_123456789012345 on upstream',
-          ['123456789012345'],
+          'billing failure for acct-*** on upstream',
         ),
-        ('Bearer abc.def.ghi', ['abc.def.ghi']),
-        // Reviewer's synthetic overlaps: a prefix rule used to mask first and
-        // leave the rest of the value outside the wider rule.
-        ('x-api-key: ghp_abc123def456.extra', ['abc123def456', 'extra']),
-        ('x-api-key: AKIAIOSFODNN7EXAMPLE.extra', ['IOSFODNN7EXAMPLE', 'extra']),
-        ('--token api_key = hunt4', ['hunt4']),
+        ('Bearer abc.def.ghi', 'Bearer ***'),
+        // The critic's overlaps: a prefix rule used to mask first and leave the
+        // rest of the value outside the wider rule, and a flag next to an
+        // assignment in either order.
+        (
+          'pre x-api-key: ghp_abc123def456.extra post',
+          'pre x-api-key: *** post',
+        ),
+        (
+          'pre x-api-key: AKIAABCDEFGHIJKLMNOP.extra post',
+          'pre x-api-key: *** post',
+        ),
+        ('pre --token api_key = hunt4 post', 'pre --token *** post'),
+        ('pre --token=abcd!tail post', 'pre --token *** post'),
+        // `-token` ends a bare key, not a flag: the left boundary is the
+        // original one, so the next word is not taken as a value.
+        ('pre sk-abcdefghijkl-token ordinary text', 'pre sk-*** ordinary text'),
+        // A flag inside a quoted JSON value must not eat the closing quote,
+        // comma, or brace.
+        ('{"token":"--token=abcd","ok":true}', '{"token": "***","ok":true}'),
       ];
-      for (final (input, parts) in samples) {
-        final out = redactor.redact(input);
-        for (final part in parts) {
-          expect(
-            out,
-            isNot(contains(part)),
-            reason: '"$part" survived in "$out"',
-          );
-        }
+      for (final (input, expected) in cases) {
+        expect(redactor.redact(input), expected, reason: input);
       }
+    });
+  });
+
+  group('SecretsRedactor.redact — linear time', () {
+    test('near-miss and dense overlap inputs scale linearly', () {
+      // A near miss: long runs that start a rule but never complete it.
+      String nearMiss(int size) =>
+          '${'A' * size} sk- ghp_${'A' * 11} --token ${'A' * size} tail';
+
+      // Dense overlap: every segment makes a header, a GitHub prefix, and a
+      // flag cross each other.
+      String dense(int repeats) => [
+        for (var i = 0; i < repeats; i++)
+          'x-api-key: ghp_abcd1234efgh.$i --token sk-abcdefghijkl ',
+      ].join();
+
+      Duration time(String input) {
+        final watch = Stopwatch()..start();
+        redactor.redact(input);
+        return watch.elapsed;
+      }
+
+      // Warm up the regex engine on both shapes.
+      time(nearMiss(1000));
+      time(dense(100));
+
+      final smallMiss = time(nearMiss(250000));
+      final largeMiss = time(nearMiss(1000000));
+      final smallDense = time(dense(2000));
+      final largeDense = time(dense(8000));
+
+      // Four times the input must not cost quadratically more; the slack
+      // absorbs timer noise on a shared machine.
+      void expectLinear(Duration small, Duration large) {
+        expect(
+          large.inMicroseconds,
+          lessThan(small.inMicroseconds * 12 + 100000),
+        );
+        expect(large.inMilliseconds, lessThan(2000));
+      }
+
+      expectLinear(smallMiss, largeMiss);
+      expectLinear(smallDense, largeDense);
+
+      // Trailing context is copied verbatim, and no-hit input is returned as
+      // the same string.
+      expect(redactor.redact(nearMiss(2000)), endsWith(' tail'));
+      expect(
+        redactor.redact('plain text with no secret'),
+        'plain text with no secret',
+      );
+      expect(redactor.redact(dense(2)), endsWith('--token *** '));
     });
   });
 
