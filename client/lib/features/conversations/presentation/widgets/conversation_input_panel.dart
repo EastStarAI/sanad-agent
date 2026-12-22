@@ -760,6 +760,7 @@ class _ConversationInputPanelState extends State<ConversationInputPanel> {
                                     );
                                   },
                                   pendingRequestIds: inputSlice.queuedMutationRequestIds,
+                                  canSteer: inputSlice.canSteer,
                                 ),
                                 const SizedBox(height: 12),
                               ],

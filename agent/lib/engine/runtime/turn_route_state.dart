@@ -42,6 +42,13 @@ class TurnRouteState {
   String? _activeProviderInstanceId;
   ({LLMAdapter adapter, String? modelOverride})? _resolvedTurnRoute;
 
+  /// Provider instance ids that already failed during this turn.
+  ///
+  /// Shared by every model step and stream resume of one turn so a provider
+  /// that failed once is not retried within it. A new turn clears it; a resume
+  /// keeps it.
+  final Set<String> failedProviderIds = <String>{};
+
   TurnRouteState({
     required this.sessionId,
     required this.fallbackAdapter,

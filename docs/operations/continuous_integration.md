@@ -449,11 +449,11 @@ took 2.0 to 4.8 each but ended only at 11.4 because each lane ran two at a
 time; `docs-governance` (9 s) and `release-security` (21 s) started after 12.8
 and failed there; `client-web` took 4.0; the run ended at 17.5.
 
-The eight-job graph keeps every job and changes only their overlap, so the
-same measurements bound the new path: the shard stage is one wave of at most
-4.8 minutes instead of two (about 4.6 minutes less), and `client-web` now
-overlaps the OS matrix instead of trailing it. The expected run is about 13
-minutes; `sanad-dev-platforms` remains the tail that sequences the macOS jobs.
+The eight-job graph keeps every job and changes only their overlap. Its first
+hosted run (pull request 662) ended at 9.3 minutes with at most eight jobs at
+once: the analyzer stage ended at 1.8, the eight shards at 6.0, and the web and
+platform lanes at 9.1. It ran no macOS job; a change that needs the macOS lanes
+takes longer, because `sanad-dev-platforms` sequences them.
 
 Measured over the strict-mode period, macOS demand was about 43 runner-minutes
 for the suite and about 65 macOS-minutes per merge including PR and push jobs,

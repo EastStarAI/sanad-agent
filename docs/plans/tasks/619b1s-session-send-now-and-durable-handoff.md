@@ -158,14 +158,14 @@ the expected reason before implementing.
 
 ### G1 — Baseline
 
-- [ ] Merge the current `main` and the 619b1 result into the task branch; record
+- [x] Merge the current `main` and the 619b1 result into the task branch; record
       the owner-identity/release seam, the classifier outcomes and the promotion
       API from `pending_steer_send_now_coordinator.dart`.
-- [ ] Run unchanged `agent/test/interfaces/runtime/pending_steer_send_now_test.dart`,
+- [x] Run unchanged `agent/test/interfaces/runtime/pending_steer_send_now_test.dart`,
       `steer_only_admission_test.dart` and
       `agent/test/evolution/pending_steer_send_now_coordinator_test.dart`; record
       the green baseline. No 619-specific red case in this commit.
-- [ ] **Commit:** `chore(619b1s): sync the Send now ownership baseline`.
+- [x] **Commit:** `chore(619b1s): sync the Send now ownership baseline`.
 
 ### G2 — Preflight and admission-wait Send now
 

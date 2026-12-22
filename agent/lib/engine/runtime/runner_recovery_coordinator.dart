@@ -10,6 +10,7 @@ import '../../core/config.dart';
 import '../../core/di.dart';
 import '../../core/models/llm_provider_state.dart';
 import '../../core/models/message.dart';
+import '../../core/provider_runtime/provider_error_envelope.dart';
 import '../../core/provider_runtime/route_capability_resolver.dart';
 import '../../core/provider_runtime/runtime_failure_reason.dart';
 import '../../core/provider_runtime/runtime_notice.dart';
@@ -18,7 +19,6 @@ import '../../core/provider_runtime/runtime_recovery_service.dart';
 import '../../core/provider_runtime/terminal_failure_record.dart';
 import '../../core/provider_thinking/thinking_route_session_sync.dart';
 import '../../core/provider_thinking/thinking_wire_vocabulary.dart';
-import '../../core/secrets_redactor.dart';
 import '../../core/storage/storage_full_failure.dart';
 import '../../evolution/compaction/model_projection_builder.dart';
 import '../../evolution/db/persisted_runtime_state_repository.dart';
@@ -92,8 +92,6 @@ abstract class RunnerRecoveryHost {
 /// Coordinates runtime error handling, automatic failover, retry budgets,
 /// recovery notices, and provider state clearance for the agent runner.
 class RunnerRecoveryCoordinator {
-  static const SecretsRedactor _secretsRedactor = SecretsRedactor();
-
   final RunnerRecoveryHost host;
   final Logger _logger;
   bool overflowCompactionRetried = false;
@@ -123,6 +121,7 @@ class RunnerRecoveryCoordinator {
       case RuntimeFailureReason.rateLimit:
       case RuntimeFailureReason.upstreamRateLimit:
       case RuntimeFailureReason.overloaded:
+      case RuntimeFailureReason.providerUnavailable:
         return 3;
       case RuntimeFailureReason.toolRuntimeError:
       case RuntimeFailureReason.localRuntimeError:
@@ -193,20 +192,23 @@ class RunnerRecoveryCoordinator {
     return '\n\nRetrying automatically $wait (attempt $attempt of $budget).';
   }
 
+  /// Provider-primary notice body: the sanitized provider message is the
+  /// body. The generic app sentence is used only when the provider sent no
+  /// readable message, and no `Provider response:` suffix duplicates it.
   String buildNoticeMessage(
     RuntimeFailureReason reason,
     String? providerBody,
     String? providerDisplayName, {
     bool usageWindowEnvelope = false,
   }) {
-    final raw = providerBody?.trim();
-    final base = reason == RuntimeFailureReason.billing &&
-            usageWindowEnvelope
-        ? unavailableUsageResetMessage(providerDisplayName)
-        : defaultAppMessage(reason, providerDisplayName);
-    if (raw == null || raw.isEmpty) return base;
-    final redacted = _secretsRedactor.redact(raw);
-    return '$base\n\nProvider response: $redacted';
+    // A closed usage window with no trusted reset: the honest reset copy is
+    // the message, and the provider text cannot improve it.
+    if (reason == RuntimeFailureReason.billing && usageWindowEnvelope) {
+      return unavailableUsageResetMessage(providerDisplayName);
+    }
+    final providerMessage = ProviderErrorEnvelope.parse(providerBody).message;
+    if (providerMessage != null) return providerMessage;
+    return defaultAppMessage(reason, providerDisplayName);
   }
 
   /// Honest copy for a closed usage window whose reset could not be trusted:
@@ -232,6 +234,8 @@ class RunnerRecoveryCoordinator {
         return 'Too many requests to $p. Wait or switch provider.';
       case RuntimeFailureReason.overloaded:
         return '${p}is currently overloaded. Retry shortly.';
+      case RuntimeFailureReason.providerUnavailable:
+        return '${p}is temporarily unavailable. Retry shortly.';
       case RuntimeFailureReason.timeout:
         return 'The request to ${p}took too long to complete.';
       case RuntimeFailureReason.networkError:

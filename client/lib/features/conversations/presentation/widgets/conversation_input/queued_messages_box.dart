@@ -14,6 +14,11 @@ class QueuedMessagesBox extends StatelessWidget {
   final void Function({required String requestId}) onDelete;
   final Set<String> pendingRequestIds;
 
+  /// Whether a live owner can accept a Steer right now. Callers hide the
+  /// action when the conversation is parked or blocked; standalone rows keep
+  /// it by default.
+  final bool canSteer;
+
   const QueuedMessagesBox({
     super.key,
     required this.messages,
@@ -23,6 +28,7 @@ class QueuedMessagesBox extends StatelessWidget {
     required this.onSteer,
     required this.onDelete,
     this.pendingRequestIds = const {},
+    this.canSteer = true,
   });
 
   @override
@@ -87,6 +93,7 @@ Text(
                       child: QueuedMessageRow(
                         message: msg,
                         isPending: isPending,
+                        canSteer: canSteer,
                         onSteer: onSteer,
                         onDelete: onDelete,
                       ),
@@ -113,6 +120,7 @@ class QueuedMessageRow extends StatelessWidget {
   final bool isPending;
   final void Function(String text, {required String requestId}) onSteer;
   final void Function({required String requestId}) onDelete;
+  final bool canSteer;
 
   const QueuedMessageRow({
     super.key,
@@ -120,6 +128,7 @@ class QueuedMessageRow extends StatelessWidget {
     required this.isPending,
     required this.onSteer,
     required this.onDelete,
+    this.canSteer = true,
   });
 
   @override
@@ -153,19 +162,20 @@ class QueuedMessageRow extends StatelessWidget {
     }
 
     final actions = <Widget>[
-      TextButton.icon(
-        onPressed: requestId == null ? null : () => onSteer(msg.text, requestId: requestId),
-        icon: const Icon(Icons.explore_outlined, size: 13),
-        label: Text(l10n.steer),
-        style: TextButton.styleFrom(
-          visualDensity: VisualDensity.compact,
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          textStyle: AppTypography.text(context,
-            fontSize: 12,
-            fontWeight: FontWeight.w600,
+      if (canSteer)
+        TextButton.icon(
+          onPressed: requestId == null ? null : () => onSteer(msg.text, requestId: requestId),
+          icon: const Icon(Icons.explore_outlined, size: 13),
+          label: Text(l10n.steer),
+          style: TextButton.styleFrom(
+            visualDensity: VisualDensity.compact,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            textStyle: AppTypography.text(context,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ),
-      ),
       CopyButton(
         text: msg.text,
         successMessage: l10n.messageCopiedToClipboard,
