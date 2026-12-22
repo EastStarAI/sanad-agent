@@ -25,8 +25,9 @@ holds cards, decisions and status; each machine holds only its own disposable st
   must not require rewriting skills.
 - **D2 — Board statuses.** Eight statuses: `Backlog` (every new card lands here; tags tell the
   rest, for example `deferred` for studied-and-postponed, `needs-study`, `bug`), `To Do`,
-  `In Progress`, `Decision` (waits for an owner decision), `Blocked` (waits for anything else,
-  reason recorded), `Agentic Review` (independent reviewer agent, then coordinator verification),
+  `In Progress`, `Decision` (Decision cards only, D58), `Blocked` (waits on the owner, with a
+  reference to its Decision card, or anything else; reason recorded), `Agentic Review`
+  (independent reviewer agent, then coordinator verification),
   `Owner Review` (closed only by the owner, with the owner's permission, or under a prior
   delegation), `Closed`. A bug is a card type or tag, never a status.
 - **D3 — Two coordination roles.** The **Planner** talks with the owner, shapes the change, and
