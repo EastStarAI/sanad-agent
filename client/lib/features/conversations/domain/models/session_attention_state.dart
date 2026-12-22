@@ -18,22 +18,27 @@ class SessionAttentionState extends Equatable {
   final SessionExecutionSnapshot executionSnapshot;
   final RuntimeNotice? runtimeNotice;
   final DeviceSuspendedRequest? pendingSuspendedRequest;
+  final List<DeviceSuspendedRequest> pendingSuspendedRequests;
 
-  const SessionAttentionState({
+  SessionAttentionState({
     required this.sessionId,
     required this.executionSnapshot,
     required this.runtimeNotice,
-    required this.pendingSuspendedRequest,
-  });
+    DeviceSuspendedRequest? pendingSuspendedRequest,
+    List<DeviceSuspendedRequest> pendingSuspendedRequests = const [],
+  }) : pendingSuspendedRequests = pendingSuspendedRequests.isNotEmpty
+           ? List.unmodifiable(pendingSuspendedRequests)
+           : (pendingSuspendedRequest != null ? List.unmodifiable([pendingSuspendedRequest]) : const []),
+       pendingSuspendedRequest = pendingSuspendedRequest ?? pendingSuspendedRequests.firstOrNull;
 
   String get attentionRevision => [
     'execution:${executionSnapshot.revision}',
     'notice:${runtimeNotice?.requestId ?? '-'}:${runtimeNotice?.status ?? '-'}',
-    'permission:${pendingSuspendedRequest?.requestId ?? '-'}',
+    'permission:${pendingSuspendedRequests.isEmpty ? '-' : pendingSuspendedRequests.map((r) => r.requestId).join(',')}',
   ].join('|');
 
   SessionAttentionVisualState get visualState {
-    if (pendingSuspendedRequest != null) {
+    if (pendingSuspendedRequests.isNotEmpty) {
       return SessionAttentionVisualState.userQuestionOrPermission;
     }
     if (executionSnapshot.state == SessionExecutionState.blocked ||
@@ -60,5 +65,6 @@ class SessionAttentionState extends Equatable {
     executionSnapshot,
     runtimeNotice,
     pendingSuspendedRequest,
+    pendingSuspendedRequests,
   ];
 }

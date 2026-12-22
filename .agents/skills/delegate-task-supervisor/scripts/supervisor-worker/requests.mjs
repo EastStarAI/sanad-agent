@@ -159,6 +159,7 @@ function replaceBriefArgument(args, briefPath) {
           : 'cancelled while held; the task was never queued',
       });
       ctx.checkRunCompletion();
+      if (ctx.taskList.some((task) => task.startAfter === id)) ctx.launchAvailable();
       return { ok: true, taskId: id, from, status: 'aborted', signalled: null, sessionStop: null };
     }
 
@@ -366,6 +367,10 @@ function replaceBriefArgument(args, briefPath) {
       error: null,
       cause: null,
       identity: null,
+      // The previous attempt's visible verdict is archived in `attempts`; kept
+      // here it would print "result cancelled" for the attempt that completes.
+      result: null,
+      laterResult: null,
       reportedStatus: null,
       lastProgressAt: null,
       progressStall: null,

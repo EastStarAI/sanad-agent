@@ -14,7 +14,7 @@
 // read-only surface can never disagree with the journal, and both can be
 // verified with fixed timestamps instead of a live run.
 
-import { parseIsoMillis, processIsAlive } from './supervisor-core.mjs';
+import { parseIsoMillis, processIsAlive, startAfterVerdict } from './supervisor-core.mjs';
 import { TERMINAL_STATUSES } from './supervisor-events.mjs';
 
 // A task that waits for a busy slot is expected, so the queue threshold only
@@ -178,27 +178,32 @@ export function queueStallVerdict({ manifest, state, snapshot, now = Date.now(),
   const launchRetryAtMs = parseIsoMillis(launchRetryAt);
   // A future launchRetryAt is a scheduled wait, not a free slot nobody used.
   const scheduledBackoff = launchRetryAtMs != null && launchRetryAtMs > now;
-  // After eligibility, the stall threshold starts from the later of queue entry
-  // and the backoff deadline so scheduled wait time never counts as a stall.
-  const stallReferenceMs = launchRetryAtMs == null
-    ? queuedAtMs
-    : (queuedAtMs == null ? launchRetryAtMs : Math.max(queuedAtMs, launchRetryAtMs));
-  const queuedForMs = stallReferenceMs == null ? null : Math.max(0, now - stallReferenceMs);
+  const dependency = state?.startAfter;
+  const ready = dependency && startAfterVerdict(manifest, dependency).ready;
+  const waitsFor = dependency && !ready ? dependency : null;
+  const readyAt = ready ? parseIsoMillis(manifest.tasks[dependency].finishedAt) : null;
+  // Neither a dependency wait nor a scheduled backoff consumes the stall budget.
+  const times = [queuedAtMs, launchRetryAtMs, readyAt].filter((time) => time != null);
+  const queuedForMs = times.length ? Math.max(0, now - Math.max(...times)) : null;
   const thresholdMs = queuedStallThreshold(manifest);
   const slotFull = maxConcurrency != null && active >= maxConcurrency;
   const holders = slotHolders(manifest);
   const frozen = slotFull && holders.length > 0 && holders.every((holder) => holderIsGone(holder, isAlive));
-  const reason = scheduledBackoff
-    ? 'launch_backoff'
-    : (frozen ? 'slots_frozen' : (slotFull ? 'awaiting_slot' : 'launch_pending'));
+  const reason = waitsFor
+    ? 'start_after'
+    : (scheduledBackoff
+      ? 'launch_backoff'
+      : (frozen ? 'slots_frozen' : (slotFull ? 'awaiting_slot' : 'launch_pending')));
   const overdue = queuedForMs != null && queuedForMs >= thresholdMs;
-  const reasonText = reason === 'launch_backoff'
-    ? `waiting for scheduled launch backoff until ${launchRetryAt} (${counts})`
-    : (reason === 'slots_frozen'
-      ? `every concurrency slot is held by a task whose process is gone (${counts})`
-      : (reason === 'awaiting_slot'
-        ? `waiting for a concurrency slot (${counts})`
-        : `slot is free but the task is not launched yet (${counts})`));
+  const reasonText = waitsFor
+    ? `waits for ${waitsFor} (${counts})`
+    : (reason === 'launch_backoff'
+      ? `waiting for scheduled launch backoff until ${launchRetryAt} (${counts})`
+      : (reason === 'slots_frozen'
+        ? `every concurrency slot is held by a task whose process is gone (${counts})`
+        : (reason === 'awaiting_slot'
+          ? `waiting for a concurrency slot (${counts})`
+          : `slot is free but the task is not launched yet (${counts})`)));
   return {
     reason,
     reasonText,
@@ -209,8 +214,9 @@ export function queueStallVerdict({ manifest, state, snapshot, now = Date.now(),
     launchRetryAt,
     holdsSlot: slotFull,
     frozen,
-    // A just-queued task is not late yet, waiting for a busy slot never is, and
-    // a scheduled launch backoff is an explicit wait rather than a stuck queue.
-    stalled: overdue && reason !== 'awaiting_slot' && reason !== 'launch_backoff',
+    // A just-queued task is not late yet, waiting for a busy slot never is,
+    // a scheduled launch backoff is an explicit wait rather than a stuck
+    // queue, and a start-after waiter is queued by design.
+    stalled: !waitsFor && overdue && reason !== 'awaiting_slot' && reason !== 'launch_backoff',
   };
 }

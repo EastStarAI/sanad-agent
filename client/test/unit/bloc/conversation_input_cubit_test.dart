@@ -1039,15 +1039,20 @@ void main() {
     );
   });
 
-  test('blocks sending while a permission request is pending', () async {
+  test('sends normally while a permission request is pending', () async {
     final session = Session(
       id: 'session-1',
       title: 'Test Session',
       deviceId: agent.id,
+      model: 'model-1',
+      modelProvider: 'provider-1',
       createdAt: DateTime.now(),
       updatedAt: DateTime.now(),
     );
+    conversationRepository.seedSessions(agent, [session]);
     await sessionCubit.selectSession(session);
+    await Future<void>.delayed(Duration.zero);
+    inputCubit.selectWorkspace(workspace);
     await Future<void>.delayed(Duration.zero);
 
     conversationRepository.setPendingSuspendedRequest(
@@ -1069,8 +1074,8 @@ void main() {
 
     await inputCubit.sendMessage('hello');
 
-    expect(conversationRepository.sentMessages, isEmpty);
-    expect(inputCubit.state.error, contains('Resolve the pending clarifying question or permission request'));
+    expect(conversationRepository.sentMessages, ['hello']);
+    expect(inputCubit.state.pendingSuspendedRequest?.requestId, 'permission-1');
   });
 
   test('approvePendingSuspendedRequest delegates to the repository', () async {

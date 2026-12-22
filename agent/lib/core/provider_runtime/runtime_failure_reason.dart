@@ -440,6 +440,7 @@ enum RuntimeFailureReason {
         text.contains('connection reset') ||
         text.contains('connection refused') ||
         text.contains('connection aborted') ||
+        text.contains('terminated during handshake') ||
         text.contains('connection closed') ||
         text.contains('server disconnected') ||
         text.contains('unexpected eof') ||

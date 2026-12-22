@@ -81,6 +81,13 @@ function validateTask(item, existingIds = new Set()) {
     autoRetry = item.autoRetry;
   }
 
+  // A task may start only after an earlier task of the same run. The id is
+  // checked against the whole submission (and the run) in validateSpec.
+  const startAfter = item.startAfter ?? null;
+  if (startAfter != null && (typeof startAfter !== 'string' || !TASK_ID.test(startAfter))) {
+    fail(`task ${item.id} startAfter must be a task id`);
+  }
+
   // `sourceRoot` is the Sanad source/spawn-root contract: it separates the
   // source checkout that provides the development CLI from the delegated
   // execution root (task.workspace / --execution-root). It is valid only for
@@ -405,6 +412,7 @@ function validateTask(item, existingIds = new Set()) {
     // `null` inherits the run's auto-retry default; `false` opts one task out
     // of a run that enabled it.
     autoRetry,
+    ...(startAfter ? { startAfter } : {}),
     // Remote `sanad-client` tasks capture their result envelope from the relayed
     // stdout and derive both artifact paths inside the run directory.
     remote: remoteDevice != null,
@@ -437,11 +445,23 @@ export function validateSpec(raw, existingTasks = null, runContext = {}) {
     // has tasks.
     if (existingTasks) {
       assertNoForeignPaths(task, owners);
-      owners.set(task.id, task);
     }
+    owners.set(task.id, task);
     ids.add(task.id);
     return task;
   });
+  const dependents = new Map();
+  for (const { startAfter } of owners.values()) {
+    if (startAfter) dependents.set(startAfter, (dependents.get(startAfter) ?? 0) + 1);
+  }
+  for (const task of tasks) {
+    const id = task.startAfter;
+    if (!id) continue;
+    const named = owners.get(id);
+    if (!named) fail(`task ${task.id} startAfter names unknown task ${id}`);
+    if (named.startAfter) fail(`task ${task.id} startAfter names a task that itself waits (chains and circles are not allowed)`);
+    if (dependents.get(id) > 2) fail(`task ${id} cannot have more than two startAfter dependents`);
+  }
   // Admission is complete and this stays read-only: the caller's brief must
   // already carry its role's load-first block, and the supervisor never writes
   // one. A refusal leaves every brief byte for byte unchanged.

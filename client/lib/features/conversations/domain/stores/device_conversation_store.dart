@@ -10,6 +10,7 @@ import 'package:sanad_client/features/conversations/domain/models/session_attent
 import 'package:sanad_client/features/conversations/domain/diagnostics/conversation_latency_trace.dart';
 import 'package:sanad_client/features/conversations/domain/diagnostics/execution_apply_trace_ingress.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_execution_snapshot.dart';
+import 'package:sanad_client/features/conversations/domain/stores/pending_suspended_request_registry.dart';
 import 'package:sanad_client/features/conversations/domain/stores/session_execution_registry.dart';
 import 'package:sanad_client/features/conversations/domain/stores/pending_steer_projection.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_route_snapshot.dart';
@@ -72,7 +73,7 @@ class DeviceConversationStore {
   final SessionExecutionRegistry _executionRegistry = SessionExecutionRegistry();
   final SessionRouteRegistry _routeRegistry = SessionRouteRegistry();
   final ExecutionApplyTraceIngress _executionTrace;
-  final Map<String, DeviceSuspendedRequest> _pendingSuspendedRequestBySessionId = {};
+  final PendingSuspendedRequestRegistry _pendingSuspendedRegistry = PendingSuspendedRequestRegistry();
   final Map<String, RuntimeNotice> _runtimeNoticeBySessionId = {};
   final List<CanonicalEvent> _queuedMessages = [];
   late final PendingSteerProjection _pendingSteerProjection = PendingSteerProjection(
@@ -124,9 +125,9 @@ class DeviceConversationStore {
       for (final snapshot in initialSnapshot.routeSnapshots.values) {
         _routeRegistry.apply(snapshot);
       }
-      _pendingSuspendedRequestBySessionId.addAll(
-        initialSnapshot.pendingSuspendedRequests,
-      );
+      for (final entry in initialSnapshot.pendingSuspendedRequests.entries) {
+        _pendingSuspendedRegistry.put(entry.value, sessionIdOverride: entry.key);
+      }
       _runtimeNoticeBySessionId.addAll(initialSnapshot.runtimeNotices);
       _pendingSteerProjection.restore(initialSnapshot.pendingSteers);
       _historyHasMore = initialSnapshot.historyHasMore;
@@ -135,7 +136,7 @@ class DeviceConversationStore {
       _historyNextNewerCursor = initialSnapshot.historyNextNewerCursor;
       final pending = initialSnapshot.pendingSuspendedRequest;
       if (pending != null && pending.sessionId.isNotEmpty) {
-        _pendingSuspendedRequestBySessionId[pending.sessionId] = pending;
+        _pendingSuspendedRegistry.put(pending);
       }
       final notice = initialSnapshot.runtimeNotice;
       if (notice != null && notice.sessionId.isNotEmpty) {
@@ -176,7 +177,9 @@ class DeviceConversationStore {
   bool get isDraftSession => _isDraftSession;
   String? get pendingSessionRequestId => _pendingSessionRequestId;
   DeviceSuspendedRequest? get currentPendingSuspendedRequest =>
-      _currentSessionId == null ? null : _pendingSuspendedRequestBySessionId[_currentSessionId!];
+      _currentSessionId == null ? null : _pendingSuspendedRegistry.sortedFor(_currentSessionId!).firstOrNull;
+  List<DeviceSuspendedRequest> get currentPendingSuspendedRequests =>
+      _currentSessionId == null ? const [] : _pendingSuspendedRegistry.sortedFor(_currentSessionId!);
   RuntimeNotice? get currentRuntimeNotice =>
       _currentSessionId == null ? null : _runtimeNoticeBySessionId[_currentSessionId!];
   bool get isProcessing => processingSnapshot.isProcessing;
@@ -203,9 +206,7 @@ class DeviceConversationStore {
     pendingSuspendedRequest: currentPendingSuspendedRequest,
     runtimeNotice: currentRuntimeNotice,
     executionSnapshots: _executionRegistry.snapshotsBySessionId,
-    pendingSuspendedRequests: Map.unmodifiable(
-      _pendingSuspendedRequestBySessionId,
-    ),
+    pendingSuspendedRequests: _pendingSuspendedRegistry.firstBySession(),
     runtimeNotices: Map.unmodifiable(_runtimeNoticeBySessionId),
     routeSnapshots: _routeRegistry.routesBySessionId,
     pendingSteers: _pendingSteerProjection.pendingSteersBySessionId,
@@ -224,19 +225,23 @@ class DeviceConversationStore {
       if (_currentSessionId case final sessionId?) sessionId,
       ..._executionRegistry.snapshotsBySessionId.keys,
       ..._runtimeNoticeBySessionId.keys,
-      ..._pendingSuspendedRequestBySessionId.keys,
+      ..._pendingSuspendedRegistry.sessionIds,
     };
     return Map.unmodifiable({
       for (final sessionId in sessionIds) sessionId: attentionStateFor(sessionId),
     });
   }
 
-  SessionAttentionState attentionStateFor(String sessionId) => SessionAttentionState(
-    sessionId: sessionId,
-    executionSnapshot: _executionRegistry.snapshotFor(sessionId),
-    runtimeNotice: _runtimeNoticeBySessionId[sessionId],
-    pendingSuspendedRequest: _pendingSuspendedRequestBySessionId[sessionId],
-  );
+  SessionAttentionState attentionStateFor(String sessionId) {
+    final pending = _pendingSuspendedRegistry.sortedFor(sessionId);
+    return SessionAttentionState(
+      sessionId: sessionId,
+      executionSnapshot: _executionRegistry.snapshotFor(sessionId),
+      runtimeNotice: _runtimeNoticeBySessionId[sessionId],
+      pendingSuspendedRequest: pending.firstOrNull,
+      pendingSuspendedRequests: pending,
+    );
+  }
 
   bool isSessionProcessing(String? sessionId) => processingSnapshot.isSessionProcessing(sessionId);
   bool canStopSession(String? sessionId) => sessionId != null && attentionStateFor(sessionId).executionSnapshot.canStop;
@@ -666,12 +671,11 @@ class DeviceConversationStore {
 
   void setPendingSuspendedRequest(DeviceSuspendedRequest? request) {
     if (request == null) {
-      final sessionId = _currentSessionId;
-      if (sessionId != null) {
-        _pendingSuspendedRequestBySessionId.remove(sessionId);
+      if (_currentSessionId case final sessionId?) {
+        _pendingSuspendedRegistry.remove(sessionId);
       }
     } else if (request.sessionId.isNotEmpty) {
-      _pendingSuspendedRequestBySessionId[request.sessionId] = request;
+      _pendingSuspendedRegistry.put(request);
     }
     _emitPendingSuspended();
     _emitAttention();
@@ -717,27 +721,14 @@ class DeviceConversationStore {
   void clearPendingSuspendedRequest({String? requestId}) {
     final sessionId = _currentSessionId;
     if (sessionId == null) return;
-    final current = _pendingSuspendedRequestBySessionId[sessionId];
-    if (requestId != null && current?.requestId != requestId) {
-      return;
-    }
-    if (current == null) {
-      return;
-    }
-    _pendingSuspendedRequestBySessionId.remove(sessionId);
-    _emitPendingSuspended();
-    _emitAttention();
+    clearPendingSuspendedRequestForSession(sessionId, requestId: requestId);
   }
 
   void clearPendingSuspendedRequestForSession(
     String sessionId, {
     String? requestId,
   }) {
-    final current = _pendingSuspendedRequestBySessionId[sessionId];
-    if (current == null || (requestId != null && current.requestId != requestId)) {
-      return;
-    }
-    _pendingSuspendedRequestBySessionId.remove(sessionId);
+    if (!_pendingSuspendedRegistry.remove(sessionId, requestId: requestId)) return;
     _emitPendingSuspended();
     _emitAttention();
   }

@@ -4284,9 +4284,7 @@ void main() {
         addTearDown(() {
           if (home.existsSync()) home.deleteSync(recursive: true);
         });
-        File(
-          '${home.path}${Platform.pathSeparator}.local_token',
-        ).writeAsStringSync('home-token');
+        _writeHomeToken(home);
 
         // No client override: this exercises real discovery, whose Home branch
         // must resolve the endpoint from the record and never probe a default
@@ -4314,9 +4312,7 @@ void main() {
           addTearDown(() {
             if (home.existsSync()) home.deleteSync(recursive: true);
           });
-          File(
-            '${home.path}${Platform.pathSeparator}.local_token',
-          ).writeAsStringSync('home-token');
+          _writeHomeToken(home);
 
           final runner = SanadCommandRunner(
             stdoutSink: stdoutBuf,
@@ -4375,4 +4371,14 @@ void main() {
       });
     });
   });
+}
+
+/// Writes a Home token the product's owner-only check accepts whatever the
+/// runner's umask is.
+void _writeHomeToken(Directory home) {
+  final token = File('${home.path}${Platform.pathSeparator}.local_token')
+    ..writeAsStringSync('home-token');
+  if (!Platform.isWindows) {
+    Process.runSync('chmod', ['600', token.path]);
+  }
 }

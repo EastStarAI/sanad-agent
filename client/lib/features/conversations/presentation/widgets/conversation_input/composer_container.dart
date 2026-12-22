@@ -25,7 +25,6 @@ import 'package:sanad_client/features/conversations/presentation/controllers/sla
 import 'package:sanad_client/features/conversations/presentation/utils/composer_input_router.dart' show ComposerInputRouter, ComposerRouteResult, ComposerRoutableItem;
 import 'package:sanad_client/features/conversations/presentation/utils/text_utils.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_slices.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_permission_card.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/route_thinking_mode_selector.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/multiline_submission_shortcuts.dart';
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
@@ -117,121 +116,110 @@ class ComposerContainer extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (inputSlice.pendingSuspendedRequest != null)
+          if (inputSlice.requiresWorkspace && inputSlice.selectedWorkspace == null) ...[
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 16),
-              child: ConversationPermissionCard(
-                key: ValueKey(inputSlice.pendingSuspendedRequest!.requestId),
-                request: inputSlice.pendingSuspendedRequest!,
-                borderColor: borderColor,
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
+              child: ComposerWorkspaceWarning(
+                onRefresh: () => context.read<ConversationInputCubit>().refreshWorkspaces(),
               ),
-            )
-          else ...[
-            if (inputSlice.requiresWorkspace && inputSlice.selectedWorkspace == null) ...[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                child: ComposerWorkspaceWarning(
-                  onRefresh: () => context.read<ConversationInputCubit>().refreshWorkspaces(),
-                ),
-              ),
-            ],
-            _buildAttachmentRail(context),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
-              child: MultilineSubmissionShortcuts(
-                controller: chatController,
-                onSubmit: () {
-                  if (slashState.activeQuery != null && slashState.visibleEntries.isNotEmpty) {
-                    onSelectSlashSuggestion(slashState.visibleEntries[slashState.highlightedIndex]);
-                    return;
-                  }
+            ),
+          ],
+          _buildAttachmentRail(context),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 12),
+            child: MultilineSubmissionShortcuts(
+              controller: chatController,
+              onSubmit: () {
+                if (slashState.activeQuery != null && slashState.visibleEntries.isNotEmpty) {
+                  onSelectSlashSuggestion(slashState.visibleEntries[slashState.highlightedIndex]);
+                  return;
+                }
+                onSendAttempt(
+                  intent: MessageDeliveryIntent.auto,
+                  sendStamp: ConversationLatencyTrace.instance.captureSendStamp(),
+                );
+              },
+              additionalDesktopBindings: {
+                if (supportsKeyboardSlashNavigation && slashState.visibleEntries.isNotEmpty)
+                  const SingleActivator(LogicalKeyboardKey.arrowDown, includeRepeats: false): () {
+                    context.read<ComposerSlashCommandsCubit>().moveHighlight(1);
+                  },
+                if (supportsKeyboardSlashNavigation && slashState.visibleEntries.isNotEmpty)
+                  const SingleActivator(LogicalKeyboardKey.arrowUp, includeRepeats: false): () {
+                    context.read<ComposerSlashCommandsCubit>().moveHighlight(-1);
+                  },
+                if (slashState.visibleEntries.isNotEmpty)
+                  const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false): () {
+                    context.read<ComposerSlashCommandsCubit>().clear();
+                  },
+                // Escape also abandons a pending "send after dictation" wait.
+                // The slash menu owns Escape when it is open, hence the guard.
+                if (slashState.visibleEntries.isEmpty && (maybeDictationCubit(context)?.state.awaitingSend ?? false))
+                  const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false): () {
+                    readDictationCubit(context)?.cancelPendingSend();
+                  },
+                const SingleActivator(LogicalKeyboardKey.enter, meta: true, includeRepeats: false): () {
                   onSendAttempt(
-                    intent: MessageDeliveryIntent.auto,
+                    intent: MessageDeliveryIntent.queue,
                     sendStamp: ConversationLatencyTrace.instance.captureSendStamp(),
                   );
                 },
-                additionalDesktopBindings: {
-                  if (supportsKeyboardSlashNavigation && slashState.visibleEntries.isNotEmpty)
-                    const SingleActivator(LogicalKeyboardKey.arrowDown, includeRepeats: false): () {
-                      context.read<ComposerSlashCommandsCubit>().moveHighlight(1);
-                    },
-                  if (supportsKeyboardSlashNavigation && slashState.visibleEntries.isNotEmpty)
-                    const SingleActivator(LogicalKeyboardKey.arrowUp, includeRepeats: false): () {
-                      context.read<ComposerSlashCommandsCubit>().moveHighlight(-1);
-                    },
-                  if (slashState.visibleEntries.isNotEmpty)
-                    const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false): () {
-                      context.read<ComposerSlashCommandsCubit>().clear();
-                    },
-                  // Escape also abandons a pending "send after dictation" wait.
-                  // The slash menu owns Escape when it is open, hence the guard.
-                  if (slashState.visibleEntries.isEmpty && (maybeDictationCubit(context)?.state.awaitingSend ?? false))
-                    const SingleActivator(LogicalKeyboardKey.escape, includeRepeats: false): () {
-                      readDictationCubit(context)?.cancelPendingSend();
-                    },
-                  const SingleActivator(LogicalKeyboardKey.enter, meta: true, includeRepeats: false): () {
-                    onSendAttempt(
-                      intent: MessageDeliveryIntent.queue,
-                      sendStamp: ConversationLatencyTrace.instance.captureSendStamp(),
-                    );
-                  },
-                  const SingleActivator(
-                    LogicalKeyboardKey.enter,
-                    control: true,
-                    includeRepeats: false,
-                  ): () {
-                    onSendAttempt(
-                      intent: MessageDeliveryIntent.queue,
-                      sendStamp: ConversationLatencyTrace.instance.captureSendStamp(),
-                    );
-                  },
+                const SingleActivator(
+                  LogicalKeyboardKey.enter,
+                  control: true,
+                  includeRepeats: false,
+                ): () {
+                  onSendAttempt(
+                    intent: MessageDeliveryIntent.queue,
+                    sendStamp: ConversationLatencyTrace.instance.captureSendStamp(),
+                  );
                 },
-                child: ValueListenableBuilder<TextEditingValue>(
-                  valueListenable: chatController,
-                  builder: (context, value, _) {
-                    final plainText = chatController.exportPlainText();
-                    final ambientDirection = Directionality.of(context);
-                    final textDirection = plainText.trim().isEmpty
-                        ? ambientDirection
-                        : TextUtils.getTextDirection(plainText);
-                    return TextField(
-                      cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
-                      key: const Key('chat_input'),
-                      controller: chatController,
-                      focusNode: chatFocusNode,
-                      // Desktop/web keep main's outside-tap dismissal (#488).
-                      // On mobile, ComposerTapDismissRegion classifies
-                      // deliberate tap-ups so scrolling and holds never
-                      // dismiss, and this callback stays a no-op.
-                      onTapOutside: AppPlatform.isMobile ? (_) {} : (_) => chatFocusNode.unfocus(),
-                      style: (Theme.of(context).textTheme.bodyMedium ?? const TextStyle()).copyWith(
-                        color: Theme.of(context).colorScheme.onSurface,
+              },
+              child: ValueListenableBuilder<TextEditingValue>(
+                valueListenable: chatController,
+                builder: (context, value, _) {
+                  final plainText = chatController.exportPlainText();
+                  final ambientDirection = Directionality.of(context);
+                  final textDirection = plainText.trim().isEmpty
+                      ? ambientDirection
+                      : TextUtils.getTextDirection(plainText);
+                  return TextField(
+                    cursorOpacityAnimates: ActivityAnimationPolicy.allowCaretOpacityAnimation,
+                    key: const Key('chat_input'),
+                    controller: chatController,
+                    focusNode: chatFocusNode,
+                    // Desktop/web keep main's outside-tap dismissal (#488).
+                    // On mobile, ComposerTapDismissRegion classifies
+                    // deliberate tap-ups so scrolling and holds never
+                    // dismiss, and this callback stays a no-op.
+                    onTapOutside: AppPlatform.isMobile ? (_) {} : (_) => chatFocusNode.unfocus(),
+                    style: (Theme.of(context).textTheme.bodyMedium ?? const TextStyle()).copyWith(
+                      color: Theme.of(context).colorScheme.onSurface,
+                      fontSize: 15,
+                      height: 1.5,
+                    ),
+                    keyboardType: TextInputType.multiline,
+                    textInputAction: TextInputAction.newline,
+                    maxLines: maxLines,
+                    minLines: 1,
+                    textAlign: textDirection == TextDirection.rtl ? TextAlign.right : TextAlign.left,
+                    textDirection: textDirection,
+                    decoration: InputDecoration(
+                      hintText: AppLocalizations.of(context)!.composerHint,
+                      hintStyle: (Theme.of(context).textTheme.bodyMedium ?? const TextStyle()).copyWith(
+                        color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.35),
                         fontSize: 15,
-                        height: 1.5,
                       ),
-                      keyboardType: TextInputType.multiline,
-                      textInputAction: TextInputAction.newline,
-                      maxLines: maxLines,
-                      minLines: 1,
-                      textAlign: textDirection == TextDirection.rtl ? TextAlign.right : TextAlign.left,
-                      textDirection: textDirection,
-                      decoration: InputDecoration(
-                        hintText: AppLocalizations.of(context)!.composerHint,
-                        hintStyle: (Theme.of(context).textTheme.bodyMedium ?? const TextStyle()).copyWith(
-                          color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.35),
-                          fontSize: 15,
-                        ),
-                        border: InputBorder.none,
-                        isDense: true,
-                        contentPadding: EdgeInsets.zero,
-                      ),
-                    );
-                  },
-                ),
+                      border: InputBorder.none,
+                      isDense: true,
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                  );
+                },
               ),
             ),
-            _buildBottomRow(context),
-          ],
+          ),
+          _buildBottomRow(context),
         ],
       ),
     );
@@ -390,31 +378,27 @@ class ComposerContainer extends StatelessWidget {
     // whether or not the device has a capability snapshot or a configured
     // provider. An empty catalog is a valid picker state, not a reason to hide
     // the control.
-    final modelChip = !hasPendingRequest
-        ? _ComposerBoundModelChip(
-            agentSlice: agentSlice,
-            inputSlice: inputSlice,
-            capabilities: capabilities,
-            dimTextColor: dimTextColor,
-            chipBgColor: chipBgColor,
-            borderColor: borderColor,
-          )
-        : null;
+    final modelChip = _ComposerBoundModelChip(
+      agentSlice: agentSlice,
+      inputSlice: inputSlice,
+      capabilities: capabilities,
+      dimTextColor: dimTextColor,
+      chipBgColor: chipBgColor,
+      borderColor: borderColor,
+    );
 
-    final thinkingModeChip = !hasPendingRequest
-        ? RouteThinkingModeSelector(
-            capabilities: capabilities,
-            inputSlice: inputSlice,
-            activeAgent: agentSlice.activeAgent,
-            chipBuilder: (context, label, {required enabled}) {
-              return _buildThinkingModeChipShell(
-                context,
-                label: label,
-                enabled: enabled,
-              );
-            },
-          )
-        : null;
+    final thinkingModeChip = RouteThinkingModeSelector(
+      capabilities: capabilities,
+      inputSlice: inputSlice,
+      activeAgent: agentSlice.activeAgent,
+      chipBuilder: (context, label, {required enabled}) {
+        return _buildThinkingModeChipShell(
+          context,
+          label: label,
+          enabled: enabled,
+        );
+      },
+    );
 
     final sendStopButton = ValueListenableBuilder<TextEditingValue>(
       valueListenable: chatController,
@@ -540,8 +524,8 @@ class ComposerContainer extends StatelessWidget {
                           runSpacing: 4,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            if (modelChip != null) modelChip,
-                            if (thinkingModeChip != null) thinkingModeChip,
+                            modelChip,
+                            thinkingModeChip,
                           ],
                         ),
                       ),
@@ -551,9 +535,9 @@ class ComposerContainer extends StatelessWidget {
                     mainAxisAlignment: MainAxisAlignment.end,
                     mainAxisSize: MainAxisSize.max,
                     children: [
-                      if (modelChip != null) modelChip,
-                      if (modelChip != null && thinkingModeChip != null) const SizedBox(width: 8),
-                      if (thinkingModeChip != null) thinkingModeChip,
+                      modelChip,
+                      const SizedBox(width: 8),
+                      thinkingModeChip,
                     ],
                   ),
           ),

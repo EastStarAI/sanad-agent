@@ -9,12 +9,19 @@ const List<Locale> kSupportedLocales = [Locale('en'), Locale('ar')];
 class LocaleCubit extends Cubit<Locale> {
   static const String _localeKey = 'app_locale';
 
-  LocaleCubit(Locale initialState) : super(initialState);
+  LocaleCubit(Locale initialState, {void Function()? onLocaleChanged})
+    : _onLocaleChanged = onLocaleChanged,
+      super(initialState);
+
+  final void Function()? _onLocaleChanged;
 
   Future<void> updateLocale(Locale locale) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_localeKey, locale.languageCode);
     emit(locale);
+    // Runs after the choice is stored so a listener that re-reads 'app_locale'
+    // (the socket registration) declares the new language and capability.
+    _onLocaleChanged?.call();
   }
 
   /// Resolves the UI locale: the saved choice wins, then the system language,

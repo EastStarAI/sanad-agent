@@ -665,9 +665,14 @@ class SessionInterventionCoordinator {
         answer: answer,
         secretValues: secretValues,
       );
+      final remaining = getState().effectivePendingSuspendedRequests
+          .where((item) => item.requestId != request.requestId)
+          .toList(growable: false);
       emit(
         getState().copyWith(
-          clearPendingSuspendedRequest: true,
+          pendingSuspendedRequest: remaining.firstOrNull,
+          pendingSuspendedRequests: remaining,
+          clearPendingSuspendedRequest: remaining.isEmpty,
         ),
       );
     } catch (e) {
