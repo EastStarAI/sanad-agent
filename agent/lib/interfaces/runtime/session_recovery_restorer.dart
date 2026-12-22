@@ -26,6 +26,7 @@ class SessionRecoveryRestorer {
 
   final PersistedRuntimeStateRepository? Function() _getPersistedState;
   final SessionQueueCoordinator _queueCoordinator;
+  final bool Function(String sessionId) _canDrainQueue;
   final Map<String, SuspendedRun> _suspendedEvents;
   final Set<String> _busySessions;
   final Future<List<SuspendedCheckpoint>> Function() _listAwaitingSuspensions;
@@ -41,6 +42,7 @@ class SessionRecoveryRestorer {
   SessionRecoveryRestorer({
     required PersistedRuntimeStateRepository? Function() getPersistedState,
     required SessionQueueCoordinator queueCoordinator,
+    required bool Function(String sessionId) canDrainQueue,
     required Map<String, SuspendedRun> suspendedEvents,
     required Set<String> busySessions,
     required Future<List<SuspendedCheckpoint>> Function()
@@ -55,6 +57,7 @@ class SessionRecoveryRestorer {
     required Future<void> Function(String sessionId) resumeSuspendedCallback,
   }) : _getPersistedState = getPersistedState,
        _queueCoordinator = queueCoordinator,
+       _canDrainQueue = canDrainQueue,
        _suspendedEvents = suspendedEvents,
        _busySessions = busySessions,
        _listAwaitingSuspensions = listAwaitingSuspensions,
@@ -602,6 +605,7 @@ class SessionRecoveryRestorer {
   /// re-driven with the same bounded policy the running queue uses; an
   /// exhausted failure leaves it for recovery.
   void _bootstrapQueueHead(String sessionId, {int attempt = 0}) {
+    if (!_canDrainQueue(sessionId)) return;
     final nextRun = _queueCoordinator.claimNext(sessionId);
     if (nextRun != null) {
       _busySessions.add(sessionId);
