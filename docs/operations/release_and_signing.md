@@ -559,7 +559,7 @@ listed in `client/ios/Runner/Runner.entitlements`, its embedded profile grants t
 capability, and that profile is the one the export options name. It reads the
 profile name from the export options, so the reviewed profile has a single
 declaration. Enable the capability on `UC2824B99G.com.eaststarai.sanad`,
-regenerate the `Sanad App Store` profile, and update
+create the `Sanad App Store Push` profile, which also carries push, and update
 `IOS_APP_STORE_PROFILE_BASE64` before the next upload.
 
 The iOS and macOS Client build jobs and `Internal TestFlight` run on the
