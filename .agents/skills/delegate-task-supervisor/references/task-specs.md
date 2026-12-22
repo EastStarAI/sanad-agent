@@ -123,6 +123,26 @@ A task may name the card it belongs to and the role it runs as:
 Both are optional: a spec without them behaves exactly as before, and `status`
 shows them when present.
 
+## Role skills
+
+When the run was started with `--roles-file <path>` (the coordinator's checklist
+file), every task that names a `role` is checked against the `### Roles` table
+before it enters the run - at `start`, and at `add`/`enqueue --spec` for a live
+run. Skill ids are the backticked names in that role's row, second cell. Each id
+resolves to `<workspace>/.agents/skills/<id>/SKILL.md`, or to `<task
+home>/skills/<id>/SKILL.md` when the task declares `home`. The row must also
+agree with the union of the `roles` records in `agent/skill_roles.json` and
+`agent/external_skills.json` when the workspace repository has either file.
+
+The spec is refused with one line when the role has no row, a listed skill is
+not installed, or the row differs from the manifests. On success the sorted
+list is recorded as `roleSkills` on the task and written into the brief the
+supervisor owns (Sanad and Claude tasks) as `## Skills for this role (<role>)`:
+the directive to load every skill before any other step, follow it, and name
+the loaded skills in the report, then one `- <id>: <path>` line per skill. A
+retry of the same spec replaces that section instead of duplicating it. Without
+`--roles-file`, or without a role, nothing is read or written.
+
 The hook is run-level, configured once at `start --card-hook <command>` and
 stored in the run manifest, so a restarted worker keeps it. At every real
 attempt start - the first launch and every `continue` re-dispatch - the

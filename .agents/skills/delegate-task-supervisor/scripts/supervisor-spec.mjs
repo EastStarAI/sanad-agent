@@ -9,19 +9,20 @@
 // root inside the workspace, source checkout only for the FVM form) and about
 // the argument surface each implementer owns.
 
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
 
 import { effectiveTaskArgs, fail, getArgValue } from './supervisor-core.mjs';
 import { normalizeCards, normalizeRole } from './supervisor-cards.mjs';
 import { canonicalWorkspace, identityFor } from './supervisor-registry.mjs';
+import { resolveRoleSkills, writeRoleSkills } from './supervisor-role-skills.mjs';
 
 const SUPPORTED_IMPLEMENTERS = new Set(['opencode', 'agy', 'antigravity', 'sanad', 'claude']);
 export const SANAD_CLIENT_COMMAND = /^sanad-client(\.(exe|cmd|bat))?$/;
 const TASK_ID = /^[A-Za-z0-9][A-Za-z0-9._-]{0,79}$/;
 const SHELL_META = /[|;&<>$`]/;
 const WINDOWS_BATCH_META = /[|;&<>$`%^!]/;
-function validateTask(item, existingIds = new Set()) {
+function validateTask(item, existingIds = new Set(), runContext = {}) {
   if (!item || typeof item !== 'object') fail('each task must be an object');
   if (!TASK_ID.test(item.id || '')) fail(`invalid task id: ${item.id}`);
   if (existingIds.has(item.id)) fail(`duplicate task id: ${item.id}`);
@@ -360,6 +361,26 @@ function validateTask(item, existingIds = new Set()) {
     }
   }
 
+  // The role's agreed skills: when the run names the coordinator's checklist,
+  // every role task is resolved against its roles table and refused when the
+  // row cannot be honoured. The list is written into the brief the supervisor
+  // owns, once: a retry of the same spec replaces the section instead of
+  // stacking a second one.
+  let roleSkills = null;
+  if (role && runContext.rolesFile) {
+    let rolesText;
+    try {
+      rolesText = readFileSync(runContext.rolesFile, 'utf8');
+    } catch (error) {
+      fail(`task ${item.id} cannot read the roles file: ${error.message}`);
+    }
+    const home = customHome != null ? resolve(customHome) : null;
+    const resolved = resolveRoleSkills({ role, workspace, home, text: rolesText });
+    if (resolved.error) fail(`task ${item.id} ${resolved.error}`);
+    roleSkills = resolved.skills;
+    if (briefPath) writeRoleSkills(briefPath, role, roleSkills);
+  }
+
   return {
     id: item.id,
     implementer: item.implementer,
@@ -367,6 +388,8 @@ function validateTask(item, existingIds = new Set()) {
     // The card hook's inputs: forwarded verbatim, never interpreted here.
     cards,
     role,
+    // Resolved from the roles table when the run names one; null otherwise.
+    roleSkills,
     sourceRoot: item.sourceRoot != null ? resolve(item.sourceRoot) : null,
     home: customHome != null ? resolve(customHome) : null,
     spawnCwd,
@@ -395,14 +418,14 @@ function validateTask(item, existingIds = new Set()) {
   };
 }
 
-export function validateSpec(raw, existingTasks = null) {
+export function validateSpec(raw, existingTasks = null, runContext = {}) {
   if (!raw || !Array.isArray(raw.tasks)) {
     fail('spec must contain a tasks array');
   }
   const owners = new Map(Object.entries(existingTasks ?? {}));
   const ids = new Set(owners.keys());
   return raw.tasks.map((item) => {
-    const task = validateTask(item, ids);
+    const task = validateTask(item, ids, runContext);
     // A delta added to a run is where a copied spec bites: every task-specific
     // path must be reset. A whole `start` spec is composed deliberately (and
     // may share one checkout), so the guard applies only when a run already

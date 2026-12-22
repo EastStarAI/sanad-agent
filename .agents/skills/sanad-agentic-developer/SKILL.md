@@ -7,7 +7,7 @@ description: Standard operating procedures for live and isolated Sanad developme
 
 Use this protocol to choose the correct development boundary, modify Sanad, verify the result, control the active runtime, and deliver reviewable changes.
 
-The writer role loads every skill whose manifest `roles` record in `agent/external_skills.json` names it — including the least-effort skill `ponytail` and the tracked `graphify` wrapper with its Home upstream guide (recipe in `docs/agent_engine/capability_runtime.md`); the shared load directive and guardrails are in `sanad-orchestrator` §4 "Brief boilerplate".
+Load every skill your brief lists. For the external skills (`ponytail`, the `graphify` wrapper with its Home upstream guide) the install recipe and readiness are in `docs/agent_engine/capability_runtime.md`; the shared load directive and guardrails are in `sanad-orchestrator` §4 "Brief boilerplate".
 
 ## Progressive References
 
@@ -330,4 +330,4 @@ advances the target branch (`main` by default).
 
 `sanad-pull-request-lifecycle` is the single owner of the delivery procedure: commit, push, Draft PR, labels, verification, handoff, the landing sequence, CI following, and the backup push after a merge. Follow it instead of duplicating delivery steps here.
 
-A change to agent CLI grammar or contract fixtures must also run the Client lane; confirm the client job ran. When the change completes a task plan, move the task to `docs/plans/tasks/done/` (or the plan to `docs/plans/done/`) and update `docs/llms.txt` in the same pull request.
+A change to agent CLI grammar or contract fixtures must also run the Client lane; confirm the client job ran. Before delivery a writer also runs the guard suites of BOTH agent and client when the change touches a contract they share (CLI grammar, protocol, size limits). When the change completes a task plan, move the task to `docs/plans/tasks/done/` (or the plan to `docs/plans/done/`) and update `docs/llms.txt` in the same pull request.
