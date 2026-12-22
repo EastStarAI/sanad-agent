@@ -39,14 +39,20 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
   @override
   void initState() {
     super.initState();
-    // Auto-request focus for key detection on desktop
+    // Auto-request focus for key detection on desktop only when idle.
     if (!AppPlatform.isMobile) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          _focusNode.requestFocus();
-        }
-      });
+      _requestFocusIfIdle();
     }
+  }
+
+  /// Desktop number keys answer a question, so only take focus when no other
+  /// widget owns it; a waiting card must never steal focus from the composer.
+  void _requestFocusIfIdle() {
+    final primary = FocusManager.instance.primaryFocus;
+    if (primary != null && primary != FocusManager.instance.rootScope && primary.context != null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _focusNode.requestFocus();
+    });
   }
 
   @override
@@ -55,7 +61,7 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
     if (oldWidget.request.requestId != widget.request.requestId) {
       _resetRequestState();
       if (!AppPlatform.isMobile) {
-        _focusNode.requestFocus();
+        _requestFocusIfIdle();
       }
     }
   }
@@ -194,22 +200,27 @@ class _ClarifyingQuestionCardState extends State<ClarifyingQuestionCard> {
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Row(
-              children: [
-                Icon(Icons.help_outline, size: 16, color: colorScheme.secondary),
-                const SizedBox(width: 8),
-                Text(
-                  AppLocalizations.of(context)!.clarifyingQuestionHeader(
-                    _currentQuestionIndex + 1,
-                    questionsList.length,
+            Expanded(
+              child: Row(
+                children: [
+                  Icon(Icons.help_outline, size: 16, color: colorScheme.secondary),
+                  const SizedBox(width: 8),
+                  Flexible(
+                    child: Text(
+                      AppLocalizations.of(context)!.clarifyingQuestionHeader(
+                        _currentQuestionIndex + 1,
+                        questionsList.length,
+                      ),
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTypography.text(context,
+                        color: colorScheme.onSurface,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ),
-                  style: AppTypography.text(context,
-                    color: colorScheme.onSurface,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
             TextButton(
               key: const Key('dismiss_all_clarifying_questions_btn'),

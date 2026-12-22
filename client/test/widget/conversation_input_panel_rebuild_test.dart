@@ -24,6 +24,7 @@ import 'package:sanad_client/features/conversations/presentation/bloc/conversati
 import 'package:sanad_client/features/conversations/presentation/screens/brain_activity_view.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_bottom_actions.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_slices.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/pending_interactive_cards.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input_panel.dart';
 import 'package:sanad_client/features/provider_setup/data/models/model_cache_snapshot_dto.dart';
@@ -39,6 +40,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/workspa
 import 'package:sanad_client/utils/workspace_picker_helper.dart';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:logging/logging.dart';
 
@@ -707,7 +709,7 @@ void main() {
     expect(find.text('Z.ai | glm-5.2-exact'), findsOneWidget);
   });
 
-  testWidgets('shows inline permission request card and hides the draft composer', (tester) async {
+  testWidgets('keeps draft composer visible and does not mount permission card inside it', (tester) async {
     final inputCubit = _TestConversationInputCubit(messagesCubit: sessionMessagesCubit);
     await pumpTestApp(
       tester,
@@ -738,10 +740,8 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
 
-    expect(find.text('Allow Sanad to run this command?'), findsOneWidget);
-    expect(find.textContaining('Command: '), findsNothing);
-    expect(find.textContaining('echo hello'), findsOneWidget);
-    expect(find.byKey(const Key('chat_input')), findsNothing);
+    expect(find.byKey(const Key('chat_input')), findsOneWidget);
+    expect(find.text('Allow Sanad to run this command?'), findsNothing);
   });
 
   testWidgets('pressing Stop on a runtime notice keeps the banner visible until daemon events clear it', (
@@ -848,7 +848,9 @@ void main() {
       sessionMessagesCubit: sessionMessagesCubit,
       conversationInputCubit: inputCubit,
       capabilities: capabilities,
-      child: ConversationInputPanel(onSendMessage: (_, {intent = MessageDeliveryIntent.auto, sendStamp}) {}),
+      child: BlocBuilder<ConversationInputCubit, ConversationInputState>(
+        builder: (context, state) => PendingInteractiveCards(requests: state.effectivePendingSuspendedRequests),
+      ),
     );
 
     inputCubit.emitSessionMessagesState(

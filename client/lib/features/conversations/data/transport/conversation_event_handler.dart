@@ -261,6 +261,8 @@ class ConversationEventHandler {
           DeviceSuspendedRequest.fromJson({
             ...payload,
             'session_id': eventSessionId,
+            if (payload['created_at'] == null && event['created_at'] != null)
+              'created_at': event['created_at'],
           }),
         );
       }

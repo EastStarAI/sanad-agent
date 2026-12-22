@@ -9,6 +9,7 @@ class DeviceSuspendedRequest {
   final String? workspacePath;
   final Map<String, dynamic> toolInput;
   final Map<String, dynamic> tool;
+  final DateTime? createdAt;
 
   const DeviceSuspendedRequest({
     required this.requestId,
@@ -21,6 +22,7 @@ class DeviceSuspendedRequest {
     required this.workspacePath,
     required this.toolInput,
     required this.tool,
+    this.createdAt,
   });
 
   factory DeviceSuspendedRequest.fromJson(Map<String, dynamic> json) {
@@ -49,7 +51,13 @@ class DeviceSuspendedRequest {
       workspacePath: json['workspace_path']?.toString(),
       toolInput: toolInputMap,
       tool: Map<String, dynamic>.from(json['tool'] as Map? ?? const {}),
+      createdAt: _parseCreatedAt(json['created_at'] ?? json['requested_at'] ?? json['timestamp']),
     );
+  }
+
+  static DateTime? _parseCreatedAt(Object? raw) {
+    if (raw is! String || raw.isEmpty) return null;
+    return DateTime.tryParse(raw)?.toUtc();
   }
 
   Map<String, dynamic> toJson() => {
@@ -63,6 +71,7 @@ class DeviceSuspendedRequest {
     'workspace_path': workspacePath,
     'tool_input': toolInput,
     'tool': tool,
+    if (createdAt != null) 'created_at': createdAt!.toUtc().toIso8601String(),
   };
 
   String? get commandPreview => toolInput['command']?.toString();
@@ -139,7 +148,8 @@ class DeviceSuspendedRequest {
         other.scope == scope &&
         other.workspaceId == workspaceId &&
         other.workspaceName == workspaceName &&
-        other.workspacePath == workspacePath;
+        other.workspacePath == workspacePath &&
+        other.createdAt == createdAt;
   }
 
   @override
@@ -152,6 +162,7 @@ class DeviceSuspendedRequest {
     workspaceId,
     workspaceName,
     workspacePath,
+    createdAt,
   );
 }
 
