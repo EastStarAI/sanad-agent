@@ -1,5 +1,5 @@
 ---
-base_branch: chore/sync-local-main-20261222
+base_branch: main
 merge_into: main
 size: M
 weight: 3
@@ -63,7 +63,7 @@ Raise the Public CI hosting envelope from four to eight concurrent jobs (the two
 ### G5 - Delivery
 - [x] Commit each gate (no attribution lines); push the branch to the `gitlab` remote only.
 - [x] Write the run report.
-- [ ] Hosted proof: one hosted run measured - **left open for the coordinator**, who opens the pull request.
+- [x] Hosted proof (2026-12-22): the run of PR 662 took 9 min 16 s with at most 8 concurrent jobs (15 min for the PR before it, 17.5 min at the start). On PR 663 a second push stopped the older run after about 30 s.
 
 ### G6 - Round 2 barrier and guard
 - [x] Record the round-2 decisions (above).
@@ -83,25 +83,27 @@ Raise the Public CI hosting envelope from four to eight concurrent jobs (the two
 
 ## Acceptance Criteria
 
-- [ ] The envelope guard computes stages with a maximum of 8 jobs and at most 2 macOS jobs, and fails on the old ceiling.
-- [ ] No job except `All required checks pass` uses `always()`; every lane still runs after a failed or skipped earlier lane.
-- [ ] `sensitive-review` is needed only by the aggregate, and a re-run of it restarts no test shard.
-- [ ] No lane is removed and the aggregate still needs every lane and every shard.
-- [ ] The operations page's stage list, numbers, and measured times match the workflow.
-- [ ] The bundled skills are regenerated and both bundled-skill tests pass.
-- [ ] One hosted run measured (coordinator).
+- [x] The envelope guard computes stages with a maximum of 8 jobs and at most 2 macOS jobs, and fails on the old ceiling.
+- [x] No job except `All required checks pass` uses `always()`; every lane still runs after a failed or skipped earlier lane.
+- [x] `sensitive-review` is needed only by the aggregate, and a re-run of it restarts no test shard.
+- [x] No lane is removed and the aggregate still needs every lane and every shard.
+- [x] The operations page's stage list, numbers, and measured times match the workflow.
+- [x] The bundled skills are regenerated and both bundled-skill tests pass.
+- [x] One hosted run measured (coordinator).
 
 ## Definition of Done
 
-- [ ] Envelope guard red first, then green; `actionlint` clean.
-- [ ] Local runs of the `docs-governance` and `release-security` script sets, with un-runnable items recorded.
-- [ ] Owning docs updated in the same commits; bundled skills regenerated.
-- [ ] Branch pushed to `gitlab` only; no pull request, no `gh`, no push to `origin`.
-- [ ] Report at `~/.sanad-delegate/runs/live-tooling/batch-20261215-p1/write-233-ci-eight-jobs/REPORT.md`.
+- [x] Envelope guard red first, then green; `actionlint` clean.
+- [x] Local runs of the `docs-governance` and `release-security` script sets, with un-runnable items recorded.
+- [x] Owning docs updated in the same commits; bundled skills regenerated.
+- [x] Landed through the coordinator batch PR 662.
+- [x] Report at `~/.sanad-delegate/runs/live-tooling/batch-20261215-p1/write-233-ci-eight-jobs/REPORT.md`.
 
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 17.8 | 2.7 | rework round | 3 attempts; route terminal-only; rework round 2.7m |
+| agy | gemini-helium-medium (terminal) | 0.9 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 60m vs 20.5m wall; lines 140 vs -; weight 3 vs -; review rounds 0
