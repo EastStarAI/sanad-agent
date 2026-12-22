@@ -336,14 +336,14 @@ Terminal result visible to orchestrator and protocol mappers.
 
 ### 4.7.1 Skill reminder after a boundary (card 239)
 
-The model-facing projection of a summary ends with one English reminder line
-when the boundary removed skills from the conversation:
+The normal model-facing projection of a summary ends with one English reminder
+line when the boundary removed skills from the conversation:
 
 `Skills loaded earlier in this conversation; compaction removed their text: `A`, `B`. Before you continue, reload the ones that define your current role or that your current task needs. Skip those that only served finished side work.`
 
-- Names come from code, never the model: successful `skill_load` calls and successful `SKILL.md` `file_read` paths inside the boundary's own source range, deduplicated by skill folder (the first label wins, so a load and a read of one skill are one entry, and backslash paths are accepted). A failed load or a call without a tool result is not named, and a skill the retained tail still carries is not named.
+- Names come from code, never the model, and from every tool call in the boundary's own source range (card 251): a `skill_load` call gives its trimmed skill label unless its result is an error, and one regular expression over the argument text gives every path ending exactly in `/SKILL.md`, whole and as written. Paths containing `$` are skipped. Names are deduplicated exactly in first-seen order, and a name the retained tail still carries is not named. There is no path normalization, name-to-path matching, file/directory check or per-tool branch, so an extra name is accepted rather than wrong reload advice.
 - Each boundary extracts only its own source range. `loadedSkillNames` is an optional additive field of `internal_summary_json`; a row without it reads as empty, and no earlier list is carried into a later summary.
-- The summarizing model never receives the line: `CompactionProviderRequest.appendedProjection` strips it only when the LAST line of a projected summary starts with the reminder prefix. A name containing a line break is skipped, so the reminder is always one line.
+- The reminder is rendered only on the normal projection and the measurements that price it. The summary pass re-renders the marked prior-summary message from the typed previous summary without the line, and fit, send and repair share that one base, so a pass is never skipped for a line it would not send. Nothing is stripped from a summary's text.
 - No UI, setting, automatic reload, hook or schema migration is involved; manual, automatic and overflow compactions share the same path.
 
 ### 4.8 Target Ratio and Tail Budgeting Semantics
