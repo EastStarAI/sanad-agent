@@ -66,6 +66,18 @@ The owner decided and locked the following; do not re-litigate them.
    runs, a steer message appears in the conversation with its Send now button.
    Send now cancels the compaction, puts the message into the context and
    continues the conversation, like any tool.
+7. **The standalone `/compact` provider-wait banner belongs to this plan
+   (owner, 2026-12-22, card 226).** Card 212 removes the provider-wait banner
+   for a standalone `/compact` for now (the compaction waits for the provider
+   and then completes by itself); the correct banner comes with this plan.
+   While a manual compaction waits for the provider, the user sees the
+   **existing** wait banner; **Stop cancels that compaction**; **Change
+   provider acts on that compaction's wait and never on a turn's recovery**.
+   Reuse the existing notice and banner; add no new wire event or Client state
+   unless the code proves it is needed, with the reason. An automatic
+   compaction inside a turn needs no different rule: its wait belongs to the
+   parent turn, so the existing turn banner, Stop and Change provider stay
+   correct.
 
 ## 3. Closed by the coordinator 2026-12-22
 
@@ -109,6 +121,12 @@ The owner decided and locked the following; do not re-litigate them.
    evidence cases; 619c shows Send now on the daemon pending row, not the tile;
    and 619d is re-estimated from M/3 to M/5 for the live acceptance matrix
    without editing its first estimate.
+9. **Round 4 accepted (owner decision 7, 2026-12-22, card 226).** The
+   compaction-owned wait banner is restored by this plan: 619b1 owns the manual
+   reservation's notice attribution and the Change provider target check,
+   619b1s owns exact wait attribution for Send now, 619c proves the existing
+   Client banner and actions with no new state, and 619d runs it live. No task
+   weight changes; none reaches 8.
 
 ## 4. Shared lifecycle rule (summary)
 
@@ -141,6 +159,13 @@ conversation without repeating the cancelled compaction. 619a's started-row
 fence decides whether the cancellation or the boundary won; the session tasks
 own interruption and promotion, and the runner task owns the first-step
 continuation.
+
+**Standalone `/compact` provider wait (decision 7).** A manual compaction's
+wait is compaction-owned: the existing notice names the reservation, the
+existing banner offers Stop and Change provider, and both actions resolve their
+target from that owner, not from the session. An automatic compaction inside a
+turn keeps #212's parent owner, so its wait is the turn's and the turn banner's
+Stop and Change provider remain correct.
 
 ## 5. Out of scope
 
@@ -194,6 +219,10 @@ tested at the owning boundary; the model tool list is asserted unchanged.
 - [ ] While a compaction runs, a steer message appears in the conversation with
       its Send now button. Send now cancels the compaction, puts the message into
       the context and continues the conversation, like any tool.
+- [ ] While a manual compaction waits for the provider, the existing wait banner
+      is shown; Stop cancels that compaction; Change provider acts only on that
+      compaction's wait, never on a turn's recovery, and a mismatched or stale
+      banner action changes nothing.
 - [ ] During a manual compaction on an idle conversation the conversation shows
       active state and a Stop control.
 - [ ] A cancelled compaction is a distinct terminal outcome, leaves the previous

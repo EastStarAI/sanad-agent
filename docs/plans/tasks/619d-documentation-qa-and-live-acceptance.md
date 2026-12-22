@@ -31,7 +31,8 @@ branch **before** the plan lands.
 - Verify the locked outcomes: active state and Stop during manual compaction,
   cancelled as a distinct terminal, automatic Stop cancelling the turn, queued
   messages captured by Stop, no compaction-specific toasts in the new Client,
-  tile shape preserved, old Client terminal tile, model tool list unchanged.
+  tile shape preserved, old Client terminal tile, model tool list unchanged,
+  and the compaction-owned wait banner with Stop and Change provider.
 - Documentation here is the **QA runbook plus gaps only**. 619a owns the engine
   and protocol contracts, 619b1/619b2 own the session and CLI contracts, and
   619c owns the Client contract.
@@ -83,6 +84,15 @@ branch **before** the plan lands.
 - [ ] Manual `/compact` to completion: the tile and details are unchanged, and
       no pending/no-op/error toast appears on the slow, failed, busy or no-op
       paths.
+- [ ] Manual `/compact` under a provider hold: the existing wait banner appears
+      with Stop and Change provider. Stop cancels that compaction (cancelled
+      tile, conversation idle, prior context kept) and resumes no turn. Repeat
+      and press Change provider: only that compaction's wait ends and it
+      settles once as cancelled, the selected route is applied, no turn is
+      resumed, and a stale banner action after settlement changes nothing. Then
+      an automatic in-turn compaction: the turn banner appears, Stop cancels
+      the whole turn, and Change provider resumes the turn. Record ids and
+      screenshots.
 - [ ] Automatic/preflight/overflow compaction: Stop cancels the whole turn, no
       next provider request is dispatched, and tool terminals are cancelled.
 - [ ] Queued messages: a message queued during manual compaction is cancelled by
@@ -146,7 +156,8 @@ branch **before** the plan lands.
 - [ ] Automatic/overflow Stop cancels the whole turn and no further model
       request is dispatched; queued messages captured by Stop are cancelled.
 - [ ] No compaction-specific toast, pending notice or result settlement remains
-      in the new Client.
+      in the new Client; a manual compaction's provider wait uses the existing
+      banner and both actions target that compaction, never a turn's recovery.
 - [ ] The tile keeps its started/completed/failed shape; cancelled is distinct;
       an old Client sees a terminal failed tile.
 - [ ] The model-facing tool list is unchanged.

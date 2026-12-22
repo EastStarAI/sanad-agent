@@ -72,9 +72,12 @@ owners. No new pending table and no new pending command.
   owned by the **first pending row** (not the click request and not the cancelled
   run) goes ahead of ordinary FIFO.
 - No queue purge, stop-draft capture or composer change.
-- During a provider-admission wait, admit for an exact, still-live compaction
-  owner when the wait belongs to that compaction, not for a generic
-  waiting/parked turn. Keep #212's owner and fence.
+- During a provider-admission wait, admit for an exact, still-live owner when
+  the wait belongs to the operation being interrupted: the parent turn's
+  request/run for preflight and overflow, the reservation's compaction id for a
+  manual `/compact`. Compare the notice's owner fields; never wake, abort or
+  promote from a generic waiting/parked turn or from another owner's notice.
+  Keep #212's owner and fence.
 - **Overflow is identical**, and also cancels overflow recovery and its parent;
   never retry that parent. Promoted roots stay in history even if the new request
   cannot fit. No truncate/drop, false success, implicit route change, or
@@ -145,6 +148,7 @@ now during tools behaves as before.
 - `agent/lib/engine/runtime/runner_stream_coordinator.dart:394-409,691-696,786-801`
 - `agent/lib/engine/runtime/steer_coordinator.dart:102-125,159-172,178-255`
 - `agent/lib/interfaces/runtime/session_run_orchestrator.dart:718-790`
+- `agent/lib/interfaces/runtime/session_recovery_send_router.dart:36-60`
 - `agent/lib/engine/runtime/runner_recovery_coordinator.dart:484-573`
 
 ## Gates
@@ -170,8 +174,11 @@ the expected reason before implementing.
       resumes or dispatches it, promotes all pending siblings in receipt order
       with original identities, and starts one batch owned by the first pending
       row ahead of older FIFO; later Sends stay queued. Add the admission-wait
-      case: admitted only for an exact live compaction owner, rejected for a
-      generic waiting/parked turn. They fail today for the non-tool origins.
+      case: admitted only for an exact live owner whose notice matches (parent
+      turn for preflight/overflow, compaction id for manual), rejected for a
+      generic waiting/parked turn and for a notice owned by another operation,
+      with that notice left untouched. They fail today for the non-tool
+      origins.
 - [ ] **Implement:** the preflight and admission-wait rules using the existing
       classifier, interruption and promotion owners.
 - [ ] **Green:** all three files pass.

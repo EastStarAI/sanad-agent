@@ -61,6 +61,20 @@ by the same Stop decision that captures queued work.
   transitions (never substitute the summary request id); a standalone summary
   wait must not park or wake a turn. Preserve its callback and Stop fence; add no
   second waiting/resuming transition.
+- **Standalone `/compact` wait banner (owner decision 7, 2026-12-22, card
+  226).** #212 removes this banner for now; this task restores it as
+  compaction-owned. While the reservation waits for the provider, publish the
+  existing `RuntimeNotice` (status `waiting`, actions `stop` and
+  `changeProvider`) attributed to the exact reservation: its compaction id is
+  the owner identity, never the summary attempt id and never a turn's request
+  id or run id. Stop goes through G4's Stop decision and cancels that
+  compaction. Change provider is accepted only when the arriving `request_id`
+  matches that notice: it rewrites the route and cancels only that compaction,
+  never resuming a turn and never touching another owner's notice. A
+  mismatched or stale request is refused with the notice, reservation and
+  route unchanged. An automatic compaction inside a turn keeps #212's parent
+  owner, so its wait is the turn's and the turn banner's Stop and Change
+  provider stay correct.
 - Keep and regression-test existing tool terminalization and captured-queue
   policy; do not rebuild them.
 - Crash sweep and controlled drain are **619b1r**, not this task. No wire change
@@ -79,6 +93,12 @@ by the same Stop decision that captures queued work.
   — `_recomputeInTransaction` and `preserveStopping`.
 - `agent/lib/evolution/db/runtime/session_execution_snapshot_repository.dart:45-119`
   — snapshot fields and update.
+- `agent/lib/core/provider_runtime/runtime_recovery_service.dart:374-430`
+  and `.../runtime_notice.dart:14-17,74-75,127-143,168-173` — the wait notice,
+  its owner fields and its action set.
+- `agent/lib/interfaces/platforms/sanad_gateway/handlers/session_recovery_command_handler.dart:184-300`
+  — `continue_with_provider`: today it reads the session's active notice
+  without matching the request id.
 - `fix/63-failed-turn-behaviour` (head `20d41646`; work commits `de851417`,
   `5d244387`, `d18dc987`) and `fix/212-promote-after-wait` (`a79b0a5e`).
 
@@ -126,8 +146,12 @@ the expected reason before implementing.
       reservation is released without a second running projection; `stopping` is
       preserved until capture/cancellation settles; terminalization precedes the
       cancellation acknowledgement; a newer owner is neither cleared nor
-      drained; idle only when no later work exists. It fails because only work
-      items are consulted.
+      drained; idle only when no later work exists. In
+      `agent/test/interfaces/compaction_queue_integration_test.dart`, add the
+      provider wait: a manual compaction during its provider wait publishes one
+      waiting notice owned by the reservation, the snapshot stays `running`
+      with `canStop`, no work item is parked or promoted, and the terminal
+      clears that notice. It fails because only work items are consulted.
 - [ ] **Implement:** one active-manual-owner lookup in the execution state
       coordinator (active work item → active manual owner → queued → idle),
       with the transaction seam above.
@@ -147,12 +171,20 @@ the expected reason before implementing.
       exists. Add a **completion-first** Stop through the real session path
       (not only the repository): the committed boundary stays, the containing
       turn and captured queue are still cancelled, and no second terminal is
-      emitted. They fail because the manual owner is not part of the decision.
+      emitted. Extend it with the wait: Stop settles that reservation cancelled
+      once and clears the notice; Change provider with the notice's request id
+      rewrites the route and cancels only that compaction; a mismatched or
+      stale request id is refused with notice, reservation and route unchanged;
+      in `agent/test/interfaces/sanad_bridge_provider_test.dart`, a turn-owned
+      notice still resumes the turn while the compaction-owned path never calls
+      that resume. They fail because the manual owner is not part of the
+      decision.
 - [ ] **Implement:** route the manual owner through
       `SessionStopCoordinator.requestStop` (invalidate, capture and cancel,
       release the matching owner, drain once), with no second cancel API.
 - [ ] **Green:** both files pass, plus
-      `agent/test/interfaces/runtime/session_restart_checkpoint_test.dart`.
+      `agent/test/interfaces/runtime/session_restart_checkpoint_test.dart` and
+      `agent/test/interfaces/sanad_bridge_provider_test.dart`.
 - [ ] **Commit:** `feat(619b1): cancel the manual owner inside the Stop decision`.
 
 ### G5 — Documentation, verification, archive
@@ -179,6 +211,9 @@ the expected reason before implementing.
       captured queue.
 - [ ] Messages queued during compaction stay out of the frozen input; messages
       sent after Stop remain queued.
+- [ ] While a manual compaction waits for the provider, the existing banner is
+      live; Stop cancels it; Change provider with its owner cancels only it, and
+      a stale action is a no-op that touches no turn.
 - [ ] A second `/compact` during an active compaction creates no second row.
 - [ ] #63's parked replacement, queued claim retry and prepared terminals still
       behave, and #212's wait release still fences Stop.
