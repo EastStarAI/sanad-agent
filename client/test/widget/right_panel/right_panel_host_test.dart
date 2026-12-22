@@ -6,19 +6,7 @@ import 'package:sanad_client/features/right_panel/presentation/right_panel_regis
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_host.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
-RightPanelTabRegistry buildRegistry() {
-  return RightPanelTabRegistry()
-    ..register(
-      RightPanelTabKind.conversationDetails,
-      builder: (context, tab) => const Text('details body'),
-      label: (context, tab) => 'Details',
-    )
-    ..register(
-      RightPanelTabKind.file,
-      builder: (context, tab) => Text('file body ${tab.id}'),
-      label: (context, tab) => tab.id,
-    );
-}
+import '../../helpers/right_panel_registry.dart';
 
 Future<void> pumpHost(
   WidgetTester tester, {
@@ -48,7 +36,7 @@ void main() {
     addTearDown(controller.dispose);
     controller.open(const RightPanelTab.conversationDetails());
 
-    await pumpHost(tester, controller: controller, registry: buildRegistry());
+    await pumpHost(tester, controller: controller, registry: buildTestRightPanelRegistry());
 
     expect(find.byKey(const Key('right_panel_dock')), findsOneWidget);
     expect(find.text('details body'), findsOneWidget);
@@ -66,7 +54,7 @@ void main() {
     controller.open(RightPanelTab.file('lib/a.dart'));
     controller.open(RightPanelTab.file('lib/b.dart'));
 
-    await pumpHost(tester, controller: controller, registry: buildRegistry());
+    await pumpHost(tester, controller: controller, registry: buildTestRightPanelRegistry());
     expect(find.text('file body lib/b.dart'), findsOneWidget);
 
     await tester.tap(find.byKey(const Key('right_panel_tab_lib/a.dart')));
@@ -86,7 +74,7 @@ void main() {
       controller.open(RightPanelTab.file('file_$index.dart'));
     }
 
-    await pumpHost(tester, controller: controller, registry: buildRegistry());
+    await pumpHost(tester, controller: controller, registry: buildTestRightPanelRegistry());
     await tester.pumpAndSettle();
 
     final stripRect = tester.getRect(find.byKey(const Key('right_panel_tab_strip')));
@@ -103,7 +91,7 @@ void main() {
     await pumpHost(
       tester,
       controller: controller,
-      registry: buildRegistry(),
+      registry: buildTestRightPanelRegistry(),
       locale: const Locale('ar'),
     );
 

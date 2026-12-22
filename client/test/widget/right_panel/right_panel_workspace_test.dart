@@ -5,21 +5,21 @@ import 'package:sanad_client/core/navigation/navigation_history_controller.dart'
 import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
 import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_sidebar_cubit.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/sidebar/sidebar_composition.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/features/home/presentation/widgets/conversation_workspace_layout.dart';
 import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
-import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
 import 'package:sanad_client/core/di/injection.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 
 import '../../helpers/composer_conversation_scope.dart';
 import '../../helpers/fake_conversation_repository.dart';
 import '../../helpers/fake_device_repository.dart';
 import '../../helpers/fake_socket.dart';
 import '../../helpers/pump_app.dart';
+import '../../helpers/right_panel_registry.dart';
 
 /// The workspace Row with the right panel docked at the logical end.
 ///
@@ -63,20 +63,6 @@ void main() {
     await Future<void>.delayed(Duration.zero);
   });
 
-  RightPanelTabRegistry buildRegistry() {
-    return RightPanelTabRegistry()
-      ..register(
-        RightPanelTabKind.conversationDetails,
-        builder: (context, tab) => const Text('details body'),
-        label: (context, tab) => 'Details',
-      )
-      ..register(
-        RightPanelTabKind.file,
-        builder: (context, tab) => Text('file body ${tab.id}'),
-        label: (context, tab) => tab.id,
-      );
-  }
-
   Future<void> pumpWorkspace(
     WidgetTester tester, {
     required Size size,
@@ -102,7 +88,7 @@ void main() {
         child: ConversationWorkspaceLayout(
           showChrome: false,
           rightPanelController: controller,
-          rightPanelTabRegistry: buildRegistry(),
+          rightPanelTabRegistry: buildTestRightPanelRegistry(),
           child: Focus(
             focusNode: focusNode,
             child: const SizedBox.expand(key: Key('conversation_content')),
@@ -235,5 +221,42 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
     expect(controller.isOpen, isFalse);
+  });
+
+  testWidgets('native mobile presents the sheet at every width, landscape included', (tester) async {
+    AppPlatform.overrideIsMobile = true;
+    addTearDown(() => AppPlatform.overrideIsMobile = null);
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    controller.open(const RightPanelTab.conversationDetails());
+
+    await pumpWorkspace(tester, size: const Size(844, 390), controller: controller);
+
+    expect(find.byKey(const Key('right_panel_dock')), findsNothing);
+    expect(find.byKey(const Key('right_panel_sheet')), findsOneWidget);
+  });
+
+  testWidgets('resizing across the guard swaps presentation and keeps tabs', (tester) async {
+    final controller = RightPanelController();
+    addTearDown(controller.dispose);
+    controller.open(const RightPanelTab.conversationDetails());
+    controller.open(RightPanelTab.file('a.dart'));
+
+    await pumpWorkspace(tester, size: const Size(1050, 800), controller: controller);
+    expect(find.byKey(const Key('right_panel_dock')), findsOneWidget);
+    expect(find.byKey(const Key('right_panel_sheet')), findsNothing);
+
+    tester.view.physicalSize = const Size(989, 800);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('right_panel_dock')), findsNothing);
+    expect(find.byKey(const Key('right_panel_sheet')), findsOneWidget);
+    expect(controller.tabs, hasLength(2));
+
+    tester.view.physicalSize = const Size(1050, 800);
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('right_panel_dock')), findsOneWidget);
+    expect(find.byKey(const Key('right_panel_sheet')), findsNothing);
+    expect(controller.tabs, hasLength(2));
+    expect(controller.isOpen, isTrue);
   });
 }

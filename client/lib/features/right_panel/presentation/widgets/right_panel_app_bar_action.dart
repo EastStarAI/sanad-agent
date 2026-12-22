@@ -35,9 +35,7 @@ class RightPanelAppBarAction extends StatelessWidget {
             flipX: Directionality.of(context) == TextDirection.rtl,
             child: Icon(isOpen ? Symbols.right_panel_close : Symbols.right_panel_open, size: 18),
           ),
-          color: isOpen
-              ? theme.colorScheme.primary
-              : theme.colorScheme.onSurface.withValues(alpha: 0.6),
+          color: isOpen ? theme.colorScheme.primary : theme.colorScheme.onSurface.withValues(alpha: 0.6),
           padding: EdgeInsets.zero,
           constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
           visualDensity: VisualDensity.compact,

@@ -90,9 +90,7 @@ class _RightPanelTabStripState extends State<RightPanelTabStrip> {
       key: key,
       padding: const EdgeInsetsDirectional.only(end: 2),
       child: Material(
-        color: isActive
-            ? theme.colorScheme.surfaceContainerHighest
-            : Colors.transparent,
+        color: isActive ? theme.colorScheme.surfaceContainerHighest : Colors.transparent,
         borderRadius: BorderRadius.circular(6),
         child: InkWell(
           key: Key('right_panel_tab_${tab.id}'),
@@ -112,9 +110,7 @@ class _RightPanelTabStripState extends State<RightPanelTabStrip> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.labelMedium?.copyWith(
-                        color: isActive
-                            ? theme.colorScheme.onSurface
-                            : theme.colorScheme.onSurfaceVariant,
+                        color: isActive ? theme.colorScheme.onSurface : theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
                   ),
@@ -130,7 +126,6 @@ class _RightPanelTabStripState extends State<RightPanelTabStrip> {
                     minWidth: widget.minTargetSize,
                     minHeight: widget.minTargetSize,
                   ),
-                  visualDensity: VisualDensity.compact,
                 ),
               ],
             ),

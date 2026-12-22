@@ -94,8 +94,7 @@ class RightPanelController extends ChangeNotifier {
   /// closes before dismissing the panel.
   bool get canCloseActiveFileTab => activeTab?.kind == RightPanelTabKind.file;
 
-  bool get hasAnotherFileTab =>
-      _tabs.where((tab) => tab.kind == RightPanelTabKind.file).length > 1;
+  bool get hasAnotherFileTab => _tabs.where((tab) => tab.kind == RightPanelTabKind.file).length > 1;
 
   /// Closes the active file tab. Returns false when the active tab is not one.
   bool closeActiveFileTab() {

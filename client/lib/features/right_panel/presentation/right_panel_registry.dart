@@ -34,8 +34,7 @@ class RightPanelTabRegistry {
 
   bool isRegistered(RightPanelTabKind kind) => _registrations.containsKey(kind);
 
-  String labelFor(BuildContext context, RightPanelTab tab) =>
-      _registrations[tab.kind]?.label(context, tab) ?? tab.id;
+  String labelFor(BuildContext context, RightPanelTab tab) => _registrations[tab.kind]?.label(context, tab) ?? tab.id;
 
   Widget build(BuildContext context, RightPanelTab tab) =>
       _registrations[tab.kind]?.builder(context, tab) ?? const SizedBox.shrink();

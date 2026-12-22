@@ -46,6 +46,7 @@ import 'package:sanad_client/features/home/presentation/widgets/home_shell_scaff
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_app_bar_action.dart';
+import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_sheet.dart';
 import 'package:sanad_client/features/notifications/presentation/notification_presence_reporter.dart';
 import 'package:sanad_client/features/home/presentation/widgets/sidebar_drawer.dart';
 import 'package:sanad_client/features/provider_setup/data/provider_setup_client.dart';
@@ -609,7 +610,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
               valueListenable: WindowManagerService.compactModeListenable,
               builder: (context, isCompactWindow, _) {
                 final deviceContent = widget.deviceContent;
-                final content = isDesktop
+                final Widget workspace = isDesktop
                     ? ConversationWorkspaceLayout(
                         rightPanelController: _rightPanelController,
                         rightPanelTabRegistry: _rightPanelTabRegistry,
@@ -625,6 +626,15 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
                             isMobile: true,
                             rightPanelController: _rightPanelController,
                           ));
+                // One sheet owner above the workspace: at desktop widths the
+                // workspace Row docks the panel itself and this host stays
+                // disabled, so crossing the 900 boundary never remounts it.
+                final content = RightPanelSheetHost(
+                  controller: _rightPanelController,
+                  registry: _rightPanelTabRegistry,
+                  enabled: !isDesktop,
+                  child: workspace,
+                );
                 return SchedulesChromeScope(
                   child: HomeKeyboardDismissHost(
                     hasDeviceContent: deviceContent != null,

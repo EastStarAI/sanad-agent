@@ -1498,5 +1498,6 @@
   "rightPanelTitle": "اللوحة",
   "rightPanelOpenTooltip": "فتح اللوحة",
   "rightPanelCloseTooltip": "إغلاق اللوحة",
-  "rightPanelCloseTabTooltip": "إغلاق التبويب"
+  "rightPanelCloseTabTooltip": "إغلاق التبويب",
+  "rightPanelBackTooltip": "رجوع"
 }

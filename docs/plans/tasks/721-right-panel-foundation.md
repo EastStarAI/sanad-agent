@@ -1,8 +1,8 @@
 ---
 title: "721: right panel foundation, phone presentation and Conversation details"
 status: "todo"
-current_gate: "G3"
-remaining_estimate: "65%"
+current_gate: "G4"
+remaining_estimate: "45%"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
 depends_on: "none"
@@ -77,10 +77,10 @@ This task lands alone on `main`.
 - [x] **Commit:** `feat(721): host the right panel with a width budget`.
 
 ### G3 - Phone presentation and navigation
-- [ ] **Red:** at 390x844 Arabic RTL the sheet opens with no separate conversation screen or URL change (only the modal sheet route); Android Back closes a file tab if another remains, else the sheet, never the conversation; iOS swipe-down preserves tabs and the chevron closes one; a 300 px keyboard inset is respected; the active strip item is visible; targets >= 48 px; native landscape stays a sheet; a non-native resize crossing the guard swaps presentation without losing tabs; Escape closes one level only.
-- [ ] **Implement:** sheet, back handling, gestures, insets, re-parenting.
-- [ ] **Green:** phone and boundary widget tests.
-- [ ] **Commit:** `feat(721): make the right panel work on a phone`.
+- [x] **Red:** at 390x844 Arabic RTL the sheet opens with no separate conversation screen or URL change (only the modal sheet route); Android Back closes a file tab if another remains, else the sheet, never the conversation; iOS swipe-down preserves tabs and the chevron closes one; a 300 px keyboard inset is respected; the active strip item is visible; targets >= 48 px; native landscape stays a sheet; a non-native resize crossing the guard swaps presentation without losing tabs; Escape closes one level only.
+- [x] **Implement:** sheet, back handling, gestures, insets, re-parenting.
+- [x] **Green:** phone and boundary widget tests.
+- [x] **Commit:** `feat(721): make the right panel work on a phone`.
 
 ### G4 - Conversation details
 - [ ] **Red:** title, state, workspace, device, model and context use each render once from a fake session; missing values are omitted; the usage fraction is clamped; long paths ellipsize.

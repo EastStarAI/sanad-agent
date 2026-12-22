@@ -17,6 +17,7 @@ import 'package:sanad_client/features/right_panel/presentation/right_panel_contr
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_widths.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_host.dart';
+import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_sheet.dart';
 import 'package:sanad_client/infrastructure/platform/window_manager_service.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/app_platform.dart';
@@ -100,11 +101,13 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
     if (mounted) setState(() {});
   }
 
-  /// Docked width for this workspace, or null when the panel is closed or the
-  /// conversation would drop under its budget and the sheet presents instead.
+  /// Docked width for this workspace, or null when the panel is closed, the
+  /// platform always presents the sheet (native Android and iOS, tablets and
+  /// landscape included), or the conversation would drop under its budget.
   double? _dockWidthFor(double maxWidth) {
     final controller = widget.rightPanelController;
     if (controller == null || !controller.isOpen) return null;
+    if (AppPlatform.isMobile) return null;
     final pinnedWidth = _isPinned ? _sidebarWidth + _resizeHandleWidth : 0.0;
     return RightPanelWidths.dockWidth(maxWidth - pinnedWidth);
   }
@@ -351,7 +354,7 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
             LayoutBuilder(
               builder: (context, constraints) {
                 final dockWidth = _dockWidthFor(constraints.maxWidth);
-                return Row(
+                final row = Row(
                   // A Row inside an RTL Directionality lays out its children from
                   // the right edge automatically, so the same child order works
                   // for both directions and keeps the conversation space reserved.
@@ -372,6 +375,17 @@ class ConversationWorkspaceLayoutState extends State<ConversationWorkspaceLayout
                         registry: widget.rightPanelTabRegistry!,
                       ),
                   ],
+                );
+                final controller = widget.rightPanelController;
+                if (controller == null) return row;
+                // The sheet presentation lives over the same Row, so crossing
+                // the guard swaps only the presentation and never remounts the
+                // conversation subtree.
+                return RightPanelSheetHost(
+                  controller: controller,
+                  registry: widget.rightPanelTabRegistry!,
+                  enabled: dockWidth == null,
+                  child: row,
                 );
               },
             ),

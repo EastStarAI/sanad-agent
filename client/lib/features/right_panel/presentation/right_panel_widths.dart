@@ -14,8 +14,6 @@ abstract final class RightPanelWidths {
   /// fall under [minimumConversation] and the sheet must present instead.
   static double? dockWidth(double availableWidth) {
     if (availableWidth < minimumConversation + minimum) return null;
-    return (availableWidth - minimumConversation)
-        .clamp(minimum, preferred)
-        .toDouble();
+    return (availableWidth - minimumConversation).clamp(minimum, preferred).toDouble();
   }
 }

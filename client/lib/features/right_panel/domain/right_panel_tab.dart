@@ -19,9 +19,7 @@ class RightPanelTab {
 
   const RightPanelTab({required this.kind, required this.id});
 
-  const RightPanelTab.conversationDetails()
-    : kind = RightPanelTabKind.conversationDetails,
-      id = conversationDetailsId;
+  const RightPanelTab.conversationDetails() : kind = RightPanelTabKind.conversationDetails, id = conversationDetailsId;
 
   /// One tab per workspace-relative [path].
   RightPanelTab.file(String path) : kind = RightPanelTabKind.file, id = path;
@@ -29,8 +27,7 @@ class RightPanelTab {
   static const String conversationDetailsId = 'conversationDetails';
 
   @override
-  bool operator ==(Object other) =>
-      other is RightPanelTab && other.kind == kind && other.id == id;
+  bool operator ==(Object other) => other is RightPanelTab && other.kind == kind && other.id == id;
 
   @override
   int get hashCode => Object.hash(kind, id);

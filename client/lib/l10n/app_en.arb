@@ -2705,5 +2705,6 @@
   "rightPanelTitle": "Panel",
   "rightPanelOpenTooltip": "Open panel",
   "rightPanelCloseTooltip": "Close panel",
-  "rightPanelCloseTabTooltip": "Close tab"
+  "rightPanelCloseTabTooltip": "Close tab",
+  "rightPanelBackTooltip": "Back"
 }
