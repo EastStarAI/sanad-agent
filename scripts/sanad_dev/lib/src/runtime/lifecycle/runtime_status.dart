@@ -92,7 +92,7 @@ Future<void> handleRuntimeStatus({
   print('Branch: ${runtime.branch}');
 
   final sourceCommit = await resolveStatusSourceCommit(
-    recordedCommit: ownership.record?.sourceCommit ?? '',
+    recordedCommit: await readReportedRuntimeSourceCommit(ownership.record),
     readHeadCommit: () => readRuntimeSourceCommit(runtime.repositoryRoot),
   );
   print('Runtime source commit: ${sourceCommit.isEmpty ? '-' : sourceCommit}');

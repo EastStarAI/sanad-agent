@@ -26,6 +26,7 @@ import {
   runPaths,
   singleRun,
   taskResultForView,
+  WAIT_RESCAN_MS,
   writeJsonAtomic,
 } from './supervisor-core.mjs';
 import {
@@ -747,7 +748,7 @@ function followFiles(entries, options = {}) {
     if (size < offset) offsets.set(entry.path, 0);
     const nextOffset = offsets.get(entry.path) ?? 0;
     if (size === nextOffset) return;
-    const content = readFileSync(entry.path, 'utf8').slice(nextOffset);
+    const content = readFileSync(entry.path).toString('utf8', nextOffset, size);
     offsets.set(entry.path, size);
     const now = new Date().toISOString();
     entry.consume(content, now);
@@ -791,9 +792,16 @@ function followFiles(entries, options = {}) {
     });
     watchers.push(watcher);
   }
+  if (watchers.length === 0) fail('no observable files exist yet');
   for (const entry of entries) drain(entry);
 
+  // A dropped notification can leave the view stuck until another event.
+  const rescan = setInterval(() => {
+    for (const entry of entries) drain(entry);
+  }, WAIT_RESCAN_MS).unref();
+
   const close = (signal = null) => {
+    clearInterval(rescan);
     const endedAt = new Date().toISOString();
     for (const watcher of watchers) watcher.close();
     if (observerFile) {
@@ -811,7 +819,6 @@ function followFiles(entries, options = {}) {
   };
   process.on('SIGINT', () => close('SIGINT'));
   process.on('SIGTERM', () => close('SIGTERM'));
-  if (watchers.length === 0) fail('no observable files exist yet');
 }
 
 function formatTimelineLine(line, receiptTime = null) {

@@ -67,6 +67,11 @@ export function readJson(path, label = path) {
   }
 }
 
+// A request acknowledgement, a run completion, and a follow view are waited
+// for event-first (a watcher) with this bounded rescan as the contract: a
+// missed filesystem event must not strand the caller until its deadline.
+export const WAIT_RESCAN_MS = 500;
+
 export function sleepSync(milliseconds) {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
 }
