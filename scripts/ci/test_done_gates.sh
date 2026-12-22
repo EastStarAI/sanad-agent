@@ -60,7 +60,7 @@ git -C "$repo" switch -q -c work
 # A task file still in the active folder with two open gates.
 write docs/plans/tasks/200-moved.md <<'EOF'
 ## Gates
-- [x] closed gate
+- [x] closed gate — a non-ASCII line must not depend on the machine's locale
 - [ ] first open gate
 - [ ] second open gate
 EOF
@@ -86,6 +86,7 @@ expect_open_failure() {
   fi
 }
 expect_open_failure "a moved file with open gates"
+LC_ALL=C expect_open_failure "a moved file with open gates under the C locale"
 
 # CI has no local main: the origin/main fallback must select the same base.
 main_sha="$(git -C "$repo" rev-parse main)"
