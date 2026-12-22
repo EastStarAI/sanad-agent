@@ -193,15 +193,26 @@ TestQueueSystemCapacity sharedTestRunnerCapacity(
 }
 
 /// Creates the owner-only runner state directories.
-Future<void> prepareSharedTestRunnerRoot(SharedTestRunnerRoot root) async {
+///
+/// [coordinationOnly] prepares only the slots directory, which validates its
+/// root on the way and is the one path the short coordination critical section
+/// touches besides the lock and settings files in that root. Repeating the
+/// other directories on every lock turn was idle work; callers that use them
+/// prepare the full root once.
+Future<void> prepareSharedTestRunnerRoot(
+  SharedTestRunnerRoot root, {
+  bool coordinationOnly = false,
+}) async {
   try {
-    for (final path in [
-      root.directory,
-      root.slotsDirectory,
-      root.pathsDirectory,
-      root.logsDirectory,
-      root.activeDirectory,
-    ]) {
+    for (final path in coordinationOnly
+        ? [root.slotsDirectory]
+        : [
+            root.directory,
+            root.slotsDirectory,
+            root.pathsDirectory,
+            root.logsDirectory,
+            root.activeDirectory,
+          ]) {
       await secureRuntimeDirectory(root.directory, path);
     }
   } on SecureRuntimeFileException catch (error) {
@@ -296,7 +307,7 @@ Future<T> withSharedTestRunnerCoordinationLock<T>(
   Future<T> Function() action, {
   Duration timeout = const Duration(seconds: 30),
 }) async {
-  await prepareSharedTestRunnerRoot(root);
+  await prepareSharedTestRunnerRoot(root, coordinationOnly: true);
   TestQueueOsLock lock;
   try {
     lock = await TestQueueOsLock.acquire(

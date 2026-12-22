@@ -50,7 +50,9 @@ function roleRowIds(rows, role) {
 }
 
 // The workspace repository first (project skills), then the task's declared
-// Home (user skills); the caller's environment is never a hidden search path.
+// Home (user skills). A relay task has no managed Home of its own, so it
+// declares one only for this lookup; the caller's environment is never a
+// hidden search path.
 function installedSkill(id, workspace, home) {
   const candidates = [join(workspace, '.agents', 'skills', id, 'SKILL.md')];
   if (home) candidates.push(join(home, 'skills', id, 'SKILL.md'));

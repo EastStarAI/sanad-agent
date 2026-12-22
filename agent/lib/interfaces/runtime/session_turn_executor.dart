@@ -13,6 +13,7 @@ import 'package:sanad_agent/interfaces/runtime/turn_executor_trace.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
+import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
@@ -657,6 +658,7 @@ class SessionTurnExecutor {
       }
     } on RuntimeRecoveryRequired {
       if (activeRun != null && ownsRun(activeRun)) {
+        _persistPartialAnswer(event.sessionId, activeRun);
         onRecoveryRequired(
           event,
           turnRequest,
@@ -936,6 +938,35 @@ class SessionTurnExecutor {
 
   String? _findLatestDurableTurnId(String sessionId) =>
       getIt<SessionManager>().latestActiveTurnId(sessionId);
+
+  /// Persists the streamed partial answer of a failed run as an interrupted
+  /// assistant segment before the recovery notice owns the session.
+  ///
+  /// The in-flight projection is memory-only and is released when the turn
+  /// parks, so without this the carrying turn would lose text the user already
+  /// saw. Only this run's own content projection is captured.
+  void _persistPartialAnswer(String sessionId, ActiveRun activeRun) {
+    final snapshot = getIt<SessionManager>().getInFlightSnapshot(sessionId);
+    if (snapshot == null) return;
+    // The user-visible answer surface shares the thought_stream projection;
+    // pure reasoning is a separate stream and is never an answer.
+    if (snapshot['type'] != CanonicalEventTypes.thoughtStream) return;
+    if (snapshot['run_id']?.toString() != activeRun.runId) return;
+    final content = snapshot['content'];
+    if (content is! String || content.trim().isEmpty) return;
+    getIt<SessionManager>().saveSessionHistory(sessionId, [
+      ...getIt<SessionManager>().getMessages(sessionId),
+      Message(
+        role: MessageRole.assistant,
+        content: content,
+        metadata: {
+          'interrupted': true,
+          'run_id': activeRun.runId,
+          if (activeRun.turnId != null) 'turn_id': activeRun.turnId,
+        },
+      ),
+    ]);
+  }
 
   Message? _findDurableMessage({
     required String sessionId,

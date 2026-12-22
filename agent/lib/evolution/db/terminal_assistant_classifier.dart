@@ -5,20 +5,25 @@ import 'message_history_identity.dart';
 /// result of its turn".
 ///
 /// A candidate is an assistant row with no tool calls that a steer did not
-/// supersede. It is terminal when it carries the durable terminal stamp
-/// written by the terminal commit, or when the next active row of the same
-/// session is absent or a root user input. A fetched history page boundary
-/// never decides terminality.
+/// supersede and that is not interrupted stream text. It is terminal when it
+/// carries the durable terminal stamp written by the terminal commit, or when
+/// the next active row of the same session is absent or a root user input. A
+/// fetched history page boundary never decides terminality.
 class TerminalAssistantClassifier {
   const TerminalAssistantClassifier._();
 
   static const String workItemIdKey = 'terminal_work_item_id';
   static const String generationKey = 'terminal_generation';
 
+  /// Text saved when a stream stopped mid-answer is provider context for the
+  /// next turn, never the answer of this one.
+  static const String interruptedKey = 'interrupted';
+
   static bool isCandidate(Message message) =>
       message.role == MessageRole.assistant &&
       !MessageHistoryIdentity.isDisplayOnlyFailedTurn(message) &&
       message.metadata?['superseded_by_steer'] != true &&
+      message.metadata?[interruptedKey] != true &&
       (message.toolCalls == null || message.toolCalls!.isEmpty);
 
   static bool hasStamp(Message message) =>
@@ -65,6 +70,7 @@ class TerminalAssistantClassifier {
  AND COALESCE(json_array_length(json_extract($alias.data, '\$.toolCalls')), 0) = 0
  AND COALESCE(json_extract($alias.data, '\$.metadata.superseded_by_steer'), 0) != 1
  AND COALESCE(json_extract($alias.data, '\$.metadata.display_kind'), '') != '${MessageHistoryIdentity.failedTurnDisplayKind}'
+ AND COALESCE(json_extract($alias.data, '\$.metadata.$interruptedKey'), 0) != 1
  AND (
    json_extract($alias.data, '\$.metadata.$workItemIdKey') IS NOT NULL
    OR COALESCE((

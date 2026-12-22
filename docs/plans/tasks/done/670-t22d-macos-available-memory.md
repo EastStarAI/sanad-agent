@@ -68,10 +68,10 @@ stays a separate veto, and the reserve keeps its proportional formula.
 - [x] Merge the latest `plan/142-agentic-workflow`, move this file to `docs/plans/tasks/done/`, update `docs/llms.txt`, and back up the branch to `gitlab`.
 
 ## Acceptance Criteria
-- [ ] Given the recorded job 40 reading (`memory=792048435`, `memory_reserve=3435973837`, `memory_pressure` 38 %), when admission samples, then one Agent run is granted.
-- [ ] Given the recorded job 38 pressure level 2, when admission samples, then it is denied with `memory-pressure-2` and not with a memory-exhausted reason.
-- [ ] Given a malformed or absent `kern.memorystatus_level`, when the probe runs, then the validated free+inactive floor is used.
-- [ ] Given 16 GiB total, when the reserve is computed, then it is 3,435,973,837 bytes (the log's 3.4 GB), and 8 GiB total keeps the 2 GiB floor.
+- [-] Given the recorded job 40 reading (`memory=792048435`, `memory_reserve=3435973837`, `memory_pressure` 38 %), when admission samples, then one Agent run is granted.
+- [-] Given the recorded job 38 pressure level 2, when admission samples, then it is denied with `memory-pressure-2` and not with a memory-exhausted reason.
+- [-] Given a malformed or absent `kern.memorystatus_level`, when the probe runs, then the validated free+inactive floor is used.
+- [-] Given 16 GiB total, when the reserve is computed, then it is 3,435,973,837 bytes (the log's 3.4 GB), and 8 GiB total keeps the 2 GiB floor.
 
 ## Definition of Done
 - [x] Analyzer and focused tests pass; no new warning.
@@ -84,3 +84,6 @@ stays a separate veto, and the reserve keeps its proportional formula.
 |---|---|---|---|---|---|
 
 Estimate vs actual: time -; lines -; weight -; review rounds -
+
+> Archived before the closed-gates guard. Items marked `[-]` were not ticked when this file was
+> archived; the mark records that, not that they were done.

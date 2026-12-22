@@ -22,8 +22,8 @@ import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.d
 import 'package:sanad_agent/core/provider_runtime/provider_protocol_constants.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
+import 'package:sanad_agent/core/provider_thinking/thinking_wire_vocabulary.dart';
 import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
-import 'package:sanad_agent/engine/adapters/llm_http_exception.dart';
 import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
@@ -101,12 +101,14 @@ class _NoopMcpRuntimeManager extends McpRuntimeManager {
       const [];
 }
 
-LlmHttpException _overflowingInvalidRequest() => LlmHttpException(
-  statusCode: 400,
-  body: 'invalid request body ${'x' * 48 * 1024}',
-  headers: const {},
-  operation: 'chat.completions',
-);
+// A local, non-provider failure: the pending-close machinery under test stays
+// reachable while terminal provider failures park their turn instead. Its
+// detail is large enough that the failed-turn row genuinely cannot fit once the
+// database is capped, which is what forces the pending-close outcome.
+ThinkingWireSerializationException _localFailure() =>
+    ThinkingWireSerializationException(
+      'unsupported thinking directive: ${'x' * 48 * 1024}',
+    );
 
 void main() {
   useIsolatedSanadStateRoot();
@@ -248,7 +250,7 @@ void main() {
       final session = sessions.createSession(modelId, providerId: providerId);
       final sessionId = session.sessionId;
       final gate = Completer<void>();
-      adapter.enqueueFailure(_overflowingInvalidRequest(), gate: gate);
+      adapter.enqueueFailure(_localFailure(), gate: gate);
 
       final failedTurnRun = orchestrator.handleEvent(
         think(sessionId, 'req-fail', 'fails while the disk is full'),

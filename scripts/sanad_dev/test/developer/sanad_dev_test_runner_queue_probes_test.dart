@@ -495,7 +495,137 @@ exit 0
       expect(await runnerProbeEventLines(events, 'end'), hasLength(callers.length));
     });
 
+    test('a waiting run spawns a bounded number of helper processes', () async {
+      // Count every chmod/kill helper the waiting command and its holder
+      // spawn; both inherit this PATH.
+      final counter = File(p.join(repo, 'helper-spawns.log'));
+      await counter.writeAsString('');
+      String firstExisting(List<String> paths) =>
+          paths.firstWhere((path) => File(path).existsSync());
+      final helpers = {
+        'chmod': firstExisting(['/bin/chmod', '/usr/bin/chmod']),
+        'kill': firstExisting(['/bin/kill', '/usr/bin/kill']),
+      };
+      for (final helper in helpers.entries) {
+        final wrapper = File(p.join(fixture.fakeBin.path, helper.key));
+        await wrapper.writeAsString('''
+#!/bin/sh
+printf 'x' >> '${counter.path}'
+exec '${helper.value}' "\$@"
+''');
+        await Process.run('chmod', ['+x', wrapper.path]);
+      }
+      await writeRunnerProbeSettings(fixture.stateRoot, {
+        'queue': 'on',
+        'limit': 1,
+      });
+      // Hold the only slot so the run waits for one.
+      final slot = await TestQueueOsLock.tryAcquire(
+        File(p.join(fixture.stateRoot, 'slots', '0.lock')),
+      );
+      expect(slot, isNotNull);
+      final process = await Process.start(
+        fixture.dartExecutable,
+        [fixture.cliPath, 'test', 'test/a_test.dart'],
+        workingDirectory: agentDir,
+        environment: {
+          ...fixture.environment(),
+          'SANAD_DEV_CALLER_DIR': agentDir,
+        },
+      );
+      final drained = [
+        process.stdout.drain<void>(),
+        process.stderr.drain<void>(),
+      ];
+      try {
+        await _waitForRunnerStatus(fixture.stateRoot, 'waiting');
+        final holderPid = await _holderPidFor(fixture.stateRoot);
+        expect(holderPid, isNotNull, reason: 'the holder must be running');
+        expect(sharedTestRunnerProcessAlive(holderPid!), isTrue);
+        await counter.writeAsString('');
+        final clock = Stopwatch()..start();
+        await Future<void>.delayed(const Duration(seconds: 3));
+        clock.stop();
+        // Both ends of the window must be the same live, waiting run.
+        await _waitForRunnerStatus(fixture.stateRoot, 'waiting');
+        expect(sharedTestRunnerProcessAlive(holderPid), isTrue);
+        final spawned = (await counter.readAsString()).length;
+        final perMinute = spawned * 60000 ~/ clock.elapsedMilliseconds;
+        expect(
+          perMinute,
+          lessThanOrEqualTo(240),
+          reason:
+              'a waiting run spawned $spawned helpers in '
+              '${clock.elapsedMilliseconds}ms',
+        );
+      } finally {
+        await slot!.release();
+        process.kill();
+        await Future.wait(drained);
+        await process.exitCode.timeout(const Duration(seconds: 10));
+      }
+      expect(
+        await _waitForRunnerIdle(fixture.stateRoot),
+        isTrue,
+        reason: 'the bounded wait left a holder request behind',
+      );
+    }, skip: Platform.isWindows);
   });
+}
+
+/// Pid of the holder serving [stateRoot], or null when it is not running.
+Future<int?> _holderPidFor(String stateRoot) async {
+  final listing = await Process.run('ps', ['-axo', 'pid=,command=']);
+  if (listing.exitCode != 0) return null;
+  for (final line in listing.stdout.toString().split('\n')) {
+    if (!line.contains('__test-runner-holder') || !line.contains(stateRoot)) {
+      continue;
+    }
+    return int.tryParse(line.trim().split(RegExp(r'\s+')).first);
+  }
+  return null;
+}
+
+/// Waits until no holder request remains under [stateRoot].
+Future<bool> _waitForRunnerIdle(String stateRoot) async {
+  final active = Directory(p.join(stateRoot, 'active'));
+  final deadline = DateTime.now().add(const Duration(seconds: 20));
+  while (DateTime.now().isBefore(deadline)) {
+    if (!await active.exists() ||
+        active.listSync().whereType<File>().every(
+          (file) => !file.path.endsWith('.request.json'),
+        )) {
+      return true;
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 100));
+  }
+  return false;
+}
+
+/// Waits for any status document in [state] under [stateRoot].
+Future<Map<String, dynamic>> _waitForRunnerStatus(
+  String stateRoot,
+  String state,
+) async {
+  final active = Directory(p.join(stateRoot, 'active'));
+  final deadline = DateTime.now().add(const Duration(seconds: 30));
+  while (DateTime.now().isBefore(deadline)) {
+    if (await active.exists()) {
+      for (final entity in active.listSync()) {
+        if (entity is! File || !entity.path.endsWith('.status.json')) continue;
+        try {
+          final decoded = jsonDecode(entity.readAsStringSync());
+          if (decoded is Map<String, dynamic> && decoded['state'] == state) {
+            return decoded;
+          }
+        } on Object {
+          // The status file may be between two atomic writes.
+        }
+      }
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+  }
+  throw StateError('timed out waiting for runner status $state');
 }
 
 Future<ProcessResult> _startSlowRun(

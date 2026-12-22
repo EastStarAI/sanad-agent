@@ -355,6 +355,7 @@ class FakeConversationRepository implements ConversationRepository, AttachmentSe
       'workspace_id': workspaceId,
       'message': message,
       'context': context,
+      'provider_id': providerId,
       'model': model,
       'thinking_mode': thinkingMode,
       'intent': intent.name,

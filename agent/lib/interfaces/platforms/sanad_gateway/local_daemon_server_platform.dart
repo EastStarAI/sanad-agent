@@ -605,7 +605,9 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
         final retryAfterMs =
             int.tryParse(event.payload['retry_after_ms']?.toString() ?? '') ??
             30000;
-        await getIt<RuntimeRecoveryService>().reportRateLimitWait(
+        // Notice-only: the fixture never acquires a turn owner, so it cannot
+        // park, wake, or claim a turn.
+        getIt<RuntimeRecoveryService>().reportRateLimitWait(
           sessionId: sessionId,
           providerInstanceId:
               event.payload['provider_instance_id']?.toString() ??

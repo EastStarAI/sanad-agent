@@ -240,6 +240,49 @@ void main() {
     fail('no terminal response for $runId');
   }
 
+  /// Waits for [condition] only up to a failure deadline, so a test proves an
+  /// absence by its deadline instead of sleeping a fixed delay.
+  Future<void> waitUntil(
+    bool Function() condition, {
+    Duration timeout = const Duration(milliseconds: 500),
+  }) async {
+    final deadline = DateTime.now().add(timeout);
+    while (!condition() && DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+  }
+
+  /// Creates one durable queued head and a claim-blocking storage fault.
+  void seedRestoredHeadWithClaimFault(String sessionId, String requestId) {
+    runtime.insertWorkItem(
+      SessionWorkItem(
+        workItemId: 'work-$requestId',
+        sessionId: sessionId,
+        requestId: requestId,
+        sequence: 1,
+        state: SessionWorkState.queued,
+        attempt: 0,
+        payload: {
+          'message': 'start me',
+          'eventMetadata': const <String, dynamic>{},
+          'runId': requestId,
+        },
+        createdAt: DateTime.now(),
+        updatedAt: DateTime.now(),
+      ),
+    );
+    state.db.execute('CREATE TABLE claim_fault (id INTEGER PRIMARY KEY)');
+    state.db.execute('INSERT INTO claim_fault (id) VALUES (1)');
+    state.db.execute('''
+      CREATE TRIGGER fail_claim
+      BEFORE UPDATE ON session_work_items
+      WHEN (SELECT COUNT(*) FROM claim_fault) > 0
+      BEGIN
+        SELECT RAISE(ABORT, 'claim blocked');
+      END;
+    ''');
+  }
+
   List<String> classifications(String requestId) => responses
       .where(
         (r) =>
@@ -330,6 +373,208 @@ void main() {
       SessionWorkState.completed,
     );
     expect(runtime.findActiveWorkItem(sessionId), isNull);
+  });
+
+  test(
+    'Transient claim failure preserves head and drains once without another '
+    'Send',
+    () async {
+      const sessionId = 's-g3-claim';
+      await createSession(sessionId);
+
+      // Park the session busy so the next Send is durably queued.
+      orchestrator.debugMarkSessionBusy(sessionId);
+      await orchestrator.handleEvent(think(sessionId, 'req-queued'));
+      await Future<void>.delayed(Duration.zero);
+      expect(classifications('req-queued'), ['queue']);
+      expect(orchestrator.getQueuedEvents(sessionId), hasLength(1));
+
+      // Storage fault: the claim UPDATE aborts while the marker row exists.
+      state.db.execute('CREATE TABLE claim_fault (id INTEGER PRIMARY KEY)');
+      state.db.execute('INSERT INTO claim_fault (id) VALUES (1)');
+      state.db.execute('''
+        CREATE TRIGGER fail_claim
+        BEFORE UPDATE ON session_work_items
+        WHEN (SELECT COUNT(*) FROM claim_fault) > 0
+        BEGIN
+          SELECT RAISE(ABORT, 'claim blocked');
+        END;
+      ''');
+
+      orchestrator.debugClearSessionBusy(sessionId);
+      orchestrator.debugExitCompactionBarrier(sessionId);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(adapter.calls, 0, reason: 'a failed claim never dispatches');
+      expect(
+        orchestrator.getQueuedEvents(sessionId).map((event) => event.runId),
+        ['req-queued'],
+        reason: 'the accepted head is never dequeued on failure',
+      );
+      expect(
+        runtime.workItems
+            .findAllWorkItems(sessionId)
+            .firstWhere((item) => item.requestId == 'req-queued')
+            .state,
+        SessionWorkState.queued,
+      );
+
+      // Fault clears: the bounded re-drive drains the same head exactly once.
+      state.db.execute('DELETE FROM claim_fault');
+      final terminal = await terminalFor('req-queued');
+      expect(terminal.message.content, contains('ok'));
+      expect(adapter.calls, 1);
+      expect(orchestrator.getQueuedEvents(sessionId), isEmpty);
+      expect(
+        runtime.workItems
+            .findAllWorkItems(sessionId)
+            .firstWhere((item) => item.requestId == 'req-queued')
+            .state,
+        SessionWorkState.completed,
+      );
+    },
+  );
+
+  test(
+    'startup claim failure re-drives the restored head once without another '
+    'Send',
+    () async {
+      const sessionId = 's-startup-claim';
+      const requestId = 'req-startup-claim';
+      await createSession(sessionId);
+      seedRestoredHeadWithClaimFault(sessionId, requestId);
+
+      await orchestrator.restorePersistedState();
+      expect(adapter.calls, 0, reason: 'a failed claim never dispatches');
+      expect(
+        orchestrator.getQueuedEvents(sessionId).map((event) => event.runId),
+        [requestId],
+        reason: 'the restored head stays in its FIFO place',
+      );
+
+      // Fault clears: the bounded re-drive drains the restored head once.
+      state.db.execute('DELETE FROM claim_fault');
+      final terminal = await terminalFor(requestId);
+      expect(terminal.message.content, contains('ok'));
+      expect(adapter.calls, 1);
+      expect(orchestrator.getQueuedEvents(sessionId), isEmpty);
+      expect(
+        runtime.workItems.findByRequestId(sessionId, requestId)?.state,
+        SessionWorkState.completed,
+      );
+    },
+  );
+
+  test(
+    'a retried startup claim starts no turn while a controlled restart drain '
+    'is active',
+    () async {
+      const sessionId = 's-startup-drain';
+      const requestId = 'req-startup-drain';
+      await createSession(sessionId);
+      seedRestoredHeadWithClaimFault(sessionId, requestId);
+
+      await orchestrator.restorePersistedState();
+      expect(adapter.calls, 0);
+
+      // The retry window now overlaps an active restart drain.
+      orchestrator.beginControlledRestartDrain();
+      addTearDown(orchestrator.cancelControlledRestartDrain);
+      state.db.execute('DELETE FROM claim_fault');
+      await waitUntil(
+        () =>
+            adapter.calls > 0 ||
+            runtime.workItems.findByRequestId(sessionId, requestId)?.state !=
+                SessionWorkState.queued,
+      );
+
+      expect(adapter.calls, 0, reason: 'a restart drain freezes the queue');
+      expect(
+        runtime.workItems.findByRequestId(sessionId, requestId)?.state,
+        SessionWorkState.queued,
+      );
+
+      // Ending the drain hands the retained head back to the normal drain.
+      orchestrator.cancelControlledRestartDrain();
+      final terminal = await terminalFor(requestId);
+      expect(terminal.message.content, contains('ok'));
+      expect(adapter.calls, 1);
+    },
+  );
+
+  test('a pending startup claim retry does nothing after dispose', () async {
+    const sessionId = 's-startup-dispose';
+    const requestId = 'req-startup-dispose';
+    await createSession(sessionId);
+    seedRestoredHeadWithClaimFault(sessionId, requestId);
+
+    await orchestrator.restorePersistedState();
+    expect(adapter.calls, 0);
+
+    orchestrator.dispose();
+    state.db.execute('DELETE FROM claim_fault');
+    await waitUntil(
+      () =>
+          adapter.calls > 0 ||
+          runtime.workItems.findByRequestId(sessionId, requestId)?.state !=
+              SessionWorkState.queued,
+    );
+
+    expect(adapter.calls, 0, reason: 'a disposed runtime starts nothing');
+    expect(
+      runtime.workItems.findByRequestId(sessionId, requestId)?.state,
+      SessionWorkState.queued,
+    );
+  });
+
+  test('exhausted storage keeps the queue instead of rejecting the Send',
+      () async {
+    const sessionId = 's-g3-exhausted';
+    await createSession(sessionId);
+
+    orchestrator.debugMarkSessionBusy(sessionId);
+    await orchestrator.handleEvent(think(sessionId, 'req-queued'));
+    await Future<void>.delayed(Duration.zero);
+    expect(classifications('req-queued'), ['queue']);
+
+    state.db.execute('CREATE TABLE claim_fault (id INTEGER PRIMARY KEY)');
+    state.db.execute('INSERT INTO claim_fault (id) VALUES (1)');
+    state.db.execute('''
+      CREATE TRIGGER fail_claim
+      BEFORE UPDATE ON session_work_items
+      WHEN (SELECT COUNT(*) FROM claim_fault) > 0
+      BEGIN
+        SELECT RAISE(ABORT, 'claim blocked');
+      END;
+    ''');
+
+    orchestrator.debugClearSessionBusy(sessionId);
+    orchestrator.debugExitCompactionBarrier(sessionId);
+    // Let the bounded re-drive exhaust itself.
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+
+    expect(adapter.calls, 0);
+    expect(
+      orchestrator.getQueuedEvents(sessionId).map((event) => event.runId),
+      ['req-queued'],
+      reason: 'an exhausted claim keeps the queue',
+    );
+    expect(
+      runtime.workItems
+          .findAllWorkItems(sessionId)
+          .firstWhere((item) => item.requestId == 'req-queued')
+          .state,
+      SessionWorkState.queued,
+    );
+    expect(
+      responses.where(
+        (response) =>
+            (response.message.metadata?['canonical_payload']
+                as Map?)?['code'] ==
+            'replacement_refused',
+      ),
+      isEmpty,
+      reason: 'the accepted Send is never rejected by a storage failure',
+    );
   });
 
   test('a failed resume stays blocked but resumable: the orchestrator records '

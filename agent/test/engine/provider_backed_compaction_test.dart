@@ -8,7 +8,10 @@ import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/models/agent_response.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_dispatch_hold_repository.dart';
 import 'package:sanad_agent/core/provider_runtime/provider_instance_repository.dart';
+import 'package:sanad_agent/core/provider_runtime/provider_rate_limiter.dart';
+import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/engine/adapters/base_anthropic_adapter.dart';
 import 'package:sanad_agent/engine/adapters/base_openai_adapter.dart';
 import 'package:sanad_agent/engine/adapters/codex_responses_adapter.dart';
@@ -20,6 +23,7 @@ import 'package:sanad_agent/engine/compaction/compaction.dart';
 import 'package:sanad_agent/engine/context/context.dart';
 import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/capabilities.dart';
 import 'package:test/test.dart';
 
@@ -240,6 +244,8 @@ class _Runtime extends AgentRuntimeService {
     super.repo,
     this.resolvedAdapter, {
     this.resolvedRoute = _route,
+    super.rateLimiter,
+    super.recoveryService,
   });
 
   @override
@@ -775,6 +781,111 @@ void main() {
         expect(result.content, _validJson());
       },
     );
+
+    for (final parentRequestId in [null, 'turn-parent']) {
+      test(
+        'an unowned summary waits on the hold without parking or waking a '
+        'turn (parent request ${parentRequestId ?? 'none'})',
+        () async {
+          var now = DateTime.utc(2026, 12, 20, 12);
+          final limiter = ProviderRateLimiter(
+            now: () => now,
+            holdRepository: ProviderDispatchHoldRepository(
+              state.db,
+              now: () => now,
+            ),
+          );
+          final persisted = PersistedRuntimeStateRepository(state.db);
+          final recovery = RuntimeRecoveryService(
+            repo,
+            limiter,
+            autoFailoverEnabled: false,
+            now: () => now,
+          )..attachPersistedState(persisted);
+          state.db.execute(
+            'INSERT OR IGNORE INTO sessions '
+            '(session_id, model, created_at, updated_at) '
+            "VALUES ('session-adapter-contract', 'gpt-4o', "
+            "'2026-12-20', '2026-12-20')",
+          );
+          persisted.insertWorkItem(
+            SessionWorkItem(
+              workItemId: 'work-parent',
+              sessionId: 'session-adapter-contract',
+              requestId: parentRequestId,
+              sequence: 1,
+              attempt: 0,
+              state: SessionWorkState.running,
+              createdAt: now,
+              updatedAt: now,
+            ),
+          );
+          expect(
+            persisted.bindRunOwnership(
+              sessionId: 'session-adapter-contract',
+              workItemId: 'work-parent',
+              runId: 'run-parent',
+              generation: 3,
+            ),
+            isTrue,
+          );
+          final before = persisted.findActiveWorkItem(
+            'session-adapter-contract',
+          )!;
+          final adapter = _WireAdapter();
+          final summarizer = ProviderBackedCompactionSummarizer(
+            _Runtime(
+              Config(),
+              repo,
+              adapter,
+              rateLimiter: limiter,
+              recoveryService: recovery,
+            ),
+          );
+          limiter.recordUsageHoldUntil(
+            'provider-1',
+            now.add(const Duration(milliseconds: 200)),
+          );
+          final pending = summarizer.summarizeProvider(
+            CompactionProviderRequest(
+              baseProjection: _adapterBaseProjection(),
+              tools: _adapterTools,
+              routeSignature: _route,
+              options: const LLMRequestOptions(
+                sessionId: 'session-adapter-contract',
+                requestId: 'compaction:attempt',
+              ),
+              instruction: CompactionSummaryPrompt.buildJsonInstruction(),
+            ),
+          );
+          await Future<void>.delayed(const Duration(milliseconds: 20));
+          expect(
+            adapter.generateCalls,
+            0,
+            reason: 'the unowned summary still waits on the hold',
+          );
+          now = now.add(const Duration(milliseconds: 200));
+          final result = await pending;
+          expect(result.content, _validJson());
+          expect(adapter.generateCalls, 1);
+          final after = persisted.findActiveWorkItem(
+            'session-adapter-contract',
+          )!;
+          expect(after.state, SessionWorkState.running);
+          expect(after.requestId, parentRequestId);
+          expect(after.updatedAt, before.updatedAt);
+          expect(after.continuationMetadata, before.continuationMetadata);
+          expect(recovery.activeNotice('session-adapter-contract'), isNull);
+          expect(persisted.findNotice('session-adapter-contract'), isNull);
+          expect(
+            persisted
+                .findAllWorkItems('session-adapter-contract')
+                .map((item) => item.workItemId),
+            ['work-parent'],
+          );
+        },
+      );
+    }
 
     test(
       'tool call is never executed and receives one corrective retry',
