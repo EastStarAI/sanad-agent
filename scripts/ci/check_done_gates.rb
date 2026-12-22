@@ -76,7 +76,7 @@ end
 open_gates = 0
 archived.each do |path|
   fence = nil
-  File.foreach(path).with_index(1) do |line, number|
+  File.foreach(path, encoding: 'UTF-8').with_index(1) do |line, number|
     if (marker = /\A\s*(`{3,}|~{3,})/.match(line)&.[](1))
       if fence.nil?
         fence = marker

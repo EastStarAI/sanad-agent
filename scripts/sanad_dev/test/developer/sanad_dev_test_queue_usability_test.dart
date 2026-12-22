@@ -8,6 +8,17 @@ import 'package:test/test.dart';
 
 import '../support/test_queue_runner_repo.dart';
 
+/// Runs `test-queue status` from [directory] through the package CLI.
+Future<ProcessResult> runTestQueueStatus(String directory) {
+  final cli = p.join(Directory.current.path, 'lib', 'sanad_dev_cli.dart');
+  return Process.run(
+    Platform.resolvedExecutable,
+    [cli, 'test-queue', 'status'],
+    workingDirectory: directory,
+    environment: {'SANAD_DEV_CALLER_DIR': directory},
+  );
+}
+
 void main() {
   test('target checkout parser finds checked-out worktrees for the target', () {
     final paths = parseTestQueueTargetCheckouts('''
@@ -336,6 +347,53 @@ branch refs/heads/main
     expect(decoded.unsupportedReason, isNull);
     expect(decoded.targetBranch, 'release');
     expect(decoded.noAdvance, isTrue);
+  });
+
+  test('CLI status from a subfolder reports the same jobs as from the root', () async {
+    final repo = await createTestQueueRepo();
+    addTearDown(() => repo.delete(recursive: true));
+    final context = await resolveTestQueueContext(callerDirectory: repo.path);
+    await Directory(context.jobsDir).create(recursive: true);
+    await writeAtomicFile(
+      File(context.jobPathFor(1)),
+      jsonEncode(
+        TestQueueJob(
+          id: 1,
+          branch: 'feat/206-queue-root',
+          requestedLanes: const ['docs'],
+          status: 'queued',
+          enqueuedAt: '2026-01-01T00:00:00Z',
+        ).toJson(),
+      ),
+    );
+    final subfolder = p.join(repo.path, 'scripts', 'sanad_dev');
+    await Directory(subfolder).create(recursive: true);
+
+    final fromRoot = await runTestQueueStatus(repo.path);
+    final fromSubfolder = await runTestQueueStatus(subfolder);
+
+    expect(fromRoot.exitCode, 0, reason: fromRoot.stderr.toString());
+    expect(
+      fromSubfolder.exitCode,
+      0,
+      reason: fromSubfolder.stderr.toString(),
+    );
+    expect(fromRoot.stdout.toString(), contains('feat/206-queue-root'));
+    expect(fromSubfolder.stdout, fromRoot.stdout);
+  });
+
+  test('CLI status outside a repository fails with a clear message', () async {
+    final outside = await Directory.systemTemp.createTemp('sanad-queue-outside-');
+    addTearDown(() => outside.delete(recursive: true));
+
+    final result = await runTestQueueStatus(outside.path);
+
+    expect(result.exitCode, isNot(0));
+    expect(
+      result.stderr.toString(),
+      contains('sanad-dev test-queue must run inside a Git repository.'),
+    );
+    expect(result.stdout.toString(), isNot(contains('test-queue is empty')));
   });
 
   test('job records advance mode and unknown records refuse to run', () async {

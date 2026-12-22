@@ -145,6 +145,7 @@ Future<bool> _runShardedPackageLane({
   required bool isolateShards,
   bool noPubOnShards = false,
   Set<String> excludeFiles = const {},
+  Set<String>? includeFiles,
 }) async {
   final candidateRoot = shard.context.candidateWorktreePath;
   final packageDir = p.join(candidateRoot, packageRelativePath);
@@ -182,7 +183,13 @@ Future<bool> _runShardedPackageLane({
       return false;
     }
     partitions.add(
-      listed.where((file) => !excludeFiles.contains(file)).toList(),
+      listed
+          .where(
+            (file) =>
+                !excludeFiles.contains(file) &&
+                (includeFiles == null || includeFiles.contains(file)),
+          )
+          .toList(),
     );
   }
   final plans = buildTestShardPlans(
@@ -283,7 +290,11 @@ Future<bool> _runShardedPackageLane({
     return false;
   }
   final isolated = isolatedList
-      .where((f) => !excludeFiles.contains(f))
+      .where(
+        (f) =>
+            !excludeFiles.contains(f) &&
+            (includeFiles == null || includeFiles.contains(f)),
+      )
       .toList();
   if (isolated.isNotEmpty) {
     shard.log(
@@ -396,17 +407,6 @@ Future<bool> _runSanadDevLane(
   )) {
     return false;
   }
-  final packageDir = p.join(candidateRoot, 'scripts', 'sanad_dev');
-  shard.log('== scripts/sanad_dev: dependency resolution ==');
-  if (!await _ensureTestQueueDeps(
-    shard: shard,
-    workingDirectory: packageDir,
-    baseCommand: const ['fvm', 'dart'],
-  )) {
-    recorder.failingFiles.add('scripts/sanad_dev/pub-get');
-    recorder.summary = 'test-setup-failed';
-    return false;
-  }
   final laneFile = File(
     p.join(candidateRoot, 'scripts', 'ci', 'lane_inputs.txt'),
   );
@@ -418,27 +418,52 @@ Future<bool> _runSanadDevLane(
     'sanad-dev',
     'scripts/sanad_dev/',
   );
-  if (entries.isEmpty) return true;
-  shard.log('== scripts/sanad_dev: ${entries.length} file(s) ==');
-  final execution = shard.execution;
-  final outcome = await shard.runFiles(
-    label: 'scripts/sanad_dev',
-    files: entries,
-    workingDirectory: packageDir,
-    commandPrefix: const ['fvm', 'dart', 'test'],
-    concurrency: execution.concurrency,
-    nice: execution.nice,
-    displayFile: (file) => 'scripts/sanad_dev/$file',
+  final changed = await _sanadDevChangedTestFiles(shard);
+  final included = <String>{...entries, ...?changed};
+  if (included.isEmpty) return true;
+  shard.log('== scripts/sanad_dev: ${included.length} file(s) ==');
+  return _runShardedPackageLane(
+    shard: shard,
+    packageRelativePath: 'scripts/sanad_dev',
+    baseCommand: const ['fvm', 'dart'],
+    genL10nFirst: false,
+    recorder: recorder,
+    totalShards: 1,
+    maxConcurrentShards: 1,
+    isolateShards: false,
+    includeFiles: included,
   );
-  recorder.flakes.addAll(
-    outcome.flakes.map((file) => TestQueueFlake(lane: shard.lane, file: file)),
-  );
-  if (!outcome.passed) {
-    recorder.failingFiles.addAll(outcome.failingFiles);
-    recorder.summary = outcome.summary ?? 'tests-failed';
-    return false;
+}
+
+/// `scripts/sanad_dev/test` files the candidate branch changed or added,
+/// relative to the package, or null when the job carries no candidate
+/// identity or its diff cannot be read.
+///
+/// The lane declares a few entry files, so a branch that edits another test
+/// would otherwise land without running it. A deleted file is absent from the
+/// candidate listing and therefore never passed to the test binary.
+Future<Set<String>?> _sanadDevChangedTestFiles(_ShardContext shard) async {
+  final base = shard.job.base;
+  final candidate = shard.job.candidate;
+  if (base == null || base.isEmpty || candidate == null || candidate.isEmpty) {
+    return null;
   }
-  return true;
+  final changed = await _defaultCandidateChangedFiles(
+    shard.context,
+    base,
+    candidate,
+  );
+  if (changed == null) {
+    shard.log('Changed files unavailable; running only the declared entries.');
+    return null;
+  }
+  const packagePrefix = 'scripts/sanad_dev/';
+  const testPrefix = '${packagePrefix}test/';
+  return {
+    for (final path in changed)
+      if (path.startsWith(testPrefix) && path.endsWith('_test.dart'))
+        path.substring(packagePrefix.length),
+  };
 }
 
 Future<bool> _runNativeSttLane(
