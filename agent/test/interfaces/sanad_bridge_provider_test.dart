@@ -1083,7 +1083,7 @@ OPENROUTER_API_KEY=sk-or-test
       // manual Retry; Stop and Change provider stay reachable.
       expect(
         notice['actions'],
-        containsAll(<String>['stop', 'changeProvider']),
+        containsAll(<String>['stop', 'change_provider']),
       );
       expect(notice['actions'], isNot(contains('retry')));
     },
@@ -1126,7 +1126,7 @@ OPENROUTER_API_KEY=sk-or-test
       expect(notice['status'], equals('blocked'));
       expect(notice['actions'], contains('stop'));
       expect(notice['actions'], contains('retry'));
-      expect(notice['actions'], contains('changeProvider'));
+      expect(notice['actions'], contains('change_provider'));
     },
   );
 
