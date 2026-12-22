@@ -1,7 +1,9 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/driver/interaction_extensions.dart';
+import 'package:sanad_client/driver/key_press_extension.dart';
 import 'package:sanad_client/driver/ui_bounds.dart';
 
 void main() {
@@ -424,6 +426,39 @@ void main() {
     test('a null render root is never satisfied', () {
       expect(hitPathIncludesRenderSubtree(HitTestResult(), null), isFalse);
       expect(topmostHitObstruction(HitTestResult(), null), isNull);
+    });
+  });
+
+  group('synthetic key press', () {
+    testWidgets('meta+enter reaches a queue shortcut and plain enter does not', (
+      tester,
+    ) async {
+      var queued = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: CallbackShortcuts(
+            bindings: {
+              const SingleActivator(LogicalKeyboardKey.enter, meta: true): () =>
+                  queued++,
+            },
+            child: const Focus(autofocus: true, child: SizedBox()),
+          ),
+        ),
+      );
+
+      dispatchSyntheticKeyPress('enter', {'meta'});
+      expect(queued, 1);
+
+      dispatchSyntheticKeyPress('enter', {});
+      expect(queued, 1);
+    });
+
+    test('an unknown key or modifier dispatches nothing', () {
+      expect(() => dispatchSyntheticKeyPress('nope', {}), throwsArgumentError);
+      expect(
+        () => dispatchSyntheticKeyPress('enter', {'hyper'}),
+        throwsArgumentError,
+      );
     });
   });
 }
