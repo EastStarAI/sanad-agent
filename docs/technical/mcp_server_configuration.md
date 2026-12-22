@@ -315,6 +315,9 @@ later sign-in. The command
 accepts `global` or `workspace` scope like `connect_connector`, passes the same reviewed cloud
 admission, and answers `connector_authorization_missing` when there is nothing stored to clear.
 
+If the custom-server form cannot start OAuth, it shows a localized message in the inspection panel
+without the endpoint or provider details. A new authorization attempt clears the previous result.
+
 A save that does not mention daemon-owned OAuth metadata keeps what the daemon recorded, so toggling a
 tool never erases `clientId`, `authUrl`, `tokenUrl`, `grantedScopes`, `tokenExpiry`, or
 `resourceIndicatorsSupported`; an explicit reset (revocation) clears the credentials and the grant

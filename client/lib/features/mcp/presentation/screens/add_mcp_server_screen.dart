@@ -201,7 +201,11 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
   }
 
   Future<void> _authorizeOAuth() async {
-    setState(() => _isTesting = true);
+    setState(() {
+      _isTesting = true;
+      _inspection = null;
+      _oauthFlow = null;
+    });
     try {
       final McpOAuthFlow started;
       try {

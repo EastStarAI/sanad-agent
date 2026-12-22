@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -186,12 +188,14 @@ void main() {
 
   testWidgets('a refused OAuth start is shown where a failed test is shown, '
       'in both languages', (tester) async {
+    final commandClient = _OAuthRefusedCommandClient(coordinator);
     client = McpRuntimeClient(
       connectionCoordinator: coordinator,
       defaultDevice: () => device,
-      commandClient: _OAuthRefusedCommandClient(coordinator),
+      commandClient: commandClient,
     );
-    ToastUtils.debugOnShowError = (_) {};
+    final errors = <String>[];
+    ToastUtils.debugOnShowError = errors.add;
     addTearDown(() => ToastUtils.debugOnShowError = null);
     final config = McpServerConfig(
       name: 'oauth74',
@@ -215,6 +219,20 @@ void main() {
         findsOneWidget,
         reason: 'the refusal must render in the inspection area for $locale',
       );
+      expect(find.textContaining('no-such-host-74.invalid'), findsNothing);
+      expect(find.textContaining('fake-token-74'), findsNothing);
+      expect(find.textContaining('Failed to run MCP command'), findsNothing);
+      expect(errors, isEmpty);
+
+      final retry = Completer<void>();
+      commandClient.beforeRefusal = retry.future;
+      await tester.tap(testButton);
+      await tester.pump();
+      expect(find.text(l10n.connectorsErrorAuthorizationUnavailable), findsNothing);
+      retry.complete();
+      await tester.pumpAndSettle();
+      expect(find.text(l10n.connectorsErrorAuthorizationUnavailable), findsOneWidget);
+      commandClient.beforeRefusal = null;
       await tester.pumpWidget(const SizedBox());
     }
   });
@@ -225,6 +243,8 @@ class _OAuthRefusedCommandClient extends DeviceCommandClient {
   _OAuthRefusedCommandClient(DeviceConnectionCoordinator coordinator)
     : super(connectionCoordinator: coordinator);
 
+  Future<void>? beforeRefusal;
+
   @override
   Future<Map<String, dynamic>> request({
     required DeviceConfig device,
@@ -234,10 +254,13 @@ class _OAuthRefusedCommandClient extends DeviceCommandClient {
     Map<String, dynamic> payload = const {},
     Duration timeout = const Duration(seconds: 10),
     bool Function(Map<String, dynamic> payload)? payloadMatches,
-  }) async => throw DeviceCommandException(
-    'Failed to run MCP command: The OAuth metadata endpoint at '
-    'http://no-such-host-74.invalid:59079 must use HTTPS.',
-  );
+  }) async {
+    await beforeRefusal;
+    throw DeviceCommandException(
+      'Failed to run MCP command: The OAuth metadata endpoint at '
+      'http://no-such-host-74.invalid:59079 must use HTTPS. fake-token-74',
+    );
+  }
 }
 
 /// Answers the OAuth start with an address the platform handler must refuse.
