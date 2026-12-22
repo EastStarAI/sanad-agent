@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -8,15 +8,14 @@ import { fileURLToPath } from 'node:url';
 
 // Role skills are the agreed roles table made executable: the supervisor reads
 // one row per role, refuses a row it cannot honour, and writes the list into the
-// brief once. These tests own that contract; the table format itself belongs to
-// the coordinator's checklist.
+// brief once, after the batch is admitted. These tests own that contract; the
+// table format itself belongs to the coordinator's checklist.
 import {
   ROLE_SKILLS_HEADING,
-  manifestRoleSkills,
-  parseRolesTable,
   resolveRoleSkills,
   withRoleSkills,
 } from '../scripts/supervisor-role-skills.mjs';
+import { createWorkerContext } from '../scripts/supervisor-worker/context.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SKILL = resolve(HERE, '..');
@@ -30,27 +29,8 @@ function write(path, content) {
   writeFileSync(path, content, 'utf8');
 }
 
-function rolesTable(rows) {
-  return [
-    '## Configuration tables',
-    '',
-    '### Roles',
-    '',
-    '| Role | Skills to load | Permission |',
-    '|---|---|---|',
-    ...rows.map(([role, ids]) => `| ${role} | ${ids.map((id) => `\`${id}\``).join('; ')} | own |`),
-    '',
-    '### Agents',
-    '',
-    '| Agent | How it runs |',
-    '|---|---|',
-    '| sanad | supervisor |',
-    '',
-  ].join('\n');
-}
-
-function install(skills) {
-  for (const [root, id] of skills) write(join(root, '.agents', 'skills', id, 'SKILL.md'), `# ${id}\n`);
+function install(root, ids) {
+  for (const id of ids) write(join(root, '.agents', 'skills', id, 'SKILL.md'), `# ${id}\n`);
 }
 
 function installHome(home, ids) {
@@ -58,84 +38,74 @@ function installHome(home, ids) {
 }
 
 function manifest(workspace, relative, skills) {
-  write(
-    join(workspace, ...relative.split('/')),
-    `${JSON.stringify({ schema_version: 1, skills }, null, 1)}\n`,
-  );
+  write(join(workspace, ...relative.split('/')), `${JSON.stringify({ schema_version: 1, skills })}\n`);
 }
 
-test('only the Roles table is read, with the backticked ids of its second cell', () => {
-  const rows = parseRolesTable(rolesTable([
-    ['Writer', ['graphify', 'ponytail', 'graphify']],
-    ['Issue writer', ['sanad-contribution-triage']],
-    ['Ops (Production)', ['sanad-deployment-operator']],
+function rows(entries) {
+  return new Map(entries.map(([role, ids]) => [
+    role.trim().toLowerCase().replace(/[-_]+/g, ' '),
+    [...ids].sort(),
   ]));
-  assert.deepEqual(rows.get('writer'), ['graphify', 'ponytail']);
-  assert.deepEqual(rows.get('issue writer'), ['sanad-contribution-triage']);
-  assert.deepEqual(rows.get('ops (production)'), ['sanad-deployment-operator']);
-  // The Agents table below is not a roles table.
-  assert.equal(rows.has('sanad'), false);
-  assert.equal(rows.has('agent'), false);
-});
+}
 
-test('a role resolves its workspace and Home skills and agrees with the manifests', () => {
+test('a role resolves workspace and Home skills and agrees with the manifests', () => {
   const root = fixture('delegate-role-skills-resolve-');
   const workspace = join(root, 'workspace');
   const home = join(root, 'home');
-  install([[workspace, 'graphify']]);
+  install(workspace, ['graphify']);
   installHome(home, ['ponytail']);
   manifest(workspace, 'agent/skill_roles.json', [{ id: 'graphify', roles: ['writer'] }]);
   manifest(workspace, 'agent/external_skills.json', [{ id: 'ponytail', roles: ['writer'] }]);
 
-  const text = rolesTable([['Writer', ['ponytail', 'graphify']]]);
-  const resolved = resolveRoleSkills({ role: 'writer', workspace, home, text });
-  assert.equal(resolved.error, undefined);
-  assert.deepEqual(resolved.skills, [
-    { id: 'graphify', path: join(workspace, '.agents', 'skills', 'graphify', 'SKILL.md') },
-    { id: 'ponytail', path: join(home, 'skills', 'ponytail', 'SKILL.md') },
-  ]);
+  const table = rows([['writer', ['ponytail', 'graphify']]]);
+  assert.deepEqual(resolveRoleSkills({ role: 'writer', workspace, home, rows: table }), {
+    skills: [
+      { id: 'graphify', path: join(workspace, '.agents', 'skills', 'graphify', 'SKILL.md') },
+      { id: 'ponytail', path: join(home, 'skills', 'ponytail', 'SKILL.md') },
+    ],
+  });
   // Without a declared Home the Home skill is outside the task's reach.
-  const noHome = resolveRoleSkills({ role: 'writer', workspace, text });
-  assert.match(noHome.error, /ponytail not installed/);
-  assert.match(noHome.error, /looked in .*\.agents\/skills\)$/);
+  assert.match(
+    resolveRoleSkills({ role: 'writer', workspace, rows: table }).error,
+    /role writer skill ponytail not installed \(looked in .*\.agents\/skills\)/,
+  );
+  // A qualified row name is the same role.
+  assert.equal(
+    resolveRoleSkills({ role: 'ops', workspace, rows: rows([['Ops (Production)', ['sanad-deployment-operator']]]) }).error,
+    'role ops skill sanad-deployment-operator not installed (looked in ' + join(workspace, '.agents', 'skills') + ')',
+  );
 });
 
-test('a role with no row, an uninstalled skill, or a disagreeing row is refused', () => {
+test('a role with no row, a missing skill, or a bad manifest is refused in one line', () => {
   const root = fixture('delegate-role-skills-refuse-');
   const workspace = join(root, 'workspace');
-  install([[workspace, 'graphify']]);
-  const text = rolesTable([['Writer', ['graphify']]]);
+  install(workspace, ['graphify']);
+  const table = rows([['writer', ['graphify']]]);
 
   assert.match(
-    resolveRoleSkills({ role: 'reviewer', workspace, text }).error,
-    /role reviewer has no row in the roles table/,
+    resolveRoleSkills({ role: 'reviewer', workspace, rows: table }).error,
+    /^role reviewer has no row in the roles table$/,
   );
   assert.match(
-    resolveRoleSkills({ role: 'writer', workspace, text: rolesTable([['Writer', ['graphify', 'ponytail']]]) }).error,
-    /skill ponytail not installed/,
+    resolveRoleSkills({ role: 'writer', workspace, rows: rows([['writer', ['graphify', 'ponytail']]]) }).error,
+    /^role writer skill ponytail not installed/,
   );
+
+  for (const [content, expected] of [
+    ['{not json', /agent\/skill_roles\.json is not readable JSON/],
+    ['{"skills": "graphify"}', /agent\/skill_roles\.json must contain a skills array/],
+    ['{"skills": [{"id": "graphify", "roles": "writer"}]}', /non-list roles record for graphify/],
+  ]) {
+    write(join(workspace, 'agent', 'skill_roles.json'), content);
+    assert.match(resolveRoleSkills({ role: 'writer', workspace, rows: table }).error, expected);
+  }
 
   manifest(workspace, 'agent/skill_roles.json', [{ id: 'graphify', roles: ['writer'] }]);
   manifest(workspace, 'agent/external_skills.json', [{ id: 'ponytail', roles: ['writer'] }]);
   assert.match(
-    resolveRoleSkills({ role: 'writer', workspace, text }).error,
-    /role writer row differs from the manifests: table \[graphify\] manifests \[graphify, ponytail\]/,
+    resolveRoleSkills({ role: 'writer', workspace, rows: table }).error,
+    /^role writer row differs from the manifests: table \[graphify\] manifests \[graphify, ponytail\]$/,
   );
-  // A malformed manifest is a reported difference, not a crash.
-  write(join(workspace, 'agent', 'external_skills.json'), '{not json');
-  assert.match(
-    resolveRoleSkills({ role: 'writer', workspace, text }).error,
-    /cannot be checked against the manifests: agent\/external_skills\.json is not valid JSON/,
-  );
-});
-
-test('manifests are read only when the repository has them', () => {
-  const root = fixture('delegate-role-skills-manifests-');
-  const workspace = join(root, 'workspace');
-  mkdirSync(workspace, { recursive: true });
-  assert.equal(manifestRoleSkills({ workspace, role: 'writer' }), null);
-  manifest(workspace, 'agent/skill_roles.json', [{ id: 'graphify', roles: ['writer'] }]);
-  assert.deepEqual([...manifestRoleSkills({ workspace, role: 'writer' }).ids], ['graphify']);
 });
 
 test('the brief section is appended once and then replaced, never duplicated', () => {
@@ -146,7 +116,7 @@ test('the brief section is appended once and then replaced, never duplicated', (
   assert.match(first, /- graphify: \/repo\/\.agents\/skills\/graphify\/SKILL\.md/);
   assert.equal(withRoleSkills(first, 'writer', skills), first);
 
-  const changed = [{ id: 'graphify', path: '/repo/.agents/skills/graphify/SKILL.md' }, { id: 'ponytail', path: '/home/skills/ponytail/SKILL.md' }];
+  const changed = [...skills, { id: 'ponytail', path: '/home/skills/ponytail/SKILL.md' }];
   const second = withRoleSkills(first, 'writer', changed);
   assert.equal(second.match(new RegExp(ROLE_SKILLS_HEADING, 'g')).length, 1);
   assert.match(second, /- ponytail: \/home\/skills\/ponytail\/SKILL\.md/);
@@ -161,14 +131,20 @@ function specProbe(root) {
   const probe = join(root, 'validate.mjs');
   write(probe, `
     const { validateSpec } = await import(${JSON.stringify(join(SKILL, 'scripts', 'supervisor-spec.mjs'))});
-    const tasks = validateSpec(JSON.parse(process.env.SPEC), null, { rolesFile: process.env.ROLES || null });
+    const tasks = validateSpec(
+      JSON.parse(process.env.SPEC),
+      process.env.EXISTING ? JSON.parse(process.env.EXISTING) : null,
+      { rolesFile: process.env.ROLES || null },
+    );
     process.stdout.write(JSON.stringify(tasks.map((task) => ({ id: task.id, roleSkills: task.roleSkills }))));
   `);
-  const env = (spec, rolesFile) => ({ ...process.env, SPEC: JSON.stringify(spec), ROLES: rolesFile ?? '' });
-  const run = (spec, rolesFile) => execFileSync(process.execPath, [probe], { encoding: 'utf8', env: env(spec, rolesFile) });
-  const fails = (spec, rolesFile) => {
+  const run = (spec, { existing = null, roles = null } = {}) => execFileSync(process.execPath, [probe], {
+    encoding: 'utf8',
+    env: { ...process.env, SPEC: JSON.stringify(spec), EXISTING: existing ? JSON.stringify(existing) : '', ROLES: roles ?? '' },
+  });
+  const fails = (spec, context) => {
     try {
-      run(spec, rolesFile);
+      run(spec, context);
       assert.fail('spec expected to be refused');
     } catch (error) {
       return `${error.stdout || ''}${error.stderr || ''}`;
@@ -177,65 +153,82 @@ function specProbe(root) {
   return { run, fails };
 }
 
-test('validating a spec writes the role list into the brief exactly once', () => {
+test('a spec is admitted as a whole before any brief is written', () => {
   const root = fixture('delegate-role-skills-spec-');
-  const workspace = join(root, 'workspace');
-  const brief = join(root, 'brief.md');
-  write(brief, 'Do the work.\n');
-  install([[workspace, 'graphify'], [workspace, 'sanad-agentic-developer']]);
-  manifest(workspace, 'agent/skill_roles.json', [
-    { id: 'graphify', roles: ['writer'] },
-    { id: 'sanad-agentic-developer', roles: ['writer'] },
-  ]);
-  const rolesFile = join(root, 'checklist.md');
-  write(rolesFile, rolesTable([['Writer', ['graphify', 'sanad-agentic-developer']]]));
-  const spec = {
-    tasks: [{
-      id: 't1',
-      implementer: 'claude',
-      workspace,
-      command: 'claude',
-      args: ['--brief', brief, '--cd', workspace, '--out-dir', join(root, 'out')],
-      role: 'writer',
-    }],
-  };
+  const workspaceA = join(root, 'workspace-a');
+  const workspaceB = join(root, 'workspace-b');
+  mkdirSync(workspaceB, { recursive: true });
+  const briefA = join(root, 'brief-a.md');
+  const briefB = join(root, 'brief-b.md');
+  write(briefA, 'Task A.\n');
+  write(briefB, 'Task B.\n');
+  install(workspaceA, ['graphify']);
+  install(workspaceB, ['graphify']);
+  const roles = join(root, 'checklist.md');
+  write(roles, '### Roles\n\n| Role | Skills to load |\n|---|---|\n| Writer | `graphify` |\n');
+  const out = (name) => join(root, `out-${name}`);
+  const claudeTask = (id, workspace, brief) => ({
+    id,
+    implementer: 'claude',
+    workspace,
+    command: 'claude',
+    args: ['--brief', brief, '--cd', workspace, '--out-dir', out(id)],
+    role: 'writer',
+  });
   const { run, fails } = specProbe(root);
-  const first = JSON.parse(run(spec, rolesFile));
-  assert.deepEqual(first[0].roleSkills.map((skill) => skill.id), ['graphify', 'sanad-agentic-developer']);
-  const briefAfterFirst = readFileSync(brief, 'utf8');
-  assert.equal(briefAfterFirst.match(new RegExp(ROLE_SKILLS_HEADING, 'g')).length, 1);
+  const accepted = claudeTask('a1', workspaceA, briefA);
 
-  // Submitting the same spec again is a retry, not a second section.
-  run(spec, rolesFile);
-  assert.equal(readFileSync(brief, 'utf8'), briefAfterFirst);
-
-  // No roles file: no list, no brief write, today's behaviour.
-  write(brief, 'Do the work.\n');
-  assert.deepEqual(JSON.parse(run(spec, null))[0].roleSkills, null);
-  assert.equal(readFileSync(brief, 'utf8'), 'Do the work.\n');
-
+  // A later invalid task rejects the batch: the earlier brief stays byte for byte.
+  const beforeA = readFileSync(briefA, 'utf8');
   assert.match(
-    fails({ tasks: [{ ...spec.tasks[0], role: 'reviewer' }] }, rolesFile),
-    /task t1 role reviewer has no row in the roles table/,
+    fails({ tasks: [accepted, { ...claudeTask('a2', workspaceB, briefB), role: 'reviewer' }] }, { roles }),
+    /task a2 role reviewer has no row in the roles table/,
+  );
+  assert.equal(readFileSync(briefA, 'utf8'), beforeA);
+
+  // A path already owned by another task rejects the batch too.
+  assert.match(
+    fails({ tasks: [claudeTask('a2', workspaceB, briefA)] }, {
+      roles,
+      existing: { a1: { id: 'a1', workspace: workspaceA, spawnCwd: workspaceA, briefPath: briefA, resultPath: join(out('a1'), 'result.json'), timelinePath: join(out('a1'), 'events.jsonl') } },
+    }),
+    /belongs to task a1 \(brief/,
+  );
+  assert.equal(readFileSync(briefA, 'utf8'), beforeA);
+
+  // Admission writes the section once; a retry is idempotent.
+  const admitted = JSON.parse(run({ tasks: [accepted] }, { roles }));
+  assert.deepEqual(admitted[0].roleSkills.map((skill) => skill.id), ['graphify']);
+  const afterWrite = readFileSync(briefA, 'utf8');
+  assert.equal(afterWrite.match(new RegExp(ROLE_SKILLS_HEADING, 'g')).length, 1);
+  run({ tasks: [accepted] }, { roles });
+  assert.equal(readFileSync(briefA, 'utf8'), afterWrite);
+
+  // No roles file: no list, no brief write, no null field on the task.
+  write(briefA, 'Task A.\n');
+  const plain = JSON.parse(run({ tasks: [accepted] }));
+  assert.equal('roleSkills' in plain[0], false);
+  assert.equal(readFileSync(briefA, 'utf8'), 'Task A.\n');
+
+  // Remote tasks cannot verify the list on the target, so they are refused.
+  const remoteBrief = join(root, 'remote-brief.md');
+  write(remoteBrief, 'Remote.\n');
+  const remote = {
+    id: 'r1',
+    implementer: 'sanad',
+    workspace: root,
+    command: 'sanad-client',
+    args: ['-d', 'device-1', 'run', '--workspace', 'ws-1', '--brief-file', remoteBrief, '--session', 's1', '--events', '--json'],
+    role: 'writer',
+  };
+  assert.match(
+    fails({ tasks: [remote] }, { roles }),
+    /task r1 is remote: role skills are resolved on the caller's machine/,
   );
 });
 
-test('start keeps the roles file in the manifest and refuses an unsatisfiable row', (t) => {
+test('start refuses an unsatisfiable row without starting a run', () => {
   const root = fixture('delegate-role-skills-start-');
-  const env = { ...process.env, XDG_CONFIG_HOME: join(root, 'config') };
-  const implementer = join(root, 'implementer.mjs');
-  write(implementer, `
-    import {mkdirSync, writeFileSync} from 'node:fs';
-    import {dirname} from 'node:path';
-    const [delay, resultPath] = process.argv.slice(2);
-    mkdirSync(dirname(resultPath), {recursive:true});
-    setTimeout(() => {
-      writeFileSync(resultPath, JSON.stringify({status:'completed', exitCode:0}));
-      process.exit(0);
-    }, Number(delay));
-  `);
-  const brief = join(root, 'brief.md');
-  write(brief, 'first brief\n');
   const spec = join(root, 'tasks.json');
   write(spec, JSON.stringify({
     tasks: [{
@@ -243,46 +236,37 @@ test('start keeps the roles file in the manifest and refuses an unsatisfiable ro
       implementer: 'opencode',
       workspace: root,
       command: process.execPath,
-      args: [implementer, '100', join(root, 'out', 'result.json'), '--brief-file', brief],
-      resultPath: join(root, 'out', 'result.json'),
-      timelinePath: join(root, 'out', 'events.jsonl'),
-      timelineFormat: 'jsonl',
+      args: [],
       role: 'writer',
     }],
   }));
-  install([[root, 'graphify']]);
-  const rolesFile = join(root, 'checklist.md');
-  write(rolesFile, rolesTable([['Writer', ['graphify']]]));
+  install(root, ['graphify']);
+  const roles = join(root, 'checklist.md');
+  write(roles, '### Roles\n\n| Role | Skills to load |\n|---|---|\n| Writer | `graphify`; `ponytail` |\n');
   const runDir = join(root, 'run');
-  const supervisor = join(SKILL, 'scripts', 'supervisor.mjs');
-
-  // A row naming a skill installed nowhere the task can see refuses the whole
-  // spec before a run exists (and before the brief is touched).
-  const badSpec = join(root, 'bad-tasks.json');
-  write(badSpec, readFileSync(spec, 'utf8'));
-  write(rolesFile, rolesTable([['Writer', ['graphify', 'ponytail']]]));
   let message = '';
   try {
     execFileSync(process.execPath, [
-      supervisor, 'start', '--spec', badSpec, '--run-dir', join(root, 'bad-run'), '--roles-file', rolesFile,
-    ], { encoding: 'utf8', env, stdio: ['ignore', 'pipe', 'pipe'] });
+      join(SKILL, 'scripts', 'supervisor.mjs'), 'start', '--spec', spec, '--run-dir', runDir, '--roles-file', roles,
+    ], { encoding: 'utf8', env: { ...process.env, XDG_CONFIG_HOME: join(root, 'config') }, stdio: ['ignore', 'pipe', 'pipe'] });
     assert.fail('start expected to refuse');
   } catch (error) {
     message = `${error.stdout || ''}${error.stderr || ''}`;
   }
-  assert.match(message, /task t1 skill ponytail not installed/);
-  assert.equal(readFileSync(brief, 'utf8'), 'first brief\n');
+  assert.match(message, /task t1 role writer skill ponytail not installed/);
+  assert.equal(existsSync(join(runDir, 'manifest.json')), false);
+});
 
-  write(rolesFile, rolesTable([['Writer', ['graphify']]]));
-  const start = JSON.parse(execFileSync(process.execPath, [
-    supervisor, 'start', '--spec', spec, '--run-dir', runDir, '--roles-file', rolesFile, '--verify-sec', '5',
-  ], { encoding: 'utf8', env }));
-  assert.ok(start.supervisorPid > 0);
-  t.after(() => {
-    execFileSync(process.execPath, [supervisor, 'close', '--run', runDir, '--wait'], {
-      encoding: 'utf8', env, timeout: 10_000, stdio: ['ignore', 'pipe', 'pipe'],
-    });
-  });
-  // The worker rewrites the manifest from scratch; the run-level option survives it.
-  assert.equal(JSON.parse(readFileSync(join(runDir, 'manifest.json'), 'utf8')).rolesFile, rolesFile);
+test('a restarted worker keeps the run roles file, and omits it when absent', () => {
+  const root = fixture('delegate-role-skills-worker-');
+  const runDir = join(root, 'run');
+  const roles = join(root, 'checklist.md');
+  write(roles, '### Roles\n');
+  write(join(runDir, 'tasks.json'), JSON.stringify({ version: 'delegate-task-spec.v1', tasks: [] }));
+  const context = (manifest) => {
+    write(join(runDir, 'manifest.json'), JSON.stringify({ version: 'delegate-supervisor.v1', tasks: {}, ...manifest }));
+    return createWorkerContext({ run: runDir, 'max-concurrency': '1' });
+  };
+  assert.equal(context({ rolesFile: roles }).manifest.rolesFile, roles);
+  assert.equal('rolesFile' in context({}).manifest, false);
 });

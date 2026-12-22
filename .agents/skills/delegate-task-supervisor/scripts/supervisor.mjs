@@ -129,17 +129,10 @@ cards of tasks that are running or queued to run, which \`watch --running-cards\
 reads to prioritize external events. Without --card-hook nothing runs.
 
 The optional run-level --roles-file <path> names the coordinator's checklist
-file whose \`### Roles\` table is the agreed source of each role's skills. For a
-task that names a \`role\`, every spec that enters the run is checked against it:
-skill ids are the backticked names in that role's row's second cell, each is
-resolved to <workspace>/.agents/skills/<id>/SKILL.md or <task home>/skills/<id>/
-SKILL.md, and the row must agree with agent/skill_roles.json plus
-agent/external_skills.json when the workspace repository has them. A task is
-refused with one line when its role has no row, a listed skill is not
-installed, or the row differs from the manifests. The resolved list is written
-into the task's brief (Sanad and Claude tasks) as \`## Skills for this role
-(<role>)\` with the directive to load every skill first and name them in the
-report; the write is idempotent. Without --roles-file nothing changes.
+file. Every task that names a \`role\` is checked against its \`### Roles\` row
+before it enters the run, and the resolved skill list is written into the
+task's brief. The full contract is in references/task-specs.md (\`Role skills\`).
+Without --roles-file nothing changes.
 
 Concurrency is always reported. When --max-concurrency is omitted, start uses
 one slot per spec task (no artificial queueing) and prints the effective value as
@@ -377,7 +370,7 @@ async function startCommand(options) {
     startedAt,
     finishedAt: null,
     code,
-    rolesFile,
+    ...(rolesFile ? { rolesFile } : {}),
     maxConcurrency,
     active: 0,
     queuedStallMs,

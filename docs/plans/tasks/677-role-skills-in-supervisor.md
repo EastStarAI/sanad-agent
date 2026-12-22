@@ -106,6 +106,25 @@ honoured, and leaves runs without the option exactly as they are today.
       `Closed` and every other role keep today's behaviour.
 - [x] Tracker CLI tests green and committed; nothing installed, board untouched.
 
+### G1e - Review round 2 (coordinator decisions)
+
+- [ ] Validation stays read-only: the brief is written only after every task of
+      the batch passed admission and path-ownership checks. Regression: a
+      rejected submission leaves the brief byte for byte unchanged.
+- [ ] A malformed manifest (syntactically valid JSON, wrong shape) gives the same
+      one-line refusal; the missing-skill line also names the role.
+- [ ] A remote task with `--roles-file` is refused with one clear line; the
+      boundary is documented in one sentence. No remote resolution.
+- [ ] No separate timing-sensitive fixture: the start lifecycle test is dropped
+      and its unit-level parts are covered without a live supervisor; the whole
+      supervisor suite is green beside the other suites.
+- [ ] Apply the reviewer's cuts: parse the table once per intake, resolve each
+      path once, sort once, private helpers, one place for the option contract,
+      no null fields when the option is not given; the module ends clearly below
+      187 lines.
+- [ ] `continue` (including after compaction or with `--new-session`) does not
+      add the list; it stays the listed follow-up and the docs say so plainly.
+
 ### G2 - Verification and delivery
 
 - [x] Regenerate the bundled skills once at the end.
