@@ -5090,7 +5090,9 @@ test('follow polling backs off while idle, persists next-poll state, and resets 
   const manifestPath = join(runDir, 'manifest.json');
   const following = await waitForCondition(() => {
     const state = readJsonFile(manifestPath).tasks.backoff;
-    return state?.follow?.confirmed === true ? state : null;
+    // A poll writes its transitions before the backoff fields, so `nextPollAt`
+    // means the poll finished and the values read below are its final ones.
+    return state?.follow?.confirmed === true && state.follow.nextPollAt ? state : null;
   }, 15_000);
   assert.equal(following.follow.idlePolls, 0);
   assert.equal(following.follow.maxPollMs, 320);
@@ -5143,7 +5145,10 @@ test('follow polling backs off while idle, persists next-poll state, and resets 
   );
   assert.ok(Date.now() - askedAt < 2_000, 'the pending question must not wait for the capped cadence');
   assert.equal(asked.intervention.request_id, 'req-backoff-question');
-  const askedState = readJsonFile(manifestPath).tasks.backoff;
+  const askedState = await waitForCondition(() => {
+    const state = readJsonFile(manifestPath).tasks.backoff;
+    return state?.follow?.nextPollMs === 80 ? state : null;
+  }, 3_000);
   assert.equal(askedState.follow.idlePolls, 0, 'a transition resets idle backoff');
   assert.equal(askedState.follow.nextPollMs, 80, 'a transition restores base cadence');
 
@@ -5927,7 +5932,9 @@ test('an interrupted transport is followed while the daemon still holds its turn
   const manifestPath = join(runDir, 'manifest.json');
   const following = await waitForCondition(() => {
     const state = readJsonFile(manifestPath).tasks.signalled;
-    return state?.follow?.confirmed === true ? state : null;
+    // The poll writes its transitions before the backoff fields, so waiting for
+    // `nextPollAt` means the poll finished and the status below is final.
+    return state?.follow?.confirmed === true && state.follow.nextPollAt ? state : null;
   }, 15_000);
   assert.equal(following.status, 'needs_input', 'the pending question survived the signal');
   assert.equal(following.follow.workerExit.status, 'interrupted');

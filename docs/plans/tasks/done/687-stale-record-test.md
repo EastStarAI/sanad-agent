@@ -58,6 +58,19 @@ closed run until its deadline") and keeps a 500 ms bounded rescan; the requester
 - [x] Merge the latest local `main`, rerun the affected tests (`single_instance_test.mjs` 5 passed, 2.9 s).
 - [x] Move this file to `docs/plans/tasks/done/` and update `docs/llms.txt`.
 
+### G3 — Round 2: two unstable follow tests
+- [x] Proof that both failures are a read between two writes of one poll, not a supervisor state: a
+  300 ms mutant delay before the backoff write makes the old waits fail with the recorded
+  assertions ("the pending question survived the signal", following vs needs_input; "the next poll
+  time is persisted", null vs true), and the corrected waits pass against the same mutant.
+- [x] `supervisor_test.mjs` waits now require the poll's last write (`nextPollAt`) or the asserted
+  field (`nextPollMs`) before asserting; every assertion is unchanged.
+- [x] Job 64's `status --brief` failure is the round-1 acknowledgement defect (`close --wait` hit the
+  15 s deadline with `supervisor process died before acknowledging request`), already fixed here.
+- [x] Suite survey of the 13 wait-then-assert follow sites: only 3 read a later write (the two
+  confirmed waits and one journal wait); the rest assert fields written before the wait or re-wait.
+- [x] Full supervisor suite once after the change: 237 passed, 396.4 s.
+
 ## Acceptance Criteria
 - [x] The deterministic reproduction fails before and passes after the fix.
 - [x] The writer's full supervisor suite passes 3 times in a row.
@@ -71,6 +84,11 @@ closed run until its deadline") and keeps a 500 ms bounded rescan; the requester
 ## Current status
 
 Functional gates closed on `fix/156-stale-record-test`; full-suite wall-time comparison remains unverified.
+
+- Round 2: the two follow tests were unstable because they waited on `follow.confirmed` (or the
+  journal) and then asserted fields the same poll writes later. Fixed by waiting for the poll's
+  last write. Full suite after the change: 237 passed, 396.4 s; the three named tests passed
+  (958 ms, 1859 ms, 1187 ms).
 
 - Deterministic reproduction: fails before (15.2 s acknowledgement deadline), passes after (1.9 s);
   with only the completion rescan removed it fails at 60.9 s.
