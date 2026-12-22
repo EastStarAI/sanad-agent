@@ -144,8 +144,8 @@ the expected reason before implementing.
 - [x] **Commit:** `refactor(619c): drop compaction result settlement and toasts`.
 
 ### G4 — Kept tile, shared Stop and screenshot evidence
-
-- [ ] **Red:** extend `client/test/widget/compaction_event_tile_test.dart`:
+- [x] **Red:** extend
+      `client/test/widget/compaction_event_tile_test.dart`:
       cancelled renders as a distinct neutral terminal while
       started/completed/failed keep the current centered shape, labels and
       details; tool tiles are unchanged; Stop comes from
@@ -163,16 +163,17 @@ the expected reason before implementing.
       calls the generic stop, and no compaction-specific widget or state
       appears. They fail while cancelled cannot be represented and the button
       is not tied to the pending row.
-- [ ] **Implement:** render cancelled in the existing tile; keep
+- [x] **Implement:** render cancelled in the existing tile; keep
       `composer_send_stop_button.dart` unchanged; reuse the existing pending-row
       Send now state and event format with no new Client state.
-- [ ] **Green:** the three files pass, plus
+- [x] **Green:** the three files pass, plus
       `client/test/widget/conversation_input_composer_toggle_test.dart`,
       `client/test/features/conversations/presentation/widgets/conversation_input/runtime_notice_card_test.dart`
       and `client/test/unit/bloc/conversation_input_cubit_test.dart`.
-- [ ] Capture the cancelled-tile screenshot and record its path in this task's
+- [x] Capture the cancelled-tile screenshot and record its path in this task's
       evidence; the coordinator attaches it to the card before owner review.
-- [ ] **Commit:** `feat(619c): render the cancelled compaction terminal`.
+      Evidence: `docs/assets/screenshots/619c-compaction-cancelled-tile.png`.
+- [x] **Commit:** `feat(619c): render the cancelled compaction terminal`.
 
 ### G5 — Joint handoff test, documentation, verification, archive
 

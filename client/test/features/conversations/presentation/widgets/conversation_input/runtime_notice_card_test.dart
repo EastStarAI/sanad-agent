@@ -5,7 +5,12 @@ import 'package:sanad_client/features/conversations/presentation/widgets/convers
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 void main() {
-  Widget host(RuntimeNotice notice) => MaterialApp(
+  Widget host(
+    RuntimeNotice notice, {
+    VoidCallback? onStop,
+    VoidCallback? onRetry,
+    VoidCallback? onChangeProvider,
+  }) => MaterialApp(
     localizationsDelegates: AppLocalizations.localizationsDelegates,
     supportedLocales: AppLocalizations.supportedLocales,
     home: Scaffold(
@@ -15,6 +20,9 @@ void main() {
           borderColor: const Color(0xFF888888),
           inputBgColor: const Color(0xFFFFFFFF),
           dimTextColor: const Color(0xFF555555),
+          onStop: onStop,
+          onRetry: onRetry,
+          onChangeProvider: onChangeProvider,
         ),
       ),
     ),
@@ -136,5 +144,53 @@ void main() {
 
     expect(find.textContaining('Continuing automatically in'), findsOneWidget);
     expect(find.textContaining('Retry scheduled for'), findsNothing);
+  });
+
+  testWidgets('a compaction-owned wait renders the existing Stop and Change provider actions', (
+    tester,
+  ) async {
+    var stopped = 0;
+    var changed = 0;
+    await tester.pumpWidget(
+      host(
+        const RuntimeNotice(
+          sessionId: 'session-1',
+          requestId: 'req-compaction-wait',
+          status: 'waiting',
+          reason: 'provider_rate_limit',
+          title: 'Waiting for provider',
+          retryAfterMs: 30000,
+          actions: ['stop', 'change_provider'],
+        ),
+        onStop: () => stopped += 1,
+        onChangeProvider: () => changed += 1,
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('Stop'), findsOneWidget);
+    expect(find.text('Change Provider'), findsOneWidget);
+
+    await tester.tap(find.text('Stop'));
+    await tester.tap(find.text('Change Provider'));
+    expect(stopped, 1);
+    expect(changed, 1);
+  });
+
+  testWidgets('a notice with no actions renders no action chips', (tester) async {
+    await tester.pumpWidget(
+      host(
+        const RuntimeNotice(
+          sessionId: 'session-1',
+          status: 'waiting',
+          reason: 'provider_rate_limit',
+          title: 'Waiting for provider',
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('Stop'), findsNothing);
+    expect(find.text('Change Provider'), findsNothing);
   });
 }

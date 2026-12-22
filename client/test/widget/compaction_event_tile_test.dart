@@ -6,6 +6,7 @@ import 'package:sanad_client/core/presentation/activity/activity_dots_indicator.
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/compaction_event_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 void main() {
@@ -47,6 +48,75 @@ void main() {
 
     expect(find.text('Auto context compacted'), findsOneWidget);
     expect(find.byIcon(Icons.check_circle_outline), findsOneWidget);
+  });
+
+  testWidgets('renders a cancelled compaction as a distinct neutral terminal', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CompactionEventTile(
+            snapshot: CompactionEventSnapshot(
+              sessionId: 'session-1',
+              compactionId: 'cmp-cancelled',
+              status: EventStatus.cancelled,
+              trigger: CompactionTriggerKind.manual,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.text('Context compaction cancelled'), findsOneWidget);
+    expect(find.byIcon(Icons.block), findsOneWidget);
+    expect(find.byIcon(Icons.error_outline), findsNothing);
+    expect(find.byIcon(Icons.check_circle_outline), findsNothing);
+    expect(find.byType(ActivityDotsIndicator), findsNothing);
+  });
+
+  testWidgets('a running compaction tile owns no Stop control', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CompactionEventTile(
+            snapshot: CompactionEventSnapshot(
+              sessionId: 'session-1',
+              compactionId: 'cmp-running',
+              status: EventStatus.running,
+              trigger: CompactionTriggerKind.manual,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byIcon(Icons.stop_circle_outlined), findsNothing);
+    expect(find.text('Stop'), findsNothing);
+  });
+
+  testWidgets('a tool event never renders the compaction tile', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: EventTile(
+            event: CanonicalEvent(
+              id: 'tool-1',
+              kind: EventKind.toolCall,
+              status: EventStatus.done,
+              text: 'search',
+              timestamp: DateTime.utc(2026, 8, 29),
+              toolCallId: 'call-1',
+              tool: const {'tool': 'search', 'output': 'ok'},
+            ),
+          ),
+        ),
+      ),
+    );
+
+    expect(find.byType(CompactionEventTile), findsNothing);
   });
 
   testWidgets('dividers consume the full row around the intrinsic label', (
@@ -319,6 +389,16 @@ void main() {
         EventStatus.error,
         CompactionTriggerKind.overflow,
         'Auto context compaction failed',
+      ),
+      (
+        EventStatus.cancelled,
+        CompactionTriggerKind.manual,
+        'Context compaction cancelled',
+      ),
+      (
+        EventStatus.cancelled,
+        CompactionTriggerKind.auto,
+        'Auto context compaction cancelled',
       ),
     ];
 
