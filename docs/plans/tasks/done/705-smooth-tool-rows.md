@@ -97,6 +97,9 @@ residual is zero.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 51.3 | 28.5 | seat wait, rework round | 2 attempts; route terminal-only; seat wait 15.6m; rework round 12.9m |
+| reviewer r1 [review-262-smooth-tool-rows] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 4.1 | 7.7 | seat wait | route terminal-only |
+| reviewer r2 [review-262-smooth-tool-rows] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 3.5 | 23.2 | seat wait, rework round | route terminal-only; seat wait 3.2m; rework round 20m |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 60m vs 86.7m wall; lines 40 vs 612; weight 3 vs -; review rounds 2
