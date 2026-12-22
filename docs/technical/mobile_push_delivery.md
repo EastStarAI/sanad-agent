@@ -172,15 +172,16 @@ instead of re-deriving it, so mobile and desktop can never disagree about the
 same session. A session on screen with a *different* ask projected still raises a
 banner, because the ask in the notification is not the one in front of the user.
 
-iOS asks the question before Dart can be involved, so the smallest possible hook
-answers it: a
-`UNUserNotificationCenterDelegate` installed at engine initialization that
-compares the arriving notification's session with the session the Client last
-mirrored to it. A matching session returns no presentation options; every other
-remote notification returns banner, sound, and list. The delegate preserves the
-previously installed chain, so local notifications keep the behavior they had.
-A globally silent foreground is rejected: it would hide a notification for a
-session the user is not looking at.
+iOS asks the question before Dart can be involved, so the
+`UNUserNotificationCenterDelegate` installed at launch forwards the arrival to
+the same Dart pipeline over the push event channel and returns no presentation
+options. The Client then applies the rule above and raises exactly one entry
+with the canonical copy, which is also the copy its `event_id` dedupe compares
+against the socket. Letting the system present the APNs copy would either stack
+a second entry for one ask or show the relay's copy while the socket copy was
+suppressed. The delegate preserves the previously installed chain, so local
+notifications keep the behavior they had. A globally silent foreground is
+rejected: it would hide a notification for a session the user is not looking at.
 
 Android presents through the same local notification adapter the desktop path
 uses, with the channel and category identity above. A foreground arrival that the
@@ -223,8 +224,8 @@ command; no new authorization path exists for mobile.
 
 | Item | Owner | State |
 |---|---|---|
-| iOS Push Notifications capability on the App ID | Release/platform | Required before a build with the `aps-environment` entitlement can be signed |
-| `aps-environment` entitlement | Client source | Present in `client/ios/Runner/Runner.entitlements` |
+| iOS Push Notifications capability on the App ID | Release/platform | **Open owner gate:** required before a build with the `aps-environment` entitlement can be signed |
+| `aps-environment` entitlement | Client source | Restored in `client/ios/Runner/Runner.entitlements` as `development` (a distribution profile upgrades it to `production`); only a renewed provisioning profile can sign it |
 | APNs signing key | Hosted service | Stays hosted; never in the Client |
 | Android FCM integration (`firebase-messaging`) | Client source | Compiled in `client/android/app/build.gradle`; `google-services` plugin applies only when `google-services.json` exists |
 | `client/android/app/google-services.json` | Platform owner (outside Git) | Ignored throughout `client/android/` and checked for tracked copies by the Client guards; without it Firebase stays uninitialized and no token registers |
@@ -328,5 +329,14 @@ reason it was not executed, and the platform owner.
   system settings; the product default is banner and sound.
 - iOS Focus, Notification Summary, and per-app settings can silence a delivery.
   The Client documents what it cannot bypass instead of working around it.
+- **Withdraw on iOS:** the Client cancels the entries it presented itself
+  (collapse id), so a foreground arrival or a socket delivery disappears when
+  its ask resolves. A remote notification the system painted while the app was
+  not running keeps the system's identity and is not withdrawn: it stays until
+  the user clears it or opens it, the iOS counterpart of the Android tray limit.
+- The App ID Push capability is an owner gate: until the profile is renewed, a
+  device, TestFlight, or App Store build cannot be signed with
+  `aps-environment`, and the simulator build never applies app entitlements at
+  all.
 - Rich media, inline reply, critical alerts, and digest batching are out of
   scope.

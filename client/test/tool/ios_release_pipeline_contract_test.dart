@@ -29,6 +29,21 @@ void main() {
     );
     expect(scriptBody, contains('com.apple.developer.associated-domains'));
     expect(scriptBody, contains('ios/Runner/Runner.entitlements'));
+    expect(
+      scriptBody,
+      contains('aps-environment'),
+      reason:
+          'A signed IPA without the Push entitlement can never receive an APNs '
+          'notification, and the export drops it as silently as it drops the '
+          'Associated Domains entitlement.',
+    );
+
+    final entitlements = File('ios/Runner/Runner.entitlements').readAsStringSync();
+    expect(
+      entitlements,
+      contains('<key>aps-environment</key>'),
+      reason: 'The app must request the Push entitlement it is signed with.',
+    );
 
     final project = File('ios/Runner.xcodeproj/project.pbxproj').readAsStringSync();
     expect(
