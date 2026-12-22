@@ -106,18 +106,18 @@ the expected reason before implementing.
 
 ### G2 — One terminal guard
 
-- [ ] **Red:** extend
+- [x] **Red:** extend
       `client/test/unit/stores/conversation_state_compaction_test.dart`:
       duplicate, late running after terminal, conflicting terminals and
       same-terminal enrichment behave the same for compaction and tools;
       position is preserved; #616 still suppresses identical completed usage and
       accepts enrichment; the completed-only usage checkpoint still advances.
       They fail because the compaction-specific gate still exists.
-- [ ] **Implement:** one terminal guard before merging metadata, with no
+- [x] **Implement:** one terminal guard before merging metadata, with no
       compaction-only rank.
-- [ ] **Green:** the file passes, plus
+- [x] **Green:** the file passes, plus
       `client/test/unit/stores/conversation_state_stream_accumulator_test.dart`.
-- [ ] **Commit:** `refactor(619c): merge compaction through one terminal guard`.
+- [x] **Commit:** `refactor(619c): merge compaction through one terminal guard`.
 
 ### G3 — Generic admission, no result DTO or settlement
 
