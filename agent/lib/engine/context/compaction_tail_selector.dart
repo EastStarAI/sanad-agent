@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
 
@@ -43,8 +45,13 @@ class CompactionRangeSelection {
       );
 }
 
-/// Names the skills a compaction source range removes, keyed by skill folder.
+/// Names the skills a compaction source range removes.
 abstract final class SkillReminder {
+  /// A path argument ending exactly in a SKILL.md file name.
+  static final _skillPath = RegExp(
+    r'''(?:^|[\s"'`=(:,;])([^\s"'`=]+/SKILL\.md)(?![\w.])''',
+  );
+
   static CompactionInternalSummary attach(
     CompactionInternalSummary summary,
     CompactionRangeSelection selection,
@@ -66,44 +73,30 @@ abstract final class SkillReminder {
   );
 
   static List<String> _removed(CompactionRangeSelection selection) {
-    final retained = _loaded(selection.tailMessages).keys.toSet();
-    return [
-      for (final entry in _loaded(selection.sourceMessages).entries)
-        if (!retained.contains(entry.key)) entry.value,
-    ];
+    final retained = _labels(selection.tailMessages);
+    return _labels(selection.sourceMessages).difference(retained).toList();
   }
 
-  /// First label per skill folder; a load and a SKILL.md read share a key.
-  static Map<String, String> _loaded(List<IndexedConversationMessage> rows) {
+  /// Ordered names from every tool call, deduplicated exactly.
+  static Set<String> _labels(List<IndexedConversationMessage> rows) {
     final results = <String, Message>{
       for (final row in rows) ?row.message.toolCallId: row.message,
     };
-    final skills = <String, String>{};
+    final labels = <String>{};
     for (final row in rows) {
       for (final call in row.message.toolCalls ?? const []) {
-        final result = results[call.id];
-        final isLoad = call.name == 'skill_load';
-        if (result == null ||
-            (result.toolResult?.isError ?? false) ||
-            (!isLoad && call.name != 'file_read')) {
-          continue;
+        if (call.name == 'skill_load' &&
+            !(results[call.id]?.toolResult?.isError ?? false)) {
+          final label = call.arguments['skill']?.toString().trim() ?? '';
+          if (label.isNotEmpty && !label.contains('\n')) labels.add(label);
         }
-        final label = call.arguments[isLoad ? 'skill' : 'path']
-            ?.toString()
-            .trim() ??
-            '';
-        final parts = label.replaceAll(r'\', '/').split('/');
-        if (label.contains('\n') ||
-            parts.last.isEmpty ||
-            (!isLoad &&
-                (parts.length < 2 ||
-                    !parts.last.toLowerCase().endsWith('skill.md')))) {
-          continue;
+        for (final match in _skillPath.allMatches(jsonEncode(call.arguments))) {
+          final path = match.group(1)!;
+          if (!path.contains(r'$')) labels.add(path);
         }
-        skills.putIfAbsent(parts[parts.length - (isLoad ? 1 : 2)], () => label);
       }
     }
-    return skills;
+    return labels;
   }
 }
 

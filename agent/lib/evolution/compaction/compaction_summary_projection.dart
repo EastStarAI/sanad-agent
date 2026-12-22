@@ -1,3 +1,4 @@
+import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
 
 /// Formats internal summaries for ephemeral model projection only.
@@ -6,9 +7,6 @@ abstract final class CompactionSummaryProjection {
 
   static const projectionMetadataKey = 'sanad_compaction_summary';
 
-  static const _skillReminderPrefix =
-      'Skills loaded earlier in this conversation; compaction removed their text:';
-
   /// The reminder line, or null when no usable name remains.
   static String? _skillReminder(List<String> names) {
     final labels = names
@@ -16,25 +14,19 @@ abstract final class CompactionSummaryProjection {
         .map((name) => '`$name`')
         .join(', ');
     if (labels.isEmpty) return null;
-    return '$_skillReminderPrefix $labels. Before you continue, reload the '
-        'ones that define your current role or that your current task needs. '
-        'Skip those that only served finished side work.';
-  }
-
-  /// [content] without its LAST line when that line is a skill reminder.
-  static String withoutSkillReminder(String content) {
-    final index = content.lastIndexOf('\n');
-    if (index < 0 ||
-        !content.substring(index + 1).startsWith(_skillReminderPrefix)) {
-      return content;
-    }
-    return content.substring(0, index);
+    return 'Skills loaded earlier in this conversation; compaction removed '
+        'their text: $labels. Before you continue, reload the ones that define '
+        'your current role or that your current task needs. Skip those that '
+        'only served finished side work.';
   }
 
   /// Placeholder persisted for an absent section; it is not model content.
   static const _notRecorded = 'Not recorded.';
 
-  static String format(CompactionInternalSummary summary) {
+  static String format(
+    CompactionInternalSummary summary, {
+    bool names = false,
+  }) {
     final sections = <String>[
       'Internal conversation summary (projection only; not user input):',
       'Current goal: ${summary.currentGoal.trim()}',
@@ -61,8 +53,27 @@ abstract final class CompactionSummaryProjection {
     if (summary.previousSummaryAnchor != null) {
       add('Previous summary anchor', summary.previousSummaryAnchor);
     }
-    final reminder = _skillReminder(summary.loadedSkillNames);
-    if (reminder != null) sections.add(reminder);
+    if (names) {
+      final reminder = _skillReminder(summary.loadedSkillNames);
+      if (reminder != null) sections.add(reminder);
+    }
     return sections.join('\n');
   }
+}
+
+/// [messages] with the marked prior-summary message re-rendered without its
+/// reminder, so the summarizing model cannot copy old names forward.
+List<Message> summaryPassBase(
+  List<Message> messages,
+  CompactionInternalSummary? summary,
+) {
+  if (summary == null) return messages;
+  final content = CompactionSummaryProjection.format(summary);
+  return List.unmodifiable([
+    for (final message in messages)
+      message.metadata?[CompactionSummaryProjection.projectionMetadataKey] ==
+              true
+          ? message.copyWith(content: content)
+          : message,
+  ]);
 }
