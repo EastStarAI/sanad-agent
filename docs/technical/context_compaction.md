@@ -334,6 +334,18 @@ Terminal result visible to orchestrator and protocol mappers.
 - Model projection injects summary content through the projection builder into the ephemeral provider payload only.
 - Timeline shows compaction **events**, not summary text (Plan 53 §4.7).
 
+### 4.7.1 Skill reminder after a boundary (card 239)
+
+The model-facing projection of a summary ends with one English reminder line
+when the boundary removed skills from the conversation:
+
+`Skills loaded earlier in this conversation; compaction removed their text: `A`, `B`. Before you continue, reload the ones that define your current role or that your current task needs. Skip those that only served finished side work.`
+
+- Names come from code, never the model: successful `skill_load` calls and successful `SKILL.md` `file_read` paths inside the boundary's own source range, deduplicated in load order. A failed load is not named, and a skill the retained tail still carries is not named.
+- Each boundary extracts only its own source range. `loadedSkillNames` is an optional additive field of `internal_summary_json`; a row without it reads as empty, and no earlier list is carried into a later summary.
+- The summarizing model never receives the line: `CompactionProviderRequest.appendedProjection` strips it from the previous-summary anchor. The line stays in the ordinary model projection and in every size measurement of it.
+- No UI, setting, automatic reload, hook or schema migration is involved; manual, automatic and overflow compactions share the same path.
+
 ### 4.8 Target Ratio and Tail Budgeting Semantics
 
 Compaction policy declares two primary thresholds:

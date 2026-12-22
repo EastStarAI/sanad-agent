@@ -218,6 +218,80 @@ void main() {
     },
   );
 
+  test('boundary projection keeps the loaded skill reminder across reads', () {
+    sessions.replaceMessages('session-1', [
+      Message(role: MessageRole.user, content: 'old-1'),
+      Message(role: MessageRole.user, content: 'old-2'),
+      Message(role: MessageRole.assistant, content: 'tail-1'),
+      Message(role: MessageRole.user, content: 'tail-2'),
+    ]);
+    final startedAt = DateTime.utc(2026, 8, 29, 1);
+    boundaries.tryClaim(
+      compactionId: 'cmp-skills',
+      sessionId: 'session-1',
+      trigger: CompactionTrigger.auto,
+      sourceRange: CompactionMessageRange(
+        start: const CompactionMessageIdentity(1),
+        end: const CompactionMessageIdentity(2),
+      ),
+      retainedTailRange: CompactionMessageRange(
+        start: const CompactionMessageIdentity(3),
+        end: const CompactionMessageIdentity(4),
+      ),
+      routeSignature: _route(),
+      startedAt: startedAt,
+    );
+    const summary = CompactionInternalSummary(
+      currentGoal: 'Finish feature',
+      remainingWork: 'Run tests',
+      loadedSkillNames: ['alpha', 'skills/beta/SKILL.md'],
+    );
+    boundaries.completeStarted(
+      candidate: CompactionCandidate(
+        compactionId: 'cmp-skills',
+        sessionId: 'session-1',
+        trigger: CompactionTrigger.auto,
+        sourceRevision: const CompactionHistoryRevision(1),
+        sourceRange: CompactionMessageRange(
+          start: const CompactionMessageIdentity(1),
+          end: const CompactionMessageIdentity(2),
+        ),
+        retainedTailRange: CompactionMessageRange(
+          start: const CompactionMessageIdentity(3),
+          end: const CompactionMessageIdentity(4),
+        ),
+        internalSummary: summary,
+        continuityResult: CompactionContinuityResult.fromSummary(summary),
+        metrics: CompactionMetrics(
+          contextWindowTokens: 100_000,
+          estimatedRequestTokensBefore: 80_000,
+          estimatedRequestTokensAfter: 20_000,
+          retainedTailTokens: 5_000,
+        ),
+        routeSignature: _route(),
+      ),
+      startedAt: startedAt,
+      completedAt: DateTime.utc(2026, 8, 29, 2),
+    );
+
+    // A fresh builder reads the persisted boundary row again, as after a
+    // restart, and the reminder is still the last projected line.
+    String projectedContent() => ModelProjectionBuilder(
+      sessions: sessions,
+      boundaries: boundaries,
+    ).buildForSession('session-1').conversationMessages.first.content!;
+
+    final content = projectedContent();
+    expect(
+      content.split('\n').last,
+      'Skills loaded earlier in this conversation; compaction removed their '
+      'text: `alpha`, `skills/beta/SKILL.md`. Before you continue, reload the '
+      'ones that define your current role or that your current task needs. '
+      'Skip those that only served finished side work.',
+    );
+    expect(projectedContent(), content);
+  });
+
   test('projection walks session rows instead of numeric ids across gaps', () {
     sessions.replaceMessages('session-1', [
       Message(role: MessageRole.user, content: 'old-1'),

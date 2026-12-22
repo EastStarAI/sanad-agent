@@ -7,6 +7,7 @@ import 'package:sanad_agent/core/secrets_redactor.dart';
 import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/adapters/llm_http_exception.dart';
 import 'package:sanad_agent/engine/compaction/compaction_diagnostics.dart';
+import 'package:sanad_agent/evolution/compaction/compaction_summary_projection.dart';
 
 import 'compaction_summary_prompt.dart';
 
@@ -32,7 +33,15 @@ class CompactionProviderRequest {
        tools = List.unmodifiable(tools);
 
   List<Message> get appendedProjection => List.unmodifiable([
-    ...baseProjection,
+    for (final message in baseProjection)
+      message.metadata?[CompactionSummaryProjection.projectionMetadataKey] ==
+              true
+          ? message.copyWith(
+              content: CompactionSummaryProjection.withoutSkillReminder(
+                message.content ?? '',
+              ),
+            )
+          : message,
     Message(role: MessageRole.user, content: instruction),
   ]);
 

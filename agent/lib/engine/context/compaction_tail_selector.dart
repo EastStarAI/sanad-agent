@@ -2,6 +2,7 @@ import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
 
 import 'compaction_request_budget.dart';
+import 'compaction_skill_reminder.dart';
 import 'compaction_token_estimator.dart';
 
 /// Indexed message row used by the compaction engine (Plan 53c C1).
@@ -41,6 +42,12 @@ class CompactionRangeSelection {
         tailMessages: tailMessages,
         budget: budget,
       );
+
+  /// Skills whose loaded text this selection removes, minus the tail's.
+  List<String> get removedSkills => CompactionSkillReminder.namesRemoved(
+    sourceMessages.map((entry) => entry.message),
+    tailMessages.map((entry) => entry.message),
+  );
 }
 
 /// Selects compressible head and tool-aware retained tail (Plan 53c Gate C1).

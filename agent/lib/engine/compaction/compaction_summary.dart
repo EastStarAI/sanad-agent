@@ -24,6 +24,9 @@ class CompactionInternalSummary {
   final String? pendingAsks;
   final String? remainingWork;
 
+  /// Skills whose loaded text this boundary's source range removed, in order.
+  final List<String> loadedSkillNames;
+
   const CompactionInternalSummary({
     this.previousSummaryAnchor,
     required this.currentGoal,
@@ -38,7 +41,27 @@ class CompactionInternalSummary {
     this.filesAndPaths,
     this.pendingAsks,
     this.remainingWork,
+    this.loadedSkillNames = const [],
   });
+
+  /// Replaces the removed-skill list, keeping every summarized section.
+  CompactionInternalSummary withLoadedSkills(List<String> names) =>
+      CompactionInternalSummary(
+        previousSummaryAnchor: previousSummaryAnchor,
+        currentGoal: currentGoal,
+        latestUserRequest: latestUserRequest,
+        successCriteria: successCriteria,
+        constraints: constraints,
+        completedWork: completedWork,
+        activeState: activeState,
+        criticalContext: criticalContext,
+        decisions: decisions,
+        blockers: blockers,
+        filesAndPaths: filesAndPaths,
+        pendingAsks: pendingAsks,
+        remainingWork: remainingWork,
+        loadedSkillNames: names,
+      );
 
   /// Required sections validated before a boundary may activate.
   static const requiredSectionKeys = <String>[
@@ -87,7 +110,8 @@ class CompactionInternalSummary {
           blockers == other.blockers &&
           filesAndPaths == other.filesAndPaths &&
           pendingAsks == other.pendingAsks &&
-          remainingWork == other.remainingWork;
+          remainingWork == other.remainingWork &&
+          _listEquals(loadedSkillNames, other.loadedSkillNames);
 
   @override
   int get hashCode => Object.hash(
@@ -104,6 +128,7 @@ class CompactionInternalSummary {
     filesAndPaths,
     pendingAsks,
     remainingWork,
+    Object.hashAll(loadedSkillNames),
   );
 }
 

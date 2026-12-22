@@ -561,7 +561,7 @@ class ContextCompactionEngine {
       ),
     );
 
-    var summary = generated.summary;
+    var summary = generated.summary.withLoadedSkills(selection.removedSkills);
     var continuity = generated.continuity;
     if (!continuity.passed) {
       throw CompactionEngineFailure(
