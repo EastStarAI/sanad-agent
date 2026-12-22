@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
@@ -6,7 +8,9 @@ import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'blocked_request_replacement_coordinator.dart';
 import 'session_command_outcome_publisher.dart';
 import 'session_queue_coordinator.dart';
+import 'session_run_trace.dart';
 import 'session_stop_coordinator.dart';
+import 'session_turn_request_helpers.dart';
 
 enum QueuedSendOutcome { replaced, enqueued, duplicate, refused }
 
@@ -50,6 +54,9 @@ class SessionSendAdmissionCoordinator {
   final SessionCommandOutcomePublisher _outcomePublisher;
   final bool Function(String sessionId) _isSessionBusy;
   final void Function(String sessionId) _drainNextQueuedEvent;
+  final Set<String> _busySessions;
+  final void Function(String sessionId, DateTime receivedAt)
+  _recordUserMessageAccepted;
 
   SessionSendAdmissionCoordinator({
     required SessionStopCoordinator stopCoordinator,
@@ -59,13 +66,18 @@ class SessionSendAdmissionCoordinator {
     required SessionCommandOutcomePublisher outcomePublisher,
     required bool Function(String sessionId) isSessionBusy,
     required void Function(String sessionId) drainNextQueuedEvent,
+    required Set<String> busySessions,
+    required void Function(String sessionId, DateTime receivedAt)
+    recordUserMessageAccepted,
   }) : _stopCoordinator = stopCoordinator,
        _queueCoordinator = queueCoordinator,
        _replacement = replacement,
        _getPersistedState = getPersistedState,
        _outcomePublisher = outcomePublisher,
        _isSessionBusy = isSessionBusy,
-       _drainNextQueuedEvent = drainNextQueuedEvent;
+       _drainNextQueuedEvent = drainNextQueuedEvent,
+       _busySessions = busySessions,
+       _recordUserMessageAccepted = recordUserMessageAccepted;
 
   /// [publishAccepted] runs inside the chain for an accepted admission, so no
   /// other intent can observe the released chain before the acknowledgement.
@@ -78,24 +90,12 @@ class SessionSendAdmissionCoordinator {
     final sessionId = event.sessionId;
     return _stopCoordinator.serializeSessionOperation(sessionId, () async {
       final store = _getPersistedState();
-      final requestId = request.requestId;
-      final existing = requestId == null
-          ? null
-          : store?.workItems.findByRequestId(sessionId, requestId);
-      if (existing != null && requestId != null) {
-        final classification = existing.state == SessionWorkState.queued
-            ? 'queue'
-            : 'think';
-        _outcomePublisher.messageClassified(
-          event,
-          requestId: requestId,
-          classification: classification,
-        );
-        if (!_isSessionBusy(sessionId)) {
-          _drainNextQueuedEvent(sessionId);
-        }
-        return const QueuedSendAdmission.duplicate();
-      }
+      final duplicate = _duplicateAdmission(
+        event: event,
+        request: request,
+        store: store,
+      );
+      if (duplicate != null) return duplicate;
       final owner = store?.findActiveWorkItem(sessionId);
       final notice = store?.findNotice(sessionId);
       if (_replacement.canSettle(
@@ -140,5 +140,99 @@ class SessionSendAdmissionCoordinator {
       publishAccepted(admission);
       return admission;
     });
+  }
+
+  /// Admits one immediate (idle) Send on the same chain as Stop.
+  ///
+  /// The chain covers the duplicate lookup, the durable running enqueue, the
+  /// queued acknowledgement when older work still owns the session, the busy
+  /// projection, and the synchronous start of the turn. It is released before
+  /// provider execution; the started turn is awaited afterwards with one
+  /// listener already attached, so an early error reaches the caller once
+  /// instead of being reported unhandled.
+  Future<void> admitImmediate({
+    required GatewayEvent event,
+    required AgentTurnRequest request,
+    required DateTime receivedAt,
+    required Future<void> Function(String? workItemId) startTurn,
+    TurnStageTrace? trace,
+  }) async {
+    Future<void>? startedTurn;
+    await _stopCoordinator.serializeSessionOperation<void>(
+      event.sessionId,
+      () async {
+        final store = _getPersistedState();
+        if (_duplicateAdmission(event: event, request: request, store: store) !=
+            null) {
+          return;
+        }
+        final enqueueWatch = trace?.begin();
+        final liveWorkItem = _queueCoordinator.enqueue(
+          event.sessionId,
+          event,
+          request,
+          SessionWorkState.running,
+          trace: trace,
+        );
+        recordEnqueueTrace(
+          trace,
+          enqueueWatch,
+          liveWorkItem != null,
+          liveWorkItem?.state == SessionWorkState.queued,
+        );
+        if (liveWorkItem?.state == SessionWorkState.queued) {
+          _acknowledgeQueued(
+            event: event,
+            request: request,
+            receivedAt: receivedAt,
+          );
+          return;
+        }
+        _busySessions.add(event.sessionId);
+        final turn = startTurn(liveWorkItem?.workItemId);
+        unawaited(turn.then((_) {}, onError: (Object _) {}));
+        startedTurn = turn;
+      },
+    );
+    final turn = startedTurn;
+    if (turn != null) await turn;
+  }
+
+  /// The one duplicate-Send decision shared by immediate and queued admission.
+  QueuedSendAdmission? _duplicateAdmission({
+    required GatewayEvent event,
+    required AgentTurnRequest request,
+    required PersistedRuntimeStateRepository? store,
+  }) {
+    final requestId = request.requestId;
+    final existing = requestId == null
+        ? null
+        : store?.workItems.findByRequestId(event.sessionId, requestId);
+    if (existing == null || requestId == null) return null;
+    _outcomePublisher.messageClassified(
+      event,
+      requestId: requestId,
+      classification: existing.state == SessionWorkState.queued
+          ? 'queue'
+          : 'think',
+    );
+    if (!_isSessionBusy(event.sessionId)) {
+      _drainNextQueuedEvent(event.sessionId);
+    }
+    return const QueuedSendAdmission.duplicate();
+  }
+
+  void _acknowledgeQueued({
+    required GatewayEvent event,
+    required AgentTurnRequest request,
+    required DateTime receivedAt,
+  }) {
+    _recordUserMessageAccepted(event.sessionId, receivedAt);
+    _outcomePublisher.queuedUserAccepted(
+      event: event,
+      requestId: request.requestId ?? requestIdForEvent(event),
+      receivedAt: receivedAt,
+      runId: event.runId ?? 'queued_${DateTime.now().millisecondsSinceEpoch}',
+    );
   }
 }
