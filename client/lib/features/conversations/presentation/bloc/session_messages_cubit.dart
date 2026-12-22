@@ -1129,31 +1129,8 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       return;
     }
     final activeSessionId = state.activeSessionId;
-    if (state.runtimeNotice != null && activeSessionId != null && activeSessionId.isNotEmpty) {
-      stagePendingRouteSelection(providerId: providerId, model: model);
-      if (thinkingMode != null) {
-        final trimmedThinkingMode = thinkingMode.trim();
-        if (trimmedThinkingMode.isEmpty) {
-          _setThinking(agent.id, null);
-          unawaited(preferencesRepository.clearLastThinkingMode(agent.id));
-        } else {
-          _setThinking(agent.id, trimmedThinkingMode);
-          unawaited(preferencesRepository.setLastThinkingMode(agent.id, trimmedThinkingMode));
-        }
-        sessionCubit.applyThinkingMode(
-          activeSessionId,
-          trimmedThinkingMode.isEmpty ? null : trimmedThinkingMode,
-        );
-      }
-      emit(
-        state.copyWith(
-          activeSessionId: activeSessionId,
-          nextMessageThinkingMode: _nextMessageThinkingByAgentId[agent.id],
-          error: null,
-        ),
-      );
-      return;
-    }
+    final hasActiveNotice =
+        state.runtimeNotice != null && activeSessionId != null && activeSessionId.isNotEmpty;
 
     final trimmedModel = model?.trim();
     final trimmedThinkingMode = thinkingMode?.trim();
@@ -1195,6 +1172,24 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
           trimmedThinkingMode.isEmpty ? null : trimmedThinkingMode,
         );
       }
+    }
+
+    if (hasActiveNotice) {
+      // A route picked while a failure notice owns the session belongs to the
+      // next message, so it is written to the same maps the send reads; the
+      // notice's session route stays untouched until that message is sent.
+      emit(
+        state.copyWith(
+          activeSessionId: activeSessionId,
+          nextMessageProviderId: _nextMessageProviderByAgentId[agent.id],
+          clearNextMessageProviderId: _nextMessageProviderByAgentId[agent.id] == null,
+          nextMessageModel: _nextMessageModelByAgentId[agent.id],
+          clearNextMessageModel: _nextMessageModelByAgentId[agent.id] == null,
+          nextMessageThinkingMode: _nextMessageThinkingByAgentId[agent.id],
+          error: null,
+        ),
+      );
+      return;
     }
 
     _emitCurrentState(error: null);

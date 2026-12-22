@@ -442,6 +442,7 @@ void main() {
       'workspace_id': 'workspace-1',
       'message': 'hello',
       'context': null,
+      'provider_id': 'provider-1',
       'model': 'gpt-4o',
       'thinking_mode': 'precise',
       'intent': 'auto',
@@ -828,6 +829,79 @@ void main() {
     expect(inputCubit.state.nextMessageModel, 'old-model');
     expect(inputCubit.state.pendingNextMessageProviderId, isNull);
     expect(inputCubit.state.pendingNextMessageModel, isNull);
+  });
+
+  test('a model picked while a runtime notice is active reaches the next message', () async {
+    final selectedSession = Session(
+      id: 'session-1',
+      title: 'Test Session',
+      deviceId: agent.id,
+      model: 'old-model',
+      modelProvider: 'old-provider',
+      createdAt: DateTime.now(),
+      updatedAt: DateTime.now(),
+    );
+    conversationRepository.seedSessions(agent, [selectedSession]);
+    await sessionCubit.selectSession(selectedSession);
+    await Future<void>.delayed(Duration.zero);
+    inputCubit.selectWorkspace(workspace);
+    await Future<void>.delayed(Duration.zero);
+
+    messagesCubit.emitState(
+      messagesCubit.state.copyWith(
+        activeSessionId: 'session-1',
+        runtimeNotice: const RuntimeNotice(
+          sessionId: 'session-1',
+          requestId: 'req-1',
+          status: 'blocked',
+          reason: 'provider_unavailable',
+          title: 'Provider stopped',
+          actions: ['retry'],
+        ),
+      ),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    await inputCubit.selectModel(
+      scope: CapabilityValueScope.session,
+      providerId: 'provider-new',
+      model: 'model-new',
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    await inputCubit.sendMessage('hello');
+
+    expect(conversationRepository.sentMessageRequests.single['provider_id'], 'provider-new');
+    expect(conversationRepository.sentMessageRequests.single['model'], 'model-new');
+  });
+
+  test('a model picked without a runtime notice still reaches the next message', () async {
+    final selectedSession = Session(
+      id: 'session-1',
+      title: 'Test Session',
+      deviceId: agent.id,
+      model: 'old-model',
+      modelProvider: 'old-provider',
+      createdAt: DateTime.now(),
+      updatedAt: DateTime.now(),
+    );
+    conversationRepository.seedSessions(agent, [selectedSession]);
+    await sessionCubit.selectSession(selectedSession);
+    await Future<void>.delayed(Duration.zero);
+    inputCubit.selectWorkspace(workspace);
+    await Future<void>.delayed(Duration.zero);
+
+    await inputCubit.selectModel(
+      scope: CapabilityValueScope.session,
+      providerId: 'provider-new',
+      model: 'model-new',
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    await inputCubit.sendMessage('hello');
+
+    expect(conversationRepository.sentMessageRequests.single['provider_id'], 'provider-new');
+    expect(conversationRepository.sentMessageRequests.single['model'], 'model-new');
   });
 
   test('blocks sending when a workspace is required but not selected', () async {
