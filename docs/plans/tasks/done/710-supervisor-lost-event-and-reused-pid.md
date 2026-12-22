@@ -48,6 +48,10 @@ A `watch` that prints an event in its final cycle exits as a normal success inst
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 85.9 | 16.1 | rework round, unclassified | 3 attempts; route terminal-only; rework round 15.9m; unclassified 0.3m |
+| reviewer r1 [review-253-280-supervisor-fixes] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 6.0 | 0.0 | - | route terminal-only |
+| reviewer r2 [review-253-280-supervisor-fixes] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 4.6 | 45.2 | rework round | route terminal-only |
+| critic | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 2.3 | 0.5 | unclassified | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 60m vs 102m wall; lines 120 vs 224; weight 3 vs -; review rounds 2
