@@ -159,6 +159,7 @@ function replaceBriefArgument(args, briefPath) {
           : 'cancelled while held; the task was never queued',
       });
       ctx.checkRunCompletion();
+      if (ctx.taskList.some((task) => task.startAfter === id)) ctx.launchAvailable();
       return { ok: true, taskId: id, from, status: 'aborted', signalled: null, sessionStop: null };
     }
 
