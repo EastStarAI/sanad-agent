@@ -35,7 +35,7 @@ Receive Firebase Cloud Messaging (FCM) push messages on Android through the exis
 - [x] Update `SanadPushBridge.kt` and `MainActivity.kt` so `ensureRegistration` fetches the FCM token only when `FirebaseApp.getApps(context).isNotEmpty()`, and notification-tap intents call `SanadPushBridge.onInteraction(data, "open")` in both background (`onNewIntent`) and terminated (`configureFlutterEngine`) states.
 
 ### G2 — Verification and docs
-- [x] Extend unit tests in `client/test/unit/features/notifications/mobile_push_message_test.dart` for the relay's exact flat FCM `data` payload shape.
+- [x] Cover canonical `sanad_envelope` parsing and rejection of flat-only FCM payloads in `client/test/unit/features/notifications/mobile_push_message_test.dart`.
 - [x] Confirm Settings text and capability answer stay true in both builds.
 - [x] Update `docs/technical/mobile_push_delivery.md`, `client/lib/features/notifications/AGENTS.md`, and `docs/plans/tasks/174c-mobile-push-delivery.md`.
 - [x] Build debug APK without `google-services.json` (`303s`, no Google Services resources) and with a temporary dummy `google-services.json` (`32s`, generated `google_app_id`/`gcm_defaultSenderId`/`project_id`), then delete the dummy file.
@@ -63,7 +63,7 @@ Receive Firebase Cloud Messaging (FCM) push messages on Android through the exis
 - [x] Build without `client/android/app/google-services.json` succeeds, never initializes Firebase, never registers a token, and leaves Settings text and capability honest.
 - [x] Build with `client/android/app/google-services.json` applies `google-services`, fetches and emits the FCM token through `SanadPushBridge.onToken`, and forwards foreground messages through `SanadPushBridge.onDisplay`.
 - [x] Background and terminated notification taps forward the relay's data extras through `SanadPushBridge.onInteraction(data, "open")` so Dart opens the exact session.
-- [x] Automated test proves `MobilePushMessage` parses the relay's flat `routing_data()` shape (`event_id`, `request_id`, `session_id`, `kind`, `urgency`, `action_*`).
+- [ ] Joint contract test with card 306: feed its actual FCM provider payload through `MobilePushMessage` and verify the canonical envelope, exact session, origin device, and expiry are preserved.
 - [x] No `google-services.json` is committed or left on disk.
 
 ## Definition of Done
