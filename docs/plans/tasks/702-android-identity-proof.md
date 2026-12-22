@@ -35,8 +35,8 @@ estimate_rationale: "S by files touched (two workflows, one operations page, tas
 - [x] Commit locally.
 
 ### G3 — Shared proof in release workflow
-- [ ] Remove the inline `apksigner` command from `.github/workflows/release.yml`'s `client-android` job and add a `Verify signed Android artifacts` step calling `bash client/release/android/verify_android_release.sh` in the shape `.github/workflows/play-upload.yml` uses.
-- [ ] Commit locally.
+- [x] Remove the inline `apksigner` command from `.github/workflows/release.yml`'s `client-android` job and add a `Verify signed Android artifacts` step calling `bash client/release/android/verify_android_release.sh` in the shape `.github/workflows/play-upload.yml` uses.
+- [x] Commit locally.
 
 ### G4 — Green verification
 - [ ] Run the extended ownership guard (plus a negative check proving an inline `apksigner` line would fail).
