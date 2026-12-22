@@ -37,6 +37,7 @@ class CapabilityToolGroupDetail extends StatelessWidget {
     required this.busy,
     required this.workspaceScope,
     required this.onToggle,
+    this.toolsError = false,
     this.onMemberToggle,
     this.onConnectorToggle,
     this.computerUse,
@@ -47,6 +48,10 @@ class CapabilityToolGroupDetail extends StatelessWidget {
   final CapabilityToolRow row;
   final bool busy;
   final bool workspaceScope;
+
+  /// True when this connector's tool inspection failed: known tools stay and
+  /// only the missing part is explained.
+  final bool toolsError;
 
   /// Writes the group's new value and reports whether the Agent accepted it.
   final Future<bool> Function(bool enabled) onToggle;
@@ -131,6 +136,14 @@ class CapabilityToolGroupDetail extends StatelessWidget {
               Chip(label: Text(l10n.capabilitiesToolGroupOneSwitch)),
           ],
         ),
+        if (row.isConnector && toolsError) ...[
+          const SizedBox(height: 10),
+          _ScopeNote(
+            key: const Key('capabilities_connector_tools_error'),
+            icon: Icons.error_outline,
+            text: l10n.capabilitiesConnectorToolsUnavailable,
+          ),
+        ],
         if (row.locked) ...[
           const SizedBox(height: 10),
           _ScopeNote(
@@ -162,10 +175,12 @@ class CapabilityToolGroupDetail extends StatelessWidget {
                 )
               : null,
         ),
-        if (!row.isConnector && row.members.isNotEmpty) ...[
+        if (row.members.isNotEmpty) ...[
           const SizedBox(height: 8),
           Text(
-            row.isAllTogether
+            row.isConnector
+                ? l10n.capabilitiesConnectorToolsTitle
+                : row.isAllTogether
                 ? l10n.capabilitiesToolGroupMembersMirrored
                 : l10n.capabilitiesToolGroupMembers,
             style: theme.textTheme.labelLarge?.copyWith(
@@ -199,7 +214,9 @@ class CapabilityToolGroupDetail extends StatelessWidget {
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     title: Text(member.id),
-                    subtitle: member.locked
+                    subtitle: !member.editable
+                        ? Text(l10n.capabilitiesConnectorToolConfigNote)
+                        : member.locked
                         ? Text(l10n.capabilitiesToolGroupLockedGlobally)
                         : null,
                     value: member.enabled,
@@ -207,6 +224,7 @@ class CapabilityToolGroupDetail extends StatelessWidget {
                         row.canWrite &&
                             !busy &&
                             !member.locked &&
+                            member.editable &&
                             !row.locked &&
                             memberOn &&
                             onMemberToggle != null
@@ -347,6 +365,7 @@ class CapabilityToolGroupDetailPage extends StatefulWidget {
     required this.busy,
     required this.workspaceScope,
     required this.onToggle,
+    this.toolsError = false,
     this.onMemberToggle,
     this.onConnectorToggle,
     this.computerUse,
@@ -357,6 +376,7 @@ class CapabilityToolGroupDetailPage extends StatefulWidget {
   final CapabilityToolRow row;
   final bool busy;
   final bool workspaceScope;
+  final bool toolsError;
   final Future<bool> Function(bool enabled) onToggle;
   final Future<bool> Function(ToolGroupMemberEntry member, bool enabled)?
   onMemberToggle;
@@ -427,9 +447,11 @@ class _CapabilityToolGroupDetailPageState
               members: widget.row.members,
               copyKey: widget.row.copyKey,
               ownerEnabled: widget.row.ownerEnabled,
+              toolsKnown: widget.row.toolsKnown,
             ),
             busy: _busy || widget.busy,
             workspaceScope: widget.workspaceScope,
+            toolsError: widget.toolsError,
             onToggle: _toggle,
             onMemberToggle: widget.onMemberToggle,
             onConnectorToggle: widget.onConnectorToggle,

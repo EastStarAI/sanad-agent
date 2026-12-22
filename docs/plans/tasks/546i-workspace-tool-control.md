@@ -96,7 +96,7 @@ inspected page owns, and no scope can widen another.
   connector-tool write/refusals; no MCP connection during settings reads;
   lazy discovery/cache path supports scope/workspace; canonical admission and
   result events updated; no workspace paths/secrets leaked.
-- [ ] **G4 Client:** connector group detail in Tools shows each connector tool
+- [x] **G4 Client:** connector group detail in Tools shows each connector tool
   with a writable switch in global and workspace scope, locked/disabled when
   global or connector config is off, bounded error state, master switch and
   `Open Connectors` retained; en/ar localization via ARB with no hardcoded

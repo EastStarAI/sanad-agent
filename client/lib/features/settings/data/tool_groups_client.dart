@@ -192,6 +192,8 @@ class ToolGroupConnectorEntry {
     required this.workspaceEnabled,
     required this.locked,
     this.ownerEnabled = true,
+    this.tools = const [],
+    this.toolsKnown = false,
   });
 
   final String id;
@@ -202,8 +204,16 @@ class ToolGroupConnectorEntry {
   final bool locked;
   final bool ownerEnabled;
 
+  /// One entry per tool this connector exposes, with its two-scope state.
+  final List<ToolGroupMemberEntry> tools;
+
+  /// Whether [tools] is the complete discovered list or only what the Agent
+  /// already knew (configuration exclusions and stored narrowing).
+  final bool toolsKnown;
+
   factory ToolGroupConnectorEntry.fromJson(Map<String, dynamic> json) {
     final name = json['name']?.toString() ?? '';
+    final rawTools = json['tools'];
     return ToolGroupConnectorEntry(
       id: json['id']?.toString() ?? 'connector:$name',
       name: name,
@@ -212,12 +222,23 @@ class ToolGroupConnectorEntry {
       workspaceEnabled: json['workspace_enabled'] != false,
       locked: json['locked'] == true,
       ownerEnabled: json['owner_enabled'] != false,
+      toolsKnown: json['tools_known'] == true,
+      tools: rawTools is List
+          ? [
+              for (final tool in rawTools)
+                if (tool is Map)
+                  ToolGroupMemberEntry.fromJson(
+                    Map<String, dynamic>.from(tool),
+                  ),
+            ]
+          : const [],
     );
   }
 
   ToolGroupConnectorEntry copyWith({
     bool? globalEnabled,
     bool? workspaceEnabled,
+    List<ToolGroupMemberEntry>? tools,
   }) {
     final nextGlobal = globalEnabled ?? this.globalEnabled;
     final nextWorkspace = workspaceEnabled ?? this.workspaceEnabled;
@@ -229,8 +250,30 @@ class ToolGroupConnectorEntry {
       workspaceEnabled: nextWorkspace,
       locked: locked,
       ownerEnabled: ownerEnabled,
+      tools: tools ?? this.tools,
+      toolsKnown: toolsKnown,
     );
   }
+
+  /// The same entry with one tool's switch projected optimistically.
+  ToolGroupConnectorEntry withToolEnabled(String toolId, bool enabled) =>
+      copyWith(
+        tools: [
+          for (final tool in tools)
+            if (tool.id == toolId)
+              ToolGroupMemberEntry(
+                id: tool.id,
+                kind: tool.kind,
+                enabled: enabled,
+                globalEnabled: tool.globalEnabled,
+                workspaceEnabled: tool.workspaceEnabled,
+                locked: tool.locked,
+                editable: tool.editable,
+              )
+            else
+              tool,
+        ],
+      );
 }
 
 /// One installed skill and its two scope answers.
@@ -410,6 +453,29 @@ class ToolGroupSnapshot {
           )
         else
           connector,
+    ],
+    skills: skills,
+    workspaceId: workspaceId,
+    scope: scope,
+    canWrite: canWrite,
+    failClosed: failClosed,
+    globalFailClosed: globalFailClosed,
+    unresolvedGroupIds: unresolvedGroupIds,
+  );
+
+  /// The same snapshot with one connector tool projected optimistically.
+  ToolGroupSnapshot withConnectorToolEnabled(
+    String connector,
+    String toolId,
+    bool enabled,
+  ) => ToolGroupSnapshot(
+    groups: groups,
+    connectors: [
+      for (final entry in connectors)
+        if (entry.name == connector)
+          entry.withToolEnabled(toolId, enabled)
+        else
+          entry,
     ],
     skills: skills,
     workspaceId: workspaceId,

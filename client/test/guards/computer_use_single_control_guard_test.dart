@@ -34,10 +34,14 @@ void main() {
   });
 
   test('only one source renders a switch for computer use', () {
+    // A switch *widget* is what this guard owns. Matching the bare substring
+    // `Switch(` also matched an identifier that merely ends in it (the
+    // one-switch tool count label), which is a false control report.
+    final switchWidget = RegExp(r'\bSwitch(ListTile)?\(');
     final switchSources = sources.where((file) {
       final source = file.readAsStringSync();
       if (!source.contains('computer_use')) return false;
-      return source.contains('SwitchListTile(') || source.contains('Switch(');
+      return switchWidget.hasMatch(source);
     }).map(path).toList();
 
     expect(

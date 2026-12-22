@@ -91,6 +91,10 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
   bool _groupsLoading = false;
   bool _groupsFailed = false;
 
+  /// Connectors whose tool inspection failed. One bounded flag per connector:
+  /// its previously known tools stay on screen and only writes are explained.
+  final Set<String> _connectorToolErrors = <String>{};
+
   DeviceSettingsSnapshot? _settings;
 
   String? _selectedRowId;
@@ -230,14 +234,27 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
         _snapshot?.effective.servers ?? const <McpRuntimeServerEntry>[];
     return <CapabilityToolRow>[
       for (final entry in servers)
-        CapabilityToolRow.fromConnector(
-          name: entry.name,
-          ownerEnabled: entry.config.enabled,
-          control: _groups?.connectorFor(entry.name),
-          canWrite: (_groups?.canWrite ?? false) && !_bulkRunning,
-          workspaceScope: _workspaceScope,
-        ),
+        ?_connectorRowFor(entry.name, ownerEnabled: entry.config.enabled),
     ];
+  }
+
+  /// One connector row, merging its inventory entry with the tool-control
+  /// projection. Null when the connector is no longer in the inventory.
+  CapabilityToolRow? _connectorRowFor(
+    String name, {
+    bool? ownerEnabled,
+  }) {
+    final servers =
+        _snapshot?.effective.servers ?? const <McpRuntimeServerEntry>[];
+    final entry = servers.where((server) => server.name == name).firstOrNull;
+    if (entry == null && ownerEnabled == null) return null;
+    return CapabilityToolRow.fromConnector(
+      name: name,
+      ownerEnabled: ownerEnabled ?? entry?.config.enabled ?? true,
+      control: _groups?.connectorFor(name),
+      canWrite: (_groups?.canWrite ?? false) && !_bulkRunning,
+      workspaceScope: _workspaceScope,
+    );
   }
 
   List<CapabilityToolRow> _agentRows(AppLocalizations l10n) {
@@ -319,9 +336,15 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
     row: row,
     enabled: enabled,
     // A member of the skills group is a skill key, not a tool key: writing the
-    // wrong set would show a switch that the loader never reads.
+    // wrong set would show a switch that the loader never reads. A connector
+    // tool needs its connector beside its raw tool name.
     toolId: member.kind == ToolGroupMemberKind.skill ? null : member.id,
     skillId: member.kind == ToolGroupMemberKind.skill ? member.id : null,
+    connectorId: row.isConnector ? row.daemonId : null,
+    optimistic: row.isConnector
+        ? (current) =>
+              current.withConnectorToolEnabled(row.daemonId, member.id, enabled)
+        : null,
   );
 
   Future<bool> _writeConnector(CapabilityToolRow row, bool enabled) => _write(
@@ -419,25 +442,28 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
     return l10n.capabilitiesComputerUseAccessDenied;
   }
 
-  void _openRow(CapabilityToolRow row) {
+  Future<void> _openRow(CapabilityToolRow row) async {
+    final current = row.isConnector ? await _ensureConnectorTools(row) : row;
+    if (!mounted) return;
     if (!widget.compact) {
-      setState(() => _selectedRowId = row.id);
+      setState(() => _selectedRowId = current.id);
       return;
     }
     Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
         builder: (routeContext) => CapabilityToolGroupDetailPage(
-          row: row,
-          busy: _busyRows.contains(row.id),
+          row: current,
+          busy: _busyRows.contains(current.id),
           workspaceScope: _workspaceScope,
-          onToggle: (value) => _writeGroup(row, value),
-          onMemberToggle: row.isAllTogether
+          toolsError: _connectorToolErrors.contains(current.daemonId),
+          onToggle: (value) => _writeGroup(current, value),
+          onMemberToggle: current.isAllTogether
               ? null
-              : (member, value) => _writeMember(row, member, value),
-          onConnectorToggle: row.isConnector
-              ? (value) => _writeConnector(row, value)
+              : (member, value) => _writeMember(current, member, value),
+          onConnectorToggle: current.isConnector
+              ? (value) => _writeConnector(current, value)
               : null,
-          computerUse: row.isConnector ? null : _computerUseState,
+          computerUse: current.isConnector ? null : _computerUseState,
           onGrantAccess: _canGrantComputerUse ? _grantComputerUseAccess : null,
           onOpenConnectors: widget.onOpenConnectors == null
               ? null
@@ -448,6 +474,39 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
         ),
       ),
     );
+  }
+
+  /// Inspects one connector through the existing lazy path when its tools were
+  /// never discovered here, then re-reads the projection.
+  ///
+  /// `tools.groups` itself never connects: inspection is the explicit action
+  /// that lists the tools, and the runtime caches the answer for the next read.
+  /// A failed inspection keeps the previously known tools and records one
+  /// bounded flag instead of clearing the section.
+  Future<CapabilityToolRow> _ensureConnectorTools(CapabilityToolRow row) async {
+    if (row.toolsKnown) return row;
+    setState(() => _busyRows.add(row.id));
+    try {
+      final inspection = await context.read<McpRuntimeClient>().inspectServer(
+        device: widget.device,
+        serverName: row.daemonId,
+        scope: _workspaceScope
+            ? McpConfigScope.effective
+            : McpConfigScope.global,
+        workspaceId: widget.workspaceId,
+      );
+      if (inspection.success) {
+        _connectorToolErrors.remove(row.daemonId);
+      } else {
+        _connectorToolErrors.add(row.daemonId);
+      }
+    } catch (_) {
+      _connectorToolErrors.add(row.daemonId);
+    }
+    await _fetchGroups();
+    if (!mounted) return row;
+    setState(() => _busyRows.remove(row.id));
+    return _connectorRowFor(row.daemonId) ?? row;
   }
 
   /// Whether the inspected device reports a grantable computer-use capability.
@@ -582,6 +641,7 @@ class _CapabilityToolsTabState extends State<CapabilityToolsTab>
                     row: selected,
                     busy: _busyRows.contains(selected.id),
                     workspaceScope: _workspaceScope,
+                    toolsError: _connectorToolErrors.contains(selected.daemonId),
                     onToggle: (value) => _writeGroup(selected, value),
                     onMemberToggle: selected.isAllTogether
                         ? null

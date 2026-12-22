@@ -24,6 +24,7 @@ class CapabilityToolRow {
     this.members = const [],
     this.copyKey,
     this.ownerEnabled = true,
+    this.toolsKnown = true,
   });
 
   /// Surface identity used by widget keys: `core:<id>` or `connector:<name>`.
@@ -45,6 +46,13 @@ class CapabilityToolRow {
   final List<ToolGroupMemberEntry> members;
   final String? copyKey;
   final bool ownerEnabled;
+
+  /// Whether [members] is the complete list the source exposes.
+  ///
+  /// A connector that was never inspected in this workspace reports only the
+  /// tools it already knows about, so its detail says so instead of claiming a
+  /// complete inventory.
+  final bool toolsKnown;
 
   bool get isConnector => kind == CapabilityToolRowKind.connector;
   bool get isAllTogether => controlKind == ToolGroupControlKind.allTogether;
@@ -92,6 +100,9 @@ class CapabilityToolRow {
     locked: workspaceScope && (control?.locked ?? !ownerEnabled),
     canWrite: canWrite,
     ownerEnabled: ownerEnabled,
+    toolCount: control?.tools.length,
+    members: control?.tools ?? const [],
+    toolsKnown: control?.toolsKnown ?? false,
   );
 }
 

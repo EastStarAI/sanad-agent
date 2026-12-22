@@ -895,6 +895,178 @@ void main() {
       expect(groupsClient.lastWrittenConnectorId, 'demo-server');
     });
 
+    testWidgets('a connector detail lists its tools with one switch each', (
+      tester,
+    ) async {
+      groupsClient.connectorControls = const [
+        ToolGroupConnectorEntry(
+          id: 'connector:demo-server',
+          name: 'demo-server',
+          enabled: true,
+          globalEnabled: true,
+          workspaceEnabled: true,
+          locked: false,
+          toolsKnown: true,
+          tools: [
+            ToolGroupMemberEntry(
+              id: 'hello',
+              enabled: true,
+              globalEnabled: true,
+              workspaceEnabled: true,
+              locked: false,
+              editable: true,
+            ),
+            ToolGroupMemberEntry(
+              id: 'excluded',
+              enabled: false,
+              globalEnabled: false,
+              workspaceEnabled: true,
+              locked: true,
+              editable: false,
+            ),
+          ],
+        ),
+      ];
+      await _pumpPage(
+        tester,
+        initialTab: CapabilityTab.tools,
+        size: const Size(1200, 1200),
+      );
+
+      await tester.tap(
+        find.byKey(const Key('capabilities_tool_group_connector:demo-server')),
+      );
+      await _pumpFrames(tester);
+
+      final hello = find.byKey(
+        const Key('capabilities_tool_member_switch_connector:demo-server_hello'),
+      );
+      final excluded = find.byKey(
+        const Key(
+          'capabilities_tool_member_switch_connector:demo-server_excluded',
+        ),
+      );
+      expect(hello, findsOneWidget);
+      expect(excluded, findsOneWidget);
+      // The connector configuration excludes `excluded`: this surface never
+      // offers a switch for it.
+      expect(tester.widget<SwitchListTile>(excluded).onChanged, isNull);
+
+      await tester.tap(hello);
+      await _pumpFrames(tester);
+      expect(groupsClient.lastWrittenGroupId, 'connector:demo-server');
+      expect(groupsClient.lastWrittenConnectorId, 'demo-server');
+      expect(groupsClient.lastWrittenToolId, 'hello');
+    });
+
+    testWidgets('a failed connector inspection keeps known tools', (
+      tester,
+    ) async {
+      mcpClient.failInspection = true;
+      groupsClient.connectorControls = const [
+        ToolGroupConnectorEntry(
+          id: 'connector:demo-server',
+          name: 'demo-server',
+          enabled: true,
+          globalEnabled: true,
+          workspaceEnabled: true,
+          locked: false,
+          toolsKnown: false,
+          tools: [
+            ToolGroupMemberEntry(
+              id: 'hello',
+              enabled: true,
+              globalEnabled: true,
+              workspaceEnabled: true,
+              locked: false,
+              editable: true,
+            ),
+          ],
+        ),
+      ];
+      await _pumpPage(
+        tester,
+        initialTab: CapabilityTab.tools,
+        size: const Size(1200, 1200),
+      );
+
+      await tester.tap(
+        find.byKey(const Key('capabilities_tool_group_connector:demo-server')),
+      );
+      await _pumpFrames(tester);
+
+      // The lazy inspection ran once, failed, and the section kept the tools it
+      // already knew instead of clearing them.
+      expect(mcpClient.inspectServerCalls, 1);
+      expect(
+        find.byKey(const Key('capabilities_connector_tools_error')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(
+          const Key(
+            'capabilities_tool_member_switch_connector:demo-server_hello',
+          ),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a rejected connector tool write reverts its switch', (
+      tester,
+    ) async {
+      groupsClient.failWrites = true;
+      groupsClient.writeDelay = const Duration(milliseconds: 200);
+      groupsClient.connectorControls = const [
+        ToolGroupConnectorEntry(
+          id: 'connector:demo-server',
+          name: 'demo-server',
+          enabled: true,
+          globalEnabled: true,
+          workspaceEnabled: true,
+          locked: false,
+          toolsKnown: true,
+          tools: [
+            ToolGroupMemberEntry(
+              id: 'hello',
+              enabled: true,
+              globalEnabled: true,
+              workspaceEnabled: true,
+              locked: false,
+              editable: true,
+            ),
+          ],
+        ),
+      ];
+      await _pumpPage(
+        tester,
+        initialTab: CapabilityTab.tools,
+        size: const Size(1200, 1200),
+      );
+
+      await tester.tap(
+        find.byKey(const Key('capabilities_tool_group_connector:demo-server')),
+      );
+      await _pumpFrames(tester);
+      final hello = find.byKey(
+        const Key('capabilities_tool_member_switch_connector:demo-server_hello'),
+      );
+
+      await tester.tap(hello);
+      await tester.pump();
+      // Optimistic: the switch moved before the Agent answered.
+      expect(tester.widget<SwitchListTile>(hello).value, isFalse);
+
+      await tester.pump(const Duration(milliseconds: 300));
+      await _pumpFrames(tester);
+      // The refusal restored the previous value.
+      expect(tester.widget<SwitchListTile>(hello).value, isTrue);
+      expect(groupsClient.writeCalls, 1);
+      // Let the failure toast drain so no timer outlives the test.
+      await tester.pump(const Duration(seconds: 8));
+      await tester.pumpAndSettle();
+    });
+
     testWidgets('an unreadable device document explains its switches', (
       tester,
     ) async {
@@ -1124,6 +1296,9 @@ class _StubMcpClient extends McpRuntimeClient {
   String? lastServersWorkspaceId;
   McpRuntimeSnapshot serverSnapshot = _snapshot();
 
+  /// Makes the next inspection report a connector that cannot be reached.
+  bool failInspection = false;
+
   @override
   Future<McpRuntimeSnapshot> listServers({DeviceConfig? device, String? workspaceId}) async {
     listServersCalls++;
@@ -1150,6 +1325,16 @@ class _StubMcpClient extends McpRuntimeClient {
     Map<String, dynamic> secrets = const {},
   }) async {
     inspectServerCalls++;
+    if (failInspection) {
+      return McpServerInspection(
+        name: serverName,
+        success: false,
+        tools: const [],
+        scope: scope,
+        workspaceId: workspaceId,
+        error: 'connector unavailable',
+      );
+    }
     return McpServerInspection(
       name: serverName,
       success: true,
