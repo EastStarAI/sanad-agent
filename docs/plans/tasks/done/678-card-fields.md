@@ -45,16 +45,18 @@ once in the skills that shape and create them.
       developer and pull-request lifecycle skills), and number 678 is free in
       `docs/plans/tasks/` and `docs/plans/tasks/done/`.
 - [x] Callers of card creation checked: the tracker repository's live E2E tests
-      and README/SKILL examples would fail without the fields (examples updated,
-      E2E reported); no creation path exists in the delegate `bin` or the
-      watcher.
+      and README/SKILL examples would fail without the fields (examples and E2E
+      callers updated, E2E not run live); no creation path exists in the delegate
+      `bin` or the watcher.
 
 ### G1 - Tracker CLI guard
 
-- [x] Tests first: `TestCreateShapingFields` (6 tests) was red on the missing
+- [x] Tests first: `TestCreateShapingFields` (7 tests) was red on the missing
       refusal and the platform note, then green; a non-Decision create with any
       of the four fields missing is refused before a request, naming every
-      missing flag.
+      missing flag. Rework 1 adds the effective last value: a repeated field is
+      judged by the value that wins, a blank override counts as missing, and the
+      regression asserts no client call.
 - [x] A platform value of none is accepted, states "not platform-specific", and
       sends no Platform value.
 - [x] A generic field value counts as the named field.
@@ -111,7 +113,7 @@ once in the skills that shape and create them.
       `agent/`.
 - [x] Bounded `fvm dart analyze` in `agent/`.
 - [x] No runtime, queue, or live board touched.
-- [ ] Task file consistent with `docs/llms.txt`; landing moves it to
+- [x] Task file consistent with `docs/llms.txt`; moved to
       `docs/plans/tasks/done/`.
 
 ## Timing
