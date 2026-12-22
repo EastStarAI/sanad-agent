@@ -298,11 +298,11 @@ to `gitlab`. Tick a gate only in the commit that closes it.
 
 #### G6-3 - One FIFO claim (critic order 3)
 
-- [ ] Red: `Transient claim failure preserves head and drains once without
+- [x] Red: `Transient claim failure preserves head and drains once without
       another Send.`
-- [ ] Validate the expected durable head before mutation; dequeue only after a
+- [x] Validate the expected durable head before mutation; dequeue only after a
       matching claim; never dispatch on a null or throwing claim.
-- [ ] Orchestrator drain and restorer: retain the accepted FIFO on failure and
+- [x] Orchestrator drain and restorer: retain the accepted FIFO on failure and
       re-drive a transient failure without another Send, bounded. On an
       exhausted storage failure keep the queue and expose recovery instead of
       a Send rejection.

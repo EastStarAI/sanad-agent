@@ -393,11 +393,13 @@ class PersistedRuntimeStateRepository {
   SessionWorkItem? claimNextQueuedWorkItem(
     String sessionId, {
     SessionWorkState toState = SessionWorkState.running,
+    String? expectedWorkItemId,
   }) => _executionState
       .claimNext(
         sessionId,
         isResume: toState == SessionWorkState.resuming,
         toState: toState,
+        expectedWorkItemId: expectedWorkItemId,
       )
       .value;
 

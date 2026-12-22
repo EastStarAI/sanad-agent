@@ -1182,7 +1182,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     }
   }
 
-  void _drainNextQueuedEvent(String sessionId) {
+  void _drainNextQueuedEvent(String sessionId, {int attempt = 0}) {
     if (_controlledRestartDraining) {
       return;
     }
@@ -1193,6 +1193,21 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     }
     final nextRun = _queueCoordinator.claimNext(sessionId);
     if (nextRun == null) {
+      // The claim never dequeues on failure, so the accepted FIFO is intact.
+      // Re-drive a transient storage failure without waiting for another Send,
+      // bounded; an exhausted failure leaves the queue for recovery to retry.
+      final retained = _queueCoordinator.getQueuedEvents(sessionId).isNotEmpty;
+      if (attempt + 1 < SessionQueueCoordinator.claimMaxAttempts && retained) {
+        Timer(
+          SessionQueueCoordinator.claimRetryDelay,
+          () => _drainNextQueuedEvent(sessionId, attempt: attempt + 1),
+        );
+      } else if (retained) {
+        _logger.warning(
+          'Queued claim for session $sessionId kept failing; '
+          'the queue is retained for recovery.',
+        );
+      }
       return;
     }
     _logger.info('Processing next queued event for session: $sessionId');

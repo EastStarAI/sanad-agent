@@ -197,9 +197,14 @@ class SessionWorkItemRepository {
   /// Atomically claims the oldest queued work item for a session by moving it
   /// to [toState]. Returns the claimed item after transition, or null when no
   /// queued item exists.
+  /// Claims the oldest queued row, but only when it is [expectedWorkItemId].
+  ///
+  /// The expected-head check runs inside the claim transaction, before the
+  /// row is mutated, so a stale FIFO entry can never promote a different item.
   SessionWorkItem? claimNextQueuedWorkItem(
     String sessionId, {
     SessionWorkState toState = SessionWorkState.running,
+    String? expectedWorkItemId,
     AgentStateTransaction? transaction,
   }) {
     final allowedTargets = {
@@ -242,6 +247,10 @@ class SessionWorkItemRepository {
       }
 
       final current = SessionWorkItem.fromRow(rows.first);
+      if (expectedWorkItemId != null &&
+          current.workItemId != expectedWorkItemId) {
+        return null;
+      }
       tx.db.execute(
         '''
         UPDATE session_work_items

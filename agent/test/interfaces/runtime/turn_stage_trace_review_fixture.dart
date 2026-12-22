@@ -226,9 +226,14 @@ class ControlledPersistedRuntimeStateRepository
   SessionWorkItem? claimNextQueuedWorkItem(
     String sessionId, {
     SessionWorkState toState = SessionWorkState.running,
+    String? expectedWorkItemId,
   }) {
     onClaim?.call();
-    return super.claimNextQueuedWorkItem(sessionId, toState: toState);
+    return super.claimNextQueuedWorkItem(
+      sessionId,
+      toState: toState,
+      expectedWorkItemId: expectedWorkItemId,
+    );
   }
 
   @override

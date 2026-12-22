@@ -127,35 +127,41 @@ class SessionQueueCoordinator {
         );
   }
 
+  /// Bounded re-drive policy for a claim that failed without dequeuing.
+  static const int claimMaxAttempts = 5;
+  static const Duration claimRetryDelay = Duration(milliseconds: 100);
+
+  /// Claims the FIFO head durably, dequeuing it only after a matching claim.
+  ///
+  /// A null or throwing claim changes nothing: the accepted head stays in the
+  /// queue so the caller can re-drive it without another Send.
   QueuedRun? claimNext(String sessionId) {
     final queue = _pendingEvents[sessionId];
     if (queue == null || queue.isEmpty) {
       return null;
     }
-    final nextRun = queue.removeAt(0);
+    final nextRun = queue.first;
+    final trace = startQueuedRunTrace(nextRun.event, nextRun.trace);
+    final claimWatch = trace?.begin();
+    SessionWorkItem? claimed;
+    try {
+      claimed = _getPersistedState()?.claimNextQueuedWorkItem(
+        sessionId,
+        toState: nextRun.isResume
+            ? SessionWorkState.resuming
+            : SessionWorkState.running,
+        expectedWorkItemId: nextRun.workItemId,
+      );
+    } catch (_) {
+      return null;
+    }
+    if (claimed == null) return null;
+    queue.removeAt(0);
     if (queue.isEmpty) {
       _pendingEvents.remove(sessionId);
     }
-    final trace = startQueuedRunTrace(nextRun.event, nextRun.trace);
-    final claimWatch = trace?.begin();
-    final claimed = _getPersistedState()?.claimNextQueuedWorkItem(
-      sessionId,
-      toState: nextRun.isResume
-          ? SessionWorkState.resuming
-          : SessionWorkState.running,
-    );
-    if (claimed != null &&
-        nextRun.workItemId != null &&
-        claimed.workItemId != nextRun.workItemId) {
-      throw StateError(
-        'FIFO claim mismatch: expected ${nextRun.workItemId}, got ${claimed.workItemId}',
-      );
-    }
     recordQueuedClaimTrace(trace, claimWatch, restored: nextRun.restored);
-    return nextRun.copyWith(
-      workItemId: claimed?.workItemId,
-      trace: trace,
-    );
+    return nextRun.copyWith(workItemId: claimed.workItemId, trace: trace);
   }
 
   void removePendingEvents(String sessionId) {

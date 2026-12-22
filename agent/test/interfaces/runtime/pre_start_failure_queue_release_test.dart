@@ -332,6 +332,116 @@ void main() {
     expect(runtime.findActiveWorkItem(sessionId), isNull);
   });
 
+  test(
+    'Transient claim failure preserves head and drains once without another '
+    'Send',
+    () async {
+      const sessionId = 's-g3-claim';
+      await createSession(sessionId);
+
+      // Park the session busy so the next Send is durably queued.
+      orchestrator.debugMarkSessionBusy(sessionId);
+      await orchestrator.handleEvent(think(sessionId, 'req-queued'));
+      await Future<void>.delayed(Duration.zero);
+      expect(classifications('req-queued'), ['queue']);
+      expect(orchestrator.getQueuedEvents(sessionId), hasLength(1));
+
+      // Storage fault: the claim UPDATE aborts while the marker row exists.
+      state.db.execute('CREATE TABLE claim_fault (id INTEGER PRIMARY KEY)');
+      state.db.execute('INSERT INTO claim_fault (id) VALUES (1)');
+      state.db.execute('''
+        CREATE TRIGGER fail_claim
+        BEFORE UPDATE ON session_work_items
+        WHEN (SELECT COUNT(*) FROM claim_fault) > 0
+        BEGIN
+          SELECT RAISE(ABORT, 'claim blocked');
+        END;
+      ''');
+
+      orchestrator.debugClearSessionBusy(sessionId);
+      orchestrator.debugExitCompactionBarrier(sessionId);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(adapter.calls, 0, reason: 'a failed claim never dispatches');
+      expect(
+        orchestrator.getQueuedEvents(sessionId).map((event) => event.runId),
+        ['req-queued'],
+        reason: 'the accepted head is never dequeued on failure',
+      );
+      expect(
+        runtime.workItems
+            .findAllWorkItems(sessionId)
+            .firstWhere((item) => item.requestId == 'req-queued')
+            .state,
+        SessionWorkState.queued,
+      );
+
+      // Fault clears: the bounded re-drive drains the same head exactly once.
+      state.db.execute('DELETE FROM claim_fault');
+      final terminal = await terminalFor('req-queued');
+      expect(terminal.message.content, contains('ok'));
+      expect(adapter.calls, 1);
+      expect(orchestrator.getQueuedEvents(sessionId), isEmpty);
+      expect(
+        runtime.workItems
+            .findAllWorkItems(sessionId)
+            .firstWhere((item) => item.requestId == 'req-queued')
+            .state,
+        SessionWorkState.completed,
+      );
+    },
+  );
+
+  test('exhausted storage keeps the queue instead of rejecting the Send',
+      () async {
+    const sessionId = 's-g3-exhausted';
+    await createSession(sessionId);
+
+    orchestrator.debugMarkSessionBusy(sessionId);
+    await orchestrator.handleEvent(think(sessionId, 'req-queued'));
+    await Future<void>.delayed(Duration.zero);
+    expect(classifications('req-queued'), ['queue']);
+
+    state.db.execute('CREATE TABLE claim_fault (id INTEGER PRIMARY KEY)');
+    state.db.execute('INSERT INTO claim_fault (id) VALUES (1)');
+    state.db.execute('''
+      CREATE TRIGGER fail_claim
+      BEFORE UPDATE ON session_work_items
+      WHEN (SELECT COUNT(*) FROM claim_fault) > 0
+      BEGIN
+        SELECT RAISE(ABORT, 'claim blocked');
+      END;
+    ''');
+
+    orchestrator.debugClearSessionBusy(sessionId);
+    orchestrator.debugExitCompactionBarrier(sessionId);
+    // Let the bounded re-drive exhaust itself.
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+
+    expect(adapter.calls, 0);
+    expect(
+      orchestrator.getQueuedEvents(sessionId).map((event) => event.runId),
+      ['req-queued'],
+      reason: 'an exhausted claim keeps the queue',
+    );
+    expect(
+      runtime.workItems
+          .findAllWorkItems(sessionId)
+          .firstWhere((item) => item.requestId == 'req-queued')
+          .state,
+      SessionWorkState.queued,
+    );
+    expect(
+      responses.where(
+        (response) =>
+            (response.message.metadata?['canonical_payload']
+                as Map?)?['code'] ==
+            'replacement_refused',
+      ),
+      isEmpty,
+      reason: 'the accepted Send is never rejected by a storage failure',
+    );
+  });
+
   test('a failed resume stays blocked but resumable: the orchestrator records '
       'the suspended state so Retry can claim it', () async {
     final sessionId = sessions

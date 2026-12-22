@@ -737,6 +737,7 @@ class SessionExecutionStateCoordinator {
     String sessionId, {
     bool isResume = false,
     SessionWorkState? toState,
+    String? expectedWorkItemId,
   }) {
     final mutation = _state.transaction((tx) {
       final targetState =
@@ -745,6 +746,7 @@ class SessionExecutionStateCoordinator {
       final item = _workItems.claimNextQueuedWorkItem(
         sessionId,
         toState: targetState,
+        expectedWorkItemId: expectedWorkItemId,
         transaction: tx,
       );
       return SessionExecutionMutation(
