@@ -5,6 +5,7 @@ import 'package:sanad_client/features/auth/presentation/bloc/auth_cubit.dart';
 import 'package:sanad_client/features/auth/presentation/bloc/auth_state.dart';
 import 'package:sanad_client/features/devices/data/daemon/local_daemon_controller.dart';
 import 'package:sanad_client/features/devices/data/device_connection_coordinator.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_cubit.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/gateway_connection_cubit.dart';
@@ -26,11 +27,38 @@ class _SignedOutAuth extends Fake implements AuthCubit {
   Stream<AuthState> get stream => const Stream.empty();
 }
 
+class _SignedInAuth extends Fake implements AuthCubit {
+  @override
+  AuthState get state => const AuthAuthenticated(
+        username: 'user',
+        email: 'user@example.com',
+        userId: 'user-1',
+        accessToken: 'access-token',
+        userCredits: 0,
+        totalCredits: 0,
+      );
+  @override
+  Stream<AuthState> get stream => const Stream.empty();
+}
+
 class _IdleDevices extends Fake implements DeviceCubit {
   @override
   DeviceState get state => const DeviceNoActive();
   @override
   Stream<DeviceState> get stream => const Stream.empty();
+}
+
+class _SnapshotDevices extends Fake implements DeviceCubit {
+  _SnapshotDevices(this.inventory);
+
+  final List<DeviceConfig> inventory;
+
+  @override
+  DeviceState get state => DeviceNoActive(agents: inventory);
+  @override
+  Stream<DeviceState> get stream => const Stream.empty();
+  @override
+  Future<List<DeviceConfig>> fetchAgents() async => inventory;
 }
 
 /// A running agent whose version is older than the client.
@@ -109,4 +137,30 @@ void main() {
     expect(daemon.updateTargets, ['1.0.17']);
     expect(coordinator.localSocketService.isConnected, isTrue);
   }, skip: !AppPlatform.isDesktop);
+
+  test('the authenticated bootstrap returns the fresh cloud inventory snapshot', () async {
+    final inventory = <DeviceConfig>[
+      DeviceConfig(id: 'cloud-1', name: 'Remote workstation'),
+    ];
+    final coordinator = DeviceConnectionCoordinator(
+      cloudSocketService: FakeSanadSocketService(hardwareId: 'device-1')..setConnected(true),
+      localSocketService: _ConnectingSocket(),
+      currentDeviceId: 'device-1',
+      daemonController: _OlderRunningAgent(),
+      expectedVersion: '1.0.17',
+    );
+    final cubit = GatewayConnectionCubit(
+      authCubit: _SignedInAuth(),
+      deviceCubit: _SnapshotDevices(inventory),
+      connectionCoordinator: coordinator,
+    );
+    addTearDown(() async {
+      await cubit.close();
+      coordinator.dispose();
+    });
+
+    // The snapshot is the answer a cold push tap resolves its origin against;
+    // discarding it would let a cached inventory win over the account's.
+    expect(await cubit.waitForAuthenticatedBootstrap(), inventory);
+  });
 }

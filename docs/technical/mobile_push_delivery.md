@@ -27,9 +27,11 @@ The wire contract is §7 of
 | Hosted relay | Resolves a target to tokens, performs provider delivery, stores the token inventory | Parses, classifies, stores, or rewrites notification content |
 | Client | Device token registration, channel and category inventory, foreground decision, payload parsing, action routing | Invents a notification, derives a decision from a payload alone, or holds a provider credential |
 
-The public dependency graph carries no push provider SDK and no provider
-configuration. The platform provider module is supplied by the platform owner,
-which is what keeps credentials and build configuration out of the repository.
+The public repository ships no push provider credentials and no
+`client/android/app/google-services.json`. Android compiles the official
+`firebase-messaging` SDK and applies the `com.google.gms.google-services` plugin
+only when `google-services.json` is supplied outside Git; without it, Firebase
+stays uninitialized and no device token is registered.
 
 ## Device token lifecycle
 
@@ -149,7 +151,11 @@ channel or an unknown category.
 
 The approval actions are registered with the category, not with the individual
 notification, because iOS needs the button set before a notification arrives,
-including one that arrives while the app is terminated.
+including one that arrives while the app is terminated. On iOS each approval
+action also requires the phone to be unlocked
+(`DarwinNotificationActionOption.authenticationRequired`), so a decision is
+never taken from the lock screen; the plain tap carries no such option because
+it only opens the app.
 
 Importance is a product default, not a guarantee. The system settings win: a user
 who lowers a channel, enables Do Not Disturb, or silences Focus is never
@@ -170,15 +176,16 @@ instead of re-deriving it, so mobile and desktop can never disagree about the
 same session. A session on screen with a *different* ask projected still raises a
 banner, because the ask in the notification is not the one in front of the user.
 
-iOS asks the question before Dart can be involved, so the smallest possible hook
-answers it: a
-`UNUserNotificationCenterDelegate` installed at engine initialization that
-compares the arriving notification's session with the session the Client last
-mirrored to it. A matching session returns no presentation options; every other
-remote notification returns banner, sound, and list. The delegate preserves the
-previously installed chain, so local notifications keep the behavior they had.
-A globally silent foreground is rejected: it would hide a notification for a
-session the user is not looking at.
+iOS asks the question before Dart can be involved, so the
+`UNUserNotificationCenterDelegate` installed at launch forwards the arrival to
+the same Dart pipeline over the push event channel and returns no presentation
+options. The Client then applies the rule above and raises exactly one entry
+with the canonical copy, which is also the copy its `event_id` dedupe compares
+against the socket. Letting the system present the APNs copy would either stack
+a second entry for one ask or show the relay's copy while the socket copy was
+suppressed. The delegate preserves the previously installed chain, so local
+notifications keep the behavior they had. A globally silent foreground is
+rejected: it would hide a notification for a session the user is not looking at.
 
 Android presents through the same local notification adapter the desktop path
 uses, with the channel and category identity above. A foreground arrival that the
@@ -221,20 +228,104 @@ command; no new authorization path exists for mobile.
 
 | Item | Owner | State |
 |---|---|---|
-| iOS Push Notifications capability on the App ID | Release/platform | Required before a build with the `aps-environment` entitlement can be signed |
-| `aps-environment` entitlement | Client source | Present in `client/ios/Runner/Runner.entitlements` |
+| iOS Push Notifications capability on the App ID | Release/platform | **Open owner gate:** required before a build with the `aps-environment` entitlement can be signed |
+| `aps-environment` entitlement | Client source | Restored in `client/ios/Runner/Runner.entitlements` as `development` (a distribution profile upgrades it to `production`); only a renewed provisioning profile can sign it |
 | APNs signing key | Hosted service | Stays hosted; never in the Client |
-| Android provider module (`firebase-messaging`) | Platform owner | Not in the public dependency graph; the bridge exposes the seam |
+| Android FCM integration (`firebase-messaging`) | Client source | Compiled in `client/android/app/build.gradle`; `google-services` plugin applies only when `google-services.json` exists |
+| `client/android/app/google-services.json` | Platform owner (outside Git) | Ignored throughout `client/android/` and checked for tracked copies by the Client guards; without it Firebase stays uninitialized and no token registers |
 | FCM sender credentials | Hosted service | Stays hosted; never in the Client |
 
-The Android bridge is dependency-free and always attached. It exposes the token,
-the arrival, and the interaction channel, and a build without a provider module
-answers "no token": the Client then reports that no device is registered instead
-of pretending. The provider module calls `SanadPushBridge.onToken`,
-`onDisplay`, and `onInteraction` from its own service and adds no Dart-side
-surface. `onDisplay` is for an arrival while the process is alive and visible;
-a background delivery is posted by the provider itself, so the Client never
-presents the same notification twice.
+- The Android bridge (`SanadPushBridge`) binds and unbinds its channels with
+  each Flutter engine (`attach` in `configureFlutterEngine`, `detach` in
+  `cleanUpFlutterEngine`), preserving process-level token state and a bounded
+  in-process FIFO of unacknowledged taps across activity recreation while
+  ignoring stale detach, cancel, drain, and `ackInteraction` calls from
+  superseded engines. `MobilePushService.start()` subscribes to the event
+  streams before draining `takePendingInteractions()` and acknowledges each
+  `tap_id` only after handling completes while active.
+  `SanadFirebaseMessagingService` forwards `onNewToken` and `onMessageReceived`
+  (copying `notification.title` and `notification.body` into `data` for
+  foreground parsing). Background and terminated notification taps arrive as
+  `MainActivity` intent extras and are forwarded through
+  `SanadPushBridge.handleIntent` (`onNewIntent` and `configureFlutterEngine`)
+  with `action_id = "open"`. When `client/android/app/google-services.json` is
+  absent, `FirebaseApp.getApps` stays empty, `ensureRegistration` does nothing,
+  `handleIntent` ignores push intents, and `currentToken` answers empty so the
+  Client reports no registered device instead of pretending.
+- The iOS bridge (`client/ios/Runner/AppDelegate.swift`, with the pure rules in
+  `SanadPushCore.swift`) installs its notification delegate at launch, before
+  the engine exists, and keeps the chain it found: the previous delegate is held
+  strongly and still receives every callback it owns. One bounded FIFO (16
+  entries, oldest first) holds unacknowledged taps; each engine registration
+  gets its own binding, and only the active binding may listen, cancel, drain,
+  or acknowledge, so a superseded engine's call is ignored and its cancel cannot
+  silence the live one. A tap that arrives before the plugin exists or during
+  engine replacement is drained by the next engine through
+  `takePendingInteractions`; `takeInitialMessage` is a non-destructive peek of
+  the first queued tap. A display is delivered only to a listening engine and is
+  dropped otherwise, because the delegate runs in the foreground where an engine
+  exists, and parking it would be an unbounded second queue. Each system
+  completion handler is owned by the first delegate that responds to it, even
+  when that delegate answers later: the bridge never answers early with an empty
+  result on its behalf, and completes the handler itself only when nobody
+  responds. Registration callbacks still reach the plugin chain after the bridge
+  records the token, and a reconnect re-announces an unchanged acknowledged token
+  because the relay resolves the account from the authenticated socket.
+- **Phone push tap path:** On both Android and iOS, `MobilePushService` waits on
+  `GatewayConnectionCubit.waitForAuthenticatedBootstrap()` and uses its fresh
+  device snapshot, drops taps while signed out or after an account switch,
+  matches the payload's explicit `device_id` against exactly one inventory row
+  (`DeviceConfig.canonicalDeviceKey`; hardware identifiers are not evidence),
+  opens only the app when no row matches, checks session membership strictly
+  against that origin device (reusing `ConversationRepository.refreshSessions`
+  on a cache miss and never guessing the active device), and rechecks
+  account/session generation and expiry before navigation. The pending snapshot
+  reserves the serial lane before any live tap enters it, so a tap that arrives
+  while the snapshot is being read is handled after the drained taps and
+  acknowledgement order equals tap order. Each tap keeps the account generation,
+  origin device, and request id captured at arrival; a decision needs all three
+  to match the current ask, and a missing request id may only open the
+  conversation. Legacy
+  local, desktop, and web paths continue using `NotificationSessionOpener`
+  unchanged. Moving legacy local notification decisions onto a private
+  app-owned `PendingIntent` target is tracked as a security follow-up.
+- **Android local notification identity:** Local notifications on Android use
+  their numeric `request.id` for both `show` and `cancel` (no tray tag or id
+  `0`), because `flutter_local_notifications` keys tap and action
+  `PendingIntent`s by numeric id rather than tray tag; `(tag, 0)` can retarget
+  a different session. Local withdrawal keeps the existing event-ID guard.
+  Reconciling active notifications across restart and provider-only tray
+  removal remain tracked follow-ups; keeping the socket path may show an
+  occasional second tray entry.
+- **Forged Android intent limit:** There is no private tap activity for FCM;
+  `MainActivity` is exported as the launcher, so another app can send a forged
+  intent carrying `sanad_envelope`. Before dispatching to plugins (cold in
+  `onCreate`/`configureFlutterEngine` and warm in `onNewIntent`),
+  `MainActivity` strips `flutter_local_notifications` action names and extras
+  from any intent carrying `sanad_envelope`, leaving local-only intents
+  untouched. The bridge ignores intents when Firebase is unconfigured, forwards
+  only `sanad_envelope` (dropping `title`, `body`, and other extras), and
+  hardcodes `action_id = "open"`.
+- **Early token & sign-out status:** An `onNewToken` callback fired before the
+  first bridge attach is dropped (`SanadPushBridge.kt`) and recovered by the
+  SDK token fetch inside `ensureRegistration` at sign-in. Sign-out and terminal
+  `auth_revoked` persist a durable withdrawal record before attempting
+  `push.revoke_token` (`MobilePushTokenRegistrar.revoke`); queued FCM messages
+  and already-displayed tray alerts are not recalled until acknowledged, though
+  tapping them while signed out is ignored.
+
+### Current relay payload mismatch vs §7.11
+
+Neither FCM nor APNs currently carries the required unmodified `sanad_envelope`
+JSON string. The relay puts flat routing keys in FCM `data` but nests them under
+`sanad` for APNs, so APNs also lacks the required top-level `session_id`. FCM's native `notification.channel_id` is sourced from `android_channel`, not the
+canonical instruction's `platform_hints.android_channel_id`. Provider TTL and flat
+`action_<name>` labels are not substitutes for preserving the canonical
+`expires_at` and `actions` in the envelope. §7.11 does not require a separate `device_id` provider key; preserve
+it when the event contains it. If routing cannot resolve a session without it,
+require the originating canonical `device_id` in the envelope for
+session-targeted pushes. The Client no longer falls back to flat FCM routing
+keys when `sanad_envelope` is absent.
 
 ## Verification status
 
@@ -252,8 +343,11 @@ by the token the pass read before the flush; a stale record never withdraws a
 token the relay already accepted; and a rotation never announces a token that is
 still owed its own withdrawal. A logout observed while a registration is being
 accepted withdraws that binding again instead of leaving it live, and a socket
-that drops on that acceptance leaves a record the next session settles. Device
-behavior has not been executed on this host:
+that drops on that acceptance leaves a record the next session settles. The
+Swift queue, engine-binding, and completion rules are covered by
+`client/ios/RunnerTests/SanadPushCoreTests.swift`, which compiles and runs on the
+host; the RunnerTests bundle itself needs a booted simulator. Device behavior
+has not been executed on this host:
 
 - `[!]` Android background and terminated display: no Android runtime here; owner
   is the platform/release pipeline, and it also needs the provider module.
@@ -276,5 +370,14 @@ reason it was not executed, and the platform owner.
   system settings; the product default is banner and sound.
 - iOS Focus, Notification Summary, and per-app settings can silence a delivery.
   The Client documents what it cannot bypass instead of working around it.
+- **Withdraw on iOS:** the Client cancels the entries it presented itself
+  (collapse id), so a foreground arrival or a socket delivery disappears when
+  its ask resolves. A remote notification the system painted while the app was
+  not running keeps the system's identity and is not withdrawn: it stays until
+  the user clears it or opens it, the iOS counterpart of the Android tray limit.
+- The App ID Push capability is an owner gate: until the profile is renewed, a
+  device, TestFlight, or App Store build cannot be signed with
+  `aps-environment`, and the simulator build never applies app entitlements at
+  all.
 - Rich media, inline reply, critical alerts, and digest batching are out of
   scope.
