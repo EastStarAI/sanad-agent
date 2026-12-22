@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:logging/logging.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_exception.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/engine/runtime/tool_terminalization_service.dart';
@@ -188,6 +189,10 @@ class SessionStopCoordinator {
     Iterable<String> bufferedSteerRequestIds,
   ) async {
     final activeRun = _turnExecutor.getActiveRun(sessionId);
+    // A manual reservation is not a turn: Send now cancels only that exact
+    // owner, synchronously, and leaves every other notice untouched.
+    final manualOwner = activeRun == null ? _manualOwners[sessionId] : null;
+    final manualStopped = manualOwner?.requestStop() ?? false;
     final stoppedRunId = activeRun?.runId;
     final stoppedTurnId = activeRun?.turnId;
     final stoppedModelStepId = activeRun?.agentRunner.currentModelStepId;
@@ -248,6 +253,19 @@ class SessionStopCoordinator {
       }
       store?.deleteNotice(sessionId);
       store?.deleteSuspendedCheckpointsForSession(sessionId);
+    }
+
+    if (manualStopped) {
+      _logger.info(
+        'Send now: cancelling manual compaction for session $sessionId',
+      );
+      if (getIt.isRegistered<RuntimeRecoveryService>()) {
+        final recovery = getIt<RuntimeRecoveryService>();
+        final notice = recovery.activeNotice(sessionId);
+        if (notice != null && _ownsCompactionNotice(notice, manualOwner!)) {
+          recovery.abort(sessionId, runId: manualOwner.compactionId);
+        }
+      }
     }
 
     String? toolWorkItemId;
@@ -311,8 +329,18 @@ class SessionStopCoordinator {
       toolRunId: toolRunId,
       toolGeneration: toolGeneration,
       preparedToolTerminals: prepared,
+      cancelledCompactionId: manualStopped ? manualOwner!.compactionId : null,
     );
   }
+
+  /// Whether [notice] belongs to the exact manual reservation, so a Send now
+  /// or Stop may cancel it and never another owner's wait.
+  static bool _ownsCompactionNotice(
+    RuntimeNotice notice,
+    ManualCompactionReservation owner,
+  ) =>
+      notice.runId == owner.compactionId ||
+      notice.requestId == 'compaction:${owner.compactionId}';
 
   List<Message> _durableHistory(String sessionId) {
     if (!getIt.isRegistered<SessionManager>()) return const [];
@@ -689,6 +717,9 @@ class ActiveTurnInterruption {
   final int? toolGeneration;
   final PreparedToolTerminals preparedToolTerminals;
 
+  /// The exact manual compaction this interruption cancelled, if any.
+  final String? cancelledCompactionId;
+
   const ActiveTurnInterruption({
     required this.hadActiveTurn,
     bool? hadWork,
@@ -700,5 +731,6 @@ class ActiveTurnInterruption {
     this.toolRunId,
     this.toolGeneration,
     this.preparedToolTerminals = const PreparedToolTerminals(),
+    this.cancelledCompactionId,
   }) : hadWork = hadWork ?? hadActiveTurn;
 }

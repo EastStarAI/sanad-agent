@@ -1023,4 +1023,102 @@ void main() {
       {'cmd-manual'},
     );
   });
+
+  test('passive handoff promotes only its owner at the normal FIFO position',
+      () {
+    const sessionId = 'session-handoff';
+    seedSession(sessionId);
+    seedQueuedWorkItem(sessionId);
+    runtime.pendingInputs.insertPending(
+      sessionId: sessionId,
+      requestId: 'req-handoff',
+      runId: 'compaction-manual',
+      generation: 0,
+      text: 'handoff text',
+      receivedAt: DateTime.utc(2026, 7, 15, 10, 1),
+    );
+    runtime.pendingInputs.insertPending(
+      sessionId: sessionId,
+      requestId: 'req-other-owner',
+      runId: 'other-run',
+      generation: 1,
+      text: 'other owner',
+      receivedAt: DateTime.utc(2026, 7, 15, 10, 2),
+    );
+
+    final batch = coordinator.handOff(
+      sessionId: sessionId,
+      ownerRunId: 'compaction-manual',
+    );
+
+    expect(batch, isNotNull);
+    expect(batch!.dispatch, isNotNull);
+    final handed = batch.promotedRecords.single;
+    expect(handed.requestId, 'req-handoff');
+    expect(handed.state, PendingSteerState.delivered);
+    expect(handed.sendNowRequestId, isNull);
+    expect(handed.deliveryMode, 'user_row');
+    expect(persistedMessages(sessionId).single.content, 'handoff text');
+    final queued = runtime
+        .findAllWorkItems(sessionId)
+        .where((item) => item.state == SessionWorkState.queued)
+        .toList()
+      ..sort((a, b) => a.sequence.compareTo(b.sequence));
+    expect(queued.map((item) => item.requestId).toList(), [
+      'req-queued-old',
+      'req-handoff',
+    ]);
+    expect(queued.map((item) => item.sequence).toList(), [1, 2]);
+    expect(
+      runtime.pendingInputs.find(sessionId, 'req-other-owner')!.state,
+      PendingSteerState.pending,
+    );
+    expect(
+      state.db.select('SELECT * FROM session_pending_steer_send_now_receipts'),
+      isEmpty,
+    );
+    expect(
+      coordinator.handOff(sessionId: sessionId, ownerRunId: 'compaction-manual'),
+      isNull,
+      reason: 'the handoff happens once',
+    );
+  });
+
+  test('the compaction-cancel marker is stamped once on the promoted work', () {
+    const sessionId = 'session-marker';
+    seedSession(sessionId);
+    runtime.pendingInputs.insertPending(
+      sessionId: sessionId,
+      requestId: 'req-marker',
+      runId: 'compaction-manual',
+      generation: 0,
+      text: 'marker text',
+      receivedAt: DateTime.utc(2026, 7, 15, 10),
+    );
+    final target = runtime.pendingInputs.find(sessionId, 'req-marker')!;
+
+    final commit = coordinator.promote(
+      sessionId: sessionId,
+      messageId: target.messageId!,
+      commandRequestId: 'cmd-marker',
+      activeWorkItemIds: const [],
+      compactionCancelled: true,
+    );
+    expect(commit.result.outcome, PendingSteerSendNowOutcome.promoted);
+    Map eventMetadata() =>
+        runtime.findAllWorkItems(sessionId).single.payload['eventMetadata']
+            as Map;
+    expect(eventMetadata()['compaction_cancel_promoted'], isTrue);
+
+    final replay = coordinator.promote(
+      sessionId: sessionId,
+      messageId: target.messageId!,
+      commandRequestId: 'cmd-marker',
+      activeWorkItemIds: const [],
+      compactionCancelled: true,
+    );
+    expect(replay.exactReceiptRetry, isTrue);
+    expect(runtime.findAllWorkItems(sessionId), hasLength(1));
+    expect(eventMetadata()['compaction_cancel_promoted'], isTrue);
+  });
 }

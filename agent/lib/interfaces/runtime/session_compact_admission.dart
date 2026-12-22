@@ -28,17 +28,20 @@ class SessionCompactAdmission {
     required SessionOperationSerializer serializeOperation,
     required void Function(String sessionId) drainNextQueuedEvent,
     required SessionExecutionStateCoordinator? Function() executionState,
+    void Function(ManualCompactionReservation reservation)? handOffPending,
   }) : _owners = owners,
        _isSessionBusy = isSessionBusy,
        _serializeOperation = serializeOperation,
        _drainNextQueuedEvent = drainNextQueuedEvent,
-       _executionState = executionState;
+       _executionState = executionState,
+       _handOffPending = handOffPending;
 
   final Map<String, ManualCompactionReservation> _owners;
   final bool Function(String sessionId) _isSessionBusy;
   final SessionOperationSerializer _serializeOperation;
   final void Function(String sessionId) _drainNextQueuedEvent;
   final SessionExecutionStateCoordinator? Function() _executionState;
+  final void Function(ManualCompactionReservation reservation)? _handOffPending;
 
   /// The legacy no-change reply: no boundary moved and no new token is added.
   static Map<String, dynamic> _noOp(String sessionId, String requestId) => {
@@ -237,8 +240,14 @@ class SessionCompactAdmission {
       return (outcome: null, error: error);
     } finally {
       await reservation.cancellationScope.cancel();
-      _release(reservation);
-      _projectManualOwner(reservation.sessionId);
+      // Serialized with click/Stop: a terminal Send now or Stop took stays
+      // theirs; an untouched terminal hands its reserved rows off once, at the
+      // normal FIFO position.
+      await _serializeOperation<void>(reservation.sessionId, () async {
+        if (reservation.isClaimable) _handOffPending?.call(reservation);
+        _release(reservation);
+        _projectManualOwner(reservation.sessionId);
+      });
     }
   }
 

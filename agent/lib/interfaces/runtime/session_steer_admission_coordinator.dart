@@ -1,4 +1,5 @@
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
@@ -6,6 +7,7 @@ import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 
+import 'manual_compaction_reservation.dart';
 import 'session_command_outcome_publisher.dart';
 import 'session_queue_coordinator.dart';
 import 'session_turn_executor.dart';
@@ -200,6 +202,52 @@ class SessionSteerAdmissionCoordinator {
       classification: 'steer',
     );
   }
+
+  /// Admits one Auto message under a live manual reservation, returning false
+  /// and mutating nothing otherwise.
+  ///
+  /// A waiting notice is honoured only when it belongs to the reservation; a
+  /// generic parked turn or another owner's notice keeps its state untouched.
+  bool admitAutoUnderManualOwner({
+    required GatewayEvent event,
+    required AgentTurnRequest turnRequest,
+    required ManualCompactionReservation? owner,
+    required RuntimeNotice? notice,
+    required bool queuePromotion,
+  }) {
+    if (owner == null ||
+        !owner.isClaimable ||
+        queuePromotion ||
+        turnRequest.deliveryIntent != MessageDeliveryIntent.auto) {
+      return false;
+    }
+    final requestId = turnRequest.requestId ?? requestIdForEvent(event);
+    final text = event.message.content?.trim() ?? '';
+    final attachmentIds = attachmentIdsFor(event, turnRequest);
+    if (requestId == null || (text.isEmpty && attachmentIds.isEmpty)) {
+      return false;
+    }
+    if (notice != null && !_ownsCompactionWait(notice, owner.compactionId)) {
+      return false;
+    }
+    admitUnderOwner(
+      event: event,
+      requestId: requestId,
+      text: text,
+      attachmentIds: attachmentIds,
+      ownerRunId: owner.compactionId,
+      ownerGeneration: owner.cancellationScope.generation,
+    );
+    return true;
+  }
+
+  static bool _ownsCompactionWait(
+    RuntimeNotice notice,
+    String compactionId,
+  ) =>
+      notice.status == RuntimeNoticeStatus.waiting &&
+      (notice.runId == compactionId ||
+          notice.requestId == 'compaction:$compactionId');
 
   /// Reserves one Auto steer under a live manual compaction reservation.
   ///

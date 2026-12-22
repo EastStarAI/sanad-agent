@@ -1,7 +1,7 @@
 ---
 title: "619b1s: Send now during compaction — three-case admission, interruption and durable promotion"
 status: "in progress"
-current_gate: "G3"
+current_gate: "G6"
 remaining_estimate: "65%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
@@ -186,18 +186,18 @@ the expected reason before implementing.
 
 ### G3 — Overflow Send now
 
-- [ ] **Red:** extend the three test files with the overflow origin: identical
+- [x] **Red:** extend the three test files with the overflow origin: identical
       interruption and promotion, overflow recovery and its parent cancelled and
       never retried, promoted roots kept when the new request cannot fit, no
       repeat of the cancelled compaction. It fails today.
-- [ ] **Implement:** reuse the G2 path for overflow with the parent-cancel rule.
-- [ ] **Green:** all three files pass, plus
+- [x] **Implement:** reuse the G2 path for overflow with the parent-cancel rule.
+- [x] **Green:** all three files pass, plus
       `agent/test/engine/runtime/compaction_overflow_recovery_test.dart`.
-- [ ] **Commit:** `feat(619b1s): interrupt and promote on overflow Send now`.
+- [x] **Commit:** `feat(619b1s): interrupt and promote on overflow Send now`.
 
 ### G4 — Manual click, passive handoff and races
 
-- [ ] **Red:** extend the three test files with: a manual pending row owned by
+- [x] **Red:** extend the three test files with: a manual pending row owned by
       the reservation's id/generation; click cancels only that reservation and
       promotes ahead of FIFO; passive settlement hands off at the normal FIFO
       position with no priority leap; click/Stop/passive races (passive wins → no
@@ -205,13 +205,13 @@ the expected reason before implementing.
       replay; stale target; completion-first (boundary kept, never reported
       cancelled); promotion and storage failure (pending recoverable, not
       delivered). It fails today because the manual reservation owns no steers.
-- [ ] **Implement:** the manual ownership, click, passive handoff and race rules.
-- [ ] **Green:** all three files pass.
-- [ ] **Commit:** `feat(619b1s): hand off manual pending steers durably`.
+- [x] **Implement:** the manual ownership, click, passive handoff and race rules.
+- [x] **Green:** all three files pass.
+- [x] **Commit:** `feat(619b1s): hand off manual pending steers durably`.
 
 ### G5 — Winning provenance and promoted-batch marker
 
-- [ ] **Red:** extend
+- [x] **Red:** extend
       `agent/test/evolution/pending_steer_send_now_coordinator_test.dart` and
       `agent/test/interfaces/runtime/pending_steer_send_now_test.dart`: the batch
       records the exact winning cancellation provenance, the marker is stamped
@@ -219,10 +219,10 @@ the expected reason before implementing.
       not stamp twice, and a tool-origin Send now stays unmarked. Verify in the
       session integration case that the marker survives queue claim and restore.
       It fails because no marker exists.
-- [ ] **Implement:** pass the provenance and stamp the marker from the committed
+- [x] **Implement:** pass the provenance and stamp the marker from the committed
       cancellation result only.
-- [ ] **Green:** both files pass.
-- [ ] **Commit:** `feat(619b1s): stamp the promoted batch for continuation`.
+- [x] **Green:** both files pass.
+- [x] **Commit:** `feat(619b1s): stamp the promoted batch for continuation`.
 
 ### G6 — Documentation, verification, archive
 
