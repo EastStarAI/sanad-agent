@@ -961,8 +961,9 @@ owner. A terminal another writer committed first is kept and never emitted
 again, so a completion-first Stop stops only the containing turn. Nothing
 drains inside that interruption chain: a Send after the invalidation stays
 queued and the single FIFO drain at the end runs it once. Only a claimed
-reservation is projected as the running owner, and releasing it always
-recomputes the snapshot to queued or idle. The prompt-only
+reservation is projected as the running owner. An admission release recomputes
+the snapshot to queued or idle; Stop clears and publishes that state itself
+after the stopped acknowledgement. The prompt-only
 `CompactionSummarizer.summarize({prompt})` interface carries no request options,
 so the engine's checks between those passes and the coordinator's check before
 activation cover that path.

@@ -782,7 +782,7 @@ void main() {
       );
 
       test(
-        'Stop settles the exact owner once and the late finally is a no-op',
+        'Stop settles without projecting and the late finally is a no-op',
         () async {
           final summary = _GatedSummarizer();
           getIt.registerSingleton<CompactionCoordinator>(
@@ -792,7 +792,11 @@ void main() {
               summarizer: summary,
             ),
           );
-          final observed = _ObservedRuntimeStateRepository(state);
+          // The claim projects once; a projection from Stop would throw here.
+          final observed = _ObservedRuntimeStateRepository(
+            state,
+            throwOnCall: 2,
+          );
           getIt.registerSingleton<PersistedRuntimeStateRepository>(observed);
 
           final pending = orchestrator.handleCompactCommand(
@@ -807,10 +811,20 @@ void main() {
 
           await orchestrator.requestStop('session-compact-queue');
 
-          expect(observed.observed.recomputes, afterClaim + 1);
+          expect(
+            observed.observed.recomputes,
+            afterClaim,
+            reason: 'Stop clears and publishes without projecting the owner',
+          );
           expect(
             orchestrator.isSessionCompacting('session-compact-queue'),
             isFalse,
+          );
+          expect(
+            SessionExecutionSnapshotRepository(
+              state,
+            ).getSnapshot('session-compact-queue').state,
+            SessionExecutionState.idle,
           );
 
           summary.release.complete();
@@ -818,7 +832,7 @@ void main() {
 
           expect(
             observed.observed.recomputes,
-            afterClaim + 1,
+            afterClaim,
             reason: 'the late provider finally finds no exact owner',
           );
           expect(

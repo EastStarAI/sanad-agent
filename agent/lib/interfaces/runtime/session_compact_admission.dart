@@ -285,15 +285,16 @@ class SessionCompactAdmission {
       _executionState()?.recompute(sessionId);
 
   /// Settles the exact owner once: clears both the owner map and its claimed
-  /// id, projects the released state, and drains only when the settlement won,
-  /// even if the projection throws.
+  /// id, projects on the admission release path, and drains only when the
+  /// settlement won, even if the projection throws. Stop clears and publishes
+  /// the state itself, so it calls this without draining or projecting.
   void settleOwner(ManualCompactionReservation r, {bool drain = false}) {
     if (!identical(_owners[r.sessionId], r)) return;
     _owners.remove(r.sessionId);
     _claimedCompactionIds.remove(r.compactionId);
     final settled = r.settle();
     try {
-      _projectManualOwner(r.sessionId);
+      if (drain) _projectManualOwner(r.sessionId);
     } finally {
       if (drain && settled) _drainNextQueuedEvent(r.sessionId);
     }
