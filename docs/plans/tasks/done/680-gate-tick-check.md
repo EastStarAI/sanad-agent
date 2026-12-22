@@ -79,5 +79,7 @@ line. Older done files stay unchecked history.
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 12.3 | 0.0 | - | route terminal-only |
+| reviewer r1 | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 3.1 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 45m vs 15.7m wall; lines 200 vs 364; weight 3 vs -; review rounds 1
