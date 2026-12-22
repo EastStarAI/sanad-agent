@@ -66,52 +66,52 @@ honoured, and leaves runs without the option exactly as they are today.
       orchestrator skill, both role manifests, and the existing card-hook tests.
 - [x] Confirm task-plan number 677 is free in `docs/plans/tasks/` and
       `docs/plans/tasks/done/`.
-- [ ] Keep this task file tracked with its `docs/llms.txt` line.
+- [x] Keep this task file tracked with its `docs/llms.txt` line.
 
 ### G1 - Supervisor role skills
 
-- [ ] `supervisor-role-skills.mjs` owns table parsing, path resolution,
+- [x] `supervisor-role-skills.mjs` owns table parsing, path resolution,
       manifest agreement, and the idempotent brief section.
-- [ ] `--roles-file` is validated at `start`, stored in the manifest, and kept
+- [x] `--roles-file` is validated at `start`, stored in the manifest, and kept
       across a worker restart.
-- [ ] `validateSpec` applies the check to every task with a role and records
+- [x] `validateSpec` applies the check to every task with a role and records
       `roleSkills`; the brief-owning implementers receive the section.
-- [ ] Focused tests: table parsing, each refusal, manifest parity, and the
+- [x] Focused tests: table parsing, each refusal, manifest parity, and the
       idempotent/replacing brief write.
 
 ### G1b - One load rule and the superseded wording (coordinator review)
 
-- [ ] `sanad-orchestrator` §4 states the one operational rule; §8 keeps plain
+- [x] `sanad-orchestrator` §4 states the one operational rule; §8 keeps plain
       on-demand pointers with no second rule.
-- [ ] `graphify`, `sanad-agentic-developer`, and `sanad-pull-request-review`
+- [x] `graphify`, `sanad-agentic-developer`, and `sanad-pull-request-review`
       say to load every skill the brief lists and keep only readiness guidance.
-- [ ] `docs/llms.txt` line for the T20 record is corrected; the three finished
+- [x] `docs/llms.txt` line for the T20 record is corrected; the three finished
       task files carry one "superseded by D59" note each with their evidence
       untouched.
 
 ### G1c - Role sentences
 
-- [ ] `sanad-orchestrator` §1: one sentence that the roles table's skills are
+- [x] `sanad-orchestrator` §1: one sentence that the roles table's skills are
       installed.
-- [ ] `sanad-orchestrator` §2: one sentence that a card sent back from
+- [x] `sanad-orchestrator` §2: one sentence that a card sent back from
       `Owner Review` returns to `In Progress` when the rework attempt starts.
-- [ ] `sanad-agentic-developer`: one sentence that a writer runs the guard
+- [x] `sanad-agentic-developer`: one sentence that a writer runs the guard
       suites of BOTH agent and client when a shared contract (CLI grammar,
       protocol, size limits) is touched.
 
 ### G1d - Tracker CLI rework move
 
-- [ ] Branch `feat/189-owner-review-rework` in the tracker CLI repository.
-- [ ] A started `writer` attempt moves `Owner Review` to `In Progress`;
+- [x] Branch `feat/189-owner-review-rework` in the tracker CLI repository.
+- [x] A started `writer` attempt moves `Owner Review` to `In Progress`;
       `Closed` and every other role keep today's behaviour.
-- [ ] Tracker CLI tests green and committed; nothing installed, board untouched.
+- [x] Tracker CLI tests green and committed; nothing installed, board untouched.
 
 ### G2 - Verification and delivery
 
-- [ ] Regenerate the bundled skills once at the end.
-- [ ] Supervisor suite, bundle tests, and tracker CLI tests green with
+- [x] Regenerate the bundled skills once at the end.
+- [x] Supervisor suite, bundle tests, and tracker CLI tests green with
       durations (independent suites in parallel).
-- [ ] Latest local `main` merged into the branch.
+- [x] Latest local `main` merged into the branch.
 - [ ] Tree clean and the branch pushed to `gitlab`.
 - [ ] `REPORT.md` written outside the worktree.
 
