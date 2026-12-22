@@ -150,10 +150,10 @@ the threat model.
 - [x] **Commit:** `feat(723): authorize and safely open workspace files`.
 
 ### G2 - Bounded reader
-- [ ] **Red:** a text file pages by logical lines with strictly advancing offsets; a revision change is refused; growth is re-checked; a file over each cap is clipped; binary is reported without content; `.env` is redacted; a known key file is refused; slow I/O hits the deadline and leaves no abandoned read; concurrent reads stay bounded.
-- [ ] **Implement:** reader + limits.
-- [ ] **Green:** reader tests with secret fixtures.
-- [ ] **Commit:** `feat(723): bound workspace file reads`.
+- [x] **Red:** a text file pages by logical lines with strictly advancing offsets; a revision change is refused; growth is re-checked; a file over each cap is clipped; binary is reported without content; `.env` is redacted; a known key file is refused; slow I/O hits the deadline and leaves no abandoned read; concurrent reads stay bounded.
+- [x] **Implement:** reader + limits.
+- [x] **Green:** reader tests with secret fixtures (`test/interfaces/runtime/workspace_file_content_reader_test.dart`, 24 tests, 2148 ms).
+- [x] **Commit:** `feat(723): bound workspace file reads`.
 
 ### G3 - Docs, verification and archive
 - [ ] Document the reader policy, limits, refusal codes and the remaining swap risk; update `docs/llms.txt`.
