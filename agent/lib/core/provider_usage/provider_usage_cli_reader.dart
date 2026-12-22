@@ -460,11 +460,23 @@ class ProviderUsageCliReader {
     ProviderInstance instance,
     _LiveOutcome outcome,
   ) {
+    // Re-read the instance so a rotation or deletion that happened while the
+    // live attempt was in flight can never serve the pre-change cache entry or
+    // a reading for a deleted instance.
+    final current = _instanceRepository.findById(instance.id);
+    if (current == null) {
+      _cache.remove(instance.id);
+      return <String, dynamic>{
+        'status': ProviderUsageCliProjection.statusUnsupported,
+        'provider_instance_id': instance.id,
+        'reason': ProviderUsageCliProjection.reasonInstanceNotFound,
+      };
+    }
     final snapshot = outcome.snapshot;
     if (snapshot != null) {
       final ageSeconds = _ageSeconds(snapshot);
       return _allowlist(
-        instance,
+        current,
         snapshot,
         cached: false,
         ageSeconds: ageSeconds,
@@ -474,11 +486,11 @@ class ProviderUsageCliReader {
 
     final reading = _cache[instance.id];
     if (reading != null &&
-        _matches(reading, instance) &&
-        reading.snapshot.providerTemplateId == instance.templateId) {
+        _matches(reading, current) &&
+        reading.snapshot.providerTemplateId == current.templateId) {
       final ageSeconds = _ageSeconds(reading.snapshot);
       return _allowlist(
-        instance,
+        current,
         reading.snapshot,
         cached: true,
         ageSeconds: ageSeconds,
@@ -490,8 +502,8 @@ class ProviderUsageCliReader {
     return <String, dynamic>{
       'status': ProviderUsageCliProjection.statusNotFetched,
       'cached': false,
-      'provider_instance_id': instance.id,
-      'provider_template_id': instance.templateId,
+      'provider_instance_id': current.id,
+      'provider_template_id': current.templateId,
       if (outcome.failureCode != null)
         'attempt_failure': outcome.failureCode,
     };

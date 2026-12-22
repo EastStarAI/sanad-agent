@@ -792,6 +792,65 @@ void main() {
     );
 
     test(
+      'revision rotation during an in-flight attempt blocks the cached fallback',
+      () async {
+        repo.createInstance(_instance('inst-mid-rotate'));
+        var calls = 0;
+        final adapter = _ScriptedAdapter(
+          onFetch: (_) async {
+            calls++;
+            if (calls == 1) {
+              return _snapshot(instanceId: 'inst-mid-rotate', source: 'rev-1');
+            }
+            final current = repo.findById('inst-mid-rotate')!;
+            repo.update(current.copyWith(credentialRevision: 2));
+            throw const ProviderUsageAuthException();
+          },
+        );
+        final service = serviceWith(registry: registryWith(adapter));
+        final first = await service.readCliUsage('inst-mid-rotate');
+        expect(first['status'], 'available');
+        expect(first['source'], 'rev-1');
+
+        final rotated = await service.readCliUsage('inst-mid-rotate');
+        expect(rotated['status'], 'not_fetched');
+        expect(rotated['attempt_failure'], 'auth_required');
+        expect(rotated.containsKey('windows'), isFalse);
+        expect(rotated.containsKey('source'), isFalse);
+      },
+    );
+
+    test(
+      'deletion during an in-flight attempt answers unsupported instead of serving the old reading',
+      () async {
+        repo.createInstance(_instance('inst-mid-delete'));
+        var calls = 0;
+        final adapter = _ScriptedAdapter(
+          onFetch: (_) async {
+            calls++;
+            if (calls == 1) {
+              return _snapshot(instanceId: 'inst-mid-delete');
+            }
+            repo.delete('inst-mid-delete');
+            throw const ProviderUsageAuthException();
+          },
+        );
+        final service = serviceWith(registry: registryWith(adapter));
+        expect(
+          (await service.readCliUsage('inst-mid-delete'))['status'],
+          'available',
+        );
+
+        final deleted = await service.readCliUsage('inst-mid-delete');
+        expect(deleted, {
+          'status': 'unsupported',
+          'provider_instance_id': 'inst-mid-delete',
+          'reason': 'provider_instance_not_found',
+        });
+      },
+    );
+
+    test(
       'memory-only cache is bounded to maxCachedInstances',
       () async {
         for (var i = 0; i < 3; i++) {

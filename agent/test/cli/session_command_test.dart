@@ -533,6 +533,73 @@ void main() {
         expect(item.containsKey('context_usage_source'), isFalse);
       });
 
+      test('--session drops a history-row-derived context_usage on an old-daemon history fallback', () async {
+        client.statusToReturn = {
+          'payload': {
+            'session_id': 'sess-old-history',
+            'title': 'Old history session',
+            'created_at': '2026-01-01T00:00:00.000Z',
+            'page_kind': 'tail',
+            'context_usage': {
+              'input_tokens': 1000,
+              'context_window_tokens': 200000,
+            },
+            'metadata': {
+              'context_usage': {
+                'input_tokens': 1000,
+                'context_window_tokens': 200000,
+              },
+              'workspace_name': 'Workspace',
+            },
+          },
+        };
+
+        final exitCode = await buildRunner().run([
+          'session',
+          'list',
+          '--session',
+          'sess-old-history',
+          '--json',
+        ]);
+        expect(exitCode, equals(0));
+        final decoded = jsonDecode(stdoutBuf.toString().trim()) as List;
+        expect(decoded, hasLength(1));
+        final item = decoded.single as Map<String, dynamic>;
+        expect(item.containsKey('context_usage'), isFalse);
+        final metadata = item['metadata'] as Map<String, dynamic>;
+        expect(metadata.containsKey('context_usage'), isFalse);
+        expect(metadata['workspace_name'], equals('Workspace'));
+      });
+
+      test('--session keeps persisted context_usage from a status payload without a source marker', () async {
+        client.statusToReturn = {
+          'payload': {
+            'session_id': 'sess-old-status',
+            'title': 'Old status session',
+            'created_at': '2026-01-01T00:00:00.000Z',
+            'context_usage': {
+              'input_tokens': 1000,
+              'context_window_tokens': 200000,
+            },
+          },
+        };
+
+        final exitCode = await buildRunner().run([
+          'session',
+          'list',
+          '--session',
+          'sess-old-status',
+          '--json',
+        ]);
+        expect(exitCode, equals(0));
+        final decoded = jsonDecode(stdoutBuf.toString().trim()) as List;
+        final item = decoded.single as Map<String, dynamic>;
+        expect(item['context_usage'], {
+          'input_tokens': 1000,
+          'context_window_tokens': 200000,
+        });
+      });
+
       test('--session unknown id returns an empty result', () async {
         client.statusToReturn = {
           'payload': {'session_id': 'missing'},

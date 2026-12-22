@@ -187,11 +187,35 @@ class SessionListCommand extends SessionSubcommandBase {
     return 0;
   }
 
+  /// Copies only list-item keys from a point-lookup payload.
+  ///
+  /// A history-shaped answer (an old daemon that fell back from
+  /// `get_session_status`) can carry a history-row-derived `context_usage`
+  /// without the persisted-source marker; that value and the matching
+  /// `metadata.context_usage` override are dropped so a row-derived reading is
+  /// never reported as persisted. A status answer without the marker predates
+  /// the explicit enrichment flag, and its `context_usage` is the persisted
+  /// metadata map, so it is kept.
   static Map<String, dynamic> _listItem(Map<String, dynamic> payload) {
-    return <String, dynamic>{
-      for (final entry in payload.entries)
-        if (_listItemKeys.contains(entry.key)) entry.key: entry.value,
-    };
+    final hasPersistedSource =
+        payload['context_usage_source'] == 'persisted_metadata';
+    final isHistoryShape = payload.containsKey('page_kind');
+    final includeContextUsage =
+        hasPersistedSource ||
+        (!isHistoryShape && payload['context_usage'] is Map);
+    final item = <String, dynamic>{};
+    for (final entry in payload.entries) {
+      if (!_listItemKeys.contains(entry.key)) continue;
+      if (entry.key == 'context_usage' && !includeContextUsage) continue;
+      if (entry.key == 'metadata' && entry.value is Map) {
+        final metadata = Map<String, dynamic>.from(entry.value as Map);
+        if (!includeContextUsage) metadata.remove('context_usage');
+        item[entry.key] = metadata;
+        continue;
+      }
+      item[entry.key] = entry.value;
+    }
+    return item;
   }
 
   void _writeHumanList(List<Map<String, dynamic>> sessions) {
