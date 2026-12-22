@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
@@ -67,7 +65,6 @@ class StreamRevealTimelineController {
 
   bool _reducedMotion = false;
   bool _followFrameScheduled = false;
-  bool _structuralAnimationActive = false;
   Duration? _lastCorrectionFrameStamp;
   final Set<String> _bypassedRunKeys = <String>{};
 
@@ -140,10 +137,6 @@ class StreamRevealTimelineController {
 
   void clearBypassedRuns() => _bypassedRunKeys.clear();
 
-  void markStructuralAnimationStarted() => _structuralAnimationActive = true;
-
-  void markStructuralAnimationEnded() => _structuralAnimationActive = false;
-
   void updateReducedMotion({required bool notify}) {
     final next = _readReducedMotion();
     if (next == _reducedMotion) {
@@ -153,7 +146,6 @@ class StreamRevealTimelineController {
     _reducedMotion = next;
     if (next) {
       tailFollow.generation++;
-      _structuralAnimationActive = false;
       if (_isFollowingTail()) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!_isMounted() || !_isFollowingTail() || !scrollController.hasClients) return;
@@ -202,14 +194,6 @@ class StreamRevealTimelineController {
       tailFollow.jumpIfDifferent(scrollController.position.maxScrollExtent);
       return;
     }
-    if (_structuralAnimationActive) {
-      // Takeover: invalidate the structural animation completion and cancel it
-      // so the pixel follower is the single writer for this and later frames.
-      tailFollow.generation++;
-      _structuralAnimationActive = false;
-      final pixels = scrollController.position.pixels;
-      scrollController.position.jumpTo(pixels);
-    }
     final result = tailFollow.followTailStep(timestamp: stamp);
     if (result.hasResidual && !_followFrameScheduled) {
       _followFrameScheduled = true;
@@ -225,36 +209,6 @@ class StreamRevealTimelineController {
       });
       SchedulerBinding.instance.scheduleFrame();
     }
-  }
-
-  /// Animates a structurally new non-streaming agent row over the centralized
-  /// distance-scaled duration (`1000` logical px/s, `120–900 ms`, normal motion
-  /// only). Reduced motion jumps directly.
-  void animateToBottomForNewAgentEvent() {
-    if (!_isMounted() || !_hasTimelineItems()) return;
-    final generation = ++tailFollow.generation;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_isMounted() || generation != tailFollow.generation || !scrollController.hasClients) {
-        return;
-      }
-      final target = scrollController.position.maxScrollExtent;
-      if ((target - scrollController.offset).abs() <= 0.5) return;
-      if (_reducedMotion) {
-        jumpToBottomNow();
-        return;
-      }
-      _structuralAnimationActive = true;
-      unawaited(_runNewAgentFollowScroll(generation, target));
-    });
-  }
-
-  Future<void> _runNewAgentFollowScroll(int generation, double target) async {
-    await tailFollow.animateToBottom(target);
-    _structuralAnimationActive = false;
-    if (!_isMounted() || generation != tailFollow.generation || !scrollController.hasClients) {
-      return;
-    }
-    jumpToBottomNow();
   }
 
   void scrollToBottom({int remainingFrames = 3}) {

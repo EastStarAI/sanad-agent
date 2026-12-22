@@ -170,22 +170,6 @@ void main() {
       reason: 'not at tail yet; residual is zero after jump',
     );
     expect(follow.isFollowingTail, isTrue);
-    expect(
-      follow.newAgentFollowScrollDurationFor(280),
-      const Duration(milliseconds: 280),
-    );
-    expect(
-      follow.newAgentFollowScrollDurationFor(560),
-      const Duration(milliseconds: 560),
-    );
-    expect(
-      follow.newAgentFollowScrollDurationFor(10),
-      ConversationTailFollow.minNewAgentFollowScrollDuration,
-    );
-    expect(
-      follow.newAgentFollowScrollDurationFor(5000),
-      ConversationTailFollow.maxNewAgentFollowScrollDuration,
-    );
 
     final startMax = controller.position.maxScrollExtent;
     controller.jumpTo((startMax - 40).clamp(0, startMax));
@@ -377,7 +361,7 @@ void main() {
     expect(controller.offset, moreOrLessEquals(controller.position.maxScrollExtent, epsilon: 1));
   });
 
-  testWidgets('takeover cancels in-flight structural animation and keeps bounded corrections', (
+  testWidgets('a new non-streaming row then paced growth stays in one bounded follow', (
     tester,
   ) async {
     final initial = [
@@ -402,15 +386,24 @@ void main() {
     final controller = _timelineController(tester);
     final before = controller.offset;
 
-    // A structural new non-streaming row starts the 280 ms animation.
+    var previous = controller.offset;
+    var maxStep = 0.0;
+    void record() {
+      final delta = (controller.offset - previous).abs();
+      if (delta > maxStep) maxStep = delta;
+      previous = controller.offset;
+    }
+
+    // A structurally new non-streaming row follows through the same bounded
+    // pixel follower as streamed text instead of a fixed-duration animation.
     final structural = _event('structural-answer', EventKind.finalAnswer, 'a\n' * 30);
     messagesController.add([...initial, structural]);
-    await tester.pump();
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 80));
-    expect(controller.position.isScrollingNotifier.value, isTrue);
+    for (var frame = 0; frame < 40; frame += 1) {
+      await tester.pump(const Duration(milliseconds: 16));
+      record();
+    }
 
-    // Paced assistant growth takes over while the animation is in flight.
+    // Paced assistant growth joins the same follower without restarting motion.
     final accumulator = StreamTextAccumulator()..append('paced takeover text that keeps growing across frames\n');
     final paced = _event(
       'paced-takeover',
@@ -422,23 +415,19 @@ void main() {
     messagesController.add([...initial, structural, paced]);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 16));
-    final takeoverOffset = controller.offset;
-    var maxStep = 0.0;
-    var sawResumedStructuralAnimation = false;
-    var previous = takeoverOffset;
+    record();
+    var sawScrollingAnimation = false;
     for (var frame = 0; frame < 120; frame += 1) {
       if (frame < 24 && frame % 6 == 0) {
         accumulator.append(' more takeover content for bounded motion\n');
         messagesController.add([...initial, structural, paced.copyWith(textView: accumulator.view)]);
       }
       await tester.pump(const Duration(milliseconds: 16));
-      final current = controller.offset;
-      maxStep = maxStep > (current - previous).abs() ? maxStep : (current - previous).abs();
-      if (controller.position.isScrollingNotifier.value) sawResumedStructuralAnimation = true;
-      previous = current;
+      if (controller.position.isScrollingNotifier.value) sawScrollingAnimation = true;
+      record();
     }
     expect(controller.offset, greaterThan(before));
-    expect(sawResumedStructuralAnimation, isFalse);
+    expect(sawScrollingAnimation, isFalse, reason: 'follow writes bounded jumps, not animateTo');
     expect(maxStep, lessThanOrEqualTo(ConversationTailFollow.maxFollowStepPx + 0.01));
   });
 
@@ -873,6 +862,131 @@ void main() {
     }
     expect(maxStep, lessThanOrEqualTo(ConversationTailFollow.maxFollowStepPx + 0.01));
     expect(controller.offset, moreOrLessEquals(controller.position.maxScrollExtent, epsilon: 1));
+  });
+
+  testWidgets('rows that appear or grow at the tail follow in bounded steps', (tester) async {
+    final history = [
+      _event('user-1', EventKind.userMessage, 'current prompt'),
+      for (var i = 0; i < 16; i += 1)
+        _event('answer-$i', EventKind.finalAnswer, 'answer $i\nwith another line'),
+    ];
+    final accumulator = StreamTextAccumulator()..append('streaming tail content\n');
+    final running = _event(
+      'running-tail',
+      EventKind.thinking,
+      '',
+      status: EventStatus.running,
+      runId: 'run-tail',
+      modelStepId: 'step-tail',
+    ).copyWith(textView: accumulator.view);
+    final toolRunning = _event(
+      'tool-1',
+      EventKind.toolCall,
+      '',
+      status: EventStatus.running,
+      runId: 'run-tail',
+    ).copyWith(
+      tool: {
+        'name': 'mystery_tool',
+        'input': {'command': List.generate(10, (i) => '--flag-$i').join(' ')},
+      },
+    );
+    final toolResult = toolRunning.copyWith(
+      status: EventStatus.done,
+      tool: {
+        'name': 'mystery_tool',
+        'input': {'query': 'needle'},
+        'output': List.generate(20, (i) => 'result line $i').join('\n'),
+      },
+    );
+    final notice = _event('notice-1', EventKind.informational, 'notice line\n' * 3);
+    final noticeTall = _event('notice-1', EventKind.informational, 'notice line\n' * 20);
+    final compaction = _event(
+      'compaction-1',
+      EventKind.informational,
+      'compaction summary line\n' * 3,
+    ).copyWith(metadata: {'compaction_event': true, 'compaction_status': 'completed'});
+    final userMessage = _event('user-2', EventKind.userMessage, 'follow-up prompt');
+    final completedAnswer = _event(
+      'completed-answer',
+      EventKind.finalAnswer,
+      'answer done\nwith another line',
+    );
+
+    final cases = <({String name, List<CanonicalEvent> before, List<CanonicalEvent> after})>[
+      (name: 'tool start', before: [...history, completedAnswer], after: [...history, completedAnswer, toolRunning]),
+      (name: 'tool result row', before: [...history, completedAnswer], after: [...history, completedAnswer, toolResult]),
+      (
+        name: 'notice grows in place',
+        before: [...history, notice],
+        after: [...history, noticeTall],
+      ),
+      (name: 'notice row', before: [...history, running], after: [...history, running, notice]),
+      (name: 'compaction row', before: [...history, running], after: [...history, running, compaction]),
+      (name: 'user message', before: [...history, running], after: [...history, running, userMessage]),
+      (
+        name: 'finished answer',
+        before: [...history, running],
+        after: [
+          ...history,
+          running.copyWith(
+            status: EventStatus.done,
+            text:
+                '${accumulator.materialize()}${List.generate(20, (i) => '\nfinal line $i with enough words to add height').join()}',
+          ),
+        ],
+      ),
+    ];
+
+    for (final entry in cases) {
+      await _pumpBrainActivityView(
+        tester,
+        agentCubit: agentCubit,
+        sessionCubit: sessionCubit,
+        sessionMessagesCubit: sessionMessagesCubit,
+        capabilities: capabilities,
+        messagesController: messagesController,
+        probe: probe,
+        initialMessages: entry.before,
+        activityEligible: true,
+        followLatestOnOpen: true,
+      );
+      for (var frame = 0; frame < 120; frame += 1) {
+        await tester.pump(const Duration(milliseconds: 16));
+      }
+      final controller = _timelineController(tester);
+      if (controller.position.maxScrollExtent - controller.offset > 0.5) {
+        controller.jumpTo(controller.position.maxScrollExtent);
+        await tester.pump();
+      }
+      expect(
+        controller.position.maxScrollExtent - controller.offset,
+        lessThanOrEqualTo(0.5),
+        reason: '${entry.name}: opens at the active tail',
+      );
+
+      final startOffset = controller.offset;
+      var previous = controller.offset;
+      var maxStep = 0.0;
+      messagesController.add(entry.after);
+      for (var frame = 0; frame < 120; frame += 1) {
+        await tester.pump(const Duration(milliseconds: 16));
+        final delta = (controller.offset - previous).abs();
+        if (delta > maxStep) maxStep = delta;
+        previous = controller.offset;
+      }
+      expect(
+        previous,
+        greaterThan(startOffset),
+        reason: '${entry.name}: the tail moved',
+      );
+      expect(
+        maxStep,
+        lessThanOrEqualTo(ConversationTailFollow.maxFollowStepPx + 0.01),
+        reason: '${entry.name}: tail rows move with the bounded follower, not one-frame jumps',
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    }
   });
 
   testWidgets('reduced motion toggle keeps the paced reveal mounted without replay', (tester) async {

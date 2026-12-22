@@ -15,14 +15,6 @@ class ConversationTailFollow {
   static const double edgeTolerance = 0.5;
   static const double revealTolerance = 0.5;
 
-  /// Distance-scaled new-agent follow animation rate. The 280 ms reference
-  /// lands at 280 logical px; shorter rows finish sooner and taller rows get
-  /// proportionally more time, bounded by the min/max durations below.
-  static const double followAnimationPixelsPerSecond = 1000;
-  static const Duration minNewAgentFollowScrollDuration = Duration(milliseconds: 120);
-  static const Duration maxNewAgentFollowScrollDuration = Duration(milliseconds: 900);
-  static const Curve newAgentFollowScrollCurve = Curves.easeOutCubic;
-
   /// Maximum logical pixels one continuous follow correction may move.
   ///
   /// Strictly below one text line (owner decision D2's 24 px tolerance) so a
@@ -273,28 +265,6 @@ class ConversationTailFollow {
   void jumpToBottom() {
     if (!scrollController.hasClients) return;
     jumpToTarget(scrollController.position.maxScrollExtent);
-  }
-
-  /// Distance-scaled duration for the structurally new-agent follow animation.
-  Duration newAgentFollowScrollDurationFor(double distancePx) {
-    final micros = (distancePx.abs() /
-            followAnimationPixelsPerSecond *
-            Duration.microsecondsPerSecond)
-        .round();
-    final scaled = Duration(microseconds: micros);
-    if (scaled < minNewAgentFollowScrollDuration) return minNewAgentFollowScrollDuration;
-    if (scaled > maxNewAgentFollowScrollDuration) return maxNewAgentFollowScrollDuration;
-    return scaled;
-  }
-
-  Future<void> animateToBottom(double target) {
-    final distancePx =
-        scrollController.hasClients ? (target - scrollController.offset).abs() : 0.0;
-    return scrollController.animateTo(
-      target,
-      duration: newAgentFollowScrollDurationFor(distancePx),
-      curve: newAgentFollowScrollCurve,
-    );
   }
 
   void resetForPass() {
