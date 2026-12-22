@@ -160,6 +160,17 @@ When a worker exits while the daemon still owns its turn, the task stays `follow
 
 Follow classification, completion evidence, retry and route detail, process groups, and the poll controls: [references/follow-and-observability.md](references/follow-and-observability.md).
 
+### 5.2. Hand over a running run
+
+`handover` gives a live run to a new supervisor without losing its in-flight Sanad turns: the daemon owns those turns, so only the `sanad run` transport is stopped, with SIGKILL and never SIGTERM (which makes `sanad run` stop the turn). A relay task is refused, because its turn is its child process, and so is a Sanad task with no session id yet; cancel or wait for the former first, and there is no `--wait`. A second handover carries follows that already have no worker, stopping their polling first, and the handover mark and the follow records are published in one manifest write.
+
+```bash
+node "<skill-dir>/scripts/supervisor.mjs" handover --run <run-directory> [--json]
+node "<skill-dir>/scripts/supervisor.mjs" start --run-dir <same-directory> --take-over
+```
+
+The manifest carries `handover: {at, fromPid}` between the two commands, and the take-over restores every task, attempt, follow, and journal sequence from it instead of starting the run again. A follow it restores reads an already-ended turn from the session's durable counts, and reports a session it cannot read as `follow_lost`, never failed.
+
 ## 6. Inspect progress and let the user watch
 
 Current status:

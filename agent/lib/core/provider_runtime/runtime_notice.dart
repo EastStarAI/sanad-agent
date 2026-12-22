@@ -34,6 +34,13 @@ class RuntimeNotice {
   /// Longer message describing the situation + next step.
   final String message;
 
+  /// [message] without the English retry sentence appended to it: the body a
+  /// Client may render as-is while it writes that sentence itself in the
+  /// interface language. Null on an older row, where [message] is all there is;
+  /// when the retry sentence carries no number to rebuild it from, this keeps
+  /// it and equals [message].
+  final String? providerMessage;
+
   /// Provider instance involved, if any.
   final String? providerInstanceId;
   final String? providerDisplayName;
@@ -86,6 +93,7 @@ class RuntimeNotice {
     this.severity = RuntimeNoticeSeverity.warning,
     required this.title,
     required this.message,
+    this.providerMessage,
     this.providerInstanceId,
     this.providerDisplayName,
     this.resumeAt,
@@ -131,6 +139,7 @@ class RuntimeNotice {
     'severity': _snakeCase(severity.name),
     'title': title,
     'message': message,
+    if (providerMessage != null) 'provider_message': providerMessage,
     if (providerInstanceId != null) 'provider_instance_id': providerInstanceId,
     if (providerDisplayName != null)
       'provider_display_name': providerDisplayName,

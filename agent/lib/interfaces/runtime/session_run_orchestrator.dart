@@ -494,6 +494,8 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       if (recoveryReason != null &&
           getIt.isRegistered<RuntimeRecoveryService>()) {
         final recovery = getIt<RuntimeRecoveryService>();
+        suspended.agentRunner.recoveryCoordinator.seedRestoredRetry(
+            recovery, sessionId, recoveryReason, resumedRequest.requestId);
         recovery.abort(sessionId);
         recovery.emitResuming(
           sessionId: sessionId,

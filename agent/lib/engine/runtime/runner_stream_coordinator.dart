@@ -703,9 +703,8 @@ class RunnerStreamCoordinator {
           finalizeMissingUnlessRecorded('no_provider_usage');
           rethrow;
         }
-        if (provider != null) {
-          attemptsByProviderInstanceId[provider] = providerAttempt + 1;
-        }
+        host.recoveryCoordinator.recordProviderAttempt(
+            attemptsByProviderInstanceId, provider, providerAttempt);
         final refreshedRouting = host.turnRoute.resolveTurnRouting();
         final routeChanged =
             refreshedRouting.providerId != previousProvider ||

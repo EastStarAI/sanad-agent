@@ -822,6 +822,7 @@ void main() {
           automaticRetryScheduled: true,
           retryAttempt: 1,
           retryBudget: 3,
+          providerMessage: 'Provider is busy.',
         );
 
         final row = persisted.findNotice('s-counter');
@@ -837,6 +838,7 @@ void main() {
         expect(row.retryBudget, 3);
         expect(row.toPayload()['retry_attempt'], 1);
         expect(row.toPayload()['retry_budget'], 3);
+        expect(row.toPayload()['provider_message'], 'Provider is busy.');
 
         // A restart: a fresh service over the same durable store.
         final restarted = RuntimeRecoveryService(
@@ -856,6 +858,13 @@ void main() {
         expect(restored.isAutomaticRetryPending, isTrue);
         expect(restored.toPayload()['retry_attempt'], 1);
         expect(restored.toPayload()['retry_budget'], 3);
+        expect(
+          restored.providerMessage,
+          'Provider is busy.',
+          reason:
+              'the split body survives the restart, so the Client never falls '
+              'back to the English retry sentence',
+        );
         restarted.clear('s-counter');
       },
     );
