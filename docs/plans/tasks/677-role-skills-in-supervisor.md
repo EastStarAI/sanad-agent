@@ -112,8 +112,8 @@ honoured, and leaves runs without the option exactly as they are today.
 - [x] Supervisor suite, bundle tests, and tracker CLI tests green with
       durations (independent suites in parallel).
 - [x] Latest local `main` merged into the branch.
-- [ ] Tree clean and the branch pushed to `gitlab`.
-- [ ] `REPORT.md` written outside the worktree.
+- [x] Tree clean and the branch pushed to `gitlab`.
+- [x] `REPORT.md` written outside the worktree.
 
 ## Acceptance Criteria
 
