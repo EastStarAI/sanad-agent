@@ -376,11 +376,13 @@ void main() {
 
       test('never runs more than the configured jobs at once', () async {
         await harness.write('a.txt', 'a');
+        final enteredOpen = Completer<void>();
         final gate = Completer<void>();
         final reader = harness.buildReader(
           maxConcurrentReads: 1,
           openFile: (path) async {
             harness.opened++;
+            if (!enteredOpen.isCompleted) enteredOpen.complete();
             await gate.future;
             return File(path).open();
           },
@@ -388,7 +390,7 @@ void main() {
         final first = harness
             .read(reader, 'a.txt')
             .then((_) {}, onError: (_) {});
-        await pumpEventQueue();
+        await enteredOpen.future;
         await expectLater(
           harness.read(reader, 'a.txt'),
           _refusedWith(WorkspaceFileReadErrorCode.busy),
