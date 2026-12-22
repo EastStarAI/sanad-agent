@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
 
@@ -49,7 +47,7 @@ class CompactionRangeSelection {
 abstract final class SkillReminder {
   /// A path argument ending exactly in a SKILL.md file name.
   static final _skillPath = RegExp(
-    r'''(?:^|[\s"'`=(:,;])([^\s"'`=]+/SKILL\.md)(?![\w.])''',
+    r'''(?<![^\s"'`=(),;\[\]{}<>|&])[^\s"'`=(),;\[\]{}<>|&]*/SKILL\.md(?=$|[\s"'`=(),;\[\]{}<>|&])''',
   );
 
   static CompactionInternalSummary attach(
@@ -90,9 +88,9 @@ abstract final class SkillReminder {
           final label = call.arguments['skill']?.toString().trim() ?? '';
           if (label.isNotEmpty && !label.contains('\n')) labels.add(label);
         }
-        for (final match in _skillPath.allMatches(jsonEncode(call.arguments))) {
-          final path = match.group(1)!;
-          if (!path.contains(r'$')) labels.add(path);
+        for (final match in _skillPath.allMatches(call.arguments.toString())) {
+          final path = match.group(0)!;
+          if (!path.contains(r'$') && !path.contains('*')) labels.add(path);
         }
       }
     }

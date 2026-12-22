@@ -25,9 +25,10 @@ ones its current role or task still needs.
 - Names come from the arguments of every tool call in the source range, whatever
   the tool: a `skill_load` call gives its skill name, and any argument text with
   a path ending in `/SKILL.md` gives that path whole and exactly as written. A
-  path containing `$` is skipped; names are deduplicated exactly in first-seen
+  path containing `$` or `*` is skipped; names are deduplicated exactly in first-seen
   order and the retained tail's names are subtracted. No path normalization, no
   name-to-path matching, no file/directory check, no per-tool branch (card 251).
+- Known limit: a path containing spaces is listed only after its last space.
 - Every compaction works like the first one: only its own source range counts.
   No list is carried over from an earlier compaction. A name that was not read
   again since the last compaction does not appear.
@@ -99,7 +100,7 @@ commands and file reads included; the rest of the critic's design stays.
    `skill_load` call gives its skill name (a failed load is skipped while that
    costs one condition), and one regular expression over the argument text
    gives every path ending exactly in `/SKILL.md`, whole and as written,
-   skipping paths with `$`. Names are deduplicated exactly in first-seen order
+   skipping paths with `$` or `*`. Names are deduplicated exactly in first-seen order
    and the retained tail's names are subtracted. No normalization, aliasing,
    file/directory check or per-tool branch; a name too many is acceptable.
 2. The reminder is rendered only by the normal model projection and by the

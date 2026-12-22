@@ -891,7 +891,11 @@ void main() {
         _removed(
           source: [
             _toolCall(1, 't', 'terminal', const {
-              'command': 'cat /skills/alpha/SKILL.md',
+              'command':
+                  'cat /skills/alpha/SKILL.md\n'
+                  '/skills/next/SKILL.md\n'
+                  'cat /a/SKILL.md/child /b/SKILL.md.bak\n'
+                  r'cat $HOME/skills/SKILL.md /skills/*/SKILL.md',
             }),
             _toolResult(2, 't'),
             _toolCall(3, 'r', 'file_read', const {
@@ -908,9 +912,19 @@ void main() {
               'path': '/skills/delta/not-a-skill.md',
             }),
             _toolResult(10, 'n'),
+            _toolCall(11, 'large', 'terminal', {
+              'nonJson': double.nan,
+              'command': '${'x' * (200 * 1024)}\ncat /skills/large/SKILL.md',
+            }),
           ],
         ),
-        ['/skills/alpha/SKILL.md', '/skills/beta/SKILL.md', 'gamma'],
+        [
+          '/skills/alpha/SKILL.md',
+          '/skills/next/SKILL.md',
+          '/skills/beta/SKILL.md',
+          'gamma',
+          '/skills/large/SKILL.md',
+        ],
       );
     });
 
