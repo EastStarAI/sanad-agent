@@ -134,6 +134,8 @@ the expected reason before implementing.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 16.9 | 0.1 | seat wait | route terminal-only |
+| reviewer r1 [review-220-cli-settlement] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 6.9 | 3.4 | seat wait | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 120m vs 27.6m wall; lines 330 vs 3013; weight 3 vs -; review rounds 1
