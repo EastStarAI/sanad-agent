@@ -160,10 +160,10 @@ Before any other step load every skill below (skill_load, or read the file when 
 A brief without the exact final block is refused with the block to append as
 one JSON-escaped string. The intake check assumes the brief and skill
 installations stay unchanged until launch. A relay task's brief is its
-`--brief` argument (`agy`, `opencode`, `claude`); a Sanad task's is
-`--brief-file`. A remote `sanad-client` task cannot receive role skills - the
-paths are resolved on the caller's machine and the target agent may not see
-them - and an implementer whose brief the supervisor cannot read
+`--brief <absolute-path>` argument (`agy`, `opencode`, `claude`); a Sanad
+task's is `--brief-file`. A remote `sanad-client` task cannot receive role
+skills - the paths are resolved on the caller's machine and the target agent
+may not see them - and an implementer whose brief the supervisor cannot read
 (`antigravity`) is refused too; both with one actionable line.
 
 `continue` is out of scope: it cannot change the role and does not re-run the

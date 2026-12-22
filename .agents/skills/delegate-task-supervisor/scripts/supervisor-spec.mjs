@@ -9,7 +9,7 @@
 // root inside the workspace, source checkout only for the FVM form) and about
 // the argument surface each implementer owns.
 
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { basename, dirname, isAbsolute, relative, resolve } from 'node:path';
 
 import { effectiveTaskArgs, fail, getArgValue } from './supervisor-core.mjs';
@@ -366,16 +366,12 @@ function validateTask(item, existingIds = new Set()) {
     }
   }
 
-  // The agy and opencode relays also read their brief from `--brief` (stdin when
-  // absent). That brief is the only place a role's load-first block can live, so
-  // an existing one is recorded; a missing or unreadable brief stays null and
-  // the role check refuses it by name.
-  if (item.implementer === 'agy' || item.implementer === 'opencode') {
+  // These relays accept the separated flag, not --brief=<file>.
+  if ((item.implementer === 'agy' || item.implementer === 'opencode') && item.args.includes('--brief')) {
     const briefFile = getArgValue(item.args, item.id, '--brief');
-    if (briefFile) {
-      const resolvedBrief = isAbsolute(briefFile) ? resolve(briefFile) : resolve(spawnCwd, briefFile);
-      if (existsSync(resolvedBrief) && statSync(resolvedBrief).isFile()) briefPath = resolvedBrief;
-    }
+    if (!isAbsolute(briefFile)) fail(`task ${item.id} --brief must be an absolute path`);
+    // Resolve the file the relay actually opens, without collapsing symlink/.. lexically.
+    if (existsSync(briefFile) && statSync(briefFile).isFile()) briefPath = realpathSync.native(briefFile);
   }
 
   return {

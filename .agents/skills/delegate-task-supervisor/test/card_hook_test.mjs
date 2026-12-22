@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -452,8 +452,9 @@ test('a real attempt start calls the configured hook once and keeps running-card
 });
 
 test('an agy task with a role and a card fires the hook at its attempt start', async (t) => {
-  const root = fixture('delegate-card-agy-role-test-');
-  const env = { ...process.env, XDG_CONFIG_HOME: join(root, 'config') };
+  const root = realpathSync(fixture('delegate-card-agy-role-test-'));
+  const callerHome = join(root, 'caller-home');
+  const env = { ...process.env, XDG_CONFIG_HOME: join(root, 'config'), SANAD_HOME: callerHome };
   const workspace = root;
   const home = join(root, 'home');
   mkdirSync(join(workspace, '.agents', 'skills', 'graphify'), { recursive: true });
@@ -517,7 +518,7 @@ test('an agy task with a role and a card fires the hook at its attempt start', a
   const persisted = JSON.parse(readFileSync(join(runDir, 'tasks.json'), 'utf8'));
   assert.equal(persisted.tasks[0].effectiveArgs.includes('--home'), false);
   await waitForCondition(() => existsSync(envProbe));
-  assert.notEqual(readFileSync(envProbe, 'utf8'), home);
+  assert.equal(readFileSync(envProbe, 'utf8'), callerHome);
   await waitForCondition(() => readJournal(runDir).some((event) => event.to === 'completed'));
 });
 

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -191,9 +191,24 @@ test('a relay task reads its --brief for the role check, and its Home only locat
   const opaque = { ...relayTask('g3', brief, workspace, { role: 'writer' }), args: [join(workspace, 'relay.mjs')] };
   assert.match(fails({ tasks: [opaque] }, { roles }), /task g3 agy task has no readable brief: role skills cannot be checked/);
 
-  // opencode is a relay too.
-  const opencode = { ...relayTask('g4', brief, workspace, { role: 'writer', home }), implementer: 'opencode' };
-  assert.equal(JSON.parse(run({ tasks: [opencode] }, { roles }))[0].briefPath, brief);
+  for (const implementer of ['agy', 'opencode']) {
+    const relay = { ...task, implementer };
+    assert.equal(JSON.parse(run({ tasks: [relay] }, { roles }))[0].briefPath, brief);
+    assert.match(fails({ tasks: [{ ...relay, args: [`--brief=${brief}`] }] }, { roles }), /has no readable brief/);
+    write(join(workspace, 'brief.md'), before);
+    assert.match(fails({ tasks: [{ ...relay, args: ['--brief', 'brief.md'] }] }, { roles }), /--brief must be an absolute path/);
+    assert.match(fails({ tasks: [{ ...relay, home: workspace }] }, { roles }), /skill ponytail not installed/);
+  }
+
+  if (process.platform !== 'win32') {
+    // The relay opens the raw path: link/.. names a different directory than
+    // the lexical parent. The valid block in the lexical path cannot count.
+    const target = join(root, 'other', 'nested');
+    mkdirSync(target, { recursive: true });
+    symlinkSync(target, join(root, 'link'), 'dir');
+    write(join(root, 'other', 'brief.md'), 'Wrong brief.\n');
+    assert.match(fails({ tasks: [{ ...task, args: ['--brief', `${root}/link/../brief.md`] }] }, { roles }), /brief is missing the load-first block/);
+  }
 });
 
 test('boundaries: foreign brief, remote, opaque relay, opt-out, no read without a role', () => {
