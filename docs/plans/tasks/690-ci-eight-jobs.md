@@ -39,10 +39,10 @@ Raise the Public CI hosting envelope from four to eight concurrent jobs (the two
 - [x] Envelope guard is green.
 
 ### G3 - Docs and bundled skills
-- [ ] `docs/operations/continuous_integration.md`: stages, numbers, measured times, cancellation paragraph.
-- [ ] `sanad-orchestrator` section 6: the one sentence stating the limit of 4.
-- [ ] `cd agent && fvm dart run tool/generate_bundled_skills.dart`; run `test/capabilities/skills/bundled_skill_manager_test.dart` and `test/tool/generate_bundled_skills_test.dart`.
-- [ ] Leave `docs/plans/142-agentic-workflow.md` as history.
+- [x] `docs/operations/continuous_integration.md`: stages, numbers, measured times, cancellation paragraph.
+- [x] `sanad-orchestrator` section 6: the one sentence stating the limit of 4.
+- [x] `cd agent && fvm dart run tool/generate_bundled_skills.dart`; run `test/capabilities/skills/bundled_skill_manager_test.dart` and `test/tool/generate_bundled_skills_test.dart`.
+- [x] Leave `docs/plans/142-agentic-workflow.md` as history.
 
 ### G4 - Local verification
 - [ ] Envelope guard green; `actionlint` on `ci.yml` (already installed).

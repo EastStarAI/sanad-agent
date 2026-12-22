@@ -161,7 +161,7 @@ jobs:
   agent-isolated:
     name: Test CWD-sensitive suites macOS (${{ matrix.runner }})
     # Runs after the sharded suite so at most two macOS jobs are active at once
-    # (D30: two macOS jobs, four concurrent jobs overall).
+    # (D30: two macOS jobs per stage; Public CI's stage ceiling is eight jobs).
     needs: [gate, agent-tests]
     if: needs.gate.outputs.run == 'true'
     runs-on: ${{ matrix.runner }}

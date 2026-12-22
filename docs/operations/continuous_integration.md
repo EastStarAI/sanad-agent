@@ -380,6 +380,16 @@ that is not a pull request:
 | `ci.yml`, `push` / `merge_group` / `workflow_dispatch` | `ci-<workflow>-<ref>-<sha>` | `false` | Every commit, and every dormant merge group, owns its group and cannot cancel another commit's proof. |
 | `macos-full-suite.yml`, every event (including reusable calls) | `macos-full-suite-<ref>-<sha>` | `false` | Every run on a commit keeps its own complete suite and cannot be cancelled by another commit's run. |
 
+Cancelling a superseded run has two halves. The group with
+`cancel-in-progress: true` sends the cancel request, but GitHub still keeps or
+starts a job whose `if:` condition is true after that request, and `always()` is
+such a condition. So no lane in `ci.yml` uses `always()`: every lane uses
+`!cancelled()`, which still runs after a failed or skipped `needs` job but stops
+on cancellation, and only `All required checks pass` keeps `always()` so it
+reports either way. Before that, the lanes' `always()` kept a superseded
+pull-request run working: on pull request 660 a new push stayed pending while
+the old run kept starting test shards for more than a minute.
+
 `merge_group` stays valid while dormant: a rolled-back merge queue produces one
 group per merge group SHA, so one queued group's run cannot cancel another
 group's required check. The other workflows do not carry a `main` commit proof:
@@ -395,20 +405,20 @@ cancellation on `main` or stop pull requests from cancelling superseded runs.
 ### macOS contention without cancellation
 
 The account runs on the Free plan cap of five concurrent macOS jobs, and the
-D30 hosting envelope caps a Public CI run at **four concurrent jobs and two
+D30 hosting envelope caps a Public CI run at **eight concurrent jobs and two
 concurrent macOS jobs at any point**, including the called macOS suite. Public
 CI enforces this by sequencing jobs into dependency stages, with each stage's
 worst-case full-matrix concurrency capped:
 
 - stage 0: `classify` + `history` (2 Ubuntu jobs);
-- stage 1: `agent-checks`, `client-analyze`, `supervisor-skill`, and
-  `sensitive-review` (4 Ubuntu jobs);
-- stage 2: `agent-tests` and `client-tests`, each `max-parallel: 2` (4 Ubuntu
+- stage 1: `agent-checks`, `client-analyze`, `supervisor-skill`,
+  `sensitive-review`, `docs-governance`, and `release-security` (6 Ubuntu
   jobs);
-- stage 3: `cli-automation` `max-parallel: 2` and `native-stt`
-  `max-parallel: 1` (3 jobs, at most 2 macOS);
-- stage 4: `sanad-dev-platforms` `max-parallel: 1`, `client-web`,
-  `docs-governance`, and `release-security` (4 jobs, at most 1 macOS);
+- stage 2: `agent-tests` and `client-tests`, each `max-parallel: 4` (8 Ubuntu
+  jobs, the ceiling);
+- stage 3: `cli-automation` `max-parallel: 2`, `native-stt`
+  `max-parallel: 1`, and `client-web` (4 jobs, at most 2 macOS);
+- stage 4: `sanad-dev-platforms` `max-parallel: 1` (1 job, at most 1 macOS);
 - stage 5: the scheduled reusable `macos-full-suite.yml` call, after every
   other CI job and specifically after `cli-automation`, `native-stt`, and
   `sanad-dev-platforms` via `needs` (the called workflow runs at most 2 macOS
@@ -418,10 +428,25 @@ worst-case full-matrix concurrency capped:
 
 `scripts/ci/test_hosting_envelope.rb` parses both workflows, computes each
 job's full-matrix active jobs and macOS jobs, sums them per dependency stage,
-and fails if any stage exceeds four concurrent jobs or two concurrent macOS
+and fails if any stage exceeds eight concurrent jobs or two concurrent macOS
 jobs; it also requires the reusable macOS suite job to depend transitively on
 every other CI job (including CI's own macOS lanes) so scheduled macOS work
-never overlaps.
+never overlaps, and pins that only the aggregate needs `sensitive-review` and
+that no job except the aggregate uses `always()`.
+
+### Measured baseline
+
+The first hosted run of the four-job envelope (pull request 660), in minutes
+from the run start: the analyzer stage ended at 1.7; the eight test shards
+took 2.0 to 4.8 each but ended only at 11.4 because each lane ran two at a
+time; `docs-governance` (9 s) and `release-security` (21 s) started after 12.8
+and failed there; `client-web` took 4.0; the run ended at 17.5.
+
+The eight-job graph keeps every job and changes only their overlap, so the
+same measurements bound the new path: the shard stage is one wave of at most
+4.8 minutes instead of two (about 4.6 minutes less), and `client-web` now
+overlaps the OS matrix instead of trailing it. The expected run is about 13
+minutes; `sanad-dev-platforms` remains the tail that sequences the macOS jobs.
 
 Measured over the strict-mode period, macOS demand was about 43 runner-minutes
 for the suite and about 65 macOS-minutes per merge including PR and push jobs,
