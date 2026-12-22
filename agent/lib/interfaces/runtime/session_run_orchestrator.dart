@@ -11,7 +11,6 @@ import 'package:sanad_agent/core/provider_thinking/thinking_route_session_sync.d
 import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/runtime/continuation_checkpoint_coordinator.dart';
-import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
@@ -152,6 +151,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       resumePersistedSuspendedDecision: _resumePersistedSuspendedDecision,
       emitResponse: _emitResponse,
       logger: _logger,
+      canDrainQueue: _canDrainQueue,
       runRestoredTurnCallback:
           ({
             required GatewayEvent event,
@@ -226,6 +226,12 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       outcomePublisher: _outcomePublisher,
       isSessionBusy: isSessionBusy,
       drainNextQueuedEvent: _drainNextQueuedEvent,
+      busySessions: _busySessions,
+      recordUserMessageAccepted: (sessionId, receivedAt) =>
+          getIt<SessionManager>().recordCanonicalUserMessageAccepted(
+            sessionId,
+            receivedAt,
+          ),
     );
     _steerAdmission = SessionSteerAdmissionCoordinator(
       getPersistedState: () => persistedState,
@@ -847,22 +853,11 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
               event.sessionId,
               receivedAt,
             );
-            _emitResponse(
-              GatewayResponse(
-                sessionId: event.sessionId,
-                platformId: event.platformId,
-                message: Message(
-                  role: MessageRole.user,
-                  content: event.message.content,
-                  metadata: {
-                    'queued': true,
-                    'request_id': requestId,
-                    'received_at': receivedAt.toUtc().toIso8601String(),
-                  },
-                ),
-                isComplete: true,
-                runId: event.runId,
-              ),
+            _outcomePublisher.queuedUserAccepted(
+              event: event,
+              requestId: requestId,
+              receivedAt: receivedAt,
+              runId: event.runId,
             );
             if (requestId != null) {
               _outcomePublisher.messageClassified(
@@ -1039,75 +1034,19 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         'received_at': receivedAt.toUtc().toIso8601String(),
       },
     );
-    final duplicateRequestId = liveTurnRequest.requestId;
-    final existingDuplicate =
-        duplicateRequestId == null || duplicateRequestId.isEmpty
-        ? null
-        : persistedState?.workItems.findByRequestId(
-            event.sessionId,
-            duplicateRequestId,
-          );
-    if (existingDuplicate != null) {
-      _outcomePublisher.messageClassified(
-        event,
-        requestId: duplicateRequestId!,
-        classification: existingDuplicate.state == SessionWorkState.queued
-            ? 'queue'
-            : 'think',
-      );
-      if (!isSessionBusy(event.sessionId)) {
-        _drainNextQueuedEvent(event.sessionId);
-      }
-      return;
-    }
-    final enqueueWatch = trace?.begin();
-    final liveWorkItem = _queueCoordinator.enqueue(
-      event.sessionId,
-      event,
-      liveTurnRequest,
-      SessionWorkState.running,
+    await _sendAdmission.admitImmediate(
+      event: event,
+      request: liveTurnRequest,
+      receivedAt: receivedAt,
       trace: trace,
-    );
-    recordEnqueueTrace(
-      trace,
-      enqueueWatch,
-      liveWorkItem != null,
-      liveWorkItem?.state == SessionWorkState.queued,
-    );
-    if (liveWorkItem?.state == SessionWorkState.queued) {
-      sessionManager.recordCanonicalUserMessageAccepted(
-        event.sessionId,
-        receivedAt,
-      );
-      final requestId = liveTurnRequest.requestId ?? requestIdForEvent(event);
-      _emitResponse(
-        GatewayResponse(
-          sessionId: event.sessionId,
-          platformId: event.platformId,
-          message: Message(
-            role: MessageRole.user,
-            content: event.message.content,
-            metadata: {
-              'queued': true,
-              'request_id': requestId,
-              'received_at': receivedAt.toUtc().toIso8601String(),
-            },
-          ),
-          isComplete: true,
-          runId:
-              event.runId ?? 'queued_${DateTime.now().millisecondsSinceEpoch}',
+      startTurn: (workItemId) => TurnStageTrace.runIfActive(
+        trace,
+        () => _runTurn(
+          event: event,
+          turnRequest: liveTurnRequest,
+          agentRunner: agentRunner,
+          workItemId: workItemId,
         ),
-      );
-      return;
-    }
-    _busySessions.add(event.sessionId);
-    await TurnStageTrace.runIfActive(
-      trace,
-      () => _runTurn(
-        event: event,
-        turnRequest: liveTurnRequest,
-        agentRunner: agentRunner,
-        workItemId: liveWorkItem?.workItemId,
       ),
     );
   }
@@ -1183,27 +1122,24 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     }
   }
 
+  bool _canDrainQueue(String sessionId) =>
+      !_controlledRestartDraining && !_responseController.isClosed &&
+      !isSessionBusy(sessionId) && !isSessionCompacting(sessionId);
+
   void _drainNextQueuedEvent(String sessionId, {int attempt = 0}) {
-    if (_controlledRestartDraining) {
-      return;
-    }
-    if (_sendNowInFlight.contains(sessionId) ||
-        isSessionBusy(sessionId) ||
-        isSessionCompacting(sessionId)) {
-      return;
-    }
+    if (!_canDrainQueue(sessionId)) return;
     final nextRun = _queueCoordinator.claimNext(sessionId);
     if (nextRun == null) {
       // The claim never dequeues on failure, so the accepted FIFO is intact.
       // Re-drive a transient storage failure without waiting for another Send,
       // bounded; an exhausted failure leaves the queue for recovery to retry.
-      final retained = _queueCoordinator.getQueuedEvents(sessionId).isNotEmpty;
-      if (attempt + 1 < SessionQueueCoordinator.claimMaxAttempts && retained) {
-        Timer(
-          SessionQueueCoordinator.claimRetryDelay,
-          () => _drainNextQueuedEvent(sessionId, attempt: attempt + 1),
-        );
-      } else if (retained) {
+      final retained = _queueCoordinator.hasQueuedEvents(sessionId);
+      if (retained &&
+          !_queueCoordinator.scheduleClaimRetry(
+            attempt,
+            (nextAttempt) =>
+                _drainNextQueuedEvent(sessionId, attempt: nextAttempt),
+          )) {
         _logger.warning(
           'Queued claim for session $sessionId kept failing; '
           'the queue is retained for recovery.',
