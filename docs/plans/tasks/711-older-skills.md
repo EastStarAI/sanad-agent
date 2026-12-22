@@ -23,9 +23,9 @@ must keep working.
 `skills/.sanad-managed.json` recorded only `bundle_revision`, a SHA-256 digest.
 A digest has no order, so the last binary that started always won.
 
-The state now also records `bundle_generation`: a positive integer in
-`agent/bundled_skills.json`, emitted as `bundledSkillsGeneration` and compared
-as `state.bundleGeneration > bundleGeneration`.
+The state now also records `bundle_generation`: the number the generator emits
+as `bundledSkillsGeneration`, compared as
+`state.bundleGeneration > bundleGeneration`.
 
 - **Why not the app version:** two builds of one version exist (development,
   and a hotfix cut from an older commit). A version alone cannot order them,
@@ -36,11 +36,17 @@ as `state.bundleGeneration > bundleGeneration`.
 - The generation describes the bundled *content*, so whoever has the higher
   generation has the newer content, whatever its version.
 
-The generation is bumped by hand whenever the bundle changes; a remembered
-bump is the one weakness of this order.
+The generator owns the number: when the content digest differs from the one in
+the present generated file it writes that file's generation plus one, and the
+same content keeps the number, so nobody types it.
 
-Ties (same generation, different revision) proceed as today: the committed
-`--check` output makes that combination a mistake, not a normal state.
+Two branches that regenerate conflict in the generated file. Regenerating after
+the merge scans every generation left in the conflicted file, takes the highest,
+and writes one above it; a hand-resolved file must keep the higher side.
+
+Two builds with the same number and different content behave as today: the one
+that starts last wins. The committed `--check` output keeps that combination a
+mistake, not a normal state.
 
 ## Compatibility
 
@@ -67,8 +73,9 @@ absent. User-installed skills are never touched.
 ## Gates
 
 ### G0 - Order and guard
-- [x] `generation` added to `agent/bundled_skills.json`, emitted to
-      `generated_bundled_skills.dart`, and read by the manager.
+- [x] The generator derives the generation from the present generated file
+      (same content keeps it, changed content raises it) and emits it to
+      `generated_bundled_skills.dart`; the manager reads it.
 - [x] A lower-generation build returns before any write and leaves the state
       file intact.
 - [x] The startup line reports the newer generation once.
@@ -78,6 +85,14 @@ absent. User-installed skills are never touched.
       state.
 - [x] Test: an ordinary update from an older generation still updates and
       installs.
+
+### G2 - The generator owns the number
+- [x] `generation` removed from `agent/bundled_skills.json`.
+- [x] Same content keeps the number; changed content is one above the present
+      generated file.
+- [x] A conflicted merge regenerates above both sides by scanning every number
+      in the file, covered by a test.
+- [x] `--check` still compares content only and never asks for another number.
 
 ## Acceptance Criteria
 

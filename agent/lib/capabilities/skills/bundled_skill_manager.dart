@@ -21,9 +21,6 @@ class BundledSkillSyncResult {
   final int updated;
   final int removed;
   final int preserved;
-
-  /// The generation a newer build recorded, when this build left everything
-  /// alone instead of reconciling.
   final int? newerGeneration;
 }
 
@@ -39,9 +36,6 @@ class BundledSkillManager {
 
   final SanadHomeBootstrap _home;
   final String bundleRevision;
-
-  /// Monotone order of the bundled content; [bundleRevision] is only a digest
-  /// and cannot tell which of two bundles is newer.
   final int bundleGeneration;
   final List<BundledSkill> skills;
 
@@ -267,8 +261,6 @@ class _ManagedState {
       _ManagedState(bundleRevision: '', entries: <String, _ManagedEntry>{});
 
   String bundleRevision;
-
-  /// `0` means the state predates the generation field, so it is older.
   int bundleGeneration;
   final Map<String, _ManagedEntry> entries;
 }

@@ -221,9 +221,11 @@ Source, standalone, worktree, and test runs use the same manager and differ only
 by their active `SANAD_HOME`.
 
 The state file (`skills/.sanad-managed.json`, `schema_version: 1`) also records
-`bundle_generation`, a monotone integer bumped in `agent/bundled_skills.json`
-whenever the bundled content changes. The revision is a digest and has no
-order, and the app version cannot separate two builds of one version, so the
+`bundle_generation`, a monotone integer the generator raises from the present
+generated file: changed content becomes that file's number plus one and
+unchanged content keeps it, so it is never typed by hand. The revision is a
+digest and has no order, and the app version cannot separate two builds of one
+version, so the
 generation is the only value that tells a build whether the state was written
 by a newer one. A build whose generation is lower changes nothing in the skills
 folder, keeps the state file as written, and prints one line saying so. A state
