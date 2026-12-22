@@ -33,7 +33,6 @@ import 'session_metadata_resolver.dart';
 import 'session_creation_projector.dart';
 import 'session_command_outcome_publisher.dart';
 import 'session_compact_admission.dart';
-import 'manual_compaction_engine.dart';
 import 'manual_compaction_reservation.dart';
 import 'session_input_classifier.dart';
 import 'session_pending_steer_command_coordinator.dart';
@@ -82,9 +81,6 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   final Set<String> _busySessions = {};
   final Set<String> _sendNowInFlight = {};
   final Map<String, ManualCompactionReservation> _compactingSessionOwners = {};
-  Set<String> get _compactingSessions => _compactingSessionOwners.keys.toSet();
-  static const ManualCompactionEngine _compactionEngine =
-      ManualCompactionEngine();
   final Set<String> _resumingSessions = {};
   bool get _controlledRestartDraining =>
       _restartManager.controlledRestartDraining;
@@ -120,14 +116,8 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       SessionCompactAdmission(
         owners: _compactingSessionOwners,
         isSessionBusy: isSessionBusy,
-        pinInput: _compactionEngine.pinInput,
-        isInputCurrent: _compactionEngine.isInputCurrent,
         serializeOperation: _stopCoordinator.serializeSessionOperation,
         drainNextQueuedEvent: _drainNextQueuedEvent,
-        prepare: _compactionEngine.prepare,
-        runCompaction: _compactionEngine.run,
-        hasStartedRow: _compactionEngine.hasStartedRow,
-        isAvailable: () => _compactionEngine.isAvailable,
       );
 
   /// Optional durable store for suspended runs and queued messages. Wired by
@@ -191,8 +181,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       busySessions: _busySessions,
       suspendedEvents: _suspendedEvents,
       getPersistedState: () => persistedState,
-      listRecoverableSuspensions:
-          _startupRecovery.listRecoverableSuspensions,
+      listRecoverableSuspensions: _startupRecovery.listRecoverableSuspensions,
       emitResponse: _emitResponse,
       drainNextQueuedEvent: _drainNextQueuedEvent,
       runStopCleanupTimeout: runStopCleanupTimeout,
@@ -364,7 +353,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       _busySessions.isNotEmpty ||
       _sendNowInFlight.isNotEmpty ||
       _suspendedEvents.isNotEmpty ||
-      _compactingSessions.isNotEmpty ||
+      _compactingSessionOwners.isNotEmpty ||
       _resumingSessions.isNotEmpty ||
       _queueCoordinator.sessionIds.isNotEmpty ||
       _turnExecutor.activeSessionIds.isNotEmpty;
@@ -374,8 +363,10 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
 
   @visibleForTesting
   void debugEnterCompactionBarrier(String sessionId) {
-    _compactingSessionOwners[sessionId] =
-        ManualCompactionReservation.debugBarrier(sessionId);
+    _compactingSessionOwners[sessionId] = ManualCompactionReservation(
+      sessionId: sessionId,
+      compactionId: 'debug-barrier',
+    );
   }
 
   @visibleForTesting
@@ -723,7 +714,9 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       return;
     }
 
-    if (!await _turnExecutor.retryPendingFailedTurnCloseBeforeAdmission(event)) {
+    if (!await _turnExecutor.retryPendingFailedTurnCloseBeforeAdmission(
+      event,
+    )) {
       return;
     }
 
@@ -1119,8 +1112,10 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   }
 
   bool _canDrainQueue(String sessionId) =>
-      !_controlledRestartDraining && !_responseController.isClosed &&
-      !isSessionBusy(sessionId) && !isSessionCompacting(sessionId);
+      !_controlledRestartDraining &&
+      !_responseController.isClosed &&
+      !isSessionBusy(sessionId) &&
+      !isSessionCompacting(sessionId);
 
   void _drainNextQueuedEvent(String sessionId, {int attempt = 0}) {
     if (!_canDrainQueue(sessionId)) return;
@@ -1216,7 +1211,6 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   void markRestoreFailureAsBlocked({Object? error}) {
     _startupRecovery.markRestoreFailureAsBlocked(error: error);
   }
-
 
   Future<void> _runRestoredTurn({
     required GatewayEvent event,

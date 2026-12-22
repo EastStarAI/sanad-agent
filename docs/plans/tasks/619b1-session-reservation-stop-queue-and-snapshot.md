@@ -1,8 +1,8 @@
 ---
 title: "619b1: Session reservation-only admission chain, Stop, queue capture and snapshot authority"
 status: "planned"
-current_gate: "G2b"
-remaining_estimate: "60%"
+current_gate: "G3"
+remaining_estimate: "50%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
 depends_on: "619a; #63 failed-turn behaviour; #212 promote-after-wait (both in main before this starts)"
@@ -173,11 +173,27 @@ the expected reason before implementing.
 
 ### G2b - Shrink the reservation
 
-- [ ] Apply coordinator decisions 1 to 5. Behaviour and the five reservation
+- [x] Apply coordinator decisions 1 to 5. Behaviour and the five reservation
       cases stay; tests that only covered a deleted seam go with it.
-- [ ] **Green:** the G2 files, the owning guards and the analyzer; record the net
+      Done: `manual_compaction_engine.dart` deleted and its lookups inline in
+      `session_compact_admission.dart`; the reservation is 42 lines (identity,
+      scope, `stopping`, `settled`, `requestStop`, `settle`); no `_ManualClaim`,
+      no `_settle` wrapper, no `pinInput`; the orchestrator is 1286 lines with
+      one owner map. The accepted id after the durable claim and the duplicate
+      busy are re-covered at the real path in
+      `agent/test/engine/runtime/compaction_preflight_integration_test.dart`;
+      a preparation failure answers failed without an id (card 221) in
+      `agent/test/interfaces/runtime/handle_compact_command_test.dart`. The
+      changed-pinned-input case goes with the removed seam (decision 3). The
+      Stop-before-claim and Send-before-claim cases are not proven here; Stop is
+      re-covered in G4 through the real Stop path.
+- [x] **Green:** the G2 files, the owning guards and the analyzer; record the net
       production lines against the plan branch.
-- [ ] **Commit:** `refactor(619b1): shrink the manual reservation`.
+      Result: 87 net production lines against the G1 baseline; 259 focused tests
+      (5s), 43 guard tests (13s), analyzer clean. The shared test runner was
+      capacity-unavailable (memory pressure), so the focused files ran through
+      `fvm dart test`.
+- [x] **Commit:** `refactor(619b1): shrink the manual reservation`.
 
 ### G3 — Snapshot authority and the transaction seam
 

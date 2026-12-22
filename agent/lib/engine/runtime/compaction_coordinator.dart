@@ -310,8 +310,7 @@ class CompactionCoordinator {
         startedAt: startedAt,
       ),
     );
-    // The row is durable now: admission answers the accepted id from here,
-    // before any summary I/O.
+    // The row is durable: the reply can name it before any summary I/O.
     onClaimed?.call();
 
     CompactionCandidate candidate;
