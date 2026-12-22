@@ -135,6 +135,21 @@ String _sharedTestRunnerWaitLine(SharedTestRunnerStatus status) {
       '${testQueueAdmissionWaitLimit.inMinutes} min): $reason';
 }
 
+/// Reads the status document only when [stamp] no longer matches the file.
+///
+/// The holder rewrites the status atomically on a transition, so mtime and
+/// size identify the current document without reading and decoding it again
+/// on every 50 ms poll. An unchanged file returns a null status.
+({String stamp, SharedTestRunnerStatus? status})
+readChangedSharedTestRunnerStatus(String statusPath, String stamp) {
+  final stat = File(statusPath).statSync();
+  final current = stat.type == FileSystemEntityType.notFound
+      ? ''
+      : '${stat.modified.microsecondsSinceEpoch}:${stat.size}';
+  if (current == stamp) return (stamp: stamp, status: null);
+  return (stamp: current, status: readSharedTestRunnerStatusSync(statusPath));
+}
+
 SharedTestRunnerStatus? readSharedTestRunnerStatusSync(String statusPath) {
   try {
     final file = File(statusPath);

@@ -177,8 +177,11 @@ Future<void> _handleSharedTestRunnerRun(
 
   String? announcedWait;
   SharedTestRunnerStatus? last;
+  var statusStamp = '';
   while (true) {
-    final status = readSharedTestRunnerStatusSync(statusPath);
+    final observed = readChangedSharedTestRunnerStatus(statusPath, statusStamp);
+    statusStamp = observed.stamp;
+    final status = observed.status;
     if (status != null) {
       last = status;
       final waitReason = status.message ?? '';

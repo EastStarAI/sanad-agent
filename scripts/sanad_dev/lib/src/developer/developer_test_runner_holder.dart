@@ -1,5 +1,12 @@
 part of '../../sanad_dev_cli.dart';
 
+/// Delay between slot-wait samples.
+///
+/// A waiting holder takes the coordination lock, reads the settings and tries
+/// one slot per turn; the delay only bounds how late a freed slot is noticed,
+/// so it stays far below the admission notice interval.
+const Duration _sharedTestRunnerSlotWaitDelay = Duration(seconds: 1);
+
 class _SharedTestRunnerAdmission {
   const _SharedTestRunnerAdmission({required this.settings, this.slot});
 
@@ -121,6 +128,7 @@ Future<int> runSharedTestRunnerHolderCommand(
   TestAdmissionLedgerLease? lease;
   var settings = SharedTestRunnerSettings.defaultOff;
   try {
+    var announcedWaiting = false;
     while (true) {
       final admission = await withSharedTestRunnerCoordinationLock(
         root,
@@ -141,18 +149,21 @@ Future<int> runSharedTestRunnerHolderCommand(
         slot = admission.slot;
         break;
       }
-      await writeSharedTestRunnerStatus(
-        root,
-        request.statusPath,
-        SharedTestRunnerStatus(
-          state: 'waiting',
-          busy: settings.limit,
-          limit: settings.limit,
-          queueOn: true,
-          logPath: request.logPath,
-        ),
-      );
-      await Future<void>.delayed(const Duration(milliseconds: 250));
+      if (!announcedWaiting) {
+        announcedWaiting = true;
+        await writeSharedTestRunnerStatus(
+          root,
+          request.statusPath,
+          SharedTestRunnerStatus(
+            state: 'waiting',
+            busy: settings.limit,
+            limit: settings.limit,
+            queueOn: true,
+            logPath: request.logPath,
+          ),
+        );
+      }
+      await Future<void>.delayed(_sharedTestRunnerSlotWaitDelay);
     }
 
     // Path safety is separate from resource safety: two workloads that resolve
@@ -656,15 +667,4 @@ Future<int> startSharedTestRunnerHolderProcess(String requestPath) async {
     mode: ProcessStartMode.detached,
   );
   return process.pid;
-}
-
-/// True while [target] is a live process.
-bool sharedTestRunnerProcessAlive(int target) {
-  if (target <= 0) return false;
-  try {
-    final result = Process.runSync('kill', ['-0', '$target']);
-    return result.exitCode == 0;
-  } on Object {
-    return false;
-  }
 }

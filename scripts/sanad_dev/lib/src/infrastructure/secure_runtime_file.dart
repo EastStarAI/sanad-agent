@@ -168,6 +168,14 @@ Future<void> restrictRuntimePath(String path, {bool directory = false}) =>
 
 Future<void> _restrictRuntimePath(String path, {bool directory = false}) async {
   if (!Platform.isWindows) {
+    // Repeated secure reads and writes re-validate the same paths; a stat is
+    // far cheaper than spawning chmod, and the mode is the whole goal.
+    final wanted = directory ? 0x1C0 : 0x180; // 0700 / 0600
+    final stat = await FileStat.stat(path);
+    if (stat.type != FileSystemEntityType.notFound &&
+        (stat.mode & 0x1FF) == wanted) {
+      return;
+    }
     final result = await Process.run('chmod', [
       directory ? '700' : '600',
       path,
