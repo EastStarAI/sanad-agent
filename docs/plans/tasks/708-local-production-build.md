@@ -39,7 +39,7 @@ The owner's daily Sanad comes from a Developer ID-signed local production pair b
 - [x] `scripts/local_primary/build_macos.sh` takes a full SHA and an identity, refuses a branch or short name, and stops on a missing or team-less identity.
 - [x] It builds the Agent and the Client in a detached worktree, signs both, verifies the team, and writes the manifest last.
 - [x] It refuses an existing complete SHA and publishes from a locked staging directory; the stub check proves a bad signature publishes nothing and an existing build is preserved.
-- [ ] The real Client build needs the owner's identity and a decision on stock Bash compatibility: `client/release/macos/build_macos_dmg.sh` expands an empty `KEYCHAIN_FLAGS` array under `set -u` on Bash 3.2.
+- [x] Stub checks on system Bash 3.2 cover all three Client signing calls with and without `KEYCHAIN_PATH`; the real build still needs the owner's identity.
 
 ### G2 - Runbook (coordinator)
 
