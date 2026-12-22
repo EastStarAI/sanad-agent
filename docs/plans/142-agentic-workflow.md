@@ -25,8 +25,9 @@ holds cards, decisions and status; each machine holds only its own disposable st
   must not require rewriting skills.
 - **D2 — Board statuses.** Eight statuses: `Backlog` (every new card lands here; tags tell the
   rest, for example `deferred` for studied-and-postponed, `needs-study`, `bug`), `To Do`,
-  `In Progress`, `Decision` (waits for an owner decision), `Blocked` (waits for anything else,
-  reason recorded), `Agentic Review` (independent reviewer agent, then coordinator verification),
+  `In Progress`, `Decision` (Decision cards only, D58), `Blocked` (waits on the owner, with a
+  reference to its Decision card, or anything else; reason recorded), `Agentic Review`
+  (independent reviewer agent, then coordinator verification),
   `Owner Review` (closed only by the owner, with the owner's permission, or under a prior
   delegation), `Closed`. A bug is a card type or tag, never a status.
 - **D3 — Two coordination roles.** The **Planner** talks with the owner, shapes the change, and
@@ -61,7 +62,7 @@ holds cards, decisions and status; each machine holds only its own disposable st
   question that reframes the decision. Decisions are ranked by how much of the workflow waits on
   them; the owner's decision view shows the most blocking first. The Planner creates decision
   cards while shaping work; the Coordinator creates them too when execution meets a choice that
-  needs the owner, and moves the waiting card to `Decision`.
+  needs the owner, and moves the waiting card to `Blocked` (D58).
 - **D10 — Plans on the tracker.** A plan is a parent card and its tasks are subtasks; subtasks
   never nest. Decisions link by relationship, not nesting. Dependencies use the tracker's
   waiting-on / blocking relation.
@@ -280,7 +281,7 @@ holds cards, decisions and status; each machine holds only its own disposable st
   | `platform/windows`, `platform/macos`, `platform/linux`, `platform/android`, `platform/ios`, `platform/web` | `Platform` field, same values |
   | `P0-critical`, `P1-high`, `P2-medium`, `P3-low` | priority Immediate, High, Normal, Low |
   | `size/small`, `size/medium`, `size/large` | `Size` S, M, L |
-  | `needs-decision` | status `Decision` with a linked Decision card |
+  | `needs-decision` | status `Blocked` with a linked Decision card (D58) |
   | `blocked` | status `Blocked` with the reason |
   | `needs-triage`, `needs-repro` | status `Backlog` + tag `needs-study` |
   | `good-first-issue`, `help-wanted`, `ready-for-contributor`, `maintainer-reviewed`, `security-reviewed`, `release-reviewed` | issue host only |
@@ -371,6 +372,10 @@ holds cards, decisions and status; each machine holds only its own disposable st
   T30 fixes, or with T35 if T30 has already merged. (T30 fixes / T35)
 - **T4d verification (owner, 2026-12-22):** the owner's phone app check before and after each live
   change is done by creating one test card and asking the owner whether its notification arrived.
+- **D58 — The decision column holds decisions only.** A task that waits on the owner goes to `Blocked`, not
+  `Decision`, so the owner sees one card per open question (owner, 2026-12-22: two cards for one decision were
+  confusing). The Decision card's title is the question; its first line is a clickable reference to the task card and
+  the tracker relation is set, so the owner reaches the task from the decision and back.
 
 ## Tasks
 
