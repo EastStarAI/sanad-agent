@@ -50,8 +50,8 @@ Raise the Public CI hosting envelope from four to eight concurrent jobs (the two
 - [x] Focused Agent tests that parse `ci.yml` stay green.
 
 ### G5 - Delivery
-- [ ] Commit each gate (no attribution lines); push the branch to the `gitlab` remote only.
-- [ ] Write the run report.
+- [x] Commit each gate (no attribution lines); push the branch to the `gitlab` remote only.
+- [x] Write the run report.
 - [ ] Hosted proof: one hosted run measured - **left open for the coordinator**, who opens the pull request.
 
 ## Acceptance Criteria
