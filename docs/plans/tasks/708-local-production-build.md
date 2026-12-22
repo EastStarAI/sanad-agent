@@ -41,7 +41,7 @@ The owner's daily Sanad is the ordinary installed pair - a Developer ID-signed m
 - [x] New `scripts/local_primary/build_and_install_macos.sh` with `build`, `install`, `restart`, `logs`, `rollback` subcommands, a `--commit <sha>` input that exports the commit into a detached worktree, and `--dry-run`.
 - [x] The identity comes from `--identity` or `SANAD_SIGNING_IDENTITY`; a missing identity stops with one clear sentence.
 - [x] Agent: `fvm dart compile exe -DSANAD_AGENT_VERSION=<version> -DSANAD_AGENT_COMMIT=<sha> bin/sanad_agent.dart`, then `codesign --force --options runtime --timestamp --identifier com.eaststarai.sanad.agent --entitlements .github/release/macos_agent.entitlements`.
-- [x] Client: `client/release/macos/build_macos_dmg.sh` unchanged, then the Sparkle keys are set to false and the outer app is re-signed with `Release.entitlements`; `codesign --verify --deep --strict` passes and the signed team equals the team named in the identity.
+- [ ] Client: `client/release/macos/build_macos_dmg.sh` unchanged, then the Sparkle keys are set to false and the outer app is re-signed with `Release.entitlements`; `codesign --verify --deep --strict` passes and the signed team equals the team named in the identity. Code is written; the real build needs the owner's identity because the reused script verifies team `UC2824B99G`.
 - [x] Artifacts land under `~/.sanad/local-build/<sha>/` with the previous pair kept as `.previous`.
 - [x] `install` refuses while a source pair serves the port and names `sanad-dev stop`; every failure after the copy restores the previous pair.
 
