@@ -8,7 +8,9 @@
 /// 429 while the rate-limit file exists (`--rate-limit-summary` creates it,
 /// deleting it lets summaries through); [overflowMarker] forces an HTTP 400
 /// overflow; [rateLimitMarker] forces an HTTP 429; anything else gets
-/// [ordinaryAnswer].
+/// [ordinaryAnswer]. The answer follows the request's `stream` flag: a JSON
+/// completion for `stream: false` (the compaction summary pass) and SSE chunks
+/// otherwise.
 /// A start truncates the log and clears both control files. SIGTERM, SIGINT and
 /// [ScriptedProviderFixture.stop] end held requests at once; a two-hour life
 /// ends a forgotten one. Start: `cd agent && fvm dart run tool/scripted_provider.dart
@@ -183,6 +185,7 @@ class ScriptedProviderFixture {
       await _answer(
         request,
         summary ? jsonEncode(summaryBody) : ordinaryAnswer,
+        stream: decoded['stream'] == true,
       );
       _record('answered', body, messages);
     } catch (_) {
@@ -221,7 +224,31 @@ class ScriptedProviderFixture {
     await request.response.close();
   }
 
-  Future<void> _answer(HttpRequest request, String content) async {
+  Future<void> _answer(
+    HttpRequest request,
+    String content, {
+    required bool stream,
+  }) async {
+    if (!stream) {
+      await _json(request, {
+        'id': 'chatcmpl-scripted',
+        'object': 'chat.completion',
+        'model': 'scripted-model',
+        'choices': [
+          {
+            'index': 0,
+            'message': {'role': 'assistant', 'content': content},
+            'finish_reason': 'stop',
+          },
+        ],
+        'usage': {
+          'prompt_tokens': 10,
+          'completion_tokens': 10,
+          'total_tokens': 20,
+        },
+      });
+      return;
+    }
     request.response.headers.contentType = ContentType('text', 'event-stream');
     Map<String, dynamic> chunk(Map<String, dynamic> delta, String? finish) => {
       'id': 'chatcmpl-scripted',

@@ -12,8 +12,8 @@ import 'package:sanad_client/l10n/app_localizations.dart';
 void main() {
   testWidgets('shows centered manual compacting label while started', (tester) async {
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      _localized(
+        Scaffold(
           body: CompactionEventTile(
             snapshot: CompactionEventSnapshot(
               sessionId: 'session-1',
@@ -32,8 +32,8 @@ void main() {
 
   testWidgets('shows auto completed label with check icon', (tester) async {
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      _localized(
+        Scaffold(
           body: CompactionEventTile(
             snapshot: CompactionEventSnapshot(
               sessionId: 'session-1',
@@ -54,8 +54,8 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      _localized(
+        Scaffold(
           body: CompactionEventTile(
             snapshot: CompactionEventSnapshot(
               sessionId: 'session-1',
@@ -77,8 +77,8 @@ void main() {
 
   testWidgets('a running compaction tile owns no Stop control', (tester) async {
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      _localized(
+        Scaffold(
           body: CompactionEventTile(
             snapshot: CompactionEventSnapshot(
               sessionId: 'session-1',
@@ -123,8 +123,8 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      _localized(
+        Scaffold(
           body: SizedBox(
             width: 800,
             child: CompactionEventTile(
@@ -154,8 +154,8 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      _localized(
+        Scaffold(
           body: CompactionEventTile(
             snapshot: CompactionEventSnapshot(
               sessionId: 'session-1',
@@ -202,8 +202,8 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      _localized(
+        Scaffold(
           body: CompactionEventTile(
             snapshot: CompactionEventSnapshot(
               sessionId: 'session-1',
@@ -244,8 +244,8 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      _localized(
+        Scaffold(
           body: CompactionEventTile(
             snapshot: CompactionEventSnapshot(
               sessionId: 'session-1',
@@ -325,8 +325,8 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(
-      MaterialApp(
-        home: Scaffold(
+      _localized(
+        Scaffold(
           body: SizedBox(
             width: 800,
             child: CompactionEventTile(
@@ -404,8 +404,8 @@ void main() {
 
     for (final (status, trigger, label) in cases) {
       await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
+        _localized(
+          Scaffold(
             body: Align(
               alignment: Alignment.topLeft,
               child: SizedBox(
@@ -434,8 +434,8 @@ void main() {
 
   testWidgets('supports large text on a narrow timeline', (tester) async {
     await tester.pumpWidget(
-      MaterialApp(
-        home: MediaQuery(
+      _localized(
+        MediaQuery(
           data: const MediaQueryData(textScaler: TextScaler.linear(2)),
           child: Scaffold(
             body: Align(
@@ -616,4 +616,101 @@ void main() {
     expect(find.text(arabicL10n.autoContextCompactionCancelled), findsOneWidget);
     expect(find.text('Context compaction cancelled'), findsNothing);
   });
+
+  testWidgets('renders every timeline state and trigger label in Arabic', (
+    tester,
+  ) async {
+    late AppLocalizations arabicL10n;
+    final cases =
+        <(EventStatus, CompactionTriggerKind, String Function(AppLocalizations))>[
+          (EventStatus.running, CompactionTriggerKind.manual, (l) => l.contextCompacting),
+          (EventStatus.running, CompactionTriggerKind.auto, (l) => l.autoContextCompacting),
+          (EventStatus.done, CompactionTriggerKind.manual, (l) => l.contextCompacted),
+          (EventStatus.done, CompactionTriggerKind.auto, (l) => l.autoContextCompacted),
+          (EventStatus.error, CompactionTriggerKind.manual, (l) => l.contextCompactionFailed),
+          (EventStatus.error, CompactionTriggerKind.overflow, (l) => l.autoContextCompactionFailed),
+          (EventStatus.cancelled, CompactionTriggerKind.manual, (l) => l.contextCompactionCancelled),
+          (EventStatus.cancelled, CompactionTriggerKind.auto, (l) => l.autoContextCompactionCancelled),
+        ];
+
+    for (final (status, trigger, label) in cases) {
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('ar'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Builder(
+            builder: (context) {
+              arabicL10n = AppLocalizations.of(context)!;
+              return Scaffold(
+                body: CompactionEventTile(
+                  snapshot: CompactionEventSnapshot(
+                    sessionId: 'session-1',
+                    compactionId: 'cmp-ar-${trigger.name}-${status.name}',
+                    status: status,
+                    trigger: trigger,
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      );
+
+      expect(arabicL10n.localeName, 'ar');
+      expect(find.text(label(arabicL10n)), findsOneWidget);
+    }
+
+    final triggerLabels = <CompactionTriggerKind, String>{
+      CompactionTriggerKind.manual: arabicL10n.compactionTriggerManual,
+      CompactionTriggerKind.auto: arabicL10n.compactionTriggerAuto,
+      CompactionTriggerKind.overflow: arabicL10n.compactionTriggerOverflow,
+    };
+    final semanticsHandle = tester.ensureSemantics();
+    for (final entry in triggerLabels.entries) {
+      await tester.pumpWidget(
+        MaterialApp(
+          locale: const Locale('ar'),
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Builder(
+            builder: (context) {
+              arabicL10n = AppLocalizations.of(context)!;
+              return Scaffold(
+                body: CompactionEventTile(
+                  snapshot: CompactionEventSnapshot(
+                    sessionId: 'session-1',
+                    compactionId: 'cmp-ar-trigger-${entry.key.name}',
+                    status: EventStatus.done,
+                    trigger: entry.key,
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      );
+
+      final node = tester.getSemantics(
+        find.byKey(
+          ValueKey('compaction-label-cmp-ar-trigger-${entry.key.name}'),
+        ),
+      );
+      final timelineLabel = entry.key == CompactionTriggerKind.manual
+          ? arabicL10n.contextCompacted
+          : arabicL10n.autoContextCompacted;
+      expect(
+        node.label,
+        startsWith('$timelineLabel, ${entry.value}'),
+        reason: 'the trigger label must follow the timeline label',
+      );
+    }
+    semanticsHandle.dispose();
+  });
 }
+
+Widget _localized(Widget home) => MaterialApp(
+  localizationsDelegates: AppLocalizations.localizationsDelegates,
+  supportedLocales: AppLocalizations.supportedLocales,
+  home: home,
+);

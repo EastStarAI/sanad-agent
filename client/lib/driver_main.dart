@@ -63,21 +63,15 @@ void main() {
   // Register development service extensions in documented order:
   // 1. ext.sanad_client.auth_url
   // 2. ext.sanad_client.inspect_ui
-  // 3. ext.sanad_client.enter_text
-  // 4. ext.sanad_client.scroll
-  // 5. ext.sanad_client.tap
-  // 6. ext.sanad_client.reveal
-  // 7. ext.sanad_client.hover
-  // 8. ext.sanad_client.attach
-  // 9. the dictation capture/probe/control group
-  // 10. ext.sanad_client.frame_stats
+  // 3. the interaction group: ext.sanad_client.enter_text,
+  //    ext.sanad_client.scroll, ext.sanad_client.tap, ext.sanad_client.reveal,
+  //    ext.sanad_client.hover, ext.sanad_client.press_key
+  // 4. ext.sanad_client.attach
+  // 5. the dictation capture/probe/control group
+  // 6. ext.sanad_client.frame_stats
   registerAuthUrlExtension();
   registerInspectUiExtension();
-  registerEnterTextExtension();
-  registerScrollExtension();
-  registerTapExtension();
-  registerRevealExtension();
-  registerHoverExtension();
+  registerInteractionExtensions();
   registerAttachExtension();
   registerDictationDriverExtensions();
   registerFrameStatsExtension();

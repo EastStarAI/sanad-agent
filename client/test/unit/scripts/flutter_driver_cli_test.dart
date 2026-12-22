@@ -2560,17 +2560,18 @@ void main() {
       expect(inspectSource, isNot(contains('types.length >')));
     });
 
-    test('driver_main registers all eight service extensions in documented order', () {
+    test('driver_main offers every interaction extension in documented order', () {
       final driverSource = File('lib/driver_main.dart').readAsStringSync();
+      final interactionSource = File(
+        'lib/driver/interaction_extensions.dart',
+      ).readAsStringSync();
       const expectedRegistrationCalls = <String>[
         'registerAuthUrlExtension',
         'registerInspectUiExtension',
-        'registerEnterTextExtension',
-        'registerScrollExtension',
-        'registerTapExtension',
-        'registerRevealExtension',
-        'registerHoverExtension',
+        'registerInteractionExtensions',
         'registerAttachExtension',
+        'registerDictationDriverExtensions',
+        'registerFrameStatsExtension',
       ];
       var lastCallIndex = -1;
       for (final call in expectedRegistrationCalls) {
@@ -2588,6 +2589,30 @@ void main() {
         lastCallIndex = index;
       }
 
+      // The interaction group has one owner: the real driver entry delegates
+      // instead of hand-registering a subset, so a newly added extension can
+      // never be forgotten by driver_main.
+      const interactionRegistrations = <String>[
+        'registerEnterTextExtension',
+        'registerScrollExtension',
+        'registerTapExtension',
+        'registerRevealExtension',
+        'registerHoverExtension',
+        'registerPressKeyExtension',
+      ];
+      for (final call in interactionRegistrations) {
+        expect(
+          driverSource,
+          isNot(contains('$call();')),
+          reason: 'driver_main must not hand-register $call',
+        );
+        expect(
+          interactionSource,
+          contains('$call();'),
+          reason: 'registerInteractionExtensions must register $call',
+        );
+      }
+
       const expectedExtensions = <String>[
         'ext.sanad_client.auth_url',
         'ext.sanad_client.inspect_ui',
@@ -2596,6 +2621,7 @@ void main() {
         'ext.sanad_client.tap',
         'ext.sanad_client.reveal',
         'ext.sanad_client.hover',
+        'ext.sanad_client.press_key',
         'ext.sanad_client.attach',
       ];
       var lastExtensionIndex = -1;

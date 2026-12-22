@@ -27,7 +27,6 @@ void main() {
       expect(manualStarted.timelineLabel, 'Context compacting');
       expect(autoCompleted.timelineLabel, 'Auto context compacted');
       expect(overflowFailed.timelineLabel, 'Auto context compaction failed');
-      expect(overflowFailed.detailTriggerLabel, 'Context overflow');
     });
 
     test('logicalEventId is stable per compaction and status', () {

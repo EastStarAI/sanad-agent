@@ -1,7 +1,7 @@
 ---
 title: "619d: QA runbook and documentation gaps, full delivery gate, both skew directions on a Test Home"
 status: "planned"
-current_gate: "Not started"
+current_gate: "G1a complete (live gaps); G1–G4 open"
 remaining_estimate: "100%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
@@ -68,6 +68,28 @@ branch **before** the plan lands.
       stale by the landed tasks and record each fix or deferral. Do not repeat
       the contract edits owned by 619a–619c.
 - [ ] **Commit:** `docs(619d): update the compaction QA runbook`.
+
+### G1a — Live compaction gaps (card 222)
+
+Found by a live compaction run; each was red before its fix and green after.
+
+- [x] The real driver entry registers every interaction extension through
+      `registerInteractionExtensions()` (single owner); red: a driver test
+      failed while `driver_main.dart` hand-registered a subset.
+- [x] A scripted summary request honours `stream: false`, so a
+      16000-character seed plus `/compact` completes manual and automatic
+      summaries with a pending `STEER_A` (`F.53.14`, `F.53.15`); red: the
+      fixture answered SSE and the summary ended `invalid_response` after
+      repair (once `unexpected_error`).
+- [x] A summary `429` is a terminal rate-limit failure, not a wait: no notice,
+      Stop or Change provider (`F.53.16`, `F.53.17`). The matrix row was wrong
+      and now records the observed behavior; 619b1w reserves the banner for
+      "While the reservation waits for the provider".
+- [x] Every compaction tile timeline state and the Manual/Auto/Context
+      overflow trigger labels are localized in English and Arabic, with the
+      unneeded English literal path removed.
+- [x] `docs/qa_maintenance/context_compaction_qa.md` keeps the detached
+      fixture start and the Test Home threshold in one short setup paragraph.
 
 ### G2 — Full delivery gate
 
