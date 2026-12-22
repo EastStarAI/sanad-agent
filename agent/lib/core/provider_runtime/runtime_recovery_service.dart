@@ -382,9 +382,10 @@ class RuntimeRecoveryService {
   ///
   /// When [owner] is supplied, parks exactly that turn owner in `waiting` in
   /// one transaction before publishing anything and returns false when it is
-  /// not the active owner in `running`/`resuming`: the caller must then cancel
-  /// before any provider call. Without an owner (debug notice fixtures only)
-  /// it publishes the notice but never parks or claims a turn.
+  /// not the active owner in `running`/`resuming` or when no durable store is
+  /// attached: the caller must then cancel before any provider call. Without an
+  /// owner (debug notice fixtures only) it publishes the notice but never
+  /// parks or claims a turn.
   bool reportRateLimitWait({
     required String sessionId,
     required String providerInstanceId,
@@ -396,17 +397,18 @@ class RuntimeRecoveryService {
   }) {
     final runId = owner?.runId;
     if (!_acceptsRun(sessionId, runId)) return false;
-    final store = _persistedState;
-    if (owner != null &&
-        store != null &&
-        !store.parkAdmissionWait(
-          sessionId: sessionId,
-          workItemId: owner.workItemId,
-          runId: owner.runId,
-          generation: owner.generation,
-          requestId: requestId,
-        )) {
-      return false;
+    if (owner != null) {
+      final store = _persistedState;
+      if (store == null ||
+          !store.parkAdmissionWait(
+            sessionId: sessionId,
+            workItemId: owner.workItemId,
+            runId: owner.runId,
+            generation: owner.generation,
+            requestId: requestId,
+          )) {
+        return false;
+      }
     }
     if (runId != null) _currentRunIds[sessionId] = runId;
     _lastClearReason.remove(_runKey(sessionId, runId));
@@ -468,8 +470,12 @@ class RuntimeRecoveryService {
   }) {
     // A stop that landed between the permit and this callback still wins.
     if (isStopped(sessionId, runId: owner.runId)) return false;
+    // A provider change at the grant boundary completes this wait's token:
+    // never wake the row for a request that was already cancelled.
+    final token = _cancelTokens[_runKey(sessionId, owner.runId)];
+    if (token != null && token.isCompleted) return false;
     final store = _persistedState;
-    if (store == null) return true;
+    if (store == null) return false;
     final woken = store.wakeAdmissionWait(
       sessionId: sessionId,
       workItemId: owner.workItemId,

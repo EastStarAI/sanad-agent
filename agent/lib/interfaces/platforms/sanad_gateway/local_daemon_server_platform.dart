@@ -605,13 +605,8 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
         final retryAfterMs =
             int.tryParse(event.payload['retry_after_ms']?.toString() ?? '') ??
             30000;
-        // Notice-only by default: the fixture never acquires a turn owner it
-        // was not explicitly handed, so it cannot park, wake, or claim a turn.
-        final workItemId = event.payload['work_item_id']?.toString();
-        final runId = event.payload['run_id']?.toString();
-        final generation = int.tryParse(
-          event.payload['generation']?.toString() ?? '',
-        );
+        // Notice-only: the fixture never acquires a turn owner, so it cannot
+        // park, wake, or claim a turn.
         getIt<RuntimeRecoveryService>().reportRateLimitWait(
           sessionId: sessionId,
           providerInstanceId:
@@ -619,13 +614,6 @@ class LocalDaemonServerPlatform extends BasePlatform with SanadGatewayBehavior {
               'e2e-provider',
           retryAfter: Duration(milliseconds: retryAfterMs),
           requestId: event.payload['request_id']?.toString(),
-          owner: workItemId == null || runId == null || generation == null
-              ? null
-              : (
-                  workItemId: workItemId,
-                  runId: runId,
-                  generation: generation,
-                ),
           limit: int.tryParse(
             event.payload['requests_per_minute']?.toString() ?? '',
           ),
