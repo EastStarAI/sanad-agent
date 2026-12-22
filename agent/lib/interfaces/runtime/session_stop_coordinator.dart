@@ -60,6 +60,17 @@ class SessionStopCoordinator {
 
   final Map<String, Future<void>> _stopRequests = {};
 
+  /// Run-stream cancellations still in flight after a stop, by session.
+  final Map<String, Future<void>> _pendingCancellations = {};
+
+  /// Whether [sessionId]'s run stream is still being cancelled.
+  ///
+  /// The stop acknowledgement can complete on its cleanup deadline while the
+  /// subscription cancellation is still pending, so this is the durable signal
+  /// that the session is not idle yet.
+  bool hasPendingCancellation(String sessionId) =>
+      _pendingCancellations.containsKey(sessionId);
+
   /// Per-session serial chain shared by full stops, active-turn interruptions,
   /// send-now promotion/finalization, and pending-steer cancellation. Two
   /// concurrent intents never coalesce: each waits its turn and evaluates
@@ -350,6 +361,26 @@ class SessionStopCoordinator {
         );
   }
 
+  /// Keeps [sessionId] marked as cancelling until its stream cancellation
+  /// settles, then drains the queue that was held back meanwhile.
+  void _trackPendingCancellation(
+    String sessionId,
+    Future<void>? cancellation,
+  ) {
+    if (cancellation == null) return;
+    _pendingCancellations[sessionId] = cancellation;
+    unawaited(
+      cancellation
+          .then<void>((_) {}, onError: (Object _, StackTrace _) {})
+          .whenComplete(() {
+            if (identical(_pendingCancellations[sessionId], cancellation)) {
+              _pendingCancellations.remove(sessionId);
+            }
+            _drainNextQueuedEvent(sessionId);
+          }),
+    );
+  }
+
   Future<void> _awaitRunStop(
     String sessionId,
     Future<void> stopFuture,
@@ -485,6 +516,7 @@ class SessionStopCoordinator {
     // query must agree with the stop acknowledgement (Task 134).
     persistedState?.deleteNotice(sessionId);
     if (stopFuture != null) {
+      _trackPendingCancellation(sessionId, activeRun?.cancellationSettled);
       await _awaitRunStop(sessionId, stopFuture);
     }
     if (activeRun != null && activeRun.workItemId != null) {

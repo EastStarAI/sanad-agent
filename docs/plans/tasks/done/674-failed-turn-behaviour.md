@@ -373,6 +373,45 @@ to `gitlab`. Tick a gate only in the commit that closes it.
       analyzers in independent lanes, durations beside 238 in 17 s and 89 in
       61 s (recorded in G5 above).
 
+#### G6-5 - Landing job 60 reds (agent lane)
+
+- [x] `compaction_queue_integration_test.dart` `drains queued messages FIFO
+      after compaction barrier clears`: regression, no decision covers it.
+      `SessionQueueCoordinator.claimNext` returned null whenever no
+      `PersistedRuntimeStateRepository` was registered, so the drain kept the
+      head queued forever. Fixed in `session_queue_coordinator.dart`: with no
+      durable queue the in-memory FIFO drains as before; with one, a null or
+      throwing claim still keeps the head. Proof for two queued messages:
+      `drains two queued messages FIFO after compaction barrier clears` (the
+      second runs when the first turn closes).
+- [x] `sanad_bridge_provider_test.dart` `Gate B: get_session_history returns
+      a persisted waiting notice when it is not active in-memory`: locked
+      decision D3. A waiting notice already owns its next automatic attempt,
+      so the persisted projection now offers no manual Retry, like live and
+      hydrated notices. Test updated to expect Stop and Change provider.
+- [x] `sanad_bridge_provider_test.dart` `new message during waiting resumes
+      suspended work first then executes queued message on the new route`:
+      regression, the same `claimNext` cause. The wake resumed on the new
+      route; the message queued during the countdown was never drained. Green
+      after the claim fix, nothing lost or sent twice.
+- [x] `usage_window_lifecycle_test.dart` `a valid reset after streaming
+      starts is persisted terminal with no wake`: locked decision D2. A
+      terminal failure is parked with no deadline and no wait metadata, so
+      `resumeAt` and `waitKind` are null in memory and in the row. Test
+      updated.
+- [x] `interfaces_test.dart` `stop A preserves message B received while
+      subscription cancellation waits`: regression, no decision covers it.
+      A Send admitted after the stop chain released (the stop ack can finish
+      on its cleanup deadline while the subscription cancellation is still
+      pending) drained and started message B. Fixed by tracking that pending
+      cancellation on the run (`run_stream_cancellation.dart`), keeping the
+      session owned while it cancels, and draining when it settles
+      (`session_stop_coordinator.dart`); the handoff decision moved into the
+      admission result so the orchestrator did not grow.
+- [x] Every agent test file run once before delivery (whole `agent/test`
+      lane): 5625 tests in 6 m 34 s at concurrency 2; agent analyzer 8 s.
+      Both green.
+
 ## Live-run defects (card 63 writer round)
 
 The live run on `fix/63-failed-turn-behaviour` found three defects. Each is

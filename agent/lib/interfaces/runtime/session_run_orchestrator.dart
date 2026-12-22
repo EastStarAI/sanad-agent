@@ -224,6 +224,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       getPersistedState: () => persistedState,
       outcomePublisher: _outcomePublisher,
       isSessionBusy: isSessionBusy,
+      hasPendingCancellation: _stopCoordinator.hasPendingCancellation,
       drainNextQueuedEvent: _drainNextQueuedEvent,
     );
     _steerAdmission = SessionSteerAdmissionCoordinator(
@@ -832,7 +833,6 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
         final enqueueWatch = trace?.begin();
         final requestId =
             queuedTurnRequest.requestId ?? requestIdForEvent(event);
-        var handedOff = false;
         // One Send decision under the chain shared with Stop and Retry. The
         // accepted acknowledgement is published inside that chain, so Stop
         // cannot observe a released chain before it. See _admitQueuedSend.
@@ -871,17 +871,9 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
                 receivedAt: receivedAt,
               );
             }
-            // The queued acknowledgement above is now the first observable
-            // effect: the durable handoff is committed. A Stop that won the
-            // chain leaves no active owner, so the accepted message must start
-            // instead of waiting for a drain that will never come.
-            handedOff =
-                accepted.outcome == QueuedSendOutcome.replaced ||
-                !isSessionBusy(event.sessionId);
-            if (handedOff) _drainNextQueuedEvent(event.sessionId);
           },
         );
-        if (!admission.accepted || handedOff) return;
+        if (!admission.accepted || admission.handedOff) return;
 
         // Plan 30 Phase H \u00a74: a Send during recovery updates the route and
         // aborts the wait, except on a provider held for a closed usage window.
