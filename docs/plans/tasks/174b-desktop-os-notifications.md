@@ -48,7 +48,7 @@ interruptions.
 
 **Findings**
 
-- **Plugin:** `flutter_local_notifications` 23.0.1 (declares macOS, Windows,
+- **Plugin:** `flutter_local_notifications` 22.3.3 (declares macOS, Windows,
   Linux, Android, iOS, and Web). It is reached through one conditional factory
   (`client/lib/features/notifications/infrastructure/notification_backend.dart`),
   and `notification_backend_native.dart` is the only library that imports it.

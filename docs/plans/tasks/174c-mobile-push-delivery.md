@@ -341,9 +341,11 @@ Run from the repository root with `fvm` on `PATH`:
    Notifications and regenerates its provisioning profile. Re-add
    `<key>aps-environment</key><string>development</string>` as part of the iOS
    phone-push setup step.
-3. **Android `compileSdk 37`.** `flutter_local_notifications` `23.0.1` requires
-   `compileSdk = 37` (the Flutter default is 36). The Android release build host
-   must have Android SDK Platform 37 installed.
+3. **Android `compileSdk 37` — resolved.** `flutter_local_notifications` is
+   pinned to `22.3.3`, which builds with `compileSdk 36` (the Flutter default)
+   and `androidx.core:core:1.3.0`, and the app no longer overrides `compileSdk`.
+   Android SDK Platform 37 is therefore not required. (`23.0.1` needed
+   `compileSdk 37` and AGP 9.1, which this project does not use.)
 4. **Relay side of `174e`.** `push.register_token` / `push.revoke_token` and the
    provider payload shape are specified in §7.11; the hosted service must
    implement them before any device case can be exercised.
