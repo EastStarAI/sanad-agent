@@ -207,6 +207,20 @@ test('a turn observed retrying completes only when the durable counts prove a re
   assert.equal(interrupted.cause, 'timeout');
 });
 
+test('a turn that ended with no completion evidence is incomplete, not failed', () => {
+  for (const lastLive of ['live', 'blocked']) {
+    const outcome = followOutcome({ lastLive, cause: 'timeout', evidence: null });
+    assert.equal(outcome.status, 'incomplete', `${lastLive}: absent evidence proves nothing`);
+    assert.equal(outcome.cause, 'turn_outcome_unknown');
+  }
+  // Evidence that exists and shows no reply is still a failure.
+  const interrupted = followOutcome({
+    lastLive: 'live',
+    evidence: { source: 'summary', finalAnswers: 0, userMessages: 1 },
+  });
+  assert.equal(interrupted.status, 'failed');
+});
+
 test('a turn that ended blocked is still a failure with the block cause', () => {
   const outcome = followOutcome({
     lastLive: 'blocked',

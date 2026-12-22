@@ -401,7 +401,7 @@ export function createFollower(ctx) {
       definitive: errorCode === SESSION_NOT_FOUND_CODE,
     });
     follow.unreadableForMs = verdict.waitedMs;
-    if (follow.confirmed !== true) {
+    if (follow.confirmed !== true && follow.handover !== true) {
       // The worker's own verdict is the honest answer while the follow has never
       // been readable, and the poll floor still bounds it.
       if (failures >= verdict.minPolls) settleWorkerVerdict(task, 'session_unreadable');
@@ -483,7 +483,8 @@ export function createFollower(ctx) {
     try {
       const probe = await ctx.runAuxiliaryCommand(invocation, task, probeTimeoutMs);
       const current = ctx.manifest.tasks[task.id];
-      if (!current || !isFollowing(current)) return;
+      // A handover means this supervisor is exiting: the answer belongs to the next one.
+      if (!current || !isFollowing(current) || ctx.handingOver) return;
       // A non-zero exit still carries a machine-readable payload: `session show
       // --json` prints its own `error_code` for every failure, and
       // `session_not_found` is the only one that proves the session is gone.
@@ -567,7 +568,8 @@ export function createFollower(ctx) {
         // at all: a session that already reports no in-flight turn leaves the
         // worker verdict untouched.
         if (snapshot.kind === 'ended') {
-          settleWorkerVerdict(task, 'turn_not_in_flight');
+          if (current.follow.handover === true) applyFollowSnapshot(task, snapshot);
+          else settleWorkerVerdict(task, 'turn_not_in_flight');
           return;
         }
         confirmFollow(task, snapshot);
@@ -575,6 +577,8 @@ export function createFollower(ctx) {
       }
       applyFollowSnapshot(task, snapshot);
     } catch (error) {
+      // A handover means this supervisor is exiting: the answer belongs to the next one.
+      if (ctx.handingOver) return;
       // A thrown probe (spawn failure, a rejected run) is the same fact as an
       // unreadable answer: the read did not happen, so it goes through the same
       // classification and can never end a follow on its own.
@@ -660,7 +664,7 @@ export function createFollower(ctx) {
   // timer and `nextPollAt`.
   const scheduleFollowTimer = (task, { unreadable = false } = {}) => {
     const state = ctx.manifest.tasks[task.id];
-    if (!state || !isFollowing(state) || ctx.settled.has(task.id)) return;
+    if (!state || !isFollowing(state) || ctx.settled.has(task.id) || ctx.handingOver) return;
     const follow = state.follow;
     const pollMs = follow.pollMs ?? ctx.followPolicyConfig.pollMs;
     const maxPollMs = follow.maxPollMs ?? ctx.followPolicyConfig.maxPollMs ?? pollMs;
@@ -683,7 +687,7 @@ export function createFollower(ctx) {
 
   // A worker exit that may leave a live turn behind: record the exit, archive the
   // early artifact, and probe the durable session before anything is journaled.
-  const beginFollow = (task, exit) => {
+  const beginFollow = (task, exit, { probe = true, persist = true, handover = false } = {}) => {
     const state = ctx.manifest.tasks[task.id];
     if (!state) return;
     const since = new Date().toISOString();
@@ -724,7 +728,7 @@ export function createFollower(ctx) {
       lastErrorCode: null,
       lastPollAt: null,
       lastSnapshot: null,
-      lastLive: null,
+      ...(handover ? { handover: true, lastLive: 'live' } : {}),
       lastCause: null,
       lastNoticeReason: null,
       lastNoticeStatus: null,
@@ -741,13 +745,24 @@ export function createFollower(ctx) {
         ...(exit.groupSurvivors ? { groupSurvivors: exit.groupSurvivors } : {}),
       },
     };
-    ctx.persist();
+    if (persist) ctx.persist();
     // The first probe is immediate: the turn may already be over, and making the
     // operator wait a whole interval for a fact already available helps nobody.
+    // A handover persists the record without probing: this supervisor is exiting.
+    if (!probe) return;
     pollFollow(task).catch((error) => {
       ctx.notice(task, 'follow_poll_error', { error: String(error?.message ?? error).slice(0, 400) });
     });
   };
 
-  return { isFollowing, beginFollow, settleFollow };
+  // Re-arm a follow a handover persisted: same record, same confirmed baseline.
+  const resumeFollow = (task) => {
+    const state = ctx.manifest.tasks[task.id];
+    if (!state || !isFollowing(state) || ctx.settled.has(task.id)) return;
+    pollFollow(task).catch((error) => ctx.notice(task, 'follow_poll_error', { error: String(error?.message ?? error).slice(0, 400) }));
+  };
+
+  const stopFollow = (id) => { stopFollowTimer(id); ctx.followInFlight.delete(id); };
+
+  return { isFollowing, beginFollow, settleFollow, resumeFollow, stopFollow };
 }

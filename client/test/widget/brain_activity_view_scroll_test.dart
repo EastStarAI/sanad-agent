@@ -16,6 +16,7 @@ import 'package:sanad_client/features/conversations/presentation/bloc/conversati
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/screens/brain_activity_view.dart';
+import 'package:sanad_client/features/conversations/presentation/utils/conversation_tail_follow.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input_panel.dart';
 import 'package:flutter/gestures.dart';
@@ -822,8 +823,7 @@ void main() {
       ...messages,
       _event('partial-user', EventKind.userMessage, 'reveal only this prompt'),
     ]);
-    await tester.pump();
-    await tester.pump();
+    await _pumpFrames(tester, 180);
 
     expect(controller.offset, greaterThan(previousOffset));
     expect(_eventBottom(tester, 'partial-user'), moreOrLessEquals(_visibleTimelineBottom(tester), epsilon: 1));
@@ -860,8 +860,7 @@ void main() {
       initialMessages: [...messages, newUser],
       followLatestOnOpen: true,
     );
-    await tester.pump();
-    await tester.pump();
+    await _pumpFrames(tester, 180);
 
     final userTop = tester.getTopLeft(find.byKey(const ValueKey('prop-update-user'))).dy;
     expect(userTop, greaterThan(140), reason: 'only the first message of an empty timeline may be top-anchored');
@@ -1482,8 +1481,7 @@ void main() {
     ];
 
     messagesController.add(messagesWithExpandedThinking);
-    await tester.pump();
-    await tester.pump();
+    await _pumpFrames(tester, 180);
 
     expect(find.textContaining('line 30'), findsOneWidget);
     expect(controller.offset, greaterThan(initialOffset));
@@ -1501,8 +1499,7 @@ void main() {
       ...messagesWithExpandedThinking,
       finalAnswer.copyWith(text: _lines(30)),
     ]);
-    await tester.pump();
-    await tester.pump();
+    await _pumpFrames(tester, 180);
 
     expect(controller.position.maxScrollExtent, greaterThan(finalInitialMaxExtent));
     expect(controller.offset, greaterThan(finalInitialOffset));
@@ -1569,7 +1566,7 @@ void main() {
     await mouse.removePointer();
   });
 
-  testWidgets('active follow animates a new agent event over 280ms', (tester) async {
+  testWidgets('active follow moves a new agent event with bounded steps', (tester) async {
     final initialMessages = [
       _event('user-1', EventKind.userMessage, 'current prompt'),
       for (var i = 0; i < 16; i += 1) _event('answer-$i', EventKind.finalAnswer, 'answer $i\nwith another line'),
@@ -1597,20 +1594,28 @@ void main() {
     ]);
     await tester.pump();
 
-    expect(controller.position.isScrollingNotifier.value, isTrue);
-    expect(controller.offset, moreOrLessEquals(initialOffset, epsilon: 1));
     final target = controller.position.maxScrollExtent;
     expect(target, greaterThan(initialOffset));
+    var previous = controller.offset;
+    var maxStep = 0.0;
+    for (var frame = 0; frame < 180; frame += 1) {
+      await tester.pump(const Duration(milliseconds: 16));
+      final delta = (controller.offset - previous).abs();
+      if (delta > maxStep) maxStep = delta;
+      previous = controller.offset;
+    }
 
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 140));
-    expect(controller.offset, allOf(greaterThan(initialOffset), lessThan(target)));
-    expect(controller.position.isScrollingNotifier.value, isTrue);
-
-    await tester.pump(const Duration(milliseconds: 139));
-    expect(controller.position.isScrollingNotifier.value, isTrue);
-    await tester.pumpAndSettle();
-
+    final moved = controller.offset - initialOffset;
+    final catchUpBound = ConversationTailFollow.followCatchUpSharePerFrame * moved;
+    expect(
+      maxStep,
+      lessThanOrEqualTo(
+        (catchUpBound > ConversationTailFollow.maxFollowStepPx
+                ? catchUpBound
+                : ConversationTailFollow.maxFollowStepPx) +
+            ConversationTailFollow.revealTolerance,
+      ),
+    );
     expect(controller.offset, moreOrLessEquals(controller.position.maxScrollExtent, epsilon: 1));
     expect(controller.position.isScrollingNotifier.value, isFalse);
   });
@@ -1933,6 +1938,12 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(find.byKey(const ValueKey('after-empty-user')), findsOneWidget);
   });
+}
+
+Future<void> _pumpFrames(WidgetTester tester, [int frames = 60]) async {
+  for (var frame = 0; frame < frames; frame += 1) {
+    await tester.pump(const Duration(milliseconds: 16));
+  }
 }
 
 Future<void> _pumpBrainActivityView(

@@ -58,3 +58,18 @@ class _LocalAgentLifecycleNoticeState extends State<LocalAgentLifecycleNotice> {
     );
   }
 }
+
+/// Runs a Client-requested agent restart and shows the one failure message.
+///
+/// The daemon controller already waited for the agent and started the
+/// registered service once, so a false result is the final outcome: a slow
+/// startup is not reported as a failure, and a real one is not silent.
+Future<void> restartLocalAgentWithNotice(
+  BuildContext context,
+  Future<bool> Function() restart,
+) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final message = AppLocalizations.of(context)!.localAgentRestartFailed;
+  if (await restart()) return;
+  messenger?.showSnackBar(SnackBar(content: Text(message)));
+}

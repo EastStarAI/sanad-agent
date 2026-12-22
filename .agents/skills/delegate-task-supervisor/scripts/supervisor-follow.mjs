@@ -680,9 +680,9 @@ function interpretSnapshotBody(payload) {
  * A terminal `result.json` produced *during* the follow wins: it is the turn's
  * own written verdict. Otherwise the outcome is read from the durable session
  * the supervisor actually observed, never from the worker's pre-follow artifact
- * (run7's early `failed` was exactly that trap). A turn that ended before the
- * first probe produced no evidence at all, so it is reported as `incomplete`
- * instead of a guess.
+ * (run7's early `failed` was exactly that trap). A session projection that
+ * carries no message accounting is absent evidence, not proof of interruption,
+ * so it is reported as `incomplete` instead of a guess.
  *
  * `idle` is not a verdict. It only says the session stopped publishing, so a
  * turn that ended after being observed live is `completed` only when the durable
@@ -726,6 +726,15 @@ export function followOutcome({
       error: 'the daemon session was stopping when the follow observed it',
     };
   }
+  // Absent evidence is not proof of interruption: a session that reports no
+  // message accounting leaves the outcome unknown, never failed.
+  const unknownOutcome = {
+    status: 'incomplete',
+    cause: 'turn_outcome_unknown',
+    resultSource: 'daemon_session',
+    note: 'the turn ended without durable message accounting, so no evidence of success or failure was observed',
+    error: 'the daemon turn ended without an observable outcome',
+  };
   if (lastLive === 'blocked') {
     const verdict = finalReplyEvidence(evidence, baseline);
     if (PROVIDER_REQUEST_REJECTION_REASONS.has(noticeReason) && verdict.finished) {
@@ -743,6 +752,7 @@ export function followOutcome({
         error: null,
       };
     }
+    if (verdict.reason === 'no_completion_evidence') return unknownOutcome;
     return {
       status: 'failed',
       cause: cause ?? 'blocked',
@@ -764,6 +774,7 @@ export function followOutcome({
         error: null,
       };
     }
+    if (verdict.reason === 'no_completion_evidence') return unknownOutcome;
     return {
       status: 'failed',
       cause: cause ?? 'turn_interrupted',
@@ -773,11 +784,5 @@ export function followOutcome({
       error: `the daemon turn ended without a final assistant reply (${verdict.detail}); it was interrupted or cancelled`,
     };
   }
-  return {
-    status: 'incomplete',
-    cause: 'turn_outcome_unknown',
-    resultSource: 'daemon_session',
-    note: 'the turn ended before the first follow probe, so no durable evidence of success or failure was observed',
-    error: 'the daemon turn ended without an observable outcome',
-  };
+  return unknownOutcome;
 }

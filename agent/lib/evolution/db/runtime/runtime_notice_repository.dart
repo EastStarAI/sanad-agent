@@ -27,6 +27,7 @@ class RuntimeNoticeRepository {
     String severity = 'warning',
     required String title,
     required String message,
+    String? providerMessage,
     String? providerInstanceId,
     String? providerDisplayName,
     int? retryAfterMs,
@@ -46,10 +47,10 @@ class RuntimeNoticeRepository {
       '''
       INSERT INTO session_runtime_notices (
         session_id, request_id, run_id, status, reason, severity,
-        title, message, provider_instance_id, provider_display_name,
+        title, message, provider_message, provider_instance_id, provider_display_name,
         retry_after_ms, resume_at, limit_rpm, retry_attempt, retry_budget,
         wait_kind, actions, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(session_id) DO UPDATE SET
         request_id = excluded.request_id,
         run_id = excluded.run_id,
@@ -58,6 +59,7 @@ class RuntimeNoticeRepository {
         severity = excluded.severity,
         title = excluded.title,
         message = excluded.message,
+        provider_message = excluded.provider_message,
         provider_instance_id = excluded.provider_instance_id,
         provider_display_name = excluded.provider_display_name,
         retry_after_ms = excluded.retry_after_ms,
@@ -78,6 +80,7 @@ class RuntimeNoticeRepository {
         severity,
         title,
         message,
+        providerMessage,
         providerInstanceId,
         providerDisplayName,
         retryAfterMs,
