@@ -1,9 +1,11 @@
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
+import 'package:sanad_agent/engine/context/compaction_summarizer.dart';
 import 'package:sanad_agent/engine/context/context_compaction_engine.dart';
 import 'package:sanad_agent/engine/runtime/compaction_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/compaction_request_factory.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:uuid/uuid.dart';
 
@@ -88,6 +90,15 @@ class SessionCompactAdmission {
     }
 
     final compactionId = const Uuid().v4();
+    // Plan 619a: one manual scope keyed by the compaction id, created before
+    // preparation and passed as that exact instance. 619b1 hands it to the Stop
+    // reservation; 619a only threads it through every provider attempt.
+    final cancellationScope = RunCancellationScope(
+      sessionId: sessionId,
+      runId: compactionId,
+      workItemId: null,
+      generation: 0,
+    );
     final CompactionEngineRequest? engineRequest;
     try {
       final compactionRunner = getIt<AgentRunner>(param1: sessionId);
@@ -110,8 +121,17 @@ class SessionCompactAdmission {
         compactionId: compactionId,
         providerProjection: providerSeed.projection,
         providerTools: providerSeed.tools,
-        providerRequestOptions: providerSeed.options,
+        providerRequestOptions: providerSeed.options.copyWith(
+          cancellationScope: cancellationScope,
+        ),
       );
+    } on CompactionCancelled {
+      return {
+        'session_id': sessionId,
+        'request_id': requestId,
+        'outcome': 'cancelled',
+        'compaction_id': compactionId,
+      };
     } catch (error) {
       final diagnostics = CompactionDiagnostics.classify(
         error,
@@ -155,6 +175,14 @@ class SessionCompactAdmission {
           'session_id': sessionId,
           'request_id': requestId,
           'outcome': 'accepted',
+          'compaction_id': outcome.compactionId,
+        };
+      }
+      if (outcome.status == CompactionStatus.cancelled) {
+        return {
+          'session_id': sessionId,
+          'request_id': requestId,
+          'outcome': 'cancelled',
           'compaction_id': outcome.compactionId,
         };
       }

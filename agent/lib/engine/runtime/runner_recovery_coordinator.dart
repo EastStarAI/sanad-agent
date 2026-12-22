@@ -568,6 +568,9 @@ class RunnerRecoveryCoordinator {
             if (outcome?.status == CompactionStatus.failed) {
               host.markCompactionFailure();
             }
+          } on CompactionCancelled {
+            // Stop already ended the turn; a cancelled compaction is not a
+            // recovery failure.
           } catch (_) {
             host.markCompactionFailure();
           }

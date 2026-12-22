@@ -1,8 +1,8 @@
 ---
 title: "619a: Engine cancelled terminal, legacy wire projection and parity, Stop fence, scope through every compaction path, CHECK-rebuild migration"
 status: "planned"
-current_gate: "Not started"
-remaining_estimate: "100%"
+current_gate: "G5"
+remaining_estimate: "15%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
 depends_on: "none (starts now on its branch cut from the plan branch; it does not wait for #63 or #212)"
@@ -213,7 +213,7 @@ accepts it.
 
 ### G4 — Scope through every compaction path
 
-- [ ] **Red:** extend
+- [x] **Red:** extend
       `agent/test/engine/runtime/compaction_request_options_preservation_test.dart`,
       `agent/test/engine/context_compaction_engine_test.dart`,
       `agent/test/engine/provider_backed_compaction_test.dart`,
@@ -229,15 +229,15 @@ accepts it.
       termination both end as cancellation; no breaker, failure notice or
       failed-turn closure. They fail because manual compaction passes no scope
       and the catches classify cancellation as summary failure.
-- [ ] **Implement:** create the manual scope in the admission owner and pass it
+- [x] **Implement:** create the manual scope in the admission owner and pass it
       through `CompactionRequestFactory`; pass the borrowed turn scope
       explicitly for automatic/overflow. Add the checks at the five points in
       the scope rule and classify cancellation before every broad catch in the
       coordinator, engine and runner paths.
-- [ ] **Green:** the five files pass, plus
+- [x] **Green:** the five files pass, plus
       `agent/test/engine/runtime/compaction_overflow_recovery_test.dart` and
       `agent/test/engine/runtime/compaction_failure_notice_test.dart`.
-- [ ] **Commit:** `feat(619a): carry one cancellation scope through compaction`.
+- [x] **Commit:** `feat(619a): carry one cancellation scope through compaction`.
 
 ### G5 — Sample emitter, documentation, main sync, archive
 

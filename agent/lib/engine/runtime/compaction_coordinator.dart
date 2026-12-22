@@ -268,6 +268,15 @@ class CompactionCoordinator {
     );
     if (selection == null) return null;
 
+    // Plan 619a: a stopped scope before the durable claim writes no row and
+    // emits no terminal; the caller settles the cancellation.
+    if (!_scopeOpen(engineRequest)) {
+      return CompactionOutcome.cancelled(
+        compactionId: compactionId,
+        trigger: request.trigger,
+      );
+    }
+
     final startedAt = DateTime.now().toUtc();
     final claim = _boundaries.tryClaim(
       compactionId: compactionId,
@@ -319,6 +328,11 @@ class CompactionCoordinator {
         );
       }
       candidate = built;
+    } on CompactionCancelled {
+      return _finalizeCancelled(
+        compactionId: compactionId,
+        trigger: request.trigger,
+      );
     } on CompactionEngineFailure catch (error) {
       final diagnostics = CompactionDiagnostics.classify(error);
       return _failClaimed(
@@ -331,6 +345,12 @@ class CompactionCoordinator {
         diagnostics: error.diagnostics,
       );
     } catch (error) {
+      if (error is CompactionCancelled || !_scopeOpen(engineRequest)) {
+        return _finalizeCancelled(
+          compactionId: compactionId,
+          trigger: request.trigger,
+        );
+      }
       final diagnostics = CompactionDiagnostics.classify(error);
       return _failClaimed(
         request: request,
@@ -342,6 +362,13 @@ class CompactionCoordinator {
       );
     }
 
+    // A late summary never activates once the owning scope is closed.
+    if (!_scopeOpen(engineRequest)) {
+      return _finalizeCancelled(
+        compactionId: compactionId,
+        trigger: request.trigger,
+      );
+    }
     if (!_activationFenceMatches(request)) {
       return _failClaimed(
         request: request,
@@ -514,6 +541,46 @@ class CompactionCoordinator {
 
   void _emit(CompactionLifecycleEvent event) {
     onLifecycleEvent?.call(event);
+  }
+
+  static bool _scopeOpen(CompactionEngineRequest request) {
+    final scope = request.providerRequestOptions.cancellationScope;
+    return scope == null || scope.isPublicationOpen;
+  }
+
+  /// Finalizes a claimed operation as cancelled from its committed row.
+  ///
+  /// Emits the one cancelled terminal only when this call committed the write;
+  /// a lost race returns null because the winner already emitted.
+  CompactionOutcome? _finalizeCancelled({
+    required String compactionId,
+    required CompactionTrigger trigger,
+  }) {
+    final result = _activation.cancelOperation(
+      compactionId: compactionId,
+      cancelledAt: DateTime.now().toUtc(),
+    );
+    if (result.outcome != CompactionTerminalOutcome.cancelled ||
+        result.record == null) {
+      return null;
+    }
+    final record = result.record!;
+    _emit(
+      CompactionLifecycleEvent(
+        compactionId: record.compactionId,
+        sessionId: record.sessionId,
+        trigger: record.trigger,
+        status: CompactionStatus.cancelled,
+        providerInstanceId: record.routeSignature.providerInstanceId,
+        modelId: record.routeSignature.modelId,
+        startedAt: record.startedAt,
+        completedAt: record.completedAt,
+      ),
+    );
+    return CompactionOutcome.cancelled(
+      compactionId: compactionId,
+      trigger: trigger,
+    );
   }
 
   /// The outcome of a terminal write another owner already committed: the

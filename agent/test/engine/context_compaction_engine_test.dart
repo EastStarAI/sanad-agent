@@ -6,7 +6,9 @@ import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
 import 'package:sanad_agent/core/models/tool_call.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
+import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/context/context.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:test/test.dart';
 
 RouteSignature _route() => const RouteSignature(
@@ -61,6 +63,8 @@ CompactionEngineRequest _request({
   CompactionMessageRange? previousSourceRange,
   List<Message>? providerProjection,
   int targetRequestTokens = 500,
+  LLMRequestOptions providerRequestOptions = const LLMRequestOptions(),
+  int? outputReservationTokens,
 }) {
   return CompactionEngineRequest(
     compactionId: 'cmp-engine',
@@ -78,6 +82,8 @@ CompactionEngineRequest _request({
     previousSourceRange: previousSourceRange,
     targetRequestTokens: targetRequestTokens,
     thresholdRatio: 0.10,
+    providerRequestOptions: providerRequestOptions,
+    outputReservationTokens: outputReservationTokens,
   );
 }
 
@@ -1319,6 +1325,165 @@ void main() {
       );
 
       test(
+        'the owning scope reaches every full and repair attempt',
+        () async {
+          final scope = RunCancellationScope(
+            sessionId: 'session-1',
+            runId: 'run-1',
+            workItemId: 'work-1',
+            generation: 1,
+          );
+          final summarizer = _TestProviderSummarizer([
+            (req) => CompactionProviderResult(
+              content: jsonEncode(
+                CompactionSummaryPrompt.toJsonMap(
+                  const CompactionInternalSummary(
+                    currentGoal: 'unrelated',
+                    latestUserRequest: 'acknowledge',
+                    activeState: 'running',
+                    criticalContext: 'some context',
+                    remainingWork: 'do stuff',
+                  ),
+                ),
+              ),
+              usage: const {},
+              duration: Duration.zero,
+            ),
+            (req) => CompactionProviderResult(
+              content: jsonEncode(
+                CompactionSummaryPrompt.toJsonMap(
+                  const CompactionInternalSummary(
+                    currentGoal: 'ship compaction safely',
+                    latestUserRequest: 'acknowledge',
+                    activeState: 'running',
+                    criticalContext: 'some context',
+                    remainingWork: 'verify scope',
+                  ),
+                ),
+              ),
+              usage: const {},
+              duration: Duration.zero,
+            ),
+          ]);
+          final engine = ContextCompactionEngine(summarizer: summarizer);
+          final timeline = _timeline();
+          final candidate = await engine.buildCandidate(
+            _request(
+              timeline: timeline,
+              providerProjection: [
+                Message(role: MessageRole.system, content: 'system prompt'),
+                for (final item in timeline) item.message,
+              ],
+              providerRequestOptions: LLMRequestOptions(
+                sessionId: 'session-1',
+                cancellationScope: scope,
+              ),
+            ),
+          );
+
+          expect(candidate, isNotNull);
+          expect(summarizer.recordedRequests, hasLength(2));
+          for (final request in summarizer.recordedRequests) {
+            expect(request.options.cancellationScope, same(scope));
+          }
+        },
+      );
+
+      test(
+        'the owning scope reaches recovery chunk attempts',
+        () async {
+          final scope = RunCancellationScope(
+            sessionId: 'session-1',
+            runId: 'run-1',
+            workItemId: 'work-1',
+            generation: 1,
+          );
+          final summarizer = _AlwaysValidProviderSummarizer();
+          final engine = ContextCompactionEngine(summarizer: summarizer);
+          final timeline = _timeline();
+          final candidate = await engine.buildCandidate(
+            _request(
+              timeline: timeline,
+              providerProjection: [
+                Message(role: MessageRole.system, content: 'system prompt'),
+                for (final item in timeline) item.message,
+              ],
+              providerRequestOptions: LLMRequestOptions(
+                sessionId: 'session-1',
+                cancellationScope: scope,
+                maxOutputTokens: 2_900,
+              ),
+            ),
+            force: true,
+          );
+
+          expect(candidate, isNotNull);
+          expect(
+            summarizer.requests.any(
+              (request) => request.options.requestId!.contains(':chunk:'),
+            ),
+            isTrue,
+            reason: 'the full pass cannot fit, so recovery chunks run',
+          );
+          for (final request in summarizer.requests) {
+            expect(request.options.cancellationScope, same(scope));
+          }
+        },
+      );
+
+      test(
+        'a scope closed during a pass stops the repair attempt',
+        () async {
+          final scope = RunCancellationScope(
+            sessionId: 'session-1',
+            runId: 'run-1',
+            workItemId: 'work-1',
+            generation: 1,
+          );
+          final summarizer = _TestProviderSummarizer([
+            (req) {
+              scope.invalidate();
+              return CompactionProviderResult(
+                content: jsonEncode(
+                  CompactionSummaryPrompt.toJsonMap(
+                    const CompactionInternalSummary(
+                      currentGoal: 'unrelated',
+                      latestUserRequest: 'acknowledge',
+                      activeState: 'running',
+                      criticalContext: 'some context',
+                      remainingWork: 'do stuff',
+                    ),
+                  ),
+                ),
+                usage: const {},
+                duration: Duration.zero,
+              );
+            },
+          ]);
+          final engine = ContextCompactionEngine(summarizer: summarizer);
+          final timeline = _timeline();
+
+          await expectLater(
+            engine.buildCandidate(
+              _request(
+                timeline: timeline,
+                providerProjection: [
+                  Message(role: MessageRole.system, content: 'system prompt'),
+                  for (final item in timeline) item.message,
+                ],
+                providerRequestOptions: LLMRequestOptions(
+                  sessionId: 'session-1',
+                  cancellationScope: scope,
+                ),
+              ),
+            ),
+            throwsA(isA<CompactionCancelled>()),
+          );
+          expect(summarizer.recordedRequests, hasLength(1));
+        },
+      );
+
+      test(
         'per-attempt summarization ledger records provider error and timeout attempts with pass kind and diagnostics',
         () async {
           final timeoutSummarizer = _TestProviderSummarizer([
@@ -1395,6 +1560,37 @@ class _EmptySummarySummarizer implements CompactionSummarizer {
 Current Goal and Success Criteria:
 Remaining Work and Safest Next Action:
 ''';
+  }
+}
+
+class _AlwaysValidProviderSummarizer
+    implements CompactionSummarizer, ProviderProjectionCompactionSummarizer {
+  final requests = <CompactionProviderRequest>[];
+
+  @override
+  Future<String> summarize({required String prompt}) async =>
+      throw UnimplementedError();
+
+  @override
+  Future<CompactionProviderResult> summarizeProvider(
+    CompactionProviderRequest request,
+  ) async {
+    requests.add(request);
+    return CompactionProviderResult(
+      content: jsonEncode(
+        CompactionSummaryPrompt.toJsonMap(
+          const CompactionInternalSummary(
+            currentGoal: 'ship compaction safely',
+            latestUserRequest: 'acknowledge',
+            activeState: 'running',
+            criticalContext: 'some context',
+            remainingWork: 'verify scope',
+          ),
+        ),
+      ),
+      usage: const {},
+      duration: Duration.zero,
+    );
   }
 }
 

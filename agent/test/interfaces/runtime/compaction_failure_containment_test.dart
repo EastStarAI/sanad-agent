@@ -17,6 +17,7 @@ import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
 import 'package:sanad_agent/engine/context/context.dart';
 import 'package:sanad_agent/engine/runtime/compaction_coordinator.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/evolution/compaction/compaction_activation_service.dart';
 import 'package:sanad_agent/evolution/compaction/model_projection_builder.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
@@ -239,6 +240,27 @@ class _StubCompactOrchestrator implements SessionRunOrchestrator {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Closes the owning scope mid-call (as Stop does), then lets the provider
+/// answer late with a real failure.
+class _GatedStoppedFailingSummarizer implements CompactionSummarizer {
+  _GatedStoppedFailingSummarizer({
+    required this.entered,
+    required this.release,
+    required this.scope,
+  });
+
+  final Completer<void> entered;
+  final Completer<void> release;
+  final RunCancellationScope scope;
+
+  @override
+  Future<String> summarize({required String prompt}) async {
+    entered.complete();
+    await release.future;
+    throw TimeoutException('late provider failure after Stop');
+  }
 }
 
 class _FailingPruner extends CompactionToolPruner {
@@ -545,6 +567,76 @@ void main() {
         expect(historyCompaction['failure_reason'], CompactionFailureReason.summarizationFailed.wireValue);
         expect(historyCompaction['failure_stage'], CompactionFailureStage.provider);
         expect(historyCompaction['failure_cause'], CompactionFailureCause.timeout);
+      });
+
+      test('a provider failure after Stop is contained as a cancellation', () async {
+        final scope = RunCancellationScope(
+          sessionId: 'session-alpha',
+          runId: 'run-alpha',
+          workItemId: 'work-alpha',
+          generation: 1,
+        );
+        final entered = Completer<void>();
+        final release = Completer<void>();
+        final events = <CompactionLifecycleEvent>[];
+        final coordinator = CompactionCoordinator(
+          engine: ContextCompactionEngine(
+            summarizer: _GatedStoppedFailingSummarizer(
+              entered: entered,
+              release: release,
+              scope: scope,
+            ),
+          ),
+          boundaries: boundaryRepo,
+          activation: activationService,
+          projectionBuilder: projBuilder,
+          onLifecycleEvent: events.add,
+        );
+
+        final pending = coordinator.runCompaction(
+          request: CompactionEngineRequest(
+            compactionId: 'cmp-stop-race',
+            sessionId: 'session-alpha',
+            trigger: CompactionTrigger.manual,
+            sourceRevision: const CompactionHistoryRevision(1),
+            routeSignature: _testRoute(),
+            contextWindowTokens: 100_000,
+            timeline: _heavyTimeline(),
+            systemPrompt: 'System',
+            runtimeContext: '',
+            toolSchemas: const [],
+            projectionRevision: 1,
+            targetRequestTokens: 100,
+            thresholdRatio: 0.9,
+            providerRequestOptions: LLMRequestOptions(
+              sessionId: 'session-alpha',
+              cancellationScope: scope,
+            ),
+          ),
+          force: true,
+        );
+        await entered.future;
+        scope.invalidate();
+        release.complete();
+
+        final outcome = await pending;
+
+        expect(outcome!.status, CompactionStatus.cancelled);
+        expect(outcome.failureReason, isNull);
+        expect(
+          events.where((event) => event.status == CompactionStatus.failed),
+          isEmpty,
+          reason: 'Stop owns the terminal; the late failure emits nothing',
+        );
+        expect(
+          events.map((event) => event.status),
+          [CompactionStatus.started, CompactionStatus.cancelled],
+        );
+        final operation = boundaryRepo.findById('cmp-stop-race')!;
+        expect(operation.status, CompactionStatus.cancelled);
+        expect(operation.failureReason, isNull);
+        expect(operation.internalSummary, isNull);
+        expect(operation.metrics, isNull);
       });
 
       test('tool-result pruning failure classifies under stage pruning with safe cause', () async {

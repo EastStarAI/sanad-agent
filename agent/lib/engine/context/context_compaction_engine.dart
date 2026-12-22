@@ -500,6 +500,18 @@ class ContextCompactionEngine {
         );
   }
 
+  /// Throws [CompactionCancelled] when the request's owning scope is closed.
+  ///
+  /// Checked before every provider pass and after every provider answer, so a
+  /// stopped compaction neither dispatches another attempt nor accepts a late
+  /// summary.
+  static void _throwIfCancelled(LLMRequestOptions options) {
+    final scope = options.cancellationScope;
+    if (scope != null && !scope.isPublicationOpen) {
+      throw const CompactionCancelled();
+    }
+  }
+
   Future<CompactionCandidate?> buildCandidate(
     CompactionEngineRequest request, {
     bool force = false,
@@ -850,6 +862,7 @@ class ContextCompactionEngine {
       // latest attempt was parsed (Task 118 Stage2).
       String? lastShape;
       for (; attempts < 2; attempts++) {
+        _throwIfCancelled(request.providerRequestOptions);
         final passKind = attempts == 0 ? 'full' : 'repair';
         final passWatch = Stopwatch()..start();
         final attemptRequestId = _buildAttemptRequestId(
@@ -993,6 +1006,7 @@ class ContextCompactionEngine {
           );
         } catch (error) {
           if (error is CompactionEngineFailure) rethrow;
+          if (error is CompactionCancelled) rethrow;
           final classified = CompactionDiagnostics.classify(error);
           ledger.add(CompactionSummarizationAttemptRecord(
             passKind: passKind,
@@ -1013,6 +1027,7 @@ class ContextCompactionEngine {
           );
         }
 
+        _throwIfCancelled(attemptOptions);
         final passUsage = _CompactionUsage.fromProvider(result.usage);
         aggregateUsage = aggregateUsage + passUsage;
         totalDuration += result.duration;
@@ -1130,6 +1145,7 @@ class ContextCompactionEngine {
     );
     final rawParts = <String>[];
     for (final prompt in promptPasses) {
+      _throwIfCancelled(request.providerRequestOptions);
       rawParts.add(await _summarizer.summarize(prompt: prompt));
     }
     var summary = _continuityValidator.redactSummary(
@@ -1156,6 +1172,7 @@ class ContextCompactionEngine {
       ),
     ));
     if (!continuity.passed) {
+      _throwIfCancelled(request.providerRequestOptions);
       final repaired = _continuityValidator.redactSummary(
         CompactionSummaryParser.parseLegacy(
           await _summarizer.summarize(
@@ -1461,6 +1478,7 @@ class ContextCompactionEngine {
     var duration = Duration.zero;
     String? lastShape;
     for (var attempt = 0; attempt < 2; attempt++) {
+      _throwIfCancelled(request.providerRequestOptions);
       final effectivePassKind = attempt == 0 ? passKind : 'repair';
       final passWatch = Stopwatch()..start();
       final attemptRequestId = _buildAttemptRequestId(
@@ -1486,6 +1504,7 @@ class ContextCompactionEngine {
             instruction: instruction,
           ),
         );
+        _throwIfCancelled(attemptOptions);
         passUsage = _CompactionUsage.fromProvider(result.usage);
         aggregateUsage = aggregateUsage + passUsage;
         duration += result.duration;
@@ -1671,6 +1690,7 @@ class ContextCompactionEngine {
         );
       } catch (error) {
         if (error is CompactionEngineFailure) rethrow;
+        if (error is CompactionCancelled) rethrow;
         final classified = CompactionDiagnostics.classify(error);
         ledger.add(CompactionSummarizationAttemptRecord(
           passKind: effectivePassKind,
