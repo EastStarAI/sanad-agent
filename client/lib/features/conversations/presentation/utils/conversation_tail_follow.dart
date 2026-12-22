@@ -15,10 +15,11 @@ class ConversationTailFollow {
   static const double edgeTolerance = 0.5;
   static const double revealTolerance = 0.5;
 
-  /// Maximum logical pixels one continuous follow correction may move.
+  /// Cap on one continuous follow correction for text-sized residuals.
   ///
   /// Strictly below one text line (owner decision D2's 24 px tolerance) so a
-  /// followed growth is never presented as a line jump.
+  /// followed growth is never presented as a line jump; a remaining distance
+  /// above [followCatchUpSharePerFrame]'s crossover moves more than this cap.
   static const double maxFollowStepPx = 12;
 
   /// Smallest share of the remaining distance one correction covers.

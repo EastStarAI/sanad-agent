@@ -321,7 +321,9 @@ streaming-to-finished transition -- through the same bounded per-frame pixel
 follower as streamed text, never a fixed-duration scroll. Streamed text keeps the 12 px
 step cap; a larger remaining distance is covered by at least `followCatchUpSharePerFrame`
 (0.18) of the distance per frame, meeting the cap continuously at about 67 px, so a tall
-row arrives within about a second instead of crawling. Eligible-but-inactive
+row arrives within about a second instead of crawling. The share is a floor at every
+residual, so small text residuals also move slightly faster (the stream test's largest
+step moved from 5.74 to 6.41 px). Eligible-but-inactive
 activation and every non-structural placement remain direct.
 The opacity and transform subtree exists only during that interval; completion
 returns the row to its raw child under a non-composited layout measurement box.
