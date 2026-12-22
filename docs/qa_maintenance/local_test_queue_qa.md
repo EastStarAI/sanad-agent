@@ -496,13 +496,11 @@ the evidence for the owner-only ledger and its cutover state. Owner:
   rewritten or read as empty. Atomic writes go through the secure runtime
   boundary (fsync'd temp file plus rename), so a writer killed mid-transaction
   leaves the old or the new complete document.
-- Reclaim is conservative: a recorded process group is freed only on a
-  confirmed `ESRCH`, while a live, reused, ambiguous, `EPERM`, or failed probe
-  keeps it, and reclaim never signals a group. A reservation that has not
-  published a group is freed at once when its recorded owner process is gone;
-  no marker proof exists on that path, so a brief orphan overlap is accepted
-  until `TestAdmissionGroupSupervisor` is wired. Binding a reservation to a verified group and
-  proving no escaped work remain T22b3.
+- Reclaim never signals a group. A reservation with a recorded group is freed
+  only on confirmed `ESRCH` and verified absence of marked work. A reservation
+  without a recorded group is freed at once only when its owner is confirmed
+  gone. That path does not check for surviving children, so a brief orphan
+  overlap is accepted until `TestAdmissionGroupSupervisor` is wired.
 - Cutover: active for both local entry points. The queue reserves one entry
   per job before lane work and releases it after its lanes drain (T22c G1);
   the shared runner reserves one entry per holder and releases it only after
@@ -617,8 +615,8 @@ unknown level keep refusing everything, and level 1 is unchanged.
   one; level 2 without enough memory refuses with `memory-exhausted`; level 4
   refuses; level 1 is unchanged.
 - Rounds 2/3: a group-less reservation whose owner process is gone is
-  reclaimed at once (no marker proof on that path), so the next level-2 waiter
-  is admitted inside its same wait; brief orphan overlap is accepted until
+  reclaimed at once on the next admission attempt. It does not wait for
+  orphan children to exit; brief overlap is accepted until
   `TestAdmissionGroupSupervisor` is wired.
 
 ## Focused Wait Behind a Landing Job QA (card 188)

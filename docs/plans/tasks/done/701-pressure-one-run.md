@@ -23,7 +23,7 @@ At memory pressure level 2, admit exactly one test run at a time when the memory
 - Tests: a killed owner frees the next level-2 waiter; one cross-process level-2 race.
 
 ## Round 3 (critic decision)
-- `_reclaim` simplified to `if (ownerGone)` with a `shortcut:` comment (no marker scan, no 30-minute branch); surviving-workload test deleted; unused stale TTL removed.
+- Decision 255: without a recorded process group, reclaim immediately on confirmed owner exit; a live or unverifiable owner keeps its reservation. No workload scan or 30-minute delay; brief orphan overlap is accepted. Reclaim for recorded process groups is unchanged.
 
 ## Gates
 - [x] G0: task file committed.

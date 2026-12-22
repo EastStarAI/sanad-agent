@@ -144,7 +144,7 @@ void main() {
   });
 
   test(
-    'a group-less reservation is reclaimed when its owner is gone and no work survives',
+    'a group-less reservation is reclaimed only on confirmed owner exit',
     () async {
       final base = DateTime.now();
       Future<List<String>> attempt(
@@ -176,8 +176,7 @@ void main() {
         return ids;
       }
 
-      // A dead owner with no surviving workload is freed at once, not after
-      // the 30-minute stale TTL.
+      // Owner exit is enough, even before the old stale TTL.
       expect(
         await attempt(
           'fresh',
@@ -260,8 +259,7 @@ void main() {
     await killed.exitCode;
     await killedOutput;
 
-    // The waiting request is admitted in the same bounded retry: a dead owner
-    // with no surviving workload is reclaimed at once, not after 30 minutes.
+    // The next request reclaims the killed owner's slot without a TTL delay.
     final next = await admission.admit(
       runId: 'next',
       kind: 'probe',
