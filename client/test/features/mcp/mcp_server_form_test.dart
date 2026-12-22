@@ -49,11 +49,13 @@ void main() {
   Future<void> pumpForm(
     WidgetTester tester, {
     McpServerConfig? initialConfig,
+    Locale locale = const Locale('en'),
   }) async {
     await tester.pumpWidget(
       Provider<McpRuntimeClient>.value(
         value: client,
         child: MaterialApp(
+            locale: locale,
             localizationsDelegates: AppLocalizations.localizationsDelegates,
             supportedLocales: const [Locale('en'), Locale('ar')],
           home: AddMcpServerScreen(
@@ -181,6 +183,61 @@ void main() {
     expect(launches, isEmpty);
     expect(errors, isNotEmpty);
   });
+
+  testWidgets('a refused OAuth start is shown where a failed test is shown, '
+      'in both languages', (tester) async {
+    client = McpRuntimeClient(
+      connectionCoordinator: coordinator,
+      defaultDevice: () => device,
+      commandClient: _OAuthRefusedCommandClient(coordinator),
+    );
+    ToastUtils.debugOnShowError = (_) {};
+    addTearDown(() => ToastUtils.debugOnShowError = null);
+    final config = McpServerConfig(
+      name: 'oauth74',
+      serverUrl: 'http://127.0.0.1:59076/mcp',
+      authType: McpAuthType.oauth,
+    );
+
+    for (final locale in const [Locale('en'), Locale('ar')]) {
+      await pumpForm(tester, initialConfig: config, locale: locale);
+      final l10n = await AppLocalizations.delegate.load(locale);
+      final testButton = find.byKey(const Key('mcp_form_test_btn'));
+      await tester.scrollUntilVisible(
+        testButton,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(testButton);
+      await tester.pumpAndSettle();
+      expect(
+        find.text(l10n.connectorsErrorAuthorizationUnavailable),
+        findsOneWidget,
+        reason: 'the refusal must render in the inspection area for $locale',
+      );
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+}
+
+/// Refuses the OAuth start the way the daemon does when discovery is refused.
+class _OAuthRefusedCommandClient extends DeviceCommandClient {
+  _OAuthRefusedCommandClient(DeviceConnectionCoordinator coordinator)
+    : super(connectionCoordinator: coordinator);
+
+  @override
+  Future<Map<String, dynamic>> request({
+    required DeviceConfig device,
+    required String command,
+    required String expectedEvent,
+    Set<String>? acceptedEvents,
+    Map<String, dynamic> payload = const {},
+    Duration timeout = const Duration(seconds: 10),
+    bool Function(Map<String, dynamic> payload)? payloadMatches,
+  }) async => throw DeviceCommandException(
+    'Failed to run MCP command: The OAuth metadata endpoint at '
+    'http://no-such-host-74.invalid:59079 must use HTTPS.',
+  );
 }
 
 /// Answers the OAuth start with an address the platform handler must refuse.

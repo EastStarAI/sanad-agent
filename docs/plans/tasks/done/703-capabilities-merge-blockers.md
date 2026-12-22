@@ -190,6 +190,16 @@ nobody loses what works today. The Figma entry stays untouched.
 - [x] Committed locally; no push.
 - [x] Task file moved to `done/` and `docs/llms.txt` updated.
 
+## Live re-verification (2026-12-22)
+
+`live-74` re-ran the connector scenarios on this merge branch and found two
+Client/Agent gaps that this record now covers: a post-sign-in form save dropped
+the stored OAuth client identity and endpoints, so the Agent could not refresh
+and exposed no tools; and a refused OAuth start rendered only a transient toast.
+Both were repaired on `merge/546-on-main` with red-first tests. A custom OAuth
+server still has no catalog-style sign-out; 546g scoped revocation to catalog
+entries, so that is reported rather than repaired.
+
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |

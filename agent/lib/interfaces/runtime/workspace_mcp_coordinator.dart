@@ -277,7 +277,18 @@ class WorkspaceMcpCoordinator {
             : existing.protocolEra,
         // Daemon-owned OAuth metadata follows the same rule: a save that does
         // not mention it keeps what the daemon recorded, so toggling a tool
-        // never erases the grant's scopes or its expiry.
+        // never erases the grant's scopes or its expiry. The client identity
+        // and endpoints stay too: a form that only knows the public URL must
+        // not detach a grant from the token endpoint that can renew it.
+        oauthClientId: _mentionsOAuthField(normalizedConfig, 'clientId')
+            ? null
+            : existing.oauthClientId,
+        oauthAuthUrl: _mentionsOAuthField(normalizedConfig, 'authUrl')
+            ? null
+            : existing.oauthAuthUrl,
+        oauthTokenUrl: _mentionsOAuthField(normalizedConfig, 'tokenUrl')
+            ? null
+            : existing.oauthTokenUrl,
         oauthGrantedScopes: _mentionsOAuthField(normalizedConfig, 'grantedScopes')
             ? null
             : existing.oauthGrantedScopes,

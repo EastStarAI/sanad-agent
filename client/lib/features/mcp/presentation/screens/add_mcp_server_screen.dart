@@ -203,11 +203,33 @@ class _AddMcpServerScreenState extends State<AddMcpServerScreen> {
   Future<void> _authorizeOAuth() async {
     setState(() => _isTesting = true);
     try {
-      var flow = await context.read<McpRuntimeClient>().startOAuth(
-        device: widget.device,
-        draft: _draft(),
-        secrets: _secretMutations(),
-      );
+      final McpOAuthFlow started;
+      try {
+        started = await context.read<McpRuntimeClient>().startOAuth(
+          device: widget.device,
+          draft: _draft(),
+          secrets: _secretMutations(),
+        );
+      } catch (_) {
+        // A refused start is a failed test, not a transient notice: render it
+        // in the inspection area in the user's language instead of a toast
+        // that disappears before it can be read.
+        if (mounted) {
+          setState(
+            () => _inspection = McpServerInspection(
+              name: _name.text.trim(),
+              success: false,
+              tools: const [],
+              scope: widget.scope,
+              error: AppLocalizations.of(
+                context,
+              )!.connectorsErrorAuthorizationUnavailable,
+            ),
+          );
+        }
+        return;
+      }
+      var flow = started;
       if (!mounted) return;
       setState(() => _oauthFlow = flow);
       final authorizationUrl = flow.authorizationUrl;

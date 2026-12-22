@@ -316,8 +316,9 @@ accepts `global` or `workspace` scope like `connect_connector`, passes the same 
 admission, and answers `connector_authorization_missing` when there is nothing stored to clear.
 
 A save that does not mention daemon-owned OAuth metadata keeps what the daemon recorded, so toggling a
-tool never erases `grantedScopes`, `tokenExpiry`, or `resourceIndicatorsSupported`; an explicit reset
-(revocation) clears them.
+tool never erases `clientId`, `authUrl`, `tokenUrl`, `grantedScopes`, `tokenExpiry`, or
+`resourceIndicatorsSupported`; an explicit reset (revocation) clears the credentials and the grant
+metadata.
 
 **Unreferenced secret cleanup.** A save that replaces, removes, or resets a connector credential
 deletes only the stored entry's own old references. The entry is the one whose trimmed name

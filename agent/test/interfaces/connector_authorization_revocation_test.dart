@@ -90,6 +90,8 @@ void main() {
               'clientSecretRef': clientSecretRef,
               'accessTokenRef': accessRef,
               'refreshTokenRef': refreshRef,
+              'authUrl': 'https://auth.example/authorize',
+              'tokenUrl': 'https://auth.example/token',
               'grantedScopes': ['vso.work'],
               'resourceIndicatorsSupported': true,
               'tokenExpiry': '2027-01-01T00:00:00.000Z',
@@ -526,6 +528,11 @@ void main() {
     expect(oauth['resourceIndicatorsSupported'], isTrue);
     expect(oauth['tokenExpiry'], '2027-01-01T00:00:00.000Z');
     expect(oauth['accessTokenRef'], accessRef);
+    // The client identity and the endpoints are what makes a stored grant
+    // renewable; a partial save that omits them must not erase them.
+    expect(oauth['clientId'], 'app-1');
+    expect(oauth['authUrl'], 'https://auth.example/authorize');
+    expect(oauth['tokenUrl'], 'https://auth.example/token');
     expect(server['disabledTools'], ['wit_delete', 'wit_create']);
   });
 

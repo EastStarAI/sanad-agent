@@ -52,7 +52,7 @@ This contract applies to `agent/lib/capabilities/mcp/`.
 - A stored client is reused for reauthorization: the same `connect_connector` and `start_mcp_oauth` paths must never require a user to re-enter an identity that configuration already holds.
 - A flow ends in a code from `McpOAuthFailureCode`, surfaced as `error_code`; unbounded provider text and token material never enter a snapshot, a log line, an export, or Advanced JSON.
 - Revocation is a mutation, not a deletion: it removes the connector's vault credentials, detaches their references, clears the recorded scopes and expiry, and drops the live session and cached tools, while the configuration, its client identity, and its tool selection stay. There is no second revocation path and no configuration rewrite.
-- A save that does not mention daemon-owned OAuth metadata keeps the stored `grantedScopes` and `tokenExpiry`; only an explicit reset clears them.
+- A save that does not mention daemon-owned OAuth metadata keeps the stored `clientId`, `authUrl`, `tokenUrl`, `grantedScopes`, and `tokenExpiry`; only an explicit reset clears them.
 
 ## Tool Selection
 - `capabilities/mcp/tool_selection.dart` owns glob-aware include/exclude matching and the precedence: user selection, then catalog default, then every tool. An exclude pattern always beats an include pattern, and patterns are globs with `*`/`?`, never regular expressions.
