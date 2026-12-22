@@ -18,8 +18,8 @@ paths = [
 description = "Published synthetic credential shapes used as redaction fixtures and documented examples"
 paths = [
   '''^agent/test/core/secrets_redactor_test\.dart$''',
-  '''^agent/test/interfaces/notifications/notification_payload_test\\.dart$''',
-  '''^docs/technical/communication_protocols\\.md$''',
+  '''^agent/test/interfaces/notifications/notification_payload_test\.dart$''',
+  '''^docs/technical/communication_protocols\.md$''',
 ]
 regexTarget = "match"
 regexes = [
