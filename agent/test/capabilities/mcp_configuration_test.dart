@@ -237,6 +237,56 @@ void main() {
     expect(File('${home.path}/mcp_config.json').existsSync(), isFalse);
   });
 
+  test('Test Connection sends a stored credential only for the same connector '
+      'identity', () async {
+    final manager = _CapturingMcpRuntimeManager();
+    final runtime = LocalWorkspaceRuntimeService(
+      sanadHomePath: home.path,
+      mcpRuntimeManager: manager,
+    );
+    final accessRef = await McpSecretStore(
+      homeDirectoryPath: home.path,
+    ).put('stored-access');
+    await File('${home.path}/mcp_config.json').writeAsString(
+      jsonEncode({
+        'mcpServers': {
+          'oauth74': {
+            'url': 'https://example.test/mcp',
+            'transport': 'streamableHttp',
+            'authType': 'oauth',
+            'oauth': {
+              'clientId': 'client-74',
+              'tokenUrl': 'https://auth.example/token',
+              'accessTokenRef': accessRef,
+            },
+          },
+        },
+      }),
+    );
+
+    await runtime.inspectMcpDraft(
+      serverName: 'oauth74',
+      scope: 'global',
+      draftConfig: {
+        'url': 'https://other.example/mcp',
+        'transport': 'streamableHttp',
+        'authType': 'oauth',
+      },
+    );
+    expect(manager.headers?['Authorization'], isNull);
+
+    await runtime.inspectMcpDraft(
+      serverName: 'oauth74',
+      scope: 'global',
+      draftConfig: {
+        'url': 'https://example.test/mcp',
+        'transport': 'streamableHttp',
+        'authType': 'oauth',
+      },
+    );
+    expect(manager.headers?['Authorization'], 'Bearer stored-access');
+  });
+
   group('import and Advanced JSON codec', () {
     const codec = McpConfigCodec();
 

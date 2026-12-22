@@ -318,10 +318,13 @@ admission, and answers `connector_authorization_missing` when there is nothing s
 If the custom-server form cannot start OAuth, it shows a localized message in the inspection panel
 without the endpoint or provider details. A new authorization attempt clears the previous result.
 
-A save that does not mention daemon-owned OAuth metadata keeps what the daemon recorded, so toggling a
-tool never erases `clientId`, `authUrl`, `tokenUrl`, `grantedScopes`, `tokenExpiry`, or
-`resourceIndicatorsSupported`; an explicit reset (revocation) clears the credentials and the grant
-metadata.
+Credentials and daemon-owned OAuth state (`clientId`, `authUrl`, `tokenUrl`, `grantedScopes`,
+`tokenExpiry`, `resourceIndicatorsSupported`, and every secret reference) are kept on a save or a
+Test Connection only while the connector identity is unchanged: the resource address, a stated token
+address, the transport, and the kind of sign-in must match the stored entry. Any difference drops
+them all and cleans the references no other document names, so the user signs in again; a stored
+HTTPS connector is refused when the draft says HTTP. A partial save of the same connector still
+keeps them.
 
 **Unreferenced secret cleanup.** A save that replaces, removes, or resets a connector credential
 deletes only the stored entry's own old references. The entry is the one whose trimmed name

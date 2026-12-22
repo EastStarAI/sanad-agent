@@ -254,60 +254,12 @@ class WorkspaceMcpCoordinator {
       (entry) => entry.name.trim().toLowerCase() == serverKey,
     );
     final existing = existingIndex >= 0 ? servers[existingIndex] : null;
+    if (existing != null) {
+      server = _boundToStored(existing, server, normalizedConfig);
+    }
     final replacedRefs = existing == null
         ? const <String>{}
         : _secretRefsOf([existing]);
-    if (existing != null) {
-      server = server.copyWith(
-        bearerTokenRef: existing.bearerTokenRef,
-        secretEnv: {...existing.secretEnv, ...server.secretEnv},
-        secretHeaders: {...existing.secretHeaders, ...server.secretHeaders},
-        oauthClientSecretRef: existing.oauthClientSecretRef,
-        oauthAccessTokenRef: existing.oauthAccessTokenRef,
-        oauthRefreshTokenRef: existing.oauthRefreshTokenRef,
-        // A mutation that does not mention the tool selection leaves the
-        // stored one untouched, so a partial save can never widen it.
-        toolSelection: normalizedConfig.containsKey('toolSelection')
-            ? null
-            : existing.toolSelection,
-        // A protocol-era override is a per-server choice; a partial save that
-        // omits it keeps the stored override instead of resetting to auto.
-        protocolEra: normalizedConfig.containsKey('protocolEra')
-            ? null
-            : existing.protocolEra,
-        // Daemon-owned OAuth metadata follows the same rule: a save that does
-        // not mention it keeps what the daemon recorded, so toggling a tool
-        // never erases the grant's scopes or its expiry. The client identity
-        // and endpoints stay too: a form that only knows the public URL must
-        // not detach a grant from the token endpoint that can renew it.
-        oauthClientId: _mentionsOAuthField(normalizedConfig, 'clientId')
-            ? null
-            : existing.oauthClientId,
-        oauthAuthUrl: _mentionsOAuthField(normalizedConfig, 'authUrl')
-            ? null
-            : existing.oauthAuthUrl,
-        oauthTokenUrl: _mentionsOAuthField(normalizedConfig, 'tokenUrl')
-            ? null
-            : existing.oauthTokenUrl,
-        oauthGrantedScopes: _mentionsOAuthField(normalizedConfig, 'grantedScopes')
-            ? null
-            : existing.oauthGrantedScopes,
-        oauthTokenEndpointAuthMethod:
-            _mentionsOAuthField(normalizedConfig, 'tokenEndpointAuthMethod')
-            ? null
-            : existing.oauthTokenEndpointAuthMethod,
-        tokenExpiry: _mentionsOAuthField(normalizedConfig, 'tokenExpiry')
-            ? null
-            : existing.tokenExpiry,
-        // The RFC 8707 decision is what a refresh repeats: losing it would
-        // send the indicator to a provider that never accepted it, or drop it
-        // from one that requires it.
-        oauthResourceIndicatorsSupported:
-            _mentionsOAuthField(normalizedConfig, 'resourceIndicatorsSupported')
-            ? null
-            : existing.oauthResourceIndicatorsSupported,
-      );
-    }
     server = await settingsStore.applySecretMutations(server, secretMutations);
     const McpConfigCodec().validate(server);
 
@@ -695,21 +647,10 @@ class WorkspaceMcpCoordinator {
       _validateProtocolEra(draftConfig);
       server = McpServerConfig.fromJson({'name': serverName, ...draftConfig});
       if (existing != null) {
-        server = server.copyWith(
-          bearerTokenRef: existing.bearerTokenRef,
-          secretEnv: existing.secretEnv,
-          secretHeaders: existing.secretHeaders,
-          oauthClientSecretRef: existing.oauthClientSecretRef,
-          oauthAccessTokenRef: existing.oauthAccessTokenRef,
-          oauthRefreshTokenRef: existing.oauthRefreshTokenRef,
-          oauthTokenEndpointAuthMethod:
-              _mentionsOAuthField(draftConfig, 'tokenEndpointAuthMethod')
-              ? null
-              : existing.oauthTokenEndpointAuthMethod,
-          protocolEra: draftConfig.containsKey('protocolEra')
-              ? null
-              : existing.protocolEra,
-        );
+        server = _boundToStored(existing, server, {
+          'name': serverName,
+          ...draftConfig,
+        });
       }
       final transientBearer = secretMutations['bearer_token'];
       const McpConfigCodec().validate(
@@ -793,10 +734,89 @@ class WorkspaceMcpCoordinator {
     return server;
   }
 
-  /// Whether one save mentions a daemon-owned field inside `oauth`.
-  bool _mentionsOAuthField(Map<String, dynamic> config, String field) {
-    final oauth = config['oauth'];
-    return oauth is Map && oauth.containsKey(field);
+  /// Whether [draft] still names the connector stored as [stored].
+  ///
+  /// Identity is the resource address, a stated token address, the transport,
+  /// and the kind of sign-in. Credentials and daemon-owned OAuth state belong
+  /// to that identity: any difference means a different connector, so nothing
+  /// stored is carried over and the user signs in again. An omitted token
+  /// address is inherited, so a partial save of the same connector keeps
+  /// working.
+  bool _sameConnectorIdentity(McpServerConfig stored, McpServerConfig draft) =>
+      stored.serverUrl == draft.serverUrl &&
+      stored.command == draft.command &&
+      (draft.oauthTokenUrl == null ||
+          stored.oauthTokenUrl == draft.oauthTokenUrl) &&
+      stored.transport == draft.transport &&
+      stored.authType == draft.authType;
+
+  /// The draft bound to the stored connector [stored].
+  ///
+  /// Identity is the resource address, a stated token address, the transport,
+  /// and the kind of sign-in. A save that keeps it inherits credentials,
+  /// client identity, endpoints, scopes, and expiry; any difference drops them
+  /// all (the caller cleans references no other document names), and a stored
+  /// HTTPS connector is refused when the draft says HTTP.
+  McpServerConfig _boundToStored(
+    McpServerConfig stored,
+    McpServerConfig draft,
+    Map<String, dynamic> json,
+  ) {
+    _requireNoSchemeDowngrade(stored, draft);
+    if (!_sameConnectorIdentity(stored, draft)) {
+      return McpServerConfig.fromJson({
+        ...json,
+        'oauth': const <String, dynamic>{},
+        'bearerTokenRef': null,
+        'secretEnv': const <String, dynamic>{},
+        'secretHeaders': const <String, dynamic>{},
+      });
+    }
+    return McpServerConfig.fromJson({
+      ...json,
+      'bearerTokenRef': draft.bearerTokenRef ?? stored.bearerTokenRef,
+      'secretEnv': {...stored.secretEnv, ...draft.secretEnv},
+      'secretHeaders': {...stored.secretHeaders, ...draft.secretHeaders},
+      'toolSelection': json.containsKey('toolSelection')
+          ? json['toolSelection']
+          : stored.toolSelection?.toJson(),
+      'protocolEra': json.containsKey('protocolEra')
+          ? json['protocolEra']
+          : stored.protocolEra.name,
+      'oauth': {
+        ..._storedOAuthJson(stored),
+        ...?(json['oauth'] as Map?)?.cast<String, dynamic>(),
+      },
+    });
+  }
+
+  /// The daemon-owned OAuth state a same-connector save or test inherits.
+  static Map<String, dynamic> _storedOAuthJson(McpServerConfig stored) => {
+    'clientId': stored.oauthClientId,
+    'authUrl': stored.oauthAuthUrl,
+    'tokenUrl': stored.oauthTokenUrl,
+    'grantedScopes': stored.oauthGrantedScopes,
+    'tokenEndpointAuthMethod': stored.oauthTokenEndpointAuthMethod?.wireName,
+    'tokenExpiry': stored.tokenExpiry?.toUtc().toIso8601String(),
+    'resourceIndicatorsSupported': stored.oauthResourceIndicatorsSupported,
+    'accessTokenRef': stored.oauthAccessTokenRef,
+    'refreshTokenRef': stored.oauthRefreshTokenRef,
+    'clientSecretRef': stored.oauthClientSecretRef,
+  };
+
+  /// Refuses a draft that would move a stored HTTPS connector to plain HTTP.
+  void _requireNoSchemeDowngrade(
+    McpServerConfig stored,
+    McpServerConfig draft,
+  ) {
+    if (Uri.tryParse(stored.serverUrl)?.scheme != 'https' ||
+        Uri.tryParse(draft.serverUrl)?.scheme != 'http') {
+      return;
+    }
+    throw const FormatException(
+      'An HTTPS connector cannot be changed to HTTP. Remove it and add the '
+      'plain-HTTP address as a new server.',
+    );
   }
 
   Map<String, dynamic> _encodeMcpServerEntry({

@@ -536,6 +536,81 @@ void main() {
     expect(server['disabledTools'], ['wit_delete', 'wit_create']);
   });
 
+  test('a save keeps stored credentials only while the connector identity '
+      'is unchanged', () async {
+    registerRuntime();
+
+    Future<Map<String, dynamic>> storedConfig() async {
+      final document =
+          jsonDecode(
+                await File('${tempDir.path}/mcp_config.json').readAsString(),
+              )
+              as Map<String, dynamic>;
+      return Map<String, dynamic>.from(
+        (document['mcpServers'] as Map)['azure-devops'] as Map,
+      );
+    }
+
+    Future<Map<String, dynamic>> save(
+      Map<String, dynamic> config, {
+      Map<String, dynamic> secretMutations = const {},
+    }) => send(CanonicalEventTypes.saveMcpServer, {
+      'scope': 'global',
+      'config': {'name': 'azure-devops', ...config},
+      if (secretMutations.isNotEmpty) 'secrets': secretMutations,
+    });
+
+    final changes = <String, Map<String, dynamic> Function(Map<String, dynamic>)>{
+      'resource address': (stored) => {
+        ...stored,
+        'url': 'https://mcp.dev.azure.com/other',
+      },
+      'token address': (stored) => {
+        ...stored,
+        'oauth': {
+          ...stored['oauth'] as Map,
+          'tokenUrl': 'https://auth.example/other-token',
+        },
+      },
+      'transport': (stored) => {...stored, 'transport': 'sse'},
+      'sign-in kind': (stored) => {...stored, 'authType': 'bearer'},
+    };
+    for (final change in changes.entries) {
+      await seedConnectedConnector();
+      final envelope = await save(
+        change.value(await storedConfig()),
+        secretMutations: change.key == 'sign-in kind'
+            ? {'bearer_token': 'new-bearer'}
+            : const {},
+      );
+      expect(envelope['event'], isNot('error'), reason: change.key);
+      final server = await storedConfig();
+      final oauth = server['oauth'] as Map? ?? const {};
+      expect(oauth['accessTokenRef'], isNull, reason: change.key);
+      expect(oauth['refreshTokenRef'], isNull, reason: change.key);
+      expect(oauth['clientSecretRef'], isNull, reason: change.key);
+      expect(oauth['clientId'], isNull, reason: change.key);
+      expect(oauth['tokenUrl'], isNull, reason: change.key);
+      expect(oauth['grantedScopes'], isNull, reason: change.key);
+      expect(oauth['tokenExpiry'], isNull, reason: change.key);
+      // References no document names any more are removed from the vault.
+      expect(secrets.resolve(accessRef), isNull, reason: change.key);
+      expect(secrets.resolve(refreshRef), isNull, reason: change.key);
+      expect(secrets.resolve(clientSecretRef), isNull, reason: change.key);
+    }
+
+    // A stored HTTPS connector is refused when the draft says HTTP.
+    await seedConnectedConnector();
+    final refused = await save({
+      ...await storedConfig(),
+      'url': 'http://mcp.dev.azure.com/',
+    });
+    expect(refused['event'], 'error');
+    final kept = await storedConfig();
+    expect(kept['url'], 'https://mcp.dev.azure.com/');
+    expect((kept['oauth'] as Map)['accessTokenRef'], accessRef);
+  });
+
   test('reauthorizing a connected entry reuses the stored client instead of '
       'asking for it again', () async {
     registerRuntime();
