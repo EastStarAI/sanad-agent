@@ -332,8 +332,9 @@ overwritten in place (refresh rotation keeps its in-place update). Workspace doc
 one level below `workspaces/` and read individually under document-count, per-document, and total
 byte bounds; managed workspace trees are never scanned recursively and their files are not
 opened or chmodded. Documents are read exactly as stored, without a read-time migration and
-without a migration-marker veto: a legacy document still names its references, so its secrets
-stay. Cleanup is best effort and fail-closed: a malformed/oversized/unreadable document, a Home
+without a migration-marker veto: a legacy Home document still names its references, so its
+secrets stay. A legacy document inside a project folder is not read; a reference copied by hand
+between two such projects is not protected, and that connector then asks to sign in again. Cleanup is best effort and fail-closed: a malformed/oversized/unreadable document, a Home
 boundary error, or an unavailable/opening Agent vault deletes nothing, and logs carry only a
 count or bounded reason, never a secret value or reference. Mutations serialize with cleanup so
 one save cannot prune a reference another concurrent save just wrote.

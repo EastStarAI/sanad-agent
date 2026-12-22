@@ -181,5 +181,12 @@ nobody loses what works today. The Figma entry stays untouched.
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 87.0 | 17.4 | seat wait, rework round, unclassified | 2 attempts; route terminal-only; seat wait 7.1m; rework round 10m; unclassified 0.3m |
+| reviewer r1 [review-74-capabilities] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 5.6 | 3.2 | seat wait | route terminal-only |
+| reviewer r2 [review-74-capabilities] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 2.3 | 60.1 | rework round | route terminal-only |
+| reviewer r3 [review-74-capabilities] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 12.0 | 44.3 | seat wait, rework round | route changed from a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol to 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash; route terminal-only; seat wait 1.1m; rework round 43.2m |
+| agy | gemini-helium-high (terminal) | 2.7 | 5.6 | seat wait | route terminal-only |
+| agy | gemini-helium-high (terminal) | 1.3 | 0.7 | seat wait | route terminal-only |
+| agy | gemini-helium-high (terminal) | 1.8 | 17.9 | seat wait | route terminal-only |
 
-Estimate vs actual: time -; lines 130 vs 181 net production (Round 2 +52, over the ceiling); weight 5; review rounds 2
+Estimate vs actual: time 240m vs 134.2m wall; lines 130 vs 51156; weight 5 vs -; review rounds 3
