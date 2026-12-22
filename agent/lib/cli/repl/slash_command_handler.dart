@@ -748,12 +748,12 @@ Shortcuts:
     }
 
     try {
-      // Exactly one dispatch: the daemon replies only after compaction
-      // finishes, so a timeout is ambiguous and must never resend.
-      final result = await context.client!.compactSession(
+      // Exactly one dispatch: a marked admission is settled on the lifecycle
+      // terminal of its compaction id, and a timeout is ambiguous, so the
+      // settlement never resends.
+      final result = await context.client!.compactSessionAndSettle(
         sessionId: context.sessionId,
         timeout: context.compactAcknowledgementTimeout,
-        resendOnTimeout: false,
       );
       final outcome =
           result['outcome'] ??

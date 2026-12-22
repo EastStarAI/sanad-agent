@@ -778,6 +778,187 @@ void main() {
       },
     );
 
+    group('compactSessionAndSettle', () {
+      const sessionId = 'sess-settle-1';
+
+      String sentRequestId() =>
+          (jsonDecode(mockSocket.sentMessages.single)
+              as Map<String, dynamic>)['request_id'] as String;
+
+      void emitCompactReply(Map<String, dynamic> payload) {
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'event',
+            'event': 'session.compact_result',
+            'request_id': sentRequestId(),
+            'payload': {'session_id': sessionId, ...payload},
+          }),
+        );
+      }
+
+      void emitTerminal(
+        String compactionId, {
+        String event = 'context_compaction.completed',
+        Map<String, dynamic> extra = const {},
+      }) {
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'event',
+            'event': event,
+            'payload': {
+              'session_id': sessionId,
+              'compaction_id': compactionId,
+              'status': event == 'context_compaction.completed'
+                  ? 'completed'
+                  : 'failed',
+              ...extra,
+            },
+          }),
+        );
+      }
+
+      Future<LocalGatewayCliClient> connect() async {
+        final client = createClient();
+        await client.connect();
+        return client;
+      }
+
+      Future<Map<String, dynamic>> compact(Map<String, dynamic> reply) async {
+        final client = await connect();
+        try {
+          final future = client.compactSessionAndSettle(
+            sessionId: sessionId,
+            timeout: const Duration(seconds: 2),
+          );
+          emitCompactReply(reply);
+          return await future;
+        } finally {
+          await client.dispose();
+        }
+      }
+
+      test('settles a marked admission on its completed terminal', () async {
+        final future = compact({
+          'outcome': 'accepted',
+          'phase': 'admitted',
+          'compaction_id': 'cmp-1',
+        });
+        emitTerminal('cmp-1');
+
+        final result = await future;
+        expect(result['outcome'], equals('completed'));
+        expect(result['compaction_id'], equals('cmp-1'));
+        expect(mockSocket.sentMessages.length, equals(1));
+      });
+
+      test('settles a failed terminal with its failure reason', () async {
+        final future = compact({
+          'outcome': 'accepted',
+          'phase': 'admitted',
+          'compaction_id': 'cmp-2',
+        });
+        emitTerminal(
+          'cmp-2',
+          event: 'context_compaction.failed',
+          extra: {'failure_reason': 'summarization_failed'},
+        );
+
+        final result = await future;
+        expect(result['outcome'], equals('failed'));
+        expect(result['failure_reason'], equals('summarization_failed'));
+      });
+
+      test('settles a cancelled terminal as a distinct non-success', () async {
+        final future = compact({
+          'outcome': 'accepted',
+          'phase': 'admitted',
+          'compaction_id': 'cmp-3',
+        });
+        emitTerminal(
+          'cmp-3',
+          event: 'context_compaction.failed',
+          extra: {'operation_status': 'cancelled'},
+        );
+
+        final result = await future;
+        expect(result['outcome'], equals('cancelled'));
+        expect(result['outcome'], isNot(equals('completed')));
+        expect(result['outcome'], isNot(equals('accepted')));
+      });
+
+      test('retains a terminal that arrives before the acknowledgement', () async {
+        final client = await connect();
+        final future = client.compactSessionAndSettle(
+          sessionId: sessionId,
+          timeout: const Duration(seconds: 2),
+        );
+        emitTerminal('cmp-4');
+        emitCompactReply({
+          'outcome': 'accepted',
+          'phase': 'admitted',
+          'compaction_id': 'cmp-4',
+        });
+
+        expect((await future)['outcome'], equals('completed'));
+        await client.dispose();
+      });
+
+      test('ignores another session or compaction id', () async {
+        final future = compact({
+          'outcome': 'accepted',
+          'phase': 'admitted',
+          'compaction_id': 'cmp-5',
+        });
+        emitTerminal('cmp-other', event: 'context_compaction.failed');
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'event',
+            'event': 'context_compaction.failed',
+            'payload': {'session_id': 'other-session', 'compaction_id': 'cmp-5'},
+          }),
+        );
+        emitTerminal('cmp-5');
+
+        expect((await future)['outcome'], equals('completed'));
+      });
+
+      test('expires one deadline without resending', () async {
+        final client = await connect();
+        final future = client.compactSessionAndSettle(
+          sessionId: sessionId,
+          timeout: const Duration(milliseconds: 50),
+        );
+        emitCompactReply({
+          'outcome': 'accepted',
+          'phase': 'admitted',
+          'compaction_id': 'cmp-6',
+        });
+
+        await expectLater(
+          future,
+          throwsA(
+            isA<CliClientException>().having(
+              (error) => error.code,
+              'code',
+              equals('query_timeout'),
+            ),
+          ),
+        );
+        expect(mockSocket.sentMessages.length, equals(1));
+        await client.dispose();
+      });
+
+      test('returns an unmarked legacy reply immediately', () async {
+        final result = await compact({
+          'outcome': 'accepted',
+          'compaction_id': 'cmp-7',
+        });
+
+        expect(result['outcome'], equals('accepted'));
+        expect(result['compaction_id'], equals('cmp-7'));
+      });
+    });
+
     test('query correlates responses by request_id', () async {
       final client = createClient();
       await client.connect();

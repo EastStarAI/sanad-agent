@@ -109,6 +109,108 @@ mixin LocalGatewaySessionQueries {
     Duration? timeout,
   });
 
+  /// Runs one `session.compact` and settles an early admission on its terminal.
+  ///
+  /// A new Agent answers an accepted compaction with the additive
+  /// `phase: admitted` marker before the summary work ends, so the reply alone
+  /// is not the outcome. This subscribes first, matches the
+  /// `context_compaction.*` terminal of the same session and compaction id
+  /// (retaining one that arrives before the acknowledgement), keeps one
+  /// deadline for the whole call, and never resends. A reply without the
+  /// marker is final legacy output, even when it carries a compaction id.
+  ///
+  /// An expired deadline raises [CliClientException] with code
+  /// `query_timeout`, the same unconfirmed notice the callers already render.
+  Future<Map<String, dynamic>> compactSessionAndSettle({
+    required String sessionId,
+    Duration? timeout,
+  }) async {
+    final client = this as LocalGatewayCliClient;
+    final bound = timeout ?? ModelAwareCompactionPolicy.defaultPassTimeout;
+    final deadline = DateTime.now().add(bound);
+    Duration remaining() {
+      final left = deadline.difference(DateTime.now());
+      return left.isNegative ? Duration.zero : left;
+    }
+
+    final terminals = <String, Map<String, dynamic>>{};
+    final settled = Completer<Map<String, dynamic>>();
+    String? admittedId;
+    final subscription = client.eventStream.listen((event) {
+      final terminal = _compactTerminalFor(event, sessionId);
+      if (terminal == null) return;
+      final id = terminal['compaction_id'] as String;
+      if (id == admittedId) {
+        if (!settled.isCompleted) settled.complete(terminal);
+      } else {
+        // The terminal can precede the acknowledgement: retain it by id.
+        terminals[id] = terminal;
+      }
+    });
+    try {
+      final reply = await client.compactSession(
+        sessionId: sessionId,
+        timeout: bound,
+        resendOnTimeout: false,
+      );
+      if (reply['phase'] != 'admitted') return reply;
+      admittedId = reply['compaction_id']?.toString();
+      if (admittedId == null) return reply;
+      final terminal =
+          terminals[admittedId] ??
+          await settled.future.timeout(
+            remaining(),
+            onTimeout: () => throw CliClientException(
+              'Compaction $admittedId was admitted but its outcome did not '
+              'arrive within ${bound.inSeconds}s; it may still be running.',
+              code: 'query_timeout',
+            ),
+          );
+      return {...reply, ...terminal};
+    } finally {
+      await subscription.cancel();
+    }
+  }
+
+  /// The lifecycle terminal of one manual compaction, or null for any other
+  /// event.
+  ///
+  /// Only a terminal frame of [sessionId] with a compaction id qualifies. The
+  /// caller matches that id, so a promoted request id or another session's
+  /// compaction can never settle this command.
+  Map<String, dynamic>? _compactTerminalFor(CliEvent event, String sessionId) {
+    if (event.type != 'context_compaction.completed' &&
+        event.type != 'context_compaction.failed') {
+      return null;
+    }
+    final raw = event.raw['payload'];
+    final payload = raw is Map
+        ? Map<String, dynamic>.from(raw)
+        : const <String, dynamic>{};
+    final id = payload['compaction_id']?.toString();
+    if (id == null ||
+        id.isEmpty ||
+        payload['session_id']?.toString() != sessionId) {
+      return null;
+    }
+    // A cancelled operation is a failed frame with the additive operation
+    // status (Plan 619 B4): a distinct outcome, never success.
+    final status =
+        payload['operation_status']?.toString() ??
+        payload['status']?.toString() ??
+        'failed';
+    return {
+      'compaction_id': id,
+      'outcome': switch (status) {
+        'completed' => 'completed',
+        'cancelled' => 'cancelled',
+        _ => 'failed',
+      },
+      if (payload['failure_reason'] != null)
+        'failure_reason': payload['failure_reason'],
+    };
+  }
+
   /// Queries all registered sessions from the gateway.
   ///
   /// Keeps the historical unpaged listing: no `limit`/`cursor` is sent, so the
