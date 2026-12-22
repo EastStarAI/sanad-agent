@@ -42,7 +42,7 @@ the size guard's ten ratchet violations.
 Sizes are lines today; the limit is 700 (250 for `cli.dart`). Each split leaves
 room below the limit and keeps test names and assertions unchanged.
 
-- [ ] G2.1 `lib/src/developer/developer_test_shard_scratch.dart` (706): the shard-scratch input inventory (scanned node model, Git tracked inventory, recursive scan, included-byte accounting) leaves to `developer_test_shard_scratch_inventory.dart`.
+- [x] G2.1 `lib/src/developer/developer_test_shard_scratch.dart` (706): the shard-scratch input inventory (scanned node model, Git tracked inventory, recursive scan, included-byte accounting) leaves to `developer_test_shard_scratch_inventory.dart`.
 - [ ] G2.2 `lib/src/developer/developer_test_admission.dart` (722): machine capacity sampling (memory source, capacity model, platform parsers, macOS available-memory computation, capacity reader) leaves to `developer_test_admission_capacity.dart`.
 - [ ] G2.3 `lib/src/developer/developer_test_queue_graph.dart` (932): code-only path classification (path predicate and pinned extension sets) leaves to `developer_test_queue_graph_paths.dart`; output-tree inspection (tree model, inspector, root-marker check) leaves to `developer_test_queue_graph_output_tree.dart`.
 - [ ] G2.4 `lib/src/developer/developer_test_queue_lane_runners.dart` (913): the sharded package lane (dependency resolution, workspace preparation, shard plans, scratch inputs, shard listing/execution and the isolated pass) leaves to `developer_test_queue_sharded_lane.dart`.
