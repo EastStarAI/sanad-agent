@@ -47,36 +47,36 @@ multi-step chains, automatic merges.
 - [x] Existing queue, events, status, and spec owners read.
 
 ### G1 — Spec and gate
-- [ ] `startAfter` validated (shape, unknown id, self/circle, named task waits).
-- [ ] `launchAvailable` starts a waiter only after `completed` + READY report.
-- [ ] Non-READY end journals one actionable event and starts nothing.
-- [ ] Status reason `start_after` shows `waits for <task>` and is never a stall.
+- [x] `startAfter` validated (shape, unknown id, self/circle, named task waits).
+- [x] `launchAvailable` starts a waiter only after `completed` + READY report.
+- [x] Non-READY end journals one actionable event and starts nothing.
+- [x] Status reason `start_after` shows `waits for <task>` and is never a stall.
 
 ### G2 — Tests and docs
-- [ ] Focused tests: starts after READY, each other end, two reviewers,
+- [x] Focused tests: starts after READY, each other end, two reviewers,
       restart while waiting, refused specs.
-- [ ] Supervisor skill and task-spec reference document the field; bundled
+- [x] Supervisor skill and task-spec reference document the field; bundled
       skills regenerated.
 
 ## Acceptance criteria
 
-- [ ] A reviewer spec after a writer spec starts only when the writer's
+- [x] A reviewer spec after a writer spec starts only when the writer's
       `REPORT.md` first line says READY, and never for another end.
-- [ ] Two reviewers naming one writer both start after it.
-- [ ] A waiting task appears as `waits for <task>`, holds no seat, raises no
+- [x] Two reviewers naming one writer both start after it.
+- [x] A waiting task appears as `waits for <task>`, holds no seat, raises no
       queued stall, and keeps waiting after a supervisor restart.
-- [ ] `start`/`enqueue` refuse an unknown id, a self reference, a circle, and a
+- [x] `start`/`enqueue` refuse an unknown id, a self reference, a circle, and a
       named task that itself waits.
-- [ ] `node --test test/*_test.mjs` passes and the supervisor analyzer/tests
+- [x] `node --test test/*_test.mjs` passes and the supervisor analyzer/tests
       report the measured duration.
 
 ## Definition of Done
 
-- [ ] Focused tests beside the existing supervisor tests pass.
-- [ ] `agent/` bundled skills regenerated with
+- [x] Focused tests beside the existing supervisor tests pass.
+- [x] `agent/` bundled skills regenerated with
       `fvm dart run tool/generate_bundled_skills.dart`.
-- [ ] Local commits only; no push.
-- [ ] Net production lines ≤ 100.
+- [x] Local commits only; no push.
+- [x] Net production lines ≤ 100 (80).
 
 ## Timing
 
