@@ -10,6 +10,7 @@ import 'package:sanad_agent/evolution/db/runtime/session_execution_snapshot_repo
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_work_item_repository.dart';
 import 'package:sanad_agent/evolution/db/session_history_revision_repository.dart';
+import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
 import 'package:sanad_agent/interfaces/runtime/session_queue_coordinator.dart';
 import 'package:test/test.dart';
 
@@ -232,43 +233,195 @@ void main() {
     sourceDirectory.deleteSync(recursive: true);
   });
 
-  test('queued promotion preserves ordered attachment ids from work payload', () {
-    final payload = <String, dynamic>{
-      'message': 'queued file',
-      'eventMetadata': {
-        'payload': {
-          'attachment_ids': ['attachment-q1', 'attachment-q2'],
-        },
-      },
-    };
-    final pendingInputs = PendingInputRepository(state);
-    final promotionCoordinator = SessionExecutionStateCoordinator(
-      state: state,
-      workItems: workItems,
-      snapshots: SessionExecutionSnapshotRepository(state),
-      pendingInputs: pendingInputs,
-    );
-    promotionCoordinator.enqueueWorkItem(
-      workItemId: 'queued-attach',
-      sessionId: sessionId,
-      requestId: 'queued-attach-request',
-      payload: payload,
-    );
-    final ids = queuedSteerAttachmentIds(payload);
-    expect(ids, ['attachment-q1', 'attachment-q2']);
-    final result = promotionCoordinator.promoteQueuedToPendingSteer(
-      sessionId: sessionId,
-      requestId: 'queued-attach-request',
-      runId: runId,
-      generation: generation,
-      text: 'queued file',
-      receivedAt: DateTime.utc(2026, 12, 17),
-      attachmentIds: ids,
-    );
-    expect(result.outcome, QueueMutationOutcome.promoted);
-    expect(result.pendingSteer!.attachmentIds, [
-      'attachment-q1',
-      'attachment-q2',
-    ]);
+  group('manual owner authority', () {
+    const manualSession = 'manual-session';
+    final startedAt = DateTime.utc(2026, 12, 22, 10);
+
+    setUp(() {
+      state.db.execute(
+        '''
+        INSERT INTO sessions (session_id, model, created_at, updated_at)
+        VALUES (?, ?, ?, ?)
+        ''',
+        [manualSession, 'model', '2026-12-22', '2026-12-22'],
+      );
+    });
+
+    void setOwner(String requestId, {DateTime? started}) {
+      coordinator.manualOwners.findActiveManualOwner = (sessionId) =>
+          sessionId == manualSession
+          ? (requestId: requestId, startedAt: started ?? startedAt)
+          : null;
+    }
+
+    void clearOwner() =>
+        coordinator.manualOwners.findActiveManualOwner = (_) => null;
+
+    SessionExecutionSnapshotChange recompute({bool preserveStopping = false}) =>
+        state.transaction(
+          (tx) => coordinator.recomputeCommittedInTransaction(
+            manualSession,
+            tx,
+            preserveStopping: preserveStopping,
+          ),
+        );
+
+    test('a manual owner projects running with a null work item and '
+        'the compact request id, start time and stop authority', () {
+      setOwner('req-compact');
+
+      final change = recompute();
+
+      expect(change.changed, isTrue);
+      expect(change.snapshot.state, SessionExecutionState.running);
+      expect(change.snapshot.workItemId, isNull);
+      expect(change.snapshot.requestId, 'req-compact');
+      expect(change.snapshot.turnStartedAt, startedAt);
+    });
+
+    test('the manual owner change is published only after its transaction '
+        'commits', () {
+      setOwner('req-compact');
+      final published = <SessionExecutionSnapshot>[];
+      final subscription = coordinator.changes.listen(published.add);
+      addTearDown(subscription.cancel);
+
+      final change = state.transaction((tx) {
+        final change = coordinator.recomputeCommittedInTransaction(
+          manualSession,
+          tx,
+        );
+        expect(published, isEmpty);
+        return change;
+      });
+      coordinator.publishCommittedChange(change);
+
+      expect(published, hasLength(1));
+      expect(published.single.state, SessionExecutionState.running);
+    });
+
+    test('releasing the owner returns to idle without a second '
+        'running projection', () {
+      setOwner('req-compact');
+      final published = <SessionExecutionState>[];
+      final subscription = coordinator.changes.listen(
+        (snapshot) => published.add(snapshot.state),
+      );
+      addTearDown(subscription.cancel);
+
+      void recomputeAndPublish() {
+        final change = recompute();
+        coordinator.publishCommittedChange(change);
+      }
+
+      recomputeAndPublish();
+      clearOwner();
+      recomputeAndPublish();
+
+      expect(published, [
+        SessionExecutionState.running,
+        SessionExecutionState.idle,
+      ]);
+    });
+
+    test('stopping is preserved while the owner is captured and clears '
+        'after the cancellation settles', () {
+      setOwner('req-compact');
+      state.transaction(
+        (tx) => SessionExecutionSnapshotRepository(state).updateSnapshot(
+          sessionId: manualSession,
+          state: SessionExecutionState.stopping,
+          transaction: tx,
+        ),
+      );
+
+      expect(
+        SessionExecutionSnapshotRepository(
+          state,
+        ).getSnapshot(manualSession).state,
+        SessionExecutionState.stopping,
+      );
+      final preserved = recompute(preserveStopping: true);
+      expect(preserved.changed, isFalse);
+      expect(preserved.snapshot.state, SessionExecutionState.stopping);
+
+      clearOwner();
+      final settled = state.transaction(
+        (tx) => coordinator.recomputeCommittedInTransaction(
+          manualSession,
+          tx,
+          preserveStopping: false,
+        ),
+      );
+      expect(settled.snapshot.state, SessionExecutionState.idle);
+    });
+
+    test('a newer owner is neither cleared nor replaced by the older one', () {
+      setOwner('req-newer');
+
+      final change = recompute();
+
+      expect(change.snapshot.requestId, 'req-newer');
+      expect(change.snapshot.state, SessionExecutionState.running);
+    });
+
+    test('idle only when no later work exists', () {
+      setOwner('req-compact');
+      coordinator.enqueueWorkItem(
+        workItemId: 'queued-after-manual',
+        sessionId: manualSession,
+        requestId: 'req-queued',
+        state: SessionWorkState.queued,
+      );
+
+      clearOwner();
+      final change = recompute();
+
+      expect(change.snapshot.state, SessionExecutionState.queued);
+      expect(change.snapshot.workItemId, 'queued-after-manual');
+    });
   });
+
+  test(
+    'queued promotion preserves ordered attachment ids from work payload',
+    () {
+      final payload = <String, dynamic>{
+        'message': 'queued file',
+        'eventMetadata': {
+          'payload': {
+            'attachment_ids': ['attachment-q1', 'attachment-q2'],
+          },
+        },
+      };
+      final pendingInputs = PendingInputRepository(state);
+      final promotionCoordinator = SessionExecutionStateCoordinator(
+        state: state,
+        workItems: workItems,
+        snapshots: SessionExecutionSnapshotRepository(state),
+        pendingInputs: pendingInputs,
+      );
+      promotionCoordinator.enqueueWorkItem(
+        workItemId: 'queued-attach',
+        sessionId: sessionId,
+        requestId: 'queued-attach-request',
+        payload: payload,
+      );
+      final ids = queuedSteerAttachmentIds(payload);
+      expect(ids, ['attachment-q1', 'attachment-q2']);
+      final result = promotionCoordinator.promoteQueuedToPendingSteer(
+        sessionId: sessionId,
+        requestId: 'queued-attach-request',
+        runId: runId,
+        generation: generation,
+        text: 'queued file',
+        receivedAt: DateTime.utc(2026, 12, 17),
+        attachmentIds: ids,
+      );
+      expect(result.outcome, QueueMutationOutcome.promoted);
+      expect(result.pendingSteer!.attachmentIds, [
+        'attachment-q1',
+        'attachment-q2',
+      ]);
+    },
+  );
 }

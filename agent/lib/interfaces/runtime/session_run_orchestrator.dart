@@ -33,6 +33,7 @@ import 'session_metadata_resolver.dart';
 import 'session_creation_projector.dart';
 import 'session_command_outcome_publisher.dart';
 import 'session_compact_admission.dart';
+import 'manual_compaction_reservation.dart';
 import 'session_input_classifier.dart';
 import 'session_pending_steer_command_coordinator.dart';
 import 'session_send_now_coordinator.dart';
@@ -79,8 +80,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   final Map<String, SuspendedRun> _suspendedEvents = {};
   final Set<String> _busySessions = {};
   final Set<String> _sendNowInFlight = {};
-  final Map<String, String> _compactingSessionOwners = {};
-  Set<String> get _compactingSessions => _compactingSessionOwners.keys.toSet();
+  final Map<String, ManualCompactionReservation> _compactingSessionOwners = {};
   final Set<String> _resumingSessions = {};
   bool get _controlledRestartDraining =>
       _restartManager.controlledRestartDraining;
@@ -114,10 +114,11 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       SessionCommandOutcomePublisher(emit: _emitResponse);
   late final SessionCompactAdmission _compactAdmission =
       SessionCompactAdmission(
+        owners: _compactingSessionOwners,
         isSessionBusy: isSessionBusy,
-        isSessionCompacting: isSessionCompacting,
-        beginCompaction: _beginCompaction,
-        releaseCompaction: _releaseCompaction,
+        serializeOperation: _stopCoordinator.serializeSessionOperation,
+        drainNextQueuedEvent: _drainNextQueuedEvent,
+        executionState: () => persistedState?.executionState,
       );
 
   /// Optional durable store for suspended runs and queued messages. Wired by
@@ -181,10 +182,11 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       busySessions: _busySessions,
       suspendedEvents: _suspendedEvents,
       getPersistedState: () => persistedState,
-      listRecoverableSuspensions:
-          _startupRecovery.listRecoverableSuspensions,
+      listRecoverableSuspensions: _startupRecovery.listRecoverableSuspensions,
       emitResponse: _emitResponse,
       drainNextQueuedEvent: _drainNextQueuedEvent,
+      manualOwners: _compactingSessionOwners,
+      settleManualOwner: (owner) => _compactAdmission.settleOwner(owner),
       runStopCleanupTimeout: runStopCleanupTimeout,
       logger: _logger,
     );
@@ -225,6 +227,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       getPersistedState: () => persistedState,
       outcomePublisher: _outcomePublisher,
       isSessionBusy: isSessionBusy,
+      isSessionCompacting: isSessionCompacting,
       drainNextQueuedEvent: _drainNextQueuedEvent,
       busySessions: _busySessions,
       recordUserMessageAccepted: (sessionId, receivedAt) =>
@@ -354,7 +357,7 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       _busySessions.isNotEmpty ||
       _sendNowInFlight.isNotEmpty ||
       _suspendedEvents.isNotEmpty ||
-      _compactingSessions.isNotEmpty ||
+      _compactingSessionOwners.isNotEmpty ||
       _resumingSessions.isNotEmpty ||
       _queueCoordinator.sessionIds.isNotEmpty ||
       _turnExecutor.activeSessionIds.isNotEmpty;
@@ -364,7 +367,11 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
 
   @visibleForTesting
   void debugEnterCompactionBarrier(String sessionId) {
-    _compactingSessionOwners[sessionId] = 'barrier';
+    _compactingSessionOwners[sessionId] = ManualCompactionReservation(
+      sessionId: sessionId,
+      compactionId: 'debug-barrier',
+      requestId: 'debug-barrier',
+    );
   }
 
   @visibleForTesting
@@ -674,21 +681,6 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
     _responseController.add(response);
   }
 
-  void _beginCompaction(String sessionId, String compactionId) {
-    _compactingSessionOwners[sessionId] = compactionId;
-  }
-
-  /// Releases the compaction barrier for one admitted compaction only.
-  ///
-  /// A later compaction that already claimed the barrier keeps it, so draining
-  /// queued work never races a newer owner.
-  void _releaseCompaction(String sessionId, String compactionId) {
-    if (_compactingSessionOwners[sessionId] == compactionId) {
-      _compactingSessionOwners.remove(sessionId);
-      _drainNextQueuedEvent(sessionId);
-    }
-  }
-
   /// Plan 53d — manual `/compact` admission when the session is idle.
   ///
   /// [SessionCompactAdmission] owns the admission ordering and the typed
@@ -727,7 +719,9 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
       return;
     }
 
-    if (!await _turnExecutor.retryPendingFailedTurnCloseBeforeAdmission(event)) {
+    if (!await _turnExecutor.retryPendingFailedTurnCloseBeforeAdmission(
+      event,
+    )) {
       return;
     }
 
@@ -1123,8 +1117,10 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   }
 
   bool _canDrainQueue(String sessionId) =>
-      !_controlledRestartDraining && !_responseController.isClosed &&
-      !isSessionBusy(sessionId) && !isSessionCompacting(sessionId);
+      !_controlledRestartDraining &&
+      !_responseController.isClosed &&
+      !isSessionBusy(sessionId) &&
+      !isSessionCompacting(sessionId);
 
   void _drainNextQueuedEvent(String sessionId, {int attempt = 0}) {
     if (!_canDrainQueue(sessionId)) return;
@@ -1220,7 +1216,6 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
   void markRestoreFailureAsBlocked({Object? error}) {
     _startupRecovery.markRestoreFailureAsBlocked(error: error);
   }
-
 
   Future<void> _runRestoredTurn({
     required GatewayEvent event,

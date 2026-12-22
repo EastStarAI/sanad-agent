@@ -127,6 +127,9 @@ The owner decided and locked the following; do not re-litigate them.
    619b1s owns exact wait attribution for Send now, 619c proves the existing
    Client banner and actions with no new state, and 619d runs it live. No task
    weight changes; none reaches 8.
+10. **Split after the G2 critic (coordinator, 2026-12-22).** 619b1's share of
+   decision 9 is its own task, 619b1w, because it is its own write-and-review
+   cycle. 619b1 keeps the owner, the snapshot and Stop.
 
 ## 4. Shared lifecycle rule (summary)
 
@@ -187,6 +190,7 @@ lines and rationale, and its final gate archives its own file.
 |---|---|---|
 | [619a](tasks/619a-engine-cancelled-terminal-wire-scope-and-migration.md) | Engine and database: cancelled terminal, legacy wire projection + parity, Stop fence, scope through every path, CHECK rebuild | none |
 | [619b1](tasks/619b1-session-reservation-stop-queue-and-snapshot.md) | Session: reservation-only chain, stable owner identity, shared post-commit release/cancel seam, Stop, queue capture, snapshot authority | 619a, #63, #212 |
+| [619b1w](tasks/619b1w-manual-compaction-wait-banner.md) | Session: provider-wait banner of a manual compaction, Stop and Change provider on its exact owner | 619b1 |
 | [619b1s](tasks/619b1s-session-send-now-and-durable-handoff.md) | Session: three-case Send now admission, interruption and durable promotion, manual click and passive handoff | 619b1 |
 | [619b1p](tasks/619b1p-runner-continuation.md) | Runner: promoted-batch marker, first-step continuation, no compaction bounce, hard overflow, in-turn no-click delivery | 619b1s |
 | [619b1r](tasks/619b1r-crash-sweep-and-controlled-drain.md) | Restart: stale snapshot repair, pending-row reconciliation, controlled drain and Stop-all accounting | 619b1s |
@@ -195,7 +199,7 @@ lines and rationale, and its final gate archives its own file.
 | [619d](tasks/619d-documentation-qa-and-live-acceptance.md) | QA runbook, full delivery gate, Send now live acceptance matrix with both skew directions, Test Home before landing | 619a–619c |
 
 **Start order:** 619a now. 619b1 after 619a and after #63/#212 are in `main`.
-619b1s after 619b1; 619b1p after 619b1s. 619b2 can run beside 619b1s and
+619b1s after 619b1; 619b1w after 619b1, before 619d; 619b1p after 619b1s. 619b2 can run beside 619b1s and
 619b1p; 619b1r runs its restart evidence with the 619b1s changes, beside
 619b1p. 619c may run beside the session tasks once 619a's wire projection is on
 the plan branch. 619d last, before the plan lands; its weight is re-estimated
