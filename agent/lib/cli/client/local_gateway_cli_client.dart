@@ -578,26 +578,6 @@ class LocalGatewayCliClient
     }
   }
 
-  /// Reads the daemon's authoritative runtime projection for [sessionId].
-  Future<_CliSessionRuntimeState> _readSessionRuntimeState(
-    String sessionId,
-  ) async {
-    final history = await getSessionHistory(
-      sessionId: sessionId,
-      timeout: requestTimeout,
-    );
-    _throwIfError(history);
-    final payload = history['payload'] is Map
-        ? Map<String, dynamic>.from(history['payload'] as Map)
-        : history;
-    final inFlight = payload['in_flight'] is Map
-        ? Map<String, dynamic>.from(payload['in_flight'] as Map)
-        : null;
-    return _CliSessionRuntimeState(
-      isIdle: inFlight == null && payload['pending_permission_request'] == null,
-    );
-  }
-
   /// Responds to an interactive tool permission or clarification request.
   @override
   Future<void> respondPermission({
@@ -1176,13 +1156,4 @@ class LocalGatewayCliClient
     }
     return future;
   }
-}
-
-/// The daemon's authoritative runtime projection for one session.
-class _CliSessionRuntimeState {
-  const _CliSessionRuntimeState({required this.isIdle});
-
-  /// True when the session has no in-flight execution and no pending
-  /// intervention request.
-  final bool isIdle;
 }
