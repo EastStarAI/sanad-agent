@@ -37,7 +37,7 @@ reopen_client() {
 cleanup() {
   local status=$?
   reopen_client
-  [ -z "$WORK" ] || { git -C "$ROOT" worktree remove --force "$WORK/src" 2>/dev/null; rm -rf "$WORK"; }
+  [ -z "$WORK" ] || { git -C "$ROOT" worktree remove --force "$WORK/src" 2>/dev/null || true; rm -rf "$WORK"; }
   return "$status"
 }
 trap cleanup EXIT
@@ -64,11 +64,16 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$CMD" ] || { usage; exit 2; }
 
+[[ -n "$HOME_DIR" && "$HOME_DIR" == /* && "$HOME_DIR" != / && "$HOME_DIR" != */../* && "$HOME_DIR" != */.. ]] ||
+  die "Home must be an absolute path without '..'."
+if ! [[ "$PORT" =~ ^[0-9]{1,5}$ ]] || (( 10#$PORT < 1 || 10#$PORT > 65535 )); then die "Port must be 1-65535."; fi
+export SANAD_HOME="$HOME_DIR"
 BUILDS="$HOME_DIR/local-build"
 SANAD_BIN="$HOME_DIR/bin/sanad"
 APP="$APP_DIR/Sanad.app"
 BASE="http://127.0.0.1:$PORT"
-SHA="${COMMIT:-$(git -C "$ROOT" rev-parse HEAD)}"
+SHA="$(git -C "$ROOT" rev-parse --verify "${COMMIT:-HEAD}^{commit}" 2>/dev/null)" ||
+  die "No commit at ${COMMIT:-HEAD}."
 VERSION="$(git -C "$ROOT" show "$SHA:agent/pubspec.yaml" 2>/dev/null |
   sed -n 's/^version: \([^+]*\).*/\1/p' || true)"
 [ -n "$VERSION" ] || die "No Agent version at $SHA; check --commit."
@@ -84,7 +89,7 @@ check_team() {
   local team
   [ "$DRY_RUN" = 1 ] && return 0
   team="$(sed -n 's/.*(\([A-Z0-9]*\))$/\1/p' <<< "$IDENTITY")"
-  [ -z "$team" ] && return 0
+  [ -n "$team" ] || die "The signing identity does not name a team: $IDENTITY."
   [ "$(codesign -dv --verbose=2 "$1" 2>&1 | sed -n 's/^TeamIdentifier=//p')" = "$team" ] ||
     die "The signed team of $1 is not $team."
 }
@@ -100,6 +105,7 @@ installed_field() { "$SANAD_BIN" version 2>/dev/null | sed -n "s/^$1: //p" || tr
 # read from the installed binary. An Agent of another version fails the wait.
 wait_served() {
   local want="$1" commit="${2:-}" i
+  [ -n "$want" ] || return 1
   if [ "$DRY_RUN" = 1 ]; then
     echo "+ wait until /health reports $want and $SANAD_BIN reports ${commit:-any commit}"
     return 0
@@ -246,7 +252,7 @@ build() {
   run codesign --force --options runtime "$TIMESTAMP" --identifier com.eaststarai.sanad.agent \
     --entitlements "$WORK/src/.github/release/macos_agent.entitlements" --sign "$IDENTITY" "$OUT/sanad"
   check_team "$OUT/sanad"
-  run_in "$WORK/src/client" env SANAD_SIGNING_IDENTITY="$IDENTITY" release/macos/build_macos_dmg.sh
+  run_in "$WORK/src/client" env MACOS_SIGNING_IDENTITY="$IDENTITY" release/macos/build_macos_dmg.sh
   app_path="$WORK/src/client/build/macos/Build/Products/Release/Sanad.app"
   run /usr/libexec/PlistBuddy -c 'Set :SUEnableAutomaticChecks false' "$app_path/Contents/Info.plist"
   run /usr/libexec/PlistBuddy -c 'Set :SUAutomaticallyUpdate false' "$app_path/Contents/Info.plist"
