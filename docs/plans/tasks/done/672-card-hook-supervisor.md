@@ -1,6 +1,6 @@
 ---
 title: "Supervisor card hook: task cards, role, attempt-start hook, running cards"
-status: active
+status: done
 current_gate: G5
 remaining: "none"
 base_branch: main
@@ -54,7 +54,7 @@ named here.
 
 ### G0 - Task record
 
-- [x] Confirm `178-card-hook-supervisor.md` is free with `ruby scripts/ci/check_plan_numbers.rb`.
+- [x] Confirm `672-card-hook-supervisor.md` is free with `ruby scripts/ci/check_plan_numbers.rb`.
 - [x] Write and commit this task file.
 
 ### G1 - Spec fields
@@ -113,5 +113,8 @@ named here.
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---|---|---|---|
+| writer | subq-savant-1.4-free | 24.1 | 13.5 | rework round | first attempt |
+| writer | deepseek-v4.1-flash | 7.9 | 0 | - | rework; the old CLI build switched the route |
+| reviewer | deepseek-v4.1-flash | 18.8 | 0 | - | 11.2 REQUEST-CHANGES, 7.6 APPROVE |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 2h vs 51m; lines 420 vs 1347 (tests, docs and bundled skills included); weight 5 vs 5; review rounds 2
