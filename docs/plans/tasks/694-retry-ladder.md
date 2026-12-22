@@ -1,0 +1,120 @@
+---
+title: "Card 237 — Automatic retry ladder for temporary provider failures"
+description: "Retry temporary provider failures automatically at most five times after 15/30/60/60/60 seconds with no jitter, cap model-unavailable at one retry, keep the spent retries across a restart, and let a normal new message replace a waiting retry through the existing replacement coordinator."
+base_branch: main
+merge_into: main
+size: M
+weight: 5
+estimate_lines: 140
+estimate_time: "3h"
+estimate_rationale: "M by one pure policy plus coordinator and admission wiring; weight 5 because a restart or a racing send/timer/Stop can replay or double-spend a retry."
+---
+
+# Card 237 — Automatic retry ladder for temporary provider failures
+
+## Goal
+
+A temporary provider failure retries by itself at most five times, after
+15, 30, 60, 60 and 60 seconds, with no jitter; a model that is unavailable
+gets one automatic retry and then stops with the existing buttons. The
+published attempt count equals the number of automatic retries the provider
+really received, a restart keeps the countdown and the spent retries, and a
+normal new message during the countdown replaces the waiting request through
+the existing replacement coordinator.
+
+## Locked decisions
+
+1. Temporary failures (`overloaded`, `providerUnavailable`, `timeout`,
+   `networkError`) retry at most 5 times after 15/30/60/60/60 seconds. No
+   jitter. Rate limits and usage windows keep their own waits. Permanent
+   failures never retry.
+2. A model that is unavailable (`modelNotFound`) gets one automatic retry,
+   then stops with the existing buttons. The current classification already
+   tells it apart from a provider outage: `modelNotFound` is its own reason,
+   matched from model-not-found bodies on any status (including 400/404),
+   while a provider outage classifies as `providerUnavailable`/`overloaded`
+   from a 5xx or a transient structured envelope. No new reason code is
+   needed.
+3. The card number equals the number of automatic retries the provider really
+   received. The first request is not a retry: 5 retries are 6 requests, and
+   the card counts 1 of 5 through 5 of 5 (the retry being waited for is the
+   number shown while waiting; the final failure shows 5 of 5).
+4. A normal `auto` message during the countdown cancels the wait and the
+   active turn and starts at once as a new request, exactly as task 674 does
+   for a stopped conversation. An explicit `queue` message still queues.
+   Usage-window waits are excluded. The existing replacement coordinator is
+   extended; there is no second path.
+5. After a restart the countdown keeps its original time and the spent
+   retries; the bound never starts again.
+6. Reuse `session_runtime_notices` (`resume_at`, `retry_attempt`,
+   `retry_budget`) and the park/wake transition of task 212. No new column,
+   no second wait path, no new coordinator, no Client change.
+7. Retry stays shown on every stopped failure, and is hidden while a retry is
+   scheduled.
+
+## Gates
+
+### G0 — Task file
+
+- [ ] Write this task file and commit it before any code.
+
+### G1 — Ladder policy and counts
+
+- [ ] Red first: delays and the 5-retry limit, no jitter, permanent failure,
+      model-unavailable one retry, and the attempt count matching the retries
+      received.
+- [ ] Add the pure ladder policy and wire it into the existing recovery
+      coordinator budgets, delays and wait.
+
+### G2 — Restart continuation
+
+- [ ] Red first: a restored waiting notice keeps its `resume_at`, counters and
+      remaining bound; the next failure continues the bound instead of
+      restarting it.
+- [ ] Carry the counters through the resume transition and seed the retry
+      loop from the active notice.
+
+### G3 — New message during the countdown
+
+- [ ] Red first: a normal new message during the countdown replaces the
+      waiting request and starts at once; explicit queue stays queued; a
+      usage-window wait is not replaced; a late timer does not admit twice.
+- [ ] Extend the existing replacement coordinator and its admission call;
+      reuse the stop interruption and send-now finalization owners.
+
+### G4 — Documentation, verification and delivery
+
+- [ ] Update `docs/technical/agent_runtime.md` and `docs/llms.txt`.
+- [ ] Focused test files, `agent/test/guards` and `fvm dart analyze` with
+      durations.
+- [ ] Merge the latest local `main`, rerun the focused files, move this file
+      to `docs/plans/tasks/done/` and commit.
+
+## Acceptance criteria
+
+- [ ] A temporary failure retries at 15/30/60/60/60 and stops after the fifth
+      retry; a permanent failure schedules nothing.
+- [ ] A model-unavailable failure retries once and then parks with the
+      existing Change provider buttons.
+- [ ] The published `retry_attempt`/`retry_budget` count retries received,
+      never the initial request.
+- [ ] A restart during a countdown keeps the deadline and the spent retries.
+- [ ] A normal new message during the countdown starts immediately; explicit
+      queue and usage-window waits keep waiting; a late timer never admits a
+      second turn.
+
+## Definition of Done
+
+- [ ] `fvm dart analyze` clean in `agent/`.
+- [ ] Focused suites and guards green; no allowlist increase.
+- [ ] Documentation updated; no secrets, absolute paths or attribution lines.
+- [ ] Commit author `Sanad Agent <sanad-agent@eaststarai.com>`; local commits
+      only, no remote push.
+- [ ] Task file moved to `docs/plans/tasks/done/`.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---|---|---|---|
+
+Estimate vs actual: time -; lines -; weight -; review rounds -
