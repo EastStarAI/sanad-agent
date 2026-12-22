@@ -87,7 +87,7 @@ skipped. GitHub CI is unchanged.
       only its pre-existing failures.
 - [x] `docs/qa_maintenance/local_test_queue_qa.md` and the owning
       `scripts/sanad_dev/AGENTS.md` statement updated.
-- [ ] Latest local `main` merged, tests rerun, task moved to
+- [x] Latest local `main` merged, tests rerun, task moved to
       `docs/plans/tasks/done/` with its `docs/llms.txt` line, branch pushed to
       `gitlab`, `REPORT.md` written.
 
@@ -110,7 +110,7 @@ skipped. GitHub CI is unchanged.
 - [x] Documentation updated: `docs/qa_maintenance/local_test_queue_qa.md` and
       `scripts/sanad_dev/AGENTS.md`.
 - [x] No secrets, no absolute paths, no attribution lines, no tracker writes.
-- [ ] `REPORT.md` records cause, change, tests with durations, what is not
+- [x] `REPORT.md` records cause, change, tests with durations, what is not
       proven, and the loaded skills.
 
 ## Timing
