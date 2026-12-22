@@ -1,8 +1,8 @@
 ---
 title: "619b1p: Runner continuation after a promoted batch — marker consumption, no compaction bounce, hard overflow, in-turn no-click delivery"
-status: "in progress"
-current_gate: "G5"
-remaining_estimate: "15%"
+status: "completed"
+current_gate: "Done"
+remaining_estimate: "0%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
 depends_on: "619b1s"
@@ -149,29 +149,29 @@ the expected reason before implementing.
 
 ### G5 — Documentation, verification, archive
 
-- [ ] Update `docs/technical/context_compaction.md` for the marker lifetime and
+- [x] Update `docs/technical/context_compaction.md` for the marker lifetime and
       the hard-overflow stop.
-- [ ] `fvm dart analyze` in `agent/` passes (bounded output, exit status kept);
+- [x] `fvm dart analyze` in `agent/` passes (bounded output, exit status kept);
       run every focused file above through `sanad-dev test -- <file>...`.
-- [ ] Archive this file: `git mv docs/plans/tasks/619b1p-...md
+- [x] Archive this file: `git mv docs/plans/tasks/619b1p-...md
       docs/plans/tasks/done/619b1p-...md` and add its entry to `docs/llms.txt`.
-- [ ] **Commit:** `docs(619b1p): close the runner continuation and archive the task`.
+- [x] **Commit:** `docs(619b1p): close the runner continuation and archive the task`.
 
 ## Acceptance criteria
 
-- [ ] A marked promoted batch runs its first ordinary step with no preflight or overflow summary, including retries, and ordinary later turns compact normally.
-- [ ] Hard overflow ends the promoted attempt with the existing context-overflow surface, keeps the boundary and promoted content, and makes no claim that a model answered.
-- [ ] A no-click steer appears once in the first ordinary payload, never in the summary, and the projection is rebuilt before the retry.
-- [ ] No extra model request, fake tool row or new wire/DB field is created.
-- [ ] A late cancelled response never dispatches for the old run.
+- [x] A marked promoted batch runs its first ordinary step with no preflight or overflow summary, including retries, and ordinary later turns compact normally.
+- [x] Hard overflow ends the promoted attempt with the existing context-overflow surface, keeps the boundary and promoted content, and makes no claim that a model answered.
+- [x] A no-click steer appears once in the first ordinary payload, never in the summary, and the projection is rebuilt before the retry.
+- [x] No extra model request, fake tool row or new wire/DB field is created.
+- [x] A late cancelled response never dispatches for the old run.
 
 ## Definition of Done
 
-- [ ] Analyzer and the focused tests named above pass; the owning guard suite passes.
-- [ ] Owning documentation updated; no `AGENTS.md` change unless a durable law changed.
-- [ ] Size ratchet passes; no unrelated change.
-- [ ] Committed on the task branch, merged into the plan branch after review; no runtime restarted or switched (live acceptance is 619d).
-- [ ] This file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
+- [x] Analyzer and the focused tests named above pass; the owning guard suite passes.
+- [x] Owning documentation updated; no `AGENTS.md` change unless a durable law changed.
+- [x] Size ratchet passes; no unrelated change.
+- [x] Committed on the task branch, merged into the plan branch after review; no runtime restarted or switched (live acceptance is 619d).
+- [x] This file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
 
 ## Timing
 
