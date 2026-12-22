@@ -66,16 +66,15 @@ typedef PersistedSuspendedDecisionResumer =
     });
 
 class SessionRunOrchestrator implements SessionQueueProviderOverride {
-  // Restart and stop timeouts are owned by the restart checkpoint manager and
-  // the stop coordinator; these aliases keep the orchestrator's public names.
+  // Restart timeouts are owned by the restart checkpoint manager; the stop
+  // cleanup timeout is owned by SessionStopCoordinator (a test may shorten it).
   static const controlledRestartCheckpointTimeout =
       SessionRestartCheckpointManager.controlledRestartCheckpointTimeout;
   static const providerRestartCancellationTimeout =
       SessionRestartCheckpointManager.providerRestartCancellationTimeout;
-  static const runStopCleanupTimeout =
-      SessionStopCoordinator.defaultRunStopCleanupTimeout;
   static const controlledRestartCheckpointPollInterval =
       SessionRestartCheckpointManager.controlledRestartCheckpointPollInterval;
+  final Duration runStopCleanupTimeout;
   final _logger = Logger('SessionRunOrchestrator');
 
   final Map<String, SuspendedRun> _suspendedEvents = {};
@@ -134,6 +133,8 @@ class SessionRunOrchestrator implements SessionQueueProviderOverride {
 
   SessionRunOrchestrator({
     PersistedSuspendedDecisionResumer? resumePersistedSuspendedDecision,
+    this.runStopCleanupTimeout =
+        SessionStopCoordinator.defaultRunStopCleanupTimeout,
   }) : _resumePersistedSuspendedDecision = resumePersistedSuspendedDecision {
     _queueCoordinator = SessionQueueCoordinator(
       getPersistedState: () => persistedState,

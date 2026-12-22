@@ -143,9 +143,10 @@ class SessionQueueCoordinator {
     final nextRun = queue.first;
     final trace = startQueuedRunTrace(nextRun.event, nextRun.trace);
     final claimWatch = trace?.begin();
+    final store = _getPersistedState();
     SessionWorkItem? claimed;
     try {
-      claimed = _getPersistedState()?.claimNextQueuedWorkItem(
+      claimed = store?.claimNextQueuedWorkItem(
         sessionId,
         toState: nextRun.isResume
             ? SessionWorkState.resuming
@@ -155,13 +156,16 @@ class SessionQueueCoordinator {
     } catch (_) {
       return null;
     }
-    if (claimed == null) return null;
+    // Without a durable queue the in-memory FIFO is the only owner of the
+    // message, so it drains exactly as before the durable claim existed. With
+    // one, a null claim keeps the head: it is never dequeued unclaimed.
+    if (store != null && claimed == null) return null;
     queue.removeAt(0);
     if (queue.isEmpty) {
       _pendingEvents.remove(sessionId);
     }
     recordQueuedClaimTrace(trace, claimWatch, restored: nextRun.restored);
-    return nextRun.copyWith(workItemId: claimed.workItemId, trace: trace);
+    return nextRun.copyWith(workItemId: claimed?.workItemId, trace: trace);
   }
 
   void removePendingEvents(String sessionId) {

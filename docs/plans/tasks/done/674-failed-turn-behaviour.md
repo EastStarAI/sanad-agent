@@ -373,6 +373,69 @@ to `gitlab`. Tick a gate only in the commit that closes it.
       analyzers in independent lanes, durations beside 238 in 17 s and 89 in
       61 s (recorded in G5 above).
 
+#### G6-5 - Landing job 60 reds (agent lane)
+
+- [x] `compaction_queue_integration_test.dart` `drains queued messages FIFO
+      after compaction barrier clears`: regression, no decision covers it.
+      `SessionQueueCoordinator.claimNext` returned null whenever no
+      `PersistedRuntimeStateRepository` was registered, so the drain kept the
+      head queued forever. Fixed in `session_queue_coordinator.dart`: with no
+      durable queue the in-memory FIFO drains as before; with one, a null or
+      throwing claim still keeps the head. Proof for two queued messages:
+      `drains two queued messages FIFO after compaction barrier clears` (the
+      second runs when the first turn closes).
+- [x] `sanad_bridge_provider_test.dart` `Gate B: get_session_history returns
+      a persisted waiting notice when it is not active in-memory`: locked
+      decision D3. A waiting notice already owns its next automatic attempt,
+      so the persisted projection now offers no manual Retry, like live and
+      hydrated notices. Test updated to expect Stop and Change provider.
+- [x] `sanad_bridge_provider_test.dart` `new message during waiting resumes
+      suspended work first then executes queued message on the new route`:
+      regression, the same `claimNext` cause. The wake resumed on the new
+      route; the message queued during the countdown was never drained. Green
+      after the claim fix, nothing lost or sent twice.
+- [x] `usage_window_lifecycle_test.dart` `a valid reset after streaming
+      starts is persisted terminal with no wake`: locked decision D2. A
+      terminal failure is parked with no deadline and no wait metadata, so
+      `resumeAt` and `waitKind` are null in memory and in the row. Test
+      updated.
+- [x] `interfaces_test.dart` `stop A preserves message B received while
+      subscription cancellation waits`: regression, no decision covers it.
+      A Send admitted after the stop chain released (the stop ack can finish
+      on its cleanup deadline while the subscription cancellation is still
+      pending) drained and started message B. Fixed by tracking that pending
+      cancellation on the run (`run_stream_cancellation.dart`), keeping the
+      session owned while it cancels, and draining when it settles
+      (`session_stop_coordinator.dart`); the handoff decision moved into the
+      admission result so the orchestrator did not grow.
+- [x] Every agent test file run once before delivery (whole `agent/test`
+      lane): 5625 tests in 6 m 34 s at concurrency 2; agent analyzer 8 s.
+      Both green.
+
+#### G6-6 - Bounded Stop owns "still cancelling" (REVIEW-7)
+
+- [x] Coordinator decision: the bounded Stop is the only owner of "still
+      cancelling". A Send that arrives during a Stop waits on the shared
+      chain, is accepted when that Stop releases it (at settlement or at the
+      existing cleanup deadline), and then starts once.
+- [x] Removed the rejected pending-cancellation tracking
+      (`RunStreamCancellation`, the stop-coordinator map and the admission
+      gate); the executor cancels its subscription plainly again. `claimNext`
+      keeps its durable-head rule.
+- [x] `interfaces_test.dart` `stop A preserves message B received while
+      subscription cancellation waits`: the Send is no longer awaited before
+      the cancellation is released; the test proves B is neither admitted nor
+      started while the Stop owns the chain, then releases and awaits both.
+- [x] Added `a never-settling cancellation still hands off B at the bounded
+      stop deadline`: with a 50 ms stop cleanup timeout (the orchestrator now
+      takes the owner's default as an injectable value), B starts exactly once
+      after the deadline and a late settlement starts nothing.
+- [x] Verification: affected files 180 tests in 91 s wall (runner 37.3 s, 49 s
+      queue wait) with the analyzer in parallel (36 s, clean); whole agent lane
+      5626 tests in 16 m 5 s at concurrency 2 (19 m 28 s wall including 200 s
+      queue wait); net production +13/-8 against `20d41646` excluding main's
+      generated skills file.
+
 ## Live-run defects (card 63 writer round)
 
 The live run on `fix/63-failed-turn-behaviour` found three defects. Each is
@@ -525,18 +588,14 @@ branch test file copied in, never a stash.
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
-| study [run 1] | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 20.9 | 0.0 | - | route terminal-only |
-| critic [run 1] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 2.6 | 0.0 | - | route terminal-only |
-| writer [run 1] | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 198.4 | 15.9 | rework round | 3 attempts; rework round 15.9m |
-| reviewer r1 [run 1] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 5.9 | 0.0 | - | route terminal-only |
-| reviewer r2 [run 1] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 4.4 | 59.9 | rework round | route terminal-only |
-| reviewer r3 [run 1] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 14.1 | 39.2 | rework round | route changed from gpt-6.2-sol |
-| critic | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 4.2 | 0.0 | - | route terminal-only |
-| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 81.6 | 66.7 | rework round | 3 attempts; route terminal-only; rework round 66.7m |
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 208.0 | 95.8 | rework round | 5 attempts; route terminal-only; rework round 95.8m |
 | reviewer r1 [review-63-final] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 6.7 | 0.0 | - | route terminal-only |
 | reviewer r2 [review-63-final] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 6.9 | 90.6 | rework round | route terminal-only |
 | reviewer r3 [review-63-final] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 6.7 | 5.5 | rework round | route terminal-only |
 | reviewer r4 [review-63-final] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 5.6 | 0.3 | rework round | route terminal-only |
-| live | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 56.6 | 53.9 | rework round | 2 attempts; route terminal-only |
+| reviewer r5 [review-63-final] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 3.6 | 108.0 | seat wait, rework round | route changed from 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash to a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol; route terminal-only; seat wait 8.7m; rework round 99.3m |
+| reviewer r6 [review-63-final] | a51b285d-c36d-403f-b7f1-9b8acdbd420f (terminal) | 6.1 | 33.2 | provider limit or slowness, rework round | route terminal-only; provider limit or slowness 1.7m; rework round 31.6m |
+| reviewer r7 [review-63-final] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 2.1 | 0.1 | rework round | route changed from a51b285d-c36d-403f-b7f1-9b8acdbd420f to 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash; route terminal-only |
+| test queue | - | 1.5 | 0.0 | test-queue wait | job #60 (matched by branch) |
 
-Estimate vs actual: time 300m vs 424.1m wall (two supervisor runs: 258.2m + 165.9m); lines 320 vs 4935; weight 5 vs -; review rounds 7
+Estimate vs actual: time 300m vs 314.2m wall; lines 320 vs 5219; weight 5 vs -; review rounds 7
