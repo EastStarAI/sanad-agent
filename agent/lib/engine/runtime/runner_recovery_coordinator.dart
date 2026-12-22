@@ -11,7 +11,6 @@ import '../../core/di.dart';
 import '../../core/models/llm_provider_state.dart';
 import '../../core/models/message.dart';
 import '../../core/provider_runtime/route_capability_resolver.dart';
-import '../../core/provider_runtime/recovery_notice_copy.dart';
 import '../../core/provider_runtime/runtime_failure_reason.dart';
 import '../../core/provider_runtime/runtime_notice.dart';
 import '../../core/provider_runtime/runtime_recovery_exception.dart';
@@ -806,60 +805,34 @@ class RunnerRecoveryCoordinator {
       return true;
     }
 
-    final budgetExhaustedWaiting =
-        exhaustedAutomaticRetries &&
-        reason.decision().noticeStatus == RuntimeNoticeStatus.waiting;
-    // A deadline is published only when it is a trusted provider reset. A
-    // fallback cadence never masquerades as one, and an exhausted waiting
-    // budget keeps the trusted deadline it was given.
-    final Duration? terminalRetryAfter =
-        trustedRetryAfter ??
-        (usageWindowEnvelope || budgetExhaustedWaiting ? null : retryAfter);
     final displayName = recovery.providerDisplayName(providerInstanceId);
     final retryNote = automaticRetryNote(
       attempt: attempt,
       budget: budget,
       streamStarted: streamStarted,
     );
-    if (usageWindowEnvelope) {
-      // Issue 442 keeps the closed usage-window path visible as a truthful
-      // recovery notice: an untrusted reset is an honest blocked billing wall,
-      // while a validated reset that reached this terminal path publishes its
-      // absolute deadline without promising an automatic retry. Ordinary
-      // provider failures close the turn as a durable failed_turn instead.
-      recovery.reportFailure(
-        sessionId: host.sessionId,
-        reason: reason,
-        providerInstanceId: providerInstanceId,
-        requestId: host.turnRoute.turnRequestId,
-        retryAfter: terminalRetryAfter,
-        resumeAt: canonicalDueAt,
-        waitKind: waitKind,
-        message:
-            '${buildNoticeMessage(reason, providerBody, displayName, usageWindowEnvelope: usageWindowEnvelope)}'
-            '$retryNote',
-        // No safe retry is scheduled on this path: a validated reset deadline
-        // that reached it is terminal, never a promised automatic retry.
-        forceBlocked: budgetExhaustedWaiting || canonicalDueAt != null,
-        runId: host.authoritativeRunId,
-        // The terminal notice names the budget the run already spent, so a
-        // reader sees an exhausted retry instead of guessing from prose.
-        retryAttempt: budget > 0 && !streamStarted ? attempt : null,
-        retryBudget: budget > 0 && !streamStarted ? budget : null,
-      );
-      throw RuntimeRecoveryRequired(host.sessionId, reason);
-    }
-    _throwTurnFailed(
-      recovery: recovery,
-      providerInstanceId: providerInstanceId,
-      modelId: modelId,
+    // A terminal provider failure owns no automatic attempt, so it is always
+    // parked: waiting would promise a retry that does not exist, and a deadline
+    // would make a reader (or a restart) treat it as scheduled. A fatal reason
+    // keeps its fatal status; every waiting-class reason becomes blocked.
+    recovery.reportFailure(
+      sessionId: host.sessionId,
       reason: reason,
-      title: RecoveryNoticeCopy.title(reason, displayName),
+      providerInstanceId: providerInstanceId,
+      requestId: host.turnRoute.turnRequestId,
       message:
-          '${buildNoticeMessage(reason, providerBody, displayName)}'
+          '${buildNoticeMessage(reason, providerBody, displayName, usageWindowEnvelope: usageWindowEnvelope)}'
           '$retryNote',
-      providerMessage: providerBody,
+      forceBlocked: true,
+      runId: host.authoritativeRunId,
+      // The terminal notice names the budget the run already spent, so a
+      // reader sees an exhausted retry instead of guessing from prose. Counters
+      // are published only when the loop actually ran and gave up: a failure
+      // that was never eligible must not look like one with budget left.
+      retryAttempt: budget > 0 && !streamStarted ? attempt : null,
+      retryBudget: budget > 0 && !streamStarted ? budget : null,
     );
+    throw RuntimeRecoveryRequired(host.sessionId, reason);
   }
 
   Future<bool> debugTryOverflowCompactionRecovery({

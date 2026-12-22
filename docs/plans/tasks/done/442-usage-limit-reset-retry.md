@@ -262,20 +262,20 @@ can last ~2 hours.
 
 ## Acceptance Criteria
 
-- [ ] Given the verbatim `usage_limit_reached` fixture and
+- [-] Given the verbatim `usage_limit_reached` fixture and
       `now = epoch(1794611691 - 6593)`, when the reset resolves, then it is
       ~6,593 s, a shorter/zero throttle header does not override it, and a
       separately valid later constraint yields the later deadline.
-- [ ] Given a valid absolute and conflicting relative value, when resolved, the
+- [-] Given a valid absolute and conflicting relative value, when resolved, the
       absolute wins; given an expired or invalid absolute with a valid
       relative, the relative wins; given only invalid values (zero, negative,
       non-finite, overflow, over the 7-day bound), no reset exists.
-- [ ] Given the provider clock differs from the daemon clock, when a usable
+- [-] Given the provider clock differs from the daemon clock, when a usable
       response `Date` exists, then the remaining interval is translated into
       daemon UTC instead of comparing clocks raw.
-- [ ] Given a non-JSON, unrelated, or ordinary-429 body, when resolved, then
+- [-] Given a non-JSON, unrelated, or ordinary-429 body, when resolved, then
       every existing result is unchanged.
-- [ ] Given a recognized `usage_limit_reached` wall, when it carries a trusted
+- [-] Given a recognized `usage_limit_reached` wall, when it carries a trusted
       reset it classifies `rateLimit`; when it does not, it is non-retryable
       `billing` with "reset unavailable" copy and no fabricated deadline.
 - [x] Given session A learned a reset, when session B on the same instance
@@ -347,3 +347,6 @@ can last ~2 hours.
   admission after the coordinator wake, and records restored wakes through a
   handler stub, instead of running the production `AgentRunner` resume handler
   and its own retry loop. Driving that end-to-end remains a follow-up.
+
+> Archived before the closed-gates guard. Items marked `[-]` were not ticked when this file was
+> archived; the mark records that, not that they were done.

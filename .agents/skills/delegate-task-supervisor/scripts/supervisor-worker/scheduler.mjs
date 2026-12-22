@@ -59,6 +59,7 @@ export function createScheduler(ctx) {
       if (state.status === 'queued') ctx.flagQueueStall(id);
     }
     for (const id of Object.keys(ctx.manifest.tasks)) ctx.flagProgressStall(id);
+    for (const id of Object.keys(ctx.manifest.tasks)) ctx.flagProviderWait(id);
     for (const id of Object.keys(ctx.manifest.tasks)) ctx.maybeAutoRetry(id);
     ctx.reapLostWorkers();
     armMonitor();
@@ -165,6 +166,9 @@ export function createScheduler(ctx) {
     process.on('SIGTERM', shutdown);
     process.on('SIGINT', shutdown);
     ctx.persist();
+    // The initial projection: every task is queued before the first launch, so
+    // the running-card file is complete from the worker's first moment.
+    ctx.updateRunningCards();
     // The monitor starts after every handler it calls is initialized, and its
     // first tick is what evaluates retry deadlines.
     armMonitor();

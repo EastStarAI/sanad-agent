@@ -1132,32 +1132,6 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
     if (agent == null) {
       return;
     }
-    final activeSessionId = state.activeSessionId;
-    if (state.runtimeNotice != null && activeSessionId != null && activeSessionId.isNotEmpty) {
-      stagePendingRouteSelection(providerId: providerId, model: model);
-      if (thinkingMode != null) {
-        final trimmedThinkingMode = thinkingMode.trim();
-        if (trimmedThinkingMode.isEmpty) {
-          _setThinking(agent.id, null);
-          unawaited(preferencesRepository.clearLastThinkingMode(agent.id));
-        } else {
-          _setThinking(agent.id, trimmedThinkingMode);
-          unawaited(preferencesRepository.setLastThinkingMode(agent.id, trimmedThinkingMode));
-        }
-        sessionCubit.applyThinkingMode(
-          activeSessionId,
-          trimmedThinkingMode.isEmpty ? null : trimmedThinkingMode,
-        );
-      }
-      emit(
-        state.copyWith(
-          activeSessionId: activeSessionId,
-          nextMessageThinkingMode: _nextMessageThinkingByAgentId[agent.id],
-          error: null,
-        ),
-      );
-      return;
-    }
 
     final trimmedModel = model?.trim();
     final trimmedThinkingMode = thinkingMode?.trim();

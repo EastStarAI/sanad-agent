@@ -317,6 +317,40 @@ class SessionStopCoordinator {
     return getIt<SessionManager>().getMessages(sessionId);
   }
 
+  /// Prepares (does not commit) the cancelled tool terminals of one durable
+  /// owner. Pure: no memory or durable write.
+  ///
+  /// Shared by the interruption above and the parked-owner settlement so both
+  /// commit the same paired call/result rows.
+  PreparedToolTerminals prepareOwnerToolTerminals(
+    String sessionId,
+    SessionWorkItem owner, {
+    List<Message> history = const [],
+    String? modelStepId,
+    String? cleanupOutcome,
+  }) {
+    final metadata = owner.continuationMetadata;
+    final runId = metadata['owner_run_id']?.toString();
+    final generation = switch (metadata['owner_generation']) {
+      int() => metadata['owner_generation'] as int,
+      _ => int.tryParse('${metadata['owner_generation'] ?? ''}'),
+    };
+    if (runId == null || runId.isEmpty || generation == null) {
+      return const PreparedToolTerminals();
+    }
+    return ToolTerminalizationService(repository: persistedState)
+        .prepareExecutingTools(
+          sessionId: sessionId,
+          history: history,
+          durableHistory: _durableHistory(sessionId),
+          workItemId: owner.workItemId,
+          runId: runId,
+          generation: generation,
+          modelStepId: modelStepId,
+          cleanupOutcome: cleanupOutcome,
+        );
+  }
+
   Future<void> _awaitRunStop(
     String sessionId,
     Future<void> stopFuture,

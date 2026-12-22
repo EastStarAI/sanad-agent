@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import { execFileSync, spawn } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, watch, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
-import test, { beforeEach } from 'node:test';
+import test, { beforeEach, mock } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
 // The only sanctioned way for a test to signal a process, plus the ownership-
@@ -98,6 +99,7 @@ const FIXTURE_PREFIXES = [
   'delegate-progress-resume-test-',
   'delegate-progress-signal-test-',
   'delegate-progress-stall-test-',
+  'delegate-provider-wait-run-test-',
   'delegate-queue-report-test-',
   'delegate-queued-stall-test-',
   'delegate-remote-exit-test-',
@@ -1523,13 +1525,13 @@ test('sanad home validation fails closed on relative, missing, or duplicate decl
     args: ['run', '--brief-file', brief, '--workspace', 'ws-valid', '--execution-root', worktree, '--out-dir', outDir, `--home=${worktree}`, '--events'],
   }), /declare the custom Home via task.home/);
 
-  // 4. home is valid only for sanad tasks.
+  // 4. home is valid only for sanad tasks and the relay implementers.
   assert.match(validate({
-    implementer: 'opencode',
+    implementer: 'antigravity',
     home: worktree,
     command: process.execPath,
     args: ['-e', 'process.exit(0)'],
-  }), /home is only valid for sanad tasks/);
+  }), /home is only valid for sanad and relay tasks/);
 
   // 5. The fvm source-development form accepts an explicit custom Home too,
   //    with the same injection guarantees (no standalone fallback path).
@@ -2936,6 +2938,23 @@ function writeSanadMock(root) {
       setTimeout(() => emit({type: 'tool_use', part: {type: 'tool', tool: 'edit', state: {status: 'completed', input: {filePath: 'c'}}}}), progressAgain);
     }
 
+    // A turn the daemon is retrying on its own: the event shape a rate limit or
+    // a usage window produces, with an optional stated retry-after.
+    const retryingCause = process.env.MOCK_RETRYING_CAUSE;
+    if (retryingCause) {
+      setTimeout(() => emit({
+        type: 'retrying',
+        data: {
+          status: 'retrying',
+          code: retryingCause,
+          cause: retryingCause,
+          retry_attempt: 1,
+          retry_budget: 3,
+          ...(process.env.MOCK_RETRYING_AFTER ? {retry_after_ms: Number(process.env.MOCK_RETRYING_AFTER)} : {}),
+        },
+      }), Number(process.env.MOCK_RETRYING_AT || 20));
+    }
+
     // A brief whose whole content is a number is a compressed-time duration for
     // this task, so one run can hold tasks with different lengths.
     const runMs = /^\\d+$/.test(briefText) ? Number(briefText) : Number(process.env.MOCK_RUN_MS || 400);
@@ -3236,6 +3255,86 @@ test('progress_stall is journaled once per stall and progress_resumed clears it'
   // The run's supervisor is not the task: it stays alive after the last task
   // settles. Closing it here is what keeps one started supervisor from outliving
   // this test and loading every test that runs after it.
+  runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env);
+});
+
+test('a long provider wait is journaled once and wakes the watcher', async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-provider-wait-run-test-')));
+  const runDir = join(root, 'run');
+  const clockPath = join(root, 'clock');
+  const holdPath = join(root, 'hold');
+  writeTestClock(clockPath, Date.now());
+  const env = {
+    ...process.env,
+    MOCK_LOG: join(root, 'mock.log'),
+    // The daemon retries on its own and stays parked: the shape of a usage
+    // window, which publishes no further output while it waits.
+    MOCK_RETRYING_CAUSE: 'rate_limit',
+    MOCK_HOLD_FILE: holdPath,
+    SANAD_SUPERVISOR_TEST_CLOCK_FILE: clockPath,
+  };
+  writeBrief(root, 'brief.md', 'brief');
+  const waiter = sanadTask(root, 'waiter');
+  waiter.args = [...waiter.args, '--provider', 'inst-wait', '--model', 'model-wait'];
+  const specPath = writeSpec(root, [waiter]);
+  runNode(SUPERVISOR, [
+    'start', '--spec', specPath, '--run-dir', runDir, '--max-concurrency', '1',
+    '--progress-stall-ms', '400', '--verify-ms', '0',
+  ], env);
+
+  const entered = await waitForDurableJournalEvent(runDir, {
+    taskId: 'waiter',
+    afterSeq: 0,
+    fixtureBudgetMs: 2_000,
+    timeoutMs: 10_000,
+    predicate: (event) => event.to === 'retrying',
+  });
+  assert.equal(
+    readJournal(runDir).some((event) => event.kind === 'provider_wait'),
+    false,
+    'a wait that just started is not reported',
+  );
+
+  // The fixture clock is the only thing that moves: a real three-minute wait
+  // would never fit a test, and the worker reads this same seam in production.
+  writeTestClock(clockPath, Date.now() + 181_000);
+  const reported = await waitForDurableJournalEvent(runDir, {
+    taskId: 'waiter',
+    afterSeq: entered.event.seq,
+    fixtureBudgetMs: 2_000,
+    timeoutMs: 10_000,
+    predicate: (event) => event.kind === 'provider_wait',
+  });
+  assert.equal(reported.event.provider, 'inst-wait');
+  assert.equal(reported.event.model, 'model-wait');
+  assert.equal(reported.event.cause, 'rate_limit');
+  assert.ok(reported.event.waitedMs >= 180_000);
+
+  // The coordinator interface wakes on it like on the other actionable events.
+  const batch = runNode(SUPERVISOR, [
+    'watch', '--run', runDir, '--cursor', join(root, 'cursor.json'), '--once', '--json', '--timeout-sec', '5',
+  ], env).trim().split('\n').filter(Boolean).map((line) => JSON.parse(line));
+  const watched = batch.find((entry) => entry.kind === 'provider_wait');
+  assert.ok(watched, 'watch must print the provider wait');
+  assert.equal(watched.actionable, true);
+  assert.match(watched.line, /provider_wait/);
+  assert.match(watched.line, /inst-wait\/model-wait/);
+  assert.match(watched.line, /waited /);
+
+  // Release the fixture, then close the run this test started.
+  writeFileSync(holdPath, 'release');
+  await waitForDurableJournalEvent(runDir, {
+    taskId: 'waiter',
+    afterSeq: reported.event.seq,
+    fixtureBudgetMs: 2_000,
+    timeoutMs: 10_000,
+    predicate: (event) => event.to === 'completed',
+  });
+  assert.equal(
+    readJournal(runDir).filter((event) => event.kind === 'provider_wait').length,
+    1,
+    'one wait is one event, however many monitor ticks observed it',
+  );
   runNode(SUPERVISOR, ['close', '--run', runDir, '--wait'], env);
 });
 
@@ -4376,6 +4475,95 @@ test('a spawn that exits 78 before a healthy daemon is relaunched and recorded',
   assert.match(runNode(SUPERVISOR, ['status', '--run', runDir, '--brief'], env), /launch-retries 2/);
 });
 
+test('an early launch-retry timer re-arms for the remaining backoff instead of forgetting the relaunch', async (t) => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-launch-retry-test-')));
+  const { createLauncher } = await import(
+    join(SKILL, 'scripts', 'supervisor-worker', 'launcher.mjs')
+  );
+  const task = {
+    id: 'early',
+    workspace: root,
+    spawnCwd: root,
+    command: process.execPath,
+    args: ['-e', 'process.exit(78)'],
+  };
+  const state = {
+    id: 'early',
+    status: 'queued',
+    startedAt: new Date().toISOString(),
+    stdoutPath: join(root, 'stdout.log'),
+    stderrPath: join(root, 'stderr.log'),
+    launchRetries: [],
+  };
+  const transitions = [];
+  const ctx = {
+    active: 0,
+    children: new Map(),
+    forceKillTimers: new Map(),
+    timelineWatchers: new Map(),
+    launchRetryTimers: new Map(),
+    settled: new Set(),
+    taskList: [task],
+    taskMap: new Map([[task.id, task]]),
+    manifest: { maxConcurrency: 1, tasks: { [task.id]: state } },
+    maxConcurrency: 1,
+    autoRetry: { launchMaxAttempts: 3, launchBackoffMs: 30 },
+    notice: () => {},
+    persist: () => {},
+    observeTimeline: () => {},
+    checkRunCompletion: () => {},
+    transition: (_task, status, fields = {}) => {
+      transitions.push(status);
+      state.status = status;
+      Object.assign(state, fields);
+    },
+  };
+
+  // The retry timer is captured instead of scheduled, so the test fires it
+  // exactly 1 ms before the deadline: a Node timer may fire up to a millisecond
+  // early, and that early fire is the recorded defect (card 241). Only Date is
+  // faked, because the deadline is wall-clock time and the test moves it to the
+  // deadline without waiting.
+  const armed = [];
+  const realSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, delay) => {
+    const handle = { fn, delay, unref() {} };
+    armed.push(handle);
+    return handle;
+  };
+  mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  t.after(() => {
+    globalThis.setTimeout = realSetTimeout;
+    mock.timers.reset();
+  });
+
+  const launcher = createLauncher(ctx);
+  launcher.launchAvailable();
+  await once(ctx.children.get('early'), 'exit');
+  assert.equal(state.status, 'queued');
+  assert.equal(state.launchRetries.length, 1);
+  assert.deepEqual(armed.map((handle) => handle.delay), [30]);
+
+  // 1 ms early: launchAvailable would still refuse the task, so the callback
+  // must arm again for the remaining millisecond instead of being forgotten.
+  mock.timers.tick(29);
+  armed[0].fn();
+  assert.equal(armed.length, 2, 'an early timer must re-arm for the remaining time');
+  assert.equal(state.launchRetries.length, 1, 'an early fire is not a relaunch');
+  assert.equal(state.status, 'queued');
+
+  // At the deadline the re-armed timer relaunches the task.
+  mock.timers.tick(1);
+  armed[1].fn();
+  assert.equal(transitions.filter((status) => status === 'running').length, 2);
+  assert.equal(state.status, 'running');
+
+  // The relaunched child exits 78 on its own; settling it drops the next retry
+  // so the test leaves no timer or process behind.
+  ctx.settled.add('early');
+  await once(ctx.children.get('early'), 'exit');
+});
+
 test('cancel clears a pending launch-retry timer before eligibility and never relaunches', async () => {
   const root = realpathSync(mkdtempSync(join(tmpdir(), 'delegate-launch-cancel-test-')));
   const runDir = join(root, 'run');
@@ -4992,7 +5180,9 @@ test('follow polling backs off while idle, persists next-poll state, and resets 
   const manifestPath = join(runDir, 'manifest.json');
   const following = await waitForCondition(() => {
     const state = readJsonFile(manifestPath).tasks.backoff;
-    return state?.follow?.confirmed === true ? state : null;
+    // A poll writes its transitions before the backoff fields, so `nextPollAt`
+    // means the poll finished and the values read below are its final ones.
+    return state?.follow?.confirmed === true && state.follow.nextPollAt ? state : null;
   }, 15_000);
   assert.equal(following.follow.idlePolls, 0);
   assert.equal(following.follow.maxPollMs, 320);
@@ -5045,7 +5235,10 @@ test('follow polling backs off while idle, persists next-poll state, and resets 
   );
   assert.ok(Date.now() - askedAt < 2_000, 'the pending question must not wait for the capped cadence');
   assert.equal(asked.intervention.request_id, 'req-backoff-question');
-  const askedState = readJsonFile(manifestPath).tasks.backoff;
+  const askedState = await waitForCondition(() => {
+    const state = readJsonFile(manifestPath).tasks.backoff;
+    return state?.follow?.nextPollMs === 80 ? state : null;
+  }, 3_000);
   assert.equal(askedState.follow.idlePolls, 0, 'a transition resets idle backoff');
   assert.equal(askedState.follow.nextPollMs, 80, 'a transition restores base cadence');
 
@@ -5829,7 +6022,9 @@ test('an interrupted transport is followed while the daemon still holds its turn
   const manifestPath = join(runDir, 'manifest.json');
   const following = await waitForCondition(() => {
     const state = readJsonFile(manifestPath).tasks.signalled;
-    return state?.follow?.confirmed === true ? state : null;
+    // The poll writes its transitions before the backoff fields, so waiting for
+    // `nextPollAt` means the poll finished and the status below is final.
+    return state?.follow?.confirmed === true && state.follow.nextPollAt ? state : null;
   }, 15_000);
   assert.equal(following.status, 'needs_input', 'the pending question survived the signal');
   assert.equal(following.follow.workerExit.status, 'interrupted');

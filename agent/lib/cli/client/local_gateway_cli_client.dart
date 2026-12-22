@@ -9,12 +9,14 @@ import 'package:logging/logging.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../core/config.dart' show ModelAwareCompactionPolicy;
+import '../../core/provider_usage/provider_usage_cli_contract.dart';
 import '../../interfaces/models/agent_turn_request.dart';
 import 'cli_elicitation_fields.dart';
 import 'cli_turn_client.dart';
 import '../models/cli_events.dart';
 
 part 'local_gateway_session_queries.dart';
+part 'local_gateway_permission_responses.dart';
 
 class CliClientException implements Exception {
   final String message;
@@ -45,7 +47,7 @@ typedef WebSocketConnector =
 /// Implements Zero-Agent Core Mutation by acting as a clean consumer of
 /// [SanadProtocolBridge] and [LocalDaemonServerPlatform].
 class LocalGatewayCliClient
-    with LocalGatewaySessionQueries
+    with LocalGatewaySessionQueries, LocalGatewayPermissionResponses
     implements CliTurnClient {
   /// Interval between authoritative state re-reads while a stop is unconfirmed.
   static const defaultStopPollInterval = Duration(milliseconds: 250);
@@ -555,7 +557,8 @@ class LocalGatewayCliClient
         // Every re-check is an ordered transport barrier: the daemon answers it
         // only after it has received the preceding stop command, so a running
         // projection here means the stop has not landed yet.
-        if (await _readSessionRuntimeState(sessionId)) return;
+        final current = await _readSessionRuntimeState(sessionId);
+        if (current.isIdle) return;
         if (!DateTime.now().isBefore(deadline)) {
           throw CliClientException(
             'Timed out waiting for session $sessionId to stop.',
@@ -575,107 +578,6 @@ class LocalGatewayCliClient
     } finally {
       await subscription.cancel();
     }
-  }
-
-  /// Reads whether the daemon's authoritative runtime projection for
-  /// [sessionId] is idle.
-  Future<bool> _readSessionRuntimeState(String sessionId) async {
-    final history = await getSessionHistory(
-      sessionId: sessionId,
-      timeout: requestTimeout,
-    );
-    _throwIfError(history);
-    final payload = history['payload'] is Map
-        ? Map<String, dynamic>.from(history['payload'] as Map)
-        : history;
-    final inFlight = payload['in_flight'] is Map;
-    return !inFlight && payload['pending_permission_request'] == null;
-  }
-
-  /// Responds to an interactive tool permission or clarification request.
-  @override
-  Future<void> respondPermission({
-    required String requestId,
-    required bool allowed,
-    String scope = 'once',
-    String? decision,
-    String? answer,
-    String? comment,
-    String? elicitationAction,
-    Map<String, dynamic>? elicitationContent,
-    String? sessionId,
-  }) async {
-    final payload = <String, dynamic>{
-      'request_id': requestId,
-      'allowed': allowed,
-      'scope': scope,
-      'decision': ?decision,
-      'answer': ?answer,
-      'comment': ?comment,
-      ...elicitationDecisionFields(elicitationAction, elicitationContent),
-      'session_id': ?sessionId,
-    };
-
-    await sendCommand(
-      command: 'tool_permission_response',
-      payload: payload,
-      requestId: requestId,
-    );
-  }
-
-  /// Submits an answer to a clarification question (`system_ask_user`) and awaits gateway confirmation.
-  Future<Map<String, dynamic>> respondAnswer({
-    required String sessionId,
-    required String requestId,
-    required String answer,
-    Duration? timeout,
-  }) async {
-    final payload = <String, dynamic>{
-      'session_id': sessionId,
-      'request_id': requestId,
-      'answer': answer,
-      'allowed': true,
-      'decision': 'allow',
-    };
-
-    final result = await query(
-      command: 'tool_permission_response',
-      payload: payload,
-      timeout: timeout,
-    );
-    _throwIfError(result);
-    return result;
-  }
-
-  /// Submits a tool permission decision and awaits gateway confirmation.
-  Future<Map<String, dynamic>> respondToolPermission({
-    required String sessionId,
-    required String requestId,
-    required bool allowed,
-    String scope = 'once',
-    String? decision,
-    String? comment,
-    String? elicitationAction,
-    Map<String, dynamic>? elicitationContent,
-    Duration? timeout,
-  }) async {
-    final payload = <String, dynamic>{
-      'session_id': sessionId,
-      'request_id': requestId,
-      'allowed': allowed,
-      'scope': scope,
-      'decision': decision ?? (allowed ? 'allow' : 'deny'),
-      'comment': ?comment,
-      ...elicitationDecisionFields(elicitationAction, elicitationContent),
-    };
-
-    final result = await query(
-      command: 'tool_permission_response',
-      payload: payload,
-      timeout: timeout,
-    );
-    _throwIfError(result);
-    return result;
   }
 
   /// Sends a request-response query to the gateway and awaits the matching response.
@@ -983,6 +885,7 @@ class LocalGatewayCliClient
   }
 
   /// Sends a raw command envelope over the WebSocket.
+  @override
   Future<void> sendCommand({
     required String command,
     required Map<String, dynamic> payload,

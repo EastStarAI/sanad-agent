@@ -87,6 +87,7 @@ class CanonicalCommandTranslator {
     CanonicalEventTypes.providerUsageGet,
     CanonicalEventTypes.providerUsageReset,
     CanonicalEventTypes.providerUsageSupport,
+    CanonicalEventTypes.providerUsageRead,
     // Task 140: user secrets protocol.
     CanonicalEventTypes.secretsList,
     CanonicalEventTypes.secretSet,

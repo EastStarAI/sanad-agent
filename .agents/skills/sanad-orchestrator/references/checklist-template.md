@@ -13,22 +13,22 @@ _Change rules: `sanad-orchestrator` §4._
 
 | Role | Skills to load | Permission | Agent | Provider / model | Thinking |
 |---|---|---|---|---|---|
-| Study | recorded roles manifest → role `study` | read-only in the repository: no tracked file, commit or pull request; may write only its out-dir, the ignored evidence store and the tools root (D53) | `sanad` | `<provider-id>` / `<model>` | max |
-| Writer | recorded roles manifest → role `writer` | own worktree; commit; open a pull request; no merge | `sanad` | `<provider-id>` / `<model>` | max |
-| Reviewer | recorded roles manifest → role `reviewer` | read; a `review:` repair commit only for a weight-1/2 finding (small, clear, low-risk) under `sanad-pull-request-review` (D56) | `sanad` | `<provider-id>` / `<model>` | medium |
-| Merge | recorded roles manifest → role `merge` | update the branch, resolve conflicts, run the landing sequence (`sanad-pull-request-lifecycle`), which removes the plan worktree | `sanad` | `<provider-id>` / `<model>` | max |
-| Planner | recorded roles manifest → role `planner` | shape cards and decisions on the tracker (in `local` mode the local work items); set rank; comment and badge; never execute, touch a branch, or run an agent | `sanad` | `<provider-id>` / `<model>` | max |
-| Coordinator | recorded roles manifest → role `coordinator` | small simple edits; clean task→plan merges; task worktree cleanup; delegate the rest; never do task work | `sanad` | `<provider-id>` / `<model>` | max |
-| Critic | recorded roles manifest → role `critic` | read-only review of the study or design; reports findings, never edits | `sanad` | `<provider-id>` / `<model>` | max |
-| Tester | recorded roles manifest → role `tester` | run tests and live environments it owns; start or stop only a runtime it started or one carrying its tag; no product edits | `sanad` | `<provider-id>` / `<model>` | max |
-| Browser | recorded roles manifest → role `browser` | its own browser profile; check for an existing signed-in session; the owner signs in; stop before Send or Submit; never type a password | `sanad` | `<provider-id>` / `<model>` | max |
-| Issue writer | recorded roles manifest → role `issue writer` | draft Issues and comments; mutate nothing on the tracker without authorization | `sanad` | `<provider-id>` / `<model>` | max |
+| Study | `graphify`; `ponytail`; `sanad-reference-grounding` | read-only in the repository: no tracked file, commit or pull request; may write only its out-dir, the ignored evidence store and the tools root (D53) | `sanad` | `<provider-id>` / `<model>` | max |
+| Writer | `graphify`; `ponytail`; `sanad-agentic-developer`; `sanad-pull-request-lifecycle` | own worktree; commit; open a pull request; no merge | `sanad` | `<provider-id>` / `<model>` | max |
+| Reviewer | `graphify`; `ponytail`; `sanad-pull-request-review` | read; a `review:` repair commit only for a weight-1/2 finding (small, clear, low-risk) under `sanad-pull-request-review` (D56) | `sanad` | `<provider-id>` / `<model>` | medium |
+| Merge | `sanad-pull-request-lifecycle`; `sanad-repository-maintainer` | update the branch, resolve conflicts, run the landing sequence (`sanad-pull-request-lifecycle`), which removes the plan worktree | `sanad` | `<provider-id>` / `<model>` | max |
+| Planner | `sanad-agentic-developer`; `sanad-planner` | shape cards and decisions on the tracker (in `local` mode the local work items); set rank; comment and badge; never execute, touch a branch, or run an agent | `sanad` | `<provider-id>` / `<model>` | max |
+| Coordinator | `delegate-task-supervisor`; `sanad-agentic-developer`; `sanad-delegate`; `sanad-orchestrator`; `sanad-planner`; `sanad-pull-request-lifecycle`; `sanad-repository-maintainer` | small simple edits; clean task→plan merges; task worktree cleanup; delegate the rest; never do task work | `sanad` | `<provider-id>` / `<model>` | max |
+| Critic | `ponytail`; `sanad-agentic-developer`; `sanad-pull-request-review` | read-only review of the study or design; reports findings, never edits | `sanad` | `<provider-id>` / `<model>` | max |
+| Tester | `agent-browser`; `jev-dual-brain-automation`; `ponytail`; `sanad-tester` | run tests and live environments it owns; start or stop only a runtime it started or one carrying its tag; no product edits | `sanad` | `<provider-id>` / `<model>` | max |
+| Browser | `agent-browser` | its own browser profile; check for an existing signed-in session; the owner signs in; stop before Send or Submit; never type a password | `sanad` | `<provider-id>` / `<model>` | max |
+| Issue writer | `sanad-contribution-triage`; `sanad-repository-maintainer` | draft Issues and comments; mutate nothing on the tracker without authorization | `sanad` | `<provider-id>` / `<model>` | max |
 
 _A role not listed here keeps only the permission its own skill states; add it to this table with its permission before it runs._
 
-_Sanad example — adapt with the user: keep only the roles you actually run; each role's skills are
-resolved from the recorded roles manifests (`agent/skill_roles.json`, `agent/external_skills.json`),
-never copied into this table._
+_Sanad example — adapt with the user: keep only the roles you actually run; each role's row lists
+every skill it loads and matches the recorded roles manifests (`agent/skill_roles.json`,
+`agent/external_skills.json`); fix a difference before dispatching._
 
 _Pinned-session routing: `sanad-delegate`._
 

@@ -8,6 +8,7 @@ import 'package:sanad_client/features/devices/domain/models/capability.dart';
 import 'package:sanad_client/features/devices/presentation/utils/device_ui_mapper.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/conversation_input_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_cubit.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_helpers.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_workspace_chip.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/conversation_input_slices.dart';
 import 'package:sanad_client/utils/app_platform.dart';
@@ -66,6 +67,7 @@ class ConversationContextChips extends StatelessWidget {
               chipBgColor: chipBgColor,
               borderColor: borderColor,
               dimTextColor: dimTextColor,
+              dismissComposerKeyboardOnOpen: true,
               onRefreshWorkspaces: () => unawaited(context.read<ConversationInputCubit>().refreshWorkspaces()),
               onWorkspaceSelected: (workspace) => context.read<ConversationInputCubit>().selectWorkspace(workspace),
               onWorkspaceCleared: () => context.read<ConversationInputCubit>().clearWorkspace(),
@@ -162,6 +164,7 @@ class ConversationContextChips extends StatelessWidget {
     return PopupMenuButton<String>(
       key: agentSelectorKey,
       requestFocus: AppPlatform.isMobile ? false : null,
+      onOpened: AppPlatform.isMobile ? () => dismissComposerKeyboardForOverlay(context) : null,
       tooltip: AppLocalizations.of(context)!.selectDevice,
       offset: const Offset(0, 32),
       color: Theme.of(context).colorScheme.surface,

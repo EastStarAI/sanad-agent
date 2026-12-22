@@ -6,6 +6,7 @@ import 'package:material_symbols_icons/symbols.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_cubit.dart';
 import 'package:sanad_client/features/dictation/presentation/bloc/dictation_state.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/numbered_label.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/conversation_input/composer_helpers.dart';
 import 'package:sanad_client/features/dictation/presentation/dictation_model_text.dart';
 import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
@@ -35,6 +36,7 @@ class DictationModelSheet extends StatefulWidget {
     // The sheet is pushed on a new route, so carry the cubit explicitly instead
     // of relying on the composer's provider ancestry.
     final cubit = context.read<DictationCubit>();
+    dismissComposerKeyboardForOverlay(context);
     return showDialog<void>(
       context: context,
       requestFocus: !AppPlatform.isMobile,

@@ -332,7 +332,8 @@ function replaceBriefArgument(args, briefPath) {
     const attemptNumber = previousAttempt + 1;
     const archive = archiveAttemptArtifacts(state, previousAttempt);
     task.args = nextArgs;
-    task.effectiveArgs = effectiveTaskArgs(launchArgs, task.home);
+    // A Home declared by a relay task only locates role skills.
+    task.effectiveArgs = effectiveTaskArgs(launchArgs, task.implementer === 'sanad' ? task.home : null);
     // The brief path is part of the task's identity for the add/enqueue path
     // guard, so a continuation that replaces the brief updates it here as well
     // as in the manifest below; a stale value would let a derived spec keep it.

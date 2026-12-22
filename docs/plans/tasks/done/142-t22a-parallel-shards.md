@@ -129,7 +129,7 @@ No one-day baseline wait.
 
 ## Acceptance Criteria
 
-- [ ] Given two disjoint client file subsets and separate writable scratch roots, when they
+- [-] Given two disjoint client file subsets and separate writable scratch roots, when they
   run concurrently with `--no-pub --concurrency 2`, then both exit 0 with complete JSON
   reports and no native-assets error, and the recorded setup/copy time and disk use exist.
 - [x] Given an owned scratch root, when cleanup runs, then only that marked root is removed and
@@ -139,12 +139,12 @@ No one-day baseline wait.
   active at any instant, two demonstrably overlap, all three start exactly once, and the call
   returns only after all three finish.
   - R2 (review finding 3): reopened; a thrown callback now also drains its live sibling before the error is rethrown.
-- [ ] Given an empty shard partition, when plans are built, then no test invocation is made for
+- [-] Given an empty shard partition, when plans are built, then no test invocation is made for
   it.
-- [ ] Given shards that finish out of order with one failure and one flake, when outcomes are
+- [-] Given shards that finish out of order with one failure and one flake, when outcomes are
   aggregated, then failing files, flakes and the summary are in plan order and independent of
   completion order.
-- [ ] Given a shard whose first invocation fails on one file, when it retries, then only that
+- [-] Given a shard whose first invocation fails on one file, when it retries, then only that
   file is rerun and its JSON path differs from every other invocation's.
 - [x] Given the production lane call sites in this task, when a package lane runs, then shard
   fan-out is 1 and the existing shard counts and isolated serial pass produce the same
@@ -157,9 +157,9 @@ No one-day baseline wait.
   `git diff --check` clean.
 - [x] Smoke evidence (subset sizes, setup/copy seconds, disk use, per-subset wall time,
   cleanup boundary) is recorded in `docs/qa_maintenance/local_test_queue_qa.md`.
-- [ ] No production parallelism enabled, no ledger/capacity code introduced, no runtime or
+- [-] No production parallelism enabled, no ledger/capacity code introduced, no runtime or
   foreign process touched, no scratch outside the owned roots left behind.
-- [ ] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+- [-] Task file moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
 
 ## Follow-ups
 
@@ -167,3 +167,6 @@ No one-day baseline wait.
 - T22c: queue and runner integration, matched-Mac evidence, docs.
 - Cross-job cache retention, test packing and timing-weighted shard balancing stay follow-ups
   per the critique.
+
+> Archived before the closed-gates guard. Items marked `[-]` were not ticked when this file was
+> archived; the mark records that, not that they were done.

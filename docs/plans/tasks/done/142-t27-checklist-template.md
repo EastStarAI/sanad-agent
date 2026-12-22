@@ -5,6 +5,8 @@ estimate_lines: 260
 estimate_time: 1h30m
 ---
 
+> Superseded by D59: a role's skills now come from the agreed roles table copied into its brief; the manifests only check agreement where a project tracks them. The evidence in this record is unchanged.
+
 ## Goal
 
 The coordinator skill ships the real checklist as an on-demand reference template

@@ -59,6 +59,21 @@ description: "Quality Assurance matrix and test cases for the message edit and r
   isolation cannot collapse through a millisecond timestamp collision.
 - Repeated replay commands produce at most one accepted replacement turn.
 
+## Parked provider failures
+
+- A terminal provider failure (auth, billing, rate limit, invalid request,
+  timeout, content policy, unknown) shows the runtime notice with Retry and
+  keeps the request resumable; no failed-turn card is committed.
+- Retry without a new message resumes the parked request exactly once.
+- Sending a new message while parked cancels the parked request once and starts
+  the new turn carrying the failed prompt and the new message in role order;
+  the notice disappears and nothing remains queued.
+- The same replacement and Retry behavior holds after a daemon restart.
+- A rapid Retry plus new message never runs one failed provider request twice.
+- Deterministic local failures (image capability, history projection,
+  thinking-wire rejection, storage full) still close as a failed-turn card with
+  no blocked notice.
+
 ## Tool replay safety
 
 - No-tool and fully replay-safe turns proceed without a side-effect warning.

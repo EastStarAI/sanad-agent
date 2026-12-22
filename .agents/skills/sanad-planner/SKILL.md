@@ -70,7 +70,10 @@ loss weigh more), roles needed, and tests. Compare with the anchor tasks first.
   it before estimating; replace an anchor only when the owner agrees (a Decision card in
   `tracker` mode, an owner-waits entry in `local` mode).
 - **Where the values go.** In `tracker` mode the card's `Size` and `Points` fields carry the size
-  and weight, and the expected time and rationale go in the card details. In `local` mode they are
+  and weight, `Component` and `Platform` are set too (Platform only when the work is
+  platform-specific, otherwise stated as none), and the expected time and rationale go in the
+  card details. Every new card gets those four fields whoever creates it; Decision cards are
+  exempt. In `local` mode they are
   the task file's frontmatter fields (`size`, `weight`, `estimate_time`, `estimate_lines`,
   `estimate_rationale`), as the mapping above says.
 - **Frozen first estimate.** The first estimate is never edited; a later re-estimate is a separate
@@ -79,7 +82,7 @@ loss weigh more), roles needed, and tests. Compare with the anchor tasks first.
 - **Weight is not priority or rank.** Weight is effort, complexity, uncertainty and risk; rank is
   how much of the workflow waits on a card, and priority is the order the Coordinator picks in.
 
-At landing the Coordinator fills the task file's timing table. The calibration report
+At landing the Coordinator fills the task file's timing table; in tracker mode it appends the same Markdown table to the end of the card's description, never a comment, with headings in the owner's language and the rest of the description unchanged. The calibration report
 (`timing-report.mjs calibrate` in `delegate-task-supervisor`) gives, per weight, the median actual
 time per role with its spread and the areas repeatedly under- or over-estimated; use it to keep the
 anchors honest, never as a promise.
@@ -130,9 +133,11 @@ In `local` mode see "Work-state mode".
 
 A decision is its own card of type Decision, linked to the card it belongs to — never nested.
 
-- **Title** — the choice in one line.
-- **What it affects and what waits on it** — one short line naming the card and the workflow
-  stopped by it.
+- **Title** — the question itself in one line, so it never reads like the task's own title.
+- **Task reference** — the first line of the body is a clickable reference to the card it belongs to,
+  and the tracker relation (blocks, or relates when the work continues) is set as well; the waiting
+  card refers back the same way (D58).
+- **What it affects and what waits on it** — one short line naming the workflow stopped by it.
 - **Options** — the recommended option first, each with a short line of what it means; the last
   option is "other answer" for a new option or a question that reframes the decision.
 - **Rank** — how much of the workflow waits on it; the decision view shows the most blocking first.
@@ -159,10 +164,11 @@ The Planner writes only what it owns:
 - New cards land in `Backlog`.
 - Scheduling sets `To Do` and the card's rank — on the owner's request or your own judgment; the
   owner may change the rank at any time and the owner's change wins.
-- A card waiting on an owner decision carries status `Decision` while its linked Decision card is
-  the blocker; you set this while shaping, and the Coordinator handles an execution wait the same
-  way (see `sanad-orchestrator`). When the decision is recorded, the Planner restores the prior
-  status of a shaping wait it set, and the Coordinator restores an execution wait.
+- Status `Decision` holds Decision cards only. A card waiting on an owner decision carries `Blocked`
+  with a reference to its linked Decision card (D58); you set this while shaping, and the
+  Coordinator handles an execution wait the same way (see `sanad-orchestrator`). When the decision
+  is recorded, the Planner restores the prior status of a shaping wait it set, and the Coordinator
+  restores an execution wait.
 
 Decision cards are not Planner-only: while the Planner creates them during shaping and records chat
 decisions, the Coordinator may itself create and link a Decision card for a wait it meets during

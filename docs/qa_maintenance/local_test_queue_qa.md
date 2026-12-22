@@ -33,6 +33,7 @@ this page owns the verification evidence.
 | Scenario | Evidence |
 | --- | --- |
 | Lane selection matches CI classification (agent, client, docs, sanad-dev, native-stt, `all` trigger, unmatched fallback, release-only selects docs governance); missing manifest fails closed to every lane | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
+| The sanad-dev lane runs the whole package suite through the sharded path: a newly added test and an unchanged non-declared file run, a deleted entry is skipped, and an empty declared list still runs the whole suite, including the separate isolated pass at concurrency 1 | `scripts/sanad_dev/test/developer/sanad_dev_test_sanad_dev_lane_selection_test.dart`, `scripts/sanad_dev/test/support/test_queue_sanad_dev_lane_probe.dart` |
 | Declared test entries exclude provisioning tools; client web predicate is scoped; docs governance includes offline release/fork checks | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
 | Changed files come from a temp Git repository diff | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
 | Admission applies the reserve formula and cost table: idle 10-core/16 GiB with 12 GiB available grants four 2 GiB workers, 4 GiB after reserve grants two, and below reserve or unknown readings deny with a wait reason | `scripts/sanad_dev/test/developer/sanad_dev_test_queue_lanes_test.dart` |
@@ -82,9 +83,9 @@ this page owns the verification evidence.
 - Lanes are tests only: the agent lane runs dart test shards, the client lane
   runs `fvm flutter gen-l10n` before its flutter test shards, the supervisor
   lane runs `node --test` in `.agents/skills/delegate-task-supervisor`, the
-  `sanad-dev` lane runs the declared entry test files, the docs lane runs the
-  cheap governance scripts CI runs, and the native-stt lane runs its declared
-  test entries.
+  `sanad-dev` lane runs the whole `scripts/sanad_dev` test suite, the docs lane
+  runs the cheap governance scripts CI runs, and the native-stt lane runs its
+  declared test entries.
 - Flakes are visible in the result line and JSON. A retry pass flips only that
   file to a flake; it never hides the failure. An incomplete reporter run marks
   the shard `infra-failed` instead of guessing which files failed.
@@ -234,7 +235,7 @@ the runner-side cutover evidence. Owner:
 `scripts/sanad_dev/lib/src/developer/developer_test_runner_holder.dart` and
 `scripts/sanad_dev/lib/src/developer/developer_test_runner_state.dart`; the
 focused suite is
-`scripts/sanad_dev/test/developer/sanad_dev_test_runner_test.dart`.
+`scripts/sanad_dev/test/developer/sanad_dev_test_runner_holder_probes_test.dart`.
 
 - A subprocess holder cannot receive an in-process fake reading, so tests
   inject capacity with `SANAD_DEV_TEST_RUNNER_CAPACITY`
@@ -362,7 +363,7 @@ the isolation evidence behind parallel file shards and the executor seam.
 - The exact input set matters: a first attempt that omitted `docs/` failed one
   brand-asset test that reads `../docs/assets/...` from `client/`. The tested
   input set includes every path a subset reads outside its package.
-- Executor seam: `scripts/sanad_dev/test/developer/sanad_dev_test_queue_performance_test.dart`
+- Executor seam: `scripts/sanad_dev/test/developer/sanad_dev_test_shard_executor_test.dart`
   proves overlap up to the cap, a hard fan-out cap, plan-order aggregation after
   out-of-order completion, full drain after a failure, empty-partition
   skipping with exact coverage, deterministic failure/flake aggregation, and
@@ -582,3 +583,93 @@ the defect and the evidence for the bounded admission wait.
   `testQueueAdmissionInitialDelay`, `testQueueAdmissionMaxDelay`).
   `TestAdmissionWaitPolicy` injects the clock and sleep, so no test sleeps
   through the production backoff.
+
+## Focused Wait Behind a Landing Job QA (card 188)
+
+`scripts/sanad_dev/AGENTS.md` §12 owns the durable laws. Recorded defect:
+focused runs waited 90-571 s for 4-55 s tests while a landing job held its
+lease, because the lease's memory was charged in full while available memory
+already reflected what its shards used.
+
+- Conditional and bounded: one focused run at a time, only for one bare
+  existing test file, and only with no other focused reservation, may set aside
+  the largest landing lease's memory. Cores, the reserve, the pressure veto,
+  every other reservation and the landing grant stay charged. A second focused
+  run, a multi-file run and the queue get no exception. It bounds the amount,
+  not the lifetime: there is no starvation or timing guarantee.
+- A one-file Client run is priced at one tester worker (2 cores / 2 GiB) by the
+  existing cost model; argv is forwarded unchanged and no `--concurrency=1` is
+  injected. A directory, suite or ambiguous argument keeps the measured
+  two-worker charge (4 cores / 4 GiB).
+- Head protection: a non-head grant is refused when the pending head fits now
+  under its own charge (a landing head in full, a one-file focused head with
+  the exception only while no focused grant holds it) and would no longer fit
+  after it. A head that cannot fit never blocks.
+- Measured evidence at the recorded sample (10 cores, 16 GiB, load 2.52,
+  6.53 GiB available, one 4 cores/4 GiB landing lease) from injected fixtures,
+  never the live queue: one Agent file (1 core / 1.5 GiB) and one Client file
+  (2 cores / 2 GiB at one worker) are each admitted on the first capacity
+  sample, so both wait zero backoff. Startup, package-lock and ledger time are
+  outside that evidence.
+- Wait lines: the holder's status names a slot, package-lock or admission wait,
+  and the CLI prints one line per changed reason. Only admission names the
+  ten-minute limit, and it bounds the wait between samples.
+- Deferred: preparing generated Client localizations before the wait is card
+  194 (`fvm flutter gen-l10n` in `client/` is the standard bootstrap). A removed
+  ARB can leave a stale locale active until then.
+- Verification: 7 focused admission tests, 30 admission and ledger tests, 79
+  queue tests and 27 runner tests; `fvm dart analyze` clean. The package size
+  guard keeps its pre-existing failures (admission ledger 1079 lines, queue
+  performance test 1207) and gains no new one (runner CLI 243 of 250). One
+  runner test (`limit 1: killing the invoking CLI...`) is a pre-existing flake
+  that also fails on the previous head; it passed on the recorded full run.
+
+## Idle Waiting CPU QA (card 218)
+
+`scripts/sanad_dev/AGENTS.md` §12 owns the durable laws. Recorded defect
+(2026-12-22): four waiting `sanad-dev test` runs burned close to one full core
+for 11 minutes while no test ran (each command ~45 s, three holders 70-96 s CPU).
+
+- Reproduction: one isolated HOME with `settings.json` `queue on, limit 1`, the
+  runner's own capacity override `SANAD_DEV_TEST_RUNNER_CAPACITY` set to a
+  pressure-2 reading, a fake FVM, and one or two waiting invocations; the live
+  runner state is never read or changed. `sample` and `ps -o time` measured the
+  per-minute CPU of the command and the holder.
+- Cause: the CLI polled the status every 50 ms and spawned `kill -0` each turn
+  (3.49 s/min); a holder waiting behind another holder rewrote the unchanged
+  waiting status and re-prepared the whole state root every 250 ms (9.17 s/min).
+- Fix (round 2, after review): no change to `secure_runtime_file.dart`, and no
+  FFI. The CLI loop runs every 100 ms, reads and decodes the status only when
+  its stat (mtime and size) changed, force-reads it every 5 s, keeps the stamp
+  after a failed read, and probes holder liveness with the existing `kill -0`
+  once a second (EPERM is not death). The slot wait writes the waiting status
+  once and again only when the shown limit changes, samples the slot once a
+  second, and the coordination lock prepares only the slots directory (its
+  validation covers the root) instead of all five state directories per turn.
+- Detection that became slower, and by how much: a dead holder is noticed
+  within about 1 s instead of 50 ms; a freed slot within 1 s instead of 250 ms;
+  a status transition is displayed within 100 ms instead of 50 ms, and a
+  rewrite the stamp cannot see is picked up by the 5 s forced reread instead of
+  immediately. Cancellation is unchanged (the CLI process still exits at once;
+  the detached holder is not cancelled, as before).
+- Evidence: the isolated waiting pair (command + slot-waiting holder) measured
+  12.7 s CPU/min (21 % of one core) before and 1.02 s/min (1.7 %) after
+  (command 0.30, holder 0.72); the reviewer measured 2.26-2.50 % on its own
+  runs. Two concurrent waiting pairs measured 1.63-2.68 % under the machine's
+  foreign load.
+- Tests: the red-first `a waiting run spawns a bounded number of helper
+  processes` (`sanad_dev_test_runner_queue_probes_test.dart`) counted 104
+  `chmod`/`kill` helper spawns in 3.0 s (2077/min) before the fix and passes the
+  ≤240/min bound after it, with a monotonic clock, the holder proven alive and
+  waiting at both ends, and bounded cleanup. `a same-stamp rewrite is only
+  late, and a forced read recovers it` covers the 5 s reread and the retained
+  stamp. Focused files passed 42 tests with 3 skipped in 81.8 s.
+- Full suite: `sanad-dev test -- test` in `scripts/sanad_dev` passed 878 tests
+  with 16 skipped in 92.1 s. Earlier runs on the loaded machine each failed one
+  timing-sensitive test (`a failing, hung, or locked rebuild never changes the
+  green verdict`, then `copies inputs into a marked root and records setup
+  cost`); each passes alone, so they are load flakes, not this change.
+- Not proven: the helper counts cover subprocess spawns, not every allocation;
+  load from a real multi-run queue with landing reservations was not re-measured
+  on this memory-pressured machine; the EPERM liveness branch has no direct
+  test seam.

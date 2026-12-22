@@ -118,6 +118,40 @@ Future<void> writeSharedTestRunnerStatus(
   '${jsonEncode(status.toJson())}\n',
 );
 
+/// Status message while waiting for another test's package build-root lock.
+const String _sharedTestRunnerPackageLockWait =
+    'package-lock: another test holds this package build root';
+
+String _sharedTestRunnerWaitLine(SharedTestRunnerStatus status) {
+  final reason = status.message;
+  if (reason == null) {
+    return 'test queue: waiting for a slot '
+        '(busy ${status.busy}/${status.limit})';
+  }
+  if (reason == _sharedTestRunnerPackageLockWait) {
+    return 'test queue: waiting for the package lock';
+  }
+  return 'test queue: waiting for admission (up to '
+      '${testQueueAdmissionWaitLimit.inMinutes} min): $reason';
+}
+
+/// Reads the status only when [stamp] changed, when [force]d, or after a
+/// failed read, which keeps [stamp] so the next poll retries it.
+({String stamp, SharedTestRunnerStatus? status})
+readChangedSharedTestRunnerStatus(
+  String statusPath,
+  String stamp, {
+  bool force = false,
+}) {
+  final stat = File(statusPath).statSync();
+  final current = stat.type == FileSystemEntityType.notFound
+      ? ''
+      : '${stat.modified.microsecondsSinceEpoch}:${stat.size}';
+  if (!force && current == stamp) return (stamp: stamp, status: null);
+  final status = readSharedTestRunnerStatusSync(statusPath);
+  return (stamp: status == null ? stamp : current, status: status);
+}
+
 SharedTestRunnerStatus? readSharedTestRunnerStatusSync(String statusPath) {
   try {
     final file = File(statusPath);
@@ -166,4 +200,23 @@ Future<List<String>> readSharedTestRunnerLogTail(
       // Reading the tail is diagnostic only.
     }
   }
+}
+
+/// Prints one finished run's bounded log tail and final status line.
+Future<void> _reportSharedTestRunnerDone(
+  SharedTestRunnerStatus status,
+  String logPath,
+) async {
+  for (final line in await readSharedTestRunnerLogTail(logPath)) {
+    stdout.writeln(line);
+  }
+  if (status.failure != null) {
+    stderr.writeln(status.failure);
+  }
+  final exit = status.exit ?? sharedTestRunnerStateErrorExit;
+  stdout.writeln(
+    'test [${status.queueOn ? 'queue on' : 'queue off'}] '
+    'exit=$exit wait=${status.waitMs}ms duration=${status.durationMs}ms '
+    'log=$logPath',
+  );
 }

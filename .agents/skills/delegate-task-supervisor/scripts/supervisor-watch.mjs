@@ -28,7 +28,13 @@ import {
   taskResultForView,
   writeJsonAtomic,
 } from './supervisor-core.mjs';
-import { TERMINAL_STATUSES, WATCH_EVENT_VERSION, isActionableEvent } from './supervisor-events.mjs';
+import {
+  TERMINAL_STATUSES,
+  WATCH_EVENT_VERSION,
+  cardHookFailureReason,
+  isActionableEvent,
+} from './supervisor-events.mjs';
+import { boundCardLine, writeRunningCards } from './supervisor-cards.mjs';
 import { buildWatchSummaries, formatRoute, parseSizeCaps } from './supervisor-summary.mjs';
 import { createExternalEvents, parseExternalSpec } from './supervisor-external.mjs';
 
@@ -334,6 +340,12 @@ export function reconcileRun(runDir) {
       .length;
     manifest.seq = seq;
     writeJsonAtomic(paths.manifest, manifest);
+    // The running-card list is the same projection as the repaired task set:
+    // a card whose only task was just settled must leave it here too, or a
+    // watcher would keep prioritizing a dead run's cards.
+    try {
+      writeRunningCards(paths.runningCards, Object.values(manifest.tasks || {}));
+    } catch {}
   }
   outcome.changed = changed;
   return outcome;
@@ -362,6 +374,34 @@ function enrichWatchEvent(runDir, event) {
     ...event,
     actionable,
   };
+  // A card hook reports one line per card. Success and unchanged lines stay
+  // quiet; each failed line becomes its own low-priority actionable entry, so a
+  // two-card failure is two lines naming two cards instead of one blob. A hook
+  // that could not start, timed out, or exited non-zero without a failed line
+  // still names every card it was asked to move, with the short cause.
+  if (event.kind === 'card_hook') {
+    const failed = Array.isArray(event.failed) ? event.failed : [];
+    const cause = cardHookFailureReason(event);
+    if (cause === null) {
+      enriched.line = `${at ?? '[unknown time]'}  ${event.taskId ?? '?'}  card_hook`
+        + `  ${boundCardLine((event.lines ?? []).join('; ') || 'no output')}`;
+      return enriched;
+    }
+    const reported = failed.length > 0
+      ? failed
+      : (Array.isArray(event.cards) && event.cards.length > 0
+        ? event.cards.map((card) => `card ${card}: ${cause}`)
+        : [cause]);
+    return reported.map((line) => {
+      const bounded = boundCardLine(line);
+      return {
+        ...enriched,
+        actionable: true,
+        cardHookLine: bounded,
+        line: `${at ?? '[unknown time]'}  ${event.taskId ?? '?'}  card_hook  ${bounded}`,
+      };
+    });
+  }
   if (!event.taskId) {
     // A dead supervisor is a run-level fact, so the line names the lost pid and
     // the tasks it left non-terminal instead of pretending a task stalled.
@@ -382,6 +422,21 @@ function enrichWatchEvent(runDir, event) {
     enriched.route = event.toRoute ?? task?.route ?? null;
     enriched.line = `${at ?? '[unknown time]'}  ${event.taskId}  route_changed`
       + `  ${fromLine ?? '?'} -> ${toLine ?? '?'}`;
+    return enriched;
+  }
+  if (event.kind === 'provider_wait') {
+    // The wait is the event: name who is waiting and, when the daemon stated
+    // it, the time the next attempt returns, so the coordinator can decide
+    // without a second read.
+    const who = [event.provider, event.model].filter(Boolean).join('/') || 'provider ?';
+    const waited = Number(event.waitedMs);
+    enriched.provider = event.provider ?? null;
+    enriched.model = event.model ?? null;
+    enriched.resumeAt = event.resumeAt ?? null;
+    enriched.line = `${at ?? '[unknown time]'}  ${event.taskId}  provider_wait  ${who}`
+      + (event.cause ? ` (${event.cause})` : '')
+      + (Number.isFinite(waited) ? `  waited ${formatDuration(waited)}` : '')
+      + (event.resumeAt ? `  resume ${event.resumeAt}` : '');
     return enriched;
   }
   const terminal = TERMINAL_STATUSES.has(event.to);
@@ -541,7 +596,9 @@ export async function watchCommand(options) {
         if (event.seq > boundary) boundary = event.seq;
         if (event.seq <= run.handled) continue;
         const enriched = enrichWatchEvent(run.runDir, event);
-        if (includeAll || enriched.actionable) batch.push(enriched);
+        for (const entry of Array.isArray(enriched) ? enriched : [enriched]) {
+          if (includeAll || entry.actionable) batch.push(entry);
+        }
       }
       if (boundary > (pendingCursor.get(run.runDir) ?? 0)) pendingCursor.set(run.runDir, boundary);
     }

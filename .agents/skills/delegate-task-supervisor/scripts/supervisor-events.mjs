@@ -54,6 +54,10 @@ export const ACTIONABLE_KINDS = new Set([
   // example, a provider hit its usage limit). The coordinator has to know so
   // new sessions are not sent to the exhausted provider.
   'route_changed',
+  // A daemon wait that has lasted long enough to matter: a provider usage
+  // window can park a task for hours, and only a coordinator can cancel it and
+  // continue on the fallback route. Short automatic retries never reach it.
+  'provider_wait',
 ]);
 
 // States an orchestrator must react to: terminal outcomes plus every stop that
@@ -84,7 +88,23 @@ export const WATCH_STATUSES = new Set([
   'supervisor_dead',
   'retry_exhausted',
   'route_changed',
+  'provider_wait',
 ]);
+
+/**
+ * The short failure cause of a `card_hook` event, or null when the hook
+ * succeeded. A hook stays actionable when its report has a failed card line,
+ * and also when it could not start, timed out, or exited non-zero without any
+ * failed line: an unreachable tracker must show one line, never silence.
+ */
+export function cardHookFailureReason(event) {
+  if (!event || event.kind !== 'card_hook') return null;
+  if (Array.isArray(event.failed) && event.failed.length > 0) return 'failed';
+  if (event.error) return `failed ${String(event.error)}`;
+  if (event.timedOut === true) return 'failed timeout';
+  if (Number.isInteger(event.exitCode) && event.exitCode !== 0) return `failed exit ${event.exitCode}`;
+  return null;
+}
 
 /**
  * True when a journal record deserves an orchestrator wake-up.
@@ -97,6 +117,9 @@ export const WATCH_STATUSES = new Set([
 export function isActionableEvent(event) {
   if (!event || typeof event !== 'object') return false;
   if (event.kind === 'run_completed') return false;
+  // A card hook keeps success and unchanged lines quiet: only a failure is
+  // worth a coordinator's attention.
+  if (event.kind === 'card_hook') return cardHookFailureReason(event) !== null;
   if (event.kind && ACTIONABLE_KINDS.has(event.kind)) return true;
   return ACTIONABLE_STATUSES.has(event.to);
 }

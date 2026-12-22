@@ -1231,38 +1231,51 @@ therefore:
 A successful turn is unaffected: its canonical acceptance already removes the
 draft, so the release is a no-op.
 
-Terminal provider and deterministic local failures are distinct from refusals
-and blocked parks: they close the turn as `cancelled` without writing a
-blocked notice and publish one display-only assistant `failed_turn` event or
-history row. The additive row carries `metadata.display_kind = failed_turn`,
-the committed `message_id`/`turn_id`, and top-level `request_id`,
-`replies_to_message_id`, `provider_instance_id`, `provider_display_name`,
-`model`, `reason`, `retryable`, `title`, `message`, optional sanitized
-`provider_message`, `actions` (snake_case, preserving each class's existing
-relative action order with `stop`/`continue_with_provider` omitted and `retry`
-always included for every failure class; `change_provider` is added, removed,
-or reordered only as the class's existing `uiActions` allow), and UTC
-`created_at`. Event order is
+A terminal provider failure is neither a refusal nor a closed turn: it parks
+the request with a `session.runtime_notice` in `blocked`, `waiting`, or `fatal`
+status, keeping the owned work item `blocked`/`waiting` and the suspended run
+resumable. A parked notice always advertises `retry` (an automatic retry in
+progress is not manually retryable), alongside the class's existing `uiActions`
+such as `change_provider`, provider settings, `stop`, or
+`continue_with_provider` where the class allows them. Retry resumes the parked
+request; a new message replaces it instead: the parked request is cancelled
+exactly once, its notice and checkpoints are cleared, and the new turn starts
+carrying the failed user message and the new message in role order. No
+`failed_turn` row is written for a provider failure, and a daemon restart
+preserves the parked owner and notice.
+
+Deterministic local failures (image capability, history projection,
+thinking-wire rejection, storage full) are distinct: they close the turn as
+`cancelled` without writing a blocked notice and publish one display-only
+assistant `failed_turn` event or history row. The additive row carries
+`metadata.display_kind = failed_turn`, the committed `message_id`/`turn_id`, and
+top-level `request_id`, `replies_to_message_id`, `provider_instance_id`,
+`provider_display_name`, `model`, `reason`, `retryable`, `title`, `message`,
+optional sanitized `provider_message`, `actions` (snake_case, preserving each
+class's existing relative action order with `stop`/`continue_with_provider`
+omitted and `retry` always included; `change_provider` is added, removed, or
+reordered only as the class's existing `uiActions` allow), and UTC `created_at`.
+Event order is
 notice cleared → authoritative idle execution snapshot → canonical `failed_turn`
-→ FIFO drain. The turn registers no suspended run, emits no `final_answer`,
-and writes no interrupted-tool replay. A new message is admitted immediately
-before and after restart; manual Retry is always available for every failure
-class and replays the latest root through `session.turn_replay` as a new turn.
-The failed-card request carries `require_latest_root`; the daemon revalidates
-that the target remains the latest active replay-eligible root on initial,
+→ FIFO drain. The turn registers no suspended run, emits no `final_answer`, and
+writes no interrupted-tool replay. A new message is admitted immediately before
+and after restart; manual Retry remains available on the failed-turn card and
+replays the latest root through `session.turn_replay` as a new turn. The
+failed-card request carries `require_latest_root`; the daemon revalidates that
+the target remains the latest active replay-eligible root on initial,
 post-idle, and revision-retry admission and returns `not_latest_turn` without
 Stop or mutation when a newer root committed, while ordinary earlier-message
-replay omits the flag unchanged. Change model/provider follows each class's existing `uiActions` behavior and
-updates the session route first and then replays with the selected
-`provider_instance_id`/`model_id` (cancelling changes nothing). If the closure
-transaction cannot persist, SQLite rolls back completely and no `failed_turn`
-row or event is produced; the runtime emits an assistant error response with
-`error_code: failed_turn_pending_close`, `pending_close: true`, and
-`storage_full: true` when the failure is a full disk, retains the pending close,
-and retries the owner-checked close before admitting or queuing the next send
-(rejecting that send with the same error while storage remains unavailable
-rather than queueing behind a dead turn). The untouched durable owner remains
-available to normal restart recovery.
+replay omits the flag unchanged. Change model/provider follows each class's
+existing `uiActions` behavior and updates the session route first and then
+replays with the selected `provider_instance_id`/`model_id` (cancelling changes
+nothing). If the closure transaction cannot persist, SQLite rolls back
+completely and no `failed_turn` row or event is produced; the runtime emits an
+assistant error response with `error_code: failed_turn_pending_close`,
+`pending_close: true`, and `storage_full: true` when the failure is a full
+disk, retains the pending close, and retries the owner-checked close before
+admitting or queuing the next send (rejecting that send with the same error
+while storage remains unavailable rather than queueing behind a dead turn). The
+untouched durable owner remains available to normal restart recovery.
 
 ### 4.6.1. When a refusal names no request
 

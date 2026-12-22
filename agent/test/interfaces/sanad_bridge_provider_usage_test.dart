@@ -7,6 +7,7 @@
 //   • `unsupported` when no adapter is registered for the instance's template.
 //   • `failed` when the instance does not exist.
 //   • `auth_required` when the adapter cannot fetch (no credential).
+//   • Typed adapter failure messages surface verbatim to the client.
 //   • Raw token / response body never crosses the protocol boundary.
 //   • Usage failure does NOT change instance status or readiness.
 //   • provider.usage.support returns per-instance support flags.
@@ -288,6 +289,30 @@ void main() {
       expect(payload['status'], ProviderUsageResultStatus.authRequired);
     });
 
+    test('auth_required surfaces the typed adapter message verbatim', () async {
+      final registry = ProviderUsageRegistry();
+      final instanceId = createInstance('opencode-go', 'OpenCode Go');
+      registry.register(_AuthThrowingAdapter(instanceId));
+
+      final bridge = bridgeWith(
+        registry: registry,
+        httpClientFactory: () => _NullClient(),
+      );
+
+      final env = await sendCommand(
+        bridge,
+        'provider.usage.get',
+        payload: {'request_id': 'req-auth', 'provider_instance_id': instanceId},
+      );
+
+      final payload = env['payload'] as Map<String, dynamic>;
+      expect(payload['status'], ProviderUsageResultStatus.authRequired);
+      expect(
+        payload['message'],
+        'OpenCode Go API key is required to view usage.',
+      );
+    });
+
     test('usage failure does not change instance readiness/status', () async {
       final registry = ProviderUsageRegistry();
       final instanceId = createInstance('openai-codex', 'ChatGPT Stable');
@@ -539,6 +564,27 @@ class _ThrowingAdapter implements ProviderUsageAdapter {
   @override
   Future<ProviderUsageSnapshot> fetch(ProviderUsageContext context) async {
     throw const ProviderUsageUnavailableException('backend down');
+  }
+}
+
+class _AuthThrowingAdapter implements ProviderUsageAdapter {
+  final String instanceId;
+  _AuthThrowingAdapter(this.instanceId);
+
+  @override
+  String get templateId => 'opencode-go';
+
+  @override
+  String get sourceLabel => 'test';
+
+  @override
+  bool canFetch(ProviderUsageContext context) => true;
+
+  @override
+  Future<ProviderUsageSnapshot> fetch(ProviderUsageContext context) async {
+    throw const ProviderUsageAuthException(
+      'OpenCode Go API key is required to view usage.',
+    );
   }
 }
 

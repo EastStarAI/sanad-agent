@@ -1,4 +1,6 @@
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
+import 'package:sanad_agent/core/provider_runtime/recovery_notice_copy.dart';
+import 'package:sanad_agent/core/provider_runtime/runtime_notice.dart';
 import 'package:sanad_agent/core/provider_thinking/session_route_thinking_control.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_route_preference_store.dart';
 import 'package:sanad_agent/core/provider_thinking/thinking_selection_resolver.dart';
@@ -9,6 +11,22 @@ import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/engine/runtime/compaction_failure_notice.dart';
 import 'package:sanad_agent/interfaces/runtime/session_run_orchestrator.dart';
 import 'package:sanad_agent/interfaces/session_payload_builder.dart';
+
+/// Source marker emitted beside an explicitly requested persisted context reading.
+const String persistedContextUsageSource = 'persisted_metadata';
+
+/// Returns the persisted session-metadata `context_usage` map, or null when the
+/// metadata carries none.
+///
+/// This is the only source an explicitly persisted context request may trust:
+/// `SessionHistoryProjector._latestContextUsage` can derive a value from an
+/// assistant message row, which is not the persisted reading.
+Map<String, dynamic>? persistedContextUsageFor(
+  Map<String, dynamic>? sessionMetadata,
+) {
+  final persisted = sessionMetadata?['context_usage'];
+  return persisted is Map ? Map<String, dynamic>.from(persisted) : null;
+}
 
 /// Shared runtime lookups for session projections (history and status).
 ///
@@ -93,12 +111,22 @@ class SessionRuntimeProjection {
       return null;
     }
     final payload = Map<String, dynamic>.from(persisted.toPayload());
-    // A scheduled wait can be shortened by a manual retry, so the recovery
-    // actions are widened for every projected state, not only `blocked`.
+    // The same Retry rule as a live or hydrated notice: a parked failure keeps
+    // Retry, while a scheduled wait already owns its next attempt and must not
+    // offer a manual one. Stop and Change provider stay reachable for every
+    // projected recovery state.
+    final status = RuntimeNoticeStatus.values.firstWhere(
+      (value) => value.name == persisted.status,
+      orElse: () => RuntimeNoticeStatus.blocked,
+    );
     final actions = <String>{
-      ...((payload['actions'] as List?) ?? const []).map((e) => e.toString()),
+      ...((payload['actions'] as List?) ?? const [])
+          .map((e) => e.toString())
+          // A row written by an older build may still carry the manual Retry
+          // for a scheduled wait; the rule below is the only source of Retry.
+          .where((action) => action != 'retry'),
       'stop',
-      'retry',
+      if (RecoveryNoticeCopy.retryAvailableFor(status)) 'retry',
       'changeProvider',
     }.toList();
     payload['actions'] = actions;

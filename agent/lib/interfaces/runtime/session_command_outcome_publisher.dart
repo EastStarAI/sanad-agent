@@ -48,6 +48,35 @@ class SessionCommandOutcomePublisher {
     );
   }
 
+  /// Emits the canonical queued user acknowledgement for one accepted Send.
+  ///
+  /// [runId] stays a parameter because the queued and immediate admissions
+  /// name the run differently; this owner keeps only the shared shape.
+  void queuedUserAccepted({
+    required GatewayEvent event,
+    required String? requestId,
+    required DateTime receivedAt,
+    String? runId,
+  }) {
+    _emit(
+      GatewayResponse(
+        sessionId: event.sessionId,
+        platformId: event.platformId,
+        message: Message(
+          role: MessageRole.user,
+          content: event.message.content,
+          metadata: {
+            'queued': true,
+            'request_id': requestId,
+            'received_at': receivedAt.toUtc().toIso8601String(),
+          },
+        ),
+        isComplete: true,
+        runId: runId,
+      ),
+    );
+  }
+
   void pendingSteerChanged(String? platformId, PendingSteerRecord? record) {
     if (record == null) return;
     _emit(

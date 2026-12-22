@@ -10,11 +10,11 @@ import 'llm_request_options.dart';
 import 'provider_request_cancelled_exception.dart';
 
 /// Callback invoked when the rate limiter blocks a request. The runtime uses
-/// it to broadcast a `session.runtime_notice` (Plan 30 §6.3, §4.1). Returns a
-/// future that the wrapper awaits before retrying — the runtime may keep the
-/// notice live until retry completes, then emit `cleared`.
+/// it to broadcast a `session.runtime_notice` (Plan 30 §6.3, §4.1) and returns
+/// whether admission is still allowed: false means the waiting turn owner was
+/// refused, so the wrapper cancels before any provider call.
 typedef RuntimeNoticeEmitter =
-    Future<void> Function({
+    bool Function({
       required String providerInstanceId,
       required Duration retryAfter,
       int? limit,
@@ -55,10 +55,18 @@ class RateLimitedLLMAdapter
   /// The runtime wires this to its notice broadcaster.
   final RuntimeNoticeEmitter? onRateLimited;
 
-  /// Optional cancellation token (e.g. a Completer that completes on stop or
-  /// provider change). When it fires during a wait, the wrapper throws
-  /// [RateLimitCancelled] without invoking the inner adapter.
-  final Future<void>? cancelToken;
+  /// Optional callback fired once a wait is over and the request may proceed.
+  /// It returns whether the exact turn owner the wait parked was restored. A
+  /// false result means that owner was lost (stop, newer generation, replaced
+  /// run), so the request must not be admitted.
+  final bool Function()? onWaitCompleted;
+
+  /// Optional cancellation token source (e.g. the recovery service's token for
+  /// this run). It is read at each wait, never captured once: a later wait in
+  /// the same turn must race the token created for it, not a retired one.
+  /// When it fires during a wait, the wrapper throws [RateLimitCancelled]
+  /// without invoking the inner adapter.
+  final Future<void> Function()? cancelToken;
 
   RateLimitedLLMAdapter(
     this._inner, {
@@ -66,6 +74,7 @@ class RateLimitedLLMAdapter
     required this.requestsPerMinute,
     required this.limiter,
     this.onRateLimited,
+    this.onWaitCompleted,
     this.cancelToken,
   });
 
@@ -131,21 +140,24 @@ class RateLimitedLLMAdapter
     if (probe.granted) return;
 
     // Slow path: emit notice, then wait for a slot.
-    if (onRateLimited != null) {
-      await onRateLimited!(
-        providerInstanceId: providerInstanceId,
-        retryAfter: probe.retryAfter,
-        // A hold describes the provider's own window, so no local
-        // requests-per-minute limit is claimed for it, and its typed deadline
-        // is carried through so admission never shows a relative countdown.
-        limit: hold == null ? requestsPerMinute : null,
-        usageHoldUntil: hold == null
-            ? null
-            : limiter.usageHoldUntil(providerInstanceId),
-      );
+    if (onRateLimited != null && !onRateLimited!(
+      providerInstanceId: providerInstanceId,
+      retryAfter: probe.retryAfter,
+      // A hold describes the provider's own window, so no local
+      // requests-per-minute limit is claimed for it, and its typed deadline
+      // is carried through so admission never shows a relative countdown.
+      limit: hold == null ? requestsPerMinute : null,
+      usageHoldUntil: hold == null
+          ? null
+          : limiter.usageHoldUntil(providerInstanceId),
+    )) {
+      // The waiting owner was refused before anything was published.
+      throw RateLimitCancelled(providerInstanceId);
     }
     final scopeCancel = scope?.whenCancelled;
-    final mergedCancel = _mergeCancelTokens(cancelToken, scopeCancel);
+    // Read the token after the notice: reporting the wait may have retired a
+    // completed token and created this wait's own live one.
+    final mergedCancel = _mergeCancelTokens(cancelToken?.call(), scopeCancel);
     final permit = await limiter.waitForSlot(
       providerInstanceId,
       requestsPerMinute,
@@ -162,6 +174,13 @@ class RateLimitedLLMAdapter
     // a title request whose budget expired while the window opened).
     if (scope != null && !scope.isPublicationOpen) {
       throw ProviderRequestCancelledException(operation: 'rate_limit_wait');
+    }
+    // The wait is over in-process: restore the durable owner it parked in
+    // `waiting`, under the same owner compare-and-set a retry wake uses. A
+    // refused claim means a stop, a newer generation, or a replaced run won,
+    // so this request is never admitted.
+    if (!(onWaitCompleted?.call() ?? true)) {
+      throw RateLimitCancelled(providerInstanceId);
     }
   }
 

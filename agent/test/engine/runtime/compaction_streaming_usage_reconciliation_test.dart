@@ -118,6 +118,8 @@ class _TestRuntimeService extends AgentRuntimeService {
     required String sessionId,
     String? requestId,
     String? runId,
+    String? workItemId,
+    int? generation,
   }) =>
       adaptersByProvider[signature.providerInstanceId] ??
       turnAdapter ??
@@ -126,6 +128,8 @@ class _TestRuntimeService extends AgentRuntimeService {
         sessionId: sessionId,
         requestId: requestId,
         runId: runId,
+        workItemId: workItemId,
+        generation: generation,
       );
 }
 

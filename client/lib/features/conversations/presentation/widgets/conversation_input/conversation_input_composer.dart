@@ -99,6 +99,7 @@ class ConversationInputComposer extends StatelessWidget {
           children: [
             if (inputSlice.runtimeNotice != null) ...[
               RuntimeNoticeCard(
+                key: const Key('runtime_notice_card'),
                 notice: inputSlice.runtimeNotice!,
                 borderColor: borderColor,
                 inputBgColor: inputBgColor,
@@ -178,6 +179,7 @@ class ConversationInputComposer extends StatelessWidget {
     final activeModelId = inputSlice.nextMessageModel?.trim().isNotEmpty == true
         ? inputSlice.nextMessageModel?.trim()
         : selectedSession?.model?.trim();
+    dismissComposerKeyboardForOverlay(context);
     await showDialog<void>(
       context: context,
       requestFocus: !AppPlatform.isMobile,
