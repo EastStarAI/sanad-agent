@@ -1057,9 +1057,9 @@ jobs:
 
   client-web:
     name: Web startup composition
-    # D30 envelope stage 3: runs beside the CLI and native lanes instead of
-    # waiting for them (4 concurrent jobs, at most 2 macOS).
-    needs: [classify, client-tests]
+    # D30 envelope stage 3: runs beside the CLI and native lanes, after both
+    # shard lanes like its stage-3 siblings (4 concurrent jobs, at most 2 macOS).
+    needs: [classify, agent-tests, client-tests]
     if: ${{ !cancelled() && (github.event_name != 'schedule' || github.repository == 'EastStarAI/sanad-agent') && needs.classify.outputs.client_web == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 20

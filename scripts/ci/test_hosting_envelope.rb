@@ -203,61 +203,19 @@ ci_totals.sort.each do |stage, entry|
              "ci stage #{stage} can run #{entry[:macos]} concurrent macOS jobs (#{entry[:names].join(', ')}), above #{MAX_MACOS}")
 end
 
-# ---- Stage barriers -------------------------------------------------------
-# A stage total is meaningful only when every job of an earlier stage must
-# finish before each job of a later one starts. `sensitive-review` is the one
+# The shard stage is the only stage at the ceiling, so nothing may run beside
+# it: every other CI job must finish before both shards start or start after
+# both end - an ancestor or a descendant of each. `sensitive-review` is the one
 # named exception: it feeds only the aggregate, is one job of a few seconds,
-# and starts with the analyzers. Any other overlapping pair is not exempted;
-# its jobs are counted together so the reported maximum stays honest.
-stage_of = stages(ci)
-by_stage = Hash.new { |hash, key| hash[key] = [] }
-stage_of.each { |name, stage| by_stage[stage] << name }
-overlapping = []
-by_stage.keys.sort.combination(2) do |earlier, later|
-  by_stage[earlier].each do |first|
-    next if first == 'sensitive-review'
-    by_stage[later].each do |second|
-      overlapping << [first, second] unless ancestors(ci, second).include?(first)
-    end
-  end
+# and starts with the analyzers.
+ceiling = %w[agent-tests client-tests]
+ci.each_key do |name|
+  next if ceiling.include?(name) || name == 'sensitive-review'
+  before = ceiling.all? { |lane| ancestors(ci, name).include?(lane) }
+  after = ceiling.all? { |lane| ancestors(ci, lane).include?(name) }
+  check.call(before || after,
+             "#{name} can run beside the ceiling stage: it is neither an ancestor nor a descendant of #{ceiling.join(' and ')}")
 end
-
-# Jobs connected by an overlap are counted together, because they can be
-# active at the same time.
-parent = {}
-find = lambda do |name|
-  parent[name] ||= name
-  while parent[name] != name
-    parent[name] = parent[parent[name]]
-    name = parent[name]
-  end
-  name
-end
-overlapping.each do |first, second|
-  root_first = find.call(first)
-  root_second = find.call(second)
-  parent[root_first] = root_second unless root_first == root_second
-end
-grouped = Hash.new { |hash, key| hash[key] = [] }
-overlapping.flatten.uniq.each { |name| grouped[find.call(name)] << name }
-overlap_totals = grouped.values.map do |names|
-  names = names.sort
-  {
-    jobs: names.sum { |name| ci_concurrency.fetch(name)[:jobs] },
-    macos: names.sum { |name| ci_concurrency.fetch(name)[:macos] },
-    names: names
-  }
-end
-overlap_totals.each do |entry|
-  check.call(entry[:jobs] <= MAX_JOBS,
-             "overlapping jobs #{entry[:names].join(' + ')} can run #{entry[:jobs]} at once, above #{MAX_JOBS}")
-  check.call(entry[:macos] <= MAX_MACOS,
-             "overlapping jobs #{entry[:names].join(' + ')} can run #{entry[:macos]} macOS jobs at once, above #{MAX_MACOS}")
-end
-ci_max = {
-  jobs: (ci_totals.values.map { |entry| entry[:jobs] } + overlap_totals.map { |entry| entry[:jobs] }).max,
-  macos: (ci_totals.values.map { |entry| entry[:macos] } + overlap_totals.map { |entry| entry[:macos] }).max
-}
 
 # The scheduled reusable macOS suite must be the final CI stage, after every
 # other CI job and specifically after CI's own macOS lanes, so its two macOS
@@ -285,10 +243,7 @@ check.call(missing_ancestors.empty?,
 if failures.empty?
   ci_summary = ci_totals.sort.map { |stage, entry| "s#{stage}=#{entry[:jobs]}/#{entry[:macos]}mac" }.join(' ')
   macos_summary = macos_totals.sort.map { |stage, entry| "s#{stage}=#{entry[:jobs]}/#{entry[:macos]}mac" }.join(' ')
-  overlap_summary = overlap_totals.map { |entry| "#{entry[:names].join('+')}=#{entry[:jobs]}/#{entry[:macos]}mac" }
-  puts "Hosting envelope checks passed (<=#{MAX_JOBS} jobs and <=#{MAX_MACOS} macOS per stage; " \
-       "max #{ci_max[:jobs]} jobs/#{ci_max[:macos]} macOS; ci: #{ci_summary}; macos-suite: #{macos_summary}" \
-       "#{overlap_summary.empty? ? '' : "; overlapping: #{overlap_summary.join(', ')}"})."
+  puts "Hosting envelope checks passed (<=#{MAX_JOBS} jobs and <=#{MAX_MACOS} macOS per stage; ci: #{ci_summary}; macos-suite: #{macos_summary})."
   exit 0
 end
 

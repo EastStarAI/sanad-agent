@@ -28,7 +28,12 @@ Raise the Public CI hosting envelope from four to eight concurrent jobs (the two
 
 1. Ceiling: `docs-governance` and `release-security` join the `needs` of `agent-tests` and `client-tests`. They take 9 and 21 seconds and start with the analyzers (about 100 seconds), so nothing gets slower, and `!cancelled()` still runs the shards when one of them fails.
 2. `sensitive-review` stays out of the shard needs, otherwise a label re-run restarts every shard. It is one job of a few seconds that starts with the analyzers; it is the single named exception, stated in the guard and in `docs/operations/continuous_integration.md`.
-3. Guard `scripts/ci/test_hosting_envelope.rb`: (a) every lane except the aggregate must contain `!cancelled()`, and no `always` in any spelling; (b) a stage total is valid only if the stages are real barriers - every job of an earlier stage must be an ancestor of each job of the next stage, with `sensitive-review` as the only named exception; any other non-barrier pair is counted together instead of exempted, and the resulting maximum is reported; (c) a clear message when `all-required` drops `sensitive-review`.
+3. Guard `scripts/ci/test_hosting_envelope.rb`: (a) every lane except the aggregate must contain `!cancelled()`, and no `always` in any spelling; (b) the shard stage is the only stage at the ceiling, so every other CI job must be an ancestor or a descendant of both shard lanes, `sensitive-review` the only named exception; (c) a clear message when `all-required` drops `sensitive-review`.
+
+## Round 3 Decisions (coordinator, simplification only)
+
+1. `client-web` takes the same needs as its stage-3 siblings: `[classify, agent-tests, client-tests]`.
+2. The guard replaces the overlap grouping with one short rule for the only stage at the ceiling: every other CI job is an ancestor or a descendant of both `agent-tests` and `client-tests`, except `sensitive-review`. No grouping, no second maximum.
 
 ## Gates
 
@@ -66,6 +71,14 @@ Raise the Public CI hosting envelope from four to eight concurrent jobs (the two
 - [x] `ci.yml`: shard lanes also need `docs-governance` and `release-security`; comments updated.
 - [x] Docs page states the single `sensitive-review` exception.
 - [x] Guard green, CI tool tests green, bundled-skill check skipped because the skill did not change.
+- [x] Commit locally; push to no remote.
+
+### G7 - Round 3 simplification
+- [x] Record the round-3 decisions (above).
+- [x] `client-web` needs both shard lanes, like its stage-3 siblings.
+- [x] Guard rule simplified to the ceiling-exclusivity rule; red first by removing `docs-governance` from one shard's needs.
+- [x] Docs paragraph and this file shortened.
+- [x] Guard green; CI tool tests green.
 - [x] Commit locally; push to no remote.
 
 ## Acceptance Criteria

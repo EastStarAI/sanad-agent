@@ -435,15 +435,11 @@ never overlaps, and pins that only the aggregate needs `sensitive-review`, that
 every lane uses `!cancelled()`, and that no job except the aggregate uses
 `always()`.
 
-The stage totals are also checked as barriers: every job of an earlier stage
-must be an ancestor of each job of a later one. `sensitive-review` is the
-single named exception - it is one job of a few seconds that starts with the
-analyzers, and it feeds only the aggregate, so it stays out of the shard needs
-and a protected-label re-run restarts no shard. A non-barrier pair anywhere
-else is not exempted: the overlapping jobs are counted together and the
-maximum is reported, which is why `agent-tests`, `client-web`, and
-`sanad-dev-platforms` form one group (6 jobs, 1 macOS) inside the 8-job
-ceiling.
+The shard stage is the only stage at the ceiling, so the guard proves nothing
+can run beside it: every other CI job must be an ancestor or a descendant of
+both `agent-tests` and `client-tests`. `sensitive-review` is the single named
+exception - one job of a few seconds that starts with the analyzers and feeds
+only the aggregate, so a protected-label re-run restarts no shard.
 
 ### Measured baseline
 
