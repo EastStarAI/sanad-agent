@@ -45,9 +45,9 @@ Raise the Public CI hosting envelope from four to eight concurrent jobs (the two
 - [x] Leave `docs/plans/142-agentic-workflow.md` as history.
 
 ### G4 - Local verification
-- [ ] Envelope guard green; `actionlint` on `ci.yml` (already installed).
-- [ ] Every script the `docs-governance` and `release-security` jobs run, locally, with `LC_ALL=en_US.UTF-8` for Ruby; record what a host cannot run (no tool download, no `gh`).
-- [ ] Focused Agent tests that parse `ci.yml` stay green.
+- [x] Envelope guard green; `actionlint` on `ci.yml` (already installed).
+- [x] Every script the `docs-governance` and `release-security` jobs run, locally, with `LC_ALL=en_US.UTF-8` for Ruby; record what a host cannot run (no tool download, no `gh`).
+- [x] Focused Agent tests that parse `ci.yml` stay green.
 
 ### G5 - Delivery
 - [ ] Commit each gate (no attribution lines); push the branch to the `gitlab` remote only.
