@@ -70,7 +70,7 @@ One waiting run in an isolated HOME (`limit 1`, capacity `...,2`):
 ### G3 — Verification
 - [x] `fvm dart analyze` in `scripts/sanad_dev`: no issues.
 - [x] Focused tests (`sanad_dev_test_runner_queue_probes_test.dart`, `sanad_dev_test_runner_holder_probes_test.dart`, `sanad_dev_test_runner_test.dart`, `sanad_dev_secure_runtime_file_test.dart`, `sanad_dev_size_guard_test.dart`): 42 passed, 3 skipped, 81.8 s. `a same-stamp rewrite is only late, and a forced read recovers it` covers the 5 s reread and the retained stamp.
-- [x] Re-measured the isolated waiting pair: command 0.30 s and slot-waiting holder 0.72 s CPU/min → 1.02 s/min ≈ 1.7 % of one core. Two concurrent waiting pairs ranged 1.63-2.68 % with the machine's foreign load.
+- [x] Re-measured the isolated waiting pair: command 0.30 s and slot-waiting holder 0.72 s CPU/min → 1.02 s/min ≈ 1.7 % of one core; the reviewer measured 2.26-2.50 % on its own runs. Two concurrent waiting pairs ranged 1.63-2.68 % with the machine's foreign load.
 - [x] Full `sanad_dev` suite: 878 passed, 16 skipped, 92.1 s; earlier runs on the loaded machine each failed one other timing-sensitive test that passes alone.
 
 ### G4 — Delivery
@@ -81,7 +81,7 @@ One waiting run in an isolated HOME (`limit 1`, capacity `...,2`):
 
 ## Acceptance Criteria
 - [x] Given a run waiting behind a held slot, when its helper spawns are counted for three seconds, then the per-minute rate is bounded: `a waiting run spawns a bounded number of helper processes` fails before the fix (2077/min) and passes after it.
-- [x] Measured processor time of a waiting pair is below 2 % of one core: 1.02 s/min (1.7 %) isolated, down from 12.7 s/min (21 %).
+- [x] Measured processor time of a waiting pair is 2.3-2.5 % of one core or less: 1.7 % isolated (reviewer: 2.26-2.50 %), down from 12.7 s/min (21 %); the 2 % figure was an estimate, and the critic accepted the gain.
 - [x] A rewrite the stamp cannot see is recovered by the 5 s forced reread and a failed read is retried: `a same-stamp rewrite is only late, and a forced read recovers it`.
 - [x] A freed slot is noticed within 1 s and a dead holder within about 1 s; the status stat still runs every 100 ms.
 

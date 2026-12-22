@@ -654,8 +654,9 @@ for 11 minutes while no test ran (each command ~45 s, three holders 70-96 s CPU)
   the detached holder is not cancelled, as before).
 - Evidence: the isolated waiting pair (command + slot-waiting holder) measured
   12.7 s CPU/min (21 % of one core) before and 1.02 s/min (1.7 %) after
-  (command 0.30, holder 0.72). Two concurrent waiting pairs measured
-  1.63-2.68 % under the machine's foreign load.
+  (command 0.30, holder 0.72); the reviewer measured 2.26-2.50 % on its own
+  runs. Two concurrent waiting pairs measured 1.63-2.68 % under the machine's
+  foreign load.
 - Tests: the red-first `a waiting run spawns a bounded number of helper
   processes` (`sanad_dev_test_runner_queue_probes_test.dart`) counted 104
   `chmod`/`kill` helper spawns in 3.0 s (2077/min) before the fix and passes the
