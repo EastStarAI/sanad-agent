@@ -22,7 +22,10 @@ ones its current role or task still needs.
   `skill_load` tool inside the source range that THIS compaction removes, no
   duplicates. A skill whose text is still in the retained tail is not named. A
   failed load is not named.
-- A `SKILL.md` read with the file reading tool counts too, with its path.
+- Only successful `skill_load` calls are named, with their trimmed label. A
+  `SKILL.md` file read is out of scope: delegated agents may still use that
+  fallback, so some names can be missing, which is preferable to wrong reload
+  advice. Revisit only if omissions matter in practice.
 - Every compaction works like the first one: only its own source range counts.
   No list is carried over from an earlier compaction. A name that was not read
   again since the last compaction does not appear.
@@ -43,16 +46,16 @@ ones its current role or task still needs.
 - [x] Owning code read: `CompactionInternalSummary`, `CompactionSummaryProjection`,
       `ContextCompactionEngine`, `CompactionOperationCodec`, `ModelProjectionBuilder`
       and the existing projection/engine tests.
-- [x] Red tests written and observed failing before the implementation.
+- [ ] Red tests written and observed failing before the implementation.
 
 ### G1 - Implementation
 
 - [x] Optional additive `loadedSkillNames` field on the internal summary, encoded
       and decoded with the row; an old row without it reads as an empty list.
-- [x] One deterministic extractor names successful `skill_load` calls and
+- [ ] One deterministic extractor names successful `skill_load` calls and
       successful `SKILL.md` `file_read` paths in the source range, deduplicated,
       minus everything the retained tail still carries.
-- [x] `CompactionSummaryProjection.format` appends the exact reminder as its last
+- [ ] `CompactionSummaryProjection.format` appends the exact reminder as its last
       line only when the list is non-empty; the projected previous summary handed
       to the summarizing model omits it.
 - [x] `buildCandidate` attaches only this compaction's extracted list, after
@@ -60,16 +63,16 @@ ones its current role or task still needs.
 
 ### G2 - Verification
 
-- [x] Focused engine and projection tests green, including the cross-form and
+- [ ] Focused engine and projection tests green, including the cross-form and
       no-carryover cases.
-- [x] `agent/test/guards` green and `fvm dart analyze` clean in `agent/`.
+- [ ] `agent/test/guards` green and `fvm dart analyze` clean in `agent/`.
 
 ### G3 - Delivery
 
-- [x] `docs/technical/context_compaction.md` and the owning engine contract updated.
-- [x] Latest local `main` merged, focused tests rerun, task moved to
+- [ ] `docs/technical/context_compaction.md` and the owning engine contract updated.
+- [ ] Latest local `main` merged, focused tests rerun, task moved to
       `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
-- [x] `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main` passes.
+- [ ] `LC_ALL=en_US.UTF-8 ruby scripts/ci/check_done_gates.rb main` passes.
 
 ## Round 2 rework (card 239, review REQUEST-CHANGES)
 
@@ -82,22 +85,52 @@ Coordinator decisions, applied:
 
 Constraint: `context_compaction_engine.dart` is pinned at its 2026-line size ratchet, so the extractor cannot move into the engine as a private member without a compensating split outside this task's scope. It stays in the selection owner and the engine changes one line in place.
 
+## Round 3 rework (card 239, critic decision)
+
+Supersedes the round-2 design; the coordinator accepted the critic decision.
+
+Scope: only successful `skill_load` calls are named. `SKILL.md` file reads are
+out, so a delegated agent's fallback can leave names missing; that is preferable
+to wrong reload advice. Revisit only if omissions matter in practice.
+
+1. A load is named only when its own tool result exists with a non-null,
+   non-error payload. No filename matching, bare-path handling or
+   folder-basename aliasing: names are the trimmed load labels, deduplicated in
+   order, minus the labels the retained tail still carries.
+2. The reminder is rendered only by the normal model projection and by the
+   measurements that price it. The summary pass re-renders the marked
+   prior-summary message from the typed previous summary without the reminder,
+   and uses that one immutable base for fit, send and repair, so fit and send
+   agree and old names never reach the summarizing model. No text is stripped
+   from any summary.
+3. `CompactionSummaryProjection` keeps a plain render without names and one
+   explicit with-names render; the prefix matcher and the stripping helper are
+   removed. `appendedProjection` appends only the instruction.
+4. `context_compaction_engine.dart` stays at its 2026-line ratchet: the
+   summary-pass base is built by a projection owner called in one line.
+
+Tests: load labels only; the candidate test owns success, duplicates, retained
+reload and failed/missing/null payloads and compares matched candidates
+exactly; the later-compaction test owns prose preservation and the fit/send
+base; cross-form, backslash and prefix-strip fixtures are deleted; storage
+cases stay.
+
 ## Acceptance Criteria
 
 - [x] A source range containing a successful load of `A` twice, a failed load of
-      `B`, and a successful read of `skills/C/SKILL.md` names exactly
-      `` `A`, `skills/C/SKILL.md` `` in that order.
+      `B`, a load of `C` without a result, a load of `D` with a null payload and a
+      successful load of `E` names exactly `` `A`, `E` `` in that order.
 - [x] A skill loaded in the retained tail is not named even when its earlier load
       is inside the removed range.
 - [x] The reminder is the last line the model reads, and a summary without names
       has no line.
 - [x] A second compaction with no new skill loads names nothing, and the
-      previous summary it hands to the summarizing model contains no reminder
-      line.
+      previous summary it hands to the summarizing model keeps its prose but
+      contains no generated reminder line; fit and send use that same base.
 - [x] The persisted boundary keeps the list across a fresh read, and a legacy
       summary row without the field still projects.
-- [x] The request measurement of the projected summary is larger with the line
-      than without it.
+- [x] Two matched candidates that differ only in a successful load measure
+      exactly the line's cost apart, computed with the production projection.
 
 ## Definition of Done
 
