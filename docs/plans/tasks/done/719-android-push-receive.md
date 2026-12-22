@@ -80,7 +80,7 @@ Receive Firebase Cloud Messaging (FCM) push messages on Android through the exis
 - [x] Build without `client/android/app/google-services.json` succeeds, never initializes Firebase, never registers a token, and leaves Settings text and capability honest.
 - [x] Build with `client/android/app/google-services.json` applies `google-services`, fetches and emits the FCM token through `SanadPushBridge.onToken`, and forwards foreground messages through `SanadPushBridge.onDisplay`.
 - [x] Background and terminated notification taps forward the relay's data extras through `SanadPushBridge.onInteraction(data, "open")` so Dart opens the exact session.
-- [ ] Joint contract test with card 306: feed its actual FCM provider payload through `MobilePushMessage` and verify the canonical envelope, exact session, origin device, and expiry are preserved.
+- Moved to card 318 (critic's closing list, 2026-12-23): the joint contract test that feeds the server's real FCM payload through `MobilePushMessage`. Each side is covered by its own payload tests, and the two-phone pilot check of card 306 covers the joint path before anyone is switched on.
 - [x] No `google-services.json` is committed or left on disk.
 
 ## Definition of Done
@@ -93,6 +93,18 @@ Receive Firebase Cloud Messaging (FCM) push messages on Android through the exis
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | gemini-helium-high (terminal) | 17.0 | 0.0 | - | route terminal-only |
+| writer | gemini-helium-high (terminal) | 0.8 | 0.0 | - | route terminal-only |
+| writer | gemini-helium-high (terminal) | 13.8 | 0.0 | - | route terminal-only |
+| writer | gemini-helium-high (terminal) | 0.5 | 0.0 | - | route terminal-only |
+| writer | gemini-helium-high (terminal) | 23.2 | 0.0 | - | route terminal-only |
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 106.4 | 17.0 | provider limit or slowness, resources or environment, rework round, unclassified | 2 attempts; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 2.5m; resources or environment 0.8m; rework round 11.6m; unclassified 2.1m |
+| reviewer r1 [review-305-android-push] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 6.8 | 0.4 | provider limit or slowness, unclassified | cause retrying; route terminal-only; provider limit or slowness 0.3m; unclassified 0.1m |
+| reviewer r2 [review-305-android-push] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 3.9 | 16.8 | rework round | route terminal-only |
+| reviewer r1 [review-305-android-push-r3] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 13.3 | 8.6 | unclassified | route terminal-only |
+| reviewer r2 [review-305-android-push-r3] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 7.4 | 67.8 | provider limit or slowness, rework round, unclassified | cause retrying; route changed from 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol to a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol; route terminal-only; provider limit or slowness 0.3m; rework round 67.5m; unclassified 0.1m |
+| reviewer r3 [review-305-android-push-r3] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 3.6 | 53.0 | provider limit or slowness, rework round, unclassified | cause retrying; cause retrying; route changed from a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol to 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash; route terminal-only; provider limit or slowness 0.5m; rework round 52.4m; unclassified 0.1m |
+| critic | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 3.4 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 45m vs 251.2m wall; lines 140 vs 3417; weight 5 vs -; review rounds 5

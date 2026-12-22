@@ -332,7 +332,7 @@ Run from the repository root with `fvm` on `PATH`:
 ## Open items
 
 1. **Android provider module.** Wired in
-   [719-android-push-receive.md](719-android-push-receive.md): `firebase-messaging`
+   [719-android-push-receive.md](done/719-android-push-receive.md): `firebase-messaging`
    and `SanadFirebaseMessagingService` call `SanadPushBridge.onToken`,
    `onDisplay`, and `onInteraction` (via `MainActivity.handleIntent`).
    `client/android/app/google-services.json` stays uncommitted and ignored;

@@ -21,10 +21,9 @@ notification never answers a permission or a question by a plain tap.
 - `aps-environment` (`development`) returns to `client/ios/Runner/Runner.entitlements`
   with its explanatory comment. A distribution profile upgrades it to
   `production` at signing time.
-- **Owner gate (blocks landing):** the Apple App ID must have Push Notifications
-  enabled and its provisioning profile regenerated before a device or TestFlight
-  build can carry this entitlement. Owner: release/platform. Nothing in this
-  branch signs, so it cannot close that gate.
+- **Owner gate (met 2026-12-22, card 312):** Push Notifications is enabled on the
+  Apple App ID and a new App Store profile with the Push grant exists. The profile
+  must reach the release secrets before the first store build that uses it.
 - The native delegate is not a second presentation owner. A foreground remote
   notification is forwarded to the existing Dart pipeline (`MobilePushService`)
   and the operating system copy is suppressed, so the single entry carries the
@@ -127,11 +126,13 @@ notification never answers a permission or a question by a plain tap.
       pass with `LC_ALL=en_US.UTF-8`.
 - [x] Owning docs updated in the same change.
 - [x] Local commits only, no push.
-- [x] Task file stays in the active folder while the owner gate is open.
+- [ ] Task file stays in the active folder until the live check on a real iPhone (G4) is recorded; it runs with the two-phone pilot of card 306.
 
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 50.0 | 0.9 | unclassified | cause provider_unavailable; cause auto_resume; route terminal-only; unclassified 0.9m |
+| reviewer r1 [review-311-ios-push] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 15.2 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 120m vs 66.5m wall; lines 180 vs 3417; weight 5 vs -; review rounds 1
