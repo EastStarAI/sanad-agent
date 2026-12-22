@@ -1,18 +1,16 @@
 /// Local OpenAI-compatible scripted provider for compaction acceptance.
 ///
-/// Every request is logged to `--log` as one line
-/// `<seq> <kind> messages=<n> latest=<first 160 chars of the latest user text>`.
-/// The latest user text selects the behaviour:
-///
-/// - a summary pass ([summaryMarker]) is held until `<log>.summary-release`
-///   exists when the fixture started with `--hold-summary`; `<log>.summary-ready`
-///   is written while it is held;
-/// - [overflowMarker] forces an HTTP 400 context overflow;
-/// - [rateLimitMarker] forces an HTTP 429 with `Retry-After`;
-/// - anything else is answered with [ordinaryAnswer].
-///
-/// Start: `cd agent && fvm dart run tool/scripted_provider.dart
-/// --port 58999 --log /tmp/compaction-fixture.jsonl`.
+/// Each request logs one line `<seq> <kind> messages=<n> [<needle>=<count>]`;
+/// `--count a,b` counts those markers over the whole request body, so a
+/// summary can be proven to exclude one without logging any text. The latest
+/// user text picks the behaviour: a summary pass is held until the release
+/// file exists when started with `--hold-summary`; [overflowMarker] forces an
+/// HTTP 400 overflow; [rateLimitMarker] forces an HTTP 429; anything else gets
+/// [ordinaryAnswer].
+/// A start truncates the log and clears the release file. SIGTERM, SIGINT and
+/// [ScriptedProviderFixture.stop] end held requests at once; a two-hour life
+/// ends a forgotten one. Start: `cd agent && fvm dart run tool/scripted_provider.dart
+/// --port 58999 --log /tmp/compaction-fixture.jsonl --hold-summary --count STEER_,FIFO_`.
 library;
 
 import 'dart:async';
@@ -24,138 +22,138 @@ const String overflowMarker = '__SANAD_E2E_OVERFLOW__';
 const String rateLimitMarker = '__SANAD_E2E_RATE_LIMIT__';
 const String ordinaryAnswer = 'scripted-answer';
 
+const Map<String, dynamic> _summaryBody = {
+  'schemaVersion': 1,
+  'currentGoal': 'Complete the scripted acceptance run',
+  'latestUserRequest': 'scripted summary',
+  'activeState': 'Continue from the current checkpoint',
+  'criticalContext': 'Scripted provider fixture',
+  'remainingWork': 'Finish the held summary',
+};
+
 class ScriptedProviderFixture {
-  ScriptedProviderFixture._(this._server, this.logPath, this.holdSummary);
+  ScriptedProviderFixture._(this._server, this._log);
 
   final HttpServer _server;
-  final String logPath;
-  final bool holdSummary;
+  final String _log;
+  late bool _hold;
+  late List<String> _counts;
+  final Set<Completer<void>> _held = {};
+  late final Timer _maxLife;
   int _seq = 0;
+  bool _stopped = false;
 
   static Future<ScriptedProviderFixture> start({
     String? logPath,
     int port = 0,
     bool holdSummary = false,
+    List<String> countNeedles = const [],
   }) async {
-    final path = logPath ??
+    final path =
+        logPath ??
         '${(await Directory.systemTemp.createTemp('sanad-scripted-provider-')).path}/requests.jsonl';
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, port);
-    // A fresh fixture starts a fresh record: stale request lines or markers
-    // from an earlier run must never leak into this one's assertions.
-    for (final file in [
-      File(path),
-      File('$path.summary-ready'),
-      File('$path.summary-release'),
-    ]) {
+    for (final file in [File(path), File('$path.summary-release')]) {
       if (file.existsSync()) file.deleteSync();
     }
-    final fixture = ScriptedProviderFixture._(server, path, holdSummary);
+    final fixture = ScriptedProviderFixture._(server, path)
+      .._hold = holdSummary
+      .._counts = countNeedles;
+    fixture._maxLife = Timer(const Duration(hours: 2), fixture.stop);
     server.listen(fixture._handle);
     return fixture;
   }
 
-  int get port => _server.port;
+  String get baseUrl => 'http://127.0.0.1:${_server.port}/v1';
 
-  /// The base URL a Test Home provider instance stores.
-  String get baseUrl => 'http://127.0.0.1:$port/v1';
+  String get summaryReleasePath => '$_log.summary-release';
 
-  String get summaryReadyPath => '$logPath.summary-ready';
-  String get summaryReleasePath => '$logPath.summary-release';
-
-  List<String> get requests => File(logPath).existsSync()
-      ? File(logPath).readAsLinesSync().where((line) => line.isNotEmpty).toList()
+  List<String> get requests => File(_log).existsSync()
+      ? File(_log).readAsLinesSync().where((line) => line.isNotEmpty).toList()
       : const [];
 
-  Future<void> waitForSummaryHold({
-    Duration timeout = const Duration(seconds: 30),
-  }) async {
-    final deadline = DateTime.now().add(timeout);
-    while (!File(summaryReadyPath).existsSync()) {
-      if (DateTime.now().isAfter(deadline)) {
-        throw TimeoutException('the summary pass was not held', timeout);
-      }
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-    }
-  }
-
-  /// Waits until a logged request line contains [needle].
-  Future<String> waitForRequest(
-    String needle, {
-    Duration timeout = const Duration(seconds: 30),
-  }) async {
-    final deadline = DateTime.now().add(timeout);
+  /// Waits until the [occurrence]-th logged request line contains [needle].
+  Future<String> waitForRequest(String needle, {int occurrence = 1}) async {
+    final deadline = DateTime.now().add(const Duration(seconds: 30));
     while (DateTime.now().isBefore(deadline)) {
-      for (final line in requests) {
-        if (line.contains(needle)) return line;
-      }
+      final matches = requests.where((line) => line.contains(needle)).toList();
+      if (matches.length >= occurrence) return matches[occurrence - 1];
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
-    throw TimeoutException('no request line containing $needle', timeout);
+    throw TimeoutException('no request line $occurrence containing $needle');
   }
 
-  /// Lets the held summary pass finish late.
-  void releaseSummary() =>
-      File(summaryReleasePath).writeAsStringSync('release');
+  /// Lets a held summary pass finish late.
+  void releaseSummary() {
+    File(summaryReleasePath).writeAsStringSync('release');
+    _releaseHeld();
+  }
 
-  Future<void> stop() => _server.close(force: true);
+  Future<void> stop() async {
+    _stopped = true;
+    _maxLife.cancel();
+    _releaseHeld();
+    await _server.close(force: true);
+  }
+
+  void _releaseHeld() {
+    for (final hold in _held) {
+      if (!hold.isCompleted) hold.complete();
+    }
+    _held.clear();
+  }
+
+  static String _failureKind(String latest) {
+    if (latest.contains(overflowMarker)) return 'overflow';
+    if (latest.contains(rateLimitMarker)) return 'rate_limit';
+    return 'ordinary';
+  }
 
   Future<void> _handle(HttpRequest request) async {
+    var body = '';
+    var messages = 0;
     try {
       if (request.method == 'GET') {
+        _record('models', body);
         await _json(request, {
           'object': 'list',
           'data': [
-            {'id': 'scripted-model', 'object': 'model'},
+            {'id': 'scripted-model'},
           ],
         });
         return;
       }
-      final body =
-          jsonDecode(await utf8.decoder.bind(request).join())
-              as Map<String, dynamic>;
-      final messages = (body['messages'] as List? ?? const []).cast<Map>();
-      final latest =
-          messages
-              .lastWhere(
-                (message) => message['role'] == 'user',
-                orElse: () => const {},
-              )['content']
-              ?.toString() ??
-          '';
+      body = await utf8.decoder.bind(request).join();
+      final decoded = jsonDecode(body) as Map<String, dynamic>;
+      final payload = (decoded['messages'] as List? ?? const []).cast<Map>();
+      messages = payload.length;
+      final users = payload
+          .where((message) => message['role'] == 'user')
+          .toList();
+      final latest = users.isEmpty
+          ? ''
+          : users.last['content']?.toString() ?? '';
       final summary = latest.contains(summaryMarker);
-      final kind = summary
-          ? 'summary'
-          : latest.contains(overflowMarker)
-          ? 'overflow'
-          : latest.contains(rateLimitMarker)
-          ? 'rate_limit'
-          : 'ordinary';
-      _record(kind, latest, messages.length);
-      if (kind != 'ordinary' && kind != 'summary') {
+      final kind = summary ? 'summary' : _failureKind(latest);
+      _record(kind, body, messages);
+      if (kind == 'overflow' || kind == 'rate_limit') {
         await _fail(request, kind);
         return;
       }
-      if (summary && holdSummary) {
-        File(summaryReadyPath).writeAsStringSync('ready');
-        while (!File(summaryReleasePath).existsSync()) {
-          await Future<void>.delayed(const Duration(milliseconds: 100));
-        }
-        _record('released', '', 0);
+      if (summary && _hold && !File(summaryReleasePath).existsSync()) {
+        final hold = Completer<void>();
+        _held.add(hold);
+        await hold.future;
+        if (_stopped) return;
+        _record('released', body, messages);
       }
       await _answer(
         request,
-        summary
-            ? jsonEncode({
-                'schemaVersion': 1,
-                'currentGoal': 'Complete the scripted acceptance run',
-                'latestUserRequest': latest,
-                'activeState': 'Continue from the current checkpoint',
-                'criticalContext': 'Scripted provider fixture',
-                'remainingWork': 'Finish the held summary',
-              })
-            : ordinaryAnswer,
+        summary ? jsonEncode(_summaryBody) : ordinaryAnswer,
       );
+      _record('answered', body, messages);
     } catch (_) {
+      if (!_stopped) _record('error', body, messages);
       try {
         request.response.statusCode = HttpStatus.internalServerError;
         await request.response.close();
@@ -163,10 +161,12 @@ class ScriptedProviderFixture {
     }
   }
 
-  void _record(String kind, String latest, int messages) {
-    final tail = latest.length > 160 ? latest.substring(0, 160) : latest;
-    File(logPath).writeAsStringSync(
-      '${++_seq} $kind messages=$messages latest=$tail\n',
+  void _record(String kind, String body, [int messages = 0]) {
+    final counts = _counts
+        .map((needle) => '$needle=${needle.allMatches(body).length}')
+        .join(' ');
+    File(_log).writeAsStringSync(
+      '${++_seq} $kind messages=$messages${counts.isEmpty ? '' : ' $counts'}\n',
       mode: FileMode.append,
       flush: true,
     );
@@ -174,14 +174,11 @@ class ScriptedProviderFixture {
 
   Future<void> _fail(HttpRequest request, String kind) {
     final limited = kind == 'rate_limit';
+    final code = limited ? 'rate_limit' : 'context_length_exceeded';
     request.response.statusCode = limited ? 429 : 400;
     if (limited) request.response.headers.set('Retry-After', '30');
     return _json(request, {
-      'error': {
-        'type': kind,
-        'code': limited ? 'rate_limit' : 'context_length_exceeded',
-        'message': limited ? 'scripted rate limit' : 'context length exceeded',
-      },
+      'error': {'type': kind, 'code': code, 'message': 'scripted $code'},
     });
   }
 
@@ -223,9 +220,10 @@ Future<void> main(List<String> args) async {
     port: int.tryParse(argument('--port') ?? '') ?? 58999,
     logPath: argument('--log'),
     holdSummary: args.contains('--hold-summary'),
+    countNeedles: argument('--count')?.split(',') ?? const [],
   );
-  stdout.writeln(
-    'scripted provider: ${fixture.baseUrl} '
-    '(log ${fixture.logPath}, release ${fixture.summaryReleasePath})',
-  );
+  for (final signal in [ProcessSignal.sigterm, ProcessSignal.sigint]) {
+    signal.watch().listen((_) => fixture.stop().then((_) => exit(0)));
+  }
+  stdout.writeln('${fixture.baseUrl} (release ${fixture.summaryReleasePath})');
 }

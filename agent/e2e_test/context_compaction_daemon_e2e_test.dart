@@ -339,9 +339,11 @@ void main() {
         final stateDb = AgentStateDatabase.atPath(h.sanadStateHome.path);
         try {
           final sessions = SessionDB.fromState(stateDb);
-          final toolMessage = sessions.getMessages(sessionId).firstWhere(
-            (message) => message.toolCallId == 'e2e-structured-tool-call',
-          );
+          final toolMessage = sessions
+              .getMessages(sessionId)
+              .firstWhere(
+                (message) => message.toolCallId == 'e2e-structured-tool-call',
+              );
           final toolResult = toolMessage.toolResult;
           expect(toolResult, isNotNull);
           expect(toolResult!.blocks.whereType<ToolImageBlock>(), hasLength(1));
@@ -475,12 +477,14 @@ void main() {
           expect(compactionRows.first['status'], 'completed');
 
           final messages = history['messages'] as List;
-          final userMsg = messages.firstWhere(
-            (row) =>
-                row is Map &&
-                row['attachments'] is List &&
-                (row['attachments'] as List).isNotEmpty,
-          ) as Map;
+          final userMsg =
+              messages.firstWhere(
+                    (row) =>
+                        row is Map &&
+                        row['attachments'] is List &&
+                        (row['attachments'] as List).isNotEmpty,
+                  )
+                  as Map;
           final attachments = userMsg['attachments'] as List;
           expect(attachments, isNotEmpty);
           expect((attachments.first as Map)['safeName'], 'fixture-sample.png');
@@ -491,9 +495,11 @@ void main() {
         final stateDb = AgentStateDatabase.atPath(h.sanadStateHome.path);
         try {
           final sessions = SessionDB.fromState(stateDb);
-          final toolMessage = sessions.getMessages(sessionId).firstWhere(
-            (message) => message.toolCallId == 'e2e-structured-tool-call',
-          );
+          final toolMessage = sessions
+              .getMessages(sessionId)
+              .firstWhere(
+                (message) => message.toolCallId == 'e2e-structured-tool-call',
+              );
           final toolResult = toolMessage.toolResult;
           expect(toolResult, isNotNull);
           expect(toolResult!.blocks.whereType<ToolImageBlock>(), hasLength(1));
@@ -502,9 +508,9 @@ void main() {
             base64Encode(_structuredPngBytes),
           );
 
-          final userMessage = sessions.getMessages(sessionId).firstWhere(
-            (message) => message.attachments.isNotEmpty,
-          );
+          final userMessage = sessions
+              .getMessages(sessionId)
+              .firstWhere((message) => message.attachments.isNotEmpty);
           final attachment = userMessage.attachments.first;
           final payloadFile = File(
             '${h.sanadStateHome.path}/attachments/${attachment.id}/payload',
@@ -770,12 +776,14 @@ void main() {
           expect(compactionRows.first['status'], 'completed');
 
           final messages = history['messages'] as List;
-          final userMsg = messages.firstWhere(
-            (row) =>
-                row is Map &&
-                row['attachments'] is List &&
-                (row['attachments'] as List).isNotEmpty,
-          ) as Map;
+          final userMsg =
+              messages.firstWhere(
+                    (row) =>
+                        row is Map &&
+                        row['attachments'] is List &&
+                        (row['attachments'] as List).isNotEmpty,
+                  )
+                  as Map;
           final attachments = userMsg['attachments'] as List;
           expect(attachments, isNotEmpty);
           expect((attachments.first as Map)['safeName'], 'fixture-sample.png');
@@ -783,12 +791,17 @@ void main() {
           final stateDb = AgentStateDatabase.atPath(h.sanadStateHome.path);
           try {
             final sessions = SessionDB.fromState(stateDb);
-            final toolMessage = sessions.getMessages(sessionId).firstWhere(
-              (message) => message.toolCallId == 'e2e-structured-tool-call',
-            );
+            final toolMessage = sessions
+                .getMessages(sessionId)
+                .firstWhere(
+                  (message) => message.toolCallId == 'e2e-structured-tool-call',
+                );
             final toolResult = toolMessage.toolResult;
             expect(toolResult, isNotNull);
-            expect(toolResult!.blocks.whereType<ToolImageBlock>(), hasLength(1));
+            expect(
+              toolResult!.blocks.whereType<ToolImageBlock>(),
+              hasLength(1),
+            );
             expect(
               toolResult.blocks.whereType<ToolImageBlock>().single.dataBase64,
               base64Encode(_structuredPngBytes),
@@ -799,9 +812,9 @@ void main() {
             );
             expect(toolMessage.content, toolResult.displayText);
 
-            final userMessage = sessions.getMessages(sessionId).firstWhere(
-              (message) => message.attachments.isNotEmpty,
-            );
+            final userMessage = sessions
+                .getMessages(sessionId)
+                .firstWhere((message) => message.attachments.isNotEmpty);
             final attachment = userMessage.attachments.first;
             final payloadFile = File(
               '${h.sanadStateHome.path}/attachments/${attachment.id}/payload',
@@ -910,7 +923,10 @@ void main() {
   test(
     'F.53.12 Send now against a held summary dispatches the promoted steer once',
     () async {
-      final fixture = await ScriptedProviderFixture.start(holdSummary: true);
+      final fixture = await ScriptedProviderFixture.start(
+        holdSummary: true,
+        countNeedles: const ['STEER_A', 'FIFO_B'],
+      );
       final h = await _CompactionHarness.create(
         providerBaseUrl: fixture.baseUrl,
       );
@@ -927,8 +943,12 @@ void main() {
             requestId: 'compact-held-${_unique()}',
             timeout: const Duration(seconds: 90),
           );
-          await fixture.waitForSummaryHold();
-          Map<String, dynamic> think(String requestId, String message, {String deliveryIntent = 'auto'}) => {
+          await fixture.waitForRequest('summary');
+          Map<String, dynamic> think(
+            String requestId,
+            String message, {
+            String deliveryIntent = 'auto',
+          }) => {
             'type': 'execute_command',
             'command': 'think',
             'payload': <String, dynamic>{
@@ -967,27 +987,37 @@ void main() {
 
           final execution = await compact;
           expect(execution.lifecycle, ['started', 'cancelled']);
-          await fixture.waitForRequest('STEER_A');
+          final compactionId = execution.result['compaction_id'] as String;
+          // A's real answer settles before the release; the queued FIFO turn
+          // then preflights (the release is sticky) and settles too.
+          await fixture.waitForRequest('STEER_A=1', occurrence: 2);
           fixture.releaseSummary();
-          await fixture.waitForRequest('FIFO_B');
+          await fixture.waitForRequest('FIFO_B=1', occurrence: 2);
+          final stateDb = AgentStateDatabase.atPath(h.sanadStateHome.path);
+          try {
+            expect(
+              CompactionBoundaryRepository(
+                stateDb,
+                SessionHistoryRevisionRepository(stateDb),
+              ).findById(compactionId)!.status,
+              CompactionStatus.cancelled,
+            );
+          } finally {
+            stateDb.dispose();
+          }
           final lines = fixture.requests;
-          final summaryIndex = lines.indexWhere(
-            (line) => line.contains(' summary '),
-          );
-          final steerIndex = lines.indexWhere((line) => line.contains('STEER_A'));
-          final fifoIndex = lines.indexWhere((line) => line.contains('FIFO_B'));
-          expect(summaryIndex, greaterThanOrEqualTo(0));
-          expect(steerIndex, greaterThan(summaryIndex));
-          expect(fifoIndex, greaterThan(steerIndex));
           expect(
-            lines.where((line) => line.contains('STEER_A')),
+            lines.where(
+              (line) =>
+                  line.contains('ordinary') &&
+                  line.contains('STEER_A=1') &&
+                  line.contains('FIFO_B=0'),
+            ),
             hasLength(1),
           );
           expect(
-            lines.sublist(summaryIndex + 1, steerIndex).where(
-              (line) => line.contains(' summary '),
-            ),
-            isEmpty,
+            lines.where((line) => line.contains(' summary ')).first,
+            contains('STEER_A=0'),
           );
         } finally {
           await client.close();
@@ -1035,9 +1065,7 @@ class _CompactionHarness {
 
   static const _baseGatewayPort = 58980;
 
-  static Future<_CompactionHarness> create({
-    String? providerBaseUrl,
-  }) async {
+  static Future<_CompactionHarness> create({String? providerBaseUrl}) async {
     final worktreeDir = Directory.current;
     final sanadHome = await Directory.systemTemp.createTemp('sanad-53-home-');
     final sanadStateHome = await Directory.systemTemp.createTemp(
@@ -1195,7 +1223,8 @@ LOG_LEVEL=INFO
       sessions.replaceMessages(sessionId, [
         Message(
           role: MessageRole.user,
-          content: initialUserContent ?? 'goal: daemon compaction e2e validation',
+          content:
+              initialUserContent ?? 'goal: daemon compaction e2e validation',
           attachments: attachment == null ? const [] : [attachment],
         ),
         if (withStructuredToolResult) ...[
@@ -1231,7 +1260,8 @@ LOG_LEVEL=INFO
           Message(
             role: MessageRole.user,
             content: 'filler $i ${'x' * fillerLength}',
-            attachments: (withAttachment && i == fillerCount - 1 && attachment != null)
+            attachments:
+                (withAttachment && i == fillerCount - 1 && attachment != null)
                 ? [attachment]
                 : const [],
           ),
@@ -1350,19 +1380,20 @@ model_capabilities:
     }
   }
 
-  Future<String> waitForPendingSteerMessageId(String requestId) =>
-      _poll<String>(() {
-        final stateDb = AgentStateDatabase.atPath(sanadStateHome.path);
-        try {
-          final rows = stateDb.db.select(
-            'SELECT message_id FROM session_pending_steers WHERE request_id = ?',
-            [requestId],
-          );
-          return rows.isEmpty ? null : rows.first['message_id'] as String?;
-        } finally {
-          stateDb.dispose();
-        }
-      });
+  Future<String> waitForPendingSteerMessageId(
+    String requestId,
+  ) => _poll<String>(() {
+    final stateDb = AgentStateDatabase.atPath(sanadStateHome.path);
+    try {
+      final rows = stateDb.db.select(
+        'SELECT message_id FROM session_pending_steers WHERE request_id = ?',
+        [requestId],
+      );
+      return rows.isEmpty ? null : rows.first['message_id'] as String?;
+    } finally {
+      stateDb.dispose();
+    }
+  });
 
   Future<Map<String, dynamic>> waitForSendNowReceipt(String requestId) =>
       _poll<Map<String, dynamic>>(() {
