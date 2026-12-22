@@ -1,8 +1,8 @@
 ---
 title: "Task 662: Session Show and List Resource Visibility"
 description: "Expose persisted context share in `sanad session show --json`, expose live-with-cache provider account usage limits (or explicit unsupported/not_fetched) through `session show` and a dedicated `sanad providers usage` command, and make session list paginate and look up an arbitrary session id."
-status: "in-progress"
-current_gate: "G5 (documentation, verification, delivery; G0–G4 complete)"
+status: "done"
+current_gate: "G5 complete"
 priority: "high"
 depends_on: "Task 55 (provider account usage limits), Task 173 (OpenCode Go usage), Task 613 (bounded session status)"
 file_budget: 30
@@ -57,31 +57,32 @@ A coordinator managing agent resources from the CLI can:
 - Evidence: red 2.2 s (`SessionListPage` undefined, tests did not load); green `session_command_test.dart` 135 passed (~2.4 s), `local_gateway_cli_client_test.dart` 65 passed (~10.6 s).
 
 ### G5 — Documentation, verification, and delivery
-- [ ] Update `docs/technical/sanad_cli_architecture.md` §9.1/§9.4/§9.7 (including `providers usage` invocation and machine contract, persisted source, paging/point lookup), `docs/technical/provider_protocol.md` usage section (live read, last-good cache, projection, no-Client-contract change), `agent/lib/interfaces/platforms/sanad_gateway/AGENTS.md` (status/history enrichment boundary, persisted source, cache-only/allowlist), `agent/lib/core/AGENTS.md` (usage cache ownership), and `docs/qa_maintenance/cli_session_observability_intervention_qa.md`.
-- [ ] Regenerate `agent/test/fixtures/cli_relay_grammar.json` for the new command/options and keep the contract test green.
-- [ ] Focused tests pass; `fvm dart analyze` in `agent/` passes; affected CLI/relay verification passes; no unrelated files changed.
-- [ ] Run `graphify update .` if available for the workspace.
-- [ ] Move this file to `docs/plans/tasks/done/session-show-resources.md` with `git mv` and update `docs/llms.txt`.
+- [x] Update `docs/technical/sanad_cli_architecture.md` §9.1/§9.4/§9.7 (including `providers usage` invocation and machine contract, persisted source, paging/point lookup), `docs/technical/provider_protocol.md` usage section (live read, last-good cache, projection, no-Client-contract change), `agent/lib/interfaces/platforms/sanad_gateway/AGENTS.md` (status/history enrichment boundary, persisted source, cache-only/allowlist), `agent/lib/core/AGENTS.md` (usage cache ownership), and `docs/qa_maintenance/cli_session_observability_intervention_qa.md`.
+- [x] Regenerate `agent/test/fixtures/cli_relay_grammar.json` for the new command/options and keep the contract test green.
+- [x] Focused tests pass; `fvm dart analyze` in `agent/` passes; affected CLI/relay verification passes; no unrelated files changed.
+- [x] Run `graphify update .` if available for the workspace.
+- [x] Move this file to `docs/plans/tasks/done/session-show-resources.md` with `git mv` and update `docs/llms.txt`.
+- Evidence: relay grammar red 2.1 s (stale contract, 2 failures) then green 1.4 s; final focused set: `session_command_test` 135 (~1.8 s), `local_gateway_cli_client_test` 65 (~10.2 s), `provider_usage_service_test` 19 (~4.1 s), `session_provider_usage_enrichment_test` 7 (~3.2 s), `history_envelope_metadata_only_test` 5 (~1.9 s), `session_status_projection_test` 11 (~1.6 s), relay contract 4 (~1.4 s); `fvm dart analyze` clean (~7.3 s); `graphify update .` rebuilt 57827 nodes (~40.6 s).
 
 ## Acceptance Criteria
 
-- [ ] Given a session whose persisted metadata has `context_usage`, `sanad session show <id> --json` contains that exact map and a finite `context_percent` in 0..100 (one decimal); given absent/invalid values the derived field is omitted; a history-row-derived value never appears as the persisted reading; on an old daemon the addition is omitted.
-- [ ] Given a supported provider instance with a working controlled fake transport, `session show <id> --json` reports `provider_usage.status == "available"`, `cached: false`, `age_seconds` >= 0, `stale: false`, windows and `fetched_at`; the same projection is returned by `sanad providers usage <instance-id> --json`.
-- [ ] Given a hung transport under the live deadline, the attempt is actually aborted/closed, a sequential detail request does not start, the command returns within the budget, and: with a last-good reading `status == "available"`, `cached: true`, unchanged `fetched_at`, `age_seconds`, `stale`, and `attempt_failure == "timeout"`; without a reading `status == "not_fetched"`, `cached: false`, `attempt_failure == "timeout"` and no invented age/windows; any late completion cannot publish.
-- [ ] Given a session on an `anthropic` (or any adapter-less) instance or a deleted instance, `provider_usage.status == "unsupported"` with `provider_template_id`/reason as applicable, no fabricated windows, zero credential or adapter I/O, and old data is never served.
-- [ ] Plain `get_session_status`, `get_session_history`, `session list`, and other polling consumers perform zero provider I/O; an unknown session makes zero provider I/O; only explicit enrichment performs the bounded read.
-- [ ] Reset credits appear only as counts (`available_resets`, optional `applicable_resets`); sentinel secrets, tokens, account ids, raw bodies, and credit ids never appear in output or logs; instance readiness is unchanged by usage success or failure.
-- [ ] Given more than one page of sessions, `sanad session list --json --paged --limit N` (N below the fixture count) returns `sessions`, `next_cursor`, `has_more`; following `next_cursor` reaches an older session; default `session list --json` remains a bare array.
-- [ ] `sanad session list --session <arbitrary-old-id> --json` returns that session's list-shaped item (including persisted `context_usage`) through one point lookup without enumerating the list; unknown id is an empty result; transport/protocol errors stay failures; ambiguous `--session` with `--limit`/`--cursor` is rejected without a query.
-- [ ] `sanad providers usage <id> --json` on an old daemon yields the explicit unsupported-command outcome; bare `sanad providers [--json]` output is unchanged.
-- [ ] `fvm dart analyze` (agent), focused CLI/gateway/provider-usage tests, and the relay grammar contract pass.
+- [x] Given a session whose persisted metadata has `context_usage`, `sanad session show <id> --json` contains that exact map and a finite `context_percent` in 0..100 (one decimal); given absent/invalid values the derived field is omitted; a history-row-derived value never appears as the persisted reading; on an old daemon the addition is omitted.
+- [x] Given a supported provider instance with a working controlled fake transport, `session show <id> --json` reports `provider_usage.status == "available"`, `cached: false`, `age_seconds` >= 0, `stale: false`, windows and `fetched_at`; the same projection is returned by `sanad providers usage <instance-id> --json`.
+- [x] Given a hung transport under the live deadline, the attempt is actually aborted/closed, a sequential detail request does not start, the command returns within the budget, and: with a last-good reading `status == "available"`, `cached: true`, unchanged `fetched_at`, `age_seconds`, `stale`, and `attempt_failure == "timeout"`; without a reading `status == "not_fetched"`, `cached: false`, `attempt_failure == "timeout"` and no invented age/windows; any late completion cannot publish.
+- [x] Given a session on an `anthropic` (or any adapter-less) instance or a deleted instance, `provider_usage.status == "unsupported"` with `provider_template_id`/reason as applicable, no fabricated windows, zero credential or adapter I/O, and old data is never served.
+- [x] Plain `get_session_status`, `get_session_history`, `session list`, and other polling consumers perform zero provider I/O; an unknown session makes zero provider I/O; only explicit enrichment performs the bounded read.
+- [x] Reset credits appear only as counts (`available_resets`, optional `applicable_resets`); sentinel secrets, tokens, account ids, raw bodies, and credit ids never appear in output or logs; instance readiness is unchanged by usage success or failure.
+- [x] Given more than one page of sessions, `sanad session list --json --paged --limit N` (N below the fixture count) returns `sessions`, `next_cursor`, `has_more`; following `next_cursor` reaches an older session; default `session list --json` remains a bare array.
+- [x] `sanad session list --session <arbitrary-old-id> --json` returns that session's list-shaped item (including persisted `context_usage`) through one point lookup without enumerating the list; unknown id is an empty result; transport/protocol errors stay failures; ambiguous `--session` with `--limit`/`--cursor` is rejected without a query.
+- [x] `sanad providers usage <id> --json` on an old daemon yields the explicit unsupported-command outcome; bare `sanad providers [--json]` output is unchanged.
+- [x] `fvm dart analyze` (agent), focused CLI/gateway/provider-usage tests, and the relay grammar contract pass.
 
 ## Definition of Done
 
-- [ ] Analyzer and focused tests pass; no unrelated files changed; size ratchet respected.
-- [ ] Documentation/contracts listed in G5 updated; relay grammar fixture regenerated for the new command/options.
-- [ ] Graph maintained (`graphify update .`).
-- [ ] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
+- [x] Analyzer and focused tests pass; no unrelated files changed; size ratchet respected.
+- [x] Documentation/contracts listed in G5 updated; relay grammar fixture regenerated for the new command/options.
+- [x] Graph maintained (`graphify update .`).
+- [x] Task plan moved to `docs/plans/tasks/done/` and `docs/llms.txt` updated.
 
 ## Current status
 
