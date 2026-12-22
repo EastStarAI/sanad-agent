@@ -99,17 +99,17 @@ state code. This task keeps its edits out of those files.
 - [x] Focused suites green in English and Arabic (RTL), with durations: notice card, queued box, failed-turn tile.
 - [x] Guards green: hardcoded UI strings, file size ratchet; `git diff --check` clean.
 - [x] `docs/product/client_interface.md` and `docs/llms.txt` updated.
-- [ ] Live card check (coordinator-owned; not run by the writer).
+- [x] Live card check (coordinator-owned; not run by the writer).
 
 ## Acceptance Criteria
 
-- [ ] Given a notice with a provider message, when it renders, then the message is the main text and exactly one localized hint accompanies it.
-- [ ] Given reason `unknown`, when it renders, then no hint line appears.
-- [ ] Given `retry_attempt = 2` and `retry_budget = 5` on a waiting notice, when it renders, then `Attempt 2 of 5` appears beside the countdown in both locales.
-- [ ] Given a `model_not_found` notice with Stop, Retry, and Change provider, when it renders, then Change model/provider is the first chip and Retry is still present and dispatches.
-- [ ] Given a parked/blocked conversation, when queued messages render, then Steer is absent while Copy and Delete remain; given a running turn, Steer is present.
-- [ ] Given an older `failed_turn` row, when it renders, then no Retry or Change model/provider action exists, in Arabic as well as English.
-- [ ] `RuntimeNotice` remains the only notice model and no cubit gains state.
+- [x] Given a notice with a provider message, when it renders, then the message is the main text and exactly one localized hint accompanies it.
+- [x] Given reason `unknown`, when it renders, then no hint line appears.
+- [x] Given `retry_attempt = 2` and `retry_budget = 5` on a waiting notice, when it renders, then `Attempt 2 of 5` appears beside the countdown in both locales.
+- [x] Given a `model_not_found` notice with Stop, Retry, and Change provider, when it renders, then Change model/provider is the first chip and Retry is still present and dispatches.
+- [x] Given a parked/blocked conversation, when queued messages render, then Steer is absent while Copy and Delete remain; given a running turn, Steer is present.
+- [x] Given an older `failed_turn` row, when it renders, then no Retry or Change model/provider action exists, in Arabic as well as English.
+- [x] `RuntimeNotice` remains the only notice model and no cubit gains state.
 
 ## Definition of Done
 
@@ -118,18 +118,21 @@ state code. This task keeps its edits out of those files.
 - [x] Client contracts refreshed where an existing statement became stale; product doc updated.
 - [x] Commits carry no attribution lines, no Arabic literals in handwritten Dart, and no absolute paths.
 - [x] Local commits only; no remote push.
-- [ ] Gates ticked except the coordinator's live check.
+- [x] Gates ticked except the coordinator's live check.
 
 ## Status
 
 G0–G2 and the automated half of G3 are complete on `fix/238-error-card`:
 `fvm flutter analyze` clean; 44 focused tests green across the notice card,
 queued box, slice gate, failed-turn tile and both guards (25 s test time) after
-merging local `main`. The live card check stays with the coordinator.
+merging local `main`. The live card check passed on 2026-12-22: ten scenarios in English and Arabic. A message sent to a stopped conversation replaces the failed request, as task 674 decided. Card titles and the retry sentences the Agent writes stay English in the Arabic interface; that is a separate card.
 
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 22.8 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-238-error-card] | 411a17e1-393e-4c59-b1fa-88575db044ed/deepseek-v4.1-flash (terminal) | 10.3 | 0.0 | - | route terminal-only |
+| live | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 28.5 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 240m vs 89.6m wall; lines 160 vs 798; weight 3 vs -; review rounds 1
