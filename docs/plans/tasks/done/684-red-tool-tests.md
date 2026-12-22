@@ -83,6 +83,9 @@ owning test files are green.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 42.8 | 11.1 | rework round, unclassified | 2 attempts; route terminal-only; rework round 10.4m; unclassified 0.8m |
+| reviewer r1 [review-205-red-tool-tests] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 0.1 | 4.5 | provider limit or slowness | route terminal-only |
+| reviewer r2 [review-205-red-tool-tests] | a51b285d-c36d-403f-b7f1-9b8acdbd420f/gpt-6.2-sol (terminal) | 10.1 | 1.7 | rework round | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 120m vs 70.7m wall; lines 60 vs 10903; weight 5 vs -; review rounds 2
