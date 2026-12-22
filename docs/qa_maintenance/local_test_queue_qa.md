@@ -623,3 +623,40 @@ already reflected what its shards used.
   performance test 1207) and gains no new one (runner CLI 243 of 250). One
   runner test (`limit 1: killing the invoking CLI...`) is a pre-existing flake
   that also fails on the previous head; it passed on the recorded full run.
+
+## Idle Waiting CPU QA (card 218)
+
+`scripts/sanad_dev/AGENTS.md` §12 owns the durable laws. Recorded defect
+(2026-12-22): four waiting `sanad-dev test` runs burned close to one full core
+for 11 minutes while no test ran (each command ~45 s, three holders 70-96 s CPU).
+
+- Reproduction: one isolated HOME with `settings.json` `queue on, limit 1`, the
+  runner's own capacity override `SANAD_DEV_TEST_RUNNER_CAPACITY` set to a
+  pressure-2 reading, a fake FVM, and one or two waiting invocations; the live
+  runner state is never read or changed. `sample` and `ps -o time` measured the
+  per-minute CPU of the command and the holder.
+- Cause: the CLI polled the status every 50 ms and spawned `kill -0` each turn
+  (3.49 s/min); a holder waiting behind another holder rewrote the unchanged
+  waiting status and re-prepared the state root every 250 ms (9.17 s/min);
+  `_restrictRuntimePath` spawned `chmod` for every path segment even when the
+  mode was already 0700/0600.
+- Fix: the CLI reads and decodes the status only when its stat (mtime and size)
+  changed and probes liveness with a one-time `kill(2)` lookup through
+  `dart:ffi`; the slot wait writes the waiting status once and samples once a
+  second; the path restriction stats before chmodding.
+- Evidence: the isolated pair measured 12.7 s CPU/min (21 % of one core)
+  before and 0.42 s/min (0.7 %) after. The red-first test `a waiting run
+  spawns a bounded number of helper processes`
+  (`sanad_dev_test_runner_queue_probes_test.dart`) counted 104 `chmod`/`kill`
+  helper spawns in 3.0 s (2077/min) before the fix and passes the ≤240/min
+  bound after it.
+- Kept: the CLI still checks holder liveness every 50 ms, a freed slot is
+  noticed within one second, and every waiting holder still races for the slot
+  the same way.
+- Full suite: `sanad-dev test -- test` in `scripts/sanad_dev` passed 877 tests
+  with 16 skipped in 95.3 s. One earlier run on the loaded machine failed the
+  timing-sensitive `a failing, hung, or locked rebuild never changes the green
+  verdict`; that test passes alone and did not recur.
+- Not proven: the counts cover helper spawns, not every allocation; load from
+  a real multi-run queue with landing reservations was not re-measured on this
+  machine because of its memory pressure.
