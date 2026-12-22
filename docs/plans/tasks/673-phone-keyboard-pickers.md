@@ -21,10 +21,16 @@ On Android and iOS, opening the thinking-level menu, the model picker, or the at
 - After a file is attached, focus returns as today: `attachFiles` requests focus, so the keyboard comes back once the native picker hands files over.
 - The fix is gated by `AppPlatform.isMobile`; web is not mobile (`kIsWeb` is excluded), so web keeps the desktop branch.
 - Keep #571's `requestFocus: false` on the covered mobile overlays and #571's `ComposerTapDismissRegion` classifier unchanged.
-- The dismissal is one reusable helper, `dismissComposerKeyboardForOverlay()`, called at each composer entry point, so any other composer overlay the owner later includes reuses the same call instead of a second rule.
-- In scope: thinking selector, composer model chip picker, attachment source sheet.
-- Out of scope: permission/workspace/agent menus, full-access and dictation dialogs, the remote workspace browser, the failed-turn picker (`turn_replay_actions.dart`), and whether `attachFiles` should re-request focus after a file is chosen. The owner is being asked whether the other composer overlays join now; a steer decides that.
+- The dismissal is one reusable helper, `dismissComposerKeyboardForOverlay()`, called at each composer entry point, so every covered overlay reuses the same call instead of a second rule.
+- Owner decision (12-22, Decision card 183): the same dismissal also covers the remaining composer overlays on mobile - the permission, workspace, and agent menus, the full-access confirmation, and the dictation model sheet. `DictationModelSheet.show` is also used by the settings card, so that caller gets the same mobile dismissal.
+- In scope: thinking selector, composer model chip picker (both composer entry points), attachment source sheet, permission menu, workspace menu, agent selector menu, full-access confirmation, dictation model sheet.
+- Out of scope: the failed-turn picker (`turn_replay_actions.dart`) and the remote workspace browser (`workspace_picker_helper.dart`), kept as follow-ups below; also whether `attachFiles` should re-request focus after a file is chosen.
 - Physical verification is the owner's iPhone check. This task runs no simulator, emulator, or device.
+
+## Follow-ups (outside this task)
+
+- Failed-turn picker: `turn_replay_actions.dart:287` keeps `requestFocus: !AppPlatform.isMobile`.
+- Remote workspace browser: `workspace_picker_helper.dart:120` keeps `requestFocus: !AppPlatform.isMobile`.
 
 ## Gates
 
@@ -35,9 +41,10 @@ On Android and iOS, opening the thinking-level menu, the model picker, or the at
 
 ### G1 - Red tests first
 
-- [ ] Flip the three expectations in `client/test/widget/composer_tap_outside_focus_test.dart` (model `:377`, thinking `:402`, attachment `:531`) to `chatFocusNode.hasFocus == false` and `tester.testTextInput.hasAnyClients == false` while open and after close.
+- [ ] Flip the expectations in `client/test/widget/composer_tap_outside_focus_test.dart` for the model selector, the thinking selector, the attachment control, the permission selector, the full-access dialog, and the workspace selector to `chatFocusNode.hasFocus == false` and `tester.testTextInput.hasAnyClients == false` while open and after close.
+- [ ] Add the missing coverage: an agent selector menu case and a dictation model sheet case (`dictation_model_sheet_test.dart`), each proving the input connection drops on mobile and stays on desktop.
 - [ ] Add `after a picker closes, only an explicit composer tap raises the keyboard again`.
-- [ ] Run the file and record that the new expectations fail on current main because the input connection is still attached.
+- [ ] Run the files and record that the new expectations fail on current main because the input connection is still attached.
 
 ### G2 - Implementation
 
@@ -45,6 +52,8 @@ On Android and iOS, opening the thinking-level menu, the model picker, or the at
 - [ ] Call it in `composer_container.dart` `_handleAddAttachment` before `showAttachmentSourceSheet`.
 - [ ] Call it in `composer_model_chip.dart` `_openModelPicker` before `showDialog`, and in `conversation_input_composer.dart` `_showProviderSelection` before its `showDialog`.
 - [ ] Add `onOpened: AppPlatform.isMobile ? dismissComposerKeyboardForOverlay : null` to the thinking `PopupMenuButton` in `route_thinking_mode_selector.dart`.
+- [ ] Add the same `onOpened` dismissal to the permission menu (`composer_permission_mode_chip.dart`), the workspace menu (`composer_workspace_chip.dart`, keeping its existing refresh callback), and the agent selector menu (`conversation_context_chips.dart`).
+- [ ] Call it before the dialog in `FullAccessConfirmationDialog.show` and in `DictationModelSheet.show`.
 
 ### G3 - Desktop and web parity
 
@@ -54,7 +63,7 @@ On Android and iOS, opening the thinking-level menu, the model picker, or the at
 
 ### G4 - Documentation
 
-- [ ] Update the keyboard row of `client/lib/features/conversations/presentation/AGENTS.md`: the model/thinking/attachment overlays now dismiss the IME on mobile; the rest keep the live connection.
+- [ ] Update the keyboard row of `client/lib/features/conversations/presentation/AGENTS.md`: the covered composer overlays now dismiss the IME on mobile; the rest keep the live connection.
 - [ ] Update `docs/qa_maintenance/new_conversation_composer_app_bar_qa.md` rows 84 and 86 and the `composer_tap_outside_focus_test.dart` automated-coverage line.
 - [ ] Update `docs/llms.txt` only if a page is added or renamed.
 
@@ -62,7 +71,7 @@ On Android and iOS, opening the thinking-level menu, the model picker, or the at
 
 - [ ] `fvm flutter analyze` in `client/` is clean.
 - [ ] `sanad-dev test test/widget/composer_tap_outside_focus_test.dart` passes.
-- [ ] Owner's iPhone check (recorded on the card): keyboard hides on open, surfaces are not covered, it stays hidden on close, field tap restores it, iOS interactive pull still works, Android back closes without restoring.
+- [ ] Owner's iPhone check (recorded on the card): for the thinking, model, attachment, permission, workspace, agent, full-access, and dictation surfaces - the keyboard hides on open, the surface is not covered, it stays hidden on close, and a field tap restores it; iOS interactive pull still works and Android back closes without restoring.
 
 ## Acceptance Criteria
 
