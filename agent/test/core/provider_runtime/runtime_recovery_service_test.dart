@@ -365,6 +365,92 @@ void main() {
         RuntimeNoticeStatus.fatal,
       );
     });
+
+    test('an owned wait without a persisted store fails closed', () {
+      const owner = (
+        workItemId: 'work-unstored',
+        runId: 'run-unstored',
+        generation: 1,
+      );
+
+      expect(
+        recovery.reportRateLimitWait(
+          sessionId: 's-unstored',
+          providerInstanceId: 'p1',
+          retryAfter: const Duration(seconds: 1),
+          owner: owner,
+        ),
+        isFalse,
+      );
+      expect(recovery.activeNotice('s-unstored'), isNull);
+      expect(emitted, isEmpty);
+
+      expect(
+        recovery.completeRateLimitWait(sessionId: 's-unstored', owner: owner),
+        isFalse,
+      );
+      expect(emitted, isEmpty);
+    });
+
+    test('a completed wait token refuses the wake at the grant boundary', () {
+      const sessionId = 's-boundary';
+      seedSession(sessionId);
+      final persisted = PersistedRuntimeStateRepository.fromState(state);
+      recovery.attachPersistedState(persisted);
+      persisted.executionState.enqueueWorkItem(
+        workItemId: 'work-boundary',
+        sessionId: sessionId,
+        requestId: 'request-boundary',
+        state: SessionWorkState.running,
+      );
+      expect(
+        persisted.bindRunOwnership(
+          sessionId: sessionId,
+          workItemId: 'work-boundary',
+          runId: 'run-a',
+          generation: 7,
+        ),
+        isTrue,
+      );
+      const owner = (
+        workItemId: 'work-boundary',
+        runId: 'run-a',
+        generation: 7,
+      );
+
+      expect(
+        recovery.reportRateLimitWait(
+          sessionId: sessionId,
+          providerInstanceId: 'provider-a',
+          retryAfter: const Duration(seconds: 1),
+          requestId: 'request-boundary',
+          owner: owner,
+        ),
+        isTrue,
+      );
+      expect(
+        persisted.findActiveWorkItem(sessionId)!.state,
+        SessionWorkState.waiting,
+      );
+
+      // A provider change at the grant boundary completes this wait's token.
+      recovery.abort(sessionId, runId: 'run-a');
+
+      expect(
+        recovery.completeRateLimitWait(
+          sessionId: sessionId,
+          requestId: 'request-boundary',
+          owner: owner,
+        ),
+        isFalse,
+        reason: 'a completed wait token must refuse the wake',
+      );
+      expect(
+        persisted.findActiveWorkItem(sessionId)!.state,
+        SessionWorkState.waiting,
+        reason: 'the boundary refusal never wakes the row',
+      );
+    });
   });
 
   group('RuntimeRecoveryService — auto failover candidate selection', () {
@@ -921,14 +1007,38 @@ void main() {
         );
         final held = base.add(const Duration(seconds: 6593));
         limiter.recordUsageHoldUntil('prov-window', held);
+        // An owned wait requires the durable store that owns the turn.
+        final persisted = PersistedRuntimeStateRepository(state.db);
+        service.attachPersistedState(persisted);
+        _seedSession(state, 's-admit');
+        persisted.insertWorkItem(
+          SessionWorkItem(
+            workItemId: 'work-admit',
+            sessionId: 's-admit',
+            requestId: 'req-admit',
+            sequence: 1,
+            attempt: 0,
+            state: SessionWorkState.running,
+            continuationMetadata: const {
+              'owner_run_id': 'run-admit',
+              'owner_generation': 1,
+            },
+            createdAt: base,
+            updatedAt: base,
+          ),
+        );
 
-        await service.reportRateLimitWait(
+        service.reportRateLimitWait(
           sessionId: 's-admit',
           providerInstanceId: 'prov-window',
           retryAfter: const Duration(seconds: 6593),
           usageHoldUntil: held,
           requestId: 'req-admit',
-          runId: 'run-admit',
+          owner: (
+            workItemId: 'work-admit',
+            runId: 'run-admit',
+            generation: 1,
+          ),
         );
 
         final notice = service.activeNotice('s-admit')!;

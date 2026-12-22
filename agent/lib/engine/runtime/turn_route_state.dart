@@ -37,6 +37,8 @@ class TurnRouteState {
   String? _turnThinkingMode;
   String? _turnRequestId;
   String? _turnRunId;
+  String? _turnWorkItemId;
+  int? _turnGeneration;
   String? _activeProviderInstanceId;
   ({LLMAdapter adapter, String? modelOverride})? _resolvedTurnRoute;
 
@@ -67,8 +69,17 @@ class TurnRouteState {
 
   String? get turnRequestId => _turnRequestId;
 
-  void setTurnRunId(String? runId) {
+  /// Records the immutable turn owner the executor bound before the turn
+  /// starts. The owner is what a provider wait parks and wakes; a null run id
+  /// ends the turn and clears all of it.
+  void setTurnRunId(
+    String? runId, {
+    String? workItemId,
+    int? generation,
+  }) {
     _turnRunId = runId;
+    _turnWorkItemId = workItemId;
+    _turnGeneration = generation;
     _resolvedTurnRoute = null;
     if (runId == null) {
       _activeProviderInstanceId = null;
@@ -300,6 +311,8 @@ class TurnRouteState {
         sessionId: sessionId,
         requestId: _turnRequestId,
         runId: _turnRunId,
+        workItemId: _turnWorkItemId,
+        generation: _turnGeneration,
       );
     } catch (error) {
       return runtime.missingProviderAdapter(error);
