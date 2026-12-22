@@ -22,10 +22,12 @@ ones its current role or task still needs.
   `skill_load` tool inside the source range that THIS compaction removes, no
   duplicates. A skill whose text is still in the retained tail is not named. A
   failed load is not named.
-- Only successful `skill_load` calls are named, with their trimmed label. A
-  `SKILL.md` file read is out of scope: delegated agents may still use that
-  fallback, so some names can be missing, which is preferable to wrong reload
-  advice. Revisit only if omissions matter in practice.
+- Names come from the arguments of every tool call in the source range, whatever
+  the tool: a `skill_load` call gives its skill name, and any argument text with
+  a path ending in `/SKILL.md` gives that path whole and exactly as written. A
+  path containing `$` is skipped; names are deduplicated exactly in first-seen
+  order and the retained tail's names are subtracted. No path normalization, no
+  name-to-path matching, no file/directory check, no per-tool branch (card 251).
 - Every compaction works like the first one: only its own source range counts.
   No list is carried over from an earlier compaction. A name that was not read
   again since the last compaction does not appear.
@@ -89,14 +91,17 @@ Constraint: `context_compaction_engine.dart` is pinned at its 2026-line size rat
 
 Supersedes the round-2 design; the coordinator accepted the critic decision.
 
-Scope: only successful `skill_load` calls are named. `SKILL.md` file reads are
-out, so a delegated agent's fallback can leave names missing; that is preferable
-to wrong reload advice. Revisit only if omissions matter in practice.
+Scope (card 251, owner decision, replaces the critic's `skill_load`-only
+point): every tool call in the compacted range can name a skill, terminal
+commands and file reads included; the rest of the critic's design stays.
 
-1. A load is named only when its own tool result exists with a non-null,
-   non-error payload. No filename matching, bare-path handling or
-   folder-basename aliasing: names are the trimmed load labels, deduplicated in
-   order, minus the labels the retained tail still carries.
+1. Names come from every tool call in the source range (card 251): a
+   `skill_load` call gives its skill name (a failed load is skipped while that
+   costs one condition), and one regular expression over the argument text
+   gives every path ending exactly in `/SKILL.md`, whole and as written,
+   skipping paths with `$`. Names are deduplicated exactly in first-seen order
+   and the retained tail's names are subtracted. No normalization, aliasing,
+   file/directory check or per-tool branch; a name too many is acceptable.
 2. The reminder is rendered only by the normal model projection and by the
    measurements that price it. The summary pass re-renders the marked
    prior-summary message from the typed previous summary without the reminder,
@@ -109,11 +114,12 @@ to wrong reload advice. Revisit only if omissions matter in practice.
 4. `context_compaction_engine.dart` stays at its 2026-line ratchet: the
    summary-pass base is built by a projection owner called in one line.
 
-Tests: load labels only; the candidate test owns success, duplicates, retained
-reload and failed/missing/null payloads and compares matched candidates
-exactly; the later-compaction test owns prose preservation and the fit/send
-base; cross-form, backslash and prefix-strip fixtures are deleted; storage
-cases stay.
+Tests: a terminal command that reads a `SKILL.md`, a file read, a
+`skill_load`, a duplicate and `not-a-skill.md`; the candidate test owns
+retained reload and failed loads and compares matched candidates exactly; the
+later-compaction test owns prose preservation and the fit/send base;
+cross-form, backslash and prefix-strip fixtures are deleted; storage cases
+stay.
 
 ## Acceptance Criteria
 
