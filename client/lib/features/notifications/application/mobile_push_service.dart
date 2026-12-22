@@ -167,16 +167,36 @@ class MobilePushService {
       (message) => unawaited(handleDisplay(message)),
       onError: (Object error) => _logger.warning('push display stream error', error),
     ));
+    // The pending snapshot reserves the lane before any live tap can enter it,
+    // so a tap that arrives while the snapshot is still being read is handled
+    // after the drained taps and acknowledgements follow the order the user
+    // acted in.
+    final pendingAccountKey = _readSessionKey?.call();
+    final pending = _transport.takePendingInteractions();
+    final pendingBatch = _chainInteraction(() async {
+      for (final message in await pending) {
+        if (_disposed) break;
+        await _handleArrival(_arrivalFor(message, accountKey: pendingAccountKey));
+      }
+    });
     _subscriptions.add(_transport.interactions.listen(
       (message) => unawaited(_enqueueInteraction(message)),
       onError: (Object error) => _logger.warning('push interaction stream error', error),
     ));
-    final pending = await _transport.takePendingInteractions();
-    for (final message in pending) {
-      if (_disposed) break;
-      unawaited(_enqueueInteraction(message));
-    }
-    await _interactionTail;
+    await pendingBatch;
+  }
+
+  /// Captures what a tap must stay bound to: the account generation, the
+  /// registered origin device, and the ask it names, all as they were when the
+  /// tap arrived.
+  _InteractionArrival _arrivalFor(MobilePushMessage message, {String? accountKey}) {
+    final payload = message.payload;
+    return _InteractionArrival(
+      message: message,
+      accountKey: accountKey,
+      deviceId: payload?.deviceId,
+      requestId: payload?.requestId,
+    );
   }
 
   /// Runs one interaction after every earlier one finished.
@@ -184,14 +204,18 @@ class MobilePushService {
   /// Drained and live taps share this lane, so the next tap starts only when the
   /// previous one has been handled (and acknowledged), in the order the user
   /// acted. A failed interaction is logged and never breaks the lane.
-  Future<void> _enqueueInteraction(MobilePushMessage message) {
-    final next = _interactionTail.then((_) async {
-      await handleInteraction(message);
-    });
-    _interactionTail = next.catchError((Object error, StackTrace stack) {
+  Future<void> _chainInteraction(Future<void> Function() task) {
+    final next = _interactionTail.then((_) => task());
+    final guarded = next.catchError((Object error, StackTrace stack) {
       _logger.warning('push interaction failed', error, stack);
     });
-    return next;
+    _interactionTail = guarded;
+    return guarded;
+  }
+
+  Future<void> _enqueueInteraction(MobilePushMessage message) {
+    final arrival = _arrivalFor(message, accountKey: _readSessionKey?.call());
+    return _chainInteraction(() => _handleArrival(arrival));
   }
 
   /// Handles one arrival while the process is alive.
@@ -234,8 +258,22 @@ class MobilePushService {
   /// Approval, denial, and open all resolve through the existing router. A
   /// request that is already resolved, no longer known, or never replayed to
   /// this Client is dropped instead of being answered from the payload alone.
-  Future<NotificationActionOutcome?> handleInteraction(MobilePushMessage message) async {
+  Future<NotificationActionOutcome?> handleInteraction(MobilePushMessage message) =>
+      _handleArrival(_arrivalFor(message, accountKey: _readSessionKey?.call()));
+
+  /// True when the account generation changed since [arrival] was captured.
+  ///
+  /// A `null` capture is a pre-authentication cold start, not a different
+  /// account, so it stays allowed and the authentication checks decide.
+  bool _isStaleGeneration(_InteractionArrival arrival) {
+    final captured = arrival.accountKey;
+    if (captured == null) return false;
+    return _readSessionKey?.call() != captured;
+  }
+
+  Future<NotificationActionOutcome?> _handleArrival(_InteractionArrival arrival) async {
     if (_disposed) return null;
+    final message = arrival.message;
     final tapId = message.tapId;
     if (tapId != null &&
         (_inFlightTapIds.contains(tapId) || _completedTapIds.contains(tapId))) {
@@ -254,7 +292,11 @@ class MobilePushService {
         await _ackIfActive(tapId);
         return NotificationActionOutcome.dropped;
       }
-      final startSessionKey = _readSessionKey?.call();
+      if (_isStaleGeneration(arrival)) {
+        _logger.info('dropped a push interaction from another account generation');
+        await _ackIfActive(tapId);
+        return NotificationActionOutcome.dropped;
+      }
       final inventory = await _awaitAuthoritativeState();
       if (_disposed) return null;
       if (!_isAuthenticated()) {
@@ -262,8 +304,7 @@ class MobilePushService {
         await _ackIfActive(tapId);
         return NotificationActionOutcome.dropped;
       }
-      final readySessionKey = _readSessionKey?.call();
-      if (startSessionKey != null && readySessionKey != startSessionKey) {
+      if (_isStaleGeneration(arrival)) {
         _logger.info('dropped a push interaction after account switch');
         await _ackIfActive(tapId);
         return NotificationActionOutcome.dropped;
@@ -274,24 +315,44 @@ class MobilePushService {
         return NotificationActionOutcome.stale;
       }
 
+      final readyAccountKey = _readSessionKey?.call();
       final intent =
           NotificationAction.intentForWireId(message.actionId) ?? NotificationActionIntent.open;
+      // A decision without a request id cannot name the ask it answers, so it
+      // may only open the conversation.
+      final isDecision = intent != NotificationActionIntent.open && arrival.requestId != null;
       final NotificationActionOutcome outcome;
       final openPushSession = _openPushSession;
-      if (intent == NotificationActionIntent.open && openPushSession != null) {
-        bool isStillValid() =>
-            !_disposed &&
-            _isAuthenticated() &&
-            (_readSessionKey == null || _readSessionKey() == readySessionKey) &&
-            !payload.isExpiredAt(_clock());
-        final opened = await openPushSession(payload, inventory, isStillValid);
-        if (_disposed) return null;
-        outcome = opened
-            ? NotificationActionOutcome.opened
-            : (payload.isExpiredAt(_clock())
-                ? NotificationActionOutcome.stale
-                : NotificationActionOutcome.dropped);
+      if (!isDecision) {
+        if (openPushSession != null) {
+          bool isStillValid() =>
+              !_disposed &&
+              _isAuthenticated() &&
+              (_readSessionKey == null || _readSessionKey() == readyAccountKey) &&
+              !payload.isExpiredAt(_clock());
+          final opened = await openPushSession(payload, inventory, isStillValid);
+          if (_disposed) return null;
+          outcome = opened
+              ? NotificationActionOutcome.opened
+              : (payload.isExpiredAt(_clock())
+                  ? NotificationActionOutcome.stale
+                  : NotificationActionOutcome.dropped);
+        } else {
+          outcome = await _actionRouter.handle(payload, message.actionId);
+          if (_disposed) return null;
+        }
       } else {
+        // A decision names an origin device too: the one explicit registered
+        // identity in the fresh snapshot, never a hardware identifier.
+        final origin = _matchOriginDevice(
+          inventory ?? const <DeviceConfig>[],
+          deviceId: arrival.deviceId,
+        );
+        if (origin == null) {
+          _logger.info('dropped a push decision: origin device is not registered');
+          await _ackIfActive(tapId);
+          return NotificationActionOutcome.dropped;
+        }
         outcome = await _actionRouter.handle(payload, message.actionId);
         if (_disposed) return null;
       }
@@ -336,4 +397,29 @@ class MobilePushService {
     }
     _subscriptions.clear();
   }
+}
+
+/// What one tap was bound to when it arrived.
+///
+/// The binding is captured at arrival, not when the tap is handled: a queued tap
+/// must not inherit an account switch, a different registered device, or a newer
+/// ask that happened while it waited.
+class _InteractionArrival {
+  const _InteractionArrival({
+    required this.message,
+    required this.accountKey,
+    required this.deviceId,
+    required this.requestId,
+  });
+
+  final MobilePushMessage message;
+
+  /// The account generation at arrival; `null` before authentication exists.
+  final String? accountKey;
+
+  /// The explicitly registered origin device identity the payload names.
+  final String? deviceId;
+
+  /// The ask the tap answers, when it names one.
+  final String? requestId;
 }

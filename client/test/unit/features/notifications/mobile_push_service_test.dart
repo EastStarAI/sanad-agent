@@ -79,6 +79,7 @@ class _FakeTransport implements MobilePushTransport {
   final StreamController<MobilePushToken> tokenController = StreamController<MobilePushToken>.broadcast();
   MobilePushMessage? initial;
   List<MobilePushMessage> pendingInteractions = <MobilePushMessage>[];
+  Completer<void>? takePendingGate;
   final List<String> ackedTapIds = <String>[];
   final List<String?> visibleSessions = <String?>[];
   final List<String> callOrder = <String>[];
@@ -104,6 +105,8 @@ class _FakeTransport implements MobilePushTransport {
   @override
   Future<List<MobilePushMessage>> takePendingInteractions() async {
     callOrder.add('take_pending');
+    final gate = takePendingGate;
+    if (gate != null) await gate.future;
     if (pendingInteractions.isNotEmpty) return List<MobilePushMessage>.from(pendingInteractions);
     return initial == null ? const <MobilePushMessage>[] : <MobilePushMessage>[initial!];
   }
@@ -150,6 +153,7 @@ Map<String, dynamic> _notification({
     'event': 'notification.dispatch',
     'event_id': eventId,
     'session_id': sessionId,
+    'device_id': 'cloud-1',
     'payload': <String, dynamic>{
       'kind': 'permission_request',
       'urgency': 'high',
@@ -245,6 +249,14 @@ void main() {
       readPresence: () => presence,
       isAppInForeground: () => presence.windowVisible,
       isAuthenticated: () => authenticated,
+      awaitReady: () async => <DeviceConfig>[
+        DeviceConfig(
+          id: 'agent-1',
+          name: 'Remote',
+          hardwareId: 'hw-1',
+          metadata: const <String, dynamic>{'cloud_device_id': 'cloud-1'},
+        ),
+      ],
       clock: () => now,
     );
   });
@@ -646,11 +658,12 @@ void main() {
         _push(_notification(eventId: 'e2', sessionId: 's2'), actionId: 'open', tapId: 'tap-2'),
       ];
 
-      // Engine 1 subscribes, starts draining tap-1, then disposes before completion.
+      // Engine 1 takes the pending snapshot before any live tap can enter the
+      // lane, starts draining tap-1, then disposes before completion.
       final start1 = fifoService.start();
       await Future<void>.delayed(Duration.zero);
-      expect(transport.callOrder.indexOf('listen_interactions'),
-          lessThan(transport.callOrder.indexOf('take_pending')));
+      expect(transport.callOrder.indexOf('take_pending'),
+          lessThan(transport.callOrder.indexOf('listen_interactions')));
       await fifoService.dispose();
       detachCompleter.complete();
       await start1;
@@ -742,6 +755,135 @@ void main() {
       acked.addAll(transport.ackedTapIds);
       expect(acked, <String>['tap-1', 'tap-2']);
       await serialService.dispose();
+    });
+
+    test('a live tap arriving before the pending snapshot is handled after it', () async {
+      final snapshotGate = Completer<void>();
+      transport.takePendingGate = snapshotGate;
+      transport.pendingInteractions = <MobilePushMessage>[
+        _push(_notification(eventId: 'e1', sessionId: 's1'), actionId: 'open', tapId: 'tap-1'),
+      ];
+
+      final startFuture = service.start();
+      await Future<void>.delayed(Duration.zero);
+      // The tap arrives while the pending snapshot is still being read.
+      transport.interactionController.add(
+        _push(_notification(eventId: 'e2', sessionId: 's2'), actionId: 'open', tapId: 'tap-2'),
+      );
+      await Future<void>.delayed(Duration.zero);
+      snapshotGate.complete();
+      await startFuture;
+      await Future<void>.delayed(Duration.zero);
+
+      expect(opened, <String>['s1', 's2']);
+      expect(transport.ackedTapIds, <String>['tap-1', 'tap-2']);
+    });
+
+    test('a queued tap binds to the account generation it arrived under', () async {
+      var sessionKey = 'account-1';
+      final firstGate = Completer<void>();
+      final boundService = MobilePushService(
+        transport: transport,
+        notifications: notifications,
+        actionRouter: NotificationActionRouter(
+          readPendingAsk: asks.pendingFor,
+          openSession: (payload) async {
+            opened.add(payload.sessionId);
+            if (payload.sessionId == 's1') await firstGate.future;
+          },
+          respondToAsk: (_, __, ___) async {},
+          clock: () => now,
+        ),
+        readPresence: () => NotificationPresence.none,
+        isAppInForeground: () => false,
+        isAuthenticated: () => true,
+        readSessionKey: () => sessionKey,
+        clock: () => now,
+      );
+      transport.pendingInteractions = <MobilePushMessage>[
+        _push(_notification(eventId: 'e1', sessionId: 's1'), actionId: 'open', tapId: 'tap-1'),
+      ];
+
+      final startFuture = boundService.start();
+      await Future<void>.delayed(Duration.zero);
+      transport.interactionController.add(
+        _push(_notification(eventId: 'e2', sessionId: 's2'), actionId: 'open', tapId: 'tap-2'),
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      // The account switches while the second tap is queued behind the first.
+      sessionKey = 'account-2';
+      firstGate.complete();
+      await startFuture;
+      await Future<void>.delayed(Duration.zero);
+
+      expect(opened, <String>['s1']);
+      expect(transport.ackedTapIds, <String>['tap-1', 'tap-2']);
+      await boundService.dispose();
+    });
+
+    test('a decision requires the registered origin device, like an open', () async {
+      asks.observe(_request());
+      final decisionService = MobilePushService(
+        transport: transport,
+        notifications: notifications,
+        actionRouter: NotificationActionRouter(
+          readPendingAsk: asks.pendingFor,
+          openSession: (payload) async => opened.add(payload.sessionId),
+          respondToAsk: (request, intent, payload) async {
+            responded.add(request);
+            respondedIntents.add(intent);
+          },
+          clock: () => now,
+        ),
+        readPresence: () => NotificationPresence.none,
+        isAppInForeground: () => false,
+        isAuthenticated: () => true,
+        awaitReady: () async => <DeviceConfig>[
+          DeviceConfig(
+            id: 'agent-1',
+            name: 'Remote',
+            hardwareId: 'hw-1',
+            metadata: const <String, dynamic>{'cloud_device_id': 'cloud-1'},
+          ),
+        ],
+        clock: () => now,
+      );
+
+      final registered = await decisionService.handleInteraction(
+        _push(<String, dynamic>{..._notification(), 'device_id': 'cloud-1'}, actionId: 'allow_once'),
+      );
+      // A hardware identifier is not the registered identity.
+      final hardware = await decisionService.handleInteraction(
+        _push(<String, dynamic>{..._notification(), 'device_id': 'hw-1'}, actionId: 'allow_once'),
+      );
+
+      expect(registered, NotificationActionOutcome.responded);
+      expect(hardware, NotificationActionOutcome.dropped);
+      expect(responded, hasLength(1));
+      await decisionService.dispose();
+    });
+
+    test('a decision without a request id only opens the conversation', () async {
+      asks.observe(_request());
+      final event = <String, dynamic>{
+        'event': 'notification.dispatch',
+        'event_id': 'e-no-request',
+        'session_id': 's1',
+        'payload': <String, dynamic>{
+          'kind': 'permission_request',
+          'urgency': 'high',
+          'title': 'Approve?',
+          'body': 'shell wants to run ls',
+          'deep_link': <String, dynamic>{'session_id': 's1'},
+        },
+      };
+
+      final outcome = await service.handleInteraction(_push(event, actionId: 'allow_once'));
+
+      expect(outcome, NotificationActionOutcome.opened);
+      expect(opened, <String>['s1']);
+      expect(responded, isEmpty);
     });
 
     test('opening a push session accepts only one explicit registered origin', () async {
