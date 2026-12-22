@@ -1506,3 +1506,24 @@ The additive field is what distinguishes it from a failure; the durable row
 keeps `cancelled` and carries no failure reason, summary or metrics. A Client
 that predates the field sees a terminal failed tile, which is why the legacy
 status is never `cancelled` on the wire.
+
+### 6.8. CLI compaction admission and settlement
+
+`session.compact` keeps its legacy reply shape and tokens: `no_op`,
+`session_busy`, `compaction_in_progress`, and the preparation failures
+(`unavailable`, `invalid_request`, or `failed` with `failure_reason`,
+`failure_stage` and `failure_cause`) are final. A new Agent marks only an early
+accepted admission with the additive `phase: admitted` plus the
+`compaction_id`; the summary work continues after the reply, and a terminal is
+guaranteed for that id.
+
+Both CLI callers (`sanad session compact` and the REPL `/compact`) subscribe to
+the event stream before sending and treat a marked reply as an admission, not an
+outcome. They settle on the first `context_compaction.completed` or
+`context_compaction.failed` frame of the same session and `compaction_id`,
+reading the additive `operation_status: cancelled` as a distinct `cancelled`
+result that is never success. A terminal that arrives before the
+acknowledgement is retained by id, one deadline bounds the whole call, and an
+expired deadline never resends. A reply without the marker is final legacy
+output even when it carries a `compaction_id`: `accepted` with an id and
+`completed` both exit 0.

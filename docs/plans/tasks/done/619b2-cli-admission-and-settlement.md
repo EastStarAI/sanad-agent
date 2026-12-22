@@ -1,8 +1,8 @@
 ---
 title: "619b2: CLI admission marker and correlated compact settlement"
-status: "planned"
-current_gate: "Not started"
-remaining_estimate: "100%"
+status: "done"
+current_gate: "G3"
+remaining_estimate: "0%"
 priority: "high"
 parent_plan: docs/plans/619-context-compaction-first-class-operation.md
 depends_on: "619b1"
@@ -69,19 +69,19 @@ the expected reason before implementing.
 
 ### G1 — Admission marker and legacy tokens
 
-- [ ] **Red:** extend `agent/test/cli/local_gateway_cli_client_test.dart` and
+- [x] **Red:** extend `agent/test/cli/local_gateway_cli_client_test.dart` and
       `agent/test/cli/session_command_test.dart`: an accepted new reply carries
       `phase: admitted` and the compaction id; `no_op`, `session_busy`,
       `compaction_in_progress` and preparation errors carry no marker and keep
       every legacy field. It fails because the marker does not exist.
-- [ ] **Implement:** add the single marker to the accepted reply in the
+- [x] **Implement:** add the single marker to the accepted reply in the
       admission result. Do not rename or drop a legacy token.
-- [ ] **Green:** both files pass.
-- [ ] **Commit:** `feat(619b2): mark an early compaction admission`.
+- [x] **Green:** both files pass.
+- [x] **Commit:** `feat(619b2): mark an early compaction admission`.
 
 ### G2 — Correlated CLI settlement in both callers
 
-- [ ] **Red:** extend `agent/test/cli/local_gateway_cli_client_test.dart`,
+- [x] **Red:** extend `agent/test/cli/local_gateway_cli_client_test.dart`,
       `agent/test/cli/session_command_test.dart` and
       `agent/test/cli/slash_command_handler_test.dart`: a marked reply settles
       on the matching `compaction_id` for `completed` (0), `failed` (1) and
@@ -93,43 +93,43 @@ the expected reason before implementing.
       through Send now settles the existing compact id returned by admission,
       not the promoted request id. They fail because the CLI has no correlated
       settlement and treats `accepted` as final success.
-- [ ] **Implement:** one bounded settlement helper in
+- [x] **Implement:** one bounded settlement helper in
       `local_gateway_cli_client.dart` modelled on `_steerAckFor` (subscribe
       first, buffer, match, cancel in `finally`), and map its result in both
       callers. Keep `resendOnTimeout: false` semantics.
-- [ ] **Green:** the three files pass.
-- [ ] **Commit:** `feat(619b2): settle the CLI compact from its lifecycle event`.
+- [x] **Green:** the three files pass.
+- [x] **Commit:** `feat(619b2): settle the CLI compact from its lifecycle event`.
 
 ### G3 — Documentation, verification, archive
 
-- [ ] Update the CLI compact note in `docs/technical/communication_protocols.md`
+- [x] Update the CLI compact note in `docs/technical/communication_protocols.md`
       (admission marker, settlement, legacy fallback).
-- [ ] `fvm dart analyze` in `agent/` passes (bounded output, exit status kept);
+- [x] `fvm dart analyze` in `agent/` passes (bounded output, exit status kept);
       run every focused file above through `sanad-dev test -- <file>...`.
-- [ ] Archive this file: `git mv docs/plans/tasks/619b2-...md
+- [x] Archive this file: `git mv docs/plans/tasks/619b2-...md
       docs/plans/tasks/done/619b2-...md` and add its entry to `docs/llms.txt`.
-- [ ] **Commit:** `docs(619b2): record the CLI settlement and archive the task`.
+- [x] **Commit:** `docs(619b2): record the CLI settlement and archive the task`.
 
 ## Acceptance criteria
 
-- [ ] `sanad compact` prints the final outcome for completed, failed and
+- [x] `sanad compact` prints the final outcome for completed, failed and
       cancelled, and `cancelled` is never reported as success.
-- [ ] An old Agent reply (no marker) is reported immediately, even with an id,
+- [x] An old Agent reply (no marker) is reported immediately, even with an id,
       and `accepted` + id or `completed` exits 0.
-- [ ] A late terminal is never lost between the send and the acknowledgement.
-- [ ] No timeout causes a resend.
-- [ ] Legacy rejection tokens and preparation errors keep their current output.
+- [x] A late terminal is never lost between the send and the acknowledgement.
+- [x] No timeout causes a resend.
+- [x] Legacy rejection tokens and preparation errors keep their current output.
 
 ## Definition of Done
 
-- [ ] Analyzer and the focused tests named above pass; the owning guard suite
+- [x] Analyzer and the focused tests named above pass; the owning guard suite
       passes.
-- [ ] Owning documentation updated; no `AGENTS.md` change unless a durable law
+- [x] Owning documentation updated; no `AGENTS.md` change unless a durable law
       changed.
-- [ ] Size ratchet passes; no unrelated change.
-- [ ] Committed on the task branch, merged into the plan branch after review; no
+- [x] Size ratchet passes; no unrelated change.
+- [x] Committed on the task branch, merged into the plan branch after review; no
       runtime restarted or switched (live acceptance is 619d).
-- [ ] This file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
+- [x] This file moved to `docs/plans/tasks/done/` and indexed in `docs/llms.txt`.
 
 ## Timing
 
