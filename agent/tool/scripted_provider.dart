@@ -22,12 +22,23 @@ const String overflowMarker = '__SANAD_E2E_OVERFLOW__';
 const String rateLimitMarker = '__SANAD_E2E_RATE_LIMIT__';
 const String ordinaryAnswer = 'scripted-answer';
 
-const Map<String, dynamic> _summaryBody = {
+/// The scripted summary body: every key the strict parser allows.
+///
+/// [CompactionSummaryParser.parse] rejects a missing key as a schema mismatch,
+/// so a partial body is an invalid_response, never a usable checkpoint.
+const Map<String, dynamic> summaryBody = {
   'schemaVersion': 1,
   'currentGoal': 'Complete the scripted acceptance run',
   'latestUserRequest': 'scripted summary',
+  'successCriteria': 'Each acceptance row records its expected request',
+  'constraints': 'Local loopback provider only',
+  'completedWork': 'Scripted provider fixture serves the acceptance run',
   'activeState': 'Continue from the current checkpoint',
   'criticalContext': 'Scripted provider fixture',
+  'decisions': 'Hold summary passes until the release file exists',
+  'blockers': 'none',
+  'filesAndPaths': 'agent/tool/scripted_provider.dart',
+  'pendingAsks': 'none',
   'remainingWork': 'Finish the held summary',
 };
 
@@ -156,7 +167,7 @@ class ScriptedProviderFixture {
       }
       await _answer(
         request,
-        summary ? jsonEncode(_summaryBody) : ordinaryAnswer,
+        summary ? jsonEncode(summaryBody) : ordinaryAnswer,
       );
       _record('answered', body, messages);
     } catch (_) {
