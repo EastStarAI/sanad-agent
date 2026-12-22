@@ -565,14 +565,16 @@ void main() {
     });
 
     group('/compact outcomes (Task 119)', () {
-      CliSlashCommandHandler compactHandler() => CliSlashCommandHandler.create(
+      CliSlashCommandHandler compactHandler({
+        Duration timeout = const Duration(milliseconds: 20),
+      }) => CliSlashCommandHandler.create(
         sessionId: 'sess-compact-119',
         currentModel: 'claude-3-7-sonnet',
         client: client,
         stdoutSink: stdoutBuf,
         stderrSink: stderrBuf,
         enableAnsi: false,
-        compactAcknowledgementTimeout: const Duration(milliseconds: 20),
+        compactAcknowledgementTimeout: timeout,
       );
 
       int compactDispatches() => mockSocket.sentMessages
@@ -638,6 +640,90 @@ void main() {
           output(),
           contains('finished with outcome "session_busy": session_busy'),
         );
+      });
+
+      test('a marked admission settles on its completed terminal', () async {
+        mockSocket.compactReplyPayload = const {
+          'outcome': 'accepted',
+          'phase': 'admitted',
+          'compaction_id': 'cmp-settle-1',
+        };
+
+        final done = compactHandler(
+          timeout: const Duration(seconds: 2),
+        ).handle('/compact');
+        await Future<void>.delayed(Duration.zero);
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'event',
+            'event': 'context_compaction.completed',
+            'payload': {
+              'session_id': 'sess-compact-119',
+              'compaction_id': 'cmp-settle-1',
+              'status': 'completed',
+            },
+          }),
+        );
+        await done;
+
+        expect(compactDispatches(), 1);
+        expect(stdoutBuf.toString(), contains('Context compacted successfully'));
+      });
+
+      test('a terminal before the acknowledgement is not lost', () async {
+        mockSocket.compactReplyPayload = const {
+          'outcome': 'accepted',
+          'phase': 'admitted',
+          'compaction_id': 'cmp-early-1',
+        };
+
+        final done = compactHandler(
+          timeout: const Duration(seconds: 2),
+        ).handle('/compact');
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'event',
+            'event': 'context_compaction.completed',
+            'payload': {
+              'session_id': 'sess-compact-119',
+              'compaction_id': 'cmp-early-1',
+              'status': 'completed',
+            },
+          }),
+        );
+        await done;
+
+        expect(stdoutBuf.toString(), contains('Context compacted successfully'));
+      });
+
+      test('Send now settles the compact id, not the promoted request id', () async {
+        mockSocket.compactReplyPayload = const {
+          'outcome': 'accepted',
+          'phase': 'admitted',
+          'compaction_id': 'cmp-cancel-1',
+        };
+
+        final done = compactHandler(
+          timeout: const Duration(seconds: 2),
+        ).handle('/compact');
+        await Future<void>.delayed(Duration.zero);
+        mockSocket.emitFromServer(
+          jsonEncode({
+            'type': 'event',
+            'event': 'context_compaction.failed',
+            'payload': {
+              'session_id': 'sess-compact-119',
+              'compaction_id': 'cmp-cancel-1',
+              'status': 'failed',
+              'operation_status': 'cancelled',
+              'request_id': 'promoted-request',
+            },
+          }),
+        );
+        await done;
+
+        expect(output(), contains('outcome "cancelled"'));
+        expect(output(), isNot(contains('successfully')));
       });
     });
 
