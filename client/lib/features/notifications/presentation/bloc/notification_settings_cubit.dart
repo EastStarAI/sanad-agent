@@ -40,6 +40,10 @@ class NotificationSettingsCubit extends Cubit<NotificationSettingsState> {
   NotificationSettingsCubit({
     required NotificationPreferencesStore store,
     required NotificationPlatformAdapter adapter,
+    // macOS reports an undecided permission exactly like a refusal, so only a
+    // recorded ask can turn its answer into a decision. A browser reports the
+    // undecided state separately, and Windows/Linux have no permission gate.
+    bool refusalMayMeanNotAsked = false,
     WebPushSubscriptionService? webPush,
     // The pipeline releases this once the platform objects exist. Without it a
     // read that arrives first reports the platform as unavailable, which the
@@ -52,6 +56,7 @@ class NotificationSettingsCubit extends Cubit<NotificationSettingsState> {
     NotificationPreferencesPublisher? publishPreferences,
   })  : _store = store,
         _adapter = adapter,
+        _refusalMayMeanNotAsked = refusalMayMeanNotAsked,
         _webPush = webPush,
         _platformReadiness = platformReadiness,
         _publishPreferences = publishPreferences,
@@ -75,6 +80,7 @@ class NotificationSettingsCubit extends Cubit<NotificationSettingsState> {
 
   final NotificationPreferencesStore _store;
   final NotificationPlatformAdapter _adapter;
+  final bool _refusalMayMeanNotAsked;
   final WebPushSubscriptionService? _webPush;
   final NotificationPlatformReadiness? _platformReadiness;
   StreamSubscription<WebPushSettings>? _webPushSubscription;
@@ -288,7 +294,16 @@ class NotificationSettingsCubit extends Cubit<NotificationSettingsState> {
     // notification deliverable before Settings is ever opened.
     await _platformReadiness?.ready;
     try {
-      return await _adapter.checkPermission();
+      final permission = await _adapter.checkPermission();
+      // A refusal the OS reports before its first question is not an answer:
+      // macOS lists the application only after that question, so showing a
+      // block here would leave Settings with no way to ever grant it.
+      if (_refusalMayMeanNotAsked &&
+          permission == NotificationPermissionStatus.denied &&
+          !_store.wasPermissionRequested) {
+        return NotificationPermissionStatus.unknown;
+      }
+      return permission;
     } catch (_) {
       return NotificationPermissionStatus.unavailable;
     }

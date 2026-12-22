@@ -408,3 +408,16 @@ New tests: `test/widget/notifications/notification_window_presence_test.dart` (3
       Arabic source, with no hard-coded text.
 - [ ] Graph index refreshed with `graphify update .` — not possible here (see
       limitation 7).
+
+## 2026-12-22 — macOS never-asked permission (card 174)
+
+Live finding: on a Mac that was never asked, the service starts with
+`permission=denied`, so Settings offered "Open system settings" instead of
+Enable and the permission could never be granted (macOS lists the app only
+after the first question). `NotificationSettingsCubit` now reports a refusal
+read before any recorded ask (`notifications_permission_requested`) as "not
+asked"; after the ask the system answer counts, and a later revocation in
+System Settings still shows the block. The plugin cannot tell the two apart
+itself (macOS maps only `.authorized` to enabled), so the stored ask is the
+discriminator. Scoped to macOS in `app_providers.dart`; other platforms are
+unchanged. Test: `notification_settings_cubit_test.dart`.

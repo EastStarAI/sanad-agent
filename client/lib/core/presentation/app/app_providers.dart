@@ -28,6 +28,7 @@ import 'package:sanad_client/features/voice/domain/services/voice_stream_service
 import 'package:sanad_client/features/voice/presentation/bloc/voice_stream_cubit.dart';
 import 'package:sanad_client/infrastructure/local_tools/local_tool_runtime_service.dart';
 import 'package:sanad_client/infrastructure/socket/sanad_socket_service.dart';
+import 'package:sanad_client/utils/app_platform.dart';
 import 'package:sanad_client/features/notifications/application/notification_platform_readiness.dart';
 import 'package:sanad_client/features/notifications/application/notification_presence_store.dart';
 import 'package:sanad_client/features/notifications/application/web_push_subscription_service.dart';
@@ -100,6 +101,9 @@ class AppProviders extends StatelessWidget {
               store: getIt<NotificationPreferencesStore>(),
               adapter: getIt<NotificationPlatformAdapter>(),
               webPush: getIt<WebPushSubscriptionService>(),
+              // macOS answers "not enabled" both before its first prompt and
+              // after a refusal; only the recorded ask tells them apart.
+              refusalMayMeanNotAsked: AppPlatform.isMacOS,
               // The pipeline releases the first permission read once the
               // platform objects exist, so the cold-start probe reports the real
               // answer instead of a race with initialization.

@@ -146,11 +146,16 @@ void main() {
   });
 
   group('NotificationSettingsCubit', () {
-    Future<NotificationSettingsCubit> make(WidgetTester tester, _FakeAdapter adapter) async {
+    Future<NotificationSettingsCubit> make(
+      WidgetTester tester,
+      _FakeAdapter adapter, {
+      bool refusalMayMeanNotAsked = false,
+    }) async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
       final cubit = NotificationSettingsCubit(
         store: NotificationPreferencesStore(await SharedPreferences.getInstance()),
         adapter: adapter,
+        refusalMayMeanNotAsked: refusalMayMeanNotAsked,
       );
       addTearDown(cubit.close);
       return cubit;
@@ -166,6 +171,33 @@ void main() {
       expect(cubit.state.platformSupported, isTrue);
       expect(cubit.state.loading, isFalse);
       expect(adapter.requests, 0, reason: 'reading permission must never prompt');
+    });
+
+    testWidgets('a system refusal before the first ask is reported as not asked',
+        (tester) async {
+      final adapter = _FakeAdapter(
+        permission: NotificationPermissionStatus.denied,
+        requestResult: NotificationPermissionStatus.denied,
+      );
+      final cubit = await make(tester, adapter, refusalMayMeanNotAsked: true);
+
+      await cubit.load();
+
+      expect(
+        cubit.state.permission,
+        NotificationPermissionStatus.unknown,
+        reason: 'macOS reports notDetermined as denied; no stored ask means never asked',
+      );
+      expect(cubit.state.needsPermissionRequest, isTrue);
+      expect(cubit.state.permissionDenied, isFalse);
+
+      await cubit.requestPermission();
+
+      expect(adapter.requests, 1);
+      expect(cubit.state.permissionRequested, isTrue);
+      expect(cubit.state.permission, NotificationPermissionStatus.denied);
+      expect(cubit.state.needsPermissionRequest, isFalse);
+      expect(cubit.state.permissionDenied, isTrue);
     });
 
     testWidgets('requestPermission asks once and records the answer', (tester) async {

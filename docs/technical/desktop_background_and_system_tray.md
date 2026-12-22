@@ -316,7 +316,11 @@ macOS initialization explicitly disables the permission prompt
 are `false`), because a prompt may only follow a click in Settings. The Client
 records that it asked, so Settings can distinguish "not asked yet" from "refused"
 — macOS reports both as "not enabled" — and offers the system notification pane
-after a refusal instead of prompting a second time.
+after a refusal instead of prompting a second time. A refusal read before any
+recorded ask is therefore shown as "not asked" with Enable, because macOS lists
+the application only after the first question; once the ask is recorded, the
+system's answer (including a later revocation in System Settings) is what the
+page reports.
 
 Linux talks to the session notification daemon over D-Bus, which is why the
 feature needs no `libnotify` build dependency. A session without a daemon (or
