@@ -206,6 +206,9 @@ function lastDiagnosticLine(path) {
 
   const finishTask = (task, code, signal, launchError = null) => {
     if (ctx.settled.has(task.id)) return;
+    // Handed over: the next supervisor owns every verdict, so an exit arriving
+    // now must not re-follow, re-settle, or launch anything.
+    if (ctx.handingOver) return;
     // Exit 78 is the CLI's daemon-health pre-check: the spawn never reached a
     // turn, so relaunching it is a launch repair instead of a task failure. The
     // attempt is recorded and journaled, and the task returns to the queue for
@@ -530,6 +533,7 @@ function lastDiagnosticLine(path) {
   };
 
   function launchAvailable() {
+    if (ctx.handingOver) return;
     for (const task of ctx.taskList) {
       if (ctx.active >= ctx.maxConcurrency) break;
       const taskState = ctx.manifest.tasks[task.id];

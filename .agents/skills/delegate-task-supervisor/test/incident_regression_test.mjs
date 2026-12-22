@@ -21,6 +21,8 @@
 //   2026-12-15/provider-rejection-without-reply     a rejected turn with no reply still fails
 //   2026-12-18/continue-keeps-session-route        a pinned continue keeps the session route
 //   2026-12-18/route-changes-reach-the-watcher     a failover emits route_changed with both routes
+//   2026-12-22/handover-reattaches                 a new supervisor settles the turn once
+//   2026-12-22/handover-unconfirmed                an ended session is read from its counts
 //
 // Modules introduced by these fixes are imported dynamically inside the scenario
 // that needs them, so running this file against older scripts yields a failing
@@ -151,6 +153,12 @@ function writeFixtureImplementer(root) {
     import {join} from 'node:path';
 
     const args = process.argv.slice(2);
+    // sanad run answers SIGTERM with a daemon stop request. With this opt-in the
+    // fixture records it instead of stopping anything, so a test can prove which
+    // signal a handover sent: SIGKILL runs no handler and records nothing.
+    if (process.env.MOCK_SIGTERM_LOG === '1') {
+      process.on('SIGTERM', () => { record({kind: 'sigterm'}); process.exit(143); });
+    }
     if (args[0] === '--version') {
       process.stdout.write('Sanad Agent\\nVersion: 1.0.0\\nCommit: 0123456789abcdef0123456789abcdef01234567\\n');
       process.exit(0);
@@ -249,6 +257,11 @@ function writeFixtureImplementer(root) {
       JSON.stringify({timestamp: new Date().toISOString(), ...entry}) + String.fromCharCode(10),
     );
     emit({type: 'running', session_id: sessionId});
+    // A transport that stays alive with a daemon-owned turn: the supervisor can
+    // be handed over while this process is still the only thing attached to it.
+    if (briefText === 'hold') {
+      await new Promise((resolveHold) => setTimeout(resolveHold, Number(process.env.MOCK_HOLD_MS || 0)));
+    }
     if (exit78Now) process.exit(78);
     if (process.env.MOCK_RUN_RESULT === 'completed') {      writeFileSync(join(outDir, 'result.json'), JSON.stringify({
         status: 'completed',
@@ -333,7 +346,7 @@ function fixtureEnv(root, extra = {}) {
   };
 }
 
-function outageTask(root, id, command) {
+function outageTask(root, id, command, brief = 'brief') {
   return {
     id,
     implementer: 'sanad',
@@ -341,7 +354,7 @@ function outageTask(root, id, command) {
     command,
     args: [
       'run',
-      '--brief-file', writeBrief(root, `brief-${id}.md`, 'brief'),
+      '--brief-file', writeBrief(root, `brief-${id}.md`, brief),
       '--workspace', 'ws-brief',
       '--execution-root', root,
       '--out-dir', join(root, `out-${id}`),
@@ -1595,5 +1608,147 @@ test('2026-12-19/continue-new-session-resets-route-baseline: a fresh session nev
     20_000,
     'the cancelled second session',
   );
+  closeRun(runDir, env);
+});
+
+// ===========================================================================
+// 2026-12-22 - a running run changed supervisor
+//
+// A coordinator stops one supervisor and starts another on the same run
+// directory. The `sanad run` transport is not the turn: the handover must kill
+// it without stopping the daemon session, the new supervisor must follow the
+// same session and settle the attempt once, and a queued task must still launch
+// exactly once.
+// ===========================================================================
+test('2026-12-22/handover-reattaches: a new supervisor settles the handed-over turn once', async () => {
+  const root = incidentRoot('delegate-incident-handover-');
+  const runDir = join(root, 'run');
+  const env = fixtureEnv(root, { MOCK_HOLD_MS: '30000', MOCK_SIGTERM_LOG: '1' });
+  const command = writeFixtureImplementer(root);
+  const session = {
+    session_id: 'ses_mock_1',
+    status: 'running',
+    execution_snapshot: { state: 'running' },
+    summary: { message_count: 3, user_messages: 1, final_answers: 0, tool_calls: 1, tool_results: 1 },
+  };
+  writeSessionState(env.MOCK_SESSION_FILE, session);
+  const spec = writeSpec(root, [
+    outageTask(root, 'turn', command, 'hold'),
+    outageTask(root, 'next', command),
+  ]);
+  const manifestPath = join(runDir, 'manifest.json');
+  const mockRuns = (brief) => readFileSync(env.MOCK_LOG, 'utf8')
+    .split(String.fromCharCode(10))
+    .filter(Boolean)
+    .map((line) => JSON.parse(line))
+    .filter((entry) => entry.kind === 'run' && (entry.argv ?? []).some((arg) => String(arg).endsWith(brief)));
+
+  startRun(runDir, spec, env);
+  const before = await waitForCondition(() => {
+    const task = readJsonFile(manifestPath).tasks.turn;
+    return task?.sessionId && task.status === 'running' ? task : null;
+  }, 15_000, 'the running turn with a session id');
+
+  const handed = JSON.parse(runNode(SUPERVISOR, ['handover', '--run', runDir, '--json'], env));
+  assert.deepEqual(handed.tasks, ['turn']);
+  const record = readJsonFile(manifestPath);
+  assert.equal(typeof record.handover.at, 'string');
+  assert.equal(record.tasks.turn.follow.active, true, 'the follow record is the handover record');
+  assert.equal(record.tasks.next.status, 'queued', 'a queued task is not rebuilt');
+  // SIGTERM would have made the transport stop the daemon turn; SIGKILL runs no
+  // handler, so the fixture records nothing.
+  assert.equal(readFileSync(env.MOCK_LOG, 'utf8').includes('"sigterm"'), false);
+
+  const takeover = JSON.parse(runNode(
+    SUPERVISOR,
+    ['start', '--run-dir', runDir, '--take-over', '--verify-ms', '0'],
+    env,
+  ));
+  assert.equal(takeover.tookOver, true);
+  await waitForCondition(
+    () => readJsonFile(manifestPath).tasks.turn?.follow?.confirmed === true,
+    15_000,
+    'the restored follow',
+  );
+  // The daemon turn ends while nobody is attached: the restored follow reports it.
+  writeSessionState(env.MOCK_SESSION_FILE, {
+    ...session,
+    status: 'idle',
+    execution_snapshot: { state: 'idle' },
+    summary: { ...session.summary, message_count: 4, final_answers: 1 },
+  });
+  const settled = await waitForCondition(() => {
+    const task = readJsonFile(manifestPath).tasks.turn;
+    return TERMINAL_STATUSES.has(task?.status) ? task : null;
+  }, 20_000, 'the settled turn');
+  assert.equal(settled.status, 'completed');
+  const terminal = readJournal(runDir).filter((event) => event.taskId === 'turn' && TERMINAL_STATUSES.has(event.to));
+  assert.equal(terminal.length, 1, 'one terminal record for the attempt');
+  assert.equal(settled.attempts.length, 1);
+  assert.equal(settled.attempts[0].startedAt, before.startedAt, 'the attempt spans both supervisors');
+
+  await waitForCondition(() => mockRuns('brief-next.md').length === 1, 15_000, 'the queued task launch');
+  assert.equal(mockRuns('brief-next.md').length, 1, 'the queued task was launched once');
+
+  await waitForCondition(
+    () => TERMINAL_STATUSES.has(readJsonFile(manifestPath).tasks.next?.status),
+    20_000,
+    'the next task outcome',
+  );
+  closeRun(runDir, env);
+  // One coordinator sends one command at a time: once the first take-over
+  // completed there is no handover left, so a second one is refused and
+  // nothing is launched again.
+  const refused = runNodeThrows(
+    SUPERVISOR,
+    ['start', '--run-dir', runDir, '--take-over', '--verify-ms', '0'],
+    env,
+  );
+  assert.match(refused, /--take-over needs a run that was handed over/);
+  assert.equal(mockRuns('brief-next.md').length, 1, 'the second take-over launched nothing');
+});
+
+// A session that ended while nobody supervised it is reported as the worker's
+// verdict, never as a completion: only a confirmed follow with a baseline can
+// prove a final reply belongs to this turn.
+test('2026-12-22/handover-unconfirmed: an ended session is read from its durable counts', async () => {
+  const root = incidentRoot('delegate-incident-handover-ended-');
+  const runDir = join(root, 'run');
+  const env = fixtureEnv(root, { MOCK_HOLD_MS: '30000' });
+  const command = writeFixtureImplementer(root);
+  writeSessionState(env.MOCK_SESSION_FILE, {
+    session_id: 'ses_mock_1',
+    status: 'running',
+    execution_snapshot: { state: 'running' },
+    summary: { message_count: 3, user_messages: 1, final_answers: 0, tool_calls: 1, tool_results: 1 },
+  });
+  const spec = writeSpec(root, [outageTask(root, 'turn', command, 'hold')]);
+  const manifestPath = join(runDir, 'manifest.json');
+
+  startRun(runDir, spec, env);
+  await waitForCondition(() => {
+    const task = readJsonFile(manifestPath).tasks.turn;
+    return task?.sessionId && task.status === 'running';
+  }, 15_000, 'the running turn with a session id');
+  runNode(SUPERVISOR, ['handover', '--run', runDir, '--json'], env);
+  // The daemon turn ends before any supervisor observes it again.
+  writeSessionState(env.MOCK_SESSION_FILE, {
+    session_id: 'ses_mock_1',
+    status: 'idle',
+    execution_snapshot: { state: 'idle' },
+    summary: { message_count: 4, user_messages: 1, final_answers: 1, tool_calls: 1, tool_results: 1 },
+  });
+  runNode(SUPERVISOR, ['start', '--run-dir', runDir, '--take-over', '--verify-ms', '0'], env);
+
+  const settled = await waitForCondition(() => {
+    const task = readJsonFile(manifestPath).tasks.turn;
+    return TERMINAL_STATUSES.has(task?.status) ? task : null;
+  }, 20_000, 'the unconfirmed follow outcome');
+  assert.equal(settled.status, 'completed', 'a durable final reply decides, not the missing baseline');
+  assert.equal(settled.follow.outcome, 'completed');
+  assert.equal(settled.follow.evidence.finalAnswers, 1);
+  assert.equal(settled.resultSource, 'daemon_session');
+  const terminal = readJournal(runDir).filter((event) => event.taskId === 'turn' && TERMINAL_STATUSES.has(event.to));
+  assert.equal(terminal.length, 1);
   closeRun(runDir, env);
 });
