@@ -5,6 +5,7 @@ import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/pending_input_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_snapshot_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
@@ -24,11 +25,13 @@ void main() {
   const toolCallId = 'tool-1';
   late AgentStateDatabase state;
   late SessionWorkItemRepository workItems;
+  late SuspendedCheckpointRepository checkpoints;
   late SessionExecutionStateCoordinator coordinator;
 
   setUp(() {
     state = AgentStateDatabase.inMemory();
     workItems = SessionWorkItemRepository(state);
+    checkpoints = SuspendedCheckpointRepository(state);
     coordinator = SessionExecutionStateCoordinator(
       state: state,
       workItems: workItems,
@@ -109,9 +112,39 @@ void main() {
           ).first['count']
           as int;
 
+  void saveCheckpoint({String? session, String? callId}) {
+    final owner = session ?? sessionId;
+    final call = callId ?? toolCallId;
+    final now = DateTime.utc(2026, 9, 14);
+    checkpoints.saveSuspendedCheckpoint(
+      SuspendedCheckpoint(
+        checkpointId: 'checkpoint-$owner-$call',
+        sessionId: owner,
+        requestId: 'request-$owner-$call',
+        toolCallId: call,
+        toolName: 'shell_execute',
+        status: 'decision_ready',
+        toolArguments: const {},
+        permissionPayload: const {},
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+  }
+
+  bool hasCheckpoint({String? session, String? callId}) {
+    final owner = session ?? sessionId;
+    final call = callId ?? toolCallId;
+    return checkpoints.listSuspendedCheckpoints().any(
+      (checkpoint) =>
+          checkpoint.sessionId == owner && checkpoint.toolCallId == call,
+    );
+  }
+
   test('crash-window promotion is atomic and exactly once', () {
     final result = richResult();
     stage(result);
+    saveCheckpoint();
 
     // Crash-before-promotion state: the inline snapshot is durable while the
     // canonical history row and its revision are still absent.
@@ -158,6 +191,55 @@ void main() {
     );
     expect(messageCount(), 1);
     expect(SessionHistoryRevisionRepository(state).read(sessionId)!.value, 1);
+    expect(hasCheckpoint(), isFalse, reason: 'promotion removed its card');
+  });
+
+  test('a sibling session task with the same call id protects nothing', () {
+    const sibling = 'promotion-sibling';
+    state.db.execute(
+      '''
+      INSERT INTO sessions (session_id, model, created_at, updated_at)
+      VALUES (?, ?, ?, ?)
+      ''',
+      [sibling, 'model', '2026-09-14', '2026-09-14'],
+    );
+    final now = DateTime.utc(2026, 9, 14);
+    BackgroundToolTaskRepository(state).insertTask(
+      BackgroundToolTaskRecord(
+        taskId: 'task-sibling',
+        sessionId: sibling,
+        toolCallId: toolCallId,
+        toolName: 'shell_execute',
+        runId: 'run-sibling',
+        generation: 1,
+        status: BackgroundToolTaskStatus.running,
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+    final result = richResult();
+    stage(result);
+    saveCheckpoint();
+    saveCheckpoint(session: sibling);
+
+    expect(
+      coordinator.promoteCompletedToolResult(
+        sessionId: sessionId,
+        workItemId: workItemId,
+        runId: runId,
+        generation: generation,
+        toolCallId: toolCallId,
+        historyMessage: messageFor(result),
+      ),
+      isTrue,
+    );
+
+    expect(hasCheckpoint(), isFalse);
+    expect(
+      hasCheckpoint(session: sibling),
+      isTrue,
+      reason: "the sibling's own live task still owns its checkpoint",
+    );
   });
 
   test('stale owner cannot consume or append a checkpoint', () {

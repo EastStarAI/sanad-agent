@@ -135,23 +135,44 @@ class SuspendedCheckpointRepository {
   /// delete the card it is still waiting for. The task's own cleanup, its
   /// final delivery, or an explicit delete removes it later. Every by-call
   /// delete uses this one rule.
+  ///
+  /// Ownership is checked inside the checkpoint's own session: a provider call
+  /// id is unique only there, so a sibling session's task with the same id must
+  /// never protect this checkpoint.
   static void deleteByToolCallId(Database db, String toolCallId) {
     db.execute(
       '''
       DELETE FROM suspended_checkpoints
       WHERE tool_call_id = ?
         AND NOT EXISTS (
-          SELECT 1 FROM background_tool_tasks
-          WHERE tool_call_id = ?
-            AND status IN ('running', 'awaiting_user')
+          SELECT 1 FROM background_tool_tasks AS task
+          WHERE task.tool_call_id = suspended_checkpoints.tool_call_id
+            AND task.session_id = suspended_checkpoints.session_id
+            AND task.status IN ('running', 'awaiting_user')
         )
       ''',
-      [toolCallId, toolCallId],
+      [toolCallId],
     );
   }
 
   void deleteSuspendedCheckpointByToolCallId(String toolCallId) {
     SqliteTransaction.joinOrRun(_db, () => deleteByToolCallId(_db, toolCallId));
+  }
+
+  /// Deletes the checkpoint of one call in one session, whatever owns it.
+  ///
+  /// This is an explicit end of the wait (the user cancelled the card) rather
+  /// than a settlement, so it does not consult background ownership.
+  static void deleteForSessionAndToolCall(
+    Database db,
+    String sessionId,
+    String toolCallId,
+  ) {
+    db.execute(
+      'DELETE FROM suspended_checkpoints '
+      'WHERE session_id = ? AND tool_call_id = ?',
+      [sessionId, toolCallId],
+    );
   }
 
   /// Deletes the checkpoints of [sessionId] that no live background task owns.

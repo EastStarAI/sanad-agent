@@ -7,6 +7,8 @@ library;
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
+import 'package:sanad_agent/evolution/db/suspended_checkpoint_repository.dart';
+import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
@@ -17,13 +19,16 @@ void main() {
   useIsolatedSanadTestHome();
 
   late AgentStateDatabase state;
+  late PersistedRuntimeStateRepository runtime;
   late BackgroundToolTaskRepository tasks;
+  late SuspendedCheckpointRepository checkpoints;
   late String sessionId;
 
   setUp(() {
     state = AgentStateDatabase();
-    final runtime = PersistedRuntimeStateRepository.fromState(state);
+    runtime = PersistedRuntimeStateRepository.fromState(state);
     tasks = runtime.backgroundTasks;
+    checkpoints = SuspendedCheckpointRepository(state);
     sessionId = SessionManager().createSession('model-252').sessionId;
   });
 
@@ -36,11 +41,12 @@ void main() {
     String toolCallId = 'call-1',
     BackgroundToolTaskStatus status = BackgroundToolTaskStatus.running,
     Map<String, dynamic>? fingerprint,
+    String? forSession,
   }) {
     final now = DateTime.utc(2026, 12, 23, 10, sequence++);
     return BackgroundToolTaskRecord(
       taskId: taskId ?? 'task-$sequence',
-      sessionId: sessionId,
+      sessionId: forSession ?? sessionId,
       toolCallId: toolCallId,
       toolName: 'shell_execute',
       runId: 'run-1',
@@ -155,6 +161,83 @@ void main() {
     );
     expect(same!.status, BackgroundToolTaskStatus.running);
     expect(same.processFingerprint, const {'pid': 9});
+  });
+
+  void saveCheckpoint(String toolCallId, {String? forSession}) {
+    final owner = forSession ?? sessionId;
+    final now = DateTime.utc(2026, 12, 23, 9);
+    checkpoints.saveSuspendedCheckpoint(
+      SuspendedCheckpoint(
+        checkpointId: 'checkpoint-$owner-$toolCallId',
+        sessionId: owner,
+        requestId: 'request-$owner-$toolCallId',
+        toolCallId: toolCallId,
+        toolName: 'shell_execute',
+        status: 'decision_ready',
+        toolArguments: const {},
+        permissionPayload: const {},
+        createdAt: now,
+        updatedAt: now,
+      ),
+    );
+  }
+
+  bool hasCheckpoint(String toolCallId, {String? forSession}) {
+    final owner = forSession ?? sessionId;
+    return checkpoints.listSuspendedCheckpoints().any(
+      (checkpoint) =>
+          checkpoint.toolCallId == toolCallId && checkpoint.sessionId == owner,
+    );
+  }
+
+  test('a terminal transition deletes the task-owned checkpoint', () {
+    tasks.insertTask(record(taskId: 'task-terminal', toolCallId: 'call-t'));
+    saveCheckpoint('call-t');
+
+    tasks.transition(taskId: 'task-terminal', to: BackgroundToolTaskStatus.done);
+
+    expect(hasCheckpoint('call-t'), isFalse);
+  });
+
+  test('a checkpoint its work item still executes survives settlement', () {
+    tasks.insertTask(record(taskId: 'task-owned', toolCallId: 'call-o'));
+    saveCheckpoint('call-o');
+    runtime.workItems.enqueueWorkItem(
+      workItemId: 'work-owned',
+      sessionId: sessionId,
+      state: SessionWorkState.running,
+      continuationMetadata: const {
+        'currently_executing_tools': ['call-o'],
+      },
+    );
+
+    tasks.transition(taskId: 'task-owned', to: BackgroundToolTaskStatus.done);
+
+    expect(hasCheckpoint('call-o'), isTrue);
+  });
+
+  test('deleting a task deletes its checkpoint in the same write', () {
+    tasks.insertTask(record(taskId: 'task-del', toolCallId: 'call-d'));
+    saveCheckpoint('call-d');
+
+    tasks.deleteTask('task-del');
+
+    expect(tasks.findTask('task-del'), isNull);
+    expect(hasCheckpoint('call-d'), isFalse);
+  });
+
+  test('a live task in another session does not protect a checkpoint', () {
+    final sibling = SessionManager().createSession('model-252-sibling');
+    tasks.insertTask(
+      record(taskId: 'task-live', toolCallId: 'call-s', forSession: sibling.sessionId),
+    );
+    saveCheckpoint('call-s');
+    saveCheckpoint('call-s', forSession: sibling.sessionId);
+
+    checkpoints.deleteSuspendedCheckpointByToolCallId('call-s');
+
+    expect(hasCheckpoint('call-s'), isFalse);
+    expect(hasCheckpoint('call-s', forSession: sibling.sessionId), isTrue);
   });
 
   test('the session foreign key removes its tasks with the session', () {

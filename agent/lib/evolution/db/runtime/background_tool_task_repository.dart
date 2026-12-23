@@ -4,6 +4,7 @@ import 'package:meta/meta.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import '../agent_state_database.dart';
+import '../suspended_checkpoint_repository.dart';
 
 /// Durable status of one background tool task.
 ///
@@ -158,10 +159,16 @@ class BackgroundToolTaskRepository {
   static const String tableName = 'background_tool_tasks';
 
   final AgentStateDatabase _state;
+  final bool Function(String sessionId, String toolCallId)?
+  _isOwnedBySessionRecovery;
 
   Database get _db => _state.db;
 
-  BackgroundToolTaskRepository(this._state);
+  BackgroundToolTaskRepository(
+    this._state, {
+    bool Function(String sessionId, String toolCallId)?
+    isOwnedBySessionRecovery,
+  }) : _isOwnedBySessionRecovery = isOwnedBySessionRecovery;
 
   @visibleForTesting
   Database get db => _db;
@@ -319,6 +326,7 @@ class BackgroundToolTaskRepository {
         taskId,
       ],
     );
+    if (to.isTerminal) _releaseCheckpoint(tx.db, current);
     return current.copyWith(
       status: to,
       processFingerprint: processFingerprint,
@@ -328,9 +336,31 @@ class BackgroundToolTaskRepository {
     );
   });
 
-  /// Deletes one task row. Session deletion removes the rest through the
-  /// foreign key; Stop never calls this.
+  /// Deletes the suspended checkpoint of [task] unless the session's active
+  /// work item still executes the call, in which case session recovery owns
+  /// that checkpoint.
+  ///
+  /// Runs inside the task write's transaction, so a terminal record and the
+  /// removal of its answer path commit or roll back together.
+  void _releaseCheckpoint(Database db, BackgroundToolTaskRecord task) {
+    if (_isOwnedBySessionRecovery?.call(task.sessionId, task.toolCallId) ??
+        false) {
+      return;
+    }
+    SuspendedCheckpointRepository.deleteForSessionAndToolCall(
+      db,
+      task.sessionId,
+      task.toolCallId,
+    );
+  }
+
+  /// Deletes one task row and its checkpoint. Session deletion removes the
+  /// rest through the foreign key; Stop never calls this.
   void deleteTask(String taskId) {
-    _db.execute('DELETE FROM $tableName WHERE task_id = ?', [taskId]);
+    _state.transaction((tx) {
+      final task = findTask(taskId, transaction: tx);
+      if (task != null) _releaseCheckpoint(tx.db, task);
+      tx.db.execute('DELETE FROM $tableName WHERE task_id = ?', [taskId]);
+    });
   }
 }

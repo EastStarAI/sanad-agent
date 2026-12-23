@@ -73,7 +73,10 @@ class PersistedRuntimeStateRepository {
     );
     _notices = RuntimeNoticeRepository(_db);
     _suspendedCheckpoints = SuspendedCheckpointRepository(state);
-    _backgroundTasks = BackgroundToolTaskRepository(state);
+    _backgroundTasks = BackgroundToolTaskRepository(
+      state,
+      isOwnedBySessionRecovery: _workItems.isExecutingTool,
+    );
     _legacy = LegacyRuntimeStateMigrator(_db);
     _cleanup = RuntimeStateCleanup(
       noticeRepository: _notices,
