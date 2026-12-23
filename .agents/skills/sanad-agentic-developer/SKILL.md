@@ -7,7 +7,7 @@ description: Standard operating procedures for live and isolated Sanad developme
 
 Use this protocol to choose the correct development boundary, modify Sanad, verify the result, control the active runtime, and deliver reviewable changes.
 
-Load every skill your brief lists. For the external skills (`ponytail`, the `graphify` wrapper with its Home upstream guide) the install recipe and readiness are in `docs/agent_engine/capability_runtime.md`; the shared load directive and guardrails are in `sanad-orchestrator` §4 "Brief boilerplate".
+Load every skill your brief lists. For the external skills (`ponytail`, the `graphify` wrapper with its Home upstream guide) the install recipe and readiness are in `docs/agent_engine/capability_runtime.md`; the shared load directive and guardrails are in `sanad-orchestrator` (`references/delegation-and-briefs.md` "Brief boilerplate").
 
 ## Progressive References
 

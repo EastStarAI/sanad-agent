@@ -1306,6 +1306,91 @@ void main() {
     expect(inputCubit.state.runtimeNotice?.status, 'waiting');
   });
 
+  test('compactSession dispatches once and exposes no compaction result', () async {
+    messagesCubit.emitState(const SessionMessagesState(activeSessionId: 'session-1'));
+    var dispatched = 0;
+    conversationRepository.compactSessionHandler = () async {
+      dispatched += 1;
+    };
+
+    await inputCubit.compactSession();
+
+    expect(dispatched, 1);
+    expect(conversationRepository.compactSessionCalls, 1);
+  });
+
+  test('compactSession lets an admission error reach the generic command feedback', () async {
+    messagesCubit.emitState(const SessionMessagesState(activeSessionId: 'session-1'));
+    conversationRepository.compactSessionHandler = () async =>
+        throw StateError('session_busy: Session is busy');
+
+    await expectLater(inputCubit.compactSession(), throwsStateError);
+    expect(conversationRepository.compactSessionCalls, 1);
+    expect(conversationRepository.stopCalls, 0);
+  });
+
+  test('a compaction-owned waiting notice submits its own request id and generic Stop', () async {
+    const notice = RuntimeNotice(
+      sessionId: 'session-1',
+      requestId: 'req-compaction-wait',
+      status: 'waiting',
+      reason: 'provider_rate_limit',
+      title: 'Waiting for provider',
+      actions: ['stop', 'change_provider'],
+    );
+    messagesCubit.emitState(
+      const SessionMessagesState(activeSessionId: 'session-1').copyWith(runtimeNotice: notice),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    await inputCubit.continueWithProvider(
+      providerInstanceId: 'provider-2',
+      modelId: 'glm-5.2',
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(
+      conversationRepository.continuedRuntimeNotices.single['request_id'],
+      'req-compaction-wait',
+    );
+
+    await inputCubit.stop();
+
+    expect(conversationRepository.stopCalls, 1);
+    expect(conversationRepository.stoppedSessionIds, ['session-1']);
+  });
+
+  test('Change provider acts on the shown notice owner, never a replaced one', () async {
+    const turnNotice = RuntimeNotice(
+      sessionId: 'session-1',
+      requestId: 'req-turn-recovery',
+      status: 'waiting',
+      reason: 'provider_rate_limit',
+      title: 'Waiting for provider',
+      actions: ['continue_with_provider'],
+    );
+    const compactionNotice = RuntimeNotice(
+      sessionId: 'session-1',
+      requestId: 'req-compaction-wait',
+      status: 'waiting',
+      reason: 'provider_rate_limit',
+      title: 'Waiting for provider',
+      actions: ['stop', 'change_provider'],
+    );
+    final state = const SessionMessagesState().copyWith(runtimeNotice: turnNotice);
+    messagesCubit.emitState(state);
+    await Future<void>.delayed(Duration.zero);
+    messagesCubit.emitState(state.copyWith(runtimeNotice: compactionNotice));
+    await Future<void>.delayed(Duration.zero);
+
+    await inputCubit.continueWithProvider(providerInstanceId: 'provider-3');
+
+    expect(
+      conversationRepository.continuedRuntimeNotices.single['request_id'],
+      'req-compaction-wait',
+    );
+  });
+
   test('persists provider, model, and thinking mode when changed', () async {
     await inputCubit.selectModel(
       scope: CapabilityValueScope.message,

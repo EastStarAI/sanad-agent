@@ -93,6 +93,16 @@ class FakeSessionGatewayClient extends LocalGatewayCliClient {
   }
 
   @override
+  Future<Map<String, dynamic>> compactSessionAndSettle({
+    required String sessionId,
+    Duration? timeout,
+  }) => compactSession(
+    sessionId: sessionId,
+    timeout: timeout,
+    resendOnTimeout: false,
+  );
+
+  @override
   Future<void> dispose() async {
     isDisposed = true;
     await super.dispose();
@@ -2165,6 +2175,7 @@ void main() {
             'session_id': 'sess-accepted-1',
             'request_id': 'req-cmp-1',
             'outcome': 'accepted',
+            'phase': 'admitted',
             'compaction_id': 'cmp-999',
           };
 
@@ -2181,9 +2192,129 @@ void main() {
           expect(decoded['session_id'], equals('sess-accepted-1'));
           expect(decoded['request_id'], equals('req-cmp-1'));
           expect(decoded['outcome'], equals('accepted'));
+          expect(decoded['phase'], equals('admitted'));
           expect(decoded['compaction_id'], equals('cmp-999'));
         },
       );
+
+      test('legacy replies carry no admission marker and keep every field', () async {
+        final legacyReplies = <Map<String, dynamic>>[
+          {'session_id': 'sess-legacy-1', 'outcome': 'no_op'},
+          {
+            'session_id': 'sess-legacy-1',
+            'outcome': 'session_busy',
+            'failure_reason': 'session_busy',
+            'failure_stage': 'preparation',
+            'failure_cause': 'session_busy',
+          },
+          {
+            'session_id': 'sess-legacy-1',
+            'outcome': 'compaction_in_progress',
+            'failure_reason': 'compaction_in_progress',
+            'failure_stage': 'preparation',
+            'failure_cause': 'compaction_in_progress',
+          },
+          {
+            'session_id': 'sess-legacy-1',
+            'outcome': 'unavailable',
+            'failure_reason': 'unavailable',
+            'failure_stage': 'preparation',
+            'failure_cause': 'unavailable',
+          },
+        ];
+
+        for (final reply in legacyReplies) {
+          stdoutBuf.clear();
+          client.compactResultToReturn = reply;
+          final runner = buildRunner();
+          final exitCode = await runner.run([
+            'session',
+            'compact',
+            'sess-legacy-1',
+            '--json',
+          ]);
+          final decoded =
+              jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+          expect(
+            decoded.containsKey('phase'),
+            isFalse,
+            reason: '${reply['outcome']} is final legacy output: $decoded',
+          );
+          for (final entry in reply.entries) {
+            expect(decoded[entry.key], equals(entry.value), reason: entry.key);
+          }
+          expect(
+            exitCode,
+            equals(reply['outcome'] == 'no_op' || reply['outcome'] == 'completed'
+                ? 0
+                : 1),
+            reason: '${reply['outcome']}',
+          );
+        }
+      });
+
+      test('settles a completed compaction with exit 0', () async {
+        client.compactResultToReturn = {
+          'session_id': 'sess-settled-1',
+          'outcome': 'completed',
+          'compaction_id': 'cmp-settled-1',
+        };
+
+        final runner = buildRunner();
+        final exitCode = await runner.run([
+          'session',
+          'compact',
+          'sess-settled-1',
+        ]);
+
+        expect(exitCode, equals(0));
+        expect(
+          stdoutBuf.toString(),
+          contains('Compaction request completed for session sess-settled-1'),
+        );
+      });
+
+      test('settles a failed compaction with exit 1', () async {
+        client.compactResultToReturn = {
+          'session_id': 'sess-settled-2',
+          'outcome': 'failed',
+          'failure_reason': 'summarization_failed',
+        };
+
+        final runner = buildRunner();
+        final exitCode = await runner.run([
+          'session',
+          'compact',
+          'sess-settled-2',
+          '--json',
+        ]);
+
+        expect(exitCode, equals(1));
+        final decoded =
+            jsonDecode(stdoutBuf.toString().trim()) as Map<String, dynamic>;
+        expect(decoded['outcome'], equals('failed'));
+        expect(decoded['failure_reason'], equals('summarization_failed'));
+        expect(decoded['exit_code'], equals(1));
+      });
+
+      test('settles a cancelled compaction as a distinct non-success', () async {
+        client.compactResultToReturn = {
+          'session_id': 'sess-settled-3',
+          'outcome': 'cancelled',
+          'compaction_id': 'cmp-settled-3',
+        };
+
+        final runner = buildRunner();
+        final exitCode = await runner.run([
+          'session',
+          'compact',
+          'sess-settled-3',
+        ]);
+
+        expect(exitCode, equals(1));
+        expect(stdoutBuf.toString(), contains('outcome "cancelled"'));
+        expect(stdoutBuf.toString(), isNot(contains('accepted')));
+      });
 
       test(
         'returns structured JSON in --json mode for dispatched admission',

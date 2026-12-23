@@ -8,6 +8,8 @@ import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/models/pending_steer_send_now.dart';
+import 'promoted_batch_continuation.dart';
 import 'session_run_trace.dart';
 import 'session_turn_request_helpers.dart';
 
@@ -175,7 +177,22 @@ class SessionQueueCoordinator {
       _pendingEvents.remove(sessionId);
     }
     recordQueuedClaimTrace(trace, claimWatch, restored: nextRun.restored);
-    return nextRun.copyWith(workItemId: claimed?.workItemId, trace: trace);
+    final promoted = isPromotedBatchContinuation(claimed, _getPersistedState());
+    final requestMetadata =
+        Map<String, dynamic>.from(nextRun.request.metadata)
+          ..remove(compactionCancelPromotedKey);
+    return nextRun.copyWith(
+      workItemId: claimed?.workItemId,
+      trace: trace,
+      // Stamped fresh from the claimed durable row, never restored from stored
+      // metadata, so a Client-supplied marker cannot survive the claim.
+      request: nextRun.request.copyWith(
+        metadata: {
+          ...requestMetadata,
+          if (promoted) compactionCancelPromotedKey: true,
+        },
+      ),
+    );
   }
 
   void removePendingEvents(String sessionId) {

@@ -748,12 +748,9 @@ Shortcuts:
     }
 
     try {
-      // Exactly one dispatch: the daemon replies only after compaction
-      // finishes, so a timeout is ambiguous and must never resend.
-      final result = await context.client!.compactSession(
+      final result = await context.client!.compactSessionAndSettle(
         sessionId: context.sessionId,
         timeout: context.compactAcknowledgementTimeout,
-        resendOnTimeout: false,
       );
       final outcome =
           result['outcome'] ??
@@ -765,7 +762,7 @@ Shortcuts:
           result['payload']?['failure_reason'] ??
           result['event']?['payload']?['failure_reason'];
 
-      // `accepted` is the daemon's completed outcome; `no_op` needed no work.
+      // Only legacy replies can finish as `accepted`.
       if (outcome == 'accepted' ||
           outcome == 'success' ||
           outcome == 'no_op' ||

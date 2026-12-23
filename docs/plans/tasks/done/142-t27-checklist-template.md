@@ -30,7 +30,7 @@ skill points to it, and the governance validator rejects personal data in it.
   the owner; Decisions in force; Queue; Finished; Items folder index; Work sections by mode. Both
   mode variants are described.
 - Every table carries the mark "Sanad example — adapt with the user" and one hint line.
-- `sanad-orchestrator/SKILL.md` §7 gains exactly ONE pointer line. The stale "T14 performs the
+- `sanad-orchestrator/SKILL.md` §7 (historical; now `references/setup-modes-machines.md`) gains exactly ONE pointer line. The stale "T14 performs the
   move ... until then keep the current checklist" sentences are removed only if T28 has not
   already changed them on the plan branch when merging; otherwise T28's text stays.
 - Governance: extend `scripts/community/validate_governance.rb` (the validator that already scans
@@ -62,7 +62,7 @@ skill points to it, and the governance validator rejects personal data in it.
   host, device/provider identifier.
 
 ### G2 — Skill pointer (15 min)
-- [x] Add one pointer line in `sanad-orchestrator/SKILL.md` §7: read the template on demand when
+- [x] Add one pointer line in `sanad-orchestrator/SKILL.md` §7 (historical; now `references/setup-modes-machines.md`): read the template on demand when
   creating a new checklist with the user.
 - [x] Leave T28's concurrent edits alone; resolve the stale T14 sentences only at the final merge.
 
@@ -92,7 +92,7 @@ skill points to it, and the governance validator rejects personal data in it.
 > Note: the independent re-check of the merged template returned REQUEST-CHANGES with one
 > BLOCKER (the mode line must be the first line, literal and unfenced, with the heading and text
 > below it) and one WARNING (the template duplicated the compaction commands instead of pointing
-> to `sanad-orchestrator` §7). The coordinator agreed. This gate closes both findings and the
+> to `sanad-orchestrator` §7 (historical; now `references/setup-modes-machines.md`)). The coordinator agreed. This gate closes both findings and the
 > same restatement scan across the rest of the template.
 
 - [x] `.agents/skills/sanad-orchestrator/references/checklist-template.md` starts with the
@@ -113,13 +113,13 @@ skill points to it, and the governance validator rejects personal data in it.
 > the tracker-only `cards-per-status` setting, and the transient-vs-stored distinction; every
 > restated rule becomes a pointer to its owning skill section.
 
-- [x] The header blockquote points to `sanad-orchestrator` §7 instead of restating what the
+- [x] The header blockquote points to `sanad-orchestrator` §7 (historical; now `references/setup-modes-machines.md`) instead of restating what the
   checklist holds and how live state is written.
 - [x] `Language & refs` records only the owner's preference field, not language or reference
   formatting rules.
 - [x] The tracker-mode paragraph keeps the transient-vs-stored distinction and the
   `cards-per-status` cap; the refresh, grouping, and staleness mechanics stay with D40 and the
-  mode rules with `sanad-orchestrator` §7.
+  mode rules with `sanad-orchestrator` §7 (historical; now `references/setup-modes-machines.md`).
 - [x] Regenerate the bundled skill from `agent/`, run its test, run the governance validator, and
   keep `git diff --check` clean.
 - [x] Merge the latest `plan/142-agentic-workflow`, rerun the checks, and push the branch to
@@ -136,7 +136,7 @@ skill points to it, and the governance validator rejects personal data in it.
   the pattern; when the real template runs, then it passes.
   - Reopened (review r1 BLOCKER): lowercase Windows drive form and directory boundary. Fixed in
     `8f00d98f`.
-- [x] Given `sanad-orchestrator/SKILL.md`, when read, then §7 has exactly one pointer line to the
+- [x] Given `sanad-orchestrator/SKILL.md`, when read, then §7 (historical; now `references/setup-modes-machines.md`) has exactly one pointer line to the
   template.
 - [x] Given the bundled skill output, when regenerated, then it matches the committed file and its
   test passes.
@@ -146,7 +146,7 @@ skill points to it, and the governance validator rejects personal data in it.
 ## Definition of Done
 
 - [x] Checks above green; `git diff --check` clean.
-- [x] Documentation: the template and the §7 pointer are the documentation; `docs/llms.txt` updated
+- [x] Documentation: the template and the §7 pointer (historical; now `references/setup-modes-machines.md`) are the documentation; `docs/llms.txt` updated
   for the moved task file.
 - [x] Task file moved to `docs/plans/tasks/done/`.
 - [x] Branch backed up to `gitlab`.

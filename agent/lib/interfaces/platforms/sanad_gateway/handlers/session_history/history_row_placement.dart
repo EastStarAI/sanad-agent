@@ -168,7 +168,9 @@ Map<String, dynamic> compactionLifecycleHistoryRow(
     CompactionStatus.started => CanonicalEventTypes.contextCompactionStarted,
     CompactionStatus.completed =>
       CanonicalEventTypes.contextCompactionCompleted,
-    CompactionStatus.failed => CanonicalEventTypes.contextCompactionFailed,
+    CompactionStatus.failed ||
+    CompactionStatus.cancelled =>
+      CanonicalEventTypes.contextCompactionFailed,
   };
   final metrics = operation.metrics;
   final eventId = CompactionLifecycleEvent.eventIdFor(
@@ -183,7 +185,9 @@ Map<String, dynamic> compactionLifecycleHistoryRow(
     'session_id': operation.sessionId,
     'compaction_id': operation.compactionId,
     'trigger': operation.trigger.wireValue,
-    'status': operation.status.wireValue,
+    'status': operation.status.legacyWireValue,
+    if (operation.status.operationStatusWireValue != null)
+      'operation_status': operation.status.operationStatusWireValue,
     'provider_instance_id': operation.routeSignature.providerInstanceId,
     'model_id': operation.routeSignature.modelId,
     'started_at': WireInstant.encode(operation.startedAt),

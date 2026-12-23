@@ -72,6 +72,14 @@ class CompactionOperationRecord {
              ? failureReason != null && internalSummary == null
              : true,
        ),
+       assert(
+         status == CompactionStatus.cancelled
+             ? failureReason == null &&
+                   internalSummary == null &&
+                   metrics == null
+             : true,
+         'a cancelled operation writes no summary, metrics or failure reason',
+       ),
        assert(sourceRange.end.rowId < retainedTailRange.start.rowId);
 
   bool get isTerminal => status.isTerminal;

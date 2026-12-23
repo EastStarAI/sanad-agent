@@ -1,6 +1,11 @@
 /// Wire and durable models for Plan 566 atomic pending-steer send-now.
 library;
 
+/// Daemon-owned marker on the promoted work item's durable event metadata when
+/// Send now cancelled a compaction. The runner continues that batch without
+/// bouncing back into compaction for its first logical step.
+const String compactionCancelPromotedKey = 'compaction_cancel_promoted';
+
 /// Result outcomes of `session.pending_steer_send_now`.
 enum PendingSteerSendNowOutcome {
   promoted,

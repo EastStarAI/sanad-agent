@@ -19,7 +19,6 @@ import 'package:sanad_client/features/conversations/domain/models/workspace_tree
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
 import 'package:sanad_client/features/conversations/domain/models/stop_draft_recovery.dart';
 import 'package:sanad_client/features/conversations/domain/models/pending_steer_send_now_result.dart';
-import 'package:sanad_client/features/conversations/domain/models/compaction_event_snapshot.dart';
 import 'package:sanad_client/features/conversations/domain/models/turn_replay_result.dart';
 import 'package:sanad_client/features/conversations/domain/models/session_fork_result.dart';
 import 'package:sanad_client/features/conversations/domain/repositories/conversation_repository.dart';
@@ -425,7 +424,7 @@ class SocketConversationRepository
   );
 
   @override
-  Future<SessionCompactResult> compactSession(
+  Future<void> compactSession(
     DeviceConfig agent, {
     required String sessionId,
   }) => _clientFor(agent).compactSession(sessionId: sessionId);

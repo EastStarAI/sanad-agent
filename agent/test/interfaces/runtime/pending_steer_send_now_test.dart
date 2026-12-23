@@ -16,6 +16,7 @@ import 'package:sanad_agent/capabilities/registry/tools_registry.dart';
 import 'package:sanad_agent/capabilities/runtime/local_runtime_catalog.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/capabilities/models/tool_schema.dart';
+import 'package:sanad_agent/core/agent_runtime_service.dart';
 import 'package:sanad_agent/core/config.dart';
 import 'package:sanad_agent/core/constants.dart';
 import 'package:sanad_agent/core/di.dart';
@@ -32,13 +33,23 @@ import 'package:sanad_agent/core/provider_runtime/route_capability_resolver.dart
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
 import 'package:sanad_agent/engine/adapters/base_openai_adapter.dart';
 import 'package:sanad_agent/engine/adapters/llm_adapter.dart';
+import 'package:sanad_agent/engine/adapters/llm_http_exception.dart';
 import 'package:sanad_agent/engine/adapters/llm_request_options.dart';
 import 'package:sanad_agent/engine/adapters/provider_registry.dart';
 import 'package:sanad_agent/engine/agent_runner.dart';
+import 'package:sanad_agent/engine/compaction/compaction.dart';
+import 'package:sanad_agent/engine/context/compaction_summarizer.dart';
+import 'package:sanad_agent/engine/context/context_compaction_engine.dart';
+import 'package:sanad_agent/engine/runtime/compaction_coordinator.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
+import 'package:sanad_agent/evolution/compaction/compaction_activation_service.dart';
+import 'package:sanad_agent/evolution/compaction/model_projection_builder.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
+import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/evolution/db/message_history_identity.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
+import 'package:sanad_agent/evolution/db/session_history_revision_repository.dart';
+import 'package:sanad_agent/evolution/db/session_projection_revision_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/pending_steer_send_now_coordinator.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_send_now.dart';
@@ -118,6 +129,8 @@ class _ScriptedAdapter implements LLMAdapter {
   final Map<String, Completer<void>> responseGates = {};
   final Map<String, Completer<void>> responseGateEntered = {};
 
+  String? overflowOnLastUser;
+
   void releaseResponseGates() {
     for (final gate in responseGates.values) {
       if (!gate.isCompleted) gate.complete();
@@ -152,6 +165,16 @@ class _ScriptedAdapter implements LLMAdapter {
         .content ??
         '';
     lastUserByCall.add(lastUser);
+    final overflow = overflowOnLastUser;
+    if (overflow != null && lastUser == overflow) {
+      overflowOnLastUser = null;
+      throw LlmHttpException(
+        statusCode: 400,
+        body: 'maximum context length exceeded',
+        headers: const {},
+        operation: 'chat.completions',
+      );
+    }
     _promptCalls[lastUser] = (_promptCalls[lastUser] ?? 0) + 1;
     final gate = responseGates[lastUser];
     if (gate != null) {
@@ -368,6 +391,70 @@ class _NoopMcpRuntimeManager extends McpRuntimeManager {
   @override
   Future<List<LocalToolSpec>> listToolSpecs({String? workspacePath}) async =>
       const [];
+}
+
+class _GatedSummarizer implements CompactionSummarizer {
+  _GatedSummarizer({
+    required this.entered,
+    required this.release,
+    required this.prompts,
+    this.legacySummary,
+  });
+
+  final Completer<void> entered;
+  final Completer<void> release;
+  final List<String> prompts;
+
+  /// Labeled legacy summary text for an engine path that parses sections
+  /// instead of strict JSON; `null` keeps the JSON fixture.
+  final String? legacySummary;
+
+  @override
+  Future<String> summarize({required String prompt}) async {
+    prompts.add(prompt);
+    if (!entered.isCompleted) entered.complete();
+    await release.future;
+    final legacy = legacySummary;
+    if (legacy != null) return legacy;
+    return '{"schemaVersion":1,"currentGoal":"gated summary",'
+        '"latestUserRequest":"gated summary","successCriteria":"success",'
+        '"constraints":"none","completedWork":"none","activeState":"working",'
+        '"criticalContext":"gated summary","decisions":"none",'
+        '"blockers":"none","filesAndPaths":"none","pendingAsks":"none",'
+        '"remainingWork":"continue"}';
+  }
+}
+
+class _SendNowRuntimeService extends AgentRuntimeService {
+  _SendNowRuntimeService(super.config, super.repo, this.turnAdapter);
+
+  final LLMAdapter turnAdapter;
+
+  RouteSignature _signature({String? providerId, String? modelId}) =>
+      RouteSignature(
+        providerInstanceId: providerId ?? 'inst-send-now',
+        templateId: kCustomProviderTemplateId,
+        protocol: 'openai_compatible',
+        normalizedBaseUrl: 'http://127.0.0.1:8088/v1',
+        modelId: modelId ?? 'send-now-model',
+        configRevision: 1,
+        credentialRevision: 1,
+      );
+
+  @override
+  RouteSignature resolveSignature({String? providerId, String? modelId}) =>
+      _signature(providerId: providerId, modelId: modelId);
+
+  @override
+  LLMAdapter adapterForTurn(
+    RouteSignature signature, {
+    required String sessionId,
+    String? requestId,
+    String? runId,
+    String? workItemId,
+    int? generation,
+    String? compactionId,
+  }) => turnAdapter;
 }
 
 void main() {
@@ -991,6 +1078,12 @@ model_capabilities:
       expect(promotedWork.map((item) => item.requestId).toList(), [
         'req-steer-1',
       ]);
+      expect(
+        (promotedWork.single.payload['eventMetadata']
+            as Map)['compaction_cancel_promoted'],
+        isNull,
+        reason: 'a Send now during a tool stamps no compaction marker',
+      );
       final queuedOld = workItems.firstWhere(
         (item) => item.requestId == 'req-queued-old',
       );
@@ -3785,6 +3878,725 @@ model_capabilities:
       await waitFor(
         () => !orchestrator.isSessionBusy(sessionId),
         reason: 'gated turn settles',
+      );
+    },
+  );
+
+  ({
+    CompactionBoundaryRepository boundaries,
+    Completer<void> entered,
+    Completer<void> release,
+    List<CompactionStatus> statuses,
+    List<String> summaryPrompts,
+  })
+  installGatedCompaction({String? legacySummary}) {
+    final boundaries = CompactionBoundaryRepository(
+      state,
+      SessionHistoryRevisionRepository(state),
+    );
+    final projectionBuilder = ModelProjectionBuilder(
+      sessions: sessions.db,
+      boundaries: boundaries,
+    );
+    final entered = Completer<void>();
+    final release = Completer<void>();
+    final statuses = <CompactionStatus>[];
+    final summaryPrompts = <String>[];
+    getIt.registerSingleton<CompactionCoordinator>(
+      CompactionCoordinator(
+        engine: ContextCompactionEngine(
+          summarizer: _GatedSummarizer(
+            entered: entered,
+            release: release,
+            prompts: summaryPrompts,
+            legacySummary: legacySummary,
+          ),
+        ),
+        boundaries: boundaries,
+        activation: CompactionActivationService(
+          boundaries: boundaries,
+          projectionRevisions: SessionProjectionRevisionRepository(state),
+        ),
+        projectionBuilder: projectionBuilder,
+        onLifecycleEvent: (event) => statuses.add(event.status),
+      ),
+    );
+    getIt.registerSingleton<CompactionBoundaryRepository>(boundaries);
+    getIt.registerSingleton<ModelProjectionBuilder>(projectionBuilder);
+    getIt.registerSingleton<SessionHistoryRevisionRepository>(
+      SessionHistoryRevisionRepository(state),
+    );
+    getIt.registerSingleton<SessionProjectionRevisionRepository>(
+      SessionProjectionRevisionRepository(state),
+    );
+    getIt.registerSingleton<ContextCompactionEngine>(
+      ContextCompactionEngine(summarizer: StructuredCompactionSummarizer()),
+    );
+    getIt.registerSingleton<AgentRuntimeService>(
+      _SendNowRuntimeService(
+        Config(),
+        getIt<ProviderInstanceRepository>(),
+        adapter,
+      ),
+    );
+    return (
+      boundaries: boundaries,
+      entered: entered,
+      release: release,
+      statuses: statuses,
+      summaryPrompts: summaryPrompts,
+    );
+  }
+
+  test(
+    'Send now during preflight interrupts the compaction turn and promotes',
+    () async {
+      final harness = installGatedCompaction();
+      final entered = harness.entered;
+      final release = harness.release;
+      sessions.db.replaceMessages(sessionId, [
+        Message(role: MessageRole.user, content: 'goal: preflight'),
+        for (var i = 0; i < 60; i++)
+          Message(role: MessageRole.user, content: 'filler $i ${'x' * 500}'),
+      ]);
+
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-preflight', message: 'Use gate tool'),
+      );
+      await entered.future.timeout(const Duration(seconds: 10));
+
+      await orchestrator.handleEvent(
+        steer('req-steer-preflight', message: 'Preflight steer text'),
+      );
+      await waitFor(
+        () =>
+            runtime.pendingInputs.find(sessionId, 'req-steer-preflight') !=
+            null,
+        reason: 'preflight steer persisted',
+      );
+      final pending = runtime.pendingInputs.find(
+        sessionId,
+        'req-steer-preflight',
+      )!;
+      expect(pending.messageId, isNotNull);
+
+      final sendNow = orchestrator.sendPendingSteerNow(
+        sessionId: sessionId,
+        messageId: pending.messageId!,
+        requestId: 'cmd-now-preflight',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      release.complete();
+      await sendNow.timeout(const Duration(seconds: 10));
+
+      await waitFor(
+        () =>
+            !orchestrator.isSessionBusy(sessionId) &&
+            adapter.lastUserByCall.contains('Preflight steer text'),
+        reason: 'promoted preflight batch finishes',
+      );
+
+      expect(harness.statuses, contains(CompactionStatus.cancelled));
+      expect(
+        adapter.lastUserByCall,
+        isNot(contains('Use gate tool')),
+        reason: 'the interrupted turn never dispatches after its compaction',
+      );
+      final result = canonical('session.pending_steer_send_now_result').single;
+      expect(result['outcome'], 'promoted');
+      expect(result['interrupted_turn_id'], isNotNull);
+      expect(
+        (result['promoted'] as List)
+            .cast<Map>()
+            .map((entry) => entry['request_id'])
+            .toList(),
+        ['req-steer-preflight'],
+      );
+      final delivered = runtime.pendingInputs.find(
+        sessionId,
+        'req-steer-preflight',
+      )!;
+      expect(delivered.state, PendingSteerState.delivered);
+      expect(
+        runtime.pendingInputs.findSendNowReceipt(sessionId, 'cmd-now-preflight')
+            ?.outcome,
+        'promoted',
+      );
+      final promotedWork = runtime
+          .findAllWorkItems(sessionId)
+          .firstWhere((item) => item.requestId == 'req-steer-preflight');
+      expect(
+        (promotedWork.payload['eventMetadata'] as Map)['compaction_cancel_promoted'],
+        isTrue,
+        reason: 'the cancelled compaction marks the promoted payload once',
+      );
+      await rootTurn.timeout(const Duration(seconds: 10));
+    },
+  );
+
+  test(
+    'Stop during preflight cancels the whole turn without another dispatch',
+    () async {
+      final harness = installGatedCompaction();
+      addTearDown(() {
+        if (!harness.release.isCompleted) harness.release.complete();
+      });
+      sessions.db.replaceMessages(sessionId, [
+        Message(role: MessageRole.user, content: 'goal: stop preflight'),
+        for (var i = 0; i < 60; i++)
+          Message(role: MessageRole.user, content: 'filler $i ${'x' * 500}'),
+      ]);
+
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-stop-preflight', message: 'Use gate tool'),
+      );
+      await harness.entered.future.timeout(const Duration(seconds: 10));
+      final callsAtStop = adapter.calls;
+
+      final stop = orchestrator.requestStop(sessionId);
+      harness.release.complete();
+      await stop.timeout(const Duration(seconds: 10));
+      await rootTurn.timeout(const Duration(seconds: 10));
+
+      expect(harness.statuses, contains(CompactionStatus.cancelled));
+      expect(
+        adapter.calls,
+        callsAtStop,
+        reason: 'Stop prevents every further provider dispatch',
+      );
+      expect(adapter.lastUserByCall, isNot(contains('Use gate tool')));
+      expect(
+        runtime.executionSnapshots.getSnapshot(sessionId).state,
+        SessionExecutionState.idle,
+      );
+      expect(runtime.findActiveWorkItem(sessionId), isNull);
+    },
+  );
+
+  test(
+    'a steer sent during a normal preflight compaction enters the next request once',
+    () async {
+      final harness = installGatedCompaction(
+        legacySummary:
+            'Goal: answer the preflight request\n'
+            'Current State and In-Progress Work: working\n'
+            'Remaining Work: continue',
+      );
+      addTearDown(() {
+        if (!harness.release.isCompleted) harness.release.complete();
+      });
+      sessions.db.replaceMessages(sessionId, [
+        Message(role: MessageRole.user, content: 'preflight steer request'),
+        for (var i = 0; i < 60; i++)
+          Message(role: MessageRole.user, content: 'filler $i ${'x' * 500}'),
+      ]);
+
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-normal-preflight', message: 'Answer the goal'),
+      );
+      await harness.entered.future.timeout(const Duration(seconds: 10));
+
+      await orchestrator.handleEvent(
+        steer(
+          'req-steer-normal-preflight',
+          message: 'Normal preflight steer',
+        ),
+      );
+      await waitFor(
+        () =>
+            runtime.pendingInputs.find(
+              sessionId,
+              'req-steer-normal-preflight',
+            ) !=
+            null,
+        reason: 'normal preflight steer persisted',
+      );
+
+      harness.release.complete();
+      await rootTurn.timeout(const Duration(seconds: 10));
+      await waitFor(
+        () => !orchestrator.isSessionBusy(sessionId),
+        reason: 'the turn after the preflight compaction settles',
+      );
+
+      expect(
+        adapter.calls,
+        1,
+        reason:
+            'the steer rides the first request after the compaction instead '
+            'of forcing an extra request after the answer',
+      );
+      expect(
+        adapter.userMessagesByCall.single
+            .where((text) => text == 'Normal preflight steer'),
+        hasLength(1),
+        reason: 'the steer is delivered exactly once',
+      );
+      expect(
+        harness.summaryPrompts.any(
+          (prompt) => prompt.contains('Normal preflight steer'),
+        ),
+        isFalse,
+        reason: 'a steer that arrives during the compaction is not summarized',
+      );
+      expect(
+        runtime.pendingInputs
+            .find(sessionId, 'req-steer-normal-preflight')
+            ?.state,
+        PendingSteerState.delivered,
+      );
+    },
+  );
+
+  test(
+    'a hard overflow on the promoted first step stops honestly without re-compacting',
+    () async {
+      final harness = installGatedCompaction();
+      addTearDown(() {
+        if (!harness.release.isCompleted) harness.release.complete();
+      });
+      sessions.db.replaceMessages(sessionId, [
+        Message(role: MessageRole.user, content: 'preflight overflow request'),
+        for (var i = 0; i < 60; i++)
+          Message(role: MessageRole.user, content: 'filler $i ${'x' * 500}'),
+      ]);
+      adapter.overflowOnLastUser = 'Promoted overflow steer';
+
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-promoted-overflow', message: 'Answer the goal'),
+      );
+      await harness.entered.future.timeout(const Duration(seconds: 10));
+
+      await orchestrator.handleEvent(
+        steer(
+          'req-steer-promoted-overflow',
+          message: 'Promoted overflow steer',
+        ),
+      );
+      await waitFor(
+        () =>
+            runtime.pendingInputs.find(
+              sessionId,
+              'req-steer-promoted-overflow',
+            ) !=
+            null,
+        reason: 'promoted overflow steer persisted',
+      );
+      final pending = runtime.pendingInputs.find(
+        sessionId,
+        'req-steer-promoted-overflow',
+      )!;
+
+      final sendNow = orchestrator.sendPendingSteerNow(
+        sessionId: sessionId,
+        messageId: pending.messageId!,
+        requestId: 'cmd-now-promoted-overflow',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      harness.release.complete();
+      await sendNow.timeout(const Duration(seconds: 10));
+      await rootTurn.timeout(const Duration(seconds: 10));
+
+      expect(
+        adapter.calls,
+        1,
+        reason: 'the interrupted turn never dispatches; only the promoted one',
+      );
+      expect(
+        harness.statuses.where((status) => status == CompactionStatus.started),
+        hasLength(1),
+        reason: 'the promoted step never re-enters compaction',
+      );
+      expect(
+        harness.statuses,
+        isNot(contains(CompactionStatus.completed)),
+        reason: 'no summary is started for the promoted attempt',
+      );
+      final notice = getIt<RuntimeRecoveryService>().activeNotice(sessionId);
+      expect(notice?.reason.name, 'contextOverflow');
+      expect(notice?.status.name, 'fatal');
+      expect(
+        sessions
+            .getSession(sessionId)!
+            .messages
+            .any((message) => message.content == 'Promoted overflow steer'),
+        isTrue,
+        reason: 'the promoted content stays in history',
+      );
+    },
+  );
+
+  test(
+    'Send now during overflow cancels recovery and never retries the parent',
+    () async {
+      final harness = installGatedCompaction();
+      addTearDown(() {
+        if (!harness.release.isCompleted) harness.release.complete();
+      });
+      adapter.overflowOnLastUser = 'Trigger overflow';
+      sessions.db.replaceMessages(sessionId, [
+        Message(role: MessageRole.user, content: 'earlier question'),
+        Message(role: MessageRole.assistant, content: 'earlier answer'),
+      ]);
+
+      final rootTurn = orchestrator.handleEvent(
+        think('req-root-overflow', message: 'Trigger overflow'),
+      );
+      await harness.entered.future.timeout(const Duration(seconds: 10));
+
+      await orchestrator.handleEvent(
+        steer('req-steer-overflow', message: 'Overflow steer text'),
+      );
+      await waitFor(
+        () =>
+            runtime.pendingInputs.find(sessionId, 'req-steer-overflow') != null,
+        reason: 'overflow steer persisted',
+      );
+      final pending = runtime.pendingInputs.find(
+        sessionId,
+        'req-steer-overflow',
+      )!;
+
+      final sendNow = orchestrator.sendPendingSteerNow(
+        sessionId: sessionId,
+        messageId: pending.messageId!,
+        requestId: 'cmd-now-overflow',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      harness.release.complete();
+      await sendNow.timeout(const Duration(seconds: 10));
+
+      await waitFor(
+        () =>
+            !orchestrator.isSessionBusy(sessionId) &&
+            adapter.lastUserByCall.contains('Overflow steer text'),
+        reason: 'promoted overflow batch finishes',
+      );
+
+      expect(harness.statuses, contains(CompactionStatus.cancelled));
+      expect(
+        adapter.lastUserByCall.where((text) => text == 'Trigger overflow'),
+        hasLength(1),
+        reason: 'the cancelled overflow parent is never retried',
+      );
+      final result = canonical('session.pending_steer_send_now_result').single;
+      expect(result['outcome'], 'promoted');
+      final delivered = runtime.pendingInputs.find(
+        sessionId,
+        'req-steer-overflow',
+      )!;
+      expect(delivered.state, PendingSteerState.delivered);
+      await rootTurn.timeout(const Duration(seconds: 10));
+    },
+  );
+
+  Future<String> startManualCompaction(
+    ({
+      CompactionBoundaryRepository boundaries,
+      Completer<void> entered,
+      Completer<void> release,
+      List<CompactionStatus> statuses,
+      List<String> summaryPrompts,
+    })
+    harness,
+  ) async {
+    sessions.db.replaceMessages(sessionId, [
+      Message(role: MessageRole.user, content: 'goal: manual'),
+      for (var i = 0; i < 20; i++)
+        Message(role: MessageRole.user, content: 'filler $i ${'x' * 200}'),
+    ]);
+    final reply = await orchestrator
+        .handleCompactCommand(sessionId: sessionId, requestId: 'req-manual')
+        .timeout(const Duration(seconds: 10));
+    expect(reply['outcome'], 'accepted', reason: '$reply');
+    await harness.entered.future.timeout(const Duration(seconds: 10));
+    return reply['compaction_id'] as String;
+  }
+
+  test(
+    'Send now cancels only the manual reservation and promotes its rows',
+    () async {
+      final harness = installGatedCompaction();
+      addTearDown(() {
+        if (!harness.release.isCompleted) harness.release.complete();
+      });
+      final compactionId = await startManualCompaction(harness);
+
+      await orchestrator.handleEvent(
+        steer('req-steer-manual', message: 'Manual steer text'),
+      );
+      await waitFor(
+        () => runtime.pendingInputs.find(sessionId, 'req-steer-manual') != null,
+        reason: 'manual steer persisted',
+      );
+      final pending = runtime.pendingInputs.find(
+        sessionId,
+        'req-steer-manual',
+      )!;
+      expect(pending.runId, compactionId);
+      expect(pending.generation, 0);
+
+      final sendNow = orchestrator.sendPendingSteerNow(
+        sessionId: sessionId,
+        messageId: pending.messageId!,
+        requestId: 'cmd-now-manual',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      harness.release.complete();
+      await sendNow.timeout(const Duration(seconds: 10));
+
+      await waitFor(
+        () =>
+            !orchestrator.isSessionBusy(sessionId) &&
+            adapter.lastUserByCall.contains('Manual steer text'),
+        reason: 'promoted manual batch finishes',
+      );
+      final result = canonical('session.pending_steer_send_now_result').single;
+      expect(result['outcome'], 'promoted');
+      expect(result['interrupted_turn_id'], isNull);
+      expect(harness.statuses, contains(CompactionStatus.cancelled));
+      final delivered = runtime.pendingInputs.find(
+        sessionId,
+        'req-steer-manual',
+      )!;
+      expect(delivered.state, PendingSteerState.delivered);
+      expect(delivered.sendNowRequestId, 'cmd-now-manual');
+      final promotedWork = runtime
+          .findAllWorkItems(sessionId)
+          .firstWhere((item) => item.requestId == 'req-steer-manual');
+      expect(
+        (promotedWork.payload['eventMetadata'] as Map)['compaction_cancel_promoted'],
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'Send now cancels the claimed manual row before it reports promotion',
+    () async {
+      final harness = installGatedCompaction();
+      addTearDown(() {
+        if (!harness.release.isCompleted) harness.release.complete();
+      });
+      final compactionId = await startManualCompaction(harness);
+
+      await orchestrator.handleEvent(
+        steer('req-steer-held', message: 'Held manual text'),
+      );
+      await waitFor(
+        () => runtime.pendingInputs.find(sessionId, 'req-steer-held') != null,
+        reason: 'manual steer persisted',
+      );
+      final pending = runtime.pendingInputs.find(
+        sessionId,
+        'req-steer-held',
+      )!;
+
+      // The summary stays held until Send now has returned: its commit cannot
+      // land before the cancellation, and a late commit must lose the fence.
+      await orchestrator
+          .sendPendingSteerNow(
+            sessionId: sessionId,
+            messageId: pending.messageId!,
+            requestId: 'cmd-now-manual-held',
+          )
+          .timeout(const Duration(seconds: 10));
+
+      expect(
+        harness.boundaries.findById(compactionId)?.status,
+        CompactionStatus.cancelled,
+      );
+      expect(
+        harness.statuses.where((s) => s == CompactionStatus.cancelled),
+        hasLength(1),
+      );
+      expect(harness.statuses, isNot(contains(CompactionStatus.completed)));
+
+      harness.release.complete();
+      await waitFor(
+        () =>
+            !orchestrator.isSessionBusy(sessionId) &&
+            adapter.lastUserByCall.contains('Held manual text'),
+        reason: 'promoted manual batch finishes',
+      );
+      expect(
+        harness.boundaries.findById(compactionId)?.status,
+        CompactionStatus.cancelled,
+      );
+      expect(
+        harness.statuses.where((s) => s == CompactionStatus.cancelled),
+        hasLength(1),
+      );
+      expect(harness.statuses, isNot(contains(CompactionStatus.completed)));
+    },
+  );
+
+  test(
+    'an ordinary Auto message reserves under a live manual compaction',
+    () async {
+      final harness = installGatedCompaction();
+      addTearDown(() {
+        if (!harness.release.isCompleted) harness.release.complete();
+      });
+      final compactionId = await startManualCompaction(harness);
+
+      await orchestrator.handleEvent(
+        think('req-auto-manual', message: 'Auto manual text'),
+      );
+      await waitFor(
+        () => runtime.pendingInputs.find(sessionId, 'req-auto-manual') != null,
+        reason: 'auto message reserved under the manual owner',
+      );
+      final pending = runtime.pendingInputs.find(sessionId, 'req-auto-manual')!;
+      expect(pending.runId, compactionId);
+      expect(pending.generation, 0);
+      expect(pending.state, PendingSteerState.pending);
+
+      final sendNow = orchestrator.sendPendingSteerNow(
+        sessionId: sessionId,
+        messageId: pending.messageId!,
+        requestId: 'cmd-now-auto-manual',
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      harness.release.complete();
+      await sendNow.timeout(const Duration(seconds: 10));
+
+      await waitFor(
+        () =>
+            !orchestrator.isSessionBusy(sessionId) &&
+            adapter.lastUserByCall.contains('Auto manual text'),
+        reason: 'promoted auto manual batch finishes',
+      );
+      expect(harness.statuses, contains(CompactionStatus.cancelled));
+      expect(
+        runtime.pendingInputs.find(sessionId, 'req-auto-manual')!.state,
+        PendingSteerState.delivered,
+      );
+    },
+  );
+
+  test(
+    'a manual terminal hands its pending rows off at the normal FIFO position',
+    () async {
+      final harness = installGatedCompaction();
+      addTearDown(() {
+        if (!harness.release.isCompleted) harness.release.complete();
+      });
+      await startManualCompaction(harness);
+
+      await orchestrator.handleEvent(
+        think('req-old-fifo', message: 'Queued old text', queue: true),
+      );
+      await orchestrator.handleEvent(
+        steer('req-steer-passive', message: 'Manual steer text'),
+      );
+      await waitFor(
+        () => runtime.pendingInputs.find(sessionId, 'req-steer-passive') != null,
+        reason: 'passive steer persisted',
+      );
+
+      harness.release.complete();
+      await waitFor(
+        () =>
+            !orchestrator.isSessionBusy(sessionId) &&
+            adapter.lastUserByCall.contains('Manual steer text'),
+        reason: 'handed-off batch finishes',
+      );
+
+      expect(
+        adapter.lastUserByCall.indexOf('Queued old text'),
+        lessThan(adapter.lastUserByCall.indexOf('Manual steer text')),
+        reason: 'the handoff keeps its normal FIFO position',
+      );
+      expect(
+        state.db.select(
+          'SELECT * FROM session_pending_steer_send_now_receipts',
+        ),
+        isEmpty,
+        reason: 'a passive handoff is not a Send now command',
+      );
+      final delivered = runtime.pendingInputs.find(
+        sessionId,
+        'req-steer-passive',
+      )!;
+      expect(delivered.state, PendingSteerState.delivered);
+      expect(delivered.sendNowRequestId, isNull);
+    },
+  );
+
+  test(
+    'Stop during a manual compaction never hands off its pending rows',
+    () async {
+      final harness = installGatedCompaction();
+      addTearDown(() {
+        if (!harness.release.isCompleted) harness.release.complete();
+      });
+      await startManualCompaction(harness);
+
+      await orchestrator.handleEvent(
+        steer('req-steer-stop', message: 'Manual steer text'),
+      );
+      await waitFor(
+        () => runtime.pendingInputs.find(sessionId, 'req-steer-stop') != null,
+        reason: 'stop-race steer persisted',
+      );
+
+      await orchestrator.requestStop(sessionId);
+      harness.release.complete();
+      await waitFor(
+        () => !orchestrator.isSessionBusy(sessionId),
+        reason: 'stop settles the manual compaction',
+      );
+
+      expect(adapter.lastUserByCall, isNot(contains('Manual steer text')));
+      final record = runtime.pendingInputs.find(
+        sessionId,
+        'req-steer-stop',
+      )!;
+      expect(
+        record.state,
+        isNot(PendingSteerState.delivered),
+        reason: 'Stop captures the rows instead of a passive handoff',
+      );
+    },
+  );
+
+  test(
+    'a winning passive handoff delivers once and Send now reports it',
+    () async {
+      final harness = installGatedCompaction();
+      addTearDown(() {
+        if (!harness.release.isCompleted) harness.release.complete();
+      });
+      await startManualCompaction(harness);
+      await orchestrator.handleEvent(
+        steer('req-steer-race', message: 'Manual steer text'),
+      );
+      await waitFor(
+        () => runtime.pendingInputs.find(sessionId, 'req-steer-race') != null,
+        reason: 'race steer persisted',
+      );
+      final pending = runtime.pendingInputs.find(sessionId, 'req-steer-race')!;
+
+      harness.release.complete();
+      await waitFor(
+        () => adapter.lastUserByCall.contains('Manual steer text'),
+        reason: 'passive handoff won',
+      );
+      await orchestrator
+          .sendPendingSteerNow(
+            sessionId: sessionId,
+            messageId: pending.messageId!,
+            requestId: 'cmd-now-race',
+          )
+          .timeout(const Duration(seconds: 10));
+
+      final results = canonical('session.pending_steer_send_now_result');
+      expect(results.last['outcome'], 'already_delivered');
+      expect(
+        adapter.lastUserByCall.where((text) => text == 'Manual steer text'),
+        hasLength(1),
+        reason: 'the losing click dispatches nothing a second time',
       );
     },
   );

@@ -222,6 +222,7 @@ class CompactionCoordinator {
   Future<CompactionOutcome?> runCompaction({
     required CompactionEngineRequest request,
     bool force = false,
+    void Function()? onClaimed,
   }) async {
     final compactionId = request.compactionId.isNotEmpty
         ? request.compactionId
@@ -268,6 +269,15 @@ class CompactionCoordinator {
     );
     if (selection == null) return null;
 
+    // Plan 619a: a stopped scope before the durable claim writes no row and
+    // emits no terminal; the caller settles the cancellation.
+    if (!_scopeOpen(engineRequest)) {
+      return CompactionOutcome.cancelled(
+        compactionId: compactionId,
+        trigger: request.trigger,
+      );
+    }
+
     final startedAt = DateTime.now().toUtc();
     final claim = _boundaries.tryClaim(
       compactionId: compactionId,
@@ -300,9 +310,12 @@ class CompactionCoordinator {
         startedAt: startedAt,
       ),
     );
-
+    // The row is durable: the reply can name it before any summary I/O.
     CompactionCandidate candidate;
     try {
+      // Inside the protected region: a throwing projection must still settle
+      // the claimed row instead of stranding it as `started`.
+      onClaimed?.call();
       final built = await _engine.buildCandidate(
         engineRequest,
         force: force,
@@ -319,6 +332,11 @@ class CompactionCoordinator {
         );
       }
       candidate = built;
+    } on CompactionCancelled {
+      return _finalizeCancelled(
+        compactionId: compactionId,
+        trigger: request.trigger,
+      );
     } on CompactionEngineFailure catch (error) {
       final diagnostics = CompactionDiagnostics.classify(error);
       return _failClaimed(
@@ -331,6 +349,12 @@ class CompactionCoordinator {
         diagnostics: error.diagnostics,
       );
     } catch (error) {
+      if (error is CompactionCancelled || !_scopeOpen(engineRequest)) {
+        return _finalizeCancelled(
+          compactionId: compactionId,
+          trigger: request.trigger,
+        );
+      }
       final diagnostics = CompactionDiagnostics.classify(error);
       return _failClaimed(
         request: request,
@@ -342,6 +366,13 @@ class CompactionCoordinator {
       );
     }
 
+    // A late summary never activates once the owning scope is closed.
+    if (!_scopeOpen(engineRequest)) {
+      return _finalizeCancelled(
+        compactionId: compactionId,
+        trigger: request.trigger,
+      );
+    }
     if (!_activationFenceMatches(request)) {
       return _failClaimed(
         request: request,
@@ -374,12 +405,21 @@ class CompactionCoordinator {
         'cause': cause,
         'activation_outcome': activation.outcome.name,
       };
-      _activation.failOperation(
+      final terminal = _activation.failOperation(
         compactionId: compactionId,
         failureReason: CompactionFailureReason.persistenceFailed,
         completedAt: DateTime.now().toUtc(),
         failureDetail: detail,
       );
+      if (terminal.outcome != CompactionTerminalOutcome.failed) {
+        return _lostTerminal(
+          compactionId: compactionId,
+          trigger: request.trigger,
+          failureReason: CompactionFailureReason.persistenceFailed,
+          failureStage: CompactionFailureStage.persistence,
+          failureCause: cause,
+        );
+      }
       _emit(
         CompactionLifecycleEvent(
           compactionId: compactionId,
@@ -420,6 +460,15 @@ class CompactionCoordinator {
       ),
     );
     return CompactionOutcome.completed(candidate: candidate);
+  }
+
+  /// Cancels the claimed manual operation from its committed row; the one
+  /// cancelled terminal is emitted only when this call committed the write.
+  void cancelClaimed(String compactionId) {
+    _finalizeCancelled(
+      compactionId: compactionId,
+      trigger: CompactionTrigger.manual,
+    );
   }
 
   /// The model's declared output reservation from cached provider metadata,
@@ -507,6 +556,72 @@ class CompactionCoordinator {
     onLifecycleEvent?.call(event);
   }
 
+  static bool _scopeOpen(CompactionEngineRequest request) {
+    final scope = request.providerRequestOptions.cancellationScope;
+    return scope == null || scope.isPublicationOpen;
+  }
+
+  /// Finalizes a claimed operation as cancelled from its committed row.
+  ///
+  /// Emits the one cancelled terminal only when this call committed the write;
+  /// a lost race returns null because the winner already emitted.
+  CompactionOutcome? _finalizeCancelled({
+    required String compactionId,
+    required CompactionTrigger trigger,
+  }) {
+    final result = _activation.cancelOperation(
+      compactionId: compactionId,
+      cancelledAt: DateTime.now().toUtc(),
+    );
+    if (result.outcome != CompactionTerminalOutcome.cancelled ||
+        result.record == null) {
+      return null;
+    }
+    final record = result.record!;
+    _emit(
+      CompactionLifecycleEvent(
+        compactionId: record.compactionId,
+        sessionId: record.sessionId,
+        trigger: record.trigger,
+        status: CompactionStatus.cancelled,
+        providerInstanceId: record.routeSignature.providerInstanceId,
+        modelId: record.routeSignature.modelId,
+        startedAt: record.startedAt,
+        completedAt: record.completedAt,
+      ),
+    );
+    return CompactionOutcome.cancelled(
+      compactionId: compactionId,
+      trigger: trigger,
+    );
+  }
+
+  /// The outcome of a terminal write another owner already committed: the
+  /// stored row decides between cancellation and failure, and nothing is
+  /// emitted twice.
+  CompactionOutcome _lostTerminal({
+    required String compactionId,
+    required CompactionTrigger trigger,
+    required CompactionFailureReason failureReason,
+    String? failureStage,
+    String? failureCause,
+  }) {
+    if (_boundaries.findById(compactionId)?.status ==
+        CompactionStatus.cancelled) {
+      return CompactionOutcome.cancelled(
+        compactionId: compactionId,
+        trigger: trigger,
+      );
+    }
+    return CompactionOutcome.failed(
+      compactionId: compactionId,
+      trigger: trigger,
+      failureReason: failureReason,
+      failureStage: failureStage,
+      failureCause: failureCause,
+    );
+  }
+
   CompactionOutcome _failClaimed({
     required CompactionEngineRequest request,
     required String compactionId,
@@ -523,13 +638,22 @@ class CompactionCoordinator {
       'cause': ?failureCause,
       ...?failureDetail,
     };
-    _activation.failOperation(
+    final terminal = _activation.failOperation(
       compactionId: compactionId,
       failureReason: failureReason,
       completedAt: completedAt,
       failureDetail: detail.isNotEmpty ? detail : null,
       diagnostics: diagnostics,
     );
+    if (terminal.outcome != CompactionTerminalOutcome.failed) {
+      return _lostTerminal(
+        compactionId: compactionId,
+        trigger: request.trigger,
+        failureReason: failureReason,
+        failureStage: failureStage,
+        failureCause: failureCause,
+      );
+    }
     _emit(
       CompactionLifecycleEvent(
         compactionId: compactionId,

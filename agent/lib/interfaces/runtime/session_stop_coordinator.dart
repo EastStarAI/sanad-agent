@@ -5,6 +5,7 @@ import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_exception.dart';
 import 'package:sanad_agent/core/provider_runtime/runtime_recovery_service.dart';
+import 'package:sanad_agent/engine/runtime/compaction_coordinator.dart';
 import 'package:sanad_agent/engine/runtime/tool_terminalization_service.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
@@ -12,9 +13,17 @@ import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 
+import 'manual_compaction_reservation.dart';
 import 'session_command_outcome_publisher.dart';
 import 'session_queue_coordinator.dart';
 import 'session_turn_executor.dart';
+
+/// The Stop entry point a Stop-all dispatches through.
+typedef SessionStopDispatch = Future<void> Function(
+  String sessionId, {
+  bool forceEmitStopped,
+  bool preserveInteractiveWait,
+});
 
 /// Coordinates graceful and authoritative session stopping, active run
 /// cancellation, tool terminalization, stop draft recovery, and queue draining.
@@ -32,17 +41,20 @@ class SessionStopCoordinator {
     listRecoverableSuspensions,
     required void Function(GatewayResponse) emitResponse,
     required void Function(String sessionId) drainNextQueuedEvent,
+    required Map<String, ManualCompactionReservation> manualOwners,
+    required this.settleManualOwner,
     this.runStopCleanupTimeout = defaultRunStopCleanupTimeout,
     Logger? logger,
-  })  : _turnExecutor = turnExecutor,
-        _queueCoordinator = queueCoordinator,
-        _busySessions = busySessions,
-        _suspendedEvents = suspendedEvents,
-        _getPersistedState = getPersistedState,
-        _listRecoverableSuspensions = listRecoverableSuspensions,
-        _emitResponse = emitResponse,
-        _drainNextQueuedEvent = drainNextQueuedEvent,
-        _logger = logger ?? Logger('SessionStopCoordinator');
+  }) : _manualOwners = manualOwners,
+       _turnExecutor = turnExecutor,
+       _queueCoordinator = queueCoordinator,
+       _busySessions = busySessions,
+       _suspendedEvents = suspendedEvents,
+       _getPersistedState = getPersistedState,
+       _listRecoverableSuspensions = listRecoverableSuspensions,
+       _emitResponse = emitResponse,
+       _drainNextQueuedEvent = drainNextQueuedEvent,
+       _logger = logger ?? Logger('SessionStopCoordinator');
 
   final SessionTurnExecutor _turnExecutor;
   final SessionQueueCoordinator _queueCoordinator;
@@ -53,9 +65,17 @@ class SessionStopCoordinator {
   /// Read on every use, as the orchestrator getter was before extraction, so
   /// a stop never keeps a repository captured before its awaits.
   PersistedRuntimeStateRepository? get persistedState => _getPersistedState();
-  final Future<List<SuspendedCheckpoint>> Function() _listRecoverableSuspensions;
+  final Future<List<SuspendedCheckpoint>> Function()
+  _listRecoverableSuspensions;
   final void Function(GatewayResponse) _emitResponse;
   final void Function(String sessionId) _drainNextQueuedEvent;
+
+  /// The orchestrator's one manual compaction owner map: the Stop decision
+  /// invalidates and releases the matching owner instead of a second path.
+  final Map<String, ManualCompactionReservation> _manualOwners;
+
+  /// Settles one exact owner through the admission's single settlement point.
+  final void Function(ManualCompactionReservation owner) settleManualOwner;
   final Duration runStopCleanupTimeout;
   final Logger _logger;
 
@@ -148,6 +168,31 @@ class SessionStopCoordinator {
     return future;
   }
 
+  /// Stops every session a daemon shutdown owns, including a session whose
+  /// only owner is a manual compaction reservation. The caller supplies its
+  /// own [requestStop] so an orchestrator override still applies.
+  Future<void> requestStopAll({
+    required SessionStopDispatch requestStop,
+    bool preserveInteractiveWaits = false,
+  }) async {
+    final sessionIds = <String>{
+      ..._busySessions,
+      ..._suspendedEvents.keys,
+      ..._queueCoordinator.sessionIds,
+      ..._turnExecutor.activeSessionIds,
+      ..._manualOwners.keys,
+    };
+    await Future.wait(
+      sessionIds.map(
+        (sessionId) => requestStop(
+          sessionId,
+          forceEmitStopped: true,
+          preserveInteractiveWait: preserveInteractiveWaits,
+        ),
+      ),
+    );
+  }
+
   /// Interrupts only the active turn for an atomic pending-steer send-now.
   ///
   /// Unlike a full stop this never marks the session stopping, never captures
@@ -181,6 +226,10 @@ class SessionStopCoordinator {
     Iterable<String> bufferedSteerRequestIds,
   ) async {
     final activeRun = _turnExecutor.getActiveRun(sessionId);
+    // A manual reservation is not a turn: Send now cancels only that exact
+    // owner, synchronously, and leaves every other notice untouched.
+    final manualOwner = activeRun == null ? _manualOwners[sessionId] : null;
+    final manualStopped = manualOwner?.requestStop() ?? false;
     final stoppedRunId = activeRun?.runId;
     final stoppedTurnId = activeRun?.turnId;
     final stoppedModelStepId = activeRun?.agentRunner.currentModelStepId;
@@ -209,9 +258,7 @@ class SessionStopCoordinator {
 
     Future<void>? stopFuture;
     if (activeRun != null) {
-      _logger.info(
-        'Send now: interrupting active run for session $sessionId',
-      );
+      _logger.info('Send now: interrupting active run for session $sessionId');
       activeRun.agentRunner.removeBufferedPendingSteers(
         bufferedSteerRequestIds,
       );
@@ -243,6 +290,19 @@ class SessionStopCoordinator {
       }
       store?.deleteNotice(sessionId);
       store?.deleteSuspendedCheckpointsForSession(sessionId);
+    }
+
+    if (manualStopped) {
+      _logger.info(
+        'Send now: cancelling manual compaction for session $sessionId',
+      );
+      // requestStop() invalidated the scope (aborting its provider wait);
+      // cancelling the claimed row and settling releases the owner so a slow
+      // stop never holds the queue and a late commit cannot win the fence.
+      if (getIt.isRegistered<CompactionCoordinator>()) {
+        getIt<CompactionCoordinator>().cancelClaimed(manualOwner!.compactionId);
+      }
+      settleManualOwner(manualOwner!);
     }
 
     String? toolWorkItemId;
@@ -281,12 +341,9 @@ class SessionStopCoordinator {
       }
     }
 
-    final prepared = toolWorkItemId != null &&
-            toolRunId != null &&
-            toolGeneration != null
-        ? ToolTerminalizationService(
-            repository: store,
-          ).prepareExecutingTools(
+    final prepared =
+        toolWorkItemId != null && toolRunId != null && toolGeneration != null
+        ? ToolTerminalizationService(repository: store).prepareExecutingTools(
             sessionId: sessionId,
             history: activeRun?.agentRunner.history ?? const [],
             durableHistory: _durableHistory(sessionId),
@@ -338,23 +395,21 @@ class SessionStopCoordinator {
     if (runId == null || runId.isEmpty || generation == null) {
       return const PreparedToolTerminals();
     }
-    return ToolTerminalizationService(repository: persistedState)
-        .prepareExecutingTools(
-          sessionId: sessionId,
-          history: history,
-          durableHistory: _durableHistory(sessionId),
-          workItemId: owner.workItemId,
-          runId: runId,
-          generation: generation,
-          modelStepId: modelStepId,
-          cleanupOutcome: cleanupOutcome,
-        );
+    return ToolTerminalizationService(
+      repository: persistedState,
+    ).prepareExecutingTools(
+      sessionId: sessionId,
+      history: history,
+      durableHistory: _durableHistory(sessionId),
+      workItemId: owner.workItemId,
+      runId: runId,
+      generation: generation,
+      modelStepId: modelStepId,
+      cleanupOutcome: cleanupOutcome,
+    );
   }
 
-  Future<void> _awaitRunStop(
-    String sessionId,
-    Future<void> stopFuture,
-  ) async {
+  Future<void> _awaitRunStop(String sessionId, Future<void> stopFuture) async {
     try {
       await stopFuture.timeout(runStopCleanupTimeout);
     } on TimeoutException {
@@ -399,9 +454,11 @@ class SessionStopCoordinator {
     final stoppedRunId = activeRun?.runId ?? stopRunId;
     final stoppedTurnId = activeRun?.turnId;
     final stoppedModelStepId = activeRun?.agentRunner.currentModelStepId;
+    final manualOwner = _manualOwners[sessionId];
     final hadWork =
         forceEmitStopped ||
         activeRun != null ||
+        manualOwner != null ||
         _busySessions.contains(sessionId) ||
         _suspendedEvents.containsKey(sessionId) ||
         _queueCoordinator.hasQueuedEvents(sessionId);
@@ -449,6 +506,9 @@ class SessionStopCoordinator {
       // must remain queued.
       stopFuture = activeRun.requestStop();
     }
+    // The manual owner is invalidated synchronously with the run, so a summary
+    // that has not committed cannot activate after this decision.
+    manualOwner?.requestStop();
     if (getIt.isRegistered<PlatformRuntimeBridge>()) {
       await getIt<PlatformRuntimeBridge>().cancelPendingPermissionRequests(
         sessionId: sessionId,
@@ -517,6 +577,16 @@ class SessionStopCoordinator {
           modelStepId: stoppedModelStepId,
         );
       }
+    }
+    // The exact owner stays mapped until its row is terminal: commit the
+    // cancellation of the claimed summary before the acknowledgement and the
+    // drain. A terminal another writer committed first is kept and is never
+    // emitted again.
+    if (manualOwner != null) {
+      if (getIt.isRegistered<CompactionCoordinator>()) {
+        getIt<CompactionCoordinator>().cancelClaimed(manualOwner.compactionId);
+      }
+      settleManualOwner(manualOwner);
     }
     final hasNewerDurableWork =
         persistedState

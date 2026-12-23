@@ -52,6 +52,10 @@ abstract class RunnerStreamHost {
   ToolExecutionCoordinator get toolExecutionCoordinator;
   steer_lib.SteerCoordinator get steerCoordinator;
   steer_lib.SteerCallbacks get steerCallbacks;
+
+  /// Commits buffered steers as plain user rows at a settled boundary; the
+  /// single delivery owner shared with the compaction paths.
+  int deliverPendingSteersAtCompactionBoundary();
   ToolExecutionCallbacks get toolCallbacks;
   RunCancellationScope? get cancellationScope;
   bool shouldParallelizeToolBatch(List<ToolCall> toolCalls);
@@ -394,6 +398,8 @@ class RunnerStreamCoordinator {
     StreamReservationHolder? streamReservationHolder,
   }) async* {
     continuation ??= ResponseContinuationCoordinator();
+    // Exactly one logical step continues a promoted batch, retries included.
+    final promotedStep = _compaction.takePromotedBatchStep();
     if (!preserveModelStepId || host.currentModelStepId == null) {
       host.beginModelStep();
     }
@@ -413,6 +419,19 @@ class RunnerStreamCoordinator {
       effectiveHistory,
       applyLeakInstruction,
     );
+
+    // A promoted batch continues after a cancelled compaction. Commit any
+    // buffered steer through the existing delivery transaction at this valid
+    // boundary before the single ordinary request, then rebuild the projection
+    // so it is carried exactly once instead of waiting through an answer.
+    if (promotedStep && host.deliverPendingSteersAtCompactionBoundary() > 0) {
+      effectiveHistory = continuation.withLeakInstruction(
+        await host.prepareProviderHistory(
+          runtimeSystemPrompt: runtimeSystemPrompt,
+        ),
+        applyLeakInstruction,
+      );
+    }
 
     // Streamed text is accumulated in growable buffers: a provider may emit
     // thousands of deltas per answer, and `+=` would copy the whole prefix on

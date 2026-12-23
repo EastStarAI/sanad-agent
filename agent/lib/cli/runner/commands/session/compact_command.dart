@@ -36,9 +36,8 @@ class SessionCompactCommand extends SessionSubcommandBase {
       return 1;
     }
 
-    // The daemon replies only when its compaction operation ends, so the
-    // wait is bounded by the runtime's own compaction pass timeout unless
-    // the caller sets --timeout (Task 125).
+    // Bound settlement by the runtime's compaction pass timeout unless the
+    // caller sets --timeout.
     final configuredBound =
         ModelAwareRuntimePolicy.compactionPassTimeoutForHome(sanadHome);
     final explicitSeconds = timeoutSeconds == null
@@ -50,10 +49,9 @@ class SessionCompactCommand extends SessionSubcommandBase {
 
     try {
       return await withClient((client) async {
-        final result = await client.compactSession(
+        final result = await client.compactSessionAndSettle(
           sessionId: id,
           timeout: timeout,
-          resendOnTimeout: false,
         );
 
         final unwrapped = (result['payload'] is Map<String, dynamic>)
@@ -79,6 +77,7 @@ class SessionCompactCommand extends SessionSubcommandBase {
         final isSuccess =
             outcome == 'accepted' ||
             outcome == 'dispatched' ||
+            outcome == 'completed' ||
             outcome == 'no_op';
 
         if (!isSuccess && !payload.containsKey('exit_code')) {
@@ -89,7 +88,9 @@ class SessionCompactCommand extends SessionSubcommandBase {
           stdoutSink.writeln(jsonEncode(payload));
         } else {
           final compactionId = payload['compaction_id']?.toString();
-          if (outcome == 'accepted' || outcome == 'dispatched') {
+          if (outcome == 'accepted' ||
+              outcome == 'dispatched' ||
+              outcome == 'completed') {
             stdoutSink.writeln(
               'Compaction request $outcome for session $id'
               '${compactionId != null ? ' (compaction_id: $compactionId)' : ''}.',

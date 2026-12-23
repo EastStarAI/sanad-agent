@@ -53,10 +53,7 @@ void main() {
       TimeOfDay.fromDateTime(local),
       alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
     );
-    final sameDay =
-        local.year == now.year &&
-        local.month == now.month &&
-        local.day == now.day;
+    final sameDay = local.year == now.year && local.month == now.month && local.day == now.day;
     return sameDay ? time : '${material.formatMediumDate(local)} $time';
   }
 
@@ -734,5 +731,53 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets('a compaction-owned wait renders the existing Stop and Change provider actions', (
+    tester,
+  ) async {
+    var stopped = 0;
+    var changed = 0;
+    await tester.pumpWidget(
+      host(
+        const RuntimeNotice(
+          sessionId: 'session-1',
+          requestId: 'req-compaction-wait',
+          status: 'waiting',
+          reason: 'provider_rate_limit',
+          title: 'Waiting for provider',
+          retryAfterMs: 30000,
+          actions: ['stop', 'change_provider'],
+        ),
+        onStop: () => stopped += 1,
+        onChangeProvider: () => changed += 1,
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('Stop'), findsOneWidget);
+    expect(find.text('Change Provider'), findsOneWidget);
+
+    await tester.tap(find.text('Stop'));
+    await tester.tap(find.text('Change Provider'));
+    expect(stopped, 1);
+    expect(changed, 1);
+  });
+
+  testWidgets('a notice with no actions renders no action chips', (tester) async {
+    await tester.pumpWidget(
+      host(
+        const RuntimeNotice(
+          sessionId: 'session-1',
+          status: 'waiting',
+          reason: 'provider_rate_limit',
+          title: 'Waiting for provider',
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('Stop'), findsNothing);
+    expect(find.text('Change Provider'), findsNothing);
   });
 }

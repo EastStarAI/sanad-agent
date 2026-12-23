@@ -17,13 +17,19 @@ import 'package:sanad_agent/engine/agent_runner.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
 import 'package:sanad_agent/engine/context/context.dart';
 import 'package:sanad_agent/engine/runtime/compaction_coordinator.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/evolution/compaction/compaction_activation_service.dart';
 import 'package:sanad_agent/evolution/compaction/model_projection_builder.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/evolution/db/session_db.dart';
 import 'package:sanad_agent/evolution/db/session_history_revision_repository.dart';
+import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/session_projection_revision_repository.dart';
+import 'package:sanad_agent/evolution/db/runtime/session_execution_snapshot_repository.dart';
+import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
+import 'package:sanad_agent/evolution/db/runtime/session_work_item_repository.dart';
+import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
 import 'package:sanad_agent/evolution/models/session_state.dart';
 import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/session_compact_command_handler.dart';
@@ -161,9 +167,12 @@ class _FailingSummarizer implements CompactionSummarizer {
 }
 
 class _MockRunnerWithSeed implements AgentRunner {
-  _MockRunnerWithSeed({required this.targetSessionId});
+  _MockRunnerWithSeed({required this.targetSessionId, this.borrowedScope});
 
   final String targetSessionId;
+
+  /// The active-run scope an automatic or overflow compaction would borrow.
+  final RunCancellationScope? borrowedScope;
 
   @override
   Future<CompactionProviderSeed> prepareCompactionProviderSeed({
@@ -182,6 +191,7 @@ class _MockRunnerWithSeed implements AgentRunner {
         sessionId: targetSessionId,
         providerInstanceId: 'provider-test',
         thinkingMode: 'high',
+        cancellationScope: borrowedScope,
       ),
     );
   }
@@ -239,6 +249,53 @@ class _StubCompactOrchestrator implements SessionRunOrchestrator {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Closes the owning scope mid-call (as Stop does), then lets the provider
+/// answer late with a real failure.
+class _GatedStoppedFailingSummarizer implements CompactionSummarizer {
+  _GatedStoppedFailingSummarizer({
+    required this.entered,
+    required this.release,
+    required this.scope,
+  });
+
+  final Completer<void> entered;
+  final Completer<void> release;
+  final RunCancellationScope scope;
+
+  @override
+  Future<String> summarize({required String prompt}) async {
+    entered.complete();
+    await release.future;
+    throw TimeoutException('late provider failure after Stop');
+  }
+}
+
+/// Captures the request the admission hands to the coordinator.
+class _CapturingCoordinator extends CompactionCoordinator {
+  _CapturingCoordinator({
+    required super.engine,
+    required super.boundaries,
+    required super.activation,
+    required super.projectionBuilder,
+    this.error,
+  });
+
+  final Object? error;
+  CompactionEngineRequest? captured;
+
+  @override
+  Future<CompactionOutcome?> runCompaction({
+    required CompactionEngineRequest request,
+    bool force = false,
+    void Function()? onClaimed,
+  }) async {
+    captured = request;
+    final thrown = error;
+    if (thrown != null) throw thrown;
+    return null;
+  }
 }
 
 class _FailingPruner extends CompactionToolPruner {
@@ -547,6 +604,76 @@ void main() {
         expect(historyCompaction['failure_cause'], CompactionFailureCause.timeout);
       });
 
+      test('a provider failure after Stop is contained as a cancellation', () async {
+        final scope = RunCancellationScope(
+          sessionId: 'session-alpha',
+          runId: 'run-alpha',
+          workItemId: 'work-alpha',
+          generation: 1,
+        );
+        final entered = Completer<void>();
+        final release = Completer<void>();
+        final events = <CompactionLifecycleEvent>[];
+        final coordinator = CompactionCoordinator(
+          engine: ContextCompactionEngine(
+            summarizer: _GatedStoppedFailingSummarizer(
+              entered: entered,
+              release: release,
+              scope: scope,
+            ),
+          ),
+          boundaries: boundaryRepo,
+          activation: activationService,
+          projectionBuilder: projBuilder,
+          onLifecycleEvent: events.add,
+        );
+
+        final pending = coordinator.runCompaction(
+          request: CompactionEngineRequest(
+            compactionId: 'cmp-stop-race',
+            sessionId: 'session-alpha',
+            trigger: CompactionTrigger.manual,
+            sourceRevision: const CompactionHistoryRevision(1),
+            routeSignature: _testRoute(),
+            contextWindowTokens: 100_000,
+            timeline: _heavyTimeline(),
+            systemPrompt: 'System',
+            runtimeContext: '',
+            toolSchemas: const [],
+            projectionRevision: 1,
+            targetRequestTokens: 100,
+            thresholdRatio: 0.9,
+            providerRequestOptions: LLMRequestOptions(
+              sessionId: 'session-alpha',
+              cancellationScope: scope,
+            ),
+          ),
+          force: true,
+        );
+        await entered.future;
+        scope.invalidate();
+        release.complete();
+
+        final outcome = await pending;
+
+        expect(outcome!.status, CompactionStatus.cancelled);
+        expect(outcome.failureReason, isNull);
+        expect(
+          events.where((event) => event.status == CompactionStatus.failed),
+          isEmpty,
+          reason: 'Stop owns the terminal; the late failure emits nothing',
+        );
+        expect(
+          events.map((event) => event.status),
+          [CompactionStatus.started, CompactionStatus.cancelled],
+        );
+        final operation = boundaryRepo.findById('cmp-stop-race')!;
+        expect(operation.status, CompactionStatus.cancelled);
+        expect(operation.failureReason, isNull);
+        expect(operation.internalSummary, isNull);
+        expect(operation.metrics, isNull);
+      });
+
       test('tool-result pruning failure classifies under stage pruning with safe cause', () async {
         final engine = ContextCompactionEngine(
           toolPruner: _FailingPruner(ArgumentError('Invalid message: content != toolResult.displayText')),
@@ -653,15 +780,115 @@ void main() {
 
           release.completeError(TimeoutException('gated provider failure'));
           final result = await pending;
-          expect(result['outcome'], 'failed');
-          expect(result['failure_stage'], CompactionFailureStage.provider);
-          expect(result['failure_cause'], CompactionFailureCause.timeout);
+          // Admission answers at the durable claim; the provider failure
+          // travels on the lifecycle event of the same compaction id.
+          expect(result['outcome'], 'accepted');
+          expect(result['compaction_id'], isNotEmpty);
+          bool hasTerminal() => boundaryRepo
+              .listLifecycleForSession('session-alpha')
+              .any((row) => row.status != CompactionStatus.started);
+          for (var i = 0; i < 200 && !hasTerminal(); i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 5));
+          }
+          expect(
+            boundaryRepo
+                .listLifecycleForSession('session-alpha')
+                .single
+                .status,
+            CompactionStatus.failed,
+          );
 
           // The stale owner must not clear the newer owner or drain its queue.
           expect(orchestrator.isSessionCompacting('session-alpha'), isTrue);
 
           orchestrator.debugExitCompactionBarrier('session-alpha');
           expect(orchestrator.isSessionCompacting('session-alpha'), isFalse);
+        },
+      );
+
+      test(
+        'the manual scope closes on every exit while a borrowed scope stays open',
+        () async {
+          final borrowed = RunCancellationScope(
+            sessionId: 'session-alpha',
+            runId: 'run-borrowed',
+            workItemId: 'work-1',
+            generation: 1,
+          );
+          final capturing = _CapturingCoordinator(
+            engine: ContextCompactionEngine(),
+            boundaries: boundaryRepo,
+            activation: activationService,
+            projectionBuilder: projBuilder,
+          );
+          getIt.registerSingleton<AgentRuntimeService>(
+            _MockRuntimeService(Config(), ProviderInstanceRepository(stateDb)),
+          );
+          getIt.registerFactoryParam<AgentRunner, String, void>(
+            (sessionId, _) => _MockRunnerWithSeed(
+              targetSessionId: sessionId,
+              borrowedScope: borrowed,
+            ),
+          );
+          getIt.registerSingleton<CompactionCoordinator>(capturing);
+
+          final result = await orchestrator.handleCompactCommand(
+            sessionId: 'session-alpha',
+            requestId: 'req-scope',
+          );
+
+          // The terminal travels on the lifecycle event only: no new reply
+          // token, and no failure claimed for a cancellation-shaped no-op.
+          expect(result['outcome'], 'no_op');
+          final manual =
+              capturing.captured!.providerRequestOptions.cancellationScope!;
+          expect(manual, isNot(same(borrowed)));
+          expect(manual.runId, capturing.captured!.compactionId);
+          expect(
+            manual.isPublicationOpen,
+            isFalse,
+            reason: 'the admission owns and closes the manual scope',
+          );
+          expect(
+            borrowed.isPublicationOpen,
+            isTrue,
+            reason: 'a borrowed turn scope is never closed by compaction',
+          );
+        },
+      );
+
+      test(
+        'the manual scope closes when the coordinator throws',
+        () async {
+          final capturing = _CapturingCoordinator(
+            engine: ContextCompactionEngine(),
+            boundaries: boundaryRepo,
+            activation: activationService,
+            projectionBuilder: projBuilder,
+            error: StateError('injected coordinator failure'),
+          );
+          getIt.registerSingleton<AgentRuntimeService>(
+            _MockRuntimeService(Config(), ProviderInstanceRepository(stateDb)),
+          );
+          getIt.registerFactoryParam<AgentRunner, String, void>(
+            (sessionId, _) => _MockRunnerWithSeed(targetSessionId: sessionId),
+          );
+          getIt.registerSingleton<CompactionCoordinator>(capturing);
+
+          final result = await orchestrator.handleCompactCommand(
+            sessionId: 'session-alpha',
+            requestId: 'req-scope-failure',
+          );
+
+          expect(result['outcome'], 'failed');
+          expect(
+            capturing
+                .captured!
+                .providerRequestOptions
+                .cancellationScope!
+                .isPublicationOpen,
+            isFalse,
+          );
         },
       );
 
@@ -686,6 +913,234 @@ void main() {
           expect(orchestrator.isSessionCompacting('session-alpha'), isFalse);
         },
       );
+
+      group('Manual owner Stop and claim containment', () {
+        test(
+          'Stop during an admitted summary settles its started row before acknowledging',
+          () async {
+            final entered = Completer<void>();
+            final release = Completer<void>();
+            final events = <CompactionLifecycleEvent>[];
+            getIt.registerSingleton<AgentRuntimeService>(
+              _MockRuntimeService(Config(), ProviderInstanceRepository(stateDb)),
+            );
+            getIt.registerFactoryParam<AgentRunner, String, void>(
+              (sessionId, _) => _MockRunnerWithSeed(targetSessionId: sessionId),
+            );
+            getIt.registerSingleton<CompactionCoordinator>(
+              CompactionCoordinator(
+                engine: ContextCompactionEngine(
+                  summarizer: _GatedFailingSummarizer(
+                    entered: entered,
+                    release: release,
+                  ),
+                ),
+                boundaries: boundaryRepo,
+                activation: activationService,
+                projectionBuilder: projBuilder,
+                onLifecycleEvent: events.add,
+              ),
+            );
+
+            final pending = orchestrator.handleCompactCommand(
+              sessionId: 'session-alpha',
+              requestId: 'req-stop-admitted',
+            );
+            await entered.future;
+            final started = boundaryRepo.findStartedForSession(
+              'session-alpha',
+            );
+            expect(started, isNotNull);
+
+            await orchestrator.requestStop('session-alpha');
+
+            expect(
+              boundaryRepo.findById(started!.compactionId)!.status,
+              CompactionStatus.cancelled,
+              reason: 'Stop commits the exact cancellation before it acks',
+            );
+
+            release.completeError(TimeoutException('late provider failure'));
+            final result = await pending;
+            expect(result['outcome'], 'accepted');
+            expect(
+              events.where(
+                (event) => event.status == CompactionStatus.cancelled,
+              ),
+              hasLength(1),
+              reason: 'the late provider answer emits no second terminal',
+            );
+          },
+        );
+
+        test(
+          'a terminal committed before Stop is kept and no second one is sent',
+          () async {
+            final events = <CompactionLifecycleEvent>[];
+            getIt.registerSingleton<AgentRuntimeService>(
+              _MockRuntimeService(Config(), ProviderInstanceRepository(stateDb)),
+            );
+            getIt.registerFactoryParam<AgentRunner, String, void>(
+              (sessionId, _) => _MockRunnerWithSeed(targetSessionId: sessionId),
+            );
+            getIt.registerSingleton<CompactionCoordinator>(
+              CompactionCoordinator(
+                engine: ContextCompactionEngine(
+                  summarizer: _SuccessfulSummarizer(),
+                ),
+                boundaries: boundaryRepo,
+                activation: activationService,
+                projectionBuilder: projBuilder,
+                onLifecycleEvent: events.add,
+              ),
+            );
+
+            final result = await orchestrator.handleCompactCommand(
+              sessionId: 'session-alpha',
+              requestId: 'req-completion-first',
+            );
+            expect(result['outcome'], 'accepted', reason: '$result');
+            final compactionId = result['compaction_id'] as String;
+            for (
+              var i = 0;
+              i < 200 &&
+                  boundaryRepo.findById(compactionId)?.status ==
+                      CompactionStatus.started;
+              i++
+            ) {
+              await Future<void>.delayed(const Duration(milliseconds: 5));
+            }
+            final terminal = boundaryRepo.findById(compactionId)!;
+            expect(terminal.status, isNot(CompactionStatus.started));
+            final terminalEvents = events
+                .where(
+                  (event) =>
+                      event.compactionId == compactionId &&
+                      event.status != CompactionStatus.started,
+                )
+                .toList();
+
+            await orchestrator.requestStop('session-alpha');
+
+            expect(
+              boundaryRepo.findById(compactionId)!.status,
+              terminal.status,
+              reason: 'a terminal committed first is kept',
+            );
+            expect(
+              events.where(
+                (event) =>
+                    event.compactionId == compactionId &&
+                    event.status != CompactionStatus.started,
+              ),
+              hasLength(terminalEvents.length),
+              reason: 'no second terminal is emitted',
+            );
+          },
+        );
+
+        test(
+          'only a claimed reservation is projected as running',
+          () async {
+            final entered = Completer<void>();
+            final release = Completer<void>();
+            final persisted = PersistedRuntimeStateRepository.fromState(
+              stateDb,
+            );
+            getIt.registerSingleton<PersistedRuntimeStateRepository>(
+              persisted,
+            );
+            getIt.registerSingleton<AgentRuntimeService>(
+              _MockRuntimeService(Config(), ProviderInstanceRepository(stateDb)),
+            );
+            getIt.registerFactoryParam<AgentRunner, String, void>(
+              (sessionId, _) => _MockRunnerWithSeed(targetSessionId: sessionId),
+            );
+            getIt.registerSingleton<LocalRuntimeOrchestrator>(
+              _GatedPreparationOrchestrator(
+                entered: entered,
+                release: release,
+              ),
+            );
+            getIt.registerSingleton<CompactionCoordinator>(
+              CompactionCoordinator(
+                engine: ContextCompactionEngine(),
+                boundaries: boundaryRepo,
+                activation: activationService,
+                projectionBuilder: projBuilder,
+              ),
+            );
+            final snapshots = SessionExecutionSnapshotRepository(stateDb);
+
+            final pending = orchestrator.handleCompactCommand(
+              sessionId: 'session-alpha',
+              requestId: 'req-unclaimed',
+            );
+            await entered.future;
+
+            // The recompute a Send enqueue performs while the reservation is
+            // admitted but not claimed.
+            persisted.executionState.recompute('session-alpha');
+            expect(
+              snapshots.getSnapshot('session-alpha').state,
+              isNot(SessionExecutionState.running),
+              reason: 'an unclaimed reservation owns no running snapshot',
+            );
+
+            release.complete();
+            await pending;
+            expect(
+              snapshots.getSnapshot('session-alpha').state,
+              isNot(SessionExecutionState.running),
+              reason: 'release recomputes to queued or idle',
+            );
+          },
+        );
+
+        test(
+          'an exception after the durable claim settles that row and releases the owner',
+          () async {
+            final persisted = _ThrowingExecutionStateRepository.fromState(
+              stateDb,
+            );
+            getIt.registerSingleton<PersistedRuntimeStateRepository>(persisted);
+            getIt.registerSingleton<AgentRuntimeService>(
+              _MockRuntimeService(Config(), ProviderInstanceRepository(stateDb)),
+            );
+            getIt.registerFactoryParam<AgentRunner, String, void>(
+              (sessionId, _) => _MockRunnerWithSeed(targetSessionId: sessionId),
+            );
+            getIt.registerSingleton<CompactionCoordinator>(
+              CompactionCoordinator(
+                engine: ContextCompactionEngine(),
+                boundaries: boundaryRepo,
+                activation: activationService,
+                projectionBuilder: projBuilder,
+              ),
+            );
+
+            await orchestrator.handleCompactCommand(
+              sessionId: 'session-alpha',
+              requestId: 'req-post-claim-throw',
+            );
+
+            expect(
+              (persisted.executionState as _ThrowingRecomputeCoordinator)
+                  .throwCount,
+              1,
+            );
+            expect(
+              boundaryRepo.findStartedForSession('session-alpha'),
+              isNull,
+              reason: 'the claimed row has a terminal',
+            );
+            expect(
+              orchestrator.isSessionCompacting('session-alpha'),
+              isFalse,
+            );
+          },
+        );
+      });
 
       test('SessionCompactCommandHandler catches unexpected error and emits sessionCompactResult envelope', () async {
         final envelopes = <Map<String, dynamic>>[];
@@ -879,4 +1334,78 @@ void main() {
       );
     });
   });
+}
+
+class _SuccessfulSummarizer implements CompactionSummarizer {
+  @override
+  Future<String> summarize({required String prompt}) async =>
+      '{"schemaVersion": 1, "currentGoal": "goal: ship compaction safely", '
+      '"latestUserRequest": "ship compaction", '
+      '"successCriteria": "tests pass", "constraints": "none", '
+      '"completedWork": "analysis", "activeState": "summarizing", '
+      '"criticalContext": "goal kept", "decisions": "none", '
+      '"blockers": "none", "filesAndPaths": "agent/lib", '
+      '"pendingAsks": "none", "remainingWork": "activate"}';
+}
+
+/// Holds the manual preparation open, then fails it.
+class _GatedPreparationOrchestrator implements LocalRuntimeOrchestrator {
+  _GatedPreparationOrchestrator({
+    required this.entered,
+    required this.release,
+  });
+
+  final Completer<void> entered;
+  final Completer<void> release;
+
+  @override
+  Future<String?> prepareIdleRequest({
+    required AgentRunner agentRunner,
+    required String sessionId,
+  }) async {
+    entered.complete();
+    await release.future;
+    throw StateError('synthetic preparation failure');
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+/// Fails the first snapshot recompute after the claim, then behaves.
+class _ThrowingRecomputeCoordinator extends SessionExecutionStateCoordinator {
+  _ThrowingRecomputeCoordinator({
+    required super.state,
+    required super.workItems,
+    required super.snapshots,
+  });
+
+  int throwCount = 0;
+
+  @override
+  SessionExecutionSnapshotChange recompute(String sessionId) {
+    if (throwCount == 0) {
+      throwCount += 1;
+      throw StateError('synthetic snapshot write failure');
+    }
+    return super.recompute(sessionId);
+  }
+}
+
+/// The production persisted owner whose execution coordinator fails once.
+class _ThrowingExecutionStateRepository extends PersistedRuntimeStateRepository {
+  // The super parameter is not usable: the same state seeds the coordinator.
+  // ignore: use_super_parameters
+  _ThrowingExecutionStateRepository.fromState(AgentStateDatabase state)
+    : _throwing = _ThrowingRecomputeCoordinator(
+        state: state,
+        workItems: SessionWorkItemRepository(state),
+        snapshots: SessionExecutionSnapshotRepository(state),
+      ),
+      super.fromState(state);
+
+  final _ThrowingRecomputeCoordinator _throwing;
+
+  @override
+  SessionExecutionStateCoordinator get executionState => _throwing;
 }

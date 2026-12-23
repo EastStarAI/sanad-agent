@@ -12,6 +12,7 @@ import 'package:sanad_agent/core/models/message.dart';
 import 'package:sanad_agent/engine/compaction/compaction.dart';
 import 'package:sanad_agent/engine/context/context.dart';
 import 'package:sanad_agent/engine/runtime/compaction_coordinator.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/evolution/compaction/compaction_activation_service.dart';
 import 'package:sanad_agent/evolution/compaction/model_projection_builder.dart';
 import 'package:sanad_agent/evolution/db/agent_state_database.dart';
@@ -41,6 +42,23 @@ class _BlockingSummarizer implements CompactionSummarizer {
   Future<String> summarize({required String prompt}) async {
     if (!entered.isCompleted) entered.complete();
     await release.future;
+    return _delegate.summarize(prompt: prompt);
+  }
+}
+
+/// Invalidates the owning scope mid-pass, then returns a valid summary: the
+/// late answer must never become an active boundary.
+class _CancellingSummarizer implements CompactionSummarizer {
+  _CancellingSummarizer(this.scope);
+
+  final RunCancellationScope scope;
+  final _delegate = StructuredCompactionSummarizer();
+  int calls = 0;
+
+  @override
+  Future<String> summarize({required String prompt}) async {
+    calls++;
+    scope.invalidate();
     return _delegate.summarize(prompt: prompt);
   }
 }
@@ -167,6 +185,7 @@ void main() {
     int targetRequestTokens = 100,
     String? compactionId,
     List<Message>? providerProjection,
+    LLMRequestOptions providerRequestOptions = const LLMRequestOptions(),
   }) {
     final revision = revisions.read(sessionId)!;
     return CompactionEngineRequest(
@@ -182,6 +201,7 @@ void main() {
       toolSchemas: const [],
       targetRequestTokens: targetRequestTokens,
       providerProjection: providerProjection,
+      providerRequestOptions: providerRequestOptions,
     );
   }
 
@@ -296,6 +316,99 @@ void main() {
       expect(boundaries.findLatestCompletedForSession('session-a'), isNotNull);
     },
   );
+
+  test(
+    'a cancelled scope stops a late summary from activating',
+    () async {
+      sessions.replaceMessages(
+        'session-a',
+        _heavyTimeline().map((entry) => entry.message).toList(),
+      );
+      final canonical = ModelProjectionBuilder(
+        sessions: sessions,
+        boundaries: boundaries,
+      ).loadCanonicalTimeline('session-a');
+      final scope = RunCancellationScope(
+        sessionId: 'session-a',
+        runId: 'run-a',
+        workItemId: 'work-a',
+        generation: 1,
+      );
+      final summarizer = _CancellingSummarizer(scope);
+      coordinator = CompactionCoordinator(
+        engine: ContextCompactionEngine(summarizer: summarizer),
+        boundaries: boundaries,
+        activation: activation,
+        projectionBuilder: ModelProjectionBuilder(
+          sessions: sessions,
+          boundaries: boundaries,
+        ),
+        onLifecycleEvent: lifecycle.add,
+      );
+
+      final outcome = await coordinator.runCompaction(
+        request: requestFor(
+          sessionId: 'session-a',
+          timeline: [
+            for (final entry in canonical.messages)
+              IndexedConversationMessage(
+                rowId: entry.rowId,
+                message: entry.message,
+              ),
+          ],
+          trigger: CompactionTrigger.manual,
+          providerRequestOptions: LLMRequestOptions(
+            sessionId: 'session-a',
+            cancellationScope: scope,
+          ),
+        ),
+        force: true,
+      );
+
+      expect(outcome?.status, CompactionStatus.cancelled);
+      expect(summarizer.calls, 1, reason: 'no pass follows a closed scope');
+      expect(lifecycle.map((event) => event.status), [
+        CompactionStatus.started,
+        CompactionStatus.cancelled,
+      ]);
+      expect(
+        boundaries.findLatestCompletedForSession('session-a'),
+        isNull,
+        reason: 'the late summary keeps the prior boundary',
+      );
+      final row = boundaries.findById('cmp-coordinator')!;
+      expect(row.status, CompactionStatus.cancelled);
+      expect(row.internalSummary, isNull);
+      expect(row.metrics, isNull);
+      expect(row.failureReason, isNull);
+    },
+  );
+
+  test('a cancelled scope before claim writes no compaction row', () async {
+    final scope = RunCancellationScope(
+      sessionId: 'session-a',
+      runId: 'run-a',
+      workItemId: 'work-a',
+      generation: 1,
+    )..invalidate();
+
+    final outcome = await coordinator.runCompaction(
+      request: requestFor(
+        sessionId: 'session-a',
+        timeline: _heavyTimeline(),
+        trigger: CompactionTrigger.manual,
+        providerRequestOptions: LLMRequestOptions(
+          sessionId: 'session-a',
+          cancellationScope: scope,
+        ),
+      ),
+      force: true,
+    );
+
+    expect(outcome?.status, CompactionStatus.cancelled);
+    expect(state.db.select('SELECT * FROM session_compaction_operations'), isEmpty);
+    expect(lifecycle, isEmpty);
+  });
 
   test(
     'first provider response persists and republishes confirmed after',

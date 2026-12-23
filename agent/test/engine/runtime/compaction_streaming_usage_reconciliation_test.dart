@@ -120,6 +120,7 @@ class _TestRuntimeService extends AgentRuntimeService {
     String? runId,
     String? workItemId,
     int? generation,
+    String? compactionId,
   }) =>
       adaptersByProvider[signature.providerInstanceId] ??
       turnAdapter ??
@@ -130,6 +131,7 @@ class _TestRuntimeService extends AgentRuntimeService {
         runId: runId,
         workItemId: workItemId,
         generation: generation,
+        compactionId: compactionId,
       );
 }
 

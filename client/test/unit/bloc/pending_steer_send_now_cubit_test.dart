@@ -11,6 +11,7 @@ import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/devices/domain/stores/device_capabilities_store.dart';
 import 'package:sanad_client/features/devices/presentation/bloc/device_state.dart';
 import 'package:sanad_client/infrastructure/local_tools/workspace_tool_runtime_context.dart';
+import 'package:sanad_client/utils/toast_utils.dart';
 
 import '../../helpers/fake_conversation_repository.dart';
 import '../../helpers/fake_device_preferences_repository.dart';
@@ -230,6 +231,57 @@ void main() {
     expect(conversationRepository.steerMessageRequests, isEmpty);
     expect(conversationRepository.sentMessages, isEmpty);
     expect(conversationRepository.stoppedSessionIds, isEmpty);
+  });
+
+  test('a running compaction keeps Send now on the pending row: one intent, no Stop, no resend', () async {
+    await sessionCubit.selectSession(session);
+    await Future<void>.delayed(Duration.zero);
+    conversationRepository.setMessages(agent, [
+      CanonicalEvent(
+        id: 'compaction_cmp-running',
+        kind: EventKind.informational,
+        status: EventStatus.running,
+        text: 'Context compacting',
+        timestamp: DateTime.utc(2026, 12, 15),
+        sessionId: session.id,
+        metadata: const {
+          'compaction_event': true,
+          'compaction_id': 'cmp-running',
+          'compaction_status': 'running',
+          'compaction_trigger': 'manual',
+        },
+      ),
+      pendingEvent(),
+    ]);
+    await Future<void>.delayed(Duration.zero);
+
+    final notices = <String>[];
+    ToastUtils.debugOnShowInfo = notices.add;
+    ToastUtils.debugOnShowError = notices.add;
+    addTearDown(() {
+      ToastUtils.debugOnShowInfo = null;
+      ToastUtils.debugOnShowError = null;
+    });
+
+    await messagesCubit.sendPendingSteerNow(messageId: 'message-1');
+
+    expect(conversationRepository.sendPendingSteerNowRequests, hasLength(1));
+    expect(conversationRepository.stopCalls, 0);
+    expect(conversationRepository.steerMessageRequests, isEmpty);
+    expect(conversationRepository.sentMessages, isEmpty);
+
+    final delivered = pendingEvent().copyWith(
+      metadata: {...pendingEvent().metadata!, 'pending_steer_state': 'delivered'},
+    );
+    conversationRepository.setMessages(agent, [delivered]);
+    await Future<void>.delayed(Duration.zero);
+
+    expect(
+      messagesCubit.state.messages.where((event) => event.metadata?['pending_steer_state'] == 'pending'),
+      isEmpty,
+    );
+    expect(messagesCubit.state.messages, hasLength(1));
+    expect(notices, isEmpty);
   });
 
   test('disconnected repository rejection clears in-flight without fallback', () async {

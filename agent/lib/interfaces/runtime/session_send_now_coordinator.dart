@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:sanad_agent/capabilities/permissions/command_authority.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/engine/compaction/compaction_enums.dart';
 import 'package:sanad_agent/engine/runtime/tool_terminalization_service.dart';
 import 'package:sanad_agent/evolution/attachments/attachment_store.dart';
+import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/pending_steer_send_now_coordinator.dart';
 import 'package:sanad_agent/evolution/models/pending_steer_record.dart';
@@ -13,6 +15,7 @@ import 'package:sanad_agent/evolution/session_manager.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 
+import 'manual_compaction_reservation.dart';
 import 'session_command_outcome_publisher.dart';
 import 'session_queue_coordinator.dart';
 import 'session_stop_coordinator.dart';
@@ -91,17 +94,7 @@ class SessionSendNowCoordinator {
       );
       return;
     }
-    final dbCoordinator = PendingSteerSendNowCoordinator(
-      state: store.state,
-      pendingInputs: store.pendingInputs,
-      workItems: store.workItems,
-      executionState: store.executionState,
-      attachmentStore:
-          store.attachmentStore ??
-          (getIt.isRegistered<AttachmentStore>()
-              ? getIt<AttachmentStore>()
-              : null),
-    );
+    final dbCoordinator = _dbCoordinatorFor(store);
     final precheck = dbCoordinator.precheck(
       sessionId: sessionId,
       messageId: messageId,
@@ -122,11 +115,27 @@ class SessionSendNowCoordinator {
     _sendNowInFlight.add(sessionId);
     var released = false;
     try {
+      // 619a's started row is the fence: if it is still started after the
+      // synchronous invalidation, cancellation won and the promoted batch is
+      // marked for first-step continuation; a committed boundary is kept.
+      final boundaries = getIt.isRegistered<CompactionBoundaryRepository>()
+          ? getIt<CompactionBoundaryRepository>()
+          : null;
+      final startedCompaction = boundaries?.findStartedForSession(sessionId);
       final interruption = await _stopCoordinator
           .interruptActiveTurnUnserialized(
             sessionId: sessionId,
             bufferedSteerRequestIds: bufferedRequestIds,
           );
+      // The row's real status decides, not the fact that a stop was requested:
+      // a committed boundary is kept, a cancelled or still-started one means
+      // the promoted batch must not immediately compact again.
+      final finalStatus = startedCompaction == null
+          ? null
+          : boundaries?.findById(startedCompaction.compactionId)?.status;
+      final compactionCancelled =
+          finalStatus == CompactionStatus.cancelled ||
+          finalStatus == CompactionStatus.started;
       final prepared = interruption.preparedToolTerminals;
       final commit = dbCoordinator.promote(
         sessionId: sessionId,
@@ -134,6 +143,7 @@ class SessionSendNowCoordinator {
         commandRequestId: requestId,
         activeWorkItemIds: interruption.activeWorkItemIds,
         interruptedTurnId: interruption.turnId,
+        compactionCancelled: compactionCancelled,
         toolWorkItemId: interruption.toolWorkItemId,
         toolRunId: interruption.toolRunId,
         toolGeneration: interruption.toolGeneration,
@@ -213,6 +223,15 @@ class SessionSendNowCoordinator {
         modelStepId: interruption.modelStepId,
       );
     }
+    _publishPromotedRows(sessionId, commit);
+    _outcomePublisher.pendingSteerSendNowResult(commit.result);
+  }
+
+  /// Publishes one committed promoted batch: its pending rows and their roots.
+  void _publishPromotedRows(
+    String sessionId,
+    SendNowPromotionCommit commit,
+  ) {
     for (final record in commit.promotedRecords) {
       _outcomePublisher.pendingSteerChanged(null, record);
     }
@@ -224,7 +243,6 @@ class SessionSendNowCoordinator {
         requestId: row.entry.requestId,
       );
     }
-    _outcomePublisher.pendingSteerSendNowResult(commit.result);
   }
 
   void _finalizeInterruptedWork({
@@ -275,6 +293,49 @@ class SessionSendNowCoordinator {
     _busySessions.remove(sessionId);
     _turnExecutor.removeActiveRun(sessionId);
     _drainNextQueuedEvent(sessionId);
+  }
+
+  PendingSteerSendNowCoordinator _dbCoordinatorFor(
+    PersistedRuntimeStateRepository store,
+  ) => PendingSteerSendNowCoordinator(
+    state: store.state,
+    pendingInputs: store.pendingInputs,
+    workItems: store.workItems,
+    executionState: store.executionState,
+    attachmentStore:
+        store.attachmentStore ??
+        (getIt.isRegistered<AttachmentStore>()
+            ? getIt<AttachmentStore>()
+            : null),
+  );
+
+  /// Hands off a manual reservation's still-pending rows after a terminal that
+  /// Send now or Stop did not take.
+  ///
+  /// Reuses the durable batch/root/attachment commit and the ordinary queue
+  /// claim: no Send now command, receipt or stopped event, and the batch keeps
+  /// its normal FIFO position instead of the Send now priority.
+  void handOffManualPending(ManualCompactionReservation reservation) {
+    final store = _getPersistedState();
+    if (store == null) return;
+    final batch = _dbCoordinatorFor(store).handOff(
+      sessionId: reservation.sessionId,
+      ownerRunId: reservation.compactionId,
+    );
+    final dispatch = batch?.dispatch;
+    if (batch == null || dispatch == null) return;
+    _publishPromotedRows(reservation.sessionId, batch);
+    final change = batch.executionChange;
+    if (change != null) {
+      store.executionState.publishCommittedChange(change);
+    }
+    final run = _queuedRunFor(reservation.sessionId, dispatch);
+    _queueCoordinator.rememberQueuedRun(
+      reservation.sessionId,
+      run.event,
+      run.request,
+      workItemId: run.workItemId,
+    );
   }
 
   QueuedRun _queuedRunFor(String sessionId, PromotedSteerDispatch dispatch) {

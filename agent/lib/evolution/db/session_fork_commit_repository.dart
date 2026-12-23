@@ -474,7 +474,7 @@ class SessionForkCommitRepository {
             );
             final childRowIdBySourceRowId = <int, int>{};
             for (var index = 0; index < rewrittenPrefix.length; index++) {
-              MessageHistoryIdentity.persist(
+              final copied = MessageHistoryIdentity.persist(
                 _db,
                 child.sessionId,
                 _adoptForkAttachments(
@@ -483,8 +483,17 @@ class SessionForkCommitRepository {
                   promotedAttachmentIds: promotedAttachments,
                 ),
               );
+              // persist also writes search-projection rows, so the
+              // connection's last insert id is not this message row.
               childRowIdBySourceRowId[sourcePrefix[index].rowId] =
-                  _db.lastInsertRowId;
+                  _db.select(
+                        'SELECT id FROM messages WHERE session_id = ? AND message_id = ?',
+                        [
+                          child.sessionId,
+                          MessageHistoryIdentity.read(copied).messageId,
+                        ],
+                      ).single['id']
+                      as int;
             }
             _compactionBoundaries.cloneTerminalOperationsForFork(
               sourceSessionId: sourceSessionId,

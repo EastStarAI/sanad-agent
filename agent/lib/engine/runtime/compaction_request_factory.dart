@@ -158,6 +158,12 @@ abstract final class CompactionRequestFactory {
     Duration? defaultTimeout,
     int? defaultMaxOutputTokens,
   }) {
+    // Plan 619a: checked before the normalization below can drop a closed
+    // scope, so a stopped operation never proceeds uncancellable.
+    final requestedScope = baseOptions?.cancellationScope;
+    if (requestedScope != null && !requestedScope.isPublicationOpen) {
+      throw const CompactionCancelled();
+    }
     final reqId = compactionId.startsWith('compaction:')
         ? compactionId
         : 'compaction:$compactionId';

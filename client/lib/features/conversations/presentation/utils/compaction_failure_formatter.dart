@@ -19,9 +19,6 @@ class CompactionFailureExplanation extends Equatable {
     this.failureReason,
   });
 
-  /// Single-line combined representation for toast notifications.
-  String toToastMessage() => '$explanation $nextAction';
-
   /// Multiline formatted lines for timeline event details / tooltips.
   ///
   /// Without an ambient [l10n] the lines fall back to the generated English
@@ -57,12 +54,11 @@ abstract final class CompactionFailureFormatter {
     String? stage,
     String? cause,
     String? failureReason,
-    String? outcome,
     AppLocalizations? l10n,
   }) {
     final normStage = _normalize(stage);
-    final normCause = _normalize(cause) ?? _normalize(failureReason ?? outcome);
-    final normReason = _normalize(failureReason) ?? _normalize(outcome);
+    final normCause = _normalize(cause) ?? _normalize(failureReason);
+    final normReason = _normalize(failureReason);
     final effectiveStage = normStage ?? _inferStageFromCause(normCause);
 
     final (explanation, nextAction) = _resolveCopy(
@@ -87,17 +83,6 @@ abstract final class CompactionFailureFormatter {
     stage: snapshot.failureStage,
     cause: snapshot.failureCause,
     failureReason: snapshot.failureReason,
-    l10n: l10n,
-  );
-
-  static CompactionFailureExplanation resolveForResult(
-    SessionCompactResult result, {
-    AppLocalizations? l10n,
-  }) => resolve(
-    stage: result.failureStage,
-    cause: result.failureCause,
-    failureReason: result.failureReason,
-    outcome: result.outcome,
     l10n: l10n,
   );
 

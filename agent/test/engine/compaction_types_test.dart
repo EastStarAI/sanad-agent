@@ -204,6 +204,20 @@ void main() {
       expect(outcome.queuedMessagesAccepted, 2);
     });
 
+    test('cancelled factory is terminal without reason, candidate or summary', () {
+      final outcome = CompactionOutcome.cancelled(
+        compactionId: 'cmp-4',
+        trigger: CompactionTrigger.manual,
+      );
+
+      expect(outcome.status, CompactionStatus.cancelled);
+      expect(outcome.status.isTerminal, isTrue);
+      expect(CompactionStatus.started.isTerminal, isFalse);
+      expect(outcome.failureReason, isNull);
+      expect(outcome.candidate, isNull);
+      expect(outcome.queuedMessagesAccepted, 0);
+    });
+
     test('failed factory requires typed reason', () {
       final outcome = CompactionOutcome.failed(
         compactionId: 'cmp-3',

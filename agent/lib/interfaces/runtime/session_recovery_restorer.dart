@@ -14,10 +14,13 @@ import 'package:sanad_agent/core/utils/turn_stage_trace.dart';
 import 'package:sanad_agent/evolution/db/compaction_boundary_repository.dart';
 import 'package:sanad_agent/evolution/db/persisted_runtime_state_repository.dart';
 import 'package:sanad_agent/evolution/db/runtime/session_execution_state_coordinator.dart';
+import 'package:sanad_agent/evolution/models/pending_steer_send_now.dart';
+import 'package:sanad_agent/evolution/models/session_execution_snapshot.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/models/agent_turn_request.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'interrupted_tool_resolver.dart';
+import 'promoted_batch_continuation.dart';
 import 'session_run_orchestrator.dart';
 import 'session_queue_coordinator.dart';
 
@@ -78,6 +81,7 @@ class SessionRecoveryRestorer {
         );
       }
     }
+    _repairSnapshotOnlyCompactions(store);
 
     final awaitingSuspensions = await _listAwaitingSuspensions();
     final suspendedToolCallIdsBySession = <String, Set<String>>{};
@@ -514,6 +518,12 @@ class SessionRecoveryRestorer {
           metadata: Map<String, dynamic>.from(
             payload['eventMetadata'] as Map? ?? const {},
           ),
+          // A promoted batch interrupted mid-step resumes from its claimed
+          // durable row with the same single compaction bypass.
+          promotedContinuation: isPromotedBatchContinuation(
+            activeWorkItem,
+            store,
+          ),
         );
         _suspendedEvents[sessionId] = SuspendedRun(
           event: reconstructed,
@@ -596,6 +606,22 @@ class SessionRecoveryRestorer {
         'Restored $restoredSuspendedCount suspended run(s) and '
         '$restoredQueuedCount queued message(s) from session_work_items table',
       );
+    }
+  }
+
+  /// Repairs a persisted `running`/`stopping` snapshot that outlived its
+  /// durable owner: a crash before a claim, after one, or after the terminal
+  /// commit but before publication. A snapshot with a durable active owner is
+  /// left to normal turn restoration, and queued rows are retained because the
+  /// recompute projects them as `queued`.
+  void _repairSnapshotOnlyCompactions(PersistedRuntimeStateRepository store) {
+    for (final snapshot in store.executionSnapshots.findNonIdleSnapshots()) {
+      if (snapshot.state != SessionExecutionState.running &&
+          snapshot.state != SessionExecutionState.stopping) {
+        continue;
+      }
+      if (store.findActiveWorkItem(snapshot.sessionId) != null) continue;
+      store.executionState.normalizeAfterRestart(snapshot.sessionId);
     }
   }
 
@@ -780,6 +806,7 @@ class SessionRecoveryRestorer {
     String? thinkingMode,
     String? requestId,
     Map<String, dynamic>? metadata,
+    bool promotedContinuation = false,
   }) {
     // The durable event metadata keeps the ingress-stamped authority inside
     // its command payload; restore it so a recovered turn keeps its owner
@@ -791,6 +818,13 @@ class SessionRecoveryRestorer {
         (commandPayload is Map
             ? commandPayload[CommandAuthority.payloadKey]
             : null);
+    final restoredMetadata = Map<String, dynamic>.from(eventMetadata)
+      // The promoted-batch marker is daemon-owned: stored metadata alone
+      // never arms a runner.
+      ..remove(compactionCancelPromotedKey);
+    if (promotedContinuation) {
+      restoredMetadata[compactionCancelPromotedKey] = true;
+    }
     return AgentTurnRequest(
       sessionId: sessionId,
       message: message,
@@ -800,7 +834,7 @@ class SessionRecoveryRestorer {
       thinkingMode: thinkingMode,
       requestId: requestId,
       metadata: CommandAuthority.stampTurnMetadata(
-        eventMetadata,
+        restoredMetadata,
         CommandAuthority.fromStamped(stamped),
       ),
     );

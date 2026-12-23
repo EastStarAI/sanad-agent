@@ -625,12 +625,13 @@ void main() {
         CanonicalEvent(
           id: 'compaction-1',
           kind: EventKind.informational,
+          status: EventStatus.done,
           text: 'Context compacted',
           timestamp: DateTime.utc(2026, 7, 18),
           sessionId: 'session-1',
           metadata: const {
             'compaction_event': true,
-            'compaction_status': 'completed',
+            'compaction_status': 'done',
           },
         ),
         user(

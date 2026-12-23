@@ -378,9 +378,6 @@ class ConversationState {
     }
 
     final existing = _events[index];
-    if (event.metadata?['compaction_event'] == true && !_shouldApplyCompactionLifecycle(existing, event)) {
-      return;
-    }
     _events[index] = _merge(existing, event);
   }
 
@@ -575,6 +572,7 @@ class ConversationState {
 
       default:
         if (existing.metadata?['compaction_event'] == true) {
+          if (!_shouldApplyTerminal(existing, incoming)) return existing;
           return incoming.copyWith(
             metadata: {...?existing.metadata, ...?incoming.metadata},
           );
@@ -583,26 +581,17 @@ class ConversationState {
     }
   }
 
-  bool _shouldApplyCompactionLifecycle(
-    CanonicalEvent existing,
-    CanonicalEvent incoming,
-  ) {
-    final existingStatus = existing.metadata?['compaction_status']?.toString();
-    final incomingStatus = incoming.metadata?['compaction_status']?.toString();
-    final existingRank = _compactionLifecycleRank(existingStatus);
-    final incomingRank = _compactionLifecycleRank(incomingStatus);
-    if (existingRank == 2 && incomingRank == 2) {
-      return existingStatus == incomingStatus;
+  /// One terminal rule for a merged row, shared with the tool precedence: a
+  /// late running row never revives a terminal, a running row accepts any
+  /// terminal, and a terminal row accepts only an equal-or-higher terminal
+  /// (same-terminal enrichment or a strictly newer outcome), never a
+  /// regression.
+  bool _shouldApplyTerminal(CanonicalEvent existing, CanonicalEvent incoming) {
+    if (incoming.status == EventStatus.running) {
+      return existing.status == EventStatus.running;
     }
-    return incomingRank >= existingRank;
-  }
-
-  int _compactionLifecycleRank(String? status) {
-    return switch (status) {
-      'completed' || 'failed' => 2,
-      'started' => 1,
-      _ => 0,
-    };
+    if (existing.status == EventStatus.running) return true;
+    return terminalStatusRank(incoming.status) >= terminalStatusRank(existing.status);
   }
 
   int _findMatchingOptimisticUserMessage(CanonicalEvent incoming) {
