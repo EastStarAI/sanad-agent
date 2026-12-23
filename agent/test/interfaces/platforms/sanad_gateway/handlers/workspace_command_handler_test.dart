@@ -875,40 +875,99 @@ void main() {
       expect(payload['next_offset'], greaterThan(0));
     });
 
-    test('refuses a managed remote caller without reading', () async {
-      var read = false;
-      final guarded = WorkspaceCommandHandler(
-        runtimeService: runtime,
-        policyStore: policyStore,
-        admission: admission,
-        fileReader: WorkspaceFileContentReader(
-          resolveTrustedRoot: (id) async {
-            read = true;
-            return workspacePath;
-          },
-          sessionWorkspaceId: (id) => readWorkspaceId,
-          acceptedDeviceIds: () => {'device-a'},
-          protectedRoots: () => const [],
-        ),
-      );
-      final event = CanonicalCommandTranslator.translate({
-        'command': CanonicalEventTypes.readWorkspaceFile,
-        'device_id': 'device-a',
-        'payload': {
-          'request_id': 'req-read-managed',
-          'session_id': 'session-a',
-          'workspace_id': readWorkspaceId,
-          'path': 'notes.txt',
-          'managed_remote': true,
-          CommandAuthority.payloadKey: CommandAuthority.owner.value,
-        },
+    group('managed remote (cloud) caller', () {
+      late bool read;
+      late WorkspaceCommandHandler cloudHandler;
+
+      setUp(() {
+        read = false;
+        cloudHandler = WorkspaceCommandHandler(
+          runtimeService: runtime,
+          policyStore: policyStore,
+          admission: admission,
+          fileReader: WorkspaceFileContentReader(
+            resolveTrustedRoot: (id) async {
+              read = true;
+              return workspacePath;
+            },
+            sessionWorkspaceId: (id) => id == 'session-a' ? readWorkspaceId : null,
+            acceptedDeviceIds: () => {'device-a'},
+            protectedRoots: () => const [],
+          ),
+        );
       });
 
-      final envelope = await guarded.buildReadWorkspaceFileEnvelope(event!);
-      expect(envelope['event'], 'error');
-      expect(payloadOf(envelope)['code'], 'caller_not_authorized');
-      expect(payloadOf(envelope).keys.toSet(), {'request_id', 'code', 'message'});
-      expect(read, isFalse);
+      Future<Map<String, dynamic>> cloudRead(
+        Map<String, dynamic> payload, {
+        String envelopeDeviceId = 'device-a',
+      }) async {
+        final event = CanonicalCommandTranslator.translate({
+          'command': CanonicalEventTypes.readWorkspaceFile,
+          'device_id': envelopeDeviceId,
+          'payload': {
+            'request_id': 'req-read-managed',
+            'session_id': 'session-a',
+            'workspace_id': readWorkspaceId,
+            'path': 'notes.txt',
+            'managed_remote': true,
+            CommandAuthority.payloadKey: CommandAuthority.owner.value,
+            ...payload,
+          },
+        });
+        return cloudHandler.buildReadWorkspaceFileEnvelope(event!);
+      }
+
+      test('reads the bound session workspace for the owner', () async {
+        final envelope = await cloudRead({});
+        expect(envelope['event'], CanonicalEventTypes.workspaceFileContent);
+        final page = payloadOf(envelope);
+        expect(page['request_id'], 'req-read-managed');
+        expect(page['content'], contains('hello'));
+        expect(read, isTrue);
+      });
+
+      test('refuses another device', () async {
+        final envelope = await cloudRead({}, envelopeDeviceId: 'device-b');
+        expect(envelope['event'], 'error');
+        expect(payloadOf(envelope)['code'], 'wrong_device');
+        expect(read, isFalse);
+      });
+
+      test('refuses another session workspace', () async {
+        final envelope = await cloudRead({'session_id': 'session-b'});
+        expect(envelope['event'], 'error');
+        expect(payloadOf(envelope)['code'], 'wrong_session');
+        expect(payloadOf(envelope).keys.toSet(), {'request_id', 'code', 'message'});
+        expect(read, isFalse);
+      });
+
+      test('refuses a path outside the registered workspace', () async {
+        final envelope = await cloudRead({'path': '../outside.txt'});
+        expect(envelope['event'], 'error');
+        expect(payloadOf(envelope)['code'], 'outside_workspace');
+        expect(payloadOf(envelope).keys.toSet(), {'request_id', 'code', 'message'});
+      });
+
+      test('refuses a missing correlation', () async {
+        final event = CanonicalCommandTranslator.translate({
+          'command': CanonicalEventTypes.readWorkspaceFile,
+          'device_id': 'device-a',
+          'payload': {
+            'session_id': 'session-a',
+            'workspace_id': readWorkspaceId,
+            'path': 'notes.txt',
+            'managed_remote': true,
+            CommandAuthority.payloadKey: CommandAuthority.owner.value,
+          },
+        });
+        final envelope = await cloudHandler.buildReadWorkspaceFileEnvelope(event!);
+        expect(envelope['event'], 'error');
+        expect(
+          payloadOf(envelope)['code'],
+          WorkspaceCommandErrorCodes.invalidRequest,
+        );
+        expect(read, isFalse);
+      });
     });
 
     test('requires a request id so the reply stays correlated', () async {

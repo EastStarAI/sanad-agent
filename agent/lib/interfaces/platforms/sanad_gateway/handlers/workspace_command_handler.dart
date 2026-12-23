@@ -213,15 +213,11 @@ class WorkspaceCommandHandler {
     CanonicalEvent event,
   ) async {
     final requestId = event.payload['request_id'] as String?;
+    // A managed/remote (cloud) caller passes the same admission as the other
+    // workspace commands; the reader then bounds it by session, workspace and
+    // device, so the owner's phone reads only its bound session's workspace.
     final rejected = _admission.rejectManagedRemote(event, requestId);
     if (rejected != null) return rejected;
-    // The viewer is local: a remote (cloud) caller never reads file content.
-    if (_admission.isManagedRemote(event)) {
-      return _fileReadError(
-        requestId,
-        WorkspaceFileReadErrorCode.callerNotAuthorized.wireValue,
-      );
-    }
     // A correlated reply is what keeps the content private to its requester.
     if (requestId == null || requestId.trim().isEmpty) {
       return _fileReadError(null, WorkspaceCommandErrorCodes.invalidRequest);

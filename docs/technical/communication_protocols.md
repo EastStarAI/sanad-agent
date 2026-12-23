@@ -295,7 +295,9 @@ requires transport-derived device-owner authority, and a Client-created schedule
     `device_id` (accepted only when it is one of the daemon's admitted device ids) and the
     envelope's `session_id`; the model's permission mode is never consulted, and the command
     creates no session, turn or approval. `request_id` is required so the reply stays correlated.
-    A managed or remote (cloud) caller is refused `caller_not_authorized`: the viewer is local.
+    A signed-in owner's cloud Client may read too: the cloud admission the other workspace commands
+    use must pass (device, correlated request id), the session must exist on this Agent and be bound
+    to the registered workspace the request names, and the reader's confinement applies unchanged.
   - Request Payload:
     ```json
     {

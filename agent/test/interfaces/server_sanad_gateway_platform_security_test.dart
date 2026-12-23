@@ -770,16 +770,13 @@ void main() {
     );
 
     test(
-      'refuses a remote read_workspace_file as managed remote without reading',
+      'reads a bound session workspace file for a cloud caller',
       () async {
-        var read = false;
+        await File('${tempDir.path}/notes.txt').writeAsString('hello cloud');
         getIt.registerSingleton<WorkspaceFileContentReader>(
           WorkspaceFileContentReader(
-            resolveTrustedRoot: (id) async {
-              read = true;
-              return tempDir.path;
-            },
-            sessionWorkspaceId: (id) => 'ws-1',
+            resolveTrustedRoot: (id) async => tempDir.path,
+            sessionWorkspaceId: (id) => id == 'sess-123' ? 'ws-1' : null,
             acceptedDeviceIds: () => {'test-device-id'},
             protectedRoots: () => const [],
           ),
@@ -796,13 +793,14 @@ void main() {
           },
         });
 
-        expect(read, isFalse);
         final emitted = socket.emittedEvents.singleWhere(
           (entry) => entry['event'] == 'device_event',
         );
         final data = emitted['data'] as Map<String, dynamic>;
-        expect(data['event'], 'error');
-        expect((data['payload'] as Map)['code'], 'caller_not_authorized');
+        expect(data['event'], CanonicalEventTypes.workspaceFileContent);
+        final payload = data['payload'] as Map;
+        expect(payload['request_id'], 'req-read-remote');
+        expect(payload['content'], 'hello cloud');
       },
     );
 

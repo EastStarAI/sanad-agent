@@ -20,10 +20,12 @@ A read is authorized from the transport identity only - the stamped
 `CommandAuthority`, the envelope's device id and the session named by the
 envelope:
 
-1. the authority must be `owner`; an unverified transport is refused; a
-   managed or remote (cloud) caller is refused `caller_not_authorized`, because
-   the viewer serves the local owner; a missing `request_id` is refused so the
-   reply stays correlated;
+1. the authority must be `owner`; an unverified transport is refused; a missing
+   `request_id` is refused so the reply stays correlated; a managed or remote
+   (cloud) caller must also pass the cloud admission the other workspace
+   commands use (device, correlated request id), then the same checks below;
+   the signed-in owner's phone Client can already run a turn on the session,
+   so this opens no new authority;
 2. the envelope's device id must be present and belong to the daemon's accepted
    device ids (the device is not bound to the connection, so any admitted id of
    this daemon passes), otherwise the read is refused as absent or wrong-device;
@@ -132,7 +134,8 @@ so multiline state crosses page boundaries. The admitted input stays capped at
 
 ## Remaining risk
 
-The reader serves the owner on his own Agent. Its protection is static
+The reader serves the owner on his own Agent, locally or from his signed-in
+cloud Client. Its protection is static
 confinement - workspace-relative path, no symlink or reparse component, special
 files and protected Agent roots refused, canonical containment - plus one
 best-effort change check before a page is returned. There is no
