@@ -17,11 +17,12 @@ import 'package:sanad_client/features/notifications/domain/models/notification_p
 class MobilePushMessage extends Equatable {
   const MobilePushMessage({required this.data});
 
-  /// Reads a message from the flattened provider data map.
+  /// Reads a message from the provider data map.
   ///
-  /// The relay sends the canonical envelope as one JSON string under
-  /// [envelopeKey]. The flat keys are accepted as a fallback so a provider that
-  /// flattens a payload still produces a usable message instead of nothing.
+  /// Per §7.11, the relay sends the canonical envelope as one JSON string under
+  /// [envelopeKey] (plus top-level `session_id` for native foreground checks).
+  /// Messages without [envelopeKey] are ignored rather than reconstructed from
+  /// flat routing keys.
   factory MobilePushMessage.fromData(Map<String, Object?> data) {
     return MobilePushMessage(
       data: <String, String>{
@@ -54,11 +55,20 @@ class MobilePushMessage extends Equatable {
   /// The action the user pressed, when this message reports an interaction.
   static const String actionKey = 'action_id';
 
+  /// Monotonic id assigned by the Android push bridge for FIFO acknowledgement.
+  static const String tapIdKey = 'tap_id';
+
   final Map<String, String> data;
 
   /// The action the user pressed, or `null` for a display message.
   String? get actionId {
     final value = data[actionKey]?.trim();
+    return value == null || value.isEmpty ? null : value;
+  }
+
+  /// The bridge-assigned interaction id used for acknowledgement, or `null`.
+  String? get tapId {
+    final value = data[tapIdKey]?.trim();
     return value == null || value.isEmpty ? null : value;
   }
 
@@ -68,53 +78,22 @@ class MobilePushMessage extends Equatable {
   /// The canonical `event_id` of the notification identity, or `null`.
   String? get eventId {
     final envelope = _envelope;
-    final value = envelope?['event_id'] ?? data['event_id'] ?? data['eventId'];
+    if (envelope == null) return null;
+    final payload = envelope['payload'];
+    final block = payload is Map ? payload['notification'] : null;
+    final value = (block is Map ? block['event_id'] : null) ?? envelope['event_id'];
     final trimmed = value?.toString().trim();
     return trimmed == null || trimmed.isEmpty ? null : trimmed;
   }
 
-  /// The canonical envelope this message represents, rebuilt from the provider
-  /// data. Returns `null` when the message names no kind or no session, which
-  /// the parser would reject anyway.
+  /// The canonical envelope this message represents, or `null` when
+  /// [envelopeKey] is missing or malformed.
   Map<String, dynamic>? get canonicalEvent {
     final envelope = _envelope;
-    if (envelope != null) {
-      final normalized = <String, dynamic>{...envelope};
-      normalized['event'] ??= data['event'] ?? 'notification.dispatch';
-      return normalized;
-    }
-
-    final kind = data['kind'] ?? data['notification_kind'];
-    final sessionId = data['session_id'] ?? data['sessionId'];
-    final eventName = data['event'];
-    if (kind == null || kind.trim().isEmpty) return null;
-    if (sessionId == null || sessionId.trim().isEmpty) return null;
-
-    final requestId = data['request_id'] ?? data['requestId'];
-    final eventKind = kind.trim();
-    return <String, dynamic>{
-      'event': eventName == null || eventName.trim().isEmpty ? 'notification.dispatch' : eventName.trim(),
-      if (data['event_id'] != null) 'event_id': data['event_id'],
-      'session_id': sessionId,
-      if (requestId != null) 'request_id': requestId,
-      if (data['device_id'] != null) 'device_id': data['device_id'],
-      if (data['hardware_id'] != null) 'hardware_id': data['hardware_id'],
-      'payload': <String, dynamic>{
-        'notification': <String, dynamic>{
-          'kind': eventKind,
-          if (data['urgency'] != null) 'urgency': data['urgency'],
-          if (data['title'] != null) 'title': data['title'],
-          if (data['body'] != null) 'body': data['body'],
-          if (data['collapse_key'] != null) 'collapse_key': data['collapse_key'],
-          if (data['expires_at'] != null) 'expires_at': data['expires_at'],
-          if (data['actions'] != null) 'actions': _decodeActions(data['actions']!),
-          'deep_link': <String, dynamic>{
-            'session_id': sessionId.trim(),
-            if (requestId != null) 'request_id': requestId,
-          },
-        },
-      },
-    };
+    if (envelope == null) return null;
+    final normalized = <String, dynamic>{...envelope};
+    normalized['event'] ??= data['event'] ?? 'notification.dispatch';
+    return normalized;
   }
 
   /// The parsed notification, or `null` when this message is not one this
@@ -135,19 +114,6 @@ class MobilePushMessage extends Equatable {
       final decoded = jsonDecode(raw);
       if (decoded is! Map) return null;
       return Map<String, dynamic>.from(decoded);
-    } on FormatException {
-      return null;
-    }
-  }
-
-  /// Accepts the action set as a JSON array of ids or of `{id, label}` objects,
-  /// matching the payload contract the socket path already parses.
-  static Object? _decodeActions(String raw) {
-    final trimmed = raw.trim();
-    if (!trimmed.startsWith('[')) return raw.split(',').map((value) => value.trim()).toList(growable: false);
-    try {
-      final decoded = jsonDecode(trimmed);
-      return decoded is List ? decoded : null;
     } on FormatException {
       return null;
     }

@@ -71,6 +71,19 @@ class MockWebSocket implements WebSocket {
     return completer.future.timeout(timeout);
   }
 
+  /// Waits until at least [count] messages were sent instead of racing a
+  /// fixed delay on a slow machine; the bound only turns a hung run into an
+  /// actionable failure and reads no message.
+  Future<void> waitForSentMessages([int count = 1]) async {
+    final deadline = DateTime.now().add(const Duration(seconds: 5));
+    while (sentMessages.length < count) {
+      if (DateTime.now().isAfter(deadline)) {
+        fail('Expected $count sent message(s), got ${sentMessages.length}.');
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 1));
+    }
+  }
+
   @override
   Future close([int? code, String? reason]) async {
     simulateClose(code, reason);
@@ -339,7 +352,7 @@ void main() {
       ]);
 
       // Wait for think command to be sent over mock socket
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await mockSocket.waitForSentMessages();
       expect(mockSocket.sentMessages.length, 1);
       final sentEnvelope =
           jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
@@ -413,7 +426,7 @@ void main() {
         'medium',
       ]);
 
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await mockSocket.waitForSentMessages();
       final sentEnvelope =
           jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
       final payload = sentEnvelope['payload'] as Map<String, dynamic>;
@@ -444,7 +457,7 @@ void main() {
 
       final runFuture = _runTargeted(runner, ['-p', 'List active tasks']);
 
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await mockSocket.waitForSentMessages();
       expect(mockSocket.sentMessages.length, 1);
       final sentEnvelope =
           jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
@@ -484,7 +497,7 @@ void main() {
         'custom-sess-777',
       ]);
 
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await mockSocket.waitForSentMessages();
       final sentEnvelope =
           jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
       final payload = sentEnvelope['payload'] as Map<String, dynamic>;
@@ -544,7 +557,7 @@ void main() {
         outDir.path,
       ]);
 
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await mockSocket.waitForSentMessages();
       final sentEnvelope =
           jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
       final payload = sentEnvelope['payload'] as Map<String, dynamic>;
@@ -585,7 +598,7 @@ void main() {
         'override-model',
       ]);
 
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await mockSocket.waitForSentMessages(2);
       final overrideEnvelope =
           jsonDecode(mockSocket.sentMessages[1]) as Map<String, dynamic>;
       final overridePayload =
@@ -714,7 +727,7 @@ void main() {
           'Find root cause of these errors:',
         ]);
 
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await mockSocket.waitForSentMessages();
         final sentEnvelope =
             jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
         final payload = sentEnvelope['payload'] as Map<String, dynamic>;
@@ -762,7 +775,7 @@ void main() {
           'Loop safe turn',
         ]);
 
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await mockSocket.waitForSentMessages();
         final sentEnvelope =
             jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
         final payload = sentEnvelope['payload'] as Map<String, dynamic>;
@@ -801,7 +814,7 @@ void main() {
 
         final runFuture = _runTargeted(runner, ['run']);
 
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await mockSocket.waitForSentMessages();
         final sentEnvelope =
             jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
         final payload = sentEnvelope['payload'] as Map<String, dynamic>;
@@ -866,7 +879,7 @@ void main() {
           '--quiet',
         ]);
 
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await mockSocket.waitForSentMessages();
         final sentEnvelope =
             jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
         final sessionId = sentEnvelope['payload']['session_id'] as String;
@@ -955,7 +968,7 @@ void main() {
           'gpt-4o',
         ]);
 
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await mockSocket.waitForSentMessages();
         final sentEnvelope =
             jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
         final sessionId = sentEnvelope['payload']['session_id'] as String;
@@ -1685,7 +1698,7 @@ void main() {
           'Continue after provider recovery',
         ]).whenComplete(() => completed = true);
 
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await mockSocket.waitForSentMessages();
         final sentEnvelope =
             jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
         final sessionId = sentEnvelope['payload']['session_id'] as String;
@@ -1756,7 +1769,7 @@ void main() {
           '300',
           'Blocked provider turn',
         ]);
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await mockSocket.waitForSentMessages();
         final sentEnvelope =
             jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
         final sessionId = sentEnvelope['payload']['session_id'] as String;
@@ -1817,7 +1830,7 @@ void main() {
           '300',
           'Rejected provider turn',
         ]);
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await mockSocket.waitForSentMessages();
         final sentEnvelope =
             jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
         final sessionId = sentEnvelope['payload']['session_id'] as String;
@@ -1874,7 +1887,8 @@ void main() {
             '300',
             'Refused provider turn',
           ]);
-          await Future<void>.delayed(const Duration(milliseconds: 50));
+          final sentBefore = mockSocket.sentMessages.length;
+          await mockSocket.waitForSentMessages(sentBefore + 1);
           final sentEnvelope =
               jsonDecode(mockSocket.sentMessages.last) as Map<String, dynamic>;
           final sessionId = sentEnvelope['payload']['session_id'] as String;
@@ -1958,7 +1972,7 @@ void main() {
           '300',
           'Fail the provider turn',
         ]);
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await mockSocket.waitForSentMessages();
         final sentEnvelope =
             jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
         final sessionId = sentEnvelope['payload']['session_id'] as String;
@@ -2027,7 +2041,7 @@ void main() {
       );
 
       final runFuture = _runTargeted(runner, ['run', 'Blocked provider turn']);
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await mockSocket.waitForSentMessages();
       final sentEnvelope =
           jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
       final sessionId = sentEnvelope['payload']['session_id'] as String;
@@ -2063,7 +2077,7 @@ void main() {
 
       final runFuture = _runTargeted(runner, ['run', 'Query failed model']);
 
-      await Future<void>.delayed(const Duration(milliseconds: 50));
+      await mockSocket.waitForSentMessages();
       final sentEnvelope =
           jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
       final sessionId = sentEnvelope['payload']['session_id'] as String;
@@ -2107,7 +2121,7 @@ void main() {
           '--json',
         ]);
 
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await mockSocket.waitForSentMessages();
         final sentEnvelope =
             jsonDecode(mockSocket.sentMessages.single) as Map<String, dynamic>;
         final sessionId = sentEnvelope['payload']['session_id'] as String;
@@ -2153,7 +2167,7 @@ void main() {
           'Will disconnect mid-flight',
         ]);
 
-        await Future<void>.delayed(const Duration(milliseconds: 50));
+        await mockSocket.waitForSentMessages();
         // Simulate socket closure
         mockSocket.simulateClose();
 
