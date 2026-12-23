@@ -246,6 +246,7 @@ class DirectExecutionBackend implements ExecutionBackend {
           output: cancellation.message,
           cleanup: cleanup,
           terminalReason: cancellation.reason,
+          errorCode: _cancellationErrorCode(scope.reason),
         );
       }
       await shell.startGate?.writeAsString('owned');
@@ -338,6 +339,7 @@ class DirectExecutionBackend implements ExecutionBackend {
             output: _appendTerminalMessage(partialOutput, cancellation.message),
             cleanup: cleanup,
             terminalReason: cancellation.reason,
+            errorCode: _cancellationErrorCode(scope?.reason),
           );
       }
     } catch (e) {
@@ -378,6 +380,14 @@ class DirectExecutionBackend implements ExecutionBackend {
 
   String _appendTerminalMessage(String output, String message) =>
       output.trim().isEmpty ? message : '${output.trimRight()}\n$message';
+
+  /// The typed failure for a scope-cancelled command: the task deadline is a
+  /// timeout, every other cancellation keeps the generic execution failure.
+  static ToolResultErrorCode? _cancellationErrorCode(
+    RunCancellationReason? reason,
+  ) => reason == RunCancellationReason.timeout
+      ? ToolResultErrorCode.timedOut
+      : null;
 
   ({String reason, String message}) _cancellationResult(
     RunCancellationReason? reason,

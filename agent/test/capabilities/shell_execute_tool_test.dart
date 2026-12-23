@@ -6,6 +6,7 @@ import 'package:sanad_agent/capabilities/permissions/permission_manager.dart';
 import 'package:sanad_agent/capabilities/tools/base_tool.dart';
 import 'package:sanad_agent/capabilities/tools/system/shell_execute_tool.dart';
 import 'package:sanad_agent/core/models/tool_execution_result.dart';
+import 'package:sanad_agent/engine/runtime/run_cancellation_scope.dart';
 import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/runtime/platform_runtime_bridge.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
@@ -305,6 +306,33 @@ void main() {
       expect(result['isError'], isTrue);
       expect(result['output']?.toString(), contains('Command timed out'));
     });
+
+    test(
+      'a task-scope timeout ends the command with timedOut',
+      () async {
+        final tool = ShellExecuteTool(workspacePath: workspaceDir.path);
+        final scope = RunCancellationScope(
+          sessionId: 'thread-scope-timeout',
+          runId: 'run-scope-timeout',
+          workItemId: null,
+          generation: 1,
+        );
+        final context = ToolContext(
+          sessionId: 'thread-scope-timeout',
+          cancellationScope: scope,
+        );
+        final running = tool.executeResult({
+          'command': _longRunningCommand,
+        }, context: context);
+        await Future<void>.delayed(const Duration(milliseconds: 150));
+        await scope.cancel(reason: RunCancellationReason.timeout);
+
+        final typedResult = await running.timeout(const Duration(seconds: 5));
+        expect(typedResult.isError, isTrue);
+        expect(typedResult.errorCode, ToolResultErrorCode.timedOut);
+        expect(typedResult.displayText, contains('Command timed out'));
+      },
+    );
 
     test('timeout preserves output produced before termination', () async {
       final tool = ShellExecuteTool(workspacePath: workspaceDir.path);
