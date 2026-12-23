@@ -76,20 +76,30 @@ the section, without a later refresh and without a new event, request, or state.
       and the open-conversation gate that must stay.
 
 ### G1 - Red test
-- [ ] One red test proves that a `background_result` for a session that is not
+- [x] One red test proves that a `background_result` for a session that is not
       open bumps its row timestamp and moves it to the top of its sidebar
-      section.
+      section. Evidence: `session_cubit_test.dart` "a background result bumps
+      its closed conversation in the sidebar" failed before the fix
+      (`Expected: 'session-older' Actual: 'session-newer'`) and passes after.
 
 ### G2 - Implementation
-- [ ] `SessionCubit` routes `background_result` through the existing
-      `applyUserMessageAccepted` bump with `liveUserMessage: false`.
-- [ ] `ConversationEventHandler` is unchanged (open conversation identical, no
+- [x] `SessionCubit` routes `background_result` through the existing
+      `applyUserMessageAccepted` bump with `liveUserMessage: false` (three
+      changed lines in `_handleGlobalSessionEvent`).
+- [x] `ConversationEventHandler` is unchanged (open conversation identical, no
       duplicate row).
 
 ### G3 - Verification
-- [ ] The red test is green; the focused session/sidebar suites stay green.
-- [ ] `fvm flutter analyze` is clean in `client/`.
-- [ ] `client/test/guards` passes with durations.
+- [x] The red test is green; the focused session/sidebar suites stay green:
+      `session_cubit_test` 68 passed (6.7s), `session_section_cache_test` 10
+      passed (9.1s), `session_sidebar_cubit_pagination_ordering_test` 12 passed
+      (4.9s), `device_workspace_sidebar_pagination_ordering_test` 3 passed
+      (8.4s); durations are Flutter's reported test time after the queue wait.
+- [x] `fvm flutter analyze` is clean in `client/` (10.2s).
+- [x] `client/test/guards` run with durations (15.2s after a 43s queue wait):
+      31 passed, 1 failed - the pre-existing file-size ratchet on
+      `device_conversation_store.dart` (1004 lines, untouched by this task;
+      983 on `main`, grown by plan-branch commit `e932b9000`).
 
 ### G4 - Delivery
 - [ ] Latest `plan/252-background-tools` merged in and checks re-run.
