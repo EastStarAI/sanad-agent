@@ -91,6 +91,8 @@ without reprocessing, and explicit about everything that is not simple text.
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | gemini-helium-high (terminal) | 6.5 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-724-file-viewer] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 6.8 | 2.0 | provider limit or slowness, unclassified | cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 1m; unclassified 1m |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 300m vs 18.9m wall; lines 340 vs 1623; weight 5 vs -; review rounds 1
