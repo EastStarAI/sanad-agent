@@ -13,9 +13,12 @@ const CLOCK_ENV = 'SANAD_SUPERVISOR_TEST_CLOCK_FILE';
 const BASE_NOW_MS = Date.parse('2026-12-23T10:00:00.000Z');
 
 const {
-  claimDueReminders,
+  dueReminders,
+  listReminders,
+  markRemindersDelivered,
   parseReminderTime,
   remindersPath,
+  setReminder,
 } = await import(join(SKILL, 'scripts', 'supervisor-reminders.mjs'));
 
 function createFixture(name) {
@@ -243,7 +246,7 @@ test('reminder survives restart and new run and delivers late after downtime wit
   }
 });
 
-test('two concurrent watches deliver each due reminder strictly once', async () => {
+test('two concurrent watches lose no due reminder (repeats allowed)', async () => {
   const fx = createFixture('delegate-reminders-race-');
   try {
     const runA = writeRun(fx.root, 'run-a');
@@ -267,8 +270,9 @@ test('two concurrent watches deliver each due reminder strictly once', async () 
       ...parseJsonLines(resA.stdout),
       ...parseJsonLines(resB.stdout),
     ].filter((e) => e.kind === 'reminder_due');
-    assert.equal(all.length, 5);
-    assert.deepEqual(all.map((e) => e.card).sort((a, b) => a - b), [501, 502, 503, 504, 505]);
+    const cards = [...new Set(all.map((e) => e.card))].sort((a, b) => a - b);
+    assert.deepEqual(cards, [501, 502, 503, 504, 505]);
+    assert.deepEqual(JSON.parse(runSupervisor(['reminders', '--json'], fx.env).stdout), []);
   } finally {
     fx.cleanup();
   }
@@ -368,14 +372,114 @@ test('cancel prevents delivery and refuses unknown or already settled ids', () =
   }
 });
 
-test('claimDueReminders marks delivered atomically and leaves no file when store is absent', () => {
+test('dueReminders is read-only and markRemindersDelivered marks only specified pending ids', () => {
   const fx = createFixture('delegate-reminders-store-');
   try {
     const store = join(fx.config, 'delegate-task-supervisor', 'reminders.json');
     assert.equal(existsSync(store), false);
-    assert.deepEqual(claimDueReminders({ nowMs: BASE_NOW_MS, path: store }), []);
+    assert.deepEqual(dueReminders({ nowMs: BASE_NOW_MS, path: store }), []);
     assert.equal(existsSync(store), false);
     assert.equal(remindersPath({ configDir: fx.config }), store);
+
+    const first = setReminder({ card: 601, at: '1m', text: 'first due', nowMs: BASE_NOW_MS, path: store });
+    const second = setReminder({ card: 602, at: '1m', text: 'second due', nowMs: BASE_NOW_MS, path: store });
+    const dueAt = BASE_NOW_MS + 2 * 60_000;
+
+    // Lookup never mutates: repeating it returns both reminders again.
+    assert.deepEqual(dueReminders({ nowMs: dueAt, path: store }).map((r) => r.id), [first.id, second.id]);
+    assert.deepEqual(listReminders({ path: store }).map((r) => r.id), [first.id, second.id]);
+
+    // Marking only the first leaves the second pending.
+    const marked = markRemindersDelivered({ ids: [first.id], nowMs: dueAt, path: store });
+    assert.deepEqual(marked.map((r) => r.id), [first.id]);
+    assert.deepEqual(dueReminders({ nowMs: dueAt, path: store }).map((r) => r.id), [second.id]);
+    assert.deepEqual(listReminders({ path: store }).map((r) => r.id), [second.id]);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('flush failure before marking keeps due reminder pending and replays once on next watch', async () => {
+  const fx = createFixture('delegate-reminders-flush-fail-');
+  try {
+    const runDir = writeRun(fx.root, 'run');
+    const created = JSON.parse(runSupervisor(['remind', '--card', '610', '--at', '1m', '--text', 'survive flush error', '--json'], fx.env).stdout);
+    fx.advance(2 * 60_000);
+
+    const watchModule = join(SKILL, 'scripts', 'supervisor-watch.mjs');
+    const script = [
+      `import { watchCommand } from ${JSON.stringify(`file://${watchModule}`)};`,
+      `process.stdout.write = (_chunk, _enc, cb) => {`,
+      `  const done = typeof _enc === 'function' ? _enc : cb;`,
+      `  if (done) process.nextTick(() => done(new Error('simulated flush failure')));`,
+      `  return false;`,
+      `};`,
+      `await watchCommand({ runs: [${JSON.stringify(runDir)}], run: ${JSON.stringify(runDir)}, cursor: ${JSON.stringify(join(fx.root, 'cursor-fail.json'))}, once: true, 'timeout-sec': '2', json: true });`,
+    ].join('\n');
+    const failed = await new Promise((resolvePromise, rejectPromise) => {
+      const child = spawn(process.execPath, ['--input-type=module', '-e', script], {
+        env: fx.env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let stderr = '';
+      child.stderr.setEncoding('utf8');
+      child.stderr.on('data', (chunk) => { stderr += chunk; });
+      child.on('error', rejectPromise);
+      child.on('close', (status) => resolvePromise({ status, stderr }));
+    });
+    assert.equal(failed.status, 0, failed.stderr);
+
+    // Must still be pending because stdout never flushed.
+    const stillPending = JSON.parse(runSupervisor(['reminders', '--json'], fx.env).stdout);
+    assert.deepEqual(stillPending.map((r) => r.id), [created.id]);
+
+    // Next normal watch delivers it once and marks it delivered.
+    const replayed = runSupervisor([
+      'watch', '--run', runDir, '--cursor', join(fx.root, 'cursor-ok.json'),
+      '--once', '--json', '--timeout-sec', '2',
+    ], fx.env);
+    const entries = parseJsonLines(replayed.stdout).filter((e) => e.kind === 'reminder_due');
+    assert.equal(entries.length, 1);
+    assert.equal(entries[0].reminderId, created.id);
+    assert.deepEqual(JSON.parse(runSupervisor(['reminders', '--json'], fx.env).stdout), []);
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('damaged reminders.json reports one clean line per watch without stopping other events or modifying file', async () => {
+  const fx = createFixture('delegate-reminders-corrupt-');
+  try {
+    const runDir = writeRun(fx.root, 'run');
+    const store = remindersPath({ configDir: fx.config });
+    mkdirSync(dirname(store), { recursive: true });
+    const raw = '{not json';
+    writeFileSync(store, raw, 'utf8');
+
+    const watchPromise = spawnSupervisor([
+      'watch', '--run', runDir, '--cursor', join(fx.root, 'cursor.json'),
+      '--once', '--json', '--timeout-sec', '4',
+    ], fx.env);
+
+    // Let multiple 500ms liveness ticks pass before sending a normal local event.
+    await new Promise((r) => setTimeout(r, 1_200));
+    appendFileSync(join(runDir, 'events.jsonl'), `${JSON.stringify({
+      seq: 1,
+      at: new Date(BASE_NOW_MS).toISOString(),
+      kind: 'task_transition',
+      taskId: 'task-a',
+      from: 'running',
+      to: 'completed',
+    })}\n`, 'utf8');
+
+    const result = await watchPromise;
+    assert.equal(result.status, 0, result.stderr);
+    const entries = parseJsonLines(result.stdout);
+    assert.ok(entries.some((e) => e.taskId === 'task-a' && e.to === 'completed'), 'local event still arrives');
+    const errorLines = result.stderr.split(/\r?\n/).filter((line) => line.trim());
+    assert.equal(errorLines.length, 1, `expected one error line, got: ${result.stderr}`);
+    assert.match(errorLines[0], /^supervisor: cannot read reminders store /);
+    assert.equal(readFileSync(store, 'utf8'), raw);
   } finally {
     fx.cleanup();
   }
@@ -398,9 +502,8 @@ test('due reminder keeps level-3 external events batched when seats are busy', (
     const reminderIndex = entries.findIndex((e) => e.kind === 'reminder_due');
     const ext3Index = entries.findIndex((e) => e.kind === 'external_event' && e.level === 3);
     assert.ok(reminderIndex >= 0, 'due reminder emitted');
-    if (ext3Index >= 0) {
-      assert.ok(reminderIndex < ext3Index, 'due reminder prints before level-3 external events');
-    }
+    assert.ok(ext3Index >= 0, 'level-3 external event emitted');
+    assert.ok(reminderIndex < ext3Index, 'due reminder prints before level-3 external events');
   } finally {
     fx.cleanup();
   }
