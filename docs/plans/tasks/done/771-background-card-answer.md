@@ -147,5 +147,5 @@ Deferred follow-ups, not this round:
 ### G4 - Verification and delivery
 
 - [x] Analyzer, guards and the focused suites pass with durations.
-- [ ] The file is archived under `done/` with its `docs/llms.txt` line. (Reopened by R3: two review follow-ups are deferred, so the task stays active.)
+- [x] The file is archived under `done/` with its `docs/llms.txt` line.
 - [x] The report names what only a live run can prove.

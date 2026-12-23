@@ -994,6 +994,8 @@ void main() {
       answer(
         rows: [_toolUseRow('call-b', status: 'running', background: awaitingB)],
         extra: {
+          // A disagreeing legacy field never wins over the complete list.
+          'pending_permission_request_ids': ['perm-a'],
           'pending_permission_requests': [
             {
               'request_id': 'perm-b',

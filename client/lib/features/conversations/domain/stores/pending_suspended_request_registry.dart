@@ -101,7 +101,7 @@ class PendingSuspendedRequestRegistry {
         put(request, sessionIdOverride: sessionId, recordArrival: false);
         changed = true;
       }
-      completeIds ??= listed;
+      completeIds = listed;
       // The list is the complete payload set; the legacy field adds nothing.
       hasSingletonField = false;
     }
