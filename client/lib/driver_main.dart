@@ -1,5 +1,6 @@
 // ignore: depend_on_referenced_packages
 import 'package:flutter_driver/driver_extension.dart';
+import 'package:flutter/widgets.dart';
 import 'package:sanad_client/main.dart' as app;
 
 import 'dart:developer' as developer;
@@ -51,7 +52,23 @@ void registerAuthUrlExtension() {
   });
 }
 
+/// Keeps the driver scheduling frames while macOS reports its window hidden.
+///
+/// A covered window, another Space, or another app in front makes the engine
+/// send [AppLifecycleState.hidden], and [SchedulerBinding] then disables frame
+/// scheduling. A disabled scheduler never completes
+/// [SchedulerBinding.endOfFrame], which hangs every UI action that settles a
+/// frame. The application still observes the real lifecycle state, so presence
+/// and notification behavior stay exactly what the system reports; only frame
+/// scheduling ignores it.
+class DriverWidgetsBinding extends WidgetsFlutterBinding {
+  @override
+  bool get framesEnabled => true;
+}
+
 void main() {
+  DriverWidgetsBinding();
+
   // Enable integration testing with the Flutter Driver extension.
   enableFlutterDriverExtension(enableTextEntryEmulation: false);
 

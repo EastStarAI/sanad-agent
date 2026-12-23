@@ -56,9 +56,9 @@ background driver run gives the front back to the application that had it.
   only.
 
 ### G2 — Driver keeps drawing while covered
-- [ ] Install a driver-only binding in `client/lib/driver_main.dart` whose
+- [x] Install a driver-only binding in `client/lib/driver_main.dart` whose
   `framesEnabled` stays true while the reported lifecycle is unchanged.
-- [ ] Extend the client driver test that guards `driver_main.dart` wiring.
+- [x] Extend the client driver test that guards `driver_main.dart` wiring.
 
 ### G3 — Background driver run restores the front once
 - [ ] Add AppKit-pid helpers (read frontmost, activate one pid) to

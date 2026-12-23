@@ -3480,6 +3480,26 @@ void main() {
       },
     );
 
+    test('driver_main keeps scheduling frames while the window is hidden', () {
+      final driverSource = File('lib/driver_main.dart').readAsStringSync();
+      final bindingIndex = driverSource.indexOf('DriverWidgetsBinding()');
+      expect(bindingIndex, isNonNegative);
+      expect(
+        bindingIndex,
+        lessThan(driverSource.indexOf('app.main()')),
+        reason: 'the driver binding must own the binding before the app starts',
+      );
+      expect(
+        driverSource,
+        contains('class DriverWidgetsBinding extends WidgetsFlutterBinding'),
+      );
+      expect(
+        driverSource,
+        contains('bool get framesEnabled => true'),
+        reason: 'a hidden window must not disable frame scheduling',
+      );
+    });
+
     test('batch step accepts documented aliases', () {
       final step = BatchStep.fromJson(const {
         'action': 'scroll',
