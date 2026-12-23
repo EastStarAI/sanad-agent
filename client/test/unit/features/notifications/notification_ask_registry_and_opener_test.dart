@@ -119,6 +119,48 @@ void main() {
 
       expect(registry.size, 0);
     });
+
+    test('tracks replay-proven resolutions even without a prior request and ignores unproven asks', () {
+      final registry = NotificationAskRegistry();
+
+      // Absent from memory alone is never proof of resolution.
+      expect(registry.isProvenResolved(sessionId: 's1', requestId: 'r1'), isFalse);
+
+      // Replaying tool_permission_resolved proves r1 ended even if request was never seen in memory.
+      registry.observe(_request(sessionId: 's1', requestId: 'r1', eventType: 'tool_permission_resolved'));
+      expect(registry.isProvenResolved(sessionId: 's1', requestId: 'r1'), isTrue);
+      expect(registry.isProvenResolved(sessionId: 's1', requestId: 'r2'), isFalse);
+      expect(registry.isProvenResolved(sessionId: 's1'), isFalse);
+
+      // Terminal stopped proves the session's asks ended.
+      registry.observe(_request(sessionId: 's2', requestId: 'r9', eventType: 'stopped'));
+      expect(registry.isProvenResolved(sessionId: 's2', requestId: 'r9'), isTrue);
+      expect(registry.isProvenResolved(sessionId: 's2'), isTrue);
+
+      // Clear on logout removes every proof.
+      registry.clear();
+      expect(registry.isProvenResolved(sessionId: 's1', requestId: 'r1'), isFalse);
+      expect(registry.isProvenResolved(sessionId: 's2', requestId: 'r9'), isFalse);
+    });
+
+    test('keeps two Agents with the same session id isolated', () {
+      final registry = NotificationAskRegistry();
+
+      registry.observe(<String, dynamic>{..._request(sessionId: 's1', requestId: 'r-a'), 'device_id': 'dev-a'});
+      registry.observe(<String, dynamic>{..._request(sessionId: 's1', requestId: 'r-b'), 'device_id': 'dev-b'});
+
+      expect(registry.pendingFor('s1', deviceId: 'dev-a')?.requestId, 'r-a');
+      expect(registry.pendingFor('s1', deviceId: 'dev-b')?.requestId, 'r-b');
+
+      registry.observe(<String, dynamic>{
+        ..._request(sessionId: 's1', requestId: 'r-a', eventType: 'tool_permission_resolved'),
+        'device_id': 'dev-a',
+      });
+
+      expect(registry.isProvenResolved(sessionId: 's1', deviceId: 'dev-a', requestId: 'r-a'), isTrue);
+      expect(registry.isProvenResolved(sessionId: 's1', deviceId: 'dev-b', requestId: 'r-a'), isFalse);
+      expect(registry.pendingFor('s1', deviceId: 'dev-b')?.requestId, 'r-b');
+    });
   });
 
   group('NotificationPresenceStore', () {

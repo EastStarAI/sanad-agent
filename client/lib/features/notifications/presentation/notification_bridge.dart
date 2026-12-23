@@ -47,6 +47,7 @@ import 'package:sanad_client/infrastructure/platform/desktop_lifecycle_manager.d
 import 'package:sanad_client/infrastructure/socket/sanad_socket_service.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 import 'package:sanad_client/utils/app_platform.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Mounts the notification pipeline for the running app.
 ///
@@ -77,6 +78,8 @@ class NotificationBridge extends StatefulWidget {
 
 class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBindingObserver {
   static final Logger _logger = Logger('notifications.bridge');
+
+  static const String _seenAskEventIdsKey = 'notifications_seen_ask_event_ids';
 
   late final NotificationPresenceStore _presence;
   late final NotificationPlatformAdapter _adapter;
@@ -143,6 +146,9 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     }
 
     final settings = context.read<NotificationSettingsCubit>();
+    final mobileTransport = getIt.isRegistered<MobilePushTransport>() ? getIt<MobilePushTransport>() : null;
+    final isMobilePush = mobileTransport != null && mobileTransport.isSupported;
+    final prefs = isMobilePush && getIt.isRegistered<SharedPreferences>() ? getIt<SharedPreferences>() : null;
     _service = NotificationService(
       adapter: _adapter,
       // A browser push wake-up is one more copy of the same canonical event, so
@@ -159,6 +165,12 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       readKindLabels: _resolveKindLabels,
       askRegistry: _askRegistry,
       actionRouter: _actionRouter,
+      readDeliveredAsks: isMobilePush ? mobileTransport.deliveredAsks : null,
+      onWithdrawAsk: isMobilePush ? _withdrawMobileAsk : null,
+      initialSeenAskEventIds: prefs?.getStringList(_seenAskEventIdsKey)?.toSet() ?? const <String>{},
+      onSeenAskEventIdsChanged: prefs == null
+          ? null
+          : (ids) => unawaited(prefs.setStringList(_seenAskEventIdsKey, ids.toList(growable: false))),
     );
     // Settings owns the button; the pipeline owns the action. Attaching the
     // probe here keeps one path to the platform and lets the test result honour
@@ -242,10 +254,51 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       readSessionKey: _readSessionKey,
       openPushSession: _openPushSession,
       awaitReady: _awaitAuthoritativeState,
+      isAskResolvedByReplay: (ask) => _askRegistry.isProvenResolved(
+        sessionId: ask.sessionId,
+        deviceId: ask.deviceId,
+        requestId: ask.requestId,
+      ),
     );
-    unawaited(_mobilePushService!.start());
+    unawaited(_startAndReconcileMobilePush());
     _listenToAccountSession();
     _publishVisibleSession(_presence.presence);
+  }
+
+  Future<void> _startAndReconcileMobilePush() async {
+    final pushService = _mobilePushService;
+    if (pushService == null) return;
+    await pushService.start();
+    if (!mounted) return;
+    await pushService.reconcileDeliveredAsks();
+  }
+
+  Future<void> _withdrawMobileAsk(
+    String sessionId, {
+    String? kind,
+    String? eventId,
+    String? requestId,
+    String? deviceId,
+  }) async {
+    if (AppPlatform.isIOS && _adapter is NativeAskCopyPresenter) {
+      await (_adapter as NativeAskCopyPresenter).removeAskCopies(
+        NotificationAskCopyIdentity(
+          sessionId: sessionId,
+          kind: kind ?? '',
+          eventId: eventId ?? '',
+          requestId: requestId ?? '',
+          deviceId: deviceId ?? '',
+        ),
+      );
+      return;
+    }
+    await _mobilePushService?.removeMatchingDeliveredAsks(
+      sessionId: sessionId,
+      kind: kind,
+      eventId: eventId,
+      requestId: requestId,
+      deviceId: deviceId,
+    );
   }
 
   /// Registers the device token while an account session exists, and withdraws
@@ -303,7 +356,6 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       appInForeground: presence.windowVisible,
     );
     unawaited(transport.reportVisibleSession(sessionId));
-    unawaited(_mobilePushService?.removeDeliveredAsksForVisibleConversation());
   }
 
   bool _isAuthPending() {
@@ -363,8 +415,8 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     await settings.refreshPermission();
     if (!mounted) return;
     await _promptMobilePermissionIfEligible(settings, isForeground: true);
-    // A conversation already open when the app resumes is visible again.
-    await _mobilePushService?.removeDeliveredAsksForVisibleConversation();
+    // Remove only asks whose own authoritative replay proved resolution.
+    await _mobilePushService?.reconcileDeliveredAsks();
   }
 
   Future<void> _promptMobilePermissionIfEligible(
@@ -471,6 +523,10 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
   void _observeAuth(AuthState state) {
     if (state is AuthAuthenticated) {
       if (!_authenticated || _lastAuthUserId != state.userId) {
+        if (_lastAuthUserId != null && _lastAuthUserId != state.userId) {
+          _askRegistry.clear();
+          _service?.clearSeenAskEventIds();
+        }
         _authGeneration++;
       }
       _lastAuthUserId = state.userId;
@@ -487,6 +543,8 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     _authenticated = false;
     _authGeneration++;
     _lastAuthUserId = null;
+    _askRegistry.clear();
+    _service?.clearSeenAskEventIds();
     final accessToken = _lastAccessToken;
     _lastAccessToken = null;
     unawaited(_webPush?.revokeForLogout(accessToken: accessToken));

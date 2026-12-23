@@ -47,7 +47,7 @@ import 'package:url_launcher/url_launcher.dart';
 ///   includes a notification that arrives while the app is terminated, so the
 ///   categories are registered here with the same action set the payload
 ///   contract defines.
-class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
+class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter, NativeAskCopyPresenter {
   FlutterLocalNotificationsAdapter({
     FlutterLocalNotificationsPlugin? plugin,
     TargetPlatform? platform,
@@ -80,6 +80,9 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
 
   /// The runner's channel; accessibility already answers on it.
   static const MethodChannel _permissionsChannel = MethodChannel('com.eaststarai.sanad/permissions');
+
+  /// The iOS push bridge channel owning the shared relay notification identity.
+  static const MethodChannel _pushMethodsChannel = MethodChannel('com.eaststarai.sanad/mobilePush');
 
   NotificationPlatformResponseCallback? _onResponse;
   String? _lastFailure;
@@ -442,6 +445,56 @@ class FlutterLocalNotificationsAdapter implements NotificationPlatformAdapter {
     } catch (error) {
       _lastFailure = error.toString();
       return NotificationPermissionStatus.unavailable;
+    }
+  }
+
+  @override
+  Future<NotificationAskCopyOutcome?> presentAskCopy(
+    NotificationPresentationRequest request,
+  ) async {
+    final identifier = request.iosIdentifier;
+    final envelope = request.iosEnvelope;
+    if (!_isIOS || identifier == null || envelope == null) return null;
+    try {
+      final answer = await _pushMethodsChannel.invokeMethod<String>(
+        'postAskCopy',
+        <String, Object?>{
+          'identifier': identifier,
+          'title': request.title,
+          'body': request.body,
+          'category': request.iosCategoryId,
+          'thread': request.threadId,
+          'sound': request.urgency.isInterruptive,
+          'envelope': envelope,
+        },
+      );
+      return switch (answer) {
+        'posted' => NotificationAskCopyOutcome.posted,
+        'cancelled' => NotificationAskCopyOutcome.cancelled,
+        'superseded' => NotificationAskCopyOutcome.superseded,
+        _ => NotificationAskCopyOutcome.failed,
+      };
+    } catch (error) {
+      _lastFailure = error.toString();
+      _logger.fine('native ask copy failed: $error');
+      return NotificationAskCopyOutcome.failed;
+    }
+  }
+
+  @override
+  Future<void> removeAskCopies(NotificationAskCopyIdentity identity) async {
+    if (!_isIOS) return;
+    try {
+      await _pushMethodsChannel.invokeMethod<void>('removeAskCopies', <String, Object?>{
+        'session_id': identity.sessionId,
+        'kind': identity.kind,
+        'event_id': identity.eventId,
+        'request_id': identity.requestId,
+        'device_id': identity.deviceId,
+      });
+    } catch (error) {
+      _lastFailure = error.toString();
+      _logger.fine('could not remove native ask copies: $error');
     }
   }
 

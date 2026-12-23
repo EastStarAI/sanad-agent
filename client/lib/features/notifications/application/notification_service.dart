@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 
 import 'package:logging/logging.dart';
@@ -59,6 +60,17 @@ class NotificationService {
     NotificationAskRegistry? askRegistry,
     NotificationQuietWindow? quietWindow,
     EventDeduplicator? deduplicator,
+    Future<List<DeliveredPushAsk>> Function()? readDeliveredAsks,
+    Duration deliveredReadTimeout = const Duration(milliseconds: 400),
+    Future<void> Function(
+      String sessionId, {
+      String? kind,
+      String? eventId,
+      String? requestId,
+      String? deviceId,
+    })? onWithdrawAsk,
+    Set<String> initialSeenAskEventIds = const <String>{},
+    void Function(Set<String> ids)? onSeenAskEventIdsChanged,
     DateTime Function()? clock,
   }) : _adapter = adapter,
        _eventStreams = eventStreams,
@@ -72,7 +84,16 @@ class NotificationService {
        _askRegistry = askRegistry ?? NotificationAskRegistry(),
        _quietWindow = quietWindow ?? NotificationQuietWindow(),
        _deduplicator = deduplicator ?? EventDeduplicator(maxEntries: 512),
-       _clock = clock ?? DateTime.now;
+       _readDeliveredAsks = readDeliveredAsks,
+       _deliveredReadTimeout = deliveredReadTimeout,
+       _onWithdrawAsk = onWithdrawAsk,
+       _onSeenAskEventIdsChanged = onSeenAskEventIdsChanged,
+       _clock = clock ?? DateTime.now {
+    for (final id in initialSeenAskEventIds) {
+      if (id.isNotEmpty) _seenAskEventIds.add(id);
+    }
+    _trimSeenAskEventIds();
+  }
 
   static Map<NotificationActionIntent, String> _noApprovalLabels() => const <NotificationActionIntent, String>{};
 
@@ -97,12 +118,30 @@ class NotificationService {
   /// notification; this instance is called without a payload, which reduces the
   /// key to the event id and makes both routes collapse to one sighting.
   final EventDeduplicator _deduplicator;
+  final Future<List<DeliveredPushAsk>> Function()? _readDeliveredAsks;
+  final Duration _deliveredReadTimeout;
+  final Future<void> Function(
+    String sessionId, {
+    String? kind,
+    String? eventId,
+    String? requestId,
+    String? deviceId,
+  })? _onWithdrawAsk;
+  final void Function(Set<String> ids)? _onSeenAskEventIdsChanged;
+
+  static const int _maxSeenAskEventIds = 128;
 
   final DateTime Function() _clock;
   final List<StreamSubscription<Map<String, dynamic>>> _subscriptions = [];
   final Set<String> _presented = <String>{};
   final Map<String, String> _presentedEventIds = <String, String>{};
+  final Map<String, String> _presentedRequestIds = <String, String>{};
+  final Map<String, String> _presentedDeviceIds = <String, String>{};
   final Map<String, String> _presentedTags = <String, String>{};
+  final Map<String, int> _activeDisplayTokens = <String, int>{};
+  final Map<String, String> _activeDisplayEventIds = <String, String>{};
+  final LinkedHashSet<String> _seenAskEventIds = LinkedHashSet<String>();
+  int _displaySeq = 0;
 
   /// The identity `session_id` of the user's test notification.
   ///
@@ -232,15 +271,42 @@ class NotificationService {
   Future<NotificationDisplayDecision?> handleEvent(Map<String, dynamic> event) async {
     if (_disposed) return null;
 
+    final eventName = event['event']?.toString();
+    final eventPayload = event['payload'];
+    final payloadMap = eventPayload is Map ? eventPayload : const <Object?, Object?>{};
     final resolvedSessionId = _askRegistry.observe(event);
-    if (resolvedSessionId != null) {
-      await _withdrawAsk(resolvedSessionId);
+    if (resolvedSessionId != null ||
+        (_onWithdrawAsk != null &&
+            (eventName == NotificationAskRegistry.resolvedEvent ||
+                NotificationAskRegistry.terminalSessionEvents.contains(eventName)))) {
+      final sessionId = resolvedSessionId ??
+          event['session_id']?.toString().trim() ??
+          payloadMap['session_id']?.toString().trim();
+      if (sessionId != null && sessionId.isNotEmpty) {
+        final requestId = (event['request_id'] ?? payloadMap['request_id'] ?? payloadMap['id'])?.toString().trim();
+        final deviceId = (event['device_id'] ?? payloadMap['device_id'])?.toString().trim();
+        await _withdrawAsk(
+          sessionId,
+          requestId: (requestId?.isEmpty ?? true) ? null : requestId,
+          deviceId: (deviceId?.isEmpty ?? true) ? null : deviceId,
+        );
+      }
     }
 
-    if (event['event'] == NotificationPayload.withdrawEventName) {
+    if (eventName == NotificationPayload.withdrawEventName) {
       final sessionId = _withdrawSessionId(event);
       if (sessionId != null) {
-        await _withdrawAsk(sessionId, eventId: _withdrawEventId(event));
+        final block = payloadMap['notification'] is Map ? payloadMap['notification'] as Map : const <Object?, Object?>{};
+        final kind = block['kind']?.toString().trim();
+        final requestId = (block['request_id'] ?? event['request_id'] ?? payloadMap['request_id'])?.toString().trim();
+        final deviceId = (event['device_id'] ?? block['device_id'])?.toString().trim();
+        await _withdrawAsk(
+          sessionId,
+          kind: (kind?.isEmpty ?? true) ? null : kind,
+          eventId: _withdrawEventId(event),
+          requestId: (requestId?.isEmpty ?? true) ? null : requestId,
+          deviceId: (deviceId?.isEmpty ?? true) ? null : deviceId,
+        );
       }
       return null;
     }
@@ -248,7 +314,12 @@ class NotificationService {
     final payload = NotificationPayload.fromEvent(event);
     if (payload == null) return null;
 
-    final duplicate = !_deduplicator.shouldProcess(payload.eventId, transport: 'notification');
+    // Dedupe before claiming any display slot so a duplicate never clears the
+    // original's claim or suppresses the only copy.
+    final persisted = payload.kind.isAsk &&
+        payload.eventId.isNotEmpty &&
+        _seenAskEventIds.contains(payload.eventId);
+    final duplicate = persisted || !_deduplicator.shouldProcess(payload.eventId, transport: 'notification');
     final decision = NotificationDisplayPolicy.decide(
       payload: payload,
       alreadyProcessed: duplicate,
@@ -260,11 +331,100 @@ class NotificationService {
       platformSupported: _adapter.isSupported,
     );
 
-    if (decision.shouldDisplay) {
-      return await _display(payload) ? decision : _presentationFailure(decision);
+    if (!decision.shouldDisplay) {
+      _logger.fine('notification not raised: ${decision.reason}');
+      return decision;
     }
-    _logger.fine('notification not raised: ${decision.reason}');
-    return decision;
+
+    // Invalidate any older in-flight ask for this collapse key before awaiting.
+    final claimToken = ++_displaySeq;
+    _activeDisplayTokens[payload.collapseKey] = claimToken;
+    _activeDisplayEventIds[payload.collapseKey] = payload.eventId;
+    try {
+      if (_readDeliveredAsks != null && payload.kind.isAsk) {
+        final alreadyInTray = await _hasMatchingDeliveredAsk(payload);
+        if (_disposed || _activeDisplayTokens[payload.collapseKey] != claimToken) {
+          return null;
+        }
+        if (alreadyInTray) {
+          _recordPresented(payload, tag: _tagFor(payload));
+          return NotificationDisplayDecision(
+            NotificationDisplayOutcome.dropDuplicate,
+            kind: payload.kind,
+            sessionId: payload.sessionId,
+          );
+        }
+      }
+      final shown = await _display(payload, rawEvent: event, claimToken: claimToken);
+      return shown ? decision : _presentationFailure(decision);
+    } finally {
+      if (_activeDisplayTokens[payload.collapseKey] == claimToken) {
+        _activeDisplayTokens.remove(payload.collapseKey);
+        _activeDisplayEventIds.remove(payload.collapseKey);
+      }
+    }
+  }
+
+  /// Clears durable ask event-id dedupe on logout or account switch.
+  void clearSeenAskEventIds() {
+    _seenAskEventIds.clear();
+    _onSeenAskEventIdsChanged?.call(Set<String>.unmodifiable(_seenAskEventIds));
+  }
+
+  void _trimSeenAskEventIds() {
+    while (_seenAskEventIds.length > _maxSeenAskEventIds) {
+      _seenAskEventIds.remove(_seenAskEventIds.first);
+    }
+  }
+
+  String? _tagFor(NotificationPayload payload) => payload.kind.isAsk
+      ? DeliveredPushAsk.tagFor(
+          sessionId: payload.sessionId,
+          kind: payload.kind.wire,
+          requestId: payload.requestId ?? '',
+        )
+      : null;
+
+  void _recordPresented(NotificationPayload payload, {String? tag}) {
+    _presented.add(payload.collapseKey);
+    if (tag != null) _presentedTags[payload.collapseKey] = tag;
+    if (payload.eventId.isNotEmpty) {
+      _presentedEventIds[payload.collapseKey] = payload.eventId;
+      if (payload.kind.isAsk) {
+        _seenAskEventIds.remove(payload.eventId);
+        _seenAskEventIds.add(payload.eventId);
+        _trimSeenAskEventIds();
+        _onSeenAskEventIdsChanged?.call(Set<String>.unmodifiable(_seenAskEventIds));
+      }
+    }
+    if (payload.requestId != null && payload.requestId!.isNotEmpty) {
+      _presentedRequestIds[payload.collapseKey] = payload.requestId!;
+    }
+    if (payload.deviceId != null && payload.deviceId!.isNotEmpty) {
+      _presentedDeviceIds[payload.collapseKey] = payload.deviceId!;
+    }
+  }
+
+  /// Bounded tray read-back before local ask show. Any read error or timeout
+  /// returns `false` so the ask is shown rather than dropped.
+  Future<bool> _hasMatchingDeliveredAsk(NotificationPayload payload) async {
+    final reader = _readDeliveredAsks;
+    if (reader == null) return false;
+    try {
+      final delivered = await reader().timeout(_deliveredReadTimeout);
+      return delivered.any(
+        (entry) => entry.matches(
+          sessionId: payload.sessionId,
+          kind: payload.kind.wire,
+          eventId: payload.eventId,
+          requestId: payload.requestId ?? '',
+          deviceId: payload.deviceId ?? '',
+        ),
+      );
+    } catch (error) {
+      _logger.fine('delivered ask read-back failed; showing anyway: $error');
+      return false;
+    }
   }
 
   /// Reports a decision whose presentation the platform refused.
@@ -285,7 +445,14 @@ class NotificationService {
   ///
   /// A failure is logged and reported instead of thrown: one notification that
   /// could not be raised must not reach the transport or the ask it describes.
-  Future<bool> _display(NotificationPayload payload) async {
+  Future<bool> _display(
+    NotificationPayload payload, {
+    Map<String, dynamic>? rawEvent,
+    int? claimToken,
+  }) async {
+    bool isStillOwner() =>
+        !_disposed && (claimToken == null || _activeDisplayTokens[payload.collapseKey] == claimToken);
+
     final copy = _copyResolver(payload.kind);
     final actions = <NotificationPresentationAction>[];
     if (_adapter.supportsApprovalActions) {
@@ -299,16 +466,13 @@ class NotificationService {
     // belongs to this device, and every route — local socket, cloud socket, or
     // a future push — converges on this one presentation call.
     // The Android tray identity is the ask's own tag. Posting it here is what
-    // lets a withdrawal or visible-conversation removal find a locally
-    // presented ask by ask identity instead of the shared session-and-kind
-    // prefix.
-    final tag = payload.kind.isAsk
-        ? DeliveredPushAsk.tagFor(
-            sessionId: payload.sessionId,
-            kind: payload.kind.wire,
-            requestId: payload.requestId ?? '',
-          )
-        : null;
+    // lets a withdrawal find a locally presented ask by ask identity instead of
+    // the shared session-and-kind prefix.
+    final tag = _tagFor(payload);
+    final useNativeAsk = payload.kind.isAsk &&
+        rawEvent != null &&
+        payload.relayCollapseKey != null &&
+        _adapter is NativeAskCopyPresenter;
     final request = NotificationPresentationRequest(
       id: payload.notificationId,
       title: payload.title.isNotEmpty ? payload.title : copy.title,
@@ -324,13 +488,28 @@ class NotificationService {
       androidChannelId: MobileNotificationCatalog.channelIdFor(payload),
       iosCategoryId: MobileNotificationCatalog.categoryIdFor(payload),
       tag: tag,
+      iosIdentifier: useNativeAsk ? payload.relayCollapseKey : null,
+      iosEnvelope: useNativeAsk ? jsonEncode(rawEvent) : null,
     );
     try {
+      if (useNativeAsk) {
+        final outcome = await (_adapter as NativeAskCopyPresenter).presentAskCopy(request);
+        if (!isStillOwner()) return false;
+        if (outcome == NotificationAskCopyOutcome.posted) {
+          _recordPresented(payload, tag: tag);
+          _logger.info('raised ${payload.kind.wire} notification');
+          return true;
+        }
+        if (outcome == NotificationAskCopyOutcome.cancelled ||
+            outcome == NotificationAskCopyOutcome.superseded) {
+          return false;
+        }
+        // Only fall back to the plugin when still the owner after a failed native post.
+      }
+      if (!isStillOwner()) return false;
       await _adapter.show(request);
-      _presented.add(payload.collapseKey);
-      if (tag != null) _presentedTags[payload.collapseKey] = tag;
-      if (payload.eventId.isNotEmpty) {
-        _presentedEventIds[payload.collapseKey] = payload.eventId;
+      if (isStillOwner()) {
+        _recordPresented(payload, tag: tag);
       }
       _logger.info('raised ${payload.kind.wire} notification');
       return true;
@@ -469,26 +648,67 @@ class NotificationService {
   /// session. A platform without package identity (unpackaged Windows) cannot
   /// cancel a presented toast; the call is still made so a packaged build
   /// withdraws it, and the stale interaction is rejected separately.
-  Future<void> _withdrawAsk(String sessionId, {String? eventId}) async {
+  Future<void> _withdrawAsk(
+    String sessionId, {
+    String? kind,
+    String? eventId,
+    String? requestId,
+    String? deviceId,
+  }) async {
     final prefix = 'ask\u0000$sessionId\u0000';
-    final keys = _presented.where((key) {
+    bool matchesKey(String key, String? storedEventId, String? storedRequestId, String? storedDeviceId) {
       if (!key.startsWith(prefix)) return false;
-      final kind = NotificationKind.fromWire(key.substring(prefix.length));
-      if (kind != NotificationKind.permissionRequest && kind != NotificationKind.userQuestion) {
+      final keyKind = NotificationKind.fromWire(key.substring(prefix.length));
+      if (keyKind != NotificationKind.permissionRequest && keyKind != NotificationKind.userQuestion) {
         return false;
       }
-      if (eventId == null) return true;
-      return _presentedEventIds[key] == eventId;
-    }).toList();
+      if (kind != null && keyKind?.wire != kind) return false;
+      if (deviceId != null && storedDeviceId != null && storedDeviceId.isNotEmpty && storedDeviceId != deviceId) {
+        return false;
+      }
+      if (eventId != null) return storedEventId == eventId;
+      if (requestId != null && storedRequestId != null && storedRequestId.isNotEmpty) {
+        return storedRequestId == requestId;
+      }
+      return true;
+    }
+
+    // Invalidate matching in-flight claims before awaiting so a late native failure cannot fall back.
+    final invalidated = _activeDisplayTokens.keys
+        .where((key) => matchesKey(key, _activeDisplayEventIds[key], null, null))
+        .toList();
+    for (final key in invalidated) {
+      _activeDisplayTokens.remove(key);
+      _activeDisplayEventIds.remove(key);
+    }
+
+    final keys = _presented
+        .where((key) => matchesKey(key, _presentedEventIds[key], _presentedRequestIds[key], _presentedDeviceIds[key]))
+        .toList();
     for (final key in keys) {
       _presented.remove(key);
       _presentedEventIds.remove(key);
+      _presentedRequestIds.remove(key);
+      _presentedDeviceIds.remove(key);
       final tag = _presentedTags.remove(key);
       try {
         await _adapter.cancel(NotificationCollapseKey.notificationId(key), tag: tag);
         _logger.fine('withdrew resolved ask notification');
       } catch (error) {
         _logger.fine('could not withdraw resolved ask notification: $error');
+      }
+    }
+    if (_onWithdrawAsk != null) {
+      try {
+        await _onWithdrawAsk(
+          sessionId,
+          kind: kind,
+          eventId: eventId,
+          requestId: requestId,
+          deviceId: deviceId,
+        );
+      } catch (error) {
+        _logger.fine('could not withdraw delivered ask notification: $error');
       }
     }
   }
@@ -540,6 +760,11 @@ class NotificationService {
     _subscriptions.clear();
     _presented.clear();
     _presentedEventIds.clear();
+    _presentedRequestIds.clear();
+    _presentedDeviceIds.clear();
+    _presentedTags.clear();
+    _activeDisplayTokens.clear();
+    _activeDisplayEventIds.clear();
     _askRegistry.clear();
     _quietWindow.clear();
   }

@@ -1033,48 +1033,172 @@ void main() {
     });
   });
 
-  group('MobilePushService visible conversation removal', () {
-    DeliveredPushAsk ask(String sessionId, String requestId, {String kind = 'permission_request'}) =>
+  group('MobilePushService replay-proven reconciliation', () {
+    DeliveredPushAsk ask(
+      String sessionId,
+      String requestId, {
+      String kind = 'permission_request',
+      String eventId = '',
+      String deviceId = '',
+    }) =>
         DeliveredPushAsk(
-          handle: '$sessionId:$requestId',
+          handle: '$deviceId:$sessionId:$requestId',
           sessionId: sessionId,
           kind: kind,
+          eventId: eventId,
           requestId: requestId,
+          deviceId: deviceId,
         );
 
-    test("opening A removes A's ask and keeps B's", () async {
-      presence = const NotificationPresence(windowVisible: true, deviceId: 'd1', sessionId: 'A');
-      transport.delivered = <DeliveredPushAsk>[
-        ask('A', 'a1'),
-        ask('B', 'b1'),
-        ask('A', 'result', kind: 'completed'),
-      ];
+    MobilePushService buildReconcileService({
+      String? Function()? readSessionKey,
+      Future<List<DeviceConfig>?> Function()? awaitReady,
+      bool Function(DeliveredPushAsk ask)? isAskResolvedByReplay,
+      Duration? deliveredReadTimeout,
+    }) {
+      return MobilePushService(
+        transport: transport,
+        notifications: notifications,
+        actionRouter: NotificationActionRouter(
+          readPendingAsk: asks.pendingFor,
+          openSession: (_) async {},
+          respondToAsk: (_, __, ___) async {},
+          clock: () => now,
+        ),
+        readPresence: () => presence,
+        isAppInForeground: () => presence.windowVisible,
+        isAuthenticated: () => authenticated,
+        readSessionKey: readSessionKey ?? () => 'acct-1:1',
+        awaitReady: awaitReady ??
+            () async => <DeviceConfig>[
+                  DeviceConfig(id: 'agent-1', name: 'Remote', metadata: const <String, dynamic>{'cloud_device_id': 'cloud-1'}),
+                ],
+        isAskResolvedByReplay: isAskResolvedByReplay ?? (entry) => asks.isProvenResolved(sessionId: entry.sessionId, deviceId: entry.deviceId, requestId: entry.requestId),
+        deliveredReadTimeout: deliveredReadTimeout,
+        clock: () => now,
+      );
+    }
 
-      await service.removeDeliveredAsksForVisibleConversation();
+    test('opening or resuming an unanswered conversation removes nothing', () async {
+      presence = const NotificationPresence(windowVisible: true, deviceId: 'cloud-1', sessionId: 'A');
+      transport.delivered = <DeliveredPushAsk>[ask('A', 'a1', deviceId: 'cloud-1')];
+      final reconcileService = buildReconcileService();
 
-      expect(transport.removed.map((entry) => entry.handle), <String>['A:a1']);
-    });
-
-    test('resuming on open A removes its ask again', () async {
-      presence = const NotificationPresence(windowVisible: true, deviceId: 'd1', sessionId: 'A');
-      transport.delivered = <DeliveredPushAsk>[ask('A', 'a1')];
-      // The conversation is opened, then the app resumes on it.
-      await service.removeDeliveredAsksForVisibleConversation();
-      transport.removed.clear();
-
-      await service.removeDeliveredAsksForVisibleConversation();
-
-      expect(transport.removed.map((entry) => entry.handle), <String>['A:a1']);
-    });
-
-    test('resuming on the list removes nothing', () async {
-      presence = const NotificationPresence(windowVisible: true, deviceId: 'd1');
-      transport.delivered = <DeliveredPushAsk>[ask('A', 'a1')];
-
-      await service.removeDeliveredAsksForVisibleConversation();
+      await reconcileService.reconcileDeliveredAsks();
 
       expect(transport.removed, isEmpty);
-      expect(transport.callOrder, isEmpty);
+      await reconcileService.dispose();
+    });
+
+    test('offline then opened removes only asks proven resolved by replay', () async {
+      asks.observe(<String, dynamic>{
+        ..._request(requestId: 'a1', eventType: 'tool_permission_resolved'),
+        'session_id': 'A',
+        'device_id': 'cloud-1',
+      });
+      transport.delivered = <DeliveredPushAsk>[
+        ask('A', 'a1', deviceId: 'cloud-1'),
+        ask('A', 'a2', deviceId: 'cloud-1'),
+        ask('B', 'b1', deviceId: 'cloud-1'),
+        ask('A', 'result', kind: 'completed', deviceId: 'cloud-1'),
+      ];
+      final reconcileService = buildReconcileService();
+
+      await reconcileService.reconcileDeliveredAsks();
+
+      expect(transport.removed.map((entry) => entry.requestId), <String>['a1']);
+      await reconcileService.dispose();
+    });
+
+    test('bootstrap failure or timeout removes nothing', () async {
+      asks.observe(<String, dynamic>{
+        ..._request(requestId: 'a1', eventType: 'tool_permission_resolved'),
+        'session_id': 'A',
+      });
+      transport.delivered = <DeliveredPushAsk>[ask('A', 'a1')];
+      final offlineService = buildReconcileService(awaitReady: () async => null);
+
+      await offlineService.reconcileDeliveredAsks();
+
+      expect(transport.removed, isEmpty);
+      expect(transport.callOrder, isNot(contains('delivered')));
+      await offlineService.dispose();
+    });
+
+    test('tray read failure or timeout removes nothing', () async {
+      final failingTransport = _FailingDeliveredTransport();
+      final reconcileService = MobilePushService(
+        transport: failingTransport,
+        notifications: notifications,
+        actionRouter: NotificationActionRouter(
+          readPendingAsk: asks.pendingFor,
+          openSession: (_) async {},
+          respondToAsk: (_, __, ___) async {},
+          clock: () => now,
+        ),
+        readPresence: () => NotificationPresence.none,
+        isAppInForeground: () => true,
+        isAuthenticated: () => true,
+        readSessionKey: () => 'acct-1:1',
+        awaitReady: () async => <DeviceConfig>[DeviceConfig(id: 'agent-1', name: 'Remote')],
+        isAskResolvedByReplay: (_) => true,
+        deliveredReadTimeout: const Duration(milliseconds: 20),
+        clock: () => now,
+      );
+
+      await reconcileService.reconcileDeliveredAsks();
+
+      expect(failingTransport.removedCount, 0);
+      await reconcileService.dispose();
+    });
+
+    test('account switch during bootstrap leaves past-account tray untouched', () async {
+      var sessionKey = 'acct-1:1';
+      final gate = Completer<List<DeviceConfig>?>();
+      transport.delivered = <DeliveredPushAsk>[ask('A', 'a1')];
+      final reconcileService = buildReconcileService(
+        readSessionKey: () => sessionKey,
+        awaitReady: () => gate.future,
+        isAskResolvedByReplay: (_) => true,
+      );
+
+      final pending = reconcileService.reconcileDeliveredAsks();
+      sessionKey = 'acct-2:2';
+      gate.complete(<DeviceConfig>[DeviceConfig(id: 'agent-2', name: 'Other')]);
+      await pending;
+
+      expect(transport.removed, isEmpty);
+      await reconcileService.dispose();
+    });
+
+    test('two Agents with the same session and kind remove only the resolved Agent', () async {
+      asks.observe(<String, dynamic>{
+        ..._request(requestId: 'r1', eventType: 'tool_permission_resolved'),
+        'session_id': 's1',
+        'device_id': 'dev-a',
+      });
+      transport.delivered = <DeliveredPushAsk>[
+        ask('s1', 'r1', deviceId: 'dev-a'),
+        ask('s1', 'r1', deviceId: 'dev-b'),
+      ];
+      final reconcileService = buildReconcileService();
+
+      await reconcileService.reconcileDeliveredAsks();
+
+      expect(transport.removed.map((entry) => entry.deviceId), <String>['dev-a']);
+      await reconcileService.dispose();
     });
   });
+}
+
+class _FailingDeliveredTransport extends _FakeTransport {
+  int removedCount = 0;
+
+  @override
+  Future<List<DeliveredPushAsk>> deliveredAsks() async => throw StateError('tray unavailable');
+
+  @override
+  Future<void> removeDeliveredAsks(List<DeliveredPushAsk> asks) async {
+    removedCount += asks.length;
+  }
 }

@@ -139,6 +139,10 @@ final class SanadPushBridge: NSObject, FlutterPlugin, FlutterStreamHandler {
     /// One core for the process: the token and the unacknowledged taps outlive
     /// both the engine and this plugin instance.
     private static let core = Core()
+
+    /// One serial lane for the process: posts, removals, and silent withdrawals
+    /// of ask copies are ordered against each other with bounded waits.
+    private static let askCopies = SanadAskCopyLane(store: SystemNotificationStore())
     private static var notificationDelegate: SanadNotificationDelegate?
 
     /// This engine's registration; only the active binding may act.
@@ -216,15 +220,63 @@ final class SanadPushBridge: NSObject, FlutterPlugin, FlutterStreamHandler {
                         "kind": ask.kind,
                         "event_id": ask.eventId,
                         "request_id": ask.requestId,
+                        "device_id": ask.deviceId,
                     ]
                 }
                 DispatchQueue.main.async { result(records) }
             }
         case "removeDeliveredAsks":
-            let handles = (call.arguments as? [String: Any])?["handles"] as? [String] ?? []
+            let arguments = call.arguments as? [String: Any] ?? [:]
+            if let asks = arguments["asks"] as? [[String: Any]], !asks.isEmpty {
+                let group = DispatchGroup()
+                for entry in asks {
+                    let kind = entry["kind"] as? String
+                    group.enter()
+                    Self.askCopies.remove(
+                        sessionId: entry["session_id"] as? String ?? "",
+                        kinds: (kind?.isEmpty == false) ? [kind!] : nil,
+                        eventId: entry["event_id"] as? String,
+                        requestId: entry["request_id"] as? String,
+                        deviceId: entry["device_id"] as? String,
+                        allowWholeSession: false
+                    ) { _ in
+                        group.leave()
+                    }
+                }
+                group.notify(queue: .main) { result(nil) }
+                return
+            }
+            let handles = arguments["handles"] as? [String] ?? []
             UNUserNotificationCenter.current()
                 .removeDeliveredNotifications(withIdentifiers: handles)
             result(nil)
+        case "removeAskCopies":
+            let arguments = call.arguments as? [String: Any] ?? [:]
+            let kinds = (arguments["kinds"] as? [String]).map { Set($0) }
+                ?? (arguments["kind"] as? String).flatMap { $0.isEmpty ? nil : Set([$0]) }
+            let eventId = arguments["event_id"] as? String
+            let requestId = arguments["request_id"] as? String
+            let allowWholeSession = (eventId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                && (requestId?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+                && (arguments["allow_whole_session"] as? Bool == true)
+            Self.askCopies.remove(
+                sessionId: arguments["session_id"] as? String ?? "",
+                kinds: kinds,
+                eventId: eventId,
+                requestId: requestId,
+                deviceId: arguments["device_id"] as? String,
+                allowWholeSession: allowWholeSession
+            ) { _ in
+                result(nil)
+            }
+        case "postAskCopy":
+            guard let arguments = call.arguments as? [String: Any] else {
+                result(SanadAskCopyOutcome.failed.rawValue)
+                return
+            }
+            Self.postAskCopy(arguments) { outcome in
+                result(outcome.rawValue)
+            }
         default:
             result(FlutterMethodNotImplemented)
         }
@@ -289,24 +341,100 @@ final class SanadPushBridge: NSObject, FlutterPlugin, FlutterStreamHandler {
         guard let withdraw = SanadPushIdentity.withdraw(fromUserInfo: flat) else {
             return false
         }
-        SanadPushWithdrawal.remove(withdraw, from: SystemDeliveredNotifications()) { removed in
+        // Routed through the ask-copy lane so a withdrawal waits for an in-flight
+        // post instead of replying .noData before the withdrawn ask appears.
+        Self.askCopies.withdraw(withdraw) { removed in
             completion(removed ? .newData : .noData)
         }
         return true
     }
 
-    /// `UNUserNotificationCenter` as the withdrawal's delivered store.
-    private struct SystemDeliveredNotifications: SanadDeliveredNotifications {
+    /// Presents one background ask natively under the relay's shared identity.
+    private static func postAskCopy(
+        _ arguments: [String: Any],
+        answer: @escaping (SanadAskCopyOutcome) -> Void
+    ) {
+        let envelope = arguments["envelope"] as? String ?? ""
+        guard
+            !envelope.isEmpty,
+            let identifier = arguments["identifier"] as? String,
+            !identifier.isEmpty,
+            let ask = SanadPushIdentity.ask(fromUserInfo: [
+                SanadPushIdentity.envelopeKey: envelope,
+                "session_id": arguments["session_id"] as? String ?? "",
+                "device_id": arguments["device_id"] as? String ?? "",
+            ])
+        else {
+            answer(.failed)
+            return
+        }
+        let content = UNMutableNotificationContent()
+        content.title = arguments["title"] as? String ?? ""
+        content.body = arguments["body"] as? String ?? ""
+        if let category = arguments["category"] as? String, !category.isEmpty {
+            content.categoryIdentifier = category
+        }
+        if let thread = arguments["thread"] as? String, !thread.isEmpty {
+            content.threadIdentifier = thread
+        }
+        if arguments["sound"] as? Bool == true {
+            content.sound = .default
+        }
+        var userInfo: [String: Any] = [
+            SanadPushIdentity.envelopeKey: envelope,
+            "session_id": ask.sessionId,
+            SanadPushIdentity.localAskKey: "1",
+        ]
+        if !ask.deviceId.isEmpty {
+            userInfo["device_id"] = ask.deviceId
+        }
+        content.userInfo = userInfo
+        askCopies.post(
+            SanadAskCopyIdentity(identifier: identifier, ask: ask),
+            content: content,
+            answer: answer
+        )
+    }
+
+    /// Whether this notification carries the canonical envelope (relay or local ask copy).
+    static func isEnvelopeCopy(_ request: UNNotificationRequest) -> Bool {
+        flatten(request.content.userInfo)[SanadPushIdentity.envelopeKey] != nil
+    }
+
+    /// Whether this notification was posted locally by [postAskCopy].
+    static func isLocalAskCopy(_ request: UNNotificationRequest) -> Bool {
+        !(request.trigger is UNPushNotificationTrigger)
+            && flatten(request.content.userInfo)[SanadPushIdentity.localAskKey] == "1"
+    }
+
+    /// `UNUserNotificationCenter` as the lane's delivered store.
+    private struct SystemNotificationStore: SanadAskCopyStore, SanadDeliveredNotifications {
         func delivered(
             _ body: @escaping ([(handle: String, userInfo: [String: String])]) -> Void
         ) {
             UNUserNotificationCenter.current().getDeliveredNotifications { entries in
-                body(entries.map {
+                let records = entries.map {
                     (
                         handle: $0.request.identifier,
                         userInfo: SanadPushBridge.flatten($0.request.content.userInfo)
                     )
-                })
+                }
+                DispatchQueue.main.async { body(records) }
+            }
+        }
+
+        func add(
+            identifier: String,
+            content: UNNotificationContent,
+            completion: @escaping (Bool) -> Void
+        ) {
+            let request = UNNotificationRequest(
+                identifier: identifier,
+                content: content,
+                trigger: nil
+            )
+            UNUserNotificationCenter.current().add(request) { error in
+                DispatchQueue.main.async { completion(error == nil) }
             }
         }
 
@@ -335,18 +463,18 @@ final class SanadPushBridge: NSObject, FlutterPlugin, FlutterStreamHandler {
     /// The tap stays queued until Dart acknowledges its generated `tap_id`, so a
     /// tap that arrives while the engine is being replaced is drained by the
     /// next engine instead of being lost with the old one.
-    static func handleResponse(_ response: UNNotificationResponse) {
-        guard response.notification.request.trigger is UNPushNotificationTrigger else { return }
+    static func handleResponse(_ response: UNNotificationResponse, envelopeOverride: String? = nil) {
         guard response.actionIdentifier != UNNotificationDismissActionIdentifier else { return }
         // The default action means "the user opened the notification"; anything
         // else is the action the registered category offered.
         let actionId = response.actionIdentifier == UNNotificationDefaultActionIdentifier
             ? "open"
             : response.actionIdentifier
-        let (message, sink) = core.enqueueInteraction(
-            flatten(response.notification.request.content.userInfo),
-            actionId: actionId
-        )
+        var flat = flatten(response.notification.request.content.userInfo)
+        if let envelopeOverride {
+            flat[SanadPushIdentity.envelopeKey] = envelopeOverride
+        }
+        let (message, sink) = core.enqueueInteraction(flat, actionId: actionId)
         sink?(message)
     }
 
@@ -398,6 +526,14 @@ final class SanadNotificationDelegate: NSObject, UNUserNotificationCenterDelegat
             completionHandler([])
             return
         }
+        if SanadPushBridge.isLocalAskCopy(notification.request) {
+            // Already decided by Dart; show once instead of re-emitting a consumed event id.
+            let options: UNNotificationPresentationOptions = notification.request.content.sound != nil
+                ? [.banner, .list, .sound]
+                : [.banner, .list]
+            completionHandler(options)
+            return
+        }
         // Everything else keeps the behavior it had before this delegate existed.
         let selector = #selector(
             UNUserNotificationCenterDelegate.userNotificationCenter(
@@ -437,8 +573,18 @@ final class SanadNotificationDelegate: NSObject, UNUserNotificationCenterDelegat
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        if response.notification.request.trigger is UNPushNotificationTrigger {
+        if response.notification.request.trigger is UNPushNotificationTrigger
+            || SanadPushBridge.isEnvelopeCopy(response.notification.request)
+        {
             SanadPushBridge.handleResponse(response)
+            completionHandler()
+            return
+        }
+        if let envelope = SanadPushIdentity.envelopeFromPresentationPayload(
+            SanadPushBridge.flatten(response.notification.request.content.userInfo)
+        ) {
+            // Route plugin fallback ask taps through the same replay-aware FIFO.
+            SanadPushBridge.handleResponse(response, envelopeOverride: envelope)
             completionHandler()
             return
         }

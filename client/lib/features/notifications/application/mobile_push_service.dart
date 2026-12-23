@@ -56,6 +56,8 @@ class MobilePushService {
     PushSessionOpener? openPushSession,
     PushInventoryReader? awaitReady,
     Duration? readinessTimeout,
+    bool Function(DeliveredPushAsk ask)? isAskResolvedByReplay,
+    Duration? deliveredReadTimeout,
     DateTime Function()? clock,
   }) : _transport = transport,
        _notifications = notifications,
@@ -68,6 +70,8 @@ class MobilePushService {
        _openPushSession = openPushSession,
        _awaitReady = awaitReady,
        _readinessTimeout = readinessTimeout,
+       _isAskResolvedByReplay = isAskResolvedByReplay,
+       _deliveredReadTimeout = deliveredReadTimeout ?? const Duration(milliseconds: 400),
        _clock = clock ?? DateTime.now;
 
   static bool _notAuthenticated() => false;
@@ -146,6 +150,8 @@ class MobilePushService {
   final PushInventoryReader? _awaitReady;
 
   final Duration? _readinessTimeout;
+  final bool Function(DeliveredPushAsk ask)? _isAskResolvedByReplay;
+  final Duration _deliveredReadTimeout;
   final DateTime Function() _clock;
 
   static final Logger _logger = Logger('notifications.push.service');
@@ -373,25 +379,66 @@ class MobilePushService {
     }
   }
 
-  /// Removes the delivered asks of the conversation on screen.
+  /// Reconciles delivered ask notifications against authoritative replay on
+  /// open or resume.
   ///
-  /// Called when a conversation becomes visible (opened from the list or a tap,
-  /// or already open on resume). The open conversation shows the ask card
-  /// itself, so its notification is redundant; no pending state is compared and
-  /// no request is sent. Another conversation's ask, and a result notification,
-  /// stay.
-  Future<void> removeDeliveredAsksForVisibleConversation() async {
+  /// Only asks whose own replay proved resolution (or terminal session end) are
+  /// removed. Opening a conversation alone, offline bootstrap, tray read
+  /// failure/timeout, or an account switch removes nothing.
+  Future<void> reconcileDeliveredAsks() async {
+    if (_disposed || !_transport.isSupported || !_isAuthenticated()) return;
+    final capturedAccountKey = _readSessionKey?.call();
+    if (capturedAccountKey == null) return;
+    final inventory = await _awaitAuthoritativeState();
+    if (inventory == null || _disposed || !_isAuthenticated()) return;
+    if (_readSessionKey?.call() != capturedAccountKey) return;
+    final List<DeliveredPushAsk> delivered;
+    try {
+      delivered = await _transport.deliveredAsks().timeout(_deliveredReadTimeout);
+    } catch (error) {
+      _logger.fine('delivered asks read failed during reconcile: $error');
+      return;
+    }
+    if (_disposed || !_isAuthenticated()) return;
+    if (_readSessionKey?.call() != capturedAccountKey) return;
+    final resolved = _isAskResolvedByReplay;
+    if (resolved == null) return;
+    final matching = <DeliveredPushAsk>[
+      for (final ask in delivered)
+        if ((NotificationKind.fromWire(ask.kind)?.isAsk ?? false) && resolved(ask)) ask,
+    ];
+    if (matching.isEmpty) return;
+    await _transport.removeDeliveredAsks(matching);
+  }
+
+  /// Removes delivered ask copies matching an explicit withdrawal or resolved
+  /// event, including copies painted while the app was closed.
+  Future<void> removeMatchingDeliveredAsks({
+    required String sessionId,
+    String? kind,
+    String? eventId,
+    String? requestId,
+    String? deviceId,
+  }) async {
     if (_disposed || !_transport.isSupported) return;
-    final sessionId = MobileForegroundPolicy.visibleSessionForNative(
-      _readPresence(),
-      appInForeground: _isAppInForeground(),
-    );
-    if (sessionId == null) return;
-    final delivered = await _transport.deliveredAsks();
+    final List<DeliveredPushAsk> delivered;
+    try {
+      delivered = await _transport.deliveredAsks().timeout(_deliveredReadTimeout);
+    } catch (error) {
+      _logger.fine('delivered asks read failed during withdrawal: $error');
+      return;
+    }
     if (_disposed) return;
     final matching = <DeliveredPushAsk>[
       for (final ask in delivered)
-        if (ask.sessionId == sessionId && (NotificationKind.fromWire(ask.kind)?.isAsk ?? false)) ask,
+        if (ask.sessionId == sessionId &&
+            (NotificationKind.fromWire(ask.kind)?.isAsk ?? false) &&
+            (kind == null || kind.isEmpty || ask.kind == kind) &&
+            (deviceId == null || deviceId.isEmpty || ask.deviceId.isEmpty || ask.deviceId == deviceId) &&
+            ((eventId != null && eventId.isNotEmpty)
+                ? ask.eventId == eventId
+                : (requestId != null && requestId.isNotEmpty ? ask.requestId == requestId : true)))
+          ask,
     ];
     if (matching.isEmpty) return;
     await _transport.removeDeliveredAsks(matching);

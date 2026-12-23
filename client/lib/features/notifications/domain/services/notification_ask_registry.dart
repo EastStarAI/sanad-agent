@@ -19,6 +19,8 @@ class NotificationAskRegistry {
   final int maxEntries;
 
   final LinkedHashMap<String, DeviceSuspendedRequest> _asks = LinkedHashMap();
+  final LinkedHashMap<String, bool> _resolved = LinkedHashMap();
+  final LinkedHashMap<String, bool> _terminalSessions = LinkedHashMap();
 
   /// Events that name a pending ask.
   static const String requestEvent = 'tool_permission_request';
@@ -28,6 +30,20 @@ class NotificationAskRegistry {
 
   /// Events that end every ask in a session.
   static const Set<String> terminalSessionEvents = <String>{'stopped'};
+
+  static String _scopeKey(String deviceId, String sessionId) =>
+      deviceId.isEmpty ? sessionId : '$deviceId\u0000$sessionId';
+
+  static String _resolvedKey(String deviceId, String sessionId, String requestId) =>
+      '${_scopeKey(deviceId, sessionId)}\u0000$requestId';
+
+  void _recordBounded(LinkedHashMap<String, bool> map, String key) {
+    map.remove(key);
+    map[key] = true;
+    while (map.length > maxEntries) {
+      map.remove(map.keys.first);
+    }
+  }
 
   /// Applies one canonical envelope.
   ///
@@ -43,6 +59,8 @@ class NotificationAskRegistry {
 
     final sessionId = _readString(event['session_id']) ?? _readString(payloadMap['session_id']);
     if (sessionId == null) return null;
+    final deviceId = _readString(event['device_id']) ?? _readString(payloadMap['device_id']) ?? '';
+    final scopeKey = _scopeKey(deviceId, sessionId);
 
     if (eventType == requestEvent) {
       final request = DeviceSuspendedRequest.fromJson(<String, dynamic>{
@@ -50,8 +68,10 @@ class NotificationAskRegistry {
         'session_id': sessionId,
       });
       if (request.requestId.isEmpty) return null;
-      _asks.remove(sessionId);
-      _asks[sessionId] = request;
+      _terminalSessions.remove(scopeKey);
+      _resolved.remove(_resolvedKey(deviceId, sessionId, request.requestId));
+      _asks.remove(scopeKey);
+      _asks[scopeKey] = request;
       while (_asks.length > maxEntries) {
         _asks.remove(_asks.keys.first);
       }
@@ -62,32 +82,58 @@ class NotificationAskRegistry {
       final requestId = _readString(event['request_id']) ??
           _readString(payloadMap['request_id']) ??
           _readString(payloadMap['id']);
-      final current = _asks[sessionId];
+      if (requestId != null && requestId.isNotEmpty) {
+        _recordBounded(_resolved, _resolvedKey(deviceId, sessionId, requestId));
+      }
+      final current = _asks[scopeKey];
       if (current == null) return null;
       if (requestId != null && requestId != current.requestId) return null;
-      _asks.remove(sessionId);
+      _asks.remove(scopeKey);
       return sessionId;
     }
 
     if (terminalSessionEvents.contains(eventType)) {
-      return _asks.remove(sessionId) == null ? null : sessionId;
+      _recordBounded(_terminalSessions, scopeKey);
+      return _asks.remove(scopeKey) == null ? null : sessionId;
     }
 
     return null;
   }
 
   /// The ask still pending for [sessionId], or `null`.
-  DeviceSuspendedRequest? pendingFor(String sessionId) => _asks[sessionId];
+  DeviceSuspendedRequest? pendingFor(String sessionId, {String? deviceId}) =>
+      _asks[_scopeKey(deviceId?.trim() ?? '', sessionId)];
 
   /// Whether [requestId] (or any ask when it is null) is still pending.
-  bool isPending({required String sessionId, String? requestId}) {
-    final ask = _asks[sessionId];
+  bool isPending({required String sessionId, String? deviceId, String? requestId}) {
+    final ask = pendingFor(sessionId, deviceId: deviceId);
     if (ask == null) return false;
     if (requestId == null || requestId.isEmpty) return true;
     return ask.requestId == requestId;
   }
 
-  void clear() => _asks.clear();
+  /// Whether authoritative replay proved this ask is no longer pending.
+  ///
+  /// Absence from [_asks] is never proof: only an observed
+  /// `tool_permission_resolved` for the same device/session/request or a
+  /// terminal session event for the same device/session returns `true`.
+  bool isProvenResolved({
+    required String sessionId,
+    String? deviceId,
+    String? requestId,
+  }) {
+    final scopeKey = _scopeKey(deviceId?.trim() ?? '', sessionId);
+    if (_terminalSessions.containsKey(scopeKey)) return true;
+    final req = requestId?.trim() ?? '';
+    if (req.isEmpty) return false;
+    return _resolved.containsKey(_resolvedKey(deviceId?.trim() ?? '', sessionId, req));
+  }
+
+  void clear() {
+    _asks.clear();
+    _resolved.clear();
+    _terminalSessions.clear();
+  }
 
   int get size => _asks.length;
 
