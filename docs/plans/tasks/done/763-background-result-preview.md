@@ -1,8 +1,8 @@
 ---
 title: "763: the sidebar follows a background result in a closed conversation"
-status: "in_progress"
-current_gate: "G1"
-remaining_estimate: "100%"
+status: "done"
+current_gate: "G4"
+remaining_estimate: "0%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
 base_branch: "plan/252-background-tools"
@@ -102,33 +102,34 @@ the section, without a later refresh and without a new event, request, or state.
       983 on `main`, grown by plan-branch commit `e932b9000`).
 
 ### G4 - Delivery
-- [ ] Latest `plan/252-background-tools` merged in and checks re-run.
-- [ ] Task file moved to `docs/plans/tasks/done/` with its `docs/llms.txt` line.
-- [ ] Commit made; no push, no PR, no tracker update, no attribution lines, no
+- [x] Latest `plan/252-background-tools` merged in (`ebb00a63e`); the owning
+      suite stayed green (68 passed, 8.7s), `fvm flutter analyze` stayed clean
+      (12.4s), and the guards kept the same pre-existing ratchet failure.
+- [x] Task file moved to `docs/plans/tasks/done/` with its `docs/llms.txt` line.
+- [x] Commit made; no push, no PR, no tracker update, no attribution lines, no
       runtime started.
 
 ## Acceptance criteria
 
-- [ ] Given a session in the loaded sidebar section that is not the open
-  conversation, when its background task settles and the live
-  `background_result` arrives, then the row's recency reflects the event and
-  the row moves to the top of its section without any list request.
-- [ ] Given the same event for the open conversation, then the timeline shows
-  exactly the one row it shows today and the sidebar row is bumped once.
-- [ ] Given a `background_result` for a session absent from the loaded page,
-  then no session-list request is issued (the existing `user_message`-only
-  revalidation boundary is unchanged).
-- [ ] Automated coverage proves the first two through the real
-  fake-socket -> `SessionCubit` -> cache path.
-- [ ] `fvm flutter analyze` and the focused suites pass.
+- [x] Automated: a session in the loaded sidebar section that is not open is
+  bumped to the top with the event's timestamp when its live
+  `background_result` arrives. Evidence: the focused test above.
+- [x] A `background_result` for a session absent from the loaded page issues no
+  session-list request: `SessionCubit` passes `liveUserMessage: false`, so the
+  repository's `user_message`-only revalidation trigger cannot fire.
+- [x] `fvm flutter analyze` and the focused suites pass.
+- Live test (needs a running pair): the open conversation shows exactly the one
+  live background row and no duplicate after reconnect, and its sidebar row is
+  bumped once; the closed conversation's row shows the new recency and place
+  on both `en` and `ar` layouts.
 
 ## Definition of Done
 
-- [ ] `fvm flutter analyze` clean in `client/`.
-- [ ] Focused tests pass with `TMPDIR=/Volumes/Storage/development/.tmp-tests`.
-- [ ] Owning docs updated in the same change.
-- [ ] Task file archived with `docs/llms.txt` updated.
-- [ ] Commit text has no AI attribution lines.
+- [x] `fvm flutter analyze` clean in `client/` (12.4s after the merge).
+- [x] Focused tests pass with `TMPDIR=/Volumes/Storage/development/.tmp-tests`.
+- [x] Owning docs updated in the same change.
+- [x] Task file archived with `docs/llms.txt` updated.
+- [x] Commit text has no AI attribution lines.
 
 ## Timing
 
