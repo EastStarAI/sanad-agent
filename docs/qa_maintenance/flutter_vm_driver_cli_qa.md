@@ -114,11 +114,13 @@ description: "Static, managed-runtime, live interaction, and platform compatibil
 | Current worktree has multiple live driver Clients | Automatic selection fails closed; `auth-url` and other commands require the intended Client's explicit VM endpoint |
 | Explicit VM endpoint is supplied | The caller endpoint is preserved, including equals-style options |
 | Windows host | FVM child execution uses shell resolution for the platform wrapper |
-| Help request with no runtime | Help remains available, and `sanad-dev ui -h` documents the launcher-only options (`--wall-timeout`, `--home`, `--activate`, `--no-activate`) together with the `verified`/`verification` contract |
+| Help request with no runtime | Help remains available, and `sanad-dev ui -h` documents the launcher-only options (`--wall-timeout`, `--home`, `--activate`) together with the `verified`/`verification` contract |
 | Transient missing Client | Discovery is retried once before the missing-Client failure is reported |
-| Selected macOS window covered while two other Sanad windows are open | Only the app PID below the selected Client owner is activated before a UI-changing command, never before snapshot, find, wait-for, screenshot, or hover; no system prompt or new Client instance |
+| Selected macOS window covered while two other Sanad windows are open | No window is activated for any command; the covered driver keeps drawing and answering (`hidden` lifecycle unchanged for the app), and only `--activate` may raise the selected app PID, never before snapshot, find, wait-for, screenshot, or hover; no system prompt or new Client instance |
 | Selected macOS app missing or ambiguous, or activation refused or timed out | One stderr warning; the UI action still runs |
-| Activation opt-out | `--no-activate` disables activation for the invocation without changing the forwarded action |
+| Activation opt-in | `--activate` enables activation for UI-changing commands without changing the forwarded action; without it no activation command runs |
+| Background driver start | `sanad-dev run --background --driver` gives the front back once to the application directly behind the Client at restore time, only after the Client took it (nothing is activated when that order cannot be read), and never shows an Accessibility or Automation prompt |
+| Driver hot restart | `sanad-dev restart client` on a driver runtime does not raise the Client window |
 | Missing Client package configuration | Fails closed with the setup recovery command instead of a compile error |
 
 ## Live Interaction Coverage

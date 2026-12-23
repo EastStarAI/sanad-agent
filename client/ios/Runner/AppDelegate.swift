@@ -26,9 +26,36 @@ import UserNotifications
         if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "SanadPushBridge") {
             SanadPushBridge.register(with: registrar)
         }
+        if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "SanadPermissionsChannel") {
+            Self.registerPermissionsChannel(with: registrar)
+        }
         // Idempotent: re-wraps whatever delegate the engine or a plugin set
         // during initialization, keeping the launch-time chain intact.
         SanadPushBridge.installNotificationDelegate()
+    }
+
+    private static func registerPermissionsChannel(with registrar: FlutterPluginRegistrar) {
+        let channel = FlutterMethodChannel(
+            name: "com.eaststarai.sanad/permissions",
+            binaryMessenger: registrar.messenger()
+        )
+        channel.setMethodCallHandler { call, result in
+            guard call.method == "checkNotificationAuthorization" else {
+                result(FlutterMethodNotImplemented)
+                return
+            }
+            // The plugin flattens UNAuthorizationStatus; undecided is only visible here.
+            UNUserNotificationCenter.current().getNotificationSettings { settings in
+                let answer: String
+                switch settings.authorizationStatus {
+                case .notDetermined: answer = "notDetermined"
+                case .denied: answer = "denied"
+                case .authorized, .provisional, .ephemeral: answer = "granted"
+                @unknown default: answer = "unavailable"
+                }
+                DispatchQueue.main.async { result(answer) }
+            }
+        }
     }
 
     /// APNs hands the device token to the application delegate. The bridge keeps
@@ -118,8 +145,9 @@ final class SanadPushBridge: NSObject, FlutterPlugin, FlutterStreamHandler {
             result(["value": Self.core.currentToken(), "provider": "apns"])
         case "ensureRegistration":
             // Registering for remote notifications is what obtains the APNs
-            // token. It does not ask the user for permission: that stays an
-            // explicit Settings action.
+            // token. It does not ask the user for permission: Dart asks once
+            // after sign-in in the foreground when never asked, and Settings
+            // stays the way to change it afterwards.
             DispatchQueue.main.async {
                 UIApplication.shared.registerForRemoteNotifications()
             }

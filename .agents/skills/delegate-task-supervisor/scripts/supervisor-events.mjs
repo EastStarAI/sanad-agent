@@ -62,6 +62,8 @@ export const ACTIONABLE_KINDS = new Set([
   // ended without a READY report, so the coordinator must cancel, change, or
   // start the waiter deliberately.
   'start_after_unmet',
+  // A machine-local card reminder reached its due time and was claimed once.
+  'reminder_due',
 ]);
 
 // States an orchestrator must react to: terminal outcomes plus every stop that
@@ -94,6 +96,7 @@ export const WATCH_STATUSES = new Set([
   'route_changed',
   'provider_wait',
   'start_after_unmet',
+  'reminder_due',
 ]);
 
 /**
@@ -124,7 +127,9 @@ export function isActionableEvent(event) {
   if (event.kind === 'run_completed') return false;
   // A card hook keeps success and unchanged lines quiet: only a failure is
   // worth a coordinator's attention.
-  if (event.kind === 'card_hook') return cardHookFailureReason(event) !== null;
+  if (event.kind === 'card_hook') {
+    return cardHookFailureReason(event) !== null || event.retryOutcome === 'succeeded';
+  }
   if (event.kind && ACTIONABLE_KINDS.has(event.kind)) return true;
   return ACTIONABLE_STATUSES.has(event.to);
 }

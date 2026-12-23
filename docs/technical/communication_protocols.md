@@ -1266,7 +1266,9 @@ A turn can reach a terminal state without ever accepting the message it was
 sent. Two authoritative shapes carry that outcome:
 
 - a `final_answer` whose payload carries `error_code` (for example
-  `turn_failed`, emitted when a fresh turn fails before dispatch), and
+  `turn_failed`, emitted when a fresh turn fails before dispatch, or
+  `turn_not_admitted`, emitted when the command failed before any turn owned
+  it), and
 - a `session.runtime_notice` in `blocked` status, which waits for a Retry,
   Change Provider or Stop intervention.
 
@@ -1290,6 +1292,17 @@ therefore:
    `user_message` for the same session supersedes it; and
 3. never treats the refusal as a completion: the answer text stays an error,
    not assistant content.
+
+The two error codes state admission, and a consumer retries only on that
+statement: `turn_not_admitted` means nothing was queued, started, or persisted
+for the request, so sending it again cannot duplicate work;
+`turn_failed` means the turn was admitted and may already have run tools or
+provider calls, so it is never retried automatically. A persisted work item
+counts as admission in every state, including `queued` (recovery may still run
+it), and an unidentifiable request or unreadable admission state is never
+reported as not admitted. The codes travel in the same
+`final_answer.error_code` field and the same canonical event; there is no
+second failure shape.
 
 A successful turn is unaffected: its canonical acceptance already removes the
 draft, so the release is a no-op.

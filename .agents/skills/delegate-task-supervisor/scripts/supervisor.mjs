@@ -81,6 +81,12 @@ import {
   DEFAULT_QUEUED_STALL_MS,
 } from './supervisor-stalls.mjs';
 import { watchCommand } from './supervisor-watch.mjs';
+import {
+  cancelReminderCommand,
+  remindCommand,
+  remindersCommand,
+} from './supervisor-reminders.mjs';
+import { guardCommand } from './supervisor-presence.mjs';
 // The worker's owners. `workerCommand` creates the one shared context and wires
 // these onto it; the loop itself belongs to the scheduler.
 import { createWorkerContext } from './supervisor-worker/context.mjs';
@@ -108,11 +114,15 @@ Usage:
   supervisor.mjs close --run <dir> [--abort-queued] [--wait] [--json]
   supervisor.mjs status (--run <dir> [--run <dir> ...]) [--brief] [--json] [--task <id>]
   supervisor.mjs watch [--run <dir> ...] --cursor <file> [--once] [--linger-sec <n>] [--timeout-sec <n>] [--all] [--json] [--summary-command <command>] [--size-cap <path>:<bytes> ...] [--external <command|file:path>] [--running-cards <file>]
+  supervisor.mjs guard --cursor <file> [--absent-sec <n>] [--interval-sec <n>]
   supervisor.mjs inspect --run <dir> --task <id>
   supervisor.mjs timeline --run <dir> --task <id> [--follow]
   supervisor.mjs logs --run <dir> --task <id> [--stream stdout|stderr|both] [--tail <n>] [--follow]
   supervisor.mjs view --run <dir> --task <id>
   supervisor.mjs identity --workspace <absolute-path>
+  supervisor.mjs remind --card <n> --at <time> --text <text> [--reason <text>] [--json]
+  supervisor.mjs reminders [--json]
+  supervisor.mjs cancel-reminder --id <id> [--json]
 
 The optional run-level --card-hook <command> is the machine's own card
 command. A task spec may name one or more trackable cards (\`cards\`: a positive
@@ -495,6 +505,7 @@ async function main() {
     case 'steer': await steerCommand(options); break;
     case 'retry': await retryCommand(options); break;
     case 'watch': await watchCommand(options); break;
+    case 'guard': guardCommand(options); break;
     case 'set-concurrency': await setConcurrencyCommand(options); break;
     case 'close': await closeCommand(options); break;
     case 'handover': await handoverCommand(options); break;
@@ -504,6 +515,9 @@ async function main() {
     case 'logs': logsCommand(options); break;
     case 'view': viewCommand(options); break;
     case 'identity': identityCommand(options); break;
+    case 'remind': remindCommand(options); break;
+    case 'reminders': remindersCommand(options); break;
+    case 'cancel-reminder': cancelReminderCommand(options); break;
     default: fail(`unknown command: ${command}\n${HELP}`);
   }
 }

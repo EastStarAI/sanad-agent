@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:test/test.dart';
@@ -22,6 +23,10 @@ class TestableMcpRuntimeManager extends McpRuntimeManager {
   int disconnectCallCount = 0;
   List<McpServerConfig> mockServers = [];
   List<Tool>? mockTools;
+  Completer<void>? listGate;
+  Object? listError;
+  Completer<void>? callGate;
+  final List<FakeMcpClient> createdClients = [];
 
   @override
   Future<List<McpServerConfig>> listServers({String? workspacePath}) async {
@@ -35,7 +40,15 @@ class TestableMcpRuntimeManager extends McpRuntimeManager {
     Map<String, String>? resolvedEnvironment,
   }) async {
     connectCallCount++;
-    return (client: FakeMcpClient(config, tools: mockTools), error: null);
+    final client = FakeMcpClient(
+      config,
+      tools: mockTools,
+      listGate: listGate,
+      listError: listError,
+      callGate: callGate,
+    );
+    createdClients.add(client);
+    return (client: client, error: null);
   }
 
   @override
@@ -48,12 +61,37 @@ class TestableMcpRuntimeManager extends McpRuntimeManager {
 }
 
 class FakeMcpClient {
-  FakeMcpClient(this.config, {this.tools});
+  FakeMcpClient(
+    this.config, {
+    this.tools,
+    this.listGate,
+    this.listError,
+    this.callGate,
+  });
   final McpServerConfig config;
   final List<Tool>? tools;
+  final Completer<void>? listGate;
+  final Object? listError;
+  final Completer<void>? callGate;
+  int callCount = 0;
   bool isDisconnected = false;
 
+  Future<dynamic> callTool(
+    String name,
+    Map<String, dynamic> arguments,
+  ) async {
+    callCount++;
+    final gate = callGate;
+    if (gate != null) await gate.future;
+    if (isDisconnected) throw StateError('connection closed');
+    return _FakeToolResult('ok:done');
+  }
+
   Future<List<Tool>> listTools() async {
+    final gate = listGate;
+    if (gate != null) await gate.future;
+    final error = listError;
+    if (error != null) throw error;
     final override = tools;
     if (override != null) return override;
     return [
@@ -64,6 +102,18 @@ class FakeMcpClient {
       ),
     ];
   }
+}
+
+class _FakeToolResult {
+  _FakeToolResult(this.text);
+  final String text;
+  bool get isError => false;
+  List<Object> get content => [_FakeToolContent(text)];
+}
+
+class _FakeToolContent {
+  _FakeToolContent(this.text);
+  final String text;
 }
 
 void main() {
@@ -155,7 +205,8 @@ void main() {
       },
     );
 
-    test('listToolSpecs disconnects removed/disabled servers', () async {
+    test('listToolSpecs never closes a live session another workspace may use',
+        () async {
       final config1 = McpServerConfig(
         name: 'server-1',
         enabled: true,
@@ -175,7 +226,10 @@ void main() {
       await manager.listToolSpecs(workspacePath: 'workspace-c');
       expect(manager.connectCallCount, equals(2));
 
-      // Remove server-2 and disable server-1
+      // Remove server-2 and disable server-1 in this workspace. The pool is
+      // shared by connector name, so this listing must not close a session
+      // another workspace can still be using; execution refuses the disabled
+      // connector on its own.
       final config1Disabled = McpServerConfig(
         name: 'server-1',
         enabled: false,
@@ -185,9 +239,9 @@ void main() {
       );
       manager.mockServers = [config1Disabled];
 
-      await manager.listToolSpecs(workspacePath: 'workspace-c');
-      // All connections of disabled/removed servers are cleaned up
-      expect(manager.disconnectCallCount, equals(2));
+      final specs = await manager.listToolSpecs(workspacePath: 'workspace-c');
+      expect(specs, isEmpty);
+      expect(manager.disconnectCallCount, equals(0));
     });
 
     test('MCP stdio environment receives resolved Windows PATH once', () async {
@@ -430,6 +484,143 @@ void main() {
       expect(controlled.connectCallCount, 0);
     });
 
+    test('a revoked connector is not retried by its running listing',
+        () async {
+      final config = McpServerConfig(
+        name: 'test-server',
+        enabled: true,
+        command: 'node',
+        authType: McpAuthType.none,
+        transport: McpTransportType.stdio,
+      );
+      manager.mockServers = [config];
+      manager.listGate = Completer<void>();
+      manager.listError = StateError('connection lost');
+
+      final listing = manager.listToolSpecs();
+      // The first connect is pending on its failing tool list.
+      await Future<void>.delayed(Duration.zero);
+      await manager.forgetServer('test-server');
+      manager.listGate!.complete();
+      final specs = await listing;
+
+      // No second connection and no new child process after revocation.
+      expect(specs, isEmpty);
+      expect(manager.connectCallCount, 1);
+      expect(manager.createdClients, hasLength(1));
+      expect(manager.createdClients.single.isDisconnected, isTrue);
+      expect(manager.cachedToolSpecsFor(config), isNull);
+    });
+
+    test('a reconfigured connector is not retried by its running listing',
+        () async {
+      final config = McpServerConfig(
+        name: 'test-server',
+        enabled: true,
+        command: 'node',
+        authType: McpAuthType.none,
+        transport: McpTransportType.stdio,
+      );
+      manager.mockServers = [config];
+      manager.listGate = Completer<void>();
+      manager.listError = StateError('connection lost');
+
+      final listing = manager.listToolSpecs();
+      // The first connect is pending on its failing tool list.
+      await Future<void>.delayed(Duration.zero);
+      manager.fenceToolSpecs('test-server');
+      manager.listGate!.complete();
+      final specs = await listing;
+
+      // The old configuration is never opened again and nothing is cached.
+      expect(specs, isEmpty);
+      expect(manager.connectCallCount, 1);
+      expect(manager.createdClients, hasLength(1));
+      expect(manager.cachedToolSpecsFor(config), isNull);
+    });
+
+    test('a reconfigure during a running tool call neither cuts nor repeats it',
+        () async {
+      final config = McpServerConfig(
+        name: 'test-server',
+        enabled: true,
+        command: 'node',
+        authType: McpAuthType.none,
+        transport: McpTransportType.stdio,
+      );
+      manager.mockServers = [config];
+      manager.callGate = Completer<void>();
+
+      final call = manager.executeTool('mcp__test-server__hello', const {});
+      await Future<void>.delayed(Duration.zero);
+      // What a save does when the connector's configuration changed.
+      manager.fenceToolSpecs('test-server');
+      await Future<void>.delayed(Duration.zero);
+      manager.callGate!.complete();
+
+      expect(await call, 'ok:done');
+      expect(manager.connectCallCount, 1);
+      expect(manager.createdClients, hasLength(1));
+      expect(manager.createdClients.first.callCount, 1);
+    });
+
+    test('a tool call interrupted by a disabled connector is not sent again',
+        () async {
+      final config = McpServerConfig(
+        name: 'test-server',
+        enabled: true,
+        command: 'node',
+        authType: McpAuthType.none,
+        transport: McpTransportType.stdio,
+      );
+      manager.mockServers = [config];
+      manager.callGate = Completer<void>();
+
+      final call = manager.executeTool('mcp__test-server__hello', const {});
+      await Future<void>.delayed(Duration.zero);
+      await manager.forgetServer('test-server');
+      manager.callGate!.complete();
+
+      await expectLater(call, throwsA(isA<StateError>()));
+      expect(manager.connectCallCount, 1);
+      expect(manager.createdClients, hasLength(1));
+      expect(manager.createdClients.first.callCount, 1);
+    });
+
+    test('a failing listing that replaces the client under a call lets it answer',
+        () async {
+      final config = McpServerConfig(
+        name: 'test-server',
+        enabled: true,
+        command: 'node',
+        authType: McpAuthType.none,
+        transport: McpTransportType.stdio,
+      );
+      manager.mockServers = [config];
+      manager.listError = StateError('stale listing');
+      manager.callGate = Completer<void>();
+
+      final call = manager.executeTool('mcp__test-server__hello', const {});
+      while (manager.createdClients.isEmpty ||
+          manager.createdClients.first.callCount == 0) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      // A listing miss hits the stale pooled client and self-heals: its retry
+      // closes that client and connects a fresh one. Nothing was saved.
+      final listing = await manager.listToolSpecs();
+      expect(listing, isEmpty);
+      expect(manager.createdClients.first.isDisconnected, isTrue);
+      manager.callGate!.complete();
+
+      // The interrupted call still self-heals and answers once on a new client.
+      await expectLater(call, completion('ok:done'));
+      expect(manager.connectCallCount, 3);
+      expect(
+        manager.createdClients.where((client) => !client.isDisconnected),
+        hasLength(1),
+      );
+    });
+
     test('an inspection records its tools for a cache-only settings read', () async {
       final server = McpServerConfig(
         name: 'demo-server',
@@ -447,16 +638,12 @@ void main() {
         workspacePath: 'workspace-w',
       );
       expect(result.success, isTrue);
+      // The answer belongs to the effective configuration, not to the
+      // workspace that resolved it: a settings read from any workspace is
+      // served by the same entry.
       expect(
-        manager
-            .cachedToolSpecsFor(server, workspacePath: 'workspace-w')
-            ?.map((spec) => spec.name),
+        manager.cachedToolSpecsFor(server)?.map((spec) => spec.name),
         contains('mcp__demo-server__hello'),
-      );
-      // The cache is per workspace: another one learns nothing from it.
-      expect(
-        manager.cachedToolSpecsFor(server, workspacePath: 'workspace-x'),
-        isNull,
       );
     });
 
