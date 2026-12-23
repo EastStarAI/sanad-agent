@@ -26,12 +26,26 @@ class BackgroundToolTask {
   final int generation;
   final RunCancellationScope cancellationScope;
   final DateTime startedAt;
+
+  /// The call's input arguments, for the second entry's command line.
+  final Map<String, dynamic> arguments;
   final Completer<void> settled = Completer<void>();
   DateTime? movedAt;
   DateTime? deadlineAt;
   Future<ToolExecutionResult>? future;
   Map<String, dynamic> lastProgress = const {};
   BackgroundToolTaskStatus status = BackgroundToolTaskStatus.running;
+
+  /// Whether this task currently holds its session's queue.
+  ///
+  /// A task started by the model with `background: true` never holds it (a
+  /// server or watcher does not block the next message), and an interactive
+  /// task releases it as soon as it waits for the user. Send now releases it
+  /// without cancelling the task.
+  bool holdsQueue;
+
+  /// Whether the model started this call directly in the background.
+  final bool startedInBackground;
 
   BackgroundToolTask({
     required this.taskId,
@@ -42,7 +56,9 @@ class BackgroundToolTask {
     required this.generation,
     required this.cancellationScope,
     required this.startedAt,
-  });
+    this.arguments = const {},
+    this.startedInBackground = false,
+  }) : holdsQueue = !startedInBackground;
 
   bool get isMoved => movedAt != null;
 
@@ -101,16 +117,19 @@ class ToolBackgroundRegistry {
   final SessionBusyProjection _busySessions;
   final Duration moveAfter;
   final Uuid _uuid;
+  final BackgroundEntryDelivery? _delivery;
   final Map<String, BackgroundToolTask> _tasks = {};
   final Map<String, _PendingTerminalWrite> _pendingTerminalWrites = {};
 
   ToolBackgroundRegistry({
     required BackgroundToolTaskRepository repository,
     SessionBusyProjection? busySessions,
+    BackgroundEntryDelivery? delivery,
     this.moveAfter = defaultMoveAfter,
     Uuid uuid = const Uuid(),
   }) : _repository = repository,
        _busySessions = busySessions ?? SessionBusyProjection(),
+       _delivery = delivery,
        _uuid = uuid;
 
   /// Creates the live task of one call: its own cancellation scope and its
@@ -122,6 +141,7 @@ class ToolBackgroundRegistry {
     required int generation,
     String? workItemId,
     DateTime? startedAt,
+    bool startedInBackground = false,
   }) {
     final task = BackgroundToolTask(
       taskId: _uuid.v4(),
@@ -137,9 +157,11 @@ class ToolBackgroundRegistry {
         generation: generation,
       ),
       startedAt: startedAt ?? DateTime.now().toUtc(),
+      arguments: toolCall.arguments,
+      startedInBackground: startedInBackground,
     );
     _tasks[task.taskId] = task;
-    _busySessions.holdTask(task.sessionId);
+    if (task.holdsQueue) _busySessions.holdTask(task.sessionId);
     return task;
   }
 
@@ -147,6 +169,36 @@ class ToolBackgroundRegistry {
 
   bool hasRunningTasksFor(String sessionId) =>
       _busySessions.hasTaskHold(sessionId);
+
+  /// The task started waiting for the user: it stops holding the queue (an
+  /// interactive card never blocks the next message) without being cancelled.
+  /// The second entry still comes only from the call's real outcome.
+  void markAwaitingUser(String taskId) {
+    final task = _tasks[taskId];
+    if (task == null || task.status.isTerminal) return;
+    task.status = BackgroundToolTaskStatus.awaitingUser;
+    _releaseHold(task);
+    if (task.isMoved) {
+      _repository.transition(
+        taskId: taskId,
+        to: BackgroundToolTaskStatus.awaitingUser,
+      );
+    }
+  }
+
+  /// Send now: releases every queue hold of one session without cancelling its
+  /// tasks. They keep running and still deliver their second entry.
+  void releaseQueueHoldForSession(String sessionId) {
+    for (final task in _tasks.values.toList(growable: false)) {
+      if (task.sessionId == sessionId) _releaseHold(task);
+    }
+  }
+
+  void _releaseHold(BackgroundToolTask task) {
+    if (!task.holdsQueue) return;
+    task.holdsQueue = false;
+    _busySessions.releaseTask(task.sessionId);
+  }
 
   /// Runs one call and moves it when it is still running after [moveAfter].
   ///
@@ -173,6 +225,9 @@ class ToolBackgroundRegistry {
       runId: runScope.runId,
       generation: runScope.generation,
       workItemId: runScope.workItemId,
+      // The hold rule belongs here: a call the model started in the
+      // background never blocks the next message.
+      startedInBackground: toolCall.arguments['background'] == true,
     );
     final runHandle = runScope.register(
       'background_task:${task.taskId}',
@@ -323,7 +378,9 @@ class ToolBackgroundRegistry {
     _tasks.remove(task.taskId);
     _busySessions.releaseTask(task.sessionId);
     if (!task.settled.isCompleted) task.settled.complete();
-    if (!persisted) {
+    if (persisted) {
+      _delivery?.onTaskSettled(task, result, status);
+    } else {
       Logger('ToolBackgroundRegistry').warning(
         'Terminal record for task ${task.taskId} is pending; it is retried on '
         'the next registry write or settle and at shutdown, and startup '
@@ -395,6 +452,19 @@ class ToolBackgroundRegistry {
         : BackgroundToolTaskStatus.done;
   }
 
+}
+
+/// The second-entry owner.
+///
+/// The registry settles a moved task and tells this port; it never writes the
+/// machine entry itself, so delivery stays one implementation in the runtime
+/// layer where the per-session decision chain lives.
+abstract interface class BackgroundEntryDelivery {
+  void onTaskSettled(
+    BackgroundToolTask task,
+    ToolExecutionResult result,
+    BackgroundToolTaskStatus status,
+  );
 }
 
 /// One terminal record still owed to storage after both write attempts failed.

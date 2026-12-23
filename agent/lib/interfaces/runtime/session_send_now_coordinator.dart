@@ -40,6 +40,7 @@ class SessionSendNowCoordinator {
   final Set<String> _sendNowInFlight;
   final PersistedRuntimeStateRepository? Function() _getPersistedState;
   final void Function(String sessionId) _drainNextQueuedEvent;
+  final void Function(String sessionId) _releaseBackgroundQueueHold;
 
   SessionSendNowCoordinator({
     required SessionTurnExecutor turnExecutor,
@@ -50,6 +51,7 @@ class SessionSendNowCoordinator {
     required Set<String> sendNowInFlight,
     required PersistedRuntimeStateRepository? Function() getPersistedState,
     required void Function(String sessionId) drainNextQueuedEvent,
+    void Function(String sessionId)? releaseBackgroundQueueHold,
   }) : _turnExecutor = turnExecutor,
        _stopCoordinator = stopCoordinator,
        _queueCoordinator = queueCoordinator,
@@ -57,7 +59,9 @@ class SessionSendNowCoordinator {
        _busySessions = busySessions,
        _sendNowInFlight = sendNowInFlight,
        _getPersistedState = getPersistedState,
-       _drainNextQueuedEvent = drainNextQueuedEvent;
+       _drainNextQueuedEvent = drainNextQueuedEvent,
+       _releaseBackgroundQueueHold =
+           releaseBackgroundQueueHold ?? ((_) {});
 
   Future<void> sendPendingSteerNow({
     required String sessionId,
@@ -113,6 +117,9 @@ class SessionSendNowCoordinator {
 
     final addedBusy = _busySessions.add(sessionId);
     _sendNowInFlight.add(sessionId);
+    // Send now releases a background task's queue hold; the task itself keeps
+    // running and still delivers its second entry.
+    _releaseBackgroundQueueHold(sessionId);
     var released = false;
     try {
       // 619a's started row is the fence: if it is still started after the

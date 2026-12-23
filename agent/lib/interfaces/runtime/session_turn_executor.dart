@@ -269,11 +269,14 @@ class SessionTurnExecutor {
     final runtimeOrchestrator = getIt<LocalRuntimeOrchestrator>();
     final sessionManager = getIt<SessionManager>();
     final rootPrecommitted = turnRequest.metadata['root_precommitted'] == true;
+    // A machine wake continues from the entry already in history: no root.
+    final machineContinuation =
+        turnRequest.metadata['machine_continuation'] == true;
     final content = turnRequest.message;
     final rawAttachmentIds = turnRequest.metadata['attachment_ids'];
     final hasAttachments =
         rawAttachmentIds is List && rawAttachmentIds.isNotEmpty;
-    if (content.isEmpty && !hasAttachments) return;
+    if (content.isEmpty && !hasAttachments && !machineContinuation) return;
 
     final trace = TurnStageTrace.current;
     final generation = (_sessionGenerations[event.sessionId] ?? 0) + 1;

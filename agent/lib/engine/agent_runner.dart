@@ -43,6 +43,7 @@ import 'runtime/runner_pending_steer_bridge.dart';
 import 'runtime/runner_steer_callbacks.dart';
 import 'runtime/tool_execution_coordinator.dart';
 import 'runtime/run_cancellation_scope.dart';
+import 'runtime/machine_entry_appender.dart';
 import 'runtime/thinking_field_rejection.dart';
 import '../core/provider_thinking/native_thinking_directive.dart';
 import '../evolution/models/compaction_operation_record.dart';
@@ -74,7 +75,7 @@ export 'runtime/runner_compaction_orchestrator.dart'
 export 'runtime/runner_pending_steer_bridge.dart'
     show PendingSteerDeliveryCommit;
 
-class AgentRunner with ModelStepImagePreparationHost
+class AgentRunner with ModelStepImagePreparationHost, RunnerMachineEntry
     implements
         RunnerRecoveryHost,
         RunnerCompactionHost,

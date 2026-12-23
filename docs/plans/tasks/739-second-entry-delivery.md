@@ -81,28 +81,28 @@ draft's separate 252d is merged here).
 - [x] **Commit:** `feat(252cd): give machine entries their own origin`.
 
 ### G2 - Running turn delivery
-- [ ] **Red:** a result arriving during tool execution and one arriving between steps each appear once in the next request; Stop leaves it; a retry adds nothing.
-- [ ] **Implement:** the delivery service in the decision chain.
-- [ ] **Green:** the runner and delivery tests.
-- [ ] **Commit:** `feat(252cd): deliver results into the running turn`.
+- [x] **Red:** a result arriving during tool execution and one arriving between steps each appear once in the next request; Stop leaves it; a retry adds nothing.
+- [x] **Implement:** the delivery service in the decision chain.
+- [x] **Green:** the runner and delivery tests.
+- [x] **Commit:** `feat(252cd): deliver results into the running turn`.
 
 ### G3 - Idle wake and queue merge
-- [ ] **Red:** a queued message plus a finished task produce one request with the result first; the queue is held only by a running task that did not start with `background: true`; Send now releases without cancelling; a dev server started with `background: true` never holds.
-- [ ] **Implement:** the wake turn with the folded root input and the hold rule.
-- [ ] **Green:** the orchestrator tests.
-- [ ] **Commit:** `feat(252cd): wake the session with the result and the message`.
+- [x] **Red:** a queued message plus a finished task produce one request with the result first; the queue is held only by a running task that did not start with `background: true`; Send now releases without cancelling; a dev server started with `background: true` never holds.
+- [x] **Implement:** the wake turn with the folded root input and the hold rule.
+- [x] **Green:** the orchestrator tests.
+- [x] **Commit:** `feat(252cd): wake the session with the result and the message`.
 
 ### G4 - Exactly once across a crash
-- [ ] **Red:** a crash between append and delivered replays to one row; two tasks finished together give two messages and one wake; delivered records never redeliver.
-- [ ] **Implement:** the idempotent delivery guard.
-- [ ] **Green:** the crash and coalescing tests.
-- [ ] **Commit:** `fix(252cd): make second-entry delivery idempotent`.
+- [x] **Red:** a crash between append and delivered replays to one row; two tasks finished together give two messages and one wake; delivered records never redeliver.
+- [x] **Implement:** the idempotent delivery guard.
+- [x] **Green:** the crash and coalescing tests.
+- [x] **Commit:** `fix(252cd): make second-entry delivery idempotent`.
 
 ### G5 - Compaction and interactive edge cases
-- [ ] **Red:** a result during compaction is not swallowed; an answered card produces the real outcome entry, not the answer text as entry two.
-- [ ] **Implement:** the chain placement and the outcome rule.
-- [ ] **Green:** the compaction and interactive tests.
-- [ ] **Commit:** `fix(252cd): fence delivery against compaction`.
+- [x] **Red:** a result during compaction is not swallowed; an answered card produces the real outcome entry, not the answer text as entry two.
+- [x] **Implement:** the chain placement and the outcome rule.
+- [x] **Green:** the compaction and interactive tests.
+- [x] **Commit:** `fix(252cd): fence delivery against compaction`.
 
 ### G6 - Verification and archive
 - [ ] Analyzer and every focused file through `sanad-dev test`; archive.
