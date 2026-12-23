@@ -73,11 +73,14 @@ class WorkspaceFileSystemCoordinator {
         if (workspace == null || resolvedWorkspacePath == null) {
           throw StateError('Workspace not found or its folder is unavailable.');
         }
+        // The tree names every entry relative to the root the reader and the
+        // tool rows use: the canonical folder, not a registered link to it.
+        final workspaceRoot = normalizePath(resolvedWorkspacePath);
         return _buildDirectorySnapshot(
-          directory: Directory(resolvedWorkspacePath),
+          directory: Directory(workspaceRoot),
           workspaceId: workspace['id'] as String,
-          rootPath: resolvedWorkspacePath,
-          path: resolvedWorkspacePath,
+          rootPath: workspaceRoot,
+          path: workspaceRoot,
           parentPath: null,
           maxEntries: maxEntries,
         );
@@ -99,14 +102,15 @@ class WorkspaceFileSystemCoordinator {
       if (workspace == null || resolvedWorkspacePath == null) {
         throw StateError('Workspace not found or its folder is unavailable.');
       }
-      if (!_isWithinRoot(root: resolvedWorkspacePath, target: requestedPath)) {
+      final workspaceRoot = normalizePath(resolvedWorkspacePath);
+      if (!_isWithinRoot(root: workspaceRoot, target: requestedPath)) {
         throw StateError('Requested path is outside the selected workspace.');
       }
       workspacePath = workspace['id'] as String;
-      rootPath = resolvedWorkspacePath;
+      rootPath = workspaceRoot;
       parentPath = _parentPathFor(
         requestedPath,
-        rootPath: resolvedWorkspacePath,
+        rootPath: workspaceRoot,
       );
     }
 
@@ -272,10 +276,12 @@ class WorkspaceFileSystemCoordinator {
     try {
       final stat = await entity.stat();
       final entityPath = lexicalPath ?? normalizePath(entity.path);
+      final relativePath = _relativePathFor(entityPath, rootPath: rootPath);
+      if (relativePath == null) return null;
       return {
         'name': _entryDisplayName(entityPath),
         'path': entityPath,
-        'relative_path': _relativePathFor(entityPath, rootPath: rootPath),
+        'relative_path': relativePath,
         'type': entity is Directory ? 'directory' : 'file',
         'size': stat.size,
         'modified_at': stat.modified.toIso8601String(),
@@ -332,11 +338,22 @@ class WorkspaceFileSystemCoordinator {
     return parentPath == normalizedTarget ? null : '';
   }
 
-  String _relativePathFor(String entityPath, {required String rootPath}) {
+  /// The workspace-relative name of [entityPath], or null when it is not
+  /// strictly inside [rootPath].
+  ///
+  /// Both paths are canonical, so a `..` result means the entry escaped (a
+  /// link to an outside target) and is never handed to the reader.
+  String? _relativePathFor(String entityPath, {required String rootPath}) {
     if (rootPath.isEmpty) {
       return entityPath;
     }
-    return p.relative(entityPath, from: rootPath);
+    final relative = p.relative(entityPath, from: rootPath);
+    if (p.isAbsolute(relative) ||
+        relative == '..' ||
+        relative.startsWith('..${p.separator}')) {
+      return null;
+    }
+    return relative;
   }
 
   String _entryDisplayName(String entityPath) {
