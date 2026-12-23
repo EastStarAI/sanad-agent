@@ -98,6 +98,7 @@ Rows 1–3 are one owner-proof run (use row number `1` for the fixture log). Res
 - A real-provider `/compact` needs at least 10% of the model window (about 35.8k tokens for 358k) before it does anything; one 140k-character message reached only about 25k tokens in 49 s. Give the token target and the rough character count in the row instead of one seed message.
 - Stop the fixture by its real process group. `kill -- -$!` targets the backgrounded wrapper, not the `dart` child: resolve the group with `lsof -i :58999` / `ps -o pgid=` first, otherwise the old fixture keeps the port, the next start silently fails to bind, and you read the previous log.
 - With `compaction.threshold: 0.25`, a seed that stays at or above the threshold after a cancelled compaction starts another held automatic compaction on the next ordinary question. Use a smaller seed (or release that summary too) before asking it.
+- After Stop returns the queued text to the composer, click `chat_input` before sending Enter. A desktop tap on the Stop button is a tap outside the composer and unfocuses it (`onTapOutside`), so a bare `press_key` Enter goes nowhere and the row looks failed. The queued box carries `queued_messages_box`, so a `--only-keys` snapshot shows it while the message is held.
 
 ## Evidence checklist
 
