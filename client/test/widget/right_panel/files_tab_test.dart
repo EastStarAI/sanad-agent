@@ -291,4 +291,67 @@ void main() {
     expect(panel.tabs.where((t) => t.kind == RightPanelTabKind.file), hasLength(1));
     expect(panel.activeTab, RightPanelTab.file(expectedPath));
   });
+
+  testWidgets('at 390x844 Arabic RTL sheet uses 48 px rows, mirrored chevrons, ellipsized names, and LTR paths', (
+    tester,
+  ) async {
+    const longName = 'a_very_long_workspace_file_name_that_must_ellipsize_on_a_phone_screen.dart';
+    transport.browseWorkspaceTreeHandler = ({agent, workspaceId, path}) async => snapshot('/repo/arabic-check', [
+      const WorkspaceTreeEntry(name: 'src', path: '/repo/arabic-check/src', relativePath: 'src', isDirectory: true),
+      WorkspaceTreeEntry(
+        name: longName,
+        path: '/repo/arabic-check/$longName',
+        relativePath: longName,
+        isDirectory: false,
+        size: 1200,
+      ),
+    ]);
+
+    final panel = RightPanelController()..open(const RightPanelTab.files());
+    addTearDown(panel.dispose);
+    final registry = RightPanelTabRegistry()
+      ..register(
+        RightPanelTabKind.files,
+        builder: (context, tab) => FilesTab(
+          controller: controller,
+          device: device,
+          workspaceId: 'ws-1',
+          onOpenFile: (_) {},
+        ),
+        label: (context, tab) => AppLocalizations.of(context)!.rightPanelFilesTabTitle,
+      );
+
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(390, 844);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('ar'),
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: RightPanelSheetHost(
+          controller: panel,
+          registry: registry,
+          enabled: true,
+          child: const Scaffold(body: SizedBox.shrink()),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(Directionality.of(tester.element(find.byKey(const Key('right_panel_sheet')))), TextDirection.rtl);
+    expect(tester.getSize(find.byKey(const ValueKey('right_panel_tree_row_src'))).height, greaterThanOrEqualTo(48));
+    expect(tester.getSize(find.byKey(const Key('right_panel_files_refresh_btn'))).height, greaterThanOrEqualTo(48));
+
+    final nameText = tester.widget<Text>(find.text(longName));
+    expect(nameText.overflow, TextOverflow.ellipsis);
+    expect(nameText.maxLines, 1);
+    expect(nameText.textDirection, TextDirection.ltr);
+    expect(tester.widget<Text>(find.text('/repo')).textDirection, TextDirection.ltr);
+
+    final flips = tester.widgetList<Transform>(
+      find.descendant(of: find.byKey(const ValueKey('right_panel_tree_row_src')), matching: find.byType(Transform)),
+    );
+    expect(flips.any((t) => t.transform.storage[0] < 0), isTrue, reason: 'collapsed chevron mirrors in RTL');
+  });
 }

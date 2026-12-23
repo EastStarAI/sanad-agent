@@ -1,7 +1,7 @@
 ---
 title: "722: Files tab - the workspace tree"
 status: "todo"
-current_gate: "G4"
+current_gate: "G5"
 remaining_estimate: "100%"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
@@ -71,10 +71,10 @@ existing workspace-tree command, and opens a file tab when a file is tapped.
 - [x] **Commit:** `feat(722): open a file tab from the tree`.
 
 ### G4 - Phone and RTL
-- [ ] **Red:** at 390x844 in the sheet the tree scrolls with 48 px rows, ellipsized names and mirrored chevrons; paths stay LTR.
-- [ ] **Implement:** phone sizing.
-- [ ] **Green:** phone-width test.
-- [ ] **Commit:** `feat(722): fit the tree on a phone`.
+- [x] **Red:** at 390x844 in the sheet the tree scrolls with 48 px rows, ellipsized names and mirrored chevrons; paths stay LTR.
+- [x] **Implement:** phone sizing.
+- [x] **Green:** phone-width test.
+- [x] **Commit:** `feat(722): fit the tree on a phone`.
 
 ### G5 - Verification and archive
 - [ ] `fvm flutter analyze`, focused tests, archive with timing and UI evidence.

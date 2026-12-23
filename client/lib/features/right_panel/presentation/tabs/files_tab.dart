@@ -5,12 +5,14 @@ import 'package:material_symbols_icons/symbols.dart';
 
 import '../../../../l10n/app_localizations.dart';
 import '../../../../core/presentation/widgets/app_progress_indicator.dart';
+import '../../../../utils/app_platform.dart';
 import '../../../conversations/data/repositories/conversation_cache_repository.dart';
 import '../../../conversations/domain/models/session_workspace_scope.dart';
 import '../../../conversations/domain/models/workspace_tree_entry.dart';
 import '../../../conversations/domain/models/workspace_tree_snapshot.dart';
 import '../../../devices/domain/models/device_config.dart';
 import '../widgets/file_tree_row.dart';
+import '../widgets/right_panel_sheet.dart';
 
 /// Holds loaded snapshots, expanded folders, errors, and scroll position for
 /// the right-panel Files tab across sheet dismiss, resize, and rotation.
@@ -195,6 +197,9 @@ class _FilesTabState extends State<FilesTab> {
     final l10n = AppLocalizations.of(context)!;
     final theme = Theme.of(context);
     final controller = widget.controller;
+    final isSheet = AppPlatform.isMobile || context.findAncestorWidgetOfExactType<RightPanelSheet>() != null;
+    final minTarget = isSheet ? RightPanelSheet.minTargetSize : 32.0;
+    final minRowHeight = isSheet ? RightPanelSheet.minTargetSize : 36.0;
 
     return AnimatedBuilder(
       animation: controller,
@@ -225,13 +230,13 @@ class _FilesTabState extends State<FilesTab> {
                       tooltip: l10n.rightPanelFilesRefreshTooltip,
                       onPressed: controller.isLoading('') ? null : controller.refresh,
                       icon: const Icon(Symbols.refresh, size: 18),
-                      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-                      visualDensity: VisualDensity.compact,
+                      constraints: BoxConstraints(minWidth: minTarget, minHeight: minTarget),
+                      visualDensity: isSheet ? VisualDensity.standard : VisualDensity.compact,
                     ),
                   ],
                 ),
               ),
-            Expanded(child: _buildBody(context, root, nodes, l10n, theme)),
+            Expanded(child: _buildBody(context, root, nodes, l10n, theme, minRowHeight: minRowHeight)),
             if (controller.anyTruncated)
               Padding(
                 key: const Key('right_panel_files_truncated'),
@@ -252,8 +257,9 @@ class _FilesTabState extends State<FilesTab> {
     WorkspaceTreeSnapshot? root,
     List<_TreeNode> nodes,
     AppLocalizations l10n,
-    ThemeData theme,
-  ) {
+    ThemeData theme, {
+    required double minRowHeight,
+  }) {
     final controller = widget.controller;
     if (!controller.hasWorkspace) {
       return Center(
@@ -297,6 +303,7 @@ class _FilesTabState extends State<FilesTab> {
           entry: entry,
           depth: node.depth,
           isExpanded: controller.isExpanded(entry.path),
+          minHeight: minRowHeight,
           onTap: () {
             if (entry.isDirectory) {
               controller.toggleDirectory(entry.path);
