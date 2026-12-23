@@ -669,9 +669,7 @@ class DeviceConversationStore {
     }
   }
 
-  int get pendingRequestArrivalSeq => _pendingSuspendedRegistry.arrivalSeq;
-  Set<String> pendingRequestIdsArrivedSince(String sessionId, int seq) =>
-      _pendingSuspendedRegistry.idsArrivedSince(sessionId, seq);
+  int get pendingRequestSeq => _pendingSuspendedRegistry.mutationSeq;
 
   void setPendingSuspendedRequest(DeviceSuspendedRequest? request, {bool recordArrival = true}) {
     if (request == null) {
@@ -781,7 +779,7 @@ class DeviceConversationStore {
     Map<String, dynamic> payload, {
     required String sessionId,
     ExecutionApplySource source = ExecutionApplySource.hydration,
-    Set<String>? preservePendingRequestIds,
+    int? pendingStateSeq,
   }) {
     final executionPayload = payload['execution_snapshot'];
     hydrateExecutionSnapshot(
@@ -807,32 +805,26 @@ class DeviceConversationStore {
         : attention['pending_permission_request_ids'];
     final hasCompletePendingIds =
         rawPendingIds is List && rawPendingIds.every((id) => id is String && id.isNotEmpty);
-    final preserved = preservePendingRequestIds ?? const <String>{};
-    if (hasCompletePendingIds) {
-      final keepIds = <String>{...rawPendingIds.cast<String>(), ...preserved};
-      if (_pendingSuspendedRegistry.retainIds(sessionId, keepIds)) {
-        _emitPendingSuspended();
-        _emitAttention();
-      }
-    }
-    if (payload.containsKey('pending_permission_request') || attention.containsKey('pending_permission_request')) {
-      final rawPermission = payload['pending_permission_request'] ?? attention['pending_permission_request'];
-      if (rawPermission is Map) {
-        setPendingSuspendedRequest(
-          DeviceSuspendedRequest.fromJson({
+    final hasSingletonField =
+        payload.containsKey('pending_permission_request') || attention.containsKey('pending_permission_request');
+    final rawPermission = hasSingletonField
+        ? (payload['pending_permission_request'] ?? attention['pending_permission_request'])
+        : null;
+    final singleton = rawPermission is Map
+        ? DeviceSuspendedRequest.fromJson({
             ...Map<String, dynamic>.from(rawPermission),
             'session_id': sessionId,
-          }),
-          recordArrival: false,
-        );
-      } else if (!hasCompletePendingIds) {
-        if (preserved.isEmpty) {
-          clearPendingSuspendedRequestForSession(sessionId);
-        } else if (_pendingSuspendedRegistry.retainIds(sessionId, preserved)) {
-          _emitPendingSuspended();
-          _emitAttention();
-        }
-      }
+          })
+        : null;
+    if (_pendingSuspendedRegistry.reconcileSnapshot(
+      sessionId,
+      completeIds: hasCompletePendingIds ? rawPendingIds.cast<String>().toSet() : null,
+      singleton: singleton,
+      hasSingletonField: hasSingletonField,
+      sinceSeq: pendingStateSeq,
+    )) {
+      _emitPendingSuspended();
+      _emitAttention();
     }
 
     if (payload.containsKey('runtime_notice') || attention.containsKey('runtime_notice')) {

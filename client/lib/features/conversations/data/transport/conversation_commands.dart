@@ -600,6 +600,7 @@ class ConversationCommands {
 
   Future<SessionQueryResult> getSessions({SessionQueryRequest? query}) async {
     final requestId = generateConversationRequestId();
+    final pendingStateSeq = _conversationStore.pendingRequestSeq;
     final result = await _gateway.request(
       command: 'get_sessions',
       payload: {'request_id': requestId, ...?query?.toJson()},
@@ -622,6 +623,7 @@ class ConversationCommands {
             sessionMap,
             sessionId: sessionId,
             source: ExecutionApplySource.reconciliation,
+            pendingStateSeq: pendingStateSeq,
           );
         }
         return Session.fromJson(sessionMap);

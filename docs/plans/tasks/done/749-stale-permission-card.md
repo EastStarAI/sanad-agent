@@ -26,12 +26,12 @@ Clear stale answered or timed-out permission cards on reconnect and on older Age
 
 ### G2 — Complete pending request IDs on reconnect (a)
 - [x] Agent emits additive `pending_permission_request_ids` in `session_history` runtime state, merging live bridge requests and durable `awaiting_permission` checkpoints.
-- [x] Client `PendingSuspendedRequestRegistry.retainIds` and `DeviceConversationStore.hydrateSessionState` reconcile against `pending_permission_request_ids` while protecting in-flight live arrivals and never treating a legacy singleton as complete.
-- [x] Agent and Client tests pass for (a).
+- [x] Client `PendingSuspendedRequestRegistry.reconcileSnapshot` and `DeviceConversationStore.hydrateSessionState` reconcile against `pending_permission_request_ids` while protecting in-flight live arrivals and live clears (including terminal clears) newer than the read, and never treating a legacy singleton as complete. *(Round 2: unticked after review finding 1 showed an older singleton reply reviving a card after a live clear; fixed via monotonic arrival/clear seq tracking in `PendingSuspendedRequestRegistry` and passed to both `loadSessionHistory` and `getSessions`, then re-ticked.)*
+- [x] Agent and Client tests pass for (a). *(Round 2: red-then-green across permission, clarification, secret, and elicitation for live clear, terminal clear, live arrival, clear-then-rearrival, and `getSessions`.)*
 
 ### G3 — Coalesced refresh for older Agents (b)
-- [x] `ConversationEventHandler` triggers one coalesced `onPendingPermissionsRefreshRequired` callback on `tool_result` when pending requests exist and no `tool_permission_resolved` has been observed; `SocketConversationClient` wires it to `loadSessionHistory(sessionId, intent: HistoryHydrationIntent.reconcileTail)`.
-- [x] Client tests pass for (b) (coalescing, clears when legacy Agent returns null, keeps live card when Agent returns it, stops refreshing after `tool_permission_resolved`).
+- [x] `ConversationEventHandler` triggers one coalesced `onPendingPermissionsRefreshRequired` callback on `tool_result` when pending requests exist and no `tool_permission_resolved` has been observed, keeping at most one bounded retry when a later `tool_result` arrives during an inconclusive refresh; `SocketConversationClient` wires it to `loadSessionHistory(sessionId, intent: HistoryHydrationIntent.reconcileTail)`. *(Round 2: unticked after review finding 2 showed a `tool_result` arriving while a refresh was in flight being dropped on an older Agent; fixed with one bounded retry bit cleared on resolution/reset/dispose while keeping the common burst at one request, then re-ticked.)*
+- [x] Client tests pass for (b) (coalescing, one bounded retry on inconclusive reply, clears when legacy Agent returns null, keeps live card when Agent returns it, stops refreshing after `tool_permission_resolved`).
 
 ### G4 — Isolation test, docs, verification, and archive
 - [x] Tighten the foreign-Agent event in `client/test/unit/services/device_conversation_event_handler_test.dart:615` to use the same `session_id` (`session-1`) and verify rejection separately.
@@ -43,7 +43,7 @@ Clear stale answered or timed-out permission cards on reconnect and on older Age
 - [x] Given `req-a` and `req-b` are shown and `req-a` is answered offline, when `session_history` arrives with `pending_permission_request_ids: ['req-b']` and `pending_permission_request: req-b`, then `req-a` is removed and `req-b` stays visible.
 - [x] Given `req-a` and `req-b` are shown and an older Agent returns only `pending_permission_request: req-b` (no `pending_permission_request_ids`), then neither card is evicted.
 - [x] Given a live `tool_permission_request` (`req-c`) arrives while `get_session_history` is in flight, when the older snapshot arrives without `req-c`, then `req-c` remains visible.
-- [x] Given no `tool_permission_resolved` has arrived and `req-a` is pending, when sibling `tool_result` events arrive in a burst, then exactly one coalesced `get_session_history` refresh is issued and the handler never clears `req-a` itself.
+- [x] Given no `tool_permission_resolved` has arrived and `req-a` is pending, when sibling `tool_result` events arrive in a burst, then exactly one coalesced `get_session_history` refresh is issued and the handler never clears `req-a` itself. *(Round 2: if the first reply does not settle the session while another `tool_result` arrived in flight, exactly one bounded retry follows; a burst settled by the first reply stays one request.)*
 - [x] Given an older Agent responds to that refresh with `pending_permission_request: null`, then `req-a` clears; given a current Agent responds with `pending_permission_request_ids: ['req-a']`, then `req-a` stays visible.
 - [x] Given `tool_permission_resolved` has been observed, then subsequent `tool_result` events trigger no refresh.
 - [x] Foreign-Agent `tool_result` with the same `session_id` is rejected without mutating messages or pending cards.

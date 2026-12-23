@@ -49,6 +49,7 @@ class ConversationEventHandler {
   final Future<void> Function(String sessionId)? _onReplayTailHydrationRequired;
   final Future<void> Function(String sessionId)? _onPendingPermissionsRefreshRequired;
   final Set<String> _pendingPermissionRefreshesInFlight = {};
+  final Set<String> _pendingPermissionRefreshRetryPending = {};
   bool _sawToolPermissionResolved = false;
   late final StreamSubscription<Map<String, dynamic>> _eventSubscription;
 
@@ -412,27 +413,43 @@ class ConversationEventHandler {
 
   void _requestPendingPermissionsRefresh(String sessionId) {
     final refresh = _onPendingPermissionsRefreshRequired;
-    if (refresh == null || !_pendingPermissionRefreshesInFlight.add(sessionId)) {
+    if (refresh == null) return;
+    if (!_pendingPermissionRefreshesInFlight.add(sessionId)) {
+      _pendingPermissionRefreshRetryPending.add(sessionId);
       return;
     }
-    unawaited(
-      () async {
-        try {
-          await refresh(sessionId);
-        } catch (_) {
-          // Best-effort refresh: never clear pending cards on failure.
-        } finally {
-          _pendingPermissionRefreshesInFlight.remove(sessionId);
-        }
-      }(),
-    );
+    unawaited(_runPendingPermissionsRefresh(sessionId, refresh, isRetry: false));
+  }
+
+  Future<void> _runPendingPermissionsRefresh(
+    String sessionId,
+    Future<void> Function(String sessionId) refresh, {
+    required bool isRetry,
+  }) async {
+    try {
+      await refresh(sessionId);
+    } catch (_) {
+      // Best-effort refresh: never clear pending cards on failure.
+    } finally {
+      _pendingPermissionRefreshesInFlight.remove(sessionId);
+      final retryPending = _pendingPermissionRefreshRetryPending.remove(sessionId);
+      if (retryPending &&
+          !isRetry &&
+          !_sawToolPermissionResolved &&
+          _conversationStore.attentionStateFor(sessionId).pendingSuspendedRequests.isNotEmpty) {
+        _pendingPermissionRefreshesInFlight.add(sessionId);
+        unawaited(_runPendingPermissionsRefresh(sessionId, refresh, isRetry: true));
+      }
+    }
   }
 
   void resetPermissionResolutionObservation() {
     _sawToolPermissionResolved = false;
+    _pendingPermissionRefreshRetryPending.clear();
   }
 
   void dispose() {
+    _pendingPermissionRefreshRetryPending.clear();
     unawaited(_eventSubscription.cancel());
   }
 }
