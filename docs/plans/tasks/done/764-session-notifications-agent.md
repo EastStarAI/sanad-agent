@@ -92,6 +92,7 @@ the overlap to those constructor/wiring lines.
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
 |---|---|---:|---:|---|---|
-| writer | subq-savant-1.4-free (terminal) | 20.3 | 0.0 | - | single writer session; active is the wall span from G0 to the archive commit, no delegation waits |
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 32.7 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-764-session-notifications] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 6.5 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time 150m vs 20.3m wall; lines 240 vs 600; weight 3 vs 3; review rounds 0
+Estimate vs actual: time 150m vs 41.9m wall; lines 240 vs 649; weight 3 vs -; review rounds 1
