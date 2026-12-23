@@ -114,7 +114,7 @@ Usage:
   supervisor.mjs close --run <dir> [--abort-queued] [--wait] [--json]
   supervisor.mjs status (--run <dir> [--run <dir> ...]) [--brief] [--json] [--task <id>]
   supervisor.mjs watch [--run <dir> ...] --cursor <file> [--once] [--linger-sec <n>] [--timeout-sec <n>] [--all] [--json] [--summary-command <command>] [--size-cap <path>:<bytes> ...] [--external <command|file:path>] [--running-cards <file>]
-  supervisor.mjs guard (--cursor <file> | --run <dir> [--run <dir> ...]) [--absent-sec <n>] [--interval-sec <n>]
+  supervisor.mjs guard --cursor <file> [--absent-sec <n>] [--interval-sec <n>]
   supervisor.mjs inspect --run <dir> --task <id>
   supervisor.mjs timeline --run <dir> --task <id> [--follow]
   supervisor.mjs logs --run <dir> --task <id> [--stream stdout|stderr|both] [--tail <n>] [--follow]

@@ -1,8 +1,7 @@
 // The watch/guard pair's machine-local presence.
 //
-// A coordinator is identified by its watch cursor file (or by its run
-// directories when no cursor is given), so two coordinators or two runs on one
-// machine never share a heartbeat. Each side keeps one small JSON record with
+// A coordinator is identified by its watch cursor file, so two coordinators on
+// one machine never share a heartbeat. Each side keeps one small JSON record with
 // its pid, that process's start token, and a heartbeat:
 //
 // - a killed process fails the liveness check, whatever the file says;
@@ -18,12 +17,13 @@
 
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 
 import {
   fail,
   formatDuration,
   processIsAlive,
+  readJournalEvents,
   secondsOption,
   sha256,
   sleepSync,
@@ -41,21 +41,30 @@ const PRESENCE_STALE_MS = 15_000;
 // One gap this much larger than the loop interval is a suspend/resume (or a long
 // stall), not absence: the count restarts instead of charging suspended time.
 const SLEEP_JUMP_MS = 30_000;
-const HEARTBEAT_MS = 1_000;
+// Five seconds stays well inside PRESENCE_STALE_MS and keeps the watch's 500 ms
+// liveness tick from rewriting the record every second.
+const HEARTBEAT_MS = 5_000;
 
+// The cursor may not exist yet at the first start: resolve the nearest existing
+// ancestor and re-append the missing tail, so a symlinked folder gives the same
+// identity before and after the file is created.
 function canonicalPath(path) {
   const absolute = resolve(path);
+  let existing = absolute;
+  const missing = [];
+  while (!existsSync(existing) && dirname(existing) !== existing) {
+    missing.unshift(basename(existing));
+    existing = dirname(existing);
+  }
   try {
-    return realpathSync(absolute);
+    return join(realpathSync(existing), ...missing);
   } catch {
     return absolute;
   }
 }
 
-export function coordinatorIdentity({ cursor = null, runs = [] } = {}) {
-  if (cursor) return `cursor:${canonicalPath(cursor)}`;
-  const dirs = [...new Set((runs ?? []).map((entry) => canonicalPath(entry)))].sort();
-  return `runs:${dirs.join('|')}`;
+export function coordinatorIdentity({ cursor } = {}) {
+  return `cursor:${canonicalPath(cursor)}`;
 }
 
 export function presencePaths(identity, { configDir = configRoot() } = {}) {
@@ -156,42 +165,32 @@ export function noteWatchStart({ identity, nowMs = clockNowMs(), configDir = con
   return 'no guard is running for this coordinator; start one with: supervisor.mjs guard --cursor <file>';
 }
 
+const quietly = (write) => {
+  try { return write(); } catch { return null; }
+};
+
 // Registers this watch process and returns its throttled heartbeat plus the
 // one-time notice (null when a guard is live or one was already printed).
+// Presence is best-effort: a directory in a record's place, an unwritable
+// folder, or a full disk must never stop the watch itself.
 export function watchPresenceStart({ identity, nowMs = clockNowMs(), configDir = configRoot() } = {}) {
-  const notice = noteWatchStart({ identity, nowMs, configDir });
-  writePresence('watch', identity, { nowMs, configDir });
-  let lastBeatMs = nowMs - HEARTBEAT_MS;
+  const notice = quietly(() => noteWatchStart({ identity, nowMs, configDir }));
+  quietly(() => writePresence('watch', identity, { nowMs, configDir }));
+  let lastBeatMs = nowMs;
   return {
     notice,
     beat(beatMs = clockNowMs()) {
       if (beatMs - lastBeatMs < HEARTBEAT_MS) return;
       lastBeatMs = beatMs;
-      writePresence('watch', identity, { nowMs: beatMs, configDir });
+      quietly(() => writePresence('watch', identity, { nowMs: beatMs, configDir }));
     },
   };
 }
 
 function lastJournalSeq(runDir) {
-  const journal = join(runDir, 'events.jsonl');
-  if (!existsSync(journal)) return 0;
-  let content;
-  try {
-    content = readFileSync(journal, 'utf8');
-  } catch {
-    return null;
-  }
-  let last = 0;
-  for (const line of content.split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    try {
-      const event = JSON.parse(line);
-      if (Number.isInteger(event.seq)) last = Math.max(last, event.seq);
-    } catch {
-      // A partially flushed trailing line is not an event yet.
-    }
-  }
-  return last;
+  const events = readJournalEvents(join(runDir, 'events.jsonl'));
+  if (events == null) return null;
+  return events.reduce((last, event) => Math.max(last, event.seq), 0);
 }
 
 function unreadEventCount(cursorPath) {
@@ -212,13 +211,7 @@ function unreadEventCount(cursorPath) {
   }
 }
 
-function dueReminderCount() {
-  try {
-    return dueReminders().length;
-  } catch {
-    return null;
-  }
-}
+const dueReminderCount = () => quietly(() => dueReminders().length);
 
 const waiting = (count, label) => (count == null ? `${label}: unknown` : `${label}: ${count}`);
 
@@ -229,10 +222,10 @@ function guardAlarmLine({ absentMs, limitMs, cursor }) {
 }
 
 export function guardCommand(options) {
-  const runs = [...new Set((options.runs ?? []).map((entry) => resolve(entry)))];
-  const cursor = options.cursor ? resolve(options.cursor) : null;
-  if (!cursor && runs.length === 0) fail('guard requires --cursor <file> or --run <dir>');
-  const identity = coordinatorIdentity({ cursor, runs });
+  if (options.runs?.length) fail('guard does not take --run; give its coordinator cursor with --cursor <file>');
+  if (!options.cursor) fail('guard requires --cursor <file>');
+  const cursor = resolve(options.cursor);
+  const identity = coordinatorIdentity({ cursor });
   const limitMs = secondsOption(options, 'absent-sec', DEFAULT_ABSENT_MS, '--absent-sec');
   const intervalMs = Math.max(10, secondsOption(options, 'interval-sec', DEFAULT_INTERVAL_MS, '--interval-sec'));
   const startedMs = clockNowMs();

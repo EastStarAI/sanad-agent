@@ -6,7 +6,7 @@
 
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
@@ -23,6 +23,7 @@ const {
   presenceIsLive,
   presencePaths,
   readPresence,
+  watchPresenceStart,
   writePresence,
 } = await import(join(SKILL, 'scripts', 'supervisor-presence.mjs'));
 
@@ -196,26 +197,47 @@ test('guard CLI requires a coordinator identity', () => {
     const result = runSupervisor(['guard'], fx.env, { allowFail: true });
     assert.equal(result.status, 2);
     assert.match(result.stderr, /requires --cursor/);
+
+    const refused = runSupervisor(['guard', '--run', fx.root], fx.env, { allowFail: true });
+    assert.equal(refused.status, 2);
+    assert.match(refused.stderr, /does not take --run/);
   } finally {
     fx.cleanup();
   }
 });
 
-test('coordinator identity is the cursor, or sorted runs without one', () => {
+test('coordinator identity is the resolved cursor file', () => {
   const fx = createFixture('delegate-guard-identity-');
   try {
     assert.notEqual(
       coordinatorIdentity({ cursor: join(fx.root, 'a.cursor') }),
       coordinatorIdentity({ cursor: join(fx.root, 'b.cursor') }),
     );
+    // The cursor may not exist yet, and a symlinked folder must give the same
+    // identity before and after the file is created.
+    const real = join(fx.root, 'real');
+    const link = join(fx.root, 'link');
+    mkdirSync(real);
+    symlinkSync(real, link);
     assert.equal(
-      coordinatorIdentity({ runs: [join(fx.root, 'b'), join(fx.root, 'a')] }),
-      coordinatorIdentity({ runs: [join(fx.root, 'a'), join(fx.root, 'b')] }),
+      coordinatorIdentity({ cursor: join(link, 'coordinator.cursor') }),
+      coordinatorIdentity({ cursor: join(real, 'coordinator.cursor') }),
     );
-    assert.notEqual(
-      coordinatorIdentity({ cursor: join(fx.root, 'a.cursor') }),
-      coordinatorIdentity({ runs: [join(fx.root, 'a')] }),
-    );
+  } finally {
+    fx.cleanup();
+  }
+});
+
+test('the watch heartbeat is throttled to five seconds', () => {
+  const fx = createFixture('delegate-guard-beat-');
+  try {
+    const identity = coordinatorIdentity({ cursor: join(fx.root, 'coordinator.cursor') });
+    const presence = watchPresenceStart({ identity, nowMs: BASE_NOW_MS, configDir: fx.config });
+    assert.equal(readPresence('watch', identity, { configDir: fx.config }).updatedAtMs, BASE_NOW_MS);
+    presence.beat(BASE_NOW_MS + 1_000);
+    assert.equal(readPresence('watch', identity, { configDir: fx.config }).updatedAtMs, BASE_NOW_MS);
+    presence.beat(BASE_NOW_MS + 5_000);
+    assert.equal(readPresence('watch', identity, { configDir: fx.config }).updatedAtMs, BASE_NOW_MS + 5_000);
   } finally {
     fx.cleanup();
   }
@@ -480,6 +502,31 @@ test('damaged presence records never stop the watch or silence the guard', async
     assert.match(result.stdout, /no watch for this coordinator/);
   } finally {
     if (guard.child) await stop(guard);
+    fx.cleanup();
+  }
+});
+
+test('a broken presence path never stops the watch', () => {
+  const fx = createFixture('delegate-guard-broken-');
+  try {
+    const runDir = writeRun(fx.root);
+    const cursor = join(fx.root, 'coordinator.cursor');
+    const paths = presencePaths(coordinatorIdentity({ cursor }), { configDir: fx.config });
+    // A directory where a record belongs.
+    mkdirSync(paths.watch, { recursive: true });
+    const directory = watchOnce(fx, runDir, cursor);
+    assert.equal(directory.status, 4, directory.stderr);
+    // An unwritable presence folder.
+    rmSync(paths.watch, { recursive: true, force: true });
+    if (process.getuid?.() === 0) return;
+    chmodSync(paths.dir, 0o500);
+    try {
+      const unwritable = watchOnce(fx, runDir, cursor);
+      assert.equal(unwritable.status, 4, unwritable.stderr);
+    } finally {
+      chmodSync(paths.dir, 0o700);
+    }
+  } finally {
     fx.cleanup();
   }
 });

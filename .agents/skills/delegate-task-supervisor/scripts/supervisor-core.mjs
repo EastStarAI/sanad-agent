@@ -67,6 +67,30 @@ export function readJson(path, label = path) {
   }
 }
 
+// The run journal is one JSON event per line; a partially flushed trailing line
+// is not an event yet. Null means the journal exists but could not be read, so
+// a caller reporting counts can say "unknown" instead of zero.
+export function readJournalEvents(journalPath) {
+  if (!existsSync(journalPath)) return [];
+  let content;
+  try {
+    content = readFileSync(journalPath, 'utf8');
+  } catch {
+    return null;
+  }
+  const events = [];
+  for (const line of content.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      const event = JSON.parse(line);
+      if (event && Number.isInteger(event.seq)) events.push(event);
+    } catch {
+      // A partially flushed trailing line is re-read on the next scan.
+    }
+  }
+  return events;
+}
+
 // A request acknowledgement, a run completion, and a follow view are waited
 // for event-first (a watcher) with this bounded rescan as the contract: a
 // missed filesystem event must not strand the caller until its deadline.
