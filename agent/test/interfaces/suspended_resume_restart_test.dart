@@ -1256,7 +1256,9 @@ void main() {
           expect(appender.rows.single.content, contains('interrupted'));
           expect(
             appender.rows.single.content,
-            contains('Its process tree was terminated.'),
+            contains(
+              'Its process is no longer running after the restart cleanup.',
+            ),
           );
           expect(replayed, 0);
           expect(executions, 1);

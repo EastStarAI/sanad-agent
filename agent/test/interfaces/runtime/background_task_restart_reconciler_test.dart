@@ -46,6 +46,7 @@ void main() {
   late Map<String, List<Message>> histories;
   late Set<int> failingPids;
   late Set<int> alreadyExitedPids;
+  late Set<int> unverifiedPids;
   late List<String> wakes;
   late bool wakeError;
   late bool sessionBusy;
@@ -67,6 +68,7 @@ void main() {
     histories = {sessionId: appender.rows};
     failingPids = {};
     alreadyExitedPids = {};
+    unverifiedPids = {};
     wakes = [];
     wakeError = false;
     sessionBusy = false;
@@ -105,10 +107,15 @@ void main() {
           throw StateError('termination failed');
         }
         terminated.add(fingerprint);
+        final unverified = unverifiedPids.contains(fingerprint.pid);
         return ToolProcessCleanupReport(
-          outcome: ToolProcessCleanupOutcome.exited,
+          outcome: unverified
+              ? ToolProcessCleanupOutcome.failed
+              : ToolProcessCleanupOutcome.exited,
           pid: fingerprint.pid,
-          diagnostics: alreadyExitedPids.contains(fingerprint.pid)
+          diagnostics: unverified
+              ? 'restart_cleanup_unverified'
+              : alreadyExitedPids.contains(fingerprint.pid)
               ? 'already_exited_after_restart'
               : null,
         );
@@ -175,7 +182,11 @@ void main() {
     expect(entry.metadata?['message_id'], 'background:task-1');
     expect(entry.content, contains('Background task task-1 interrupted'));
     expect(entry.content, contains('interrupted by a restart'));
-    expect(entry.content, contains('Its process tree was terminated.'));
+    expect(
+      entry.content,
+      contains('Its process is no longer running after the restart cleanup.'),
+    );
+    expect(entry.content, isNot(contains('was terminated')));
     final record = persisted.backgroundTasks.findTask('task-1')!;
     expect(record.status, BackgroundToolTaskStatus.delivered);
     expect(record.resultMessageId, 'background:task-1');
@@ -192,12 +203,29 @@ void main() {
     await reconcile();
 
     final entry = appender.rows.single;
-    expect(entry.content, contains('could not be confirmed terminated'));
+    expect(entry.content, contains('could not be confirmed as stopped'));
     expect(entry.content, isNot(contains('was terminated')));
     expect(
       persisted.backgroundTasks.findTask('task-1')!.status,
       BackgroundToolTaskStatus.delivered,
     );
+  });
+
+  test('an unverified cleanup report is not reported as a termination',
+      () async {
+    unverifiedPids.add(4242);
+    insertTask(
+      'task-1',
+      toolCallId: 'call-1',
+      processFingerprint: fingerprint(4242),
+    );
+
+    await reconcile();
+
+    final entry = appender.rows.single;
+    expect(entry.content, contains('could not be confirmed as stopped'));
+    expect(entry.content, isNot(contains('no longer running')));
+    expect(entry.content, isNot(contains('was terminated')));
   });
 
   test('an already-exited tree and a missing fingerprint do not claim termination', () async {

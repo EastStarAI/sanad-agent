@@ -174,13 +174,15 @@ class BackgroundTaskRestartReconciler {
           } else if (cleanupOutcome == 'exited' ||
               cleanupOutcome == 'escalated') {
             _logger.info(
-              'Terminated the persisted process tree of background task '
-              '${record.taskId} (pid ${fingerprint.pid}): $cleanupOutcome.',
+              'Process of background task ${record.taskId} '
+              '(pid ${fingerprint.pid}) is no longer running after the '
+              'restart cleanup: $cleanupOutcome.',
             );
           } else {
             _logger.warning(
-              'Could not confirm termination of background task '
-              '${record.taskId} (pid ${fingerprint.pid}): $cleanupOutcome.',
+              'Process of background task ${record.taskId} '
+              '(pid ${fingerprint.pid}) could not be confirmed as stopped: '
+              '$cleanupOutcome.',
             );
           }
         }
@@ -387,10 +389,11 @@ class BackgroundTaskRestartReconciler {
       'exited'
           when settled.cleanupDiagnostics == 'already_exited_after_restart' =>
         'Its process tree had already exited.',
-      'exited' || 'escalated' => 'Its process tree was terminated.',
+      'exited' || 'escalated' =>
+        'Its process is no longer running after the restart cleanup.',
       null => 'It had no process fingerprint to terminate.',
       _ =>
-        'Its process tree could not be confirmed terminated (cleanup: '
+        'Its process could not be confirmed as stopped (cleanup: '
             '$cleanup).',
     };
     return ToolExecutionResult.text(

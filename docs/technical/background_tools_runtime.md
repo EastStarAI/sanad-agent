@@ -50,13 +50,14 @@ The registry is empty after a restart; the durable records are the only truth.
      path - replay for a replay-safe tool, interrupted terminalization for a
      shell - and its record is removed rather than delivered twice;
    - every other unfinished record is marked `interrupted`; a still-running
-     command is first terminated from its stored fingerprint through
+     command is first cleaned up from its stored fingerprint through
      `ProcessTreeController.terminatePersisted`, which compares the recorded
      start identity with the live process before TERM and refuses a reused PID.
-     The entry reports an already-exited tree (`already_exited_after_restart`),
-     an unconfirmed cleanup (`restart_cleanup_unverified`), or a missing
-     fingerprint honestly rather than claiming a termination that did not
-     happen.
+     The entry states only what that evidence proves: the process is no longer
+     running after the restart cleanup, it had already exited
+     (`already_exited_after_restart`), it could not be confirmed as stopped
+     (`restart_cleanup_unverified`), or there was no fingerprint. It never
+     claims the daemon terminated the tree.
 2. After the gateway starts it hands the settled records to the delivery
    owner. A record that is already terminal but undelivered is retried under
    the same deterministic message id, so a crash between the append and the
@@ -69,11 +70,16 @@ Nothing is adopted or reattached: no PID is revived, no command is re-run from
 a record, and no process is signalled without the fingerprint's start
 identity.
 
-Known limits, owned by a separate card and not fixed here: a crash between
-process start and the fingerprint write leaves the record without a
-fingerprint; the start identity is checked once before signalling, so process
-id reuse between that check and the signal is not detected; a fingerprint write
-that keeps failing leaves the record without a fingerprint.
+Known limits of that cleanup, deferred follow-up and not fixed here: the
+restored controller reads a failed probe as absence and does not check signal
+results, so an exit after a failed signal is indistinguishable from a
+termination it caused; the start identity is checked once before signalling, so
+process id reuse between that check and the signal is not detected (macOS
+`lstart` also has only second precision); the platform probes (`ps`, `/proc`,
+`taskkill`, the Windows job object) are not verified against real processes on
+macOS, Linux, and Windows; a crash between process start and the fingerprint
+write, or a fingerprint write that keeps failing, leaves the record without a
+fingerprint.
 
 ## Answering a preserved card
 
