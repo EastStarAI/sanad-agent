@@ -151,11 +151,13 @@ void main() {
       WidgetTester tester,
       _FakeAdapter adapter, {
       Map<String, Object> stored = const <String, Object>{},
+      TargetPlatform? platform,
     }) async {
       SharedPreferences.setMockInitialValues(stored);
       final cubit = NotificationSettingsCubit(
         store: NotificationPreferencesStore(await SharedPreferences.getInstance()),
         adapter: adapter,
+        platform: platform,
       );
       addTearDown(cubit.close);
       return cubit;
@@ -270,6 +272,129 @@ void main() {
       expect(await cubit.openSystemSettings(), isTrue);
       expect(adapter.opens, 1);
     });
+
+    testWidgets(
+      'auto-prompts once on iOS after sign-in in foreground, never again after refusal or restart',
+      (tester) async {
+        final adapter = _FakeAdapter(
+          permission: NotificationPermissionStatus.unknown,
+          requestResult: NotificationPermissionStatus.denied,
+        );
+        final cubit = await make(tester, adapter, platform: TargetPlatform.iOS);
+
+        // Before initial load completes.
+        await cubit.ensureMobilePermissionPrompted(isAuthenticated: true, isForeground: true);
+        expect(adapter.requests, 0);
+
+        await cubit.load();
+        // Before sign-in.
+        await cubit.ensureMobilePermissionPrompted(isAuthenticated: false, isForeground: true);
+        expect(adapter.requests, 0);
+        // In background.
+        await cubit.ensureMobilePermissionPrompted(isAuthenticated: true, isForeground: false);
+        expect(adapter.requests, 0);
+
+        // First eligible call prompts once.
+        await cubit.ensureMobilePermissionPrompted(isAuthenticated: true, isForeground: true);
+        expect(adapter.requests, 1);
+        expect(cubit.state.permission, NotificationPermissionStatus.denied);
+        expect(cubit.state.permissionRequested, isTrue);
+
+        // Second call does not re-prompt.
+        await cubit.ensureMobilePermissionPrompted(isAuthenticated: true, isForeground: true);
+        expect(adapter.requests, 1);
+
+        // Simulated restart with persisted preferences and undecided OS status.
+        adapter.permission = NotificationPermissionStatus.unknown;
+        final restarted = NotificationSettingsCubit(
+          store: NotificationPreferencesStore(await SharedPreferences.getInstance()),
+          adapter: adapter,
+          platform: TargetPlatform.iOS,
+        );
+        addTearDown(restarted.close);
+        await restarted.load();
+        await restarted.ensureMobilePermissionPrompted(isAuthenticated: true, isForeground: true);
+        expect(adapter.requests, 1);
+      },
+    );
+
+    testWidgets('a failed iOS question stays askable in Settings while the OS is undecided',
+        (tester) async {
+      final adapter = _FakeAdapter(requestResult: NotificationPermissionStatus.unavailable);
+      final cubit = await make(tester, adapter, platform: TargetPlatform.iOS);
+      await cubit.load();
+      expect(cubit.state.needsPermissionRequest, isTrue);
+
+      await cubit.requestPermission();
+      expect(cubit.state.permission, NotificationPermissionStatus.unavailable);
+
+      adapter.permission = NotificationPermissionStatus.unknown;
+      await cubit.refreshPermission();
+
+      expect(cubit.state.permissionRequested, isTrue);
+      expect(cubit.state.needsPermissionRequest, isTrue);
+    });
+
+    testWidgets(
+      'auto-prompts once on Android 13+ after sign-in and reads asked refusal as denied across restart',
+      (tester) async {
+        final adapter = _FakeAdapter(
+          permission: NotificationPermissionStatus.unknown,
+          requestResult: NotificationPermissionStatus.denied,
+        );
+        final cubit = await make(tester, adapter, platform: TargetPlatform.android);
+        await cubit.load();
+        expect(cubit.state.needsPermissionRequest, isTrue);
+
+        await cubit.ensureMobilePermissionPrompted(isAuthenticated: true, isForeground: true);
+        expect(adapter.requests, 1);
+        expect(cubit.state.permission, NotificationPermissionStatus.denied);
+
+        // Simulated restart: Android 13+ reports unknown again, but the stored
+        // ask turns it into denied and prevents another automatic prompt.
+        adapter.permission = NotificationPermissionStatus.unknown;
+        final restarted = NotificationSettingsCubit(
+          store: NotificationPreferencesStore(await SharedPreferences.getInstance()),
+          adapter: adapter,
+          platform: TargetPlatform.android,
+        );
+        addTearDown(restarted.close);
+        await restarted.load();
+        expect(restarted.state.permission, NotificationPermissionStatus.denied);
+        expect(restarted.state.permissionDenied, isTrue);
+        expect(restarted.state.needsPermissionRequest, isFalse);
+
+        await restarted.ensureMobilePermissionPrompted(isAuthenticated: true, isForeground: true);
+        expect(adapter.requests, 1);
+      },
+    );
+
+    testWidgets('never auto-prompts on macOS', (tester) async {
+      final adapter = _FakeAdapter(permission: NotificationPermissionStatus.unknown);
+      final cubit = await make(tester, adapter, platform: TargetPlatform.macOS);
+      await cubit.load();
+
+      await cubit.ensureMobilePermissionPrompted(isAuthenticated: true, isForeground: true);
+
+      expect(adapter.requests, 0);
+    });
+
+    testWidgets('a throwing automatic prompt degrades cleanly and records the ask', (tester) async {
+      SharedPreferences.setMockInitialValues(<String, Object>{});
+      final cubit = NotificationSettingsCubit(
+        store: NotificationPreferencesStore(await SharedPreferences.getInstance()),
+        adapter: _ThrowingRequestAdapter(),
+        platform: TargetPlatform.iOS,
+      );
+      addTearDown(cubit.close);
+      await cubit.load();
+
+      await cubit.ensureMobilePermissionPrompted(isAuthenticated: true, isForeground: true);
+
+      expect(cubit.state.permission, NotificationPermissionStatus.unavailable);
+      expect(cubit.state.permissionRequested, isTrue);
+      expect(cubit.state.requestingPermission, isFalse);
+    });
   });
 }
 
@@ -277,5 +402,12 @@ class _ThrowingAdapter extends _FakeAdapter {
   @override
   Future<NotificationPermissionStatus> checkPermission() async {
     throw StateError('platform channel unavailable');
+  }
+}
+
+class _ThrowingRequestAdapter extends _FakeAdapter {
+  @override
+  Future<NotificationPermissionStatus> requestPermission() async {
+    throw StateError('prompt failed');
   }
 }

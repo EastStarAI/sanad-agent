@@ -189,6 +189,7 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     }
     if (!mounted) return;
     _startMobilePush();
+    unawaited(_promptMobilePermissionIfEligible(settings));
   }
 
   /// Starts the pipeline and publishes the permission it is allowed to read.
@@ -353,7 +354,28 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
     if (state == AppLifecycleState.resumed) {
       // An OS revocation must reach the display pipeline and Settings without an
       // app restart.
-      unawaited(context.read<NotificationSettingsCubit>().refreshPermission());
+      unawaited(_onAppResumed(context.read<NotificationSettingsCubit>()));
+    }
+  }
+
+  Future<void> _onAppResumed(NotificationSettingsCubit settings) async {
+    await settings.refreshPermission();
+    if (!mounted) return;
+    await _promptMobilePermissionIfEligible(settings, isForeground: true);
+  }
+
+  Future<void> _promptMobilePermissionIfEligible(
+    NotificationSettingsCubit settings, {
+    bool? isForeground,
+  }) async {
+    try {
+      await settings.ensureMobilePermissionPrompted(
+        isAuthenticated: _authenticated,
+        isForeground: isForeground ?? _presence.presence.windowVisible,
+      );
+    } catch (error, stack) {
+      // Asking must never disturb start, sign-in, or resume.
+      _logger.warning('automatic notification permission prompt failed', error, stack);
     }
   }
 
@@ -453,6 +475,9 @@ class _NotificationBridgeState extends State<NotificationBridge> with WidgetsBin
       if (_authenticated) return;
       _authenticated = true;
       unawaited(_webPush?.synchronize());
+      if (_adapter.isSupported) {
+        unawaited(_promptMobilePermissionIfEligible(context.read<NotificationSettingsCubit>()));
+      }
       return;
     }
     if (!_authenticated) return;
