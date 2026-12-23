@@ -118,3 +118,14 @@ draft's separate 252d is merged here).
 - [x] The queued message never reaches the model before the result it was waiting for.
 - [x] A task started with `background: true` never traps the queue.
 - [x] Stop does not lose a delivered result.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---:|---:|---|---|
+| writer | 6982859f-48cb-4025-9821-1326b7d332bf/subq-savant-1.4-free (terminal) | 131.3 | 50.7 | provider limit or slowness, resources or environment, rework round, unclassified | 3 attempts; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 7.4m; resources or environment 0.3m; rework round 38.2m; unclassified 4.8m |
+| reviewer r1 [review-739-second-entry] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 19.0 | 1.9 | provider limit or slowness, unclassified | cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 1m; unclassified 0.9m |
+| reviewer r1 [review-739-second-entry-r2] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 6.5 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-739-second-entry-r3] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 3.8 | 0.3 | provider limit or slowness, unclassified | cause retrying; route terminal-only; provider limit or slowness 0.3m; unclassified 0.1m |
+
+Estimate vs actual: time 240m vs 186.9m wall; lines 350 vs 2312; weight 5 vs -; review rounds 3
