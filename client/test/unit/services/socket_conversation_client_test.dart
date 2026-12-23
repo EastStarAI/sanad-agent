@@ -1277,4 +1277,472 @@ void main() {
     expect((await client.getSessions(query: queryA)).sessions.single.id, 'fresh-a');
     expect(commandsNamed('get_sessions'), isEmpty);
   });
+
+  test('older Agent tool_result refreshes pending state once without clearing cards itself', () async {
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'tool_permission_request',
+      'session_id': 'session-1',
+      'request_id': 'req-a',
+      'payload': {
+        'session_id': 'session-1',
+        'request_id': 'req-a',
+        'tool_name': 'read_file',
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(client.currentPendingSuspendedRequest?.requestId, 'req-a');
+    socket.clearCaptured();
+
+    // A burst of sibling tool_results must coalesce into one authoritative refresh
+    // and never clear the pending card locally.
+    for (final callId in ['call-1', 'call-2']) {
+      socket.eventRouter.routeEvent({
+        'device_id': 'agent-1',
+        'event': 'tool_result',
+        'session_id': 'session-1',
+        'payload': {
+          'session_id': 'session-1',
+          'tool': 'read_file',
+          'tool_call_id': callId,
+          'output': 'ok',
+          'status': 'done',
+        },
+      });
+    }
+    await Future<void>.delayed(Duration.zero);
+    expect(client.currentPendingSuspendedRequest?.requestId, 'req-a');
+    final refreshes = commandsNamed('get_session_history');
+    expect(refreshes, hasLength(1));
+
+    // When the older Agent reports no open request, the stale card clears.
+    final refreshId = requestIdOf(refreshes.single);
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'session_history',
+      'request_id': refreshId,
+      'payload': {
+        'request_id': refreshId,
+        'session_id': 'session-1',
+        'messages': const [],
+        'has_more': false,
+        'has_newer': false,
+        'pending_permission_request': null,
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(client.currentPendingSuspendedRequest, isNull);
+  });
+
+  test('current Agent keeps live card on refresh and stops refreshing after tool_permission_resolved', () async {
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'tool_permission_request',
+      'session_id': 'session-1',
+      'request_id': 'req-live',
+      'payload': {
+        'session_id': 'session-1',
+        'request_id': 'req-live',
+        'tool_name': 'read_file',
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+    socket.clearCaptured();
+
+    // Before the first tool_permission_resolved, a sibling tool_result refreshes once
+    // and the current Agent's complete list keeps the live card visible.
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'tool_result',
+      'session_id': 'session-1',
+      'payload': {
+        'session_id': 'session-1',
+        'tool': 'read_file',
+        'tool_call_id': 'call-sibling',
+        'output': 'ok',
+        'status': 'done',
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+    final refreshes = commandsNamed('get_session_history');
+    expect(refreshes, hasLength(1));
+    final refreshId = requestIdOf(refreshes.single);
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'session_history',
+      'request_id': refreshId,
+      'payload': {
+        'request_id': refreshId,
+        'session_id': 'session-1',
+        'messages': const [],
+        'has_more': false,
+        'has_newer': false,
+        'pending_permission_request_ids': ['req-live'],
+        'pending_permission_request': {
+          'session_id': 'session-1',
+          'request_id': 'req-live',
+          'tool_name': 'read_file',
+        },
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(client.currentPendingSuspendedRequest?.requestId, 'req-live');
+
+    // Once tool_permission_resolved is seen, future tool_results issue no refresh.
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'tool_permission_resolved',
+      'session_id': 'session-1',
+      'request_id': 'req-live',
+      'payload': {'session_id': 'session-1', 'request_id': 'req-live', 'outcome': 'resolved'},
+    });
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'tool_permission_request',
+      'session_id': 'session-1',
+      'request_id': 'req-second',
+      'payload': {
+        'session_id': 'session-1',
+        'request_id': 'req-second',
+        'tool_name': 'shell_execute',
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+    socket.clearCaptured();
+
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'tool_result',
+      'session_id': 'session-1',
+      'payload': {
+        'session_id': 'session-1',
+        'tool': 'read_file',
+        'tool_call_id': 'call-after',
+        'output': 'ok',
+        'status': 'done',
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(commandsNamed('get_session_history'), isEmpty);
+    expect(client.currentPendingSuspendedRequest?.requestId, 'req-second');
+
+    // A cloud Agent can re-announce without reconnecting the Client socket.
+    final resync = client.synchronizeAfterReconnect();
+    replySessions(requestIdOf(commandsNamed('get_sessions').single), [sessionRow('session-1', 'Open')]);
+    replyHistory(requestIdOf(commandsNamed('get_session_history').single), const []);
+    await resync;
+    socket.clearCaptured();
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'tool_result',
+      'session_id': 'session-1',
+      'payload': {
+        'tool': 'read_file',
+        'tool_call_id': 'call-after-reannounce',
+        'output': 'ok',
+        'status': 'done',
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+    final afterReannounce = commandsNamed('get_session_history');
+    expect(afterReannounce, hasLength(1));
+    replyHistory(requestIdOf(afterReannounce.single), const []);
+    await Future<void>.delayed(Duration.zero);
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'tool_permission_resolved',
+      'session_id': 'session-1',
+      'request_id': 'req-unrelated',
+      'payload': {'outcome': 'resolved'},
+    });
+    await Future<void>.delayed(Duration.zero);
+    socket.clearCaptured();
+
+    // Reconnecting the same socket can reach an older Agent after a downgrade.
+    socket.setConnected(false);
+    socket.setConnected(true);
+    await Future<void>.delayed(Duration.zero);
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'tool_result',
+      'session_id': 'session-1',
+      'payload': {
+        'session_id': 'session-1',
+        'tool': 'read_file',
+        'tool_call_id': 'call-after-reconnect',
+        'output': 'ok',
+        'status': 'done',
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(commandsNamed('get_session_history'), hasLength(1));
+  });
+
+  test('sibling tool_result starts history, live resolution clears card, and older reply does not restore it', () async {
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'tool_permission_request',
+      'session_id': 'session-1',
+      'request_id': 'req-race',
+      'payload': {
+        'session_id': 'session-1',
+        'request_id': 'req-race',
+        'tool_name': 'read_file',
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+    socket.clearCaptured();
+
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'tool_result',
+      'session_id': 'session-1',
+      'payload': {
+        'session_id': 'session-1',
+        'tool': 'read_file',
+        'tool_call_id': 'call-sibling',
+        'output': 'ok',
+        'status': 'done',
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+    final refreshId = requestIdOf(commandsNamed('get_session_history').single);
+
+    // Clear arrives live before the history reply returns.
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'tool_permission_resolved',
+      'session_id': 'session-1',
+      'request_id': 'req-race',
+      'payload': {'session_id': 'session-1', 'request_id': 'req-race', 'outcome': 'resolved'},
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(client.currentPendingSuspendedRequest, isNull);
+
+    // Older reply carrying req-race as singleton must not bring the card back.
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'session_history',
+      'request_id': refreshId,
+      'payload': {
+        'request_id': refreshId,
+        'session_id': 'session-1',
+        'messages': const [],
+        'has_more': false,
+        'has_newer': false,
+        'pending_permission_request': {
+          'session_id': 'session-1',
+          'request_id': 'req-race',
+          'tool_name': 'read_file',
+        },
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+
+    expect(client.currentPendingSuspendedRequest, isNull);
+  });
+
+  test('older Agent runs one bounded retry when a later tool_result arrives during an inconclusive refresh', () async {
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'tool_permission_request',
+      'session_id': 'session-1',
+      'request_id': 'req-a',
+      'payload': {
+        'session_id': 'session-1',
+        'request_id': 'req-a',
+        'tool_name': 'read_file',
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+    socket.clearCaptured();
+
+    // First sibling result starts refresh #1.
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'tool_result',
+      'session_id': 'session-1',
+      'payload': {
+        'session_id': 'session-1',
+        'tool': 'read_file',
+        'tool_call_id': 'call-1',
+        'output': 'ok',
+        'status': 'done',
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(commandsNamed('get_session_history'), hasLength(1));
+    final firstRefreshId = requestIdOf(commandsNamed('get_session_history').single);
+
+    // Result after req-a was answered elsewhere arrives before refresh #1 replies.
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'tool_result',
+      'session_id': 'session-1',
+      'payload': {
+        'session_id': 'session-1',
+        'tool': 'read_file',
+        'tool_call_id': 'call-a',
+        'output': 'ok',
+        'status': 'done',
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(commandsNamed('get_session_history'), hasLength(1));
+
+    // Refresh #1 took its snapshot before req-a was answered, so it still reports req-a.
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'session_history',
+      'request_id': firstRefreshId,
+      'payload': {
+        'request_id': firstRefreshId,
+        'session_id': 'session-1',
+        'messages': const [],
+        'has_more': false,
+        'has_newer': false,
+        'pending_permission_request': {
+          'session_id': 'session-1',
+          'request_id': 'req-a',
+          'tool_name': 'read_file',
+        },
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+
+    // Exactly one bounded retry fires after the inconclusive reply.
+    final allRefreshes = commandsNamed('get_session_history');
+    expect(allRefreshes, hasLength(2));
+    final retryRefreshId = requestIdOf(allRefreshes.last);
+
+    // Even if more results arrive during the retry and the retry is still open,
+    // no third refresh is chained automatically.
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'tool_result',
+      'session_id': 'session-1',
+      'payload': {
+        'session_id': 'session-1',
+        'tool': 'read_file',
+        'tool_call_id': 'call-extra',
+        'output': 'ok',
+        'status': 'done',
+      },
+    });
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'session_history',
+      'request_id': retryRefreshId,
+      'payload': {
+        'request_id': retryRefreshId,
+        'session_id': 'session-1',
+        'messages': const [],
+        'has_more': false,
+        'has_newer': false,
+        'pending_permission_request': null,
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+
+    expect(commandsNamed('get_session_history'), hasLength(2));
+    expect(client.currentPendingSuspendedRequest, isNull);
+  });
+
+  test('older Agent retry stops at one even when the retry reply still reports a pending request', () async {
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'tool_permission_request',
+      'session_id': 'session-1',
+      'request_id': 'req-open',
+      'payload': {
+        'session_id': 'session-1',
+        'request_id': 'req-open',
+        'tool_name': 'read_file',
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+    socket.clearCaptured();
+
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'tool_result',
+      'session_id': 'session-1',
+      'payload': {
+        'session_id': 'session-1',
+        'tool': 'read_file',
+        'tool_call_id': 'call-1',
+        'output': 'ok',
+        'status': 'done',
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+    final firstRefreshId = requestIdOf(commandsNamed('get_session_history').single);
+
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'tool_result',
+      'session_id': 'session-1',
+      'payload': {
+        'session_id': 'session-1',
+        'tool': 'read_file',
+        'tool_call_id': 'call-2',
+        'output': 'ok',
+        'status': 'done',
+      },
+    });
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'session_history',
+      'request_id': firstRefreshId,
+      'payload': {
+        'request_id': firstRefreshId,
+        'session_id': 'session-1',
+        'messages': const [],
+        'has_more': false,
+        'has_newer': false,
+        'pending_permission_request': {
+          'session_id': 'session-1',
+          'request_id': 'req-open',
+          'tool_name': 'read_file',
+        },
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+    final retryRefreshId = requestIdOf(commandsNamed('get_session_history').last);
+    expect(commandsNamed('get_session_history'), hasLength(2));
+
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'tool_result',
+      'session_id': 'session-1',
+      'payload': {
+        'session_id': 'session-1',
+        'tool': 'read_file',
+        'tool_call_id': 'call-3',
+        'output': 'ok',
+        'status': 'done',
+      },
+    });
+    socket.eventRouter.routeEvent({
+      'device_id': 'agent-1',
+      'event': 'session_history',
+      'request_id': retryRefreshId,
+      'payload': {
+        'request_id': retryRefreshId,
+        'session_id': 'session-1',
+        'messages': const [],
+        'has_more': false,
+        'has_newer': false,
+        'pending_permission_request': {
+          'session_id': 'session-1',
+          'request_id': 'req-open',
+          'tool_name': 'read_file',
+        },
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+
+    expect(commandsNamed('get_session_history'), hasLength(2));
+    expect(client.currentPendingSuspendedRequest?.requestId, 'req-open');
+  });
 }

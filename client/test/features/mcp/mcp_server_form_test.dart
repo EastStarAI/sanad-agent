@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -95,6 +97,34 @@ void main() {
     expect(find.text('Environment variables'), findsOneWidget);
     expect(find.text('Add variable'), findsOneWidget);
   });
+
+  testWidgets(
+    'the auth-type list and the form actions are keyed for the driver',
+    (tester) async {
+      await pumpForm(tester);
+
+      expect(
+        find.byKey(const Key('mcp_form_auth_type_dropdown')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('mcp_form_back_btn')), findsOneWidget);
+      expect(find.byKey(const Key('mcp_form_cancel_btn')), findsOneWidget);
+
+      await tester.ensureVisible(
+        find.byKey(const Key('mcp_form_auth_type_dropdown')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('mcp_form_auth_type_dropdown')));
+      await tester.pumpAndSettle();
+      for (final type in McpAuthType.values) {
+        expect(
+          find.byKey(Key('mcp_form_auth_type_${type.name}')),
+          findsWidgets,
+          reason: 'the ${type.name} row must be reachable by key, not coordinates',
+        );
+      }
+    },
+  );
 
   testWidgets('edit projects configured secrets without exposing values', (
     tester,
@@ -229,6 +259,64 @@ void main() {
       reason: 'no client id or endpoint of the old address reaches the new one',
     );
     expect(launches, hasLength(1));
+  });
+
+  testWidgets('the connector recipe can save a description-only OAuth edit', (
+    tester,
+  ) async {
+    final commands = _RecordingCommandClient(coordinator);
+    client = McpRuntimeClient(
+      connectionCoordinator: coordinator,
+      defaultDevice: () => device,
+      commandClient: commands,
+    );
+    await pumpForm(
+      tester,
+      initialConfig: McpServerConfig(
+        name: 'signed-in',
+        serverUrl: 'https://example.test/mcp',
+        authType: McpAuthType.oauth,
+        oauthConfigured: true,
+      ),
+    );
+    final recipe = jsonDecode(
+      File('test/interactive/recipes/connector-add-sign-in-edit.json')
+          .readAsStringSync(),
+    ) as Map<String, dynamic>;
+    final editSteps = (recipe['steps'] as List<dynamic>)
+        .cast<Map<String, dynamic>>()
+        .skipWhile((step) => step['key'] != 'connectors_detail_edit_{{connector_id}}')
+        .skip(1)
+        .takeWhile((step) => step['key'] != 'connectors_detail_close');
+    const description = 'Edited in the recorded recipe';
+    for (final step in editSteps) {
+      final target = find.byKey(Key(step['key'] as String));
+      switch (step['action']) {
+        case 'enter_text':
+          await tester.enterText(target, description);
+        case 'scroll':
+          await tester.scrollUntilVisible(
+            find.byKey(Key(step['until_visible'] as String)),
+            200,
+            scrollable: find
+                .descendant(of: target, matching: find.byType(Scrollable))
+                .first,
+          );
+        case 'tap':
+          expect(target, findsOneWidget, reason: 'the driver needs a mounted target');
+          await tester.ensureVisible(target);
+          await tester.pumpAndSettle();
+          await tester.tap(target);
+        case 'wait_for':
+          expect(step['absent'], isTrue);
+          expect(target, findsNothing, reason: 'the recipe must reach Save');
+        default:
+          fail('Unsupported edit-form recipe step: ${step['action']}');
+      }
+      await tester.pumpAndSettle();
+    }
+    expect(commands.savedName, 'signed-in');
+    expect(commands.payloads.last['config']['description'], description);
   });
 
   testWidgets('a tested connector saves from the add form', (tester) async {
@@ -383,10 +471,16 @@ void main() {
       commandClient.beforeRefusal = retry.future;
       await tester.tap(testButton);
       await tester.pump();
-      expect(find.text(l10n.connectorsErrorAuthorizationUnavailable), findsNothing);
+      expect(
+        find.text(l10n.connectorsErrorAuthorizationUnavailable),
+        findsNothing,
+      );
       retry.complete();
       await tester.pumpAndSettle();
-      expect(find.text(l10n.connectorsErrorAuthorizationUnavailable), findsOneWidget);
+      expect(
+        find.text(l10n.connectorsErrorAuthorizationUnavailable),
+        findsOneWidget,
+      );
       commandClient.beforeRefusal = null;
       await tester.pumpWidget(const SizedBox());
     }
@@ -422,7 +516,9 @@ void main() {
 
       expect(find.text(l10n.mcpServerTimedOut), findsOneWidget);
       expect(
-        find.text(l10n.mcpInspectionAuthentication(l10n.mcpAuthStateNotRequired)),
+        find.text(
+          l10n.mcpInspectionAuthentication(l10n.mcpAuthStateNotRequired),
+        ),
         findsOneWidget,
       );
       expect(
@@ -444,9 +540,9 @@ void main() {
     }
   });
 
-  testWidgets('argument rows and required fields show ARB copy in both languages', (
-    tester,
-  ) async {
+  testWidgets(
+    'argument rows and required fields show ARB copy in both languages',
+    (tester) async {
     for (final locale in const [Locale('en'), Locale('ar')]) {
       final l10n = await AppLocalizations.delegate.load(locale);
       await pumpForm(tester, locale: locale);
@@ -466,11 +562,15 @@ void main() {
         findsOneWidget,
         reason: 'the first argument row is labelled from the ARB files for $locale',
       );
-      expect(find.text('Argument 1'), locale.languageCode == 'en' ? findsOneWidget : findsNothing);
+        expect(
+          find.text('Argument 1'),
+          locale.languageCode == 'en' ? findsOneWidget : findsNothing,
+        );
 
       await tester.pumpWidget(const SizedBox());
     }
-  });
+    },
+  );
 }
 
 /// Answers a successful test and records the save the form sends.

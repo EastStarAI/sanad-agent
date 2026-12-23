@@ -612,6 +612,168 @@ void main() {
     expect(store.currentPendingSuspendedRequest?.requestId, 'req-new');
   });
 
+  test('tool_result without permission request_id and cloud events of another agent keep pending permission request', () async {
+    socket.eventRouter.routeEvent(
+      _envelope('tool_use', {
+        'tool': 'read_file',
+        'input': '{"path":"rp-test/fixtures/text.txt"}',
+        'status': 'running',
+        'session_id': 'session-1',
+        'run_id': 'run-hosts',
+        'model_step_id': 'step-1',
+        'tool_call_id': 'call-text',
+      }),
+    );
+    socket.eventRouter.routeEvent(
+      _envelope('tool_use', {
+        'tool': 'read_file',
+        'input': '{"path":"/etc/hosts"}',
+        'status': 'running',
+        'session_id': 'session-1',
+        'run_id': 'run-hosts',
+        'model_step_id': 'step-1',
+        'tool_call_id': 'call-hosts',
+      }),
+    );
+    // Local 10-field envelope emitted by WebSocketSessionChannel / buildAgentEventEnvelope.
+    socket.eventRouter.routeEvent({
+      'message_type': 'event',
+      'type': 'device_event',
+      'device_id': 'agent-1',
+      'hardware_id': 'agent-1',
+      'event': 'tool_permission_request',
+      'session_id': 'session-1',
+      'request_id': 'permission-hosts-1',
+      'event_id': 'evt-perm-hosts-1',
+      'delivery': {'scope': 'platform_family', 'target': 'sanad_client'},
+      'payload': {
+        'request_id': 'permission-hosts-1',
+        'session_id': 'session-1',
+        'tool_name': 'read_file',
+        'permission_class': 'filesystem_read',
+        'scope': 'once',
+        'workspace_id': 'ws-1',
+        'workspace_name': 'corpus-sandbox',
+        'workspace_path': '/repo',
+        'tool_input': {'path': '/etc/hosts'},
+        'tool': {'name': 'read_file'},
+      },
+    });
+    // Cloud copy (9 fields) of another Agent's event using the same session id.
+    socket.eventRouter.routeEvent({
+      'message_type': 'event',
+      'type': 'device_event',
+      'device_id': 'other-agent',
+      'event': 'tool_result',
+      'session_id': 'session-1',
+      'event_id': 'evt-cloud-other-1',
+      'delivery': {'scope': 'platform_family', 'target': 'sanad_client'},
+      'created_at': '2026-12-23T03:09:09Z',
+      'payload': {
+        'tool': 'read_file',
+        'output': 'ok',
+        'status': 'done',
+        'session_id': 'session-1',
+        'tool_call_id': 'call-other',
+      },
+    });
+    await Future<void>.delayed(Duration.zero);
+    expect(
+      store.currentMessages.any((event) => event.tool?['tool_call_id'] == 'call-other'),
+      isFalse,
+    );
+    // Sibling tool_result emitted by AgentToCanonical.translate (no request_id).
+    socket.eventRouter.routeEvent(
+      _envelope('tool_result', {
+        'tool': 'read_file',
+        'output': 'hello',
+        'isError': false,
+        'status': 'done',
+        'session_id': 'session-1',
+        'run_id': 'run-hosts',
+        'model_step_id': 'step-1',
+        'tool_call_id': 'call-text',
+      }),
+    );
+    await Future<void>.delayed(Duration.zero);
+
+    expect(
+      store.attentionStateFor('session-1').pendingSuspendedRequests.map((r) => r.requestId).toList(),
+      ['permission-hosts-1'],
+    );
+    expect(store.currentPendingSuspendedRequest?.requestId, 'permission-hosts-1');
+
+    // Only explicit resolution clears it.
+    socket.eventRouter.routeEvent(
+      _envelope('tool_permission_resolved', {
+        'session_id': 'session-1',
+        'request_id': 'permission-hosts-1',
+        'outcome': 'cancelled',
+      }),
+    );
+    await Future<void>.delayed(Duration.zero);
+    expect(store.attentionStateFor('session-1').pendingSuspendedRequests, isEmpty);
+  });
+
+  test('final answer with only a message id clears requests on an older Agent', () {
+    handler.handleIncomingEvent(_envelope('tool_permission_request', {
+      'session_id': 'session-1',
+      'request_id': 'permission-1',
+      'tool_name': 'read_file',
+    }));
+    expect(store.currentPendingSuspendedRequest?.requestId, 'permission-1');
+
+    handler.handleIncomingEvent(_envelope('final_answer', {
+      'session_id': 'session-1',
+      'id': 'msg_123',
+      'content': 'Finished',
+      'status': 'done',
+    }));
+
+    expect(store.currentPendingSuspendedRequest, isNull);
+  });
+
+  test('reconnect history reconciles against complete pending_permission_request_ids and ignores legacy singleton', () {
+    handler.handleIncomingEvent(_envelope('tool_permission_request', {
+      'session_id': 'session-1',
+      'request_id': 'req-a',
+      'tool_name': 'read_file',
+      'created_at': '2026-12-23T03:00:00Z',
+    }));
+    handler.handleIncomingEvent(_envelope('tool_permission_request', {
+      'session_id': 'session-1',
+      'request_id': 'req-b',
+      'tool_name': 'shell_execute',
+      'created_at': '2026-12-23T03:01:00Z',
+    }));
+
+    // Old single-request snapshot without pending_permission_request_ids must not evict req-a.
+    store.hydrateSessionState({
+      'pending_permission_request': {
+        'session_id': 'session-1',
+        'request_id': 'req-b',
+        'tool_name': 'shell_execute',
+      },
+    }, sessionId: 'session-1');
+    expect(
+      store.attentionStateFor('session-1').pendingSuspendedRequests.map((r) => r.requestId).toList(),
+      ['req-a', 'req-b'],
+    );
+
+    // Complete list removes req-a (answered offline) while preserving req-b and its createdAt.
+    store.hydrateSessionState({
+      'pending_permission_request_ids': ['req-b'],
+      'pending_permission_request': {
+        'session_id': 'session-1',
+        'request_id': 'req-b',
+        'tool_name': 'shell_execute',
+      },
+    }, sessionId: 'session-1');
+    final remaining = store.attentionStateFor('session-1').pendingSuspendedRequests;
+    expect(remaining.map((r) => r.requestId).toList(), ['req-b']);
+    expect(remaining.single.createdAt?.toUtc().toIso8601String(), '2026-12-23T03:01:00.000Z');
+  });
+
   test('runtime blocked notice does not change authoritative execution', () async {
     socket.eventRouter.routeEvent(
       _executionEnvelope('session-1', state: 'running', revision: 1),
