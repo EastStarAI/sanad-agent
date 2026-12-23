@@ -330,6 +330,11 @@ class ConversationState {
       event.runId == null;
 
   void _applyInternal(CanonicalEvent event) {
+    if (event.isBackgroundResult) {
+      // The second entry is the authoritative end of the task: the moved
+      // call's row keeps its place and text but stops being controllable.
+      _settleMovedBackgroundRow(event);
+    }
     if (_isRunningAssistantStream(event)) {
       _removeSupersededRunningStream(event);
     }
@@ -379,6 +384,37 @@ class ConversationState {
 
     final existing = _events[index];
     _events[index] = _merge(existing, event);
+  }
+
+  /// Marks the moved call's first row terminal once its result entry arrives.
+  ///
+  /// Only the additive `background` metadata changes; the row keeps its
+  /// position and text. This is what a reload already shows, because history
+  /// reads the durable task state, so the live timeline and the reloaded one
+  /// agree and the stop control disappears on a finished task.
+  void _settleMovedBackgroundRow(CanonicalEvent result) {
+    final taskId = result.backgroundTaskId;
+    final state = result.backgroundTaskStatus;
+    if (taskId == null || state == null) return;
+    final index = _events.indexWhere(
+      (existing) =>
+          existing.kind == EventKind.toolCall &&
+          existing.background?.taskId == taskId &&
+          existing.background?.isRunning == true,
+    );
+    if (index == -1) return;
+    final existing = _events[index];
+    final background = existing.metadata?['background'];
+    if (background is! Map) return;
+    _events[index] = existing.copyWith(
+      metadata: {
+        ...existing.metadata!,
+        'background': {
+          ...background.cast<String, dynamic>(),
+          'state': state,
+        },
+      },
+    );
   }
 
   /// Places a new live row under the visible root row of its own `turn_id`,

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sanad_client/features/conversations/data/mappers/unified_device_mapper.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/stores/canonical_timeline_reconciler.dart';
+import 'package:sanad_client/features/conversations/domain/stores/conversation_state.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_clock_scope.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
@@ -384,11 +385,15 @@ void main() {
       })!,
     ]);
     final liveSecond = mapper.mapLiveEvent({
-      'event': 'user_message',
+      'event': 'background_result',
       'payload': {
         'session_id': 's1',
         'content': 'Background task task-99 finished.\nOutput:\ndone',
         'timestamp': '2026-12-23T10:01:00.000Z',
+        'message_id': 'background:task-99',
+        'origin_kind': 'background_result',
+        'background_task_id': 'task-99',
+        'background_task_status': 'done',
         'metadata': {
           'message_id': 'background:task-99',
           'origin_kind': 'background_result',
@@ -405,30 +410,43 @@ void main() {
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
         home: Scaffold(
-          body: Column(
-            children: [
-              for (final item in items) EventTile(key: ValueKey(item.id), event: item.event),
-            ],
+          body: BackgroundToolControlsScope(
+            backgroundCapableTools: const {'shell_execute'},
+            onSendToBackground: (_) async {},
+            onCancelToolCall: (_) async {},
+            child: Column(
+              children: [
+                for (final item in items) EventTile(key: ValueKey(item.id), event: item.event),
+              ],
+            ),
           ),
         ),
       );
     }
 
-    // First row alone.
-    await tester.pumpWidget(buildList(liveFirst));
+    // First row alone: its task still runs, so the stop control is there.
+    final liveState = ConversationState();
+    for (final event in liveFirst) {
+      liveState.apply(event);
+    }
+    await tester.pumpWidget(buildList(liveState.events));
     expect(find.byKey(const Key('tool_background_chip_call-bg')), findsOneWidget);
     expect(find.byKey(const Key('tool_background_task_id_task-99')), findsOneWidget);
+    expect(find.byKey(const Key('tool_cancel_call_call-bg')), findsOneWidget);
     expect(find.byType(UserMessageTile), findsNothing);
     final movedTimeBefore = tester.widget<Text>(
       find.byKey(const Key('tool_background_moved_at_task-99')),
     ).data;
 
-    // Second row arrives.
-    await tester.pumpWidget(buildList([...liveFirst, liveSecond]));
+    // Second row arrives: the first row keeps its place and text but a
+    // finished task has no stop control, live as after a reload.
+    liveState.apply(liveSecond);
+    await tester.pumpWidget(buildList(liveState.events));
     expect(find.byType(UserMessageTile), findsNothing);
     expect(find.byKey(const Key('background-result-event-task-99')), findsOneWidget);
     expect(find.text('Background task finished'), findsOneWidget);
     expect(find.byKey(const Key('tool_background_chip_call-bg')), findsOneWidget);
+    expect(find.byKey(const Key('tool_cancel_call_call-bg')), findsNothing);
     expect(
       tester.widget<Text>(find.byKey(const Key('tool_background_moved_at_task-99'))).data,
       movedTimeBefore,
@@ -474,9 +492,10 @@ void main() {
           'id': 'h3',
           'event_id': 'h3',
           'session_id': 's1',
-          'type': 'user_message',
+          'type': 'background_result',
           'content': 'Background task task-99 finished.\nOutput:\ndone',
           'created_at': '2026-12-23T10:01:00.000Z',
+          'message_id': 'background:task-99',
           'metadata': {
             'message_id': 'background:task-99',
             'origin_kind': 'background_result',
@@ -490,6 +509,7 @@ void main() {
     expect(find.byType(UserMessageTile), findsNothing);
     expect(find.byKey(const Key('tool_background_chip_call-bg')), findsOneWidget);
     expect(find.byKey(const Key('tool_background_task_id_task-99')), findsOneWidget);
+    expect(find.byKey(const Key('tool_cancel_call_call-bg')), findsNothing);
     expect(
       tester.widget<Text>(find.byKey(const Key('tool_background_moved_at_task-99'))).data,
       movedTimeBefore,
@@ -518,5 +538,32 @@ void main() {
       EventMetadataFormatter.timestampText(rawMachineUserEvent.timestamp, tester.element(find.byType(Scaffold))),
       isNotEmpty,
     );
+
+    // The Agent's durable token for every terminal outcome has its own label.
+    for (final entry in {
+      'cancelled': 'Background task cancelled',
+      'interrupted': 'Background task interrupted',
+      'timedOut': 'Background task timed out',
+    }.entries) {
+      await tester.pumpWidget(
+        buildList([
+          CanonicalEvent(
+            id: 'background:task-${entry.key}',
+            kind: EventKind.informational,
+            status: EventStatus.done,
+            text: 'Background task ${entry.key}.',
+            timestamp: DateTime.utc(2026, 12, 23, 10, 3),
+            metadata: {
+              'message_id': 'background:task-${entry.key}',
+              'origin_kind': 'background_result',
+              'background_task_id': 'task-${entry.key}',
+              'background_task_status': entry.key,
+            },
+          ),
+        ]),
+      );
+      expect(find.byType(UserMessageTile), findsNothing);
+      expect(find.text(entry.value), findsOneWidget, reason: entry.key);
+    }
   });
 }

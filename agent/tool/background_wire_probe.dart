@@ -9,10 +9,12 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:sanad_agent/core/models/message.dart';
+import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_command_translator.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/protocol/canonical_events.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/translators/agent_to_canonical.dart';
+import 'package:sanad_agent/interfaces/runtime/background_result_delivery.dart';
 
 GatewayResponse _toolResult({Map<String, dynamic>? metadata}) =>
     GatewayResponse(
@@ -53,12 +55,24 @@ void main() {
     'moved_at': '2026-12-23T10:00:30.000Z',
     'deadline_at': '2026-12-23T11:00:00.000Z',
   };
+  Map<String, dynamic> secondEntry(BackgroundToolTaskStatus status) =>
+      BackgroundResultDeliveryService.secondEntryEvent(
+        sessionId: 'joint-session',
+        taskId: 'task-joint',
+        taskStatus: status.storageName,
+        content: 'Background task task-joint ended.',
+        timestamp: '2026-12-23T10:01:00.000Z',
+      ).toJson();
   stdout.write(
     jsonEncode({
       'moved': AgentToCanonical.translate(
         _toolResult(metadata: {'background': block}),
       ).toJson(),
       'plain': AgentToCanonical.translate(_toolResult()).toJson(),
+      'background_result': secondEntry(BackgroundToolTaskStatus.done),
+      'background_result_timed_out': secondEntry(
+        BackgroundToolTaskStatus.timedOut,
+      ),
       'commands': {
         'background': _commandShape(
           CanonicalEventTypes.toolBackgroundRequest,

@@ -207,6 +207,13 @@ void setupDI() {
       startWake: getIt<SessionRunOrchestrator>().startBackgroundWake,
       retryAfterCompaction:
           getIt<SessionRunOrchestrator>().retryAfterCompaction,
+      // The same canonical family channel the runtime already uses for a
+      // conversation's events: the live copy of the second entry reaches every
+      // open Client (and a second device) without a plugin hook.
+      publishFamilyEvent: (event) {
+        if (!getIt.isRegistered<GatewayManager>()) return;
+        getIt<GatewayManager>().publishFamilyEvent(event);
+      },
     ),
   );
   // One background task owner per daemon. It holds the session in the

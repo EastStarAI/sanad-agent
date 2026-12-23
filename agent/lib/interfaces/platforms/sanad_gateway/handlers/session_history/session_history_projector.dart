@@ -110,7 +110,12 @@ class SessionHistoryProjector {
         historyMessages.add({
           'id': msgId,
           'sender': 'user',
-          'type': 'user_message',
+          // A machine-origin entry is never the user's own row: it has its own
+          // canonical type, which a reader that does not know it ignores,
+          // instead of rendering the result as a user bubble.
+          'type': MessageHistoryIdentity.isMachineOrigin(message)
+              ? CanonicalEventTypes.backgroundResult
+              : 'user_message',
           'content': message.content ?? '',
           if (message.attachments.isNotEmpty)
             'attachments': UserAttachmentPolicy.publicProjection(

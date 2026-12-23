@@ -63,8 +63,13 @@ frozen; the second is a machine row, never a user bubble.
 - [x] `fvm flutter analyze` and the focused widget tests; archive.
 - [x] **Commit:** `docs(252i): archive the task`.
 
+### G4 - Review round 1 repair
+- [x] **Live second appearance (review block).** The machine entry's commit now publishes the canonical `background_result` event on the family channel (running-turn `onAppended` and idle append), with `message_id: background:<taskId>` and the same fields as history; history projects the entry as `background_result`, not `user_message`, so an older Client ignores it instead of showing a user bubble. Evidence: `background_result_delivery_test.dart`, `background_second_entry_turn_test.dart`, `session_history_projector_timestamp_test.dart`; Client `canonical_event_test.dart`, `terminal_tool_tile_test.dart`; joint `background_tool_wire_test.dart` (the real Agent probe decoded by the real Client mapper).
+- [x] **First row is no longer controllable at settle.** The Client settles the moved row's `background` metadata from the second entry (place and text unchanged), so the stop control disappears live as after a reload. Evidence: `canonical_event_test.dart` ("the second entry settles the moved row in place and folds once") and `terminal_tool_tile_test.dart` (no `tool_cancel_call_call-bg` after the second entry, and after reload).
+- [x] **One state token on the wire.** `docs/technical/communication_protocols.md` now lists the durable enum spelling (`timedOut`), which is what the Agent sends; Client mapper and label tests cover `cancelled`, `interrupted`, and `timedOut`.
+
 ## Acceptance criteria
 
-- [x] Two distinct rows for one background call, first never rewritten.
+- [x] Two distinct rows for one background call, first never rewritten (reopened in review round 1 for live delivery; re-closed in G4).
 - [x] The machine entry never looks like the user's message.
 - [x] A normal call still appears once.

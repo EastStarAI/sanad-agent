@@ -210,29 +210,27 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
     final isSnapshot = event['snapshot'] == true;
 
     switch (type) {
+      case 'background_result':
+        return _backgroundResultEvent(
+          metadata: metadata,
+          text: text,
+          timestamp: timestamp,
+          sessionId: sessionId,
+          runId: runId,
+          eventId: eventId,
+        );
+
       case 'user_message':
       // Legacy rows persisted as 'text' before the refactor.
       case 'text':
         if (metadata?['origin_kind']?.toString().trim() == 'background_result') {
-          final backgroundMessageId = _stringId(metadata?['message_id']);
-          return CanonicalEvent(
-            id: backgroundMessageId ??
-                eventId ??
-                'background_${timestamp.microsecondsSinceEpoch}',
-            kind: EventKind.informational,
-            status: _backgroundResultStatus(
-              metadata?['background_task_status'],
-            ),
+          return _backgroundResultEvent(
+            metadata: metadata,
             text: text,
             timestamp: timestamp,
             sessionId: sessionId,
             runId: runId,
             eventId: eventId,
-            metadata: {
-              ...?metadata,
-              'informational': true,
-              'informational_kind': 'background_result',
-            },
           );
         }
         return CanonicalEvent(
@@ -757,6 +755,42 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
       return output;
     }
     return '';
+  }
+
+  /// One machine-origin entry, from a live event or a history row.
+  ///
+  /// Its id is the durable `message_id` (`background:<taskId>`), the same value
+  /// on both paths, so a live arrival and the reloaded row fold into exactly
+  /// one entry. The type is dedicated (`background_result`), never
+  /// `user_message`: a reader that does not know it ignores it instead of
+  /// rendering the result as the user's own bubble.
+  CanonicalEvent _backgroundResultEvent({
+    required Map<String, dynamic>? metadata,
+    required String text,
+    required DateTime timestamp,
+    required String? sessionId,
+    required String? runId,
+    required String? eventId,
+  }) {
+    final backgroundMessageId = _stringId(metadata?['message_id']);
+    return CanonicalEvent(
+      id: backgroundMessageId ??
+          eventId ??
+          'background_${timestamp.microsecondsSinceEpoch}',
+      kind: EventKind.informational,
+      status: _backgroundResultStatus(metadata?['background_task_status']),
+      text: text,
+      timestamp: timestamp,
+      sessionId: sessionId,
+      runId: runId,
+      eventId: eventId,
+      metadata: {
+        ...?metadata,
+        'origin_kind': 'background_result',
+        'informational': true,
+        'informational_kind': 'background_result',
+      },
+    );
   }
 
   EventStatus _backgroundResultStatus(Object? raw) => switch (raw?.toString()) {

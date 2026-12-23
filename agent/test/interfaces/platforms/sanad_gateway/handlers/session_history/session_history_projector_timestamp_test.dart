@@ -5,6 +5,7 @@ import 'package:sanad_agent/evolution/db/session_message_repository.dart';
 import 'package:sanad_agent/evolution/models/session_route_transition.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/session_history/history_row_placement.dart';
 import 'package:sanad_agent/interfaces/platforms/sanad_gateway/handlers/session_history/session_history_projector.dart';
+import 'package:sanad_agent/interfaces/runtime/background_result_delivery.dart';
 import 'package:test/test.dart';
 
 OriginatingToolCallContext? _noToolOrigin(
@@ -303,14 +304,33 @@ void main() {
       });
 
       final secondEntry = projection.messages.firstWhere(
-        (row) =>
-            row['type'] == 'user_message' &&
-            (row['metadata'] as Map?)?['origin_kind'] == 'background_result',
+        (row) => row['type'] == 'background_result',
       );
       final meta = secondEntry['metadata'] as Map;
+      // The live event and the reloaded row share one id and one set of
+      // fields: a Client folds them into a single entry.
+      final live = BackgroundResultDeliveryService.secondEntryEvent(
+        sessionId: 'session-1',
+        taskId: 'task-bg-1',
+        taskStatus: 'done',
+        content: 'Background task task-bg-1 finished.',
+        timestamp: '2026-12-23T10:01:00.000Z',
+      );
+      expect(secondEntry['type'], live.type);
+      for (final field in (live.payload['metadata'] as Map).entries) {
+        expect(meta[field.key], field.value, reason: field.key);
+      }
       expect(meta['message_id'], 'background:task-bg-1');
       expect(meta['background_task_id'], 'task-bg-1');
       expect(meta['background_task_status'], 'done');
+      // The machine entry is never projected as a user row: a reader that does
+      // not know `background_result` ignores it instead of showing a bubble.
+      expect(
+        projection.messages.any(
+          (row) => row['type'] == 'user_message',
+        ),
+        isFalse,
+      );
     });
   });
 }
