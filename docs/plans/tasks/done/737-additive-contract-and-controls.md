@@ -88,3 +88,12 @@ requests `tool_background_request` and `tool_cancel_request`, with the tool-row
 - [x] New Client/old Agent: no controls, no unknown request sent.
 - [x] Each control sends exactly one request.
 - [x] The x matches the copy button's size and design.
+
+## Timing
+
+| Role | Model | Active min | Waiting min | Wait reason | Note |
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 75.0 | 7.3 | provider limit or slowness, unclassified | cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 4.1m; unclassified 3.3m |
+| reviewer r1 [review-737-background-contract] | 6982859f-48cb-4025-9821-1326b7d332bf/deepseek-v4.1-flash (terminal) | 21.7 | 1.6 | provider limit or slowness, resources or environment, unclassified | cause retrying; cause retrying; cause retrying; cause retrying; cause retrying; route terminal-only; provider limit or slowness 1.1m; resources or environment 0.3m; unclassified 0.3m |
+
+Estimate vs actual: time 180m vs 106.3m wall; lines 300 vs -; weight 5 vs -; review rounds 1
