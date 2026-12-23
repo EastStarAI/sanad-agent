@@ -30,17 +30,17 @@ Give the coordinator a second background command, `guard`, that ends with one cl
 - [x] Confirm plan number 759 is free on `main`, every local/remote branch, and open PRs (checked: main, all local/remote branches, open PR titles/branches); write and commit `docs/plans/tasks/759-watch-guard.md`.
 
 ### G1 — Tests first
-- [ ] Add fake-clock tests in `.agents/skills/delegate-task-supervisor/test/guard_test.mjs`: silent over normal watch gaps; ends after the limit with one line and waiting counts; killed watch; killed guard; once-a-minute watch loop prints the no-guard line once; two coordinators stay independent; second guard refuses; sleep jump raises no false alarm; reused pid is not presence.
+- [x] Add fake-clock tests in `.agents/skills/delegate-task-supervisor/test/guard_test.mjs`: silent over normal watch gaps; ends after the limit with one line and waiting counts; killed watch; killed guard; once-a-minute watch loop prints the no-guard line once; two coordinators stay independent; second guard refuses; sleep jump raises no false alarm; reused pid is not presence. (10/10 pass in `4828.339333ms`.)
 
 ### G2 — Implementation
-- [ ] Add `scripts/supervisor-presence.mjs`: identity, presence records and liveness, notice marker, sleep-aware absence loop, alarm line, and the `guard` CLI handler.
-- [ ] Hook watch presence heartbeat and the one-time no-guard notice into `scripts/supervisor-watch.mjs` without touching the event stream, exit codes, or the timeout contract.
-- [ ] Register `guard` in `scripts/supervisor.mjs` (dispatch and help).
+- [x] Add `scripts/supervisor-presence.mjs` (287 lines): identity, presence records and liveness, notice marker, sleep-aware absence loop, alarm line, and the `guard` CLI handler.
+- [x] Hook watch presence heartbeat and the one-time no-guard notice into `scripts/supervisor-watch.mjs` without touching the event stream, exit codes, or the timeout contract.
+- [x] Register `guard` in `scripts/supervisor.mjs` (dispatch and help).
 
 ### G3 — Skills and bundled output
-- [ ] Update `.agents/skills/delegate-task-supervisor/SKILL.md`, `references/watch-and-events.md`, and `references/scripts.md`.
-- [ ] Add one pointer sentence in `.agents/skills/sanad-orchestrator/SKILL.md`.
-- [ ] Regenerate bundled skills and verify `fvm dart run tool/generate_bundled_skills.dart --check`.
+- [x] Update `.agents/skills/delegate-task-supervisor/SKILL.md`, `references/watch-and-events.md`, and `references/scripts.md`.
+- [x] Add one pointer sentence in `.agents/skills/sanad-orchestrator/SKILL.md` (§8 delegation mechanics).
+- [x] Regenerate bundled skills and verify `fvm dart run tool/generate_bundled_skills.dart --check`. (Valid: 8 skills, 78 files, `08441afdb8cff8643473f65c52845b3b99aa70c521b4c33d5d03aa386e6e2e72`.)
 
 ### G4 — Verification and delivery
 - [ ] Run the focused `guard_test.mjs` while working and the whole supervisor suite once at the end; record durations.
