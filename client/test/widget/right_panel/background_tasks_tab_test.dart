@@ -23,6 +23,7 @@ CanonicalEvent movedCall({
     status: EventStatus.done,
     timestamp: movedAt,
     toolCallId: toolCallId,
+    sessionId: 'session-1',
     tool: {
       'name': 'shell_execute',
       'input': {'command': 'sleep 10'},
@@ -98,9 +99,9 @@ void main() {
             pendingRequests: currentPending,
           ),
           onCancelTask: cancelled.add,
-          onOpenCard: (toolCallId) {
-            order.add('open:$toolCallId');
-            openedCards.add(toolCallId);
+          onOpenCard: (sessionId, requestId) {
+            order.add('open:$requestId');
+            openedCards.add('$sessionId:$requestId');
           },
           onDismissSheet: () => order.add('dismiss'),
         ),
@@ -263,8 +264,8 @@ void main() {
     await tester.tap(find.byKey(const Key('background_task_task-a')));
     await tester.pump();
 
-    expect(openedCards, ['call-a']);
-    expect(order, ['dismiss', 'open:call-a'], reason: 'the sheet closes before the card is revealed');
+    expect(openedCards, ['session-1:req-1']);
+    expect(order, ['dismiss', 'open:req-1'], reason: 'the sheet closes before the card is revealed');
   });
 
   testWidgets('a row with no waiting card still expands its details', (tester) async {

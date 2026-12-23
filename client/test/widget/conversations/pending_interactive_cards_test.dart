@@ -430,7 +430,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(cardFinder, findsNothing);
 
-    reveal.reveal('call-reveal');
+    reveal.reveal('session-1', 'perm-reveal');
     await tester.pumpAndSettle();
 
     expect(cardFinder, findsOneWidget);
@@ -441,6 +441,46 @@ void main() {
       (decoration.border! as Border).top.color,
       Theme.of(tester.element(cardFinder)).colorScheme.primary,
     );
+  });
+
+  testWidgets('a reveal requested while the tail is unmounted reaches exactly its card', (tester) async {
+    final reveal = PendingCardRevealController();
+    addTearDown(reveal.dispose);
+    await pumpView(
+      tester,
+      initialMessages: longMessages(),
+      pending: [
+        for (var i = 1; i <= 6; i++)
+          permissionRequest(id: 'perm-$i', toolCallId: 'call-$i'),
+      ],
+      size: const Size(800, 600),
+      pendingCardReveal: reveal,
+    );
+    await tester.pumpAndSettle();
+
+    final scroll = tester
+        .widget<CustomScrollView>(find.byKey(const Key('conversation_timeline_scroll')))
+        .controller!;
+    scroll.jumpTo(scroll.position.minScrollExtent);
+    await tester.pumpAndSettle();
+
+    // The tail is unmounted and the intent names an early card of a tail taller
+    // than the viewport, so only that card's own reveal brings it back.
+    final target = find.byKey(const ValueKey('pending_card:perm-2'));
+    expect(target, findsNothing);
+
+    reveal.reveal('session-1', 'perm-2');
+    await tester.pumpAndSettle();
+
+    expect(target, findsOneWidget);
+    final composerTop = tester.getTopLeft(find.byKey(const Key('chat_input'))).dy;
+    // The intent survived the unmounted tail and revealed this card, not the
+    // list end: its head is on screen and above the composer.
+    expect(tester.getTopLeft(target).dy, greaterThanOrEqualTo(0));
+    expect(tester.getTopLeft(target).dy, lessThan(composerTop));
+    final scheme = Theme.of(tester.element(target)).colorScheme;
+    final targetDecoration = tester.widget<Container>(target).decoration! as BoxDecoration;
+    expect((targetDecoration.border! as Border).top.color, scheme.primary);
   });
 
   testWidgets('keeps an unfocused secret draft while scrolling and discards it on resolution', (tester) async {

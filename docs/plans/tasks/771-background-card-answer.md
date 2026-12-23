@@ -102,8 +102,8 @@ its session so a stale intent cannot fire in another conversation.
 - [x] R1.1 History/status reconciliation uses the fresh payload's timeline as its authority, and a settled task ends its card in the same pass.
 - [x] R1.2 Red test: a fresh Client builds and answers every waiting card of a conversation with two waits from one authoritative read. Red before the list support; green after (Client 53 passed, 3.0s; Agent 6 passed, 2.6s).
 - [x] R1.2 The Agent's authoritative read carries an additive list of every waiting request payload; the singleton stays, and the Client falls back to it with an old Agent.
-- [ ] R1.3 Red test: a reveal requested while the lazy tail is unmounted still reaches exactly the requested card, which ends visible; the row routes by session plus request id.
-- [ ] R1.3 The intent is kept until the destination mounts, then scrolls that card into view (not the list end), after sheet dismissal.
+- [x] R1.3 Red test: a reveal requested while the lazy tail is unmounted still reaches exactly the requested card, which ends visible; the row routes by session plus request id. The new widget test was red on its visibility assertions before the tail kept the intent; green after (30 widget tests, 14.2s).
+- [x] R1.3 The intent is kept until the destination mounts, then scrolls that card into view (not the list end), after sheet dismissal.
 - [ ] R1.4 Red counter test: an unrelated message emission does not project again; a real task or card change does.
 - [ ] R1.4 The tab host projects only behind a cheap change signal.
 
@@ -123,9 +123,9 @@ its session so a stale intent cannot fire in another conversation.
 ### G2 - The waiting row opens its card
 
 - [x] A red widget test proves the waiting row opens the card (and dismisses the sheet first).
-- [ ] The row of an awaiting task reveals its card in the conversation. (Reopened by R1.3: it jumped to the list end, not the requested card.)
+- [x] The row of an awaiting task reveals its card in the conversation. (Reopened by R1.3: it jumped to the list end, not the requested card.)
 - [x] On the phone sheet the sheet closes first.
-- [ ] The card is highlighted so a multi-card tail is unambiguous. (Reopened by R1.3: the intent was lost when the lazy tail was unmounted.)
+- [x] The card is highlighted so a multi-card tail is unambiguous. (Reopened by R1.3: the intent was lost when the lazy tail was unmounted.)
 
 ### G3 - The x follows the task
 

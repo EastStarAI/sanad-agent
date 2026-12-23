@@ -194,6 +194,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
   @override
   void initState() {
     super.initState();
+    widget.pendingCardReveal?.addListener(_onPendingCardReveal);
     WidgetsBinding.instance.addObserver(this);
     _inlineEditor = InlineTurnEditController(
       l10n: () => AppLocalizations.of(context) ?? AppLocalizationsEn(),
@@ -234,6 +235,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
 
   @override
   void dispose() {
+    widget.pendingCardReveal?.removeListener(_onPendingCardReveal);
     WidgetsBinding.instance.removeObserver(this);
     _clockTimer?.cancel();
     _clockNotifier.dispose();
@@ -243,11 +245,13 @@ class _BrainActivityViewState extends State<BrainActivityView>
     super.dispose();
   }
 
+  void _onPendingCardReveal() =>
+      _reveal.revealPendingCard(widget.pendingCardReveal?.intent, widget.sessionId, _pendingCardsKey);
+
   Widget _buildPendingCards() => PendingCardsTail(
     cardsKey: _pendingCardsKey,
     sessionId: widget.sessionId,
     reveal: widget.pendingCardReveal,
-    onReveal: _reveal.scrollToBottom,
     onLayoutChanged: _reveal.scheduleFollowAfterFrame,
   );
 

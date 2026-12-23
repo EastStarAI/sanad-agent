@@ -26,7 +26,7 @@ RightPanelTabRegistry composeRightPanelTabRegistry({
   required FilesTreeController filesTreeController,
   required FileViewerStore fileViewerStore,
   required ValueChanged<String> onCancelBackgroundTask,
-  required ValueChanged<String> onOpenPendingCard,
+  required void Function(String sessionId, String requestId) onOpenPendingCard,
 }) {
   return RightPanelTabRegistry()
     ..register(

@@ -23,8 +23,9 @@ class BackgroundTasksTab extends StatefulWidget {
   /// Cancels one task by the tool call id its row already targets.
   final ValueChanged<String>? onCancelTask;
 
-  /// Reveals the waiting card of one task in the conversation, by tool call id.
-  final ValueChanged<String>? onOpenCard;
+  /// Reveals the waiting card of one task in the conversation, by the session
+  /// it belongs to and the card's request id.
+  final void Function(String sessionId, String requestId)? onOpenCard;
 
   /// Closes the sheet presentation before the card is revealed; null when the
   /// tab is docked and the panel stays open.
@@ -107,7 +108,7 @@ class _BackgroundTaskTile extends StatelessWidget {
   final bool expanded;
   final VoidCallback onTap;
   final ValueChanged<String>? onCancelTask;
-  final ValueChanged<String>? onOpenCard;
+  final void Function(String sessionId, String requestId)? onOpenCard;
   final VoidCallback? onDismissSheet;
 
   const _BackgroundTaskTile({
@@ -127,7 +128,9 @@ class _BackgroundTaskTile extends StatelessWidget {
     final canStop = task.isLive && toolCallId != null && onCancelTask != null;
     // The waiting row's job is to lead to its card; a row with no card in this
     // Client keeps the ordinary details toggle.
-    final canOpenCard = task.hasPendingCard && toolCallId != null && onOpenCard != null;
+    final pendingRequestId = task.pendingRequestId;
+    final canOpenCard =
+        task.hasPendingCard && pendingRequestId != null && onOpenCard != null;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -138,7 +141,7 @@ class _BackgroundTaskTile extends StatelessWidget {
               ? () {
                   // A sheet covers the conversation, so it closes first.
                   if (RightPanelSheet.isInSheet(context)) onDismissSheet?.call();
-                  onOpenCard!(toolCallId);
+                  onOpenCard!(task.sessionId ?? '', pendingRequestId);
                 }
               : onTap,
           child: Padding(

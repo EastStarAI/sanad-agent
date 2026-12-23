@@ -118,9 +118,13 @@ snapshot.
 
 The Background tasks tab rows of a waiting task lead back to that card: the
 row asks `PendingCardRevealController` (owned by the Home screen) to reveal the
-card's tool call, the conversation scrolls to its trailing card and highlights
-it, and on the phone sheet the tab dismisses the sheet first. A row whose card
-the Client does not hold still expands its details instead.
+session and request id of the card, the conversation scrolls to the tail when
+the lazy tail is unmounted, and the mounted tail highlights that card and
+scrolls exactly it into view; on the phone sheet the tab dismisses the sheet
+first. The intent stays in the controller until a destination mounts and
+consumes it, so a request made while the tail is offscreen is not lost, and a
+stale intent never fires in another conversation. A row whose card the Client
+does not hold still expands its details instead.
 
 A tool row's x cancels only live work: it renders while the call runs or its
 background task still waits (running or awaiting the user), and never on a

@@ -15,6 +15,8 @@ class BackgroundTaskEntry {
     required this.taskId,
     required this.toolName,
     required this.toolCallId,
+    required this.sessionId,
+    required this.pendingRequestId,
     required this.state,
     required this.movedAt,
     required this.deadlineAt,
@@ -30,6 +32,13 @@ class BackgroundTaskEntry {
 
   /// The tool call the row's own cancel request already targets.
   final String? toolCallId;
+
+  /// The session of the moved call, so a reveal is scoped to it.
+  final String? sessionId;
+
+  /// The request id of the waiting card this Client holds for the call, so a
+  /// reveal names the card itself rather than the call.
+  final String? pendingRequestId;
   final BackgroundTaskState state;
   final DateTime? movedAt;
   final DateTime? deadlineAt;
@@ -62,6 +71,8 @@ class BackgroundTaskEntry {
         other.taskId == taskId &&
         other.toolName == toolName &&
         other.toolCallId == toolCallId &&
+        other.sessionId == sessionId &&
+        other.pendingRequestId == pendingRequestId &&
         other.state == state &&
         other.movedAt == movedAt &&
         other.deadlineAt == deadlineAt &&
@@ -76,6 +87,8 @@ class BackgroundTaskEntry {
     taskId,
     toolName,
     toolCallId,
+    sessionId,
+    pendingRequestId,
     state,
     movedAt,
     deadlineAt,
@@ -113,12 +126,13 @@ BackgroundTaskState backgroundTaskStateFromToken(String? token) =>
 /// join on the task id, so a task appears exactly once and keeps its terminal
 /// state and result after later events.
 ///
-/// [awaitingToolCallIds] are calls with a pending card the Client already
-/// holds: a moved call waiting on the user is shown as waiting, never running,
-/// even before the durable row's next update reaches history.
+/// [awaitingRequestIdsByToolCallId] are calls with a pending card the Client
+/// already holds, mapped to that card's request id: a moved call waiting on the
+/// user is shown as waiting, never running, even before the durable row's next
+/// update reaches history.
 List<BackgroundTaskEntry> projectBackgroundTasks(
   List<CanonicalEvent> events, {
-  Set<String> awaitingToolCallIds = const {},
+  Map<String, String> awaitingRequestIdsByToolCallId = const {},
 }) {
   final byTaskId = <String, _TaskAccumulator>{};
 
@@ -133,15 +147,17 @@ List<BackgroundTaskEntry> projectBackgroundTasks(
       task.deadlineAt ??= background.deadlineAt;
       if (task.toolName.isEmpty) task.toolName = event.toolName ?? '';
       task.toolCallId ??= event.toolCallId;
+      task.sessionId ??= event.sessionId;
       if (task.toolCallId case final callId?) {
-        task.hasPendingCard = awaitingToolCallIds.contains(callId);
+        task.hasPendingCard = awaitingRequestIdsByToolCallId.containsKey(callId);
+        task.pendingRequestId ??= awaitingRequestIdsByToolCallId[callId];
       }
       // The first entry is never rewritten; a terminal second entry wins.
       if (task.finishedAt == null) {
         final state = backgroundTaskStateFromToken(background.state);
         task.state =
             state == BackgroundTaskState.running &&
-                awaitingToolCallIds.contains(event.toolCallId)
+                awaitingRequestIdsByToolCallId.containsKey(event.toolCallId)
             ? BackgroundTaskState.awaitingUser
             : state;
       }
@@ -208,9 +224,10 @@ class BackgroundTasksView {
     List<CanonicalEvent> events, {
     Iterable<DeviceSuspendedRequest> pendingRequests = const [],
   }) {
-    final awaiting = <String>{
+    final awaiting = <String, String>{
       for (final request in pendingRequests)
-        if (request.toolCallId case final id? when id.isNotEmpty) id,
+        if (request.toolCallId case final id? when id.isNotEmpty)
+          id: request.requestId,
     };
     return BackgroundTasksView(
       projectBackgroundTasks(
@@ -218,7 +235,7 @@ class BackgroundTasksView {
           for (final event in events)
             if (_isBackgroundEvent(event)) event,
         ],
-        awaitingToolCallIds: awaiting,
+        awaitingRequestIdsByToolCallId: awaiting,
       ),
     );
   }
@@ -248,6 +265,8 @@ class _TaskAccumulator {
   final String taskId;
   String toolName = '';
   String? toolCallId;
+  String? sessionId;
+  String? pendingRequestId;
   BackgroundTaskState state = BackgroundTaskState.unknown;
   DateTime? movedAt;
   DateTime? deadlineAt;
@@ -260,6 +279,8 @@ class _TaskAccumulator {
     taskId: taskId,
     toolName: toolName,
     toolCallId: toolCallId,
+    sessionId: sessionId,
+    pendingRequestId: pendingRequestId,
     state: state,
     movedAt: movedAt,
     deadlineAt: deadlineAt,

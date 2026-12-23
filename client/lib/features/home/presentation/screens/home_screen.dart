@@ -268,6 +268,9 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
   /// One reveal intent from the Background tasks tab to the conversation.
   final PendingCardRevealController _pendingCardReveal = PendingCardRevealController();
 
+  void _openPendingCard(String sessionId, String requestId) =>
+      _pendingCardReveal.reveal(sessionId, requestId);
+
   void _syncOpenFileTabs() {
     _fileViewerStore.syncOpenPaths(
       _rightPanelController.tabs.where((tab) => tab.kind == RightPanelTabKind.file).map((tab) => tab.id),
@@ -305,7 +308,7 @@ class _HomeScreenContentState extends State<_HomeScreenContent> {
       filesTreeController: _filesTreeController,
       fileViewerStore: _fileViewerStore,
       onCancelBackgroundTask: _cancelBackgroundTask,
-      onOpenPendingCard: _pendingCardReveal.reveal,
+      onOpenPendingCard: _openPendingCard,
     );
     _applyInitialSessionSelection();
     WidgetsBinding.instance.addPostFrameCallback((_) {

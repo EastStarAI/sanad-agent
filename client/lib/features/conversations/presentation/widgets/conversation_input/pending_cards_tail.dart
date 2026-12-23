@@ -31,15 +31,15 @@ bool pendingRequestsChanged(
 ///
 /// Owns the tail's projection (which requests belong to this session), its
 /// layout notifications, and the Background tasks tab's reveal: a request
-/// scrolls the tail into view and highlights the named card. The conversation
-/// keeps the scroll owner, so [onReveal] is its scroll entry.
+/// highlights the named card and scrolls it into view. The intent survives
+/// this widget being unmounted, so a request made while the lazy tail is out
+/// of the viewport applies when it mounts.
 class PendingCardsTail extends StatefulWidget {
   const PendingCardsTail({
     super.key,
     required this.cardsKey,
     required this.sessionId,
     required this.reveal,
-    required this.onReveal,
     required this.onLayoutChanged,
   });
 
@@ -47,7 +47,6 @@ class PendingCardsTail extends StatefulWidget {
   final GlobalKey cardsKey;
   final String? sessionId;
   final PendingCardRevealController? reveal;
-  final VoidCallback onReveal;
   final VoidCallback onLayoutChanged;
 
   @override
@@ -55,12 +54,15 @@ class PendingCardsTail extends StatefulWidget {
 }
 
 class _PendingCardsTailState extends State<PendingCardsTail> {
-  String? _highlightedToolCallId;
+  int _appliedRevision = -1;
+  String? _highlightedRequestId;
 
   @override
   void initState() {
     super.initState();
     widget.reveal?.addListener(_handleReveal);
+    // An intent that arrived while the lazy tail was unmounted applies now.
+    WidgetsBinding.instance.addPostFrameCallback((_) => _handleReveal());
   }
 
   @override
@@ -79,10 +81,13 @@ class _PendingCardsTailState extends State<PendingCardsTail> {
   }
 
   void _handleReveal() {
-    final toolCallId = widget.reveal?.toolCallId;
-    if (toolCallId == null || !mounted) return;
-    setState(() => _highlightedToolCallId = toolCallId);
-    widget.onReveal();
+    final reveal = widget.reveal;
+    if (reveal == null || !mounted || reveal.revision == _appliedRevision) return;
+    _appliedRevision = reveal.revision;
+    final intent = reveal.intent;
+    if (intent == null || intent.sessionId != widget.sessionId) return;
+    setState(() => _highlightedRequestId = intent.requestId);
+    reveal.consume(intent);
   }
 
   @override
@@ -99,7 +104,7 @@ class _PendingCardsTailState extends State<PendingCardsTail> {
             builder: (context, state) => PendingInteractiveCards(
               key: widget.cardsKey,
               requests: pendingRequestsFor(state, widget.sessionId),
-              highlightedToolCallId: _highlightedToolCallId,
+              highlightedRequestId: _highlightedRequestId,
             ),
           ),
         ),

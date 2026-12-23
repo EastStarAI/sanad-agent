@@ -17,7 +17,7 @@ class BackgroundTasksTabHost extends StatelessWidget {
   final ValueChanged<String>? onCancelTask;
 
   /// Reveals the waiting card of one task in the conversation.
-  final ValueChanged<String>? onOpenCard;
+  final void Function(String sessionId, String requestId)? onOpenCard;
 
   /// Closes the sheet presentation before the card is revealed.
   final VoidCallback? onDismissSheet;
