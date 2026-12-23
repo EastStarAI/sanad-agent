@@ -51,7 +51,7 @@ One rule decides review rounds by the weight left: the reviewer repairs a weight
 
 - [x] The reviewer part appears once, in `sanad-pull-request-review`, and the coordinator part once, in `sanad-orchestrator` §4 plus its reference.
 - [x] No old two-round-cap or optional-repair wording remains in the edited skills.
-- [x] `sanad-orchestrator/SKILL.md` stays at most 9000 characters (8,943) and the bundle `--check` is clean.
+- [x] `sanad-orchestrator/SKILL.md` stays at most 9000 characters and the bundle `--check` is clean.
 - [x] The governance, plan-number and done-gate checks pass.
 
 ## Definition of Done
