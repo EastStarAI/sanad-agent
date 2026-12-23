@@ -252,7 +252,16 @@ data-only message. It carries only matching identity (`sanad_instruction`,
   through `SanadPushBridge.handleBackgroundArrival`, which removes the matching
   delivered notification from `UNUserNotificationCenter`. `UIBackgroundModes`
   declares `remote-notification`, and the handler needs no Flutter engine because
-  a background push can start the process without one.
+  a background push can start the process without one. UIKit calls the handler
+  only when the delegate answers `respondsToSelector:`, which the engine refuses
+  unless a plugin implements the selector, so `AppDelegate` answers that one
+  selector itself and keeps the engine's answer for every other. The completion
+  is answered exactly once: a withdrawal answers `.newData` only after a
+  delivered read follows the removal (removal itself has no callback), nothing
+  to remove answers `.noData`, and an ordinary push that no plugin takes also
+  answers `.noData` because the engine never does. The simulator never delivers
+  `content-available` pushes ("only supported on-device"), so it cannot prove
+  this path.
 - Android handles it in `SanadFirebaseMessagingService.onMessageReceived`,
   cancelling every tray entry whose tag is the ask's identity
   (`session_id:kind@request_id`) and forwarding nothing to the display
