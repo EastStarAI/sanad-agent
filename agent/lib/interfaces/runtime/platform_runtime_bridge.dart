@@ -6,6 +6,8 @@ import 'package:sanad_agent/capabilities/mcp/mcp_elicitation.dart';
 import 'package:sanad_agent/capabilities/secrets/secret_acquisition.dart';
 import 'package:sanad_agent/core/di.dart';
 import 'package:sanad_agent/engine/runtime/tool_background_registry.dart';
+import 'package:sanad_agent/evolution/db/runtime/background_tool_task_repository.dart';
+import 'package:sanad_agent/evolution/models/suspended_checkpoint.dart';
 import 'package:sanad_agent/interfaces/models/delivery/models.dart';
 import 'package:sanad_agent/interfaces/models/gateway_event.dart';
 import 'package:sanad_agent/interfaces/notifications/notification_ask.dart';
@@ -17,6 +19,7 @@ import 'package:sanad_agent/interfaces/runtime/runtime_event_channel.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_checkpoint_store.dart';
 import 'package:sanad_agent/interfaces/runtime/suspended_resume_service.dart';
 
+import 'background_card_answer_coordinator.dart';
 import 'pending_permission_entry.dart';
 import 'permission_decision_validation.dart';
 import 'tool_background_command_dispatcher.dart';
@@ -49,9 +52,12 @@ class PlatformRuntimeBridge {
     SecretAcquisition? secretAcquisition,
     NotificationDispatcher? notifications,
     ToolBackgroundRegistry? backgroundTasks,
+    BackgroundCardAnswerCoordinator? backgroundCardAnswers,
   }) : _secretAcquisitionProvided = secretAcquisition,
        _notifications = notifications,
-       _backgroundDispatcher = ToolBackgroundCommandDispatcher(backgroundTasks);
+       _backgroundDispatcher = ToolBackgroundCommandDispatcher(backgroundTasks),
+       _backgroundCardAnswers =
+           backgroundCardAnswers ?? BackgroundCardAnswerCoordinator();
 
   final SecretAcquisition? _secretAcquisitionProvided;
 
@@ -61,6 +67,9 @@ class PlatformRuntimeBridge {
   /// Built from an optional registry so a bridge without one (unit tests, an
   /// embedded runtime) still answers them as a no-op instead of failing.
   final ToolBackgroundCommandDispatcher _backgroundDispatcher;
+
+  /// Owns the answer of a preserved card whose call moved to the background.
+  final BackgroundCardAnswerCoordinator _backgroundCardAnswers;
 
   /// The Agent's notification owner.
   ///
@@ -677,6 +686,7 @@ class PlatformRuntimeBridge {
     // A secret response never travels on with its values: only the
     // value-free prepared decision may be claimed, persisted or retained.
     PreparedSecretDecision? prepared;
+    SuspendedCheckpoint? suspendedCheckpoint;
     if (checkpointStore != null) {
       final checkpoint = await checkpointStore.getByRequestId(requestId);
       if (checkpoint == null) {
@@ -708,6 +718,7 @@ class PlatformRuntimeBridge {
               'Request $requestId is in status ${checkpoint.status} and cannot be resolved.',
         );
       }
+      suspendedCheckpoint = checkpoint;
 
       if (checkpoint.toolName == SecretToolNames.request) {
         final failure = PermissionDecisionValidator.validateSecretDecision(
@@ -743,6 +754,14 @@ class PlatformRuntimeBridge {
           sessionId: sessionId,
           requestId: requestId,
           decision: prepared?.decision ?? event.payload,
+          // A card whose call moved is authorized by its durable background
+          // record; every other card keeps the work-item route.
+          backgroundRecord: suspendedCheckpoint == null
+              ? null
+              : _backgroundCardAnswers.recordFor(
+                  sessionId: sessionId,
+                  toolCallId: suspendedCheckpoint.toolCallId,
+                ),
           beforeClaimAnnounced: prepared?.commit,
           onClaimSuccess: () {
             if (!claimCompleter.isCompleted) {
@@ -774,6 +793,7 @@ class PlatformRuntimeBridge {
     required String sessionId,
     required String requestId,
     required Map<String, dynamic> decision,
+    required BackgroundToolTaskRecord? backgroundRecord,
     Future<void> Function()? beforeClaimAnnounced,
     required void Function() onClaimSuccess,
     required void Function(PermissionDecisionOutcome outcome) onClaimFailure,
@@ -781,7 +801,11 @@ class PlatformRuntimeBridge {
     final origin = _sessionOrigins[sessionId];
     final delivery = _deliveryForOrigin(origin, requestId: requestId);
     try {
-      final resumed = await resumeService.resumeFromDecision(
+      // The two entries share their arguments; only the claim owner differs.
+      final resume = backgroundRecord == null
+          ? resumeService.resumeFromDecision
+          : resumeService.resumeBackgroundDecision;
+      final resumed = await resume(
         requestId: requestId,
         decision: decision,
         emitResponse: emitter,
@@ -818,6 +842,12 @@ class PlatformRuntimeBridge {
           delivery: delivery,
           origin: origin,
         );
+        return;
+      }
+      if (backgroundRecord != null) {
+        // The resumed call appended its real tool row, so the record owes
+        // nothing and is superseded like an answered card found at startup.
+        _backgroundCardAnswers.settleAnswered(backgroundRecord);
       }
     } catch (e) {
       onClaimFailure(

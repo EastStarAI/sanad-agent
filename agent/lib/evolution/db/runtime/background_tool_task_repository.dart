@@ -240,6 +240,21 @@ class BackgroundToolTaskRepository {
     );
   }
 
+  /// Every task that has not reached `delivered`, oldest first, across
+  /// sessions. Startup reconciliation reads exactly this set: a record that
+  /// is still owed an outcome, an entry, or another owner's settlement.
+  List<BackgroundToolTaskRecord> findUnsettledTasks() {
+    final rows = _db.select(
+      'SELECT * FROM $tableName WHERE status != ? '
+      'ORDER BY created_at ASC, task_id ASC',
+      [BackgroundToolTaskStatus.delivered.storageName],
+    );
+    return [
+      for (final row in rows)
+        BackgroundToolTaskRecord.fromRow(Map<String, dynamic>.from(row)),
+    ];
+  }
+
   /// Every task of one session, oldest first.
   List<BackgroundToolTaskRecord> findTasksForSession(String sessionId) {
     final rows = _db.select(
