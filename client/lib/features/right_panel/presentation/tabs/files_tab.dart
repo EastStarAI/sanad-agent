@@ -28,9 +28,9 @@ class FilesTreeController extends ChangeNotifier {
   DeviceConfig? _device;
   String? _workspaceId;
   int _generation = 0;
+  bool _disposed = false;
   double scrollOffset = 0;
 
-  String? get workspaceId => _workspaceId;
   bool get hasWorkspace => _device != null && _workspaceId != null;
   bool isExpanded(String path) => _expandedPaths.contains(path);
   bool isLoading(String path) => _loadingPaths.contains(path);
@@ -51,13 +51,27 @@ class FilesTreeController extends ChangeNotifier {
     }
     _device = nextDevice;
     _workspaceId = registered;
+    _resetScope();
+    return true;
+  }
+
+  void _resetScope() {
     _generation++;
     _snapshots.clear();
     _expandedPaths.clear();
     _loadingPaths.clear();
     _errors.clear();
     scrollOffset = 0;
-    return true;
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
   }
 
   /// Loads the workspace root once when bound and not already loaded/errored.
@@ -69,11 +83,11 @@ class FilesTreeController extends ChangeNotifier {
 
   void toggleDirectory(String path) {
     if (_expandedPaths.remove(path)) {
-      notifyListeners();
+      _notify();
       return;
     }
     _expandedPaths.add(path);
-    notifyListeners();
+    _notify();
     if (!_snapshots.containsKey(path) && !_loadingPaths.contains(path)) {
       unawaited(_load(path));
     }
@@ -86,13 +100,8 @@ class FilesTreeController extends ChangeNotifier {
 
   void refresh() {
     if (!hasWorkspace) return;
-    _generation++;
-    _snapshots.clear();
-    _expandedPaths.clear();
-    _loadingPaths.clear();
-    _errors.clear();
-    scrollOffset = 0;
-    notifyListeners();
+    _resetScope();
+    _notify();
     unawaited(_load(''));
   }
 
@@ -103,7 +112,7 @@ class FilesTreeController extends ChangeNotifier {
     final generation = _generation;
     _errors.remove(path);
     _loadingPaths.add(path);
-    if (notifyStart) notifyListeners();
+    if (notifyStart) _notify();
     try {
       final result = await _repository.browseWorkspaceTree(
         device,
@@ -118,13 +127,15 @@ class FilesTreeController extends ChangeNotifier {
     } finally {
       if (generation == _generation) {
         _loadingPaths.remove(path);
-        notifyListeners();
+        _notify();
       }
     }
   }
 }
 
-typedef _TreeNode = ({WorkspaceTreeEntry entry, int depth});
+/// A visible row: an entry, or a null entry marking the status of the folder
+/// at [path] while it loads, fails, or is empty.
+typedef _TreeNode = ({WorkspaceTreeEntry? entry, String path, int depth});
 
 /// Lazy workspace file tree inside the right panel.
 class FilesTab extends StatefulWidget {
@@ -160,11 +171,6 @@ class _FilesTabState extends State<FilesTab> {
   @override
   void didUpdateWidget(covariant FilesTab oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.controller != widget.controller) {
-      _scrollController.dispose();
-      _scrollController = ScrollController(initialScrollOffset: widget.controller.scrollOffset)
-        ..addListener(_saveScroll);
-    }
     final changed = widget.controller.bind(device: widget.device, workspaceId: widget.workspaceId);
     if (changed) widget.controller.ensureRootLoaded(notifyStart: false);
   }
@@ -184,9 +190,14 @@ class _FilesTabState extends State<FilesTab> {
     if (snapshot == null) return const [];
     final nodes = <_TreeNode>[];
     for (final entry in snapshot.entries) {
-      nodes.add((entry: entry, depth: depth));
+      nodes.add((entry: entry, path: entry.path, depth: depth));
       if (entry.isDirectory && widget.controller.isExpanded(entry.path)) {
-        nodes.addAll(_visibleNodes(entry.path, depth + 1));
+        final children = _visibleNodes(entry.path, depth + 1);
+        if (children.isEmpty) {
+          nodes.add((entry: null, path: entry.path, depth: depth + 1));
+        } else {
+          nodes.addAll(children);
+        }
       }
     }
     return nodes;
@@ -299,6 +310,7 @@ class _FilesTabState extends State<FilesTab> {
       itemBuilder: (context, index) {
         final node = nodes[index];
         final entry = node.entry;
+        if (entry == null) return _buildFolderStatus(node.path, node.depth, l10n, theme);
         return FileTreeRow(
           entry: entry,
           depth: node.depth,
@@ -313,6 +325,39 @@ class _FilesTabState extends State<FilesTab> {
           },
         );
       },
+    );
+  }
+
+  Widget _buildFolderStatus(String path, int depth, AppLocalizations l10n, ThemeData theme) {
+    final controller = widget.controller;
+    final Widget content;
+    if (controller.errorFor(path) != null) {
+      content = Row(
+        children: [
+          Expanded(
+            child: Text(
+              l10n.rightPanelFilesError,
+              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.error),
+            ),
+          ),
+          TextButton(onPressed: () => controller.retry(path), child: Text(l10n.retry)),
+        ],
+      );
+    } else if (controller.snapshotFor(path) != null) {
+      content = Text(
+        l10n.rightPanelFilesEmpty,
+        style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant),
+      );
+    } else {
+      content = const Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: SizedBox(width: 16, height: 16, child: AppProgressIndicator(strokeWidth: 2)),
+      );
+    }
+    return Padding(
+      key: ValueKey('right_panel_tree_status_$path'),
+      padding: EdgeInsetsDirectional.only(start: 36 + depth * 16.0, end: 8, top: 4, bottom: 4),
+      child: content,
     );
   }
 }
