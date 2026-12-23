@@ -212,6 +212,14 @@ void main() {
           ),
         ],
       ),
+      // The first entry of the moved command is not its outcome.
+      Message(
+        role: MessageRole.tool,
+        toolCallId: 'call-command',
+        content:
+            'partial\nStill running in the background as task task-command. '
+            'The result will arrive in this conversation by itself.',
+      ),
     ];
 
     await reconcile();
@@ -238,5 +246,65 @@ void main() {
     );
     expect(appender.rows, hasLength(1));
     expect(appender.rows.single.content, contains('Command: echo hi'));
+  });
+
+  test('an answered card is superseded by its outcome in history', () async {
+    insertTask(
+      'task-card',
+      toolCallId: 'call-card',
+      toolName: 'system_ask_user',
+      status: BackgroundToolTaskStatus.awaitingUser,
+    );
+    histories[sessionId] = [
+      Message(
+        role: MessageRole.tool,
+        toolCallId: 'call-card',
+        content: 'src/main.dart',
+      ),
+    ];
+
+    await reconcile();
+
+    expect(persisted.backgroundTasks.findTask('task-card'), isNull);
+    expect(appender.rows, isEmpty);
+    expect(terminated, isEmpty);
+  });
+
+  test('a crash after the append but before the delivered update delivers '
+      'once', () async {
+    insertTask(
+      'task-1',
+      toolCallId: 'call-1',
+      status: BackgroundToolTaskStatus.interrupted,
+    );
+    // The entry of the crashed round is already in history.
+    appender.rows.add(
+      Message(
+        role: MessageRole.user,
+        content: 'Background task task-1 interrupted by a restart.',
+        metadata: const {'message_id': 'background:task-1'},
+      ),
+    );
+
+    await reconcile();
+
+    expect(appender.rows, hasLength(1));
+    final record = persisted.backgroundTasks.findTask('task-1')!;
+    expect(record.status, BackgroundToolTaskStatus.delivered);
+    expect(record.resultMessageId, 'background:task-1');
+  });
+
+  test('a delivered record is skipped', () async {
+    insertTask(
+      'task-1',
+      toolCallId: 'call-1',
+      status: BackgroundToolTaskStatus.delivered,
+      processFingerprint: fingerprint(4242),
+    );
+
+    await reconcile();
+
+    expect(terminated, isEmpty);
+    expect(appender.rows, isEmpty);
   });
 }

@@ -1,8 +1,8 @@
 ---
 title: "252f: restart reconciliation per tool kind"
 status: "todo"
-current_gate: "G3"
-remaining_estimate: "50%"
+current_gate: "G4"
+remaining_estimate: "25%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
 depends_on: "252cd"
@@ -56,10 +56,10 @@ After a daemon restart every background record settles honestly: process tasks a
 - [x] **Commit:** `feat(252f): settle every tool kind`.
 
 ### G3 - No duplicate delivery
-- [ ] **Red:** a crash after append but before delivered delivers once; a delivered record is skipped.
-- [ ] **Implement:** the idempotent delivery check.
-- [ ] **Green:** the crash test.
-- [ ] **Commit:** `fix(252f): deliver undelivered results once`.
+- [x] **Red:** a crash after append but before delivered delivers once; a delivered record is skipped.
+- [x] **Implement:** the idempotent delivery check.
+- [x] **Green:** the crash test.
+- [x] **Commit:** `fix(252f): deliver undelivered results once`.
 
 ### G4 - Verification and archive
 - [ ] Analyzer and focused files through `sanad-dev test`; archive.

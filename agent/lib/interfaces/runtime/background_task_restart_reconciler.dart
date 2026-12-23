@@ -67,7 +67,15 @@ class BackgroundTaskRestartReconciler {
   Future<void> settleAfterRestart() async {
     final repository = _repository();
     for (final record in repository.findUnsettledTasks()) {
-      if (record.status.isTerminal) continue;
+      if (record.status.isTerminal) {
+        // A crash between the terminal write and the delivered update leaves
+        // exactly one entry owed. `resultMessageId` is the durable proof that
+        // it was written, so a record that has one is never queued again; the
+        // rest are retried under their deterministic message id, which makes
+        // an append that did happen idempotent instead of duplicated.
+        if (record.resultMessageId == null) _settled.add(record);
+        continue;
+      }
       // A card that survived the restart keeps its record: the suspended
       // checkpoint owns the wait (and the record still carries its deadline).
       if (await _preservesInteractiveWait(record)) {
@@ -80,6 +88,17 @@ class BackgroundTaskRestartReconciler {
         _logger.info(
           'Kept background task ${record.taskId} awaiting the user: its card '
           'is preserved across the restart.',
+        );
+        continue;
+      }
+      // An outcome already in history (an answered card, a completed replay,
+      // an earlier interruption) is the call's one result. A record left over
+      // from it owes nothing and must never add a second entry.
+      if (_outcomeAlreadyInHistory(record)) {
+        repository.deleteTask(record.taskId);
+        _logger.info(
+          'Removed background task ${record.taskId}: tool call '
+          '${record.toolCallId} already has its outcome in history.',
         );
         continue;
       }
@@ -124,6 +143,22 @@ class BackgroundTaskRestartReconciler {
           checkpoint.sessionId == record.sessionId &&
           checkpoint.toolCallId == record.toolCallId &&
           checkpoint.status != 'executing_tool',
+    );
+  }
+
+  /// Whether history holds a tool result for the call that is not the first
+  /// entry (the move notice always names its own task id).
+  bool _outcomeAlreadyInHistory(BackgroundToolTaskRecord record) {
+    final history = _history[record.sessionId] ??= _historyFor(
+      record.sessionId,
+    );
+    final firstEntryMarker =
+        'Still running in the background as task ${record.taskId}.';
+    return history.any(
+      (message) =>
+          message.role == MessageRole.tool &&
+          message.toolCallId == record.toolCallId &&
+          !(message.content ?? '').contains(firstEntryMarker),
     );
   }
 
