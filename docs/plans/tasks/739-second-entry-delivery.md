@@ -81,15 +81,17 @@ draft's separate 252d is merged here).
 - [x] **Commit:** `feat(252cd): give machine entries their own origin`.
 
 ### G2 - Running turn delivery
-- [x] **Red:** a result arriving during tool execution and one arriving between steps each appear once in the next request; Stop leaves it; a retry adds nothing.
+- [ ] **Red:** a result arriving during tool execution and one arriving between steps each appear once in the next request; Stop leaves it; a retry adds nothing.
+  - Repair note (review round 1): the claimed runner test was mocked-only and delivery inserted the entry straight into the live history, so during tool execution it sat between `assistant(tool_calls)` and its tool rows, and during the final answer it landed after the request was built with no next request. Unticked; repaired by queueing in the runner and flushing at the pre-request safe point with a continuation. Real runner tests: `agent/test/interfaces/runtime/background_second_entry_turn_test.dart`.
 - [x] **Implement:** the delivery service in the decision chain.
-- [x] **Green:** the runner and delivery tests.
+- [ ] **Green:** the runner and delivery tests.
 - [x] **Commit:** `feat(252cd): deliver results into the running turn`.
 
 ### G3 - Idle wake and queue merge
-- [x] **Red:** a queued message plus a finished task produce one request with the result first; the queue is held only by a running task that did not start with `background: true`; Send now releases without cancelling; a dev server started with `background: true` never holds.
+- [ ] **Red:** a queued message plus a finished task produce one request with the result first; the queue is held only by a running task that did not start with `background: true`; Send now releases without cancelling; a dev server started with `background: true` never holds.
+  - Repair note (review round 1): the wake was admitted as a resume on a brand-new work item, so it threw without a checkpoint and blocked the session; the test mocked `startWake`. Unticked; repaired by running the wake as a fresh turn that skips the root commit. Real orchestrator test: `agent/test/interfaces/runtime/background_second_entry_turn_test.dart`.
 - [x] **Implement:** the wake turn with the folded root input and the hold rule.
-- [x] **Green:** the orchestrator tests.
+- [ ] **Green:** the orchestrator tests.
 - [x] **Commit:** `feat(252cd): wake the session with the result and the message`.
 
 ### G4 - Exactly once across a crash

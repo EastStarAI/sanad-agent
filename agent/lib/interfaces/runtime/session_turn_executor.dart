@@ -468,7 +468,7 @@ class SessionTurnExecutor {
         startTitleOnce();
       }
 
-      final stream = isResume
+      final stream = isResume && !machineContinuation
           ? runtimeOrchestrator.resumeTurn(
               agentRunner: agentRunner,
               request: turnRequest,

@@ -203,24 +203,15 @@ class LocalRuntimeOrchestrator {
           watch: contextWatch,
           fields: {'has_context': runtimeContext != null},
         );
-        final effectiveProviderId = request.effectiveProviderInstanceId;
-        if (runtimeContext == null &&
-            effectiveProviderId == null &&
-            request.model == null &&
-            request.thinkingMode == null) {
-          return agentRunner.streamMessage(
-            request.message,
-            receivedAt: receivedAt,
-            onToolEvent: onToolEvent,
-            onSteerContinuation: onSteerContinuation,
-            onThoughtDelta: onThoughtDelta,
-            onReasoningDelta: onReasoningDelta,
-          );
+        // A machine wake continues the conversation from the entry already in
+        // history: it must not commit an empty user root for its empty text.
+        if (request.metadata['machine_continuation'] == true) {
+          agentRunner.beginMachineContinuation();
         }
         return agentRunner.streamMessage(
           request.message,
           runtimeSystemPrompt: runtimeContext,
-          providerId: effectiveProviderId,
+          providerId: request.effectiveProviderInstanceId,
           model: request.model,
           thinkingMode: request.thinkingMode,
           receivedAt: receivedAt,
