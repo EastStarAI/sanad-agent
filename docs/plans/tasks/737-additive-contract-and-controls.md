@@ -1,8 +1,8 @@
 ---
 title: "252gj: additive background contract, capability, two requests and the Client controls"
 status: "todo"
-current_gate: "G3"
-remaining_estimate: "60%"
+current_gate: "G4"
+remaining_estimate: "40%"
 priority: "normal"
 parent_plan: "../252-background-tools.md"
 depends_on: "252ab"
@@ -68,10 +68,10 @@ requests `tool_background_request` and `tool_cancel_request`, with the tool-row
 - [x] **Commit:** `feat(252gj): dispatch background and cancel requests`.
 
 ### G3 - Client senders and controls
-- [ ] **Red:** the controls appear only for a supported Agent on a running call; the button sends one background request; the x sends one cancel request; the row shows no terminal state before the Agent's event.
-- [ ] **Implement:** the senders and the row controls.
-- [ ] **Green:** the command test and the tool-row widget test.
-- [ ] **Commit:** `feat(252gj): add the tool row controls`.
+- [x] **Red:** the controls appear only for a supported Agent on a running call; the button sends one background request; the x sends one cancel request; the row shows no terminal state before the Agent's event.
+- [x] **Implement:** the senders and the row controls.
+- [x] **Green:** the command test and the tool-row widget test.
+- [x] **Commit:** `feat(252gj): add the tool row controls`.
 
 ### G4 - Joint skew
 - [ ] **Red/Green:** the real Agent output is decoded by the real Client mapper for both directions; an old Client parser ignores the block.

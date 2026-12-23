@@ -121,6 +121,7 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
       nextMessageThinkingByAgentId: _nextMessageThinkingByAgentId,
       selectedWorkspaceForAgent: _selectedWorkspaceForAgent,
       getSupportsPendingSteerSendNow: () => capabilitiesStore?.getForAgent(_currentAgent?.id ?? '').supportsPendingSteerSendNow ?? false,
+      getSupportsBackgroundTools: () => capabilitiesStore?.getForAgent(_currentAgent?.id ?? '').backgroundCapableTools.isNotEmpty ?? false,
     );
     _resumeRefreshCoordinator = SessionResumeRefreshCoordinator(conversationRepository: conversationRepository,
       getAgent: () => _currentAgent, getState: () => state, emit: emit, getIsClosed: () => isClosed,
@@ -917,6 +918,12 @@ class SessionMessagesCubit extends Cubit<SessionMessagesState> {
 
   Future<void> sendPendingSteerNow({required String messageId}) =>
       _interventionCoordinator.sendPendingSteerNow(messageId: messageId);
+
+  Future<void> requestToolBackground({required String toolCallId}) =>
+      _interventionCoordinator.requestToolBackground(toolCallId: toolCallId);
+
+  Future<void> cancelToolCall({required String toolCallId}) =>
+      _interventionCoordinator.cancelToolCall(toolCallId: toolCallId);
 
   Future<void> stop() => _interventionCoordinator.stop();
 

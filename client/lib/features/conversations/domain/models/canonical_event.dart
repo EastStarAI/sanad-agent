@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'llm_usage_snapshot.dart';
+import 'background_tool_state.dart';
 import 'stream_text_accumulator.dart';
 
 /// Kinds of events that can occur in a conversation
@@ -67,6 +68,10 @@ class CanonicalEvent {
     final value = metadata?['request_id']?.toString().trim();
     return value == null || value.isEmpty ? null : value;
   }
+
+  /// The Agent's additive background state of this call, if it moved.
+  BackgroundToolState? get background =>
+      BackgroundToolState.fromJson(metadata?['background']);
 
   String? get messageId {
     final value = metadata?['message_id']?.toString().trim();

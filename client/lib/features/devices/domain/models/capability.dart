@@ -65,6 +65,13 @@ class Capability {
   /// the previous non-interactive pending label and never composes a fallback.
   final bool supportsPendingSteerSendNow;
 
+  /// Tools this Agent accepts `tool_background_request` and
+  /// `tool_cancel_request` for (`background_tools_v1`).
+  ///
+  /// Empty on an older Agent: the tool row then shows no background control
+  /// and the Client never sends a request the peer would ignore.
+  final Set<String> backgroundCapableTools;
+
   /// This Agent stamps assistant stream deltas with a run-owned `stream_seq`
   /// and answers `session.stream_state` (`stream_sequence_v1`).
   ///
@@ -124,6 +131,7 @@ class Capability {
         dictationRelayContractMaxSessionSeconds,
     this.supportsVoiceOrigin = false,
     this.supportsPendingSteerSendNow = false,
+    this.backgroundCapableTools = const {},
     this.supportsStreamSequence = false,
     this.supportsStop = false,
     this.supportsWorkplace = false,
@@ -204,6 +212,9 @@ class Capability {
       ),
       supportsVoiceOrigin: caps['voice_origin_v1'] == true,
       supportsPendingSteerSendNow: caps['pending_steer_send_now_v1'] == true,
+      backgroundCapableTools: _parseBackgroundCapableTools(
+        caps['background_tools_v1'],
+      ),
       supportsStreamSequence: _parseStreamSequence(caps['stream_sequence_v1']),
       supportsStop: caps['supports_stop'] ?? false,
       supportsWorkplace: caps['supports_workplace'] ?? false,
@@ -267,6 +278,7 @@ class Capability {
             dictationRelayMaxSessionSeconds &&
         other.supportsVoiceOrigin == supportsVoiceOrigin &&
         other.supportsPendingSteerSendNow == supportsPendingSteerSendNow &&
+        _setEquals(other.backgroundCapableTools, backgroundCapableTools) &&
         other.supportsStreamSequence == supportsStreamSequence &&
         other.supportsStop == supportsStop &&
         other.supportsWorkplace == supportsWorkplace &&
@@ -313,6 +325,7 @@ class Capability {
     dictationRelayMaxSessionSeconds,
     supportsVoiceOrigin,
     supportsPendingSteerSendNow,
+    Object.hashAll(backgroundCapableTools),
     supportsStreamSequence,
     supportsStop,
     supportsWorkplace,
@@ -344,6 +357,26 @@ class Capability {
     Object.hashAll(slashCommandsList),
     agentVersion,
   ]);
+
+  /// Reads `background_tools_v1.tools`: a malformed or missing block is an
+  /// unsupported Agent, never an exception.
+  static Set<String> _parseBackgroundCapableTools(dynamic raw) {
+    if (raw is! Map) return const {};
+    final tools = raw['tools'];
+    if (tools is! List) return const {};
+    return {
+      for (final tool in tools)
+        if (tool.toString().trim().isNotEmpty) tool.toString(),
+    };
+  }
+
+  static bool _setEquals<T>(Set<T> a, Set<T> b) {
+    if (a.length != b.length) return false;
+    for (final value in a) {
+      if (!b.contains(value)) return false;
+    }
+    return true;
+  }
 
   static bool _listEquals<T>(List<T> a, List<T> b) {
     if (a.length != b.length) return false;

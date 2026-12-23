@@ -862,6 +862,9 @@ class _MainContent extends StatelessWidget {
     final supportsPendingSteerSendNow = context.select<DeviceCapabilitiesCubit, bool>(
       (cubit) => cubit.state.getForAgent(presentedDeviceId ?? '').supportsPendingSteerSendNow,
     );
+    final backgroundCapableTools = context.select<DeviceCapabilitiesCubit, Set<String>>(
+      (cubit) => cubit.state.getForAgent(presentedDeviceId ?? '').backgroundCapableTools,
+    );
 
     final authOwnershipEpoch = context.select<AuthCubit?, String>((auth) {
       if (auth == null) return 'anonymous';
@@ -901,6 +904,7 @@ class _MainContent extends StatelessWidget {
         pendingSteerCancellationRequestIds: messagesState.pendingSteerCancellationRequestIds,
         pendingSteerSendNowInFlightMessageIds: messagesState.pendingSteerSendNowInFlightMessageIds,
         supportsPendingSteerSendNow: supportsPendingSteerSendNow,
+        backgroundCapableTools: backgroundCapableTools,
         hasOlderHistory: messagesState.hasOlderHistory,
         isOlderHistoryLoading: messagesState.isOlderHistoryLoading,
         olderHistoryError: messagesState.olderHistoryError,

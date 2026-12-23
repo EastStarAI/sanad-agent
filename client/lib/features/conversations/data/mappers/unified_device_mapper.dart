@@ -816,6 +816,9 @@ class UnifiedDeviceMapper implements DeviceEventMapper {
       if (event['started_at'] != null) 'started_at': event['started_at'],
       if (event['terminal_at'] != null) 'terminal_at': event['terminal_at'],
       if (event['runtime_ms'] != null) 'runtime_ms': event['runtime_ms'],
+      // Additive background state of a moved call (Plan 252). An older Client
+      // ignores the key and keeps the event's own status.
+      if (event['background'] is Map) 'background': event['background'],
       if (event['cleanup_outcome'] != null) 'cleanup_outcome': event['cleanup_outcome'],
       // A typed refusal (`turn_failed`, a thinking-selection rejection, ...) is
       // the terminal outcome of a turn that never completed. It stays typed so

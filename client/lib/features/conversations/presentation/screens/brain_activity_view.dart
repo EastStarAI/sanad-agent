@@ -19,6 +19,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/complet
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/user_message_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_group_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/tools/background_tool_controls.dart';
 import 'package:sanad_client/features/conversations/presentation/controllers/turn_replay_actions.dart';
 import 'package:sanad_client/features/conversations/presentation/utils/conversation_timeline_projection.dart';
 import 'package:sanad_client/features/conversations/domain/models/message_delivery_intent.dart';
@@ -75,6 +76,10 @@ class BrainActivityView extends CompletionPaintTrackedWidget {
   final Set<String> pendingSteerCancellationRequestIds;
   final Set<String> pendingSteerSendNowInFlightMessageIds;
   final bool supportsPendingSteerSendNow;
+
+  /// Tools the presented Agent accepts background and cancel requests for.
+  /// Empty on an older Agent: the tool row then shows no background control.
+  final Set<String> backgroundCapableTools;
   final bool hasOlderHistory;
   final bool isOlderHistoryLoading;
   final String? olderHistoryError;
@@ -110,6 +115,7 @@ class BrainActivityView extends CompletionPaintTrackedWidget {
     this.pendingSteerCancellationRequestIds = const {},
     this.pendingSteerSendNowInFlightMessageIds = const {},
     this.supportsPendingSteerSendNow = false,
+    this.backgroundCapableTools = const {},
     this.hasOlderHistory = false,
     this.isOlderHistoryLoading = false,
     this.olderHistoryError,
@@ -1091,9 +1097,19 @@ class _BrainActivityViewState extends State<BrainActivityView>
     }
 
     _syncInitialPendingCards();
-    return ConversationClockScope(
-      clock: _clockNotifier,
-      child: Container(
+    return BackgroundToolControlsScope(
+      backgroundCapableTools: widget.backgroundCapableTools,
+      onSendToBackground: (toolCallId) =>
+          context.read<ConversationInputCubit>().requestToolBackground(
+            toolCallId: toolCallId,
+          ),
+      onCancelToolCall: (toolCallId) =>
+          context.read<ConversationInputCubit>().cancelToolCall(
+            toolCallId: toolCallId,
+          ),
+      child: ConversationClockScope(
+        clock: _clockNotifier,
+        child: Container(
         color: Colors.transparent,
         padding: ConversationTimelineGeometry.outerPadding,
         child: BlocListener<ConversationInputCubit, ConversationInputState>(
@@ -1275,6 +1291,7 @@ class _BrainActivityViewState extends State<BrainActivityView>
             ],
           ),
         ),
+      ),
       ),
     );
   }
