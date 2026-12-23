@@ -348,29 +348,220 @@ void main() {
       }
     });
 
-    test('only UI-changing commands may take focus', () {
+    test('only UI-changing commands may take focus with --activate', () {
       for (final command in ['tap', 'enter-text', 'scroll', 'batch']) {
         expect(
-          sanad_dev.planUiDriverRun([command, '--key', 'k']).activatesUi,
+          sanad_dev.planUiDriverRun([
+            command,
+            '--key',
+            'k',
+            '--activate',
+          ]).activatesUi,
           isTrue,
           reason: '$command changes the UI',
         );
       }
       for (final command in ['snapshot', 'find', 'wait-for', 'screenshot']) {
         expect(
-          sanad_dev.planUiDriverRun([command, '--key', 'k']).activatesUi,
+          sanad_dev.planUiDriverRun([
+            command,
+            '--key',
+            'k',
+            '--activate',
+          ]).activatesUi,
           isFalse,
           reason: '$command is read-only',
         );
       }
       expect(
-        sanad_dev.planUiDriverRun([
-          'tap',
-          '--key',
-          'k',
-          '--no-activate',
-        ]).activatesUi,
+        sanad_dev.planUiDriverRun(['tap', '--key', 'k']).activatesUi,
         isFalse,
+      );
+    });
+
+    test('a ui action runs no activation command without --activate', () async {
+      final commands = <String>[];
+      final activated = await sanad_dev.activateUiDriverWindowForPlan(
+        sanad_dev.planUiDriverRun(['tap', '--key', 'send_button']),
+        pid: 15575,
+        clientDirectory: clientDir,
+        isMacOS: true,
+        runCommand: (executable, _) async {
+          commands.add(executable);
+          return ProcessResult(0, 0, psOutput, '');
+        },
+      );
+      expect(activated, isFalse);
+      expect(commands, isEmpty);
+    });
+
+    test('reads the frontmost application pid through AppKit', () async {
+      final commands = <(String, List<String>)>[];
+      final pid = await sanad_dev.frontmostApplicationPid(
+        isMacOS: true,
+        runCommand: (executable, arguments) async {
+          commands.add((executable, arguments));
+          return ProcessResult(0, 0, '4242\n', '');
+        },
+      );
+      expect(pid, 4242);
+      expect(commands.single.$1, 'osascript');
+      expect(commands.single.$2.take(3), ['-l', 'JavaScript', '-e']);
+      expect(commands.single.$2[3], contains('frontmostApplication'));
+      expect(await sanad_dev.frontmostApplicationPid(isMacOS: false), isNull);
+      expect(
+        await sanad_dev.frontmostApplicationPid(
+          isMacOS: true,
+          runCommand: (_, _) async => ProcessResult(0, 1, '', 'refused'),
+        ),
+        isNull,
+      );
+      expect(
+        await sanad_dev.frontmostApplicationPid(
+          isMacOS: true,
+          runCommand: (_, _) async => ProcessResult(0, 0, 'not-a-pid', ''),
+        ),
+        isNull,
+      );
+    });
+
+    test('activates one AppKit pid and refuses an absent one', () async {
+      final commands = <(String, List<String>)>[];
+      expect(
+        await sanad_dev.activateApplicationPid(
+          4242,
+          isMacOS: true,
+          runCommand: (executable, arguments) async {
+            commands.add((executable, arguments));
+            return ProcessResult(0, 0, 'true\n', '');
+          },
+        ),
+        isTrue,
+      );
+      expect(commands.single.$1, 'osascript');
+      expect(
+        commands.single.$2[3],
+        contains('runningApplicationWithProcessIdentifier(4242)'),
+      );
+      expect(commands.single.$2[3], contains('activateWithOptions(3)'));
+      expect(await sanad_dev.activateApplicationPid(0, isMacOS: true), isFalse);
+      expect(
+        await sanad_dev.activateApplicationPid(4242, isMacOS: false),
+        isFalse,
+      );
+    });
+
+    test('restores the app behind the Client at restore time', () async {
+      // The owner moved from Docker to Chrome to Claude during the build; only
+      // the app directly behind the Client when it took the front matters.
+      final activations = <int>[];
+      final reads = <int>[4242];
+      final restored = await sanad_dev
+          .restoreApplicationBehindClient(
+            clientPid: 4242,
+            interval: Duration.zero,
+            readFrontmostPid: () async => reads.removeAt(0),
+            readBehindPid: (frontPid) async {
+              expect(frontPid, 4242);
+              return 11268; // Claude
+            },
+            activatePid: (pid) async {
+              activations.add(pid);
+              return true;
+            },
+          )
+          .timeout(const Duration(seconds: 5));
+      expect(restored, 11268);
+      expect(activations, [11268]);
+    });
+
+    test(
+      'activates nothing when the app behind the Client is unknown',
+      () async {
+        final activations = <int>[];
+        expect(
+          await sanad_dev
+              .restoreApplicationBehindClient(
+                clientPid: 4242,
+                window: Duration.zero,
+                readFrontmostPid: () async => 4242,
+                readBehindPid: (_) async => null,
+                activatePid: (pid) async {
+                  activations.add(pid);
+                  return true;
+                },
+              )
+              .timeout(const Duration(seconds: 5)),
+          isNull,
+        );
+        expect(activations, isEmpty);
+        // The Client never came forward: the user keeps what they chose.
+        expect(
+          await sanad_dev.restoreApplicationBehindClient(
+            clientPid: 4242,
+            window: Duration.zero,
+            readFrontmostPid: () async => 9,
+          ),
+          isNull,
+        );
+      },
+    );
+
+    test('picks the next distinct app from the front-to-back window order', () {
+      // Layer-0 window owners as macOS reports them through CGWindowList,
+      // front first, in `owner pid:owner name` form:
+      // 15658:Google Chrome
+      // 54762:Sanad
+      // 15658:Google Chrome
+      // 690:Activity Monitor
+      const windowList =
+          '15658:Google Chrome\n'
+          '54762:Sanad\n'
+          '15658:Google Chrome\n'
+          '690:Activity Monitor\n';
+      expect(
+        sanad_dev.applicationBehindPid(windowList: windowList, frontPid: 54762),
+        15658,
+      );
+      // Several windows of the same app never hide the app behind it.
+      expect(
+        sanad_dev.applicationBehindPid(
+          windowList: '54762:Sanad\n54762:Sanad\n11268:Claude\n',
+          frontPid: 54762,
+        ),
+        11268,
+      );
+      // An unknown front app or nothing behind it means no restore.
+      expect(
+        sanad_dev.applicationBehindPid(windowList: windowList, frontPid: 7),
+        isNull,
+      );
+      expect(
+        sanad_dev.applicationBehindPid(
+          windowList: '54762:Sanad\n',
+          frontPid: 54762,
+        ),
+        isNull,
+      );
+    });
+
+    test('reads the window order through one AppKit script', () async {
+      final commands = <(String, List<String>)>[];
+      final behind = await sanad_dev.readApplicationBehindPid(
+        4242,
+        isMacOS: true,
+        runCommand: (executable, arguments) async {
+          commands.add((executable, arguments));
+          return ProcessResult(0, 0, '9:Other\n4242:Sanad\n11268:Claude\n', '');
+        },
+      );
+      expect(behind, 11268);
+      expect(commands.single.$1, 'osascript');
+      expect(commands.single.$2.take(3), ['-l', 'JavaScript', '-e']);
+      expect(commands.single.$2[3], contains('CGWindowListCopyWindowInfo'));
+      expect(
+        await sanad_dev.readApplicationBehindPid(4242, isMacOS: false),
+        isNull,
       );
     });
   });

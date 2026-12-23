@@ -25,6 +25,22 @@ void main() {
     expect(WindowManagerService.defaultWindowSize, const Size(1400, 900));
   });
 
+  test('a driver build on macOS never raises the window at startup', () {
+    expect(
+      shouldActivateWindowAtStartup(activationAllowed: false, isMacOS: true),
+      isFalse,
+    );
+    expect(
+      shouldActivateWindowAtStartup(activationAllowed: true, isMacOS: true),
+      isTrue,
+    );
+    // Other desktops need show() to make the window visible.
+    expect(
+      shouldActivateWindowAtStartup(activationAllowed: false, isMacOS: false),
+      isTrue,
+    );
+  });
+
   test('compact bounds preserve the current origin without a saved position', () {
     final bounds = WindowManagerService.compactBoundsFor(
       const Rect.fromLTWH(120, 80, 1400, 900),
