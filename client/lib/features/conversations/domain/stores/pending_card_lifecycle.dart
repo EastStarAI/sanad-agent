@@ -1,5 +1,6 @@
 import '../models/canonical_event.dart';
 import '../models/device_suspended_request.dart';
+import 'conversation_state.dart';
 import 'pending_suspended_request_registry.dart';
 
 /// Decides which waiting cards end, over one session's registry and timeline.
@@ -124,24 +125,46 @@ class PendingCardLifecycle {
     return changed;
   }
 
+  /// The tool call id of [requestId] in [sessionId], if still open.
+  String? toolCallIdFor(String sessionId, String requestId) {
+    for (final request in _registry.sortedFor(sessionId)) {
+      if (request.requestId == requestId) return request.toolCallId;
+    }
+    return null;
+  }
+
   /// Clears [requestId] or every card of [sessionId].
   ///
   /// A clear-all never ends a card a live background task still owns: the
   /// Agent keeps waiting on it (its answer, its own cancel, or its deadline
-  /// ends it), so a turn-terminal event or Stop cannot evict it. Returns true
-  /// when anything changed.
-  bool clearForSession(
+  /// ends it), so a turn-terminal event or Stop cannot evict it. When
+  /// [resumeAwaitingTask] is true and [requestId] resolves an open card, its
+  /// `awaiting_user` background row on [conversation] moves back to `running`.
+  ({bool cleared, bool messagesChanged}) clearForSession(
     String sessionId, {
     String? requestId,
     required Iterable<CanonicalEvent> events,
+    ConversationState? conversation,
+    bool resumeAwaitingTask = false,
   }) {
     if (requestId != null) {
-      return _registry.remove(sessionId, requestId: requestId);
+      final resolvedCallId = resumeAwaitingTask ? toolCallIdFor(sessionId, requestId) : null;
+      final cleared = _registry.remove(sessionId, requestId: requestId);
+      final messagesChanged =
+          cleared &&
+          resolvedCallId != null &&
+          (conversation?.resumeAwaitingBackgroundRow(
+                sessionId: sessionId,
+                toolCallId: resolvedCallId,
+              ) ??
+              false);
+      return (cleared: cleared, messagesChanged: messagesChanged);
     }
     final liveOwned = protectedIds(sessionId, events);
-    return liveOwned.isEmpty
+    final cleared = liveOwned.isEmpty
         ? _registry.remove(sessionId)
         : _registry.retainLive(sessionId, liveOwned);
+    return (cleared: cleared, messagesChanged: false);
   }
 
   Set<String> _liveCallIds(String sessionId, Iterable<CanonicalEvent> events) => {

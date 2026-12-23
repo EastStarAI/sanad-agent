@@ -743,14 +743,17 @@ class DeviceConversationStore {
   void clearPendingSuspendedRequestForSession(
     String sessionId, {
     String? requestId,
+    bool resumeAwaitingTask = false,
   }) {
-    if (!_pendingCards.clearForSession(
+    final result = _pendingCards.clearForSession(
       sessionId,
       requestId: requestId,
       events: _conversation.events,
-    )) {
-      return;
-    }
+      conversation: _conversation,
+      resumeAwaitingTask: resumeAwaitingTask,
+    );
+    if (!result.cleared) return;
+    if (result.messagesChanged) _emitMessages();
     _emitPendingSuspended();
     _emitAttention();
   }

@@ -1,4 +1,5 @@
 import 'package:sanad_client/features/devices/domain/models/capability.dart';
+import 'package:sanad_client/features/conversations/domain/models/background_tool_state.dart';
 import 'package:sanad_client/features/conversations/domain/models/canonical_event.dart';
 import 'package:sanad_client/features/conversations/domain/models/stream_text_accumulator.dart';
 
@@ -403,9 +404,33 @@ class ConversationState {
           existing.background?.isRunning == true,
     );
     if (index == -1) return;
+    _replaceBackgroundState(index, state);
+  }
+
+  /// Moves an answered call's row from `awaiting_user` back to `running`.
+  ///
+  /// Mirrors the Agent's `ToolBackgroundRegistry._resumeAfterApproval` so the
+  /// Background tasks tab leaves "Waiting for you" live at the answer instead
+  /// of staying stuck until reload or the terminal `background_result`.
+  bool resumeAwaitingBackgroundRow({
+    required String sessionId,
+    required String toolCallId,
+  }) {
+    final index = _events.indexWhere(
+      (existing) =>
+          existing.kind == EventKind.toolCall &&
+          existing.toolCallId == toolCallId &&
+          (existing.sessionId == null || existing.sessionId == sessionId) &&
+          existing.background?.state == BackgroundToolState.awaitingUser,
+    );
+    if (index == -1) return false;
+    return _replaceBackgroundState(index, BackgroundToolState.running);
+  }
+
+  bool _replaceBackgroundState(int index, String state) {
     final existing = _events[index];
     final background = existing.metadata?['background'];
-    if (background is! Map) return;
+    if (background is! Map) return false;
     _events[index] = existing.copyWith(
       metadata: {
         ...existing.metadata!,
@@ -415,6 +440,7 @@ class ConversationState {
         },
       },
     );
+    return true;
   }
 
   /// Places a new live row under the visible root row of its own `turn_id`,
