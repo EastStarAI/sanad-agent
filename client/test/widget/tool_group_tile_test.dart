@@ -15,6 +15,7 @@ import 'package:sanad_client/features/conversations/presentation/utils/conversat
 import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/terminal_tool_tile.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/tools/tool_group_tile.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 void main() {
@@ -828,13 +829,15 @@ Widget _app(Widget child, {double width = 800}) => MaterialApp(
   ),
 );
 Widget _toolGroupApp(ConversationTimelineItem item, {double width = 800, ValueChanged<String>? onOpenFile}) =>
-    _app(_ToolGroupHarness(item: item, onOpenFile: onOpenFile), width: width);
+    RightPanelOpenIntent(
+      openFile: onOpenFile,
+      child: _app(_ToolGroupHarness(item: item), width: width),
+    );
 
 class _ToolGroupHarness extends StatefulWidget {
-  const _ToolGroupHarness({required this.item, this.onOpenFile});
+  const _ToolGroupHarness({required this.item});
 
   final ConversationTimelineItem item;
-  final ValueChanged<String>? onOpenFile;
 
   @override
   State<_ToolGroupHarness> createState() => _ToolGroupHarnessState();
@@ -851,7 +854,6 @@ class _ToolGroupHarnessState extends State<_ToolGroupHarness> {
       isExpanded: _isExpanded,
       onToggleExpanded: (expanded) => setState(() => _isExpanded = expanded),
       expandedChildEventIds: _expandedChildren,
-      onOpenFile: widget.onOpenFile,
       onChildToggleExpanded: (eventId, expanded) {
         if (expanded) {
           _expandedChildren.add(eventId);

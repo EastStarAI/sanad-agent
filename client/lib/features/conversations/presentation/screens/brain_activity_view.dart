@@ -93,9 +93,6 @@ class BrainActivityView extends CompletionPaintTrackedWidget {
   final ViewImageMediaLoader? viewImageMediaLoader;
   final UserAttachmentMediaLoader? userAttachmentMediaLoader;
 
-  /// Opens a file named by a tool row in the right panel.
-  final ValueChanged<String>? onOpenFile;
-
   const BrainActivityView({
     super.key,
     this.messagesStream,
@@ -126,7 +123,6 @@ class BrainActivityView extends CompletionPaintTrackedWidget {
     this.attachmentCapability,
     this.viewImageMediaLoader,
     this.userAttachmentMediaLoader,
-    this.onOpenFile,
   });
 
   @override
@@ -1311,7 +1307,6 @@ class _BrainActivityViewState extends State<BrainActivityView>
                 },
                 viewImageMediaLoader: widget.viewImageMediaLoader,
                 userAttachmentMediaLoader: widget.userAttachmentMediaLoader,
-                onOpenFile: widget.onOpenFile,
                 onChildToggleExpanded: (eventId, expanded) {
                   _explicitlyInteractedEventIds.add(eventId);
                   if (expanded) {
@@ -1354,7 +1349,6 @@ class _BrainActivityViewState extends State<BrainActivityView>
         sessionId: widget.sessionId,
         viewImageMediaLoader: widget.viewImageMediaLoader,
         userAttachmentMediaLoader: widget.userAttachmentMediaLoader,
-        onOpenFile: widget.onOpenFile,
         waitingIndicator: waitingIndicator,
         isExpanded: _isEventExpanded(event),
         onToggleExpanded: (expanded) {

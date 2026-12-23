@@ -7,9 +7,10 @@ import 'package:sanad_client/features/conversations/domain/models/canonical_even
 import 'package:sanad_client/features/conversations/domain/models/device_workspace.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_cubit.dart';
 import 'package:sanad_client/features/conversations/presentation/bloc/session_messages_state.dart';
-import 'package:sanad_client/features/conversations/presentation/widgets/tools/file_tool_tile.dart';
+import 'package:sanad_client/features/conversations/presentation/widgets/event_tile.dart';
 import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
 class _FakeMessagesCubit extends Fake implements SessionMessagesCubit {
@@ -67,27 +68,30 @@ Future<void> _pumpRow(
           selectedWorkspace: DeviceWorkspace(id: 'ws-1', name: 'repo', path: workspacePath),
         ),
       ),
-      child: MaterialApp(
-        localizationsDelegates: AppLocalizations.localizationsDelegates,
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: Scaffold(
-          body: SizedBox(
-            width: 700,
-            child: FileToolTile(
-              event: CanonicalEvent(
-                id: 'file_read-$path',
-                kind: EventKind.toolCall,
-                timestamp: DateTime.utc(2026, 12, 15),
-                tool: {
-                  'name': 'file_read',
-                  'input': {'path': path},
-                  'output': jsonEncode({
-                    'type': 'text',
-                    'file': {'content': 'x'},
-                  }),
-                },
+      child: RightPanelOpenIntent(
+        openFile: (opened) => panel.open(RightPanelTab.file(opened)),
+        child: MaterialApp(
+          localizationsDelegates: AppLocalizations.localizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: SizedBox(
+              width: 700,
+              child: EventTile(
+                event: CanonicalEvent(
+                  id: 'file_read-$path',
+                  kind: EventKind.toolCall,
+                  timestamp: DateTime.utc(2026, 12, 15),
+                  tool: {
+                    'name': 'file_read',
+                    'input': {'path': path},
+                    'output': jsonEncode({
+                      'type': 'text',
+                      'file': {'content': 'x'},
+                    }),
+                  },
+                ),
+                isExpanded: true,
               ),
-              onOpenFile: (opened) => panel.open(RightPanelTab.file(opened)),
             ),
           ),
         ),

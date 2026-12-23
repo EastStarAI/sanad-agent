@@ -33,6 +33,7 @@ import 'package:sanad_client/features/conversations/presentation/widgets/markdow
 import 'package:sanad_client/features/conversations/presentation/widgets/streamed_markdown_reveal.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_probe.dart';
 import 'package:sanad_client/features/conversations/presentation/widgets/markdown_render_scope.dart';
+import 'package:sanad_client/features/right_panel/presentation/right_panel_open_intent.dart';
 
 enum ToolWaitingIndicator { none, permission, question }
 
@@ -61,9 +62,6 @@ class EventTile extends StatefulWidget {
   final ToolWaitingIndicator waitingIndicator;
   final ViewImageMediaLoader? viewImageMediaLoader;
   final UserAttachmentMediaLoader? userAttachmentMediaLoader;
-
-  /// Opens a file named by this row in the right panel.
-  final ValueChanged<String>? onOpenFile;
   final String? sessionId;
   final List<InlineEditAttachment> editAttachments;
   final String? editAttachmentError;
@@ -107,7 +105,6 @@ class EventTile extends StatefulWidget {
     this.waitingIndicator = ToolWaitingIndicator.none,
     this.viewImageMediaLoader,
     this.userAttachmentMediaLoader,
-    this.onOpenFile,
     this.editAttachments = const [],
     this.editAttachmentError,
     this.onAddEditAttachment,
@@ -861,7 +858,9 @@ class _EventTileState extends State<EventTile> with TickerProviderStateMixin {
           child: FileToolTile(
             event: widget.event,
             isFullyExpanded: _isExpanded && _expansionController.isCompleted,
-            onOpenFile: widget.onOpenFile,
+            // A tool row's path is untrusted conversation text; the panel's
+            // open intent only forwards it to the viewer's Agent request.
+            onOpenFile: RightPanelOpenIntent.maybeOpenFile(context),
           ),
         );
       case 'Search Web':

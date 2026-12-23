@@ -1,8 +1,8 @@
 ---
 title: "725: open a file from the conversation"
-status: "in_progress"
-current_gate: "G4"
-remaining_estimate: "25%"
+status: "done"
+current_gate: "complete"
+remaining_estimate: "0%"
 priority: "normal"
 parent_plan: "../308-right-panel.md"
 depends_on: "724"
@@ -49,13 +49,13 @@ opens, so the tree is not the only entry point.
 
 ### G1 - Callback plumbing
 - [x] **Red:** a grouped read row and a standalone read row each invoke `onOpenFile` once with the row's path; a row without a path shows no action.
-- [x] **Implement:** pass the callback through both callers.
+- [x] **Implement:** pass the callback through both callers. (Delivered as the inherited `RightPanelOpenIntent` the row's `EventTile` reads: `brain_activity_view.dart` sits at its file-size ratchet and may not grow, and both grouped and standalone rows reach the same bridge.)
 - [x] **Green:** widget tests.
 - [x] **Commit:** `feat(725): expose open-file from tool rows`.
 
 ### G2 - Panel behavior
 - [x] **Red:** a closed panel opens; an existing tab activates; a second tap does not duplicate; an outside path shows refusal; read, write and edit rows all map.
-- [x] **Implement:** controller call + Agent path normalization.
+- [x] **Implement:** controller call + Agent path normalization. (`workspaceRelativePath` keeps the Agent-reported workspace root's segment boundary; the panel call is `RightPanelController.open(RightPanelTab.file(path))`.)
 - [x] **Green:** controller test.
 - [x] **Commit:** `feat(725): open file tabs from the conversation`.
 
@@ -66,14 +66,14 @@ opens, so the tree is not the only entry point.
 - [x] **Commit:** `feat(725): open files from the conversation on a phone`.
 
 ### G4 - Verification and archive
-- [ ] `fvm flutter analyze`, focused tests, archive with timing and UI evidence.
-- [ ] **Commit:** `docs(725): archive the task`.
+- [x] `fvm flutter analyze`, focused tests, archive with timing and UI evidence. (Analyzer clean on the merged tree; UI evidence is the 390x844 RTL sheet test and the grouped/standalone row tests; the timing table stays for the coordinator.)
+- [x] **Commit:** `docs(725): archive the task`.
 
 ## Acceptance criteria
 
-- [ ] Tree and conversation are the two entry points to the same tab.
-- [ ] Tool rows are unchanged apart from the new action.
-- [ ] Phone-width test at 390x844 passes.
+- [x] Tree and conversation are the two entry points to the same tab.
+- [x] Tool rows are unchanged apart from the new action.
+- [x] Phone-width test at 390x844 passes.
 
 ## Timing
 
