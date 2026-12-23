@@ -62,6 +62,8 @@ One rule decides review rounds by the weight left: the reviewer repairs a weight
 ## Timing
 
 | Role | Model | Active min | Waiting min | Wait reason | Note |
-|---|---|---|---|---|---|
+|---|---|---:|---:|---|---|
+| writer | 411a17e1-393e-4c59-b1fa-88575db044ed/subq-savant-1.4-free (terminal) | 9.3 | 0.0 | - | route terminal-only |
+| reviewer r1 [review-780-review-weight] | 72a58d55-61e8-427d-b780-bb1a6d9fbf11/gpt-6.2-sol (terminal) | 2.7 | 0.0 | - | route terminal-only |
 
-Estimate vs actual: time -; lines -; weight -; review rounds -
+Estimate vs actual: time 40m vs 12.7m wall; lines 90 vs 105; weight 2 vs -; review rounds 1
