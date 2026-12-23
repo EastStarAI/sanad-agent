@@ -141,7 +141,6 @@ class McpRuntimeManager {
     listServers: (workspacePath) => listServers(workspacePath: workspacePath),
     listTools: _listServerTools,
     closeConnection: _closeConnection,
-    activeServerNames: () => _activeClients.keys,
   );
 
   Future<List<McpServerConfig>> listServers({String? workspacePath}) async {
@@ -151,15 +150,32 @@ class McpRuntimeManager {
   Future<List<LocalToolSpec>> listToolSpecs({String? workspacePath}) =>
       _toolSpecsListing.list(workspacePath: workspacePath);
 
-  /// The tools already discovered for [server] here, or `null` when unknown or
-  /// the cached listing was recorded for a different configuration.
+  /// Starts the connector listing for [workspacePaths] in the background.
+  ///
+  /// The daemon calls this once when it is ready, so the first message after a
+  /// restart finds the answers cached or joins the requests already running.
+  /// Scopes are warmed one at a time: two workspaces resolving different
+  /// configurations of one connector must not replace each other's session in
+  /// the same pass. A caller already listing a configuration shares its
+  /// request, only enabled connectors are opened, and a failure is never
+  /// cached here. Never throws.
+  Future<void> warmUpToolSpecs({
+    Iterable<String?> workspacePaths = const [null],
+  }) async {
+    for (final workspacePath in workspacePaths) {
+      await _toolSpecsListing.warmUp(workspacePath: workspacePath);
+    }
+  }
+
+  /// The tools already discovered for [server], or `null` when unknown or the
+  /// cached listing was recorded for a different configuration.
   ///
   /// A settings read uses this instead of [listToolSpecs] so it never opens a
   /// connection; an unknown connector is completed by the lazy inspection path.
-  List<LocalToolSpec>? cachedToolSpecsFor(
-    McpServerConfig server, {
-    String? workspacePath,
-  }) => _toolSpecsListing.cachedFor(server, workspacePath: workspacePath);
+  /// The answer is shared by every workspace that resolves the same effective
+  /// configuration.
+  List<LocalToolSpec>? cachedToolSpecsFor(McpServerConfig server) =>
+      _toolSpecsListing.cachedFor(server);
 
   Future<List<Tool>> _listServerTools(McpServerConfig server) async {
     var client = await _getOrConnectClient(server);

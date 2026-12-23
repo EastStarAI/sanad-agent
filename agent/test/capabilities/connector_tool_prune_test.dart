@@ -255,7 +255,6 @@ void main() {
               ),
             ],
             closeConnection: (_) async {},
-            activeServerNames: () => const [],
           );
           return listing.list(workspacePath: null);
         }

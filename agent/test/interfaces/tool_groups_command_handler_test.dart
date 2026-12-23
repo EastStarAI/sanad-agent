@@ -781,10 +781,8 @@ class _RecordingMcpManager extends McpRuntimeManager {
   }
 
   @override
-  List<LocalToolSpec>? cachedToolSpecsFor(
-    McpServerConfig server, {
-    String? workspacePath,
-  }) => cachedTools[server.name];
+  List<LocalToolSpec>? cachedToolSpecsFor(McpServerConfig server) =>
+      cachedTools[server.name];
 
   @override
   Future<List<McpServerConfig>> listServers({String? workspacePath}) async {

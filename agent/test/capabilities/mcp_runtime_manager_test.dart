@@ -155,7 +155,8 @@ void main() {
       },
     );
 
-    test('listToolSpecs disconnects removed/disabled servers', () async {
+    test('listToolSpecs never closes a live session another workspace may use',
+        () async {
       final config1 = McpServerConfig(
         name: 'server-1',
         enabled: true,
@@ -175,7 +176,10 @@ void main() {
       await manager.listToolSpecs(workspacePath: 'workspace-c');
       expect(manager.connectCallCount, equals(2));
 
-      // Remove server-2 and disable server-1
+      // Remove server-2 and disable server-1 in this workspace. The pool is
+      // shared by connector name, so this listing must not close a session
+      // another workspace can still be using; execution refuses the disabled
+      // connector on its own.
       final config1Disabled = McpServerConfig(
         name: 'server-1',
         enabled: false,
@@ -185,9 +189,9 @@ void main() {
       );
       manager.mockServers = [config1Disabled];
 
-      await manager.listToolSpecs(workspacePath: 'workspace-c');
-      // All connections of disabled/removed servers are cleaned up
-      expect(manager.disconnectCallCount, equals(2));
+      final specs = await manager.listToolSpecs(workspacePath: 'workspace-c');
+      expect(specs, isEmpty);
+      expect(manager.disconnectCallCount, equals(0));
     });
 
     test('MCP stdio environment receives resolved Windows PATH once', () async {
@@ -447,16 +451,12 @@ void main() {
         workspacePath: 'workspace-w',
       );
       expect(result.success, isTrue);
+      // The answer belongs to the effective configuration, not to the
+      // workspace that resolved it: a settings read from any workspace is
+      // served by the same entry.
       expect(
-        manager
-            .cachedToolSpecsFor(server, workspacePath: 'workspace-w')
-            ?.map((spec) => spec.name),
+        manager.cachedToolSpecsFor(server)?.map((spec) => spec.name),
         contains('mcp__demo-server__hello'),
-      );
-      // The cache is per workspace: another one learns nothing from it.
-      expect(
-        manager.cachedToolSpecsFor(server, workspacePath: 'workspace-x'),
-        isNull,
       );
     });
 

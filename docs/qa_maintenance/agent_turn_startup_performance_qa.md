@@ -31,6 +31,8 @@ description: "Regression matrix for metadata-only admission, atomic root-message
 | FIFO queued send while another turn runs | Each request has a distinct trace id, request digest, contiguous sequence, and one intake/append-root/notify/terminal lineage; B never inherits A's trace or sequence; the slow durable SQLite claim is timed as `queued_claim` on the claimed item's own trace with `restored=false` | `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart` |
 | Restored FIFO queue claim | A restored item receives a fresh trace before the durable SQLite claim and times it as singleton `queued_claim` with `restored=true` | `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart` |
 | High-cardinality MCP discovery (110 servers) | `mcp_server` is capped at 16, one `trace_truncated` marker is emitted, and root/terminal milestones remain present within 96 stage lines plus the marker | `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart` |
+| Three MCP connectors with different delays | Every connector starts before the first finishes, the specs keep the configured order, and the pass is bounded by the slowest connector instead of their sum | `agent/test/capabilities/mcp_tool_specs_listing_test.dart` |
+| Same connector configuration in a second workspace, concurrent miss, warm-up already running | Each shares one request; a different configuration lists once more; a failure stays under its own configuration; revocation empties every workspace | `agent/test/capabilities/mcp_tool_specs_listing_test.dart` |
 | Sentinel ids/fields and pathological long ids | No raw or underscore-sanitized ids and no free-text fields appear, including in the truncation marker; stable 16-hex digests correlate lines; request ids over 512 UTF-16 code units omit the digest (`request=-`) and correlate by trace identity; raw durable `request_id` is unchanged | `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart`, `agent/test/interfaces/runtime/turn_stage_trace_test.dart` |
 | Controlled-clock admission, enqueue, discovery, attachment append/persist, and plugin notify | `intake` at 0; `admission` 3 ms, `enqueue` 4 ms, `mcp_server` 2 ms, attachment persistence `append_root` 5 ms, `notify_message` 6 ms; exact singleton milestones, order, and correlation | `agent/test/interfaces/runtime/turn_stage_trace_review_test.dart` |
 | Send and terminal turn with slow discovery and a fake clock | One bounded ordered trace covers `intake` through terminal emit with durations/counts only, exact singleton milestones, and no sentinel content or user path; helper formatting microbenchmark stays bounded on a 2,000-row synthetic list | `agent/test/interfaces/runtime/turn_stage_trace_test.dart` |
@@ -118,7 +120,9 @@ History heal reporting is construction-local only while a trace is active and
 is not retained on the runner.
 
 Use `ctor` cache hit/miss plus `heal_*` fields to separate cold and warm runner
-construction, `mcp_server` `connection=connect|reuse` for per-server discovery,
+construction, `mcp_server` `connection=connect|reuse` (with `shared` when the
+request was joined) for per-server discovery - lines keep the configured order
+and each connector's own duration even though connectors run concurrently -
 `reload_history` cache hit/miss plus `rows`/`chars` for history reuse, and
 repeated `save_history`/`capture_context_usage`/`terminal_commit` lines for
 pre-idle work. Do not keep raw trace logs in the repository; measurement runs
