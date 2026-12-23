@@ -1,13 +1,40 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sanad_client/features/conversations/data/repositories/conversation_cache_repository.dart';
+import 'package:sanad_client/features/conversations/domain/models/session.dart';
+import 'package:sanad_client/features/conversations/domain/models/workspace_file_content.dart';
+import 'package:sanad_client/features/conversations/domain/models/workspace_tree_entry.dart';
+import 'package:sanad_client/features/conversations/domain/models/workspace_tree_snapshot.dart';
+import 'package:sanad_client/features/conversations/domain/stores/conversation_cache_store.dart';
+import 'package:sanad_client/features/devices/domain/models/device_config.dart';
 import 'package:sanad_client/features/right_panel/domain/right_panel_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_controller.dart';
 import 'package:sanad_client/features/right_panel/presentation/right_panel_registry.dart';
+import 'package:sanad_client/features/right_panel/presentation/tabs/conversation_details_tab.dart';
+import 'package:sanad_client/features/right_panel/presentation/tabs/file_viewer_tab.dart';
+import 'package:sanad_client/features/right_panel/presentation/tabs/files_tab.dart';
 import 'package:sanad_client/features/right_panel/presentation/widgets/right_panel_sheet.dart';
 import 'package:sanad_client/l10n/app_localizations.dart';
 
+import '../../helpers/fake_conversation_repository.dart';
 import '../../helpers/right_panel_registry.dart';
+
+class _StubFileRepository extends FakeConversationRepository {
+  Future<WorkspaceFileContent> Function(String path, int offset)? onRead;
+
+  @override
+  Future<WorkspaceFileContent> readWorkspaceFile(
+    DeviceConfig agent,
+    String sessionId, {
+    required String workspaceId,
+    required String path,
+    int offset = 0,
+    int? limit,
+    String? expectedRevision,
+  }) async =>
+      onRead!(path, offset);
+}
 
 /// The phone presentation of the right panel.
 ///
@@ -23,12 +50,14 @@ void main() {
     Locale locale = const Locale('en'),
     Size size = const Size(390, 844),
     double textScale = 1.0,
+    TargetPlatform platform = TargetPlatform.android,
   }) async {
     tester.view.devicePixelRatio = 1.0;
     tester.view.physicalSize = size;
     addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MaterialApp(
+        theme: ThemeData(platform: platform),
         locale: locale,
         localizationsDelegates: AppLocalizations.localizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
@@ -421,5 +450,263 @@ void main() {
     expect(find.byKey(const Key('right_panel_sheet')), findsNothing);
     expect(controller.isOpen, isFalse);
     expect(controller.tabs, hasLength(3), reason: 'Back on last file tab dismisses sheet and keeps tabs');
+  });
+
+  Future<({RightPanelController panel, RightPanelTabRegistry registry, FileViewerStore fileStore, FilesTreeController filesController})>
+      buildRealTabs() async {
+    final device = DeviceConfig(id: 'd1', name: 'MacBook', isOnline: true);
+    final transport = _StubFileRepository();
+    transport.browseWorkspaceTreeHandler = ({agent, workspaceId, path}) async => WorkspaceTreeSnapshot(
+          workspaceId: 'ws-1',
+          rootPath: '/repo',
+          path: '/repo',
+          parentPath: null,
+          entries: [
+            for (var i = 0; i < 40; i++)
+              WorkspaceTreeEntry(
+                name: 'file_$i.dart',
+                path: '/repo/file_$i.dart',
+                relativePath: 'file_$i.dart',
+                isDirectory: false,
+                size: 100 + i,
+              ),
+          ],
+          truncated: false,
+        );
+    transport.onRead = (path, offset) async {
+      if (path == 'long.txt') {
+        if (offset == 0) {
+          final content = List.generate(200, (i) => 'line ${i + 1}').join('\n');
+          return WorkspaceFileContent(
+            state: WorkspaceFileReadState.content,
+            path: path,
+            content: content,
+            size: content.length + 100,
+            truncated: true,
+            nextOffset: 200,
+            revision: 'r1',
+          );
+        }
+        final content = List.generate(50, (i) => 'line ${i + 201}').join('\n');
+        return WorkspaceFileContent(
+          state: WorkspaceFileReadState.content,
+          path: path,
+          content: content,
+          size: content.length + 2000,
+          revision: 'r1',
+        );
+      }
+      if (path == 'code.dart') {
+        final content = List.generate(120, (i) => 'final value$i = $i; // ${'x' * 80}').join('\n');
+        return WorkspaceFileContent(
+          state: WorkspaceFileReadState.content,
+          path: path,
+          content: content,
+          size: content.length,
+          revision: 'r1',
+        );
+      }
+      final content = List.generate(80, (i) => '## Heading $i\n\nParagraph text $i').join('\n\n');
+      return WorkspaceFileContent(
+        state: WorkspaceFileReadState.content,
+        path: path,
+        content: content,
+        size: content.length,
+        revision: 'r1',
+      );
+    };
+
+    final repository = ConversationCacheRepository(cache: ConversationCacheStore(), transport: transport);
+    final filesController = FilesTreeController(repository: repository);
+    final fileStore = FileViewerStore(repository: repository);
+    final panel = RightPanelController();
+    addTearDown(filesController.dispose);
+    addTearDown(fileStore.dispose);
+    addTearDown(panel.dispose);
+
+    final session = Session(
+      id: 's1',
+      title: 'Long conversation title for testing details tab inside the sheet',
+      modelDisplay: 'Sanad Savant',
+      modelProvider: 'anthropic',
+      workspacePath: '/agent/workspaces/demo',
+      createdAt: DateTime(2026, 1, 1),
+      updatedAt: DateTime(2026, 1, 2),
+    );
+
+    final registry = RightPanelTabRegistry()
+      ..register(
+        RightPanelTabKind.files,
+        builder: (context, tab) => FilesTab(
+          controller: filesController,
+          device: device,
+          workspaceId: 'ws-1',
+          onOpenFile: (path) => panel.open(RightPanelTab.file(path)),
+        ),
+        label: (context, tab) => 'Files',
+      )
+      ..register(
+        RightPanelTabKind.file,
+        builder: (context, tab) => FileViewerTab(
+          store: fileStore,
+          device: device,
+          sessionId: 's1',
+          workspaceId: 'ws-1',
+          path: tab.id,
+          onClose: () => panel.close(tab),
+        ),
+        label: (context, tab) => tab.id,
+      )
+      ..register(
+        RightPanelTabKind.conversationDetails,
+        builder: (context, tab) => ConversationDetailsTab(
+          session: session,
+          device: device,
+        ),
+        label: (context, tab) => 'Details',
+      );
+    return (panel: panel, registry: registry, fileStore: fileStore, filesController: filesController);
+  }
+
+  // Body-drag chaining across every real tab body on both iOS (bouncing) and
+  // Android (clamping) scroll physics.
+  for (final platform in <TargetPlatform>[TargetPlatform.iOS, TargetPlatform.android]) {
+    final platformName = platform == TargetPlatform.iOS ? 'iOS' : 'Android';
+
+    for (final spec in <(String name, RightPanelTab tab, Finder Function() dragTarget, Finder Function() scrollableFinder, bool checkScrolledList, bool checkLoadMore)>[
+      (
+        'file tree',
+        const RightPanelTab.files(),
+        () => find.text('file_2.dart'),
+        () => find.descendant(of: find.byType(FilesTab), matching: find.byType(Scrollable)).first,
+        true,
+        false,
+      ),
+      (
+        'plain list',
+        RightPanelTab.file('long.txt'),
+        () => find.byKey(const Key('right_panel_file_plain_list')),
+        () => find.descendant(of: find.byKey(const Key('right_panel_file_plain_list')), matching: find.byType(Scrollable)),
+        true,
+        true,
+      ),
+      (
+        'code',
+        RightPanelTab.file('code.dart'),
+        () => find.byKey(const Key('right_panel_file_code')),
+        () => find
+            .descendant(
+              of: find.byKey(const Key('right_panel_file_code')),
+              matching: find.byWidgetPredicate((w) => w is Scrollable && w.axis == Axis.vertical),
+            )
+            .first,
+        true,
+        false,
+      ),
+      (
+        'markdown',
+        RightPanelTab.file('doc.md'),
+        () => find.byKey(const Key('right_panel_file_markdown')),
+        () => find.descendant(of: find.byKey(const Key('right_panel_file_markdown')), matching: find.byType(Scrollable)),
+        true,
+        false,
+      ),
+      (
+        'Details',
+        const RightPanelTab.conversationDetails(),
+        () => find.byType(ConversationDetailsTab),
+        () => find.descendant(of: find.byType(ConversationDetailsTab), matching: find.byType(Scrollable)),
+        false,
+        false,
+      ),
+    ]) {
+      testWidgets('$platformName body drag chains sheet and list for ${spec.$1}', (tester) async {
+        final ctx = await buildRealTabs();
+        ctx.panel.open(spec.$2);
+        await pumpSheetHost(tester, controller: ctx.panel, registry: ctx.registry, platform: platform);
+
+        final sheet = find.byKey(const Key('right_panel_sheet'));
+        expect(tester.getRect(sheet).height, closeTo(844 * 2 / 3, 2));
+
+        final physicsText = tester.state<ScrollableState>(spec.$4()).position.physics.toString();
+        expect(
+          physicsText,
+          contains(platform == TargetPlatform.iOS ? 'Bouncing' : 'Clamping'),
+          reason: 'must test real $platformName physics',
+        );
+
+        // At 2/3, drag up on the body list at its top expands sheet to full.
+        await tester.drag(spec.$3(), const Offset(0, -320));
+        await tester.pumpAndSettle();
+        expect(tester.getRect(sheet).height, closeTo(844, 2), reason: '${spec.$1} drag up at 2/3 -> full');
+
+        if (spec.$5) {
+          // Scroll down into the list at full height, then drag down: only scrolls list.
+          final pos = tester.state<ScrollableState>(spec.$4()).position;
+          pos.jumpTo(200);
+          await tester.pumpAndSettle();
+          final beforeDown = pos.pixels;
+          expect(beforeDown, greaterThan(0));
+          await tester.drag(spec.$3(), const Offset(0, 120));
+          await tester.pumpAndSettle();
+          expect(tester.getRect(sheet).height, closeTo(844, 2), reason: '${spec.$1} scrolled list drag stays full');
+          expect(pos.pixels, lessThan(beforeDown), reason: '${spec.$1} scrolled list drag scrolls back');
+          pos.jumpTo(0);
+          await tester.pumpAndSettle();
+        }
+
+        if (spec.$6) {
+          await tester.tap(find.byKey(const Key('right_panel_file_load_more_btn')));
+          await tester.pumpAndSettle();
+          expect(ctx.fileStore.entryFor('long.txt').lines, hasLength(250));
+          expect(find.byKey(const Key('right_panel_file_load_more_btn')), findsNothing);
+        }
+
+        // At full height and list at top, drag down shrinks to 2/3.
+        await tester.drag(spec.$3(), const Offset(0, 260));
+        await tester.pumpAndSettle();
+        expect(sheet, findsOneWidget);
+        expect(tester.getRect(sheet).height, closeTo(844 * 2 / 3, 2), reason: '${spec.$1} drag down at full -> 2/3');
+
+        // At 2/3 and list at top, drag down again closes sheet keeping tabs.
+        await tester.drag(spec.$3(), const Offset(0, 420));
+        await tester.pumpAndSettle();
+        expect(sheet, findsNothing, reason: '${spec.$1} drag down at 2/3 -> closed');
+        expect(ctx.panel.isOpen, isFalse);
+        expect(ctx.panel.tabs, [spec.$2]);
+      });
+    }
+  }
+
+  // Verifies switching tabs in the sheet preserves each tab's own scroll offset
+  // without sharing one ScrollPosition across two lists.
+  testWidgets('sheet tab switch keeps each tab scroll offset independently', (tester) async {
+    final ctx = await buildRealTabs();
+    ctx.panel.open(const RightPanelTab.files());
+    await pumpSheetHost(tester, controller: ctx.panel, registry: ctx.registry, platform: TargetPlatform.iOS);
+
+    final filesScroll = find.descendant(of: find.byType(FilesTab), matching: find.byType(Scrollable)).first;
+    await tester.drag(filesScroll, const Offset(0, -520));
+    await tester.pumpAndSettle();
+    final savedFilesOffset = ctx.filesController.scrollOffset;
+    expect(savedFilesOffset, greaterThan(0));
+
+    ctx.panel.open(RightPanelTab.file('long.txt'));
+    await tester.pumpAndSettle();
+    final plainScroll = find.descendant(of: find.byKey(const Key('right_panel_file_plain_list')), matching: find.byType(Scrollable));
+    expect(tester.state<ScrollableState>(plainScroll).position.pixels, 0);
+
+    await tester.drag(plainScroll, const Offset(0, -240));
+    await tester.pumpAndSettle();
+    final savedPlainOffset = ctx.fileStore.entryFor('long.txt').scrollOffset;
+    expect(savedPlainOffset, greaterThan(0));
+
+    ctx.panel.activate(const RightPanelTab.files());
+    await tester.pumpAndSettle();
+    expect(tester.state<ScrollableState>(filesScroll).position.pixels, closeTo(savedFilesOffset, 1));
+
+    ctx.panel.activate(RightPanelTab.file('long.txt'));
+    await tester.pumpAndSettle();
+    expect(tester.state<ScrollableState>(plainScroll).position.pixels, closeTo(savedPlainOffset, 1));
   });
 }
